@@ -4995,6 +4995,29 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime = .production
     ) -> ChannelResult {
         guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.rename") }
+        // ApprovedSessionRepair reads every peer name at the batch boundaries.
+        // Between them verify the full physical order in one rail read per side.
+        // Only renewEditorRow can replace a held row while the editor is focused.
+        if let batch = ExactTrackNameAdapter.orderedBatch, let track = AXTrackBinding.current,
+           params["expected_name"] != nil {
+            guard batch.heldHeaders(for: track) != nil else {
+                return .error(HonestContract.encodeStateC(error: .staleTargetReference,
+                    hint: "The ordered rename rail changed before editing.", extras: ["write_attempted": false]))
+            }
+            let result = performRenameTrack(params: params, runtime: runtime, mouseRuntime: mouseRuntime,
+                                            processRuntime: processRuntime)
+            guard result.isSuccess else { return result }
+            let changes = batch.changedPeers(for: track)
+            if changes?.before.isEmpty == true { return result }
+            var facts = decodedJSONObject(result.message) ?? [:]
+            for key in ["state", "success", "verified", "reason", "error"] { facts.removeValue(forKey: key) }
+            facts["safe_to_retry"] = false
+            facts["changed_peers"] = changes?.before ?? []
+            facts["peer_names_after"] = changes?.after ?? []
+            facts["hint"] = changes == nil ? "Could not verify every peer after rename." : "Other track names changed."
+            return .success(HonestContract.encodeStateB(
+                reason: changes == nil ? .readbackUnavailable : .readbackMismatch, extras: facts))
+        }
         func names() -> [(header: AXUIElement, name: String?)]? {
             guard let rail = TrackRailSession.fresh({ AXLogicProElements.getTrackHeaders(runtime: runtime) }),
                   case .success(let rows) = AXHelpers.childrenResult(rail, runtime: runtime.ax) else { return nil }

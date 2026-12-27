@@ -41,6 +41,11 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var revokeOnStripRead = false
     /// Replace this row's header element with a new one when a write selects it.
     var recycleRowOnSelect: Int?
+    var menuPressed = false
+    var refuseCancel = false
+    var unreadMenuRole = false
+    var cancelAttempted = false
+    var delayedUntil: Date?
     var renamePeers: [Int]?
     /// Refuse every Mixer write after this many, without moving anything.
     var mixerWritesAccepted: Int?
@@ -319,6 +324,18 @@ final class Logic13SelectFixture: @unchecked Sendable {
         let more = b.element(1_600_070)
         b.setAttribute(more, kAXRoleAttribute as String, kAXMenuButtonRole as String)
         b.setChildren(more, [])
+        b.setAttribute(b.element(1_600_006), kAXDescriptionAttribute as String, "mixer")
+        let menuRoot = b.element(1_602_000)
+        b.setRole(menuRoot, kAXMenuRole as String)
+        let titles = ["Single", "Tracks", "All", "Audio", "Inst", "Aux", "Bus", "Input", "Output", "Master/VCA", "MIDI"]
+        let items = titles.enumerated().map { index, title -> AXUIElement in
+            let item = b.element(1_602_001 + index)
+            b.setRole(item, kAXMenuItemRole as String)
+            b.setAttribute(item, kAXTitleAttribute as String, title)
+            b.setAttribute(item, "AXMenuItemMarkChar", index == 1 || index >= 3 ? "✓" : "")
+            return item
+        }
+        b.setChildren(menuRoot, showMode ? Array(items.dropFirst(3)) : items)
         var controls: [AXUIElement] = []
         if showMode { controls.append(b.element(1_600_007)) }
         if showFilters { controls.append(b.element(1_600_008)) }
@@ -348,6 +365,8 @@ final class Logic13SelectFixture: @unchecked Sendable {
             pid: pid, appElement: app,
             attributeValueHandler: { [self] element, attribute in
                 onAttributeRead?(element, attribute)
+                if cancelAttempted && unreadMenuRole, CFEqual(element, b.element(1_602_000)),
+                   attribute == kAXRoleAttribute as String { return .some(nil) }
                 if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String, missingFocusReads > 0 {
                     missingFocusReads -= 1
                     return .some(nil)
@@ -364,8 +383,24 @@ final class Logic13SelectFixture: @unchecked Sendable {
                 }
                 return nil
             },
-            childrenHandler: { [self] element in countProbe(element); return nil },
-            childrenResultHandler: { [self] element in countProbe(element); return nil },
+            childrenHandler: { [self] element in
+                countProbe(element)
+                if CFEqual(element, b.element(1_600_070)) {
+                    if cancelAttempted && refuseCancel && !unreadMenuRole { return [] }
+                    if let delayedUntil, menuPressed, Date() < delayedUntil { return [] }
+                }
+                return nil
+            },
+            childrenResultHandler: { [self] element in
+                countProbe(element)
+                if CFEqual(element, b.element(1_600_070)) {
+                    if cancelAttempted && refuseCancel && !unreadMenuRole {
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
+                    if let delayedUntil, menuPressed, Date() < delayedUntil { return .success([]) }
+                }
+                return nil
+            },
             setAttributeHandler: { [self] element, attribute, value in
                 if attribute == kAXSelectedAttribute as String,
                    let track = regionsByTrack.first(where: { CFEqual($0.value, element) })?.key {
@@ -419,6 +454,17 @@ final class Logic13SelectFixture: @unchecked Sendable {
                 return false
             },
             performActionHandler: { [self] element, action in
+                if CFEqual(element, b.element(1_600_070)), action == kAXPressAction as String {
+                    menuPressed = true
+                    b.setChildren(element, [b.element(1_602_000)])
+                    return true
+                }
+                if CFEqual(element, b.element(1_602_000)), action == kAXCancelAction as String {
+                    cancelAttempted = true
+                    if refuseCancel { return false }
+                    b.setChildren(b.element(1_600_070), [])
+                    return true
+                }
                 if let mixerButton, CFEqual(element, mixerButton) { pressMixerButton(); return true }
                 if action == kAXPressAction as String, let i = rows.firstIndex(where: { CFEqual($0, element) }) {
                     events.append("header_press:\(i)")
@@ -770,6 +816,47 @@ struct Issue1600TrackSelectLogic13Tests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func foldedFilterOffWithAlignedNamesRefuses(showMode: Bool) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.foldMixerToolbar(showMode: showMode)
+        f.b.setAttribute(f.b.element(1_602_011), "AXMenuItemMarkChar", "")
+        let result = AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+        #expect(result == .mixerRefused("mixer_type_filter_off"))
+        #expect(f.events.isEmpty)
+        #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty)
+    }
+
+    @Test(arguments: ["deadline", "late", "unread", "role"])
+    func foldedMenuCleanup(fault: String) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.foldMixerToolbar()
+        f.unreadMenuRole = fault == "role"
+        f.refuseCancel = fault == "unread" || f.unreadMenuRole
+        if fault == "late" { f.delayedUntil = Date().addingTimeInterval(0.95) }
+        let context = OperationTraceContext(
+            cancellationRequested: { fault == "deadline" && f.menuPressed },
+            admitPhysicalEffect: { fault != "deadline" || !f.menuPressed })
+        let result = OperationTraceContext.$current.withValue(context) {
+            AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+        }
+        #expect(f.cancelAttempted)
+        if !f.refuseCancel { #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty) }
+        #expect(result != .selected)
+        #expect(f.events.isEmpty)
+    }
+
+    @Test func missingFoldedFilterCannotBeInferredFromAlignedNames() {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.foldMixerToolbar()
+        let menu = f.b.element(1_602_000)
+        f.b.setChildren(menu, Array(f.b.makeAXRuntime().children(menu).dropLast()))
+        let result = AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+        #expect(result == .mixerRefused("mixer_type_filters_unread"))
+        #expect(f.events.isEmpty)
+        #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty)
+    }
+
     @Test func partiallyFoldedMixerReportsTheLayoutEvenOnTheSelectedRow() {
         func check(_ f: Logic13SelectFixture, _ reason: String, target: Int = 2) {
             let outcome = AXLogicProElements.selectTrackOutcome(at: target, runtime: f.runtime, requireMixer: true)
@@ -1111,10 +1198,16 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.b.attributeValue(hide, kAXValueAttribute) as? Int == 1)
     }
 
-    @Test func allViewSelectsPastTheLastStripOrdinal() async {
+    @Test(arguments: [true, false])
+    func allViewSelectsPastTheLastStripOrdinal(folded: Bool) async {
         let tracks = ["Shared", "Shared", "Target"]
         let f = Logic13SelectFixture(headers: tracks, strips: [.init("Target", 2), .init("Shared", 0)],
                                      selected: 0, mode: 2)
+        if folded {
+            f.foldMixerToolbar()
+            f.b.setAttribute(f.b.element(1_602_002), "AXMenuItemMarkChar", "")
+            f.b.setAttribute(f.b.element(1_602_003), "AXMenuItemMarkChar", "✓")
+        }
         f.alsoSelect(1)
         let result = await f.publicSelect(2)
         #expect(channelResultIsVerified(result), "\(result)")
