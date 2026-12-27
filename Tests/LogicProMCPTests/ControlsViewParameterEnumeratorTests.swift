@@ -1496,6 +1496,28 @@ struct RaumMixTests {
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90243)]) == nil)
     }
 
+    @Test func trailingMixLockIsADistinctPinnedLayout() throws {
+        let original = try #require(sample(fixture()))
+        var rows = measuredRows
+        let lock = rows.remove(at: 8)
+        rows.append(lock)
+        let live = try #require(sample(fixture(rows: rows)))
+        #expect(live.raw == 5000)
+        #expect(live.parameter != original.parameter)
+        #expect(!live.permits(original.parameter))
+
+        var reordered = rows
+        reordered.swapAt(15, 16)
+        #expect(sample(fixture(rows: reordered)) == nil)
+        for index in [8, 16, 17] {
+            var wrong = rows
+            wrong[index].controlRole = index == 8 ? .checkBox : .slider
+            #expect(sample(fixture(rows: wrong)) == nil)
+        }
+        rows.removeLast()
+        #expect(sample(fixture(rows: rows)) == nil)
+    }
+
     @Test func everyCompoundRowNeedsBothSliders() {
         for index in measuredRows.indices where measuredRows[index].controlRole == .slider {
             let f = fixture()

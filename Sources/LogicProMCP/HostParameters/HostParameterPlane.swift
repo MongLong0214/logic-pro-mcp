@@ -202,9 +202,12 @@ enum RaumMix {
     static func sample(_ observation: ControlsViewParameterEnumerator.Result, window: AXUIElement,
                        runtime: AXHelpers.Runtime) -> Sample? {
         let rows = observation.rowObservations
-        let labels = ["Sync:", "Predelay:", "-", "-", "Feedback:", "Low Cut:", "High Cut:", "Mix:",
-                      "MixLock:", "Mode:", "Diffusion:", "Size:", "Decay:", "Density:", "Modulation:",
+        // Logic 13.0 (7801) exposed MixLock after Freeze on the Mono->Stereo
+        // insert. Pin each order separately. The binding hashes the actual order.
+        var labels = ["Sync:", "Predelay:", "-", "-", "Feedback:", "Low Cut:", "High Cut:", "Mix:",
+                      "Mode:", "Diffusion:", "Size:", "Decay:", "Density:", "Modulation:",
                       "Damp:", "Reverb:", "Freeze:"]
+        labels.insert("MixLock:", at: rows.last?.observedLabel == "MixLock:" ? labels.count : 8)
         guard observation.manifest.pluginName == "Raum", observation.manifest.buildFingerprint == build,
               observation.manifest.provider == .controlsViewAX,
               rows.elementsEqual(labels, by: { row, expected in
@@ -213,9 +216,9 @@ enum RaumMix {
               }),
               rows.allSatisfy({ row in
                   guard row.cellCount == 1, row.controlValues.count == row.controlRoles.count else { return false }
-                  switch row.rowIndex {
-                  case 0, 8: return row.controlRoles == ["AXCheckBox"]
-                  case 17: return row.controlRoles == ["AXPopUpButton"]
+                  switch row.observedLabel {
+                  case "Sync:", "MixLock:": return row.controlRoles == ["AXCheckBox"]
+                  case "Freeze:": return row.controlRoles == ["AXPopUpButton"]
                   default: return row.controlRoles == ["AXSlider", "AXSlider"]
                   }
               }),
