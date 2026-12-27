@@ -38,9 +38,10 @@ struct Issue1984OfflineEditionTests {
 
     @Test func kernelInventoryCountsLiveExecutablesByBundle() {
         let desktop = Self.desktop, studio = Self.studio
-        let bundles: [Int32: String] = [31: desktop, 32: studio, 33: desktop, 34: "org.other"]
+        let bundles = ["Logic Pro.app": desktop, "Logic Pro Creator Studio.app": studio,
+                       "Alternate.app": desktop, "Foreign.app": "org.other"]
         func inventory(_ lines: String) -> [String]? {
-            ProcessUtils.runningLogicBundleIDs(from: lines) { bundles[$0] == $1 }
+            ProcessUtils.runningLogicBundleIDs(from: lines, registered: []) { bundles[$0.lastPathComponent] }
         }
         let one = "31 /Applications/Logic Pro.app/Contents/MacOS/Logic Pro"
         let two = "32 /Applications/Logic Pro Creator Studio.app/Contents/MacOS/Logic Pro Creator Studio"
@@ -50,15 +51,14 @@ struct Issue1984OfflineEditionTests {
         #expect(inventory(renamed) == [desktop])
         #expect(inventory(one + "\n" + renamed) == [desktop, desktop])
         #expect(inventory("34 /tmp/Foreign.app/Contents/MacOS/Logic Pro") == [])
-        #expect(inventory("35 /Applications/Quit.app/Contents/MacOS/Logic Pro") == [])
+        #expect(inventory("35 /Applications/Quit.app/Contents/MacOS/Logic Pro") == nil)
         #expect(inventory("36 /usr/bin/other") == [])
         #expect(inventory("") == nil)
     }
 
     @Test func unresolvedLiveLogicMakesInventoryUnavailable() {
-        // Model a Logic name with a permanently live PID whose executable has no app bundle (launchd).
         let lines = "36 /usr/bin/other\n1 /Volumes/Missing.app/Contents/MacOS/Logic Pro"
-        #expect(ProcessUtils.runningLogicBundleIDs(from: lines) == nil)
+        #expect(ProcessUtils.runningLogicBundleIDs(from: lines, registered: [1], bundleID: { _ in nil }) == nil)
     }
 
     @Test func unavailableTableCannotProveDocumentsClosedOrAuthorizeSave() async {
@@ -79,8 +79,8 @@ struct Issue1984OfflineEditionTests {
         let copy = dir.appendingPathComponent("Edited.logicx")
         let logic = Base.FakeLogic()
         let live = OfflineProjectEditor.Session.live(router: ChannelRouter(), running: {
-            ProcessUtils.runningLogicBundleIDs(from: "31 /Applications/Renamed.app/Contents/MacOS/Logic Pro") {
-                $0 == 31 && $1 == Self.desktop
+            ProcessUtils.runningLogicBundleIDs(from: "31 /Applications/Renamed.app/Contents/MacOS/Logic Pro", registered: []) {
+                $0.lastPathComponent == "Renamed.app" ? Self.desktop : nil
             }
         }, target: { Self.studio }, script: { source in
             guard source.contains(Self.desktop) else { return nil }
@@ -170,9 +170,8 @@ private extension OfflineProjectEditor {
             let bundle = try Issue1906OfflineEditorTests.makeProject(
                 in: dir, name: target.deletingPathExtension().lastPathComponent)
             let identity = try itemID(bundle, directory: true)
-            var recovery: [String: String]?
             return await roundTrip(target: bundle, targetID: identity, ops: ops, expected: expected,
-                                   session: session, verified: &verified, recovery: &recovery)
+                                   session: session, verified: &verified)
         } catch {
             return ([:], "Could not prepare test project: \(error)", false)
         }

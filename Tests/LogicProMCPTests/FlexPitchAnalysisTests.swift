@@ -266,7 +266,7 @@ extension FlexPitchAnalysisTests {
 }
 
 extension FlexPitchAnalysisTests {
-    @Test func cancellationAfterWriteClosesAndObservesRecovery() async throws {
+    @Test func cancellationAfterWriteClosesAndKeepsCopy() async throws {
         typealias Base = Issue1906OfflineEditorTests
         let (dir, scratch) = try Base.tempDir()
         defer { scratch.remove() }
@@ -287,12 +287,12 @@ extension FlexPitchAnalysisTests {
                 return opened
             }
             let result = await OfflineProjectEditor.run(request, session: session)
-            return !result.success && result.json["write_attempted"] as? Bool == true &&
-                result.json["copy_project_data_restored"] as? Bool == true
+            return !result.success && result.json["error"] as? String == "timeout" &&
+                (result.json["copy_retained"] as? Bool ?? false) && result.json["path"] as? String == target.path
         }
         #expect(await task.value)
         #expect(logic.log == ["open", "close"])
-        #expect(try OfflineProjectEditor.load(target).bytes == original.bytes)
+        #expect(try OfflineProjectEditor.load(target).bytes != original.bytes)
         #expect(try OfflineProjectEditor.load(source).bytes == original.bytes)
     }
 }
