@@ -543,6 +543,7 @@ extension AccessibilityChannel {
         let beforePopups: AXUIElement? = AXLogicProElements.appRoot(runtime: runtime).flatMap {
             AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: ax)
         }
+        OperationTraceContext.current?.reserveMenuCleanup?()
         return await WholeMixer.withView(runtime: runtime, timing: timing, refusing: { hint, restored in
             refuse(.elementNotFound, hint, ["mixer_view_restored": restored, "aux_selection_refused": true])
         }, body: connect)
@@ -726,6 +727,15 @@ extension AccessibilityChannel {
                 return await leave(.readbackUnavailable, "The approval snapshot could not be encoded.")
             }
             let digest = AuxBus.digest(encoded)
+            #if FAULT_TEST_SEAM
+            // Compare preview and commit without recording project paths or track names.
+            if execution.claim == nil || execution.hash != digest {
+                let fields = ["session", "key", "request", "project", "window", "source", "bus",
+                              "headers", "strips", "routes", "tracks", "offered"]
+                let parts = zip(fields, evidence).map { $0.0 + "=" + AuxBus.digest(Data($0.1.utf8)) }
+                OperationTraceContext.traceMenuProbe("aux_plan_" + parts.joined(separator: ","))
+            }
+            #endif
             extras["will_create_aux"] = creating
             extras["source_name"] = before[source].name
             extras["source_output_before"] = before[source].outputAssignment?.json

@@ -19,6 +19,7 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         activate: @escaping @Sendable () -> Bool = { true }
     ) async -> ChannelResult {
+        OperationTraceContext.current?.reserveMenuCleanup?()
         let origin = markerListOrigin(runtime: runtime, listWasOpen: true)
         let closedBox = paneBox(.library, runtime: runtime).flatMap { isOn($0, runtime: runtime) == false ? $0 : nil }
         let result = await readLibraryList(runtime: runtime, activate: activate)

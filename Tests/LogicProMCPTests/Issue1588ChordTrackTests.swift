@@ -750,6 +750,28 @@ struct Issue1588ChordTrackTests {
         #expect(fake.quality == "major")
     }
 
+    @Test func creationAlreadyShowingRequestedChordDoesNotRepressRoot() async {
+        let fake = ChordFake()
+        let body = decode(await write(fake, ["bar": "3", "root": "C", "quality": "major"]).message)
+        #expect(body["state"] as? String == "A")
+        #expect(body["observed"] as? String == "c major")
+        #expect(fake.itemPresses == 1) // Bass only.
+    }
+
+    @Test func delayedRootPublicationDoesNotRepeatPress() async {
+        let fake = ChordFake()
+        fake.noteFault = "stale"
+        let result = await AccessibilityChannel.defaultWriteChord(params: ["bar": "5", "root": "D", "quality": "major"],
+            runtime: fake.runtime(), mouse: fake.mouse(), drive: fake.drive(), canPostEvents: { true },
+            sleep: { delay in
+                if delay == 100_000_000, fake.itemPresses == 1, let button = fake.rootButton {
+                    fake.b.setAttribute(button, kAXDescriptionAttribute as String, "근음, D")
+                }
+            })
+        #expect(decode(result.message)["state"] as? String == "A")
+        #expect(fake.itemPresses == 2)
+    }
+
     @Test func reorderedBassPreservesSpelling() async {
         let fake = ChordFake()
         fake.noteFault = "bass"

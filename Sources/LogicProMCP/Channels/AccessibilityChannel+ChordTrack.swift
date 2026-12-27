@@ -1106,8 +1106,27 @@ extension AccessibilityChannel {
             }
         }
         var steps: [String] = [] { didSet { extras["steps_confirmed"] = steps } }
-        guard await pickNote(AXLocalePolicy.chordEditorRootNote, witness: AXLocalePolicy.chordTrackNoChordMenuItem,
-                             witnessIndex: 17, note: request.root), shownRoot() == request.root else {
+        // Creation can already have produced exactly the requested chord.
+        // Require both the lane and its anchored editor before omitting a redundant press.
+        let alreadyShown = occupants.isEmpty && observation["expected"] as? String == request.expectedName
+            && shownRoot() == request.root && OperationTraceContext.canPrepareMenu
+        let picked = alreadyShown ? false : await pickNote(
+            AXLocalePolicy.chordEditorRootNote, witness: AXLocalePolicy.chordTrackNoChordMenuItem,
+            witnessIndex: 17, note: request.root)
+        var root = shownRoot()
+        // The lane can publish the created chord before the held editor updates its button.
+        for _ in 0..<5 {
+            guard picked, root != request.root, OperationTraceContext.canPrepareMenu,
+                  !ambiguousOpening, sameWindow(), drive.frontmost() else { break }
+            await sleep(100_000_000)
+            root = shownRoot()
+        }
+        guard alreadyShown || picked, root == request.root else {
+            extras["root_press_attempted"] = picked
+            extras["root_button_descriptions"] = controls(role: kAXButtonRole as String).compactMap {
+                AXHelpers.getDescription($0, runtime: runtime.ax)
+            }
+            extras["editor_observation"] = observation
             return await refuse(.axWriteFailed, "Root selection was not verified.")
         }
         steps.append("root")

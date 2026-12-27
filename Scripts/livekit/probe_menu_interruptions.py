@@ -427,21 +427,56 @@ class LiveMenu(Probe):
         inspector = self.inside(9, "AXGroup", "mixerInspectorContext")
         if inspector is None or self.read_regions_selected() != 1:
             raise RuntimeError("expected one region and its inspector")
-        for level in ("regionHelpKeyword", "quantizeModePopupValue", None):
-            buttons = [(e, self.get(e, "AXDescription") or "") for e, _ in self.ax.walk(inspector, 7)
-                       if self.get(e, "AXRole") == "AXButton"]
-            values = [d.partition(", ")[2] for _, d in buttons
-                      if ", " in d and label_matches(d.partition(", ")[0], LABELS["quantizeModePopupValue"])]
-            if values:
-                value, = values
-                return dict(grid=value.strip(), regions=self.read_regions(), selected=self.read_regions_selected())
-            if level is None:
-                raise RuntimeError("unreadable quantize grid")
-            if level == "regionHelpKeyword" and any(label_matches(d, LABELS["quantizeModePopupValue"]) for _, d in buttons):
-                continue
-            button, = [e for e, d in buttons if label_matches(d, LABELS[level])]
+        def children(e, role):
+            return [x for x in self.ax.children(e) if self.get(x, "AXRole") == role]
+
+        def matches(e, key):
+            return (self.get(e, "AXRole") == "AXButton"
+                    and label_matches(self.get(e, "AXDescription") or "", LABELS[key]))
+
+        def describe(e):
+            return dict(role=self.get(e, "AXRole"), description=self.get(e, "AXDescription"),
+                        value=self.get(e, "AXValue"), frame=self.ax.frame(e))
+
+        pressed = set()
+        for _ in range(3):
+            self.note(grid_candidates=[describe(e) for e, _ in self.ax.walk(inspector, 7)
+                       if matches(e, "regionHelpKeyword") or matches(e, "quantizeModePopupValue")
+                       or (self.get(e, "AXRole") == "AXButton" and label_matches(
+                           (self.get(e, "AXDescription") or "").partition(", ")[0], LABELS["quantizeModePopupValue"]))])
+            lists = children(inspector, "AXList")
+            if len(lists) != 1:
+                raise RuntimeError(f"Inspector lists={len(lists)}")
+            sections = [(header, button) for group in children(lists[0], "AXGroup")
+                        for header in children(group, "AXGroup") for button in children(header, "AXButton")
+                        if matches(button, "regionHelpKeyword") and any(
+                            (self.get(t, "AXValue") or "").strip().casefold().startswith(
+                                self.get(button, "AXDescription").casefold()) for t in children(header, "AXStaticText"))]
+            if len(sections) != 1:
+                raise RuntimeError(f"Region sections={len(sections)}, see grid_candidates")
+            header, button = sections[0]
+            controls = [e for e in self.ax.children(header) if e != button and self.get(e, "AXRole") != "AXStaticText"]
+            level = "region"
+            if controls:
+                indices = [i for i, e in enumerate(controls) if matches(e, "quantizeModePopupValue")]
+                if len(indices) != 1:
+                    raise RuntimeError(f"Quantize headings={len(indices)}, see grid_candidates")
+                level = "quantize"
+                i = indices[0]
+                button = controls[i]
+                if i+1 < len(controls) and self.get(controls[i+1], "AXRole") == "AXGroup":
+                    buttons = children(controls[i+1], "AXButton")
+                    parts = [(self.get(e, "AXDescription") or "").partition(", ") for e in buttons]
+                    values = [v.strip() for d, _, v in parts if v.strip() and label_matches(d, LABELS["quantizeModePopupValue"])]
+                    if len(buttons) != 2 or len(values) != 1 or self.read_regions_selected() != 1:
+                        raise RuntimeError(f"unverified Region grid {parts}")
+                    return dict(grid=values[0], regions=self.read_regions(), selected=1)
+            if level in pressed or self.get(button, "AXEnabled") == 0:
+                raise RuntimeError(f"cannot expand {level}")
+            pressed.add(level)
             self.ax.perform(button, "AXPress")
             time.sleep(.5)
+        raise RuntimeError("unreadable quantize grid")
 
     def patches(self):
         # Read Logic 13's Browser without selecting a patch or walking thousands of rows.
@@ -457,7 +492,7 @@ class LiveMenu(Probe):
             toggle, = [e for e in controls(self.window()) if self.get(e, "AXIdentifier") == "replaceOnSelectionButton"]
             table, = [e for e in controls(self.get(toggle, "AXParent")) if self.get(e, "AXRole") == "AXTable"]
             previous = 0
-            for _ in range(8):
+            for attempt in range(8):
                 rows = self.get(table, "AXRows") or []
                 if rows and len(rows) == previous:
                     def read(i):
@@ -469,7 +504,16 @@ class LiveMenu(Probe):
                                 [level, self.get(e, "AXRole"), self.get(e, "AXDescription"),
                                  self.get(e, "AXValue")] for e, level in cells])
                         return name
-                    return patch_prefix(len(rows), read)
+                    try:
+                        return patch_prefix(len(rows), read)
+                    except RuntimeError:
+                        # Logic can retire every row while keeping the same count.
+                        # Reacquire the entire prefix, never splice generations.
+                        if attempt == 7:
+                            raise
+                        previous = 0
+                        time.sleep(.35)
+                        continue
                 previous = len(rows)
                 time.sleep(.7)
             raise RuntimeError("patch table did not settle")
@@ -910,6 +954,10 @@ class MenuRun(LiveMenu):
         if not same:
             if self.prepared:
                 self.discard()
+            if op in ("mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified") and self.server:
+                # A poller attached to the previous copy can revoke the new
+                # receipt on its first window observation.
+                self.stop_server()
             if op != "project.new":
                 shutil.copytree(FIXTURE, self.copy)
             self.open_fixture(op == "project.new")
@@ -1406,6 +1454,66 @@ def case_order(selected):
 
 
 def check_edges():
+    def node(role, label="", *children, value=None):
+        return dict(AXRole="AX"+role, AXDescription=label, AXValue=value, children=children)
+    region = LABELS["regionHelpKeyword"]["canonical"]
+    quantize = LABELS["quantizeModePopupValue"]["canonical"]
+    grid = node("Group", "", node("Button", quantize+", Off"), node("Button"))
+    header = node("Group", "", node("Button", region), node("StaticText", value=region+": Test"),
+                  node("Button", quantize), grid)
+    other = node("Group", "", node("Button", region), node("Button", quantize+", Wrong"))
+    inspector = node("Group", "", node("List", "", node("Group", "", other, header)))
+    class GridReader:
+        ax = None
+        get = staticmethod(dict.get)
+        inside = lambda self, *args: inspector
+        read_regions_selected = lambda self: 1
+        read_regions = lambda self: ["Test"]
+        note = lambda self, **kwargs: None
+        children = lambda self, e: e["children"]
+        frame = lambda self, e: (0, 0, 10, 10)
+        def walk(self, e, depth):
+            yield e, depth
+            for child in self.children(e):
+                yield from self.walk(child, depth-1)
+    reader = GridReader()
+    reader.ax = reader
+    assert LiveMenu.grid(reader)["grid"] == "Off"
+    inspector["children"][0]["children"][0]["children"] += (header,)
+    try:
+        LiveMenu.grid(reader)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("accepted ambiguous Region sections")
+
+    from unittest.mock import patch
+    table = node("Table")
+    toggle = node("Button")
+    toggle.update(AXIdentifier="replaceOnSelectionButton", AXParent=node("Group", "", table))
+    reader.window = lambda: node("Window", "", toggle)
+    reader.set_pane = lambda *_: None
+    stale_rows = [node("Row"), node("Row", "", node("StaticText", value="old")), node("Row"), node("Row")]
+    new_rows = [node("Row"), node("Row", "", node("StaticText", value="new")),
+                node("Row", "", node("StaticText", value="two")), node("Row")]
+    generations = iter([stale_rows, stale_rows, new_rows, new_rows])
+    reader.get = lambda e, key: next(generations) if key == "AXRows" else e.get(key)
+    with patch.object(time, "sleep"):
+        assert LiveMenu.patches(reader) == ["new", "two"]
+
+    class AuxSetup:
+        prepared = None
+        server = object()
+        copy = Path("test.logicx")
+        def stop_server(self):
+            self.server = None
+        def open_fixture(self, apart):
+            assert self.server is None
+        def parameters(self, op, prepared):
+            assert not prepared
+    with patch.object(shutil, "copytree"):
+        for op in ("mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified"):
+            MenuRun.prepare(AuxSetup(), op)
     reader = type("Reader", (), {"get": staticmethod(dict.get)})()
     assert window_count(reader, [dict(AXRole="AXWindow"), dict(AXRole="AXHelpTag")]) == 1
     assert window_count(reader, [dict(AXRole="AXWindow"), dict(AXRole="AXMenu"), {}]) == 3

@@ -85,6 +85,7 @@ extension AccessibilityChannel {
         params: [String: String], runtime: AXLogicProElements.Runtime = .production,
         timing: MixerPopupTiming = .live, compensatingRepair: Bool = false
     ) async -> ChannelResult {
+        OperationTraceContext.current?.reserveMenuCleanup?()
         let ax = runtime.ax
         var extras: [String: Any] = ["operation": "mixer.remove_aux_bus_verified", "write_attempted": false]
         func refuse(_ error: HonestContract.FailureError, _ hint: String, _ more: [String: Any] = [:]) -> ChannelResult {
