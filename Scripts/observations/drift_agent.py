@@ -278,6 +278,37 @@ def remember_failure(work, results, marker):
         marker.unlink()
 
 
+def post_transition(work, results, poster):
+    """Tool changes allow a retry. Only a changed cause or recovery warrants another notice."""
+    state = Path(WORKTREES, ".logic-drift-notice.json")
+    previous = json.loads(state.read_text()) if state.is_file() else {}
+    failed = next((json.loads(line.split(" ", 2)[2]) for line in reversed(results)
+                   if line.startswith("RESULT: FAIL ")), None)
+    if failed is None and work.get("unpublished"):
+        failed = {"failed_step": "publication", "reason": "unpublished"}
+    tree = Path(work["worktree"])
+    source = tree if (tree / ".git").exists() else Path(work["repo"])
+    try:
+        head = git_out("-C", str(source), "rev-parse", "HEAD")
+    except GitError:
+        head = None
+    cause = dict(logic=work["logic"], commit=head)
+    if failed is not None:
+        cause.update(locale=failed.get("locale"), step=failed.get("failed_step", "gate"),
+                     reason=failed.get("reason", "failed"))
+    if previous == cause:
+        return
+    recovery = "RECOVERED — " if failed is None and "step" in previous else ""
+    status = "UNPUBLISHED — " if work.get("unpublished") else ""
+    logic = work["logic"]
+    argv, env = buzz_command(f"{recovery}Logic {logic} drift on {work['branch']}: {status}{verdict(results, logic)}\n"
+                             + "\n".join(results))
+    reply = (poster or (lambda a, e: subprocess.run(a, env=dict(os.environ, **e))))(argv, env)
+    if getattr(reply, "returncode", 0):
+        raise RuntimeError("drift notification failed")
+    save_failure(state, cause)
+
+
 def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=None, lock=live_lock, poster=None):
     """Detect drift and answer it. 0: nothing to do, or answered. 10: deferred because Logic is busy."""
     if declared is None or installed_now is None:
@@ -320,23 +351,20 @@ def agent(declared, installed_now, dry_run=False, repo=REPO, out=print, runner=N
                     saved["announced"] = True
                     save_failure(marker, saved)
                 return 10
-        if runner is None:
-            state = pending(work)
-            if state:
-                out(f"agent: resuming {work['branch']} ({state})")
-                work = resume(work, state)
-        results = (runner or run_plan)(work, out)
+        try:
+            if runner is None:
+                state = pending(work)
+                if state:
+                    out(f"agent: resuming {work['branch']} ({state})")
+                    work = resume(work, state)
+            results = (runner or run_plan)(work, out)
+        except (OSError, GitError, ValueError) as error:
+            work["unpublished"] = True
+            results = [campaign.result_line("FAIL", {"failed_step": "recovery", "reason": str(error)})]
+        post_transition(work, results, poster)
         remember_failure(work, results, marker)
-    except (OSError, GitError, ValueError) as error:
-        work["unpublished"] = True
-        results = [campaign.result_line("FAIL", {"failed_step": "recovery", "reason": str(error)})]
     finally:
         lock.release(pid=os.getpid())
-    logic = f"{installed_now[0]} ({installed_now[1]})"
-    status = "UNPUBLISHED — " if work.get("unpublished") else ""
-    argv, env = buzz_command(f"Logic {logic} drift on {work['branch']}: {status}{verdict(results, logic)}\n"
-                             + "\n".join(results))
-    (poster or (lambda a, e: subprocess.run(a, env=dict(os.environ, **e))))(argv, env)
     # Not published (push or pull request failed) is a failed run, whatever the RESULT lines say.
     return 1 if work.get("unpublished") else 0
 
@@ -437,7 +465,9 @@ def payload(line, logic):
                                                    for k, n in holds.items())
                 and isinstance(gaps, list) and all(isinstance(g, str) and g for g in gaps)
                 and campaign.valid_cells(cells)):
-            complete = not holds and not gaps and cells["current"] > 0 and not any(cells[k] for k in campaign.GAPS)
+            complete = (not holds and not gaps and cells["current"] > 0 and not any(cells[k] for k in campaign.GAPS)
+                        and data.get("atlas") != "first_reading" and not data.get("atlas_missing")
+                        and not data.get("remeasure"))
             if complete == (status == "PASS"):
                 return data
     except (KeyError, TypeError, ValueError):

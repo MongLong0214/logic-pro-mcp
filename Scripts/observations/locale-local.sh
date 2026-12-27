@@ -19,7 +19,7 @@ head=$(git rev-parse HEAD)
 printf '%s' "$head" > "$stamp"
 swift build -c release -j 4 --product LogicProMCP --force-resolved-versions \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __lpm_commit -Xlinker "$stamp"
-# Refuse the entire batch before changing the first language if any pair is missing.
+# A missing pair starts a first reading. Reject malformed or incomplete inputs up front.
 python3 -B - "${locales[@]}" <<'PY'
 import sys
 sys.path.insert(0, 'Scripts/observations')

@@ -14,6 +14,8 @@ struct Spec: Decodable {
         let identifier: String?
         let pick: Bool?
         let deferredTitle: String?
+        let setupTitles: [String]?
+        let settingsGroup: String?
     }
     let surface: String
     let identity: SurfaceIdentity
@@ -165,7 +167,25 @@ func menuTitle(_ item: AXUIElement) -> String? {
 }
 
 /// A shortcut must still be unique and lead to the same leaf as the earlier menu census.
-func menuPath(_ command: Spec.Open) -> [AXUIElement]? {
+func setupItems(_ command: Spec.Open) -> [AXUIElement]? {
+    guard let titles = command.setupTitles, titles.count == 2, let bar = menuBarRoot(),
+          let group = resolveMenuPath(command.path, bar: bar, children: menuChildren,
+                                      role: role, title: menuTitle)?.last,
+          let menus = menuChildren(group), menus.count == 1,
+          let items = menuChildren(menus[0]) else { return nil }
+    let matches = items.filter { titles.contains(menuTitle($0) ?? "") }
+    guard matches.count == 2, !CFEqual(matches[0], matches[1]),
+          matches.compactMap(menuTitle).sorted() == titles.sorted(),
+          matches.allSatisfy({ str($0, kAXIdentifierAttribute as String) == command.identifier })
+    else { return nil }
+    return matches
+}
+
+func menuPath(_ command: Spec.Open, candidate: AXUIElement?) -> [AXUIElement]? {
+    if let candidate {
+        guard setupItems(command)?.contains(where: { CFEqual(candidate, $0) }) == true else { return nil }
+        return [candidate]
+    }
     guard let bar = menuBarRoot(),
           let chain = resolveMenuPath(command.path, bar: bar, children: menuChildren, role: role, title: menuTitle),
           let leaf = chain.last else { return nil }
@@ -226,13 +246,13 @@ func ownedButton(_ button: AXUIElement, on root: AXUIElement) -> Bool {
     return false
 }
 
-func closeSurface(_ target: AXSurface, stillMatched: () -> Bool,
+func closeSurface(_ target: AXSurface, closeOnly: Bool = false, stillMatched: () -> Bool,
                   stillPresent: () -> Bool, permitted: (AXUIElement) -> Bool) -> String? {
     let root = target.element
     let prior = failures.strict
     func resolve() -> (AXUIElement, String)? {
         dismissal(identifier: target.root.identifier, same: { CFEqual($0, $1) },
-                  cancel: { element(root, "AXCancelButton") },
+                  cancel: { closeOnly ? nil : element(root, "AXCancelButton") },
                   named: { panelCancel(root) }, close: { element(root, kAXCloseButtonAttribute as String) },
                   matchesDefault: { button in
                       guard let commit = element(root, kAXDefaultButtonAttribute as String) else { return false }
@@ -274,7 +294,7 @@ func closedSurfaces(_ name: String) -> [AXSurface]? {
     return current
 }
 
-func openCommand(_ command: Spec.Open) -> Bool? {
+func openCommand(_ command: Spec.Open, candidate: AXUIElement? = nil) -> Bool? {
     func ready() -> Bool {
         identity.confirm(app)
         guard app.isActive, let windows = surfaces(""), windows.count == 1,
@@ -282,7 +302,7 @@ func openCommand(_ command: Spec.Open) -> Bool? {
         return true
     }
     let prior = failures.strict
-    return invokeMenu(pick: command.pick == true, deferred: command.deferredTitle != nil, resolve: { menuPath(command) },
+    return invokeMenu(pick: command.pick == true, deferred: command.deferredTitle != nil, resolve: { menuPath(command, candidate: candidate) },
                       same: { CFEqual($0, $1) }, popups: popupNumbers, submenu: { item in
         guard let contents = children(item), contents.count == 1, let menu = contents.first,
               role(menu) == "AXMenu" else { return nil }
@@ -317,6 +337,45 @@ func openCommand(_ command: Spec.Open) -> Bool? {
         let action = pick ? "AXPick" : kAXPressAction as String
         return AXUIElementPerformAction(leaf, action as CFString) == .success
     }, wait: { Thread.sleep(forTimeInterval: 0.05) })
+}
+
+// The product also distinguishes Setup from Settings by the window opened.
+// Never retry unless the original fixture alone is back after a verified close.
+func openPlannedSurface(_ plan: Spec) -> Bool? {
+    guard plan.open.setupTitles != nil else {
+        let success = openCommand(plan.open)
+        Thread.sleep(forTimeInterval: plan.settle)
+        return success
+    }
+    guard plan.surface == "system.midi", let group = plan.open.settingsGroup, !group.isEmpty,
+          let items = setupItems(plan.open) else { return false }
+    for item in items {
+        guard let pressed = openCommand(plan.open, candidate: item), pressed else { return nil }
+        Thread.sleep(forTimeInterval: plan.settle)
+        func appeared() -> AXSurface? {
+            guard let windows = closedSurfaces(plan.surface), windows.count == 2 else { return nil }
+            return windows.first { !CFEqual(project, $0.element) }
+        }
+        guard let window = appeared() else { return nil }
+        if plan.identity.matches(window.root) { return true }
+        guard window.root.role == "AXWindow", let subrole = window.root.subrole,
+              ["AXDialog", "AXFloatingWindow"].contains(subrole),
+              window.root.title?.contains(group) == true, !SurfaceIdentity.isFilePanel(window.root.identifier)
+        else { return nil }
+        func retained() -> Bool {
+            guard let current = appeared() else { return false }
+            return CFEqual(window.element, current.element) && window.root == current.root
+        }
+        guard let method = closeSurface(window, closeOnly: true, stillMatched: retained,
+                                        stillPresent: retained, permitted: { _ in true }) else { return nil }
+        failures.gaps.append("Settings sibling dismissed by " + method)
+        guard (0..<12).contains(where: { _ in
+            Thread.sleep(forTimeInterval: 0.5)
+            guard let now = closedSurfaces(plan.surface) else { return false }
+            return now.count == 1 && CFEqual(now[0].element, project)
+        }) else { return nil }
+    }
+    return false
 }
 
 let arguments = CommandLine.arguments
@@ -357,9 +416,7 @@ guard arguments.count == 2, let data = FileManager.default.contents(atPath: argu
 var actions = DismissalEvidence<AXUIElement>(spec.identity)
 var result = navigate(expecting: spec.identity, same: { CFEqual($0, $1) },
                       surfaces: { closedSurfaces(spec.surface) }, open: {
-    let success = openCommand(spec.open)
-    Thread.sleep(forTimeInterval: spec.settle)
-    return success
+    openPlannedSurface(spec)
 }, read: { surface in
     func descendantRole(_ item: AXUIElement) -> String {
         attribute(item, "AXRole", optional: true) as? String ?? "?"

@@ -544,6 +544,22 @@ for rows in ([parent, child], [dict(ROWS[0], identifier="_recentItemRequested:")
 # These are the menu leaves and identifying rows of the November 18 and 20
 # captures at 025150fd. A repeat campaign prunes those files before checks.
 # Only the key equivalent is simulated here: older captures did not include it.
+setup = by_id["control_surface_setup"]
+for locale, group, names in (("ko-KR", "컨트롤 서피스", ["설정…"] * 2),
+                             ("ja-JP", "コントロールサーフェス", ["設定…"] * 2),
+                             ("zh-CN", "控制表面", ["设定…", "设置…"]),
+                             ("zh-TW", "控制表面", ["設定⋯"] * 2),
+                             ("en-US", "Control Surfaces", ["Setup…"])):
+    prefix = f"AXMenuBar/AXMenuBarItem[Logic Pro]/AXMenu/AXMenuItem[{group}]"
+    siblings = [dict(surface="arrange.menus", role="AXMenuItem", title=name, identifier="globalMenuItemCall:",
+                     path=prefix + f"/AXMenu/AXMenuItem[{name}]") for name in names]
+    unrelated = dict(siblings[0], path=siblings[0]["path"].replace(group, "Other"))
+    for items, valid in ((siblings + [unrelated], True), ([unrelated], False), (siblings * 3, False)):
+        spec, why = evidence.open_spec(setup, dict(host=dict(locale=locale), census=items), projection)
+        case(f"{locale} requires the Control Surfaces parent and only its known siblings",
+             bool(spec) == valid and (not valid or (spec["open"]["path"].startswith(prefix)
+             and (len(names) == 1 or spec["open"]["setupTitles"] == names))), why)
+
 samples = json.loads((OBS / "tests/navigation-menu-fixtures.json").read_text(encoding="utf-8"))
 canon = load(HERE / "logic_canon.py", "menu_marker_canon")
 case("the fixtures cover the supported locales", set(samples) == set(projection["supported_locales"]))

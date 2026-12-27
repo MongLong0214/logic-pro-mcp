@@ -16,7 +16,7 @@
   {"id": "go_to_position", "surface": "arrange.locators", "open": [{"label": "goToPositionMenuItem", "identifier": "globalMenuItemCall:"}],
    "identity": {"role": "AXWindow", "subrole": "AXFloatingWindow", "identifier": "_NS:55", "title": "goToPositionDialogTitle",
     "control": {"role": "AXButton", "identifier": "_NS:73"}, "cancel": {"role": "AXButton", "identifier": "_NS:64"}}},
-  {"id": "control_surface_setup", "surface": "system.midi", "open": [{"label": "controlSurfaceSetupMenuItem", "identifier": "globalMenuItemCall:"}],
+  {"id": "control_surface_setup", "surface": "system.midi", "open": [{"label": "controlSurfaceSetupMenuItem", "under": "controlSurfacesMenuItem", "bar": "applicationMenuBarItem", "identifier": "globalMenuItemCall:"}],
    "identity": {"role": "AXWindow", "subrole": "AXStandardWindow", "title": "controlSurfaceSetupWindowTitle",
     "control": {"role": "AXTable", "identifier": "_NS:47", "count": 2}, "witnesses": [{"role": "AXDisclosureTriangle", "identifier": "_NS:102", "count": 2}]}},
   {"id": "step_input_keyboard", "surface": "editor.step", "open": [{"label": "showStepInputKeyboardMenuItem", "identifier": "globalMenuItemCall:", "under": "windowMenuBar", "contains": true}],

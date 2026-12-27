@@ -495,14 +495,41 @@ campaigns = []
 _b, _d, missing = atlas_inputs("ko-KR", binary=False)
 case("a missing probe binary names its path", missing and ".build/release/LogicProMCP" in missing, missing)
 _b, _d, missing = atlas_inputs("ja-JP", fixtures=("logic-13.0-desktop-ko-track-headers.json",))
-case("a locale with no repo baselines names LOGIC_MCP_ATLAS_BASELINES",
-     missing and "LOGIC_MCP_ATLAS_BASELINES" in missing, missing)
+case("a new locale needs no existing pair", _b and _d is None and missing is None, missing)
 binary, directory, missing = atlas_inputs("ko-KR", fixtures=(
     "logic-12.x-desktop-ko-track-headers.json", "logic-13.0-desktop-ko-track-headers.json",
     "logic-12.x-desktop-ko-control-bar.json", "logic-12.x-desktop-en-control-bar.json"))
 case("without the env var the repo's newest same-language baselines are used",
      missing is None and binary.endswith(".build/release/LogicProMCP") and sorted(os.listdir(directory))
      == ["logic-12.x-desktop-ko-control-bar.json", "logic-13.0-desktop-ko-track-headers.json"], (missing, directory))
+
+candidate = campaigns[1]
+candidate.candidate_root = candidate.source / ".build/atlas-candidates/ja-JP"
+candidate.candidate_root.mkdir(parents=True)
+candidate.dirty = lambda: {"today-ja-JP-navigation-free.census.jsonl": "??"}
+candidate.projection = lambda: json.loads((HERE.parent / "docs/locale/ui-labels.json").read_text())
+menu = dict(host=dict(locale="ja-JP", version="13.0.1", build="7801.111.1", app="Logic Pro",
+                      process="vnode-v1:" + "a"*64),
+            census=[dict(surface="arrange.window", role="AXGroup", description="トラックヘッダ")])
+def snapshot(argv, **kwargs):
+    scope = argv[argv.index("--ax-snapshot-scope")+1]
+    doc = dict(locale="ja-JP", logicVersion="13.0.1", capturedFrom="ax", root=dict(role="AXGroup"),
+               scope="コントロールバー" if scope == "control-bar" else scope)
+    return subprocess.CompletedProcess(argv, 0, json.dumps(doc))
+with patch.object(engine.census_evidence, "load", return_value=menu), \
+        patch.object(engine.census_evidence, "retained_menu"), patch.object(subprocess, "run", side_effect=snapshot):
+    candidate.atlas()
+dest = candidate.candidate_root / "13.0.1-7801.111.1"
+case("both real scope requests leave a durable candidate outside the scratch checkout",
+     candidate.facts["atlas"] == "first_reading" and sorted(x.name for x in dest.iterdir()) ==
+     ["control-bar.json", "track-headers.json"])
+root, log, plan = fixture()
+def first_only(self):
+    self.facts.update(atlas="first_reading", atlas_reason="first reading, nothing to compare")
+with patch.object(engine.Campaign, "atlas", first_only):
+    result, facts, _, _ = run(engine, root, plan)
+case("first reading completes the campaign but cannot pass", result == "HOLD"
+     and facts["reason"] == "first reading, nothing to compare" and logged(log) == list(STEPS), facts)
 
 for item in campaigns:
     if item.atlas_directory:
@@ -519,8 +546,10 @@ for fault in ("missing", "pair", "commit", "version", "valid"):
 if [ "$1" = --version ]; then echo 3.23.1; else echo '{"outcome":"diffed","remeasure":{}}'; fi
 """)
         binary.chmod(0o755)
-    if fault != "pair":
-        shutil.copytree(HERE.parent / "Tests/Fixtures/AX", root / "Tests/Fixtures/AX")
+    shutil.copytree(HERE.parent / "Tests/Fixtures/AX", root / "Tests/Fixtures/AX")
+    if fault == "pair":
+        for path in (root / "Tests/Fixtures/AX").glob("*-ko-control-bar.json"):
+            path.unlink()
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
     original_run = subprocess.run
     def version_source(command, *args, **kwargs):

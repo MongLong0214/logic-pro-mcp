@@ -274,7 +274,7 @@ def measured_menu_path(strategy, census, labels):
     return row["path"], ""
 
 
-def resolve(strategy, census, labels, menu_titles=None):
+def resolve(strategy, census, labels, menu_titles=None, *, candidates=None):
     """`(path, why)`: the unique menu path a strategy names in this census, else None and the reason."""
     # Only select commands from the same projection that may supply labels.
     # open_spec still checks shortcut uniqueness against all available rows.
@@ -316,6 +316,8 @@ def resolve(strategy, census, labels, menu_titles=None):
             hits.append(r["path"])
     else:
         return None, "a strategy names a label, an identifier or a shortcut"
+    if candidates is not None:
+        candidates.extend(hits)
     if len(hits) == 1:
         return hits[0], ""
     return None, f"{len(hits)} menu items match {json.dumps(strategy, ensure_ascii=False)}"
@@ -524,7 +526,22 @@ def open_spec(step, census, labels, menu_titles=None):
             "depth": step.get("depth", 10)}
     reasons = []
     for strategy in step["open"]:
-        path, why = resolve(strategy, census, labels, menu_titles)
+        hits = []
+        path, why = resolve(strategy, census, labels, menu_titles, candidates=hits)
+        # In these menus Settings and Setup can even have identical AX paths.
+        # Bind the pair, leaving the decision to the live window identity check.
+        if (step.get("id") == "control_surface_setup" and strategy.get("under") == "controlSurfacesMenuItem"
+                and strategy.get("label") == "controlSurfaceSetupMenuItem" and len(hits) == 2
+                and census["host"]["locale"] in ("ja-JP", "ko-KR", "zh-CN", "zh-TW")):
+            parents = {hit.rsplit("/AXMenu/AXMenuItem[", 1)[0] for hit in hits}
+            names = [_titles(hit)[-1] for hit in hits]
+            settings = label_strings(labels, "controlSurfaceSettingsMenuItem")
+            if len(parents) == 1 and any(fold(name) in settings for name in names):
+                # The sibling dialog must identify the same localized settings group.
+                group = _titles(hits[0])[-2]
+                return {**spec, "open": {"kind": "menu-path", "path": parents.pop(),
+                                         "identifier": strategy["identifier"], "setupTitles": names,
+                                         "settingsGroup": group}}, ""
         if (not path and strategy.get("under") == "keyCommandsMenu"
                 and strategy.get("label") == "editAssignmentsMenuItem" and menu_titles):
             # Logic 13 materializes Edit Assignments only after the submenu opens.

@@ -290,6 +290,7 @@ class Campaign:
         self.atlas_directory = None
         self.atlas_command = None
         self.atlas_stamp = None
+        self.candidate_root = None
         self.navigate = navigate
         if evidence is not None and not os.fspath(evidence).strip():
             raise ValueError("empty replay evidence path")
@@ -641,6 +642,8 @@ class Campaign:
                 candidates = sorted(fixtures.glob(f"logic-*-desktop-{language}-{scope}.json"))
                 if candidates:
                     chosen.append(candidates[-1])
+        if not chosen and not override and fixtures.is_dir():
+            return str(binary), None, None
         if len(chosen) < 2:
             return str(binary), None, (f"no atlas baseline pair for {self.locale} at {fixtures}: "
                                        "set LOGIC_MCP_ATLAS_BASELINES")
@@ -669,6 +672,10 @@ class Campaign:
             raise Refusal("atlas", missing)
         self.atlas_stamp = Path(binary).stat()
         verify_binary(self.source, binary, self.start_commit)
+        if baselines is None:
+            self.candidate_root = self.source / ".build/atlas-candidates" / self.locale
+            self.candidate_root.mkdir(parents=True, exist_ok=True)
+            return
         self.atlas_command = (f"LOGIC_MCP_ATLAS_BASELINES={shlex.quote(baselines)} "
                               f"{shlex.quote(binary)} --probe-atlas-diff")
 
@@ -756,6 +763,55 @@ class Campaign:
                 gate = ["heavy"] if shutil.which("heavy") else []
                 self.step("precheck", shlex.join([*gate, "swiftc", "-typecheck", *sources]))
 
+    def first_reading(self):
+        """Use the fresh census for both the observed build and the localized rail name."""
+        paths = [p for p, status in self.dirty().items() if "D" not in status
+                 and p.endswith(f"-{self.locale}-navigation-free.census.jsonl")]
+        if len(paths) != 1:
+            raise Refusal("atlas", "expected one fresh menu census")
+        menu = census_evidence.load(Path(self.repo, paths[0]))
+        census_evidence.retained_menu(self.repo, menu)
+        host = menu["host"]
+        version, build = host["version"], host["build"]
+        if (host["locale"] != self.locale or not census_evidence.current_process(host)
+                or not all(re.fullmatch(r"[0-9]+(?:[.][0-9]+)*", v) for v in (version, build))):
+            raise Refusal("atlas", "invalid census identity")
+        labels = self.projection()
+        headers = census_evidence.label_strings(labels, "trackHeadersDescription")
+        rails = [row["description"] for row in menu["census"]
+                 if row["surface"] == "arrange.window" and row["role"] == "AXGroup"
+                 and census_evidence.fold(row.get("description")) in headers]
+        if len(rails) != 1:
+            raise Refusal("atlas", "expected one track-header group in the live census")
+        bar = census_evidence.label_strings(labels, "controlBarGroupLabel")
+        binary = self.source / ".build/release/LogicProMCP"
+        dest = self.candidate_root / f"{version}-{build}"
+        with tempfile.TemporaryDirectory(dir=self.candidate_root) as scratch:
+            for name, scope in (("track-headers", rails[0]), ("control-bar", "control-bar")):
+                self.check_atlas_binary()
+                command = [str(binary), "--ax-snapshot", "--ax-snapshot-scope", scope,
+                           "--ax-snapshot-locale", self.locale, "--ax-snapshot-version", version]
+                done = subprocess.run(command, cwd=self.repo, capture_output=True, text=True)
+                try:
+                    doc = json.loads(done.stdout)
+                except ValueError:
+                    doc = None
+                if (done.returncode or not isinstance(doc, dict) or doc.get("capturedFrom") != "ax"
+                        or doc.get("locale") != self.locale or doc.get("logicVersion") != version
+                        or not isinstance(doc.get("root"), dict) or doc["root"].get("role") != "AXGroup"
+                        or (doc.get("scope") != scope if name == "track-headers"
+                            else census_evidence.fold(doc.get("scope")) not in bar)):
+                    raise Refusal("atlas", f"invalid {name} snapshot from {binary}")
+                Path(scratch, name + ".json").write_text(done.stdout, encoding="utf-8")
+            # Publish a complete pair only. A rerun cannot replace the first candidate.
+            if not dest.exists():
+                Path(scratch).rename(dest)
+            elif not all((dest / f"{name}.json").is_file() for name in ("track-headers", "control-bar")):
+                raise Refusal("atlas", f"incomplete candidate at {dest}")
+        self.facts.update(atlas="first_reading", atlas_candidate=str(dest.relative_to(self.source)),
+                          atlas_reason="first reading, nothing to compare")
+        self.out(f"== atlas: first reading, nothing to compare ({dest})")
+
     def atlas(self):
         """#1921: diff the live UI against the atlas baselines and name the operations to re-measure.
 
@@ -764,6 +820,8 @@ class Campaign:
         A diff that could not run is a HOLD naming what is missing, never a silent PASS.
         """
         self.check_atlas_binary()
+        if self.candidate_root is not None:
+            return self.first_reading()
         text = self.step("atlas", self.atlas_command, ok=(0, 1))
         start = text.find("{")
         try:
@@ -835,6 +893,9 @@ class Campaign:
             return "HOLD"
         if self.facts.get("cells", {}).get("current") == 0:
             self.facts["reason"] = "no policy cell has a current live reading"
+            return "HOLD"
+        if self.facts.get("atlas") == "first_reading":
+            self.facts["reason"] = self.facts["atlas_reason"]
             return "HOLD"
         if self.facts.get("atlas_missing"):
             self.facts["reason"] = self.facts["atlas_missing"]
