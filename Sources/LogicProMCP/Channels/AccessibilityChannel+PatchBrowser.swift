@@ -774,7 +774,8 @@ extension AccessibilityChannel {
                       AXHelpers.performAction(chips[0], kAXPressAction as String, runtime: runtime.ax)
                 else { break }
                 originalList = true
-                limit = max(limit, ContinuousClock.now + .milliseconds(1500))
+                // The whole list is drawn again; a busy Mac needs more than the 1.2 s measured here.
+                limit = max(limit, ContinuousClock.now + .seconds(3))
                 mark("retry_original rows=\(originalCount)")
             }
         }
