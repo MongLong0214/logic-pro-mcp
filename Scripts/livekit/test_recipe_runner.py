@@ -1860,11 +1860,26 @@ class ReviewTests(unittest.TestCase):
         steps = ref[:600] + [1000 * (1 - .015 * (i // 3)) for i in range(200)]
         self.assertFalse(envelope(ref, steps, range(90, -1, -1)))
 
+    def test_fade_counts_sub_sample_changes_as_equal(self):
+        from probe_884 import envelope
+        raw = range(90, -1, -1)
+        ref = [5820] * 800
+        ref[718:720] = [5821.415107818009, 5818.82405091001]
+        ratios = [1.] * 600 + [((200-i)/200)**2 for i in range(200)]
+        ratios[718:720] = [0.16901381871333931, 0.16901435850438298]
+        def check():
+            return envelope(ref, [r*a for r, a in zip(ratios, ref)], raw)
+        self.assertTrue(check())
+        ratios[720] = ratios[719] - .75/ref[720]
+        self.assertTrue(check())
+        ratios[721] = ratios[720] - .75/ref[721]
+        self.assertFalse(check())
+
     def test_squared_fader_steps_and_smoothed_fade(self):
         from probe_884 import envelope
         raw = list(range(90, -1, -1))
-        ref = [1000] * 800
-        tail = [1000 * (raw[i*91//200]/90)**2 for i in range(200)]
+        ref = [20000] * 800
+        tail = [20000 * (raw[i*91//200]/90)**2 for i in range(200)]
         stepped = ref[:600] + tail
         smooth = ref[:600] + [(a+b)/2 for a, b in zip(tail, tail[1:]+[0])]
         for take in (stepped, smooth):
@@ -1872,32 +1887,32 @@ class ReviewTests(unittest.TestCase):
             self.assertTrue(envelope(ref, take, raw, reading))
             self.assertAlmostEqual(reading["max_drop"], 1.1*(1-(89/90)**2))
             self.assertEqual(len(reading["ratios"]), 800)
-        self.assertFalse(envelope(ref, ref[:-1]+[930], raw))
-        for reason, value in (("drop", 1000*(88/90)**2), ("rise", 1000.0005)):
+        self.assertFalse(envelope(ref, ref[:-1]+[18600], raw))
+        for reason, value in (("drop", 20000*(88/90)**2), ("rise", 20001.01)):
             bad = stepped.copy()
             bad[603] = value
             reading = {}
             self.assertFalse(envelope(ref, bad, raw, reading))
             self.assertIn(reason, reading["failure"])
             self.assertIn("window 603", reading["failure"])
-            self.assertEqual(reading["ratios"][603], value/1000)
+            self.assertEqual(reading["ratios"][603], value/20000)
             self.assertEqual(len(reading["ratios"]), 800)
 
     def test_fader_step_plateaus_and_neighbour_limits(self):
         from probe_884 import envelope
-        ref = [1000] * 800
+        ref = [20000] * 800
         raw = range(90, -1, -1)
         marks = [(600, 1), (601, 1), (602, .985009), (700, .251135),
                  (780, .010248), (799, .000226)]
-        fade = ref[:600] + [1000 * (a + (b-a)*(i-start)/(end-start))
+        fade = ref[:600] + [20000 * (a + (b-a)*(i-start)/(end-start))
                             for (start, a), (end, b) in zip(marks, marks[1:])
-                            for i in range(start, end)] + [.226]
+                            for i in range(start, end)] + [4.52]
         self.assertTrue(envelope(ref, fade, raw))
         for length in (3, 4):
             flat = fade.copy()
             flat[750:750+length] = [fade[750]] * length
             self.assertEqual(envelope(ref, flat, raw), length == 3)
-        fade[602] = fade[601] - 20.265
+        fade[602] = fade[601] - 20000 * .020265
         self.assertTrue(envelope(ref, fade, raw))
 
     def test_quarter_second_plateaus(self):
@@ -2068,11 +2083,11 @@ class AutomationProbeTests(unittest.TestCase):
     def test_a_held_value_and_a_silent_reference_are_not_a_continuous_fade(self):
         from probe_884 import envelope
         raw = range(90, -1, -1)
-        reference = [1000] * 800
-        fade = reference[:600] + [1000 * ((200-i)/200)**2 for i in range(200)]
+        reference = [20000] * 800
+        fade = reference[:600] + [20000 * ((200-i)/200)**2 for i in range(200)]
         self.assertTrue(envelope(reference, fade, raw))
         self.assertFalse(envelope(reference, reference[:-1] + [0], raw))
-        self.assertFalse(envelope(reference, [500] * 600 + fade[600:], raw))
+        self.assertFalse(envelope(reference, [10000] * 600 + fade[600:], raw))
         self.assertFalse(envelope([0] * 800, [0] * 800, raw))
         self.assertFalse(envelope(reference, fade[:650] + [0] * 150, raw))
 

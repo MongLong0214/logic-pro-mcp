@@ -86,6 +86,7 @@ def envelope(reference, faded, raw, reading=None):
         return fail(min(len(ratios), 800), f"expected 800 windows, got {len(reference)}/{len(faded)}")
     low = high = reference[0]
     drops = 0
+    run = 1
     for i, ratio in enumerate(ratios):
         low, high = min(low, reference[i]), max(high, reference[i])
         if low < 32 or high > 1.2 * low:
@@ -98,13 +99,15 @@ def envelope(reference, faded, raw, reading=None):
                 return fail(i, "fade start outside 0.85..1.06")
         else:
             drop = ratios[i-1] - ratio
-            if drop < 0:
+            step = 1 / reference[i]
+            if drop < -step:
                 return fail(i, f"rise of {-drop}")
             if drop > limit:
                 return fail(i, f"drop of {drop} exceeds {limit}")
-            if i >= 603 and ratio == ratios[i-3]:
+            run = run + 1 if abs(drop) < step else 1
+            if run > 3:
                 return fail(i, "four equal windows")
-            drops += drop > 0
+            drops += drop >= step
     if not 0 <= ratios[-1] < .06:
         return fail(799, "end level outside [0, 0.06)")
     if drops < len(raw)-1:
