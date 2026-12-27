@@ -205,7 +205,7 @@ def build(live, folder, *, tracks=32):
             open_copy(path)
             with live.mixer_for_read(), report_window(live):
                 all_view()
-                index = select_track(live, parallel)
+                index = select_track(live, parallel, retry_focus=True)
                 for label in returns:
                     _expose_tail(live)
                     params = dict(track=index, via="send", name=label, level_db="-12.0")
@@ -259,11 +259,11 @@ def build(live, folder, *, tracks=32):
                         wait_for(lambda: live.get(tri, "AXValue") == 1, name)
                 rail(full)
                 for name in reversed(hidden):
-                    select_track(live, name, stay_in_tracks=True)
+                    select_track(live, name, stay_in_tracks=True, retry_focus=True)
                     menu(*HIDE)
                     visible.remove(name)
                     rail(visible)
-                select_track(live, shared, stay_in_tracks=True)
+                select_track(live, shared, stay_in_tracks=True, retry_focus=True)
                 menu(*SHARE)
                 full.insert(first+1, shared)
                 visible.insert(visible.index(shared)+1, shared)
