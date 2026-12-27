@@ -3458,17 +3458,20 @@ extension AccessibilityChannel {
                 extras["unread_peer_rows"] = unread.sorted()
                 extras["unread_peer_reason"] = unread.isEmpty ? NSNull() : "AXValue unavailable" as Any
                 let candidate = RaumMix.sample(observation, window: window, runtime: runtime.ax)
-                let version = RaumMix.registeredVersion()
+                let registration = RaumMix.registration()
+                let version = registration.version
                 extras["registered_component_version"] = version.map { Int($0) as Any } ?? NSNull()
                 guard let before = candidate,
                       let host = RaumMix.host(of: window, table: table, slider: before.slider,
                                                registeredVersion: version) else {
                     RaumMix.binding.invalidate()
+                    let reason = registration.refusal ?? (candidate == nil
+                        ? "mix_control_unconfirmed" : "registered_build_or_controls_owner_unconfirmed")
                     if mixPercent != nil {
-                        return refuse("Raum registration, installed build or complete Mix binding unavailable", error: .readbackUnavailable)
+                        return refuse("Raum Mix unavailable (\(reason))", error: .readbackUnavailable)
                     }
                     if let refusal = checkEditor() { return refusal }
-                    extras["mix_write_refusal"] = candidate == nil ? "mix_control_unconfirmed" : "registered_build_or_controls_owner_unconfirmed"
+                    extras["mix_write_refusal"] = reason
                     extras["opener_action_attempted"] = false
                     extras["plugin_view_restore_attempted"] = false
                     extras["plugin_view_restore_observed"] = true
@@ -3500,7 +3503,7 @@ extension AccessibilityChannel {
                               ) else { return nil }
                         guard let sample = RaumMix.sample(fresh, window: window, runtime: runtime.ax),
                               RaumMix.host(of: window, table: table, slider: sample.slider,
-                                           registeredVersion: RaumMix.registeredVersion()) == host,
+                                           registeredVersion: RaumMix.registration().version) == host,
                               RaumMix.binding.resolve(parameter, owner: host, signature: sample.parameter,
                                                       elements: endpoints(sample)) == parameter,
                               sample.agreesWithPeers(of: last) else { return nil }

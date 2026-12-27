@@ -38,16 +38,34 @@ enum RaumMix {
 
     static let buildEvidence = "Registered AU aufx/Ni$Q/-NI- and installed Raum 1.3.7 bundle and SHA-256 agree. Logic does not expose the loaded binary of this insert."
 
-    static func registeredVersion() -> UInt32? {
+    enum Registration {
+        case missing, ambiguous, unreadable(OSStatus), found(UInt32)
+
+        var version: UInt32? {
+            if case let .found(value) = self { return value }
+            return nil
+        }
+
+        var refusal: String? {
+            switch self {
+            case .missing: return "au_registration_missing"
+            case .ambiguous: return "au_registration_ambiguous"
+            case let .unreadable(status): return "au_version_read_failed_osstatus_\(status)"
+            case let .found(value): return value == 66311 ? nil : "au_registered_version_mismatch"
+            }
+        }
+    }
+
+    static func registration() -> Registration {
         // aufx / Ni$Q / -NI-. No wildcard fields and no separate AU instance.
         var description = AudioComponentDescription(componentType: kAudioUnitType_Effect,
             componentSubType: 0x4E692451, componentManufacturer: 0x2D4E492D,
             componentFlags: 0, componentFlagsMask: 0)
         var version: UInt32 = 0
-        guard let component = AudioComponentFindNext(nil, &description),
-              AudioComponentFindNext(component, &description) == nil,
-              AudioComponentGetVersion(component, &version) == noErr else { return nil }
-        return version
+        guard let component = AudioComponentFindNext(nil, &description) else { return .missing }
+        guard AudioComponentFindNext(component, &description) == nil else { return .ambiguous }
+        let status = AudioComponentGetVersion(component, &version)
+        return status == noErr ? .found(version) : .unreadable(status)
     }
 
     static func matches(info: [String: Any], digest: String, registeredVersion: UInt32?) -> Bool {

@@ -1538,6 +1538,17 @@ struct RaumMixTests {
         #expect(sample(f) == nil)
     }
 
+    @Test func registrationFailuresRemainDistinctAndNeverSupplyAVersion() {
+        let failures: [RaumMix.Registration] = [.missing, .ambiguous, .unreadable(-50)]
+        #expect(failures.allSatisfy({ $0.version == nil }))
+        let reasons = failures.compactMap(\.refusal)
+        #expect(reasons == ["au_registration_missing", "au_registration_ambiguous",
+                            "au_version_read_failed_osstatus_-50"])
+        #expect(RaumMix.Registration.found(66312).refusal == "au_registered_version_mismatch")
+        #expect(RaumMix.Registration.found(66311).refusal == nil)
+        #expect(RaumMix.Registration.found(66311).version == 66311)
+    }
+
     @Test func buildRequiresExactComponentAndImage() {
         let unit: [String: Any] = ["type": "aufx", "manufacturer": "-NI-", "subtype": "Ni$Q", "version": 66311]
         let info: [String: Any] = ["CFBundleIdentifier": "com.native-instruments.Raum.component",
