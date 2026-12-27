@@ -564,7 +564,8 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     extras: uiEffectExtras(capturedUIEffects)
                 )
             }
-            var report = SessionPopulationObservation.build(request: request, capture: capture)
+            var report = SessionPopulationObservation.build(request: request, capture: capture,
+                colorReader: acquireSessionPopulation == nil ? nil : .live)
             let bound = StateCache.sessionReportHasBoundPath(capture.project.filePath)
             if bound { await cache.setSessionProject(capture.project.filePath) }
             report.snapshotRetention = .init(retained: bound,
@@ -581,6 +582,10 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     id: report.snapshotId, json: json,
                     capturedEpoch: capture.projectEpoch, capturedPath: capture.project.filePath,
                     capture: capture, request: request,
+                    colors: report.tracks.rows.compactMap { row in
+                        guard let ref = row.trackRef, let color = row.color, color.known else { return nil }
+                        return (ref, color)
+                    },
                     stoppingWhen: {
                         acquireSessionPopulation != nil &&
                             (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
@@ -708,16 +713,19 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     hint: "organize_plan requires snapshot_id from inspect_session and accepts unique overrides with target_ref plus group, name or color. For a canonical naming plan request only the name step and omit color.",
                     extras: ["write_attempted": false])
             }
-            guard let inspection = await cache.retainedInspection(id: snapshot),
-                  await cache.inspectionIsCurrent(inspection.capture) else {
-                if !StateCache.sessionReportHasBoundPath(await cache.getProject().filePath) {
-                    return toolStateCResult(.staleSnapshot, hint: Self.planSessionRepairUnboundProjectHint,
-                        extras: ["write_attempted": false])
-                }
+            func staleInspection() async -> CallTool.Result {
+                let reason = await cache.organizeSnapshotFailure(snapshot)
                 return toolStateCResult(.staleSnapshot,
-                    hint: "snapshot is unknown, expired, evicted, unbound or no longer current; call inspect_session again",
-                    extras: ["write_attempted": false])
+                    hint: reason == "unbound" ? Self.planSessionRepairUnboundProjectHint :
+                        "Snapshot is \(reason.replacingOccurrences(of: "_", with: " ")). Run inspect_session again.",
+                    extras: ["write_attempted": false, "snapshot_reason": reason])
             }
+            guard let inspection = await cache.retainedInspection(id: snapshot) else { return await staleInspection() }
+            let population = inspection.capture.freshPopulation
+            let selectionFailure = population?.uiEffects.reason == "association_selection_unverified"
+                && population?.uiEffects.restoration == "restored"
+            let currentInspection = await cache.inspectionIsCurrent(inspection.capture)
+            guard currentInspection || selectionFailure else { return await staleInspection() }
             // ORG-04: a selection report or one that did not read tracks cannot plan the session.
             guard inspection.request.scope == .wholeProject, inspection.request.domains.contains(.tracks) else {
                 return toolStateCResult(.invalidParams,
@@ -727,13 +735,23 @@ struct ProjectDispatcher: OperationTraceDispatching {
             let capture = inspection.capture
             let report = SessionPopulationObservation.build(request: inspection.request, capture: capture)
             let tracks = report.tracks
+            let gaps = report.associations.unresolved ?? []
+            if selectionFailure || (!gaps.isEmpty && inspection.request.domains.contains(.strips)) {
+                let missing = selectionFailure ? tracks.rows.map(\.trackIndex) : gaps.map(\.trackIndex)
+                return toolStateCResult(.incompleteInventory,
+                    hint: "Incomplete Mixer associations for track indices \(missing). Run inspect_session again.",
+                    extras: ["write_attempted": false, "reason": "incomplete_associations",
+                             "missing_track_indices": missing,
+                             "association_reason": population?.uiEffects.reason ?? gaps.first?.reason ?? "unverified"])
+            }
             let reasons = tracks.reasons.map(\.rawValue)
             guard tracks.coverage == .complete || tracks.coverage == .partial,
                   !tracks.rows.isEmpty, capture.freshPopulation?.stable == true,
                   SessionPopulationObservation.trackRowReadbackReasons(capture: capture).isEmpty else {
                 return toolStateCResult(.staleSnapshot,
                     hint: "A current, readable track population is required. Run inspect_session again.",
-                    extras: ["write_attempted": false, "track_coverage": tracks.coverage.rawValue,
+                    extras: ["write_attempted": false, "snapshot_reason": "no_longer_current",
+                             "track_coverage": tracks.coverage.rawValue,
                              "track_coverage_reasons": reasons])
             }
             // REG-01: a fresh header read omits type (its Help moves focus), so the only type
@@ -755,9 +773,9 @@ struct ProjectDispatcher: OperationTraceDispatching {
             }
             func stalePlan() -> CallTool.Result {
                 toolStateCResult(.staleSnapshot, hint: "Track references changed. Run inspect_session again.",
-                                 extras: ["write_attempted": false])
+                                 extras: ["write_attempted": false, "snapshot_reason": "no_longer_current"])
             }
-            guard await current() else { return stalePlan() }
+            guard await current() else { return await staleInspection() }
             var inputs: [SessionOrganizePlanner.Input] = []
             // REG-02: a planned track is valid when the rename writer proves its physical binding
             // current, not when it sits at its captured ordinal: Hide View restoration renews a
@@ -787,7 +805,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 }
                 inputs.append(input)
             }
-            guard await current() else { return stalePlan() }
+            guard await current() else { return await staleInspection() }
             let plan = SessionOrganizePlanner.plan(
                 snapshotID: snapshot, projectRef: projectRef, inputs: inputs, overrides: overrides,
                 coverage: tracks.coverage, coverageReasons: reasons)

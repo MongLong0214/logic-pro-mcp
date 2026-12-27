@@ -139,6 +139,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case midiMMCStop = "midi.mmc_stop"
     case midiMMCRecord = "midi.mmc_record"
     case midiMMCLocate = "midi.mmc_locate"
+    case tracksSetColorVerified = "tracks.set_color_verified"
     case tracksSelect = "tracks.select"
     case tracksCreateAudio = "tracks.create_audio"
     case tracksCreateInstrument = "tracks.create_instrument"
@@ -402,6 +403,7 @@ enum OperationRegistry {
             "midi.mmc_record", "midi.mmc_locate",
         ],
         ToolID.logicTracks.rawValue: [
+            "tracks.set_color_verified",
             "tracks.select", "tracks.create_audio", "tracks.create_instrument",
             "tracks.create_drummer", "tracks.create_external_midi", "tracks.delete",
             "tracks.duplicate", "tracks.rename", "tracks.mute", "tracks.solo", "tracks.arm",
@@ -466,6 +468,7 @@ enum OperationRegistry {
             "mmc_locate",
         ],
         ToolID.logicTracks.rawValue: [
+            "set_color_verified",
             "select", "create_audio", "create_instrument", "create_drummer",
             "create_external_midi", "delete", "duplicate", "rename", "mute", "solo", "arm",
             "arm_only", "record_sequence", "sort_verified", "stack", "set_automation", "set_instrument", "set_input_monitoring", "list_library",
@@ -544,6 +547,7 @@ enum OperationRegistry {
     /// legacy/corroborated commands are unchanged; the target-ref kill switch
     /// continues to refuse this physical-only command rather than invent a fallback.
     static let refRequiredOperationIDs: Set<OperationID> = [
+        .tracksSetColorVerified,
         .pluginsApplyParametersVerified, .pluginsUndoParametersVerified,.mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .midiExportTrackMIDI, .midiReadTrackNotes]
 
     /// The corroboration parameter. NOT `name`: several target-bearing ops
@@ -1110,6 +1114,7 @@ enum OperationRegistry {
             TargetPolicy.acceptsStableTarget,
             ["index", "name", "track"]
         ),
+        (.tracksSetColorVerified, "set_color_verified", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["color", "expected_before", "confirmed", "save"]),
         (.tracksCreateAudio, "create_audio", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.none, []),
         (.tracksCreateInstrument, "create_instrument", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.none, []),
         (.tracksCreateDrummer, "create_drummer", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.none, []),
@@ -1141,7 +1146,7 @@ enum OperationRegistry {
             tool: .logicTracks,
             command: entry.1,
             mutability: entry.2,
-            confirmation: entry.0 == .tracksSortVerified ? .l2 : .none,
+            confirmation: entry.0 == .tracksSortVerified || entry.0 == .tracksSetColorVerified ? .l2 : .none,
             target: entry.5,
             verification: entry.4,
             retry: .neverAutomatic,

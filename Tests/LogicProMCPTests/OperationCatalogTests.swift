@@ -258,6 +258,7 @@ struct OperationCatalogTests {
         .tracksArm: ["enabled"],
         .tracksSetInputMonitoring: ["enabled", "expected_name"],
         .tracksRecordSequence: ["bar", "notes", "target_expected_name", "target_track", "tempo"],
+        .tracksSetColorVerified: ["color", "expected_before", "confirmed", "save"],
         .tracksSortVerified: ["confirmed", "criterion", "expected_order"],
         .tracksStack: ["action", "indices", "kind", "stack_index"],
         .tracksSetAutomation: ["mode"],

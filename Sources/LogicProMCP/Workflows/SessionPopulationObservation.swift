@@ -317,6 +317,7 @@ enum SessionPopulationObservation {
         case hierarchyLinksInconsistent = "hierarchy_links_inconsistent"
         case routingGraphPartial = "routing_graph_partial"
         case routingGraphUnavailable = "routing_graph_unavailable"
+        case savedColorUnknown = "saved_color_unknown"
         case colorDeferredToIssue970 = "color_deferred_to_issue_970"
         case livePopulationMoved = "live_population_moved"
         case freshTrackReadUnavailable = "fresh_track_read_unavailable"
@@ -332,7 +333,7 @@ enum SessionPopulationObservation {
         var allowUINavigation: Bool
         var projectRef: String?
 
-        var needsTracks: Bool { domains.contains { [.tracks, .hierarchy, .associations].contains($0) } }
+        var needsTracks: Bool { domains.contains { [.tracks, .hierarchy, .associations, .color].contains($0) } }
         var needsStrips: Bool { domains.contains { [.strips, .routing, .associations].contains($0) } }
 
         /// An MCU Mixer echo cannot invalidate an acquisition that reads no strips.
@@ -791,6 +792,7 @@ enum SessionPopulationObservation {
         let isSelected: Bool?
         let placeholder: Bool?
         let trackRef: String?
+        var color: SavedTrackColor.Reading? = nil
 
         enum CodingKeys: String, CodingKey {
             case row
@@ -807,6 +809,7 @@ enum SessionPopulationObservation {
             case depthSource = "depth_source"
             case isSelected = "is_selected"
             case placeholder
+            case color
             case trackRef = "track_ref"
         }
 
@@ -832,6 +835,7 @@ enum SessionPopulationObservation {
             try container.encode(isSelected, forKey: .isSelected)
             try container.encode(placeholder, forKey: .placeholder)
             try container.encodeIfPresent(trackRef, forKey: .trackRef)
+            try container.encodeIfPresent(color, forKey: .color)
         }
     }
 
@@ -1250,7 +1254,7 @@ enum SessionPopulationObservation {
     }
 
     /// Pure: the same capture and request always produce the same report.
-    static func build(request: Request, capture: Capture) -> Report {
+    static func build(request: Request, capture: Capture, colorReader: SavedTrackColor.Reader? = nil) -> Report {
         let movementReason = captureMovementReason(capture: capture)
         let moved = movementReason != nil
 
@@ -1614,7 +1618,28 @@ enum SessionPopulationObservation {
             }
         }
         let routing = request.domains.contains(.routing) ? routingSection(capture: capture, moved: moved) : nil
-        let color = request.domains.contains(.color) ? deferred(.colorDeferredToIssue970) : nil
+        var color = request.domains.contains(.color) ? deferred(.colorDeferredToIssue970) : nil
+        if color != nil, let colorReader {
+            do {
+                guard !moved, capture.freshPopulation?.stable == true, !capture.projectFileNotBound,
+                      let path = capture.project.filePath else { throw SavedTrackColor.Failure("unbound_or_moved") }
+                let saved = try colorReader.read(path)
+                guard saved.rows.count == allRows.count, allRows.enumerated().allSatisfy({ index, row in
+                    row.trackIndex == index && row.name.utf8.elementsEqual(saved.rows[index].name.utf8)
+                }) else { throw SavedTrackColor.Failure("rail_mismatch") }
+                for i in tracks.rows.indices {
+                    tracks.rows[i].color = saved.reading(tracks.rows[i].trackIndex)
+                }
+            } catch {
+                for i in tracks.rows.indices { tracks.rows[i].color = .unknown(String(describing: error)) }
+            }
+            let known = tracks.rows.filter { $0.color?.known == true }.count
+            let complete = known > 0 && known == tracks.rows.count
+            if !moved {
+                color = .init(coverage: complete ? .complete : (known == 0 ? .unavailable : .partial),
+                              reasons: complete ? [] : [.savedColorUnknown])
+            }
+        }
 
         func coverage(of domain: Domain) -> Coverage {
             switch domain {

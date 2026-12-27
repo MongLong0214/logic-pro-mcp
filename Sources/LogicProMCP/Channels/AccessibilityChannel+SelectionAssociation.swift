@@ -106,6 +106,7 @@ extension AccessibilityChannel {
         private var expectedSelectedChild: AXUIElement?
         private var mixerSelectionByHeader: [Int: AXUIElement] = [:]
         private var railSelectionProvenNoEffect = false
+        private var mixerFirst = false
         private let originalRailFocus: AXUIElement?
         private let mixerGroupPath: [AXUIElement]?
         private let originalHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus?
@@ -2374,7 +2375,7 @@ extension AccessibilityChannel {
                             requestedMixerCandidates: [AXUIElement] = [],
                             allView: Bool = false) async -> Bool {
             beginDiagnosticStep(index == originalIndex ? "inverse_rail_write" : "rail_write")
-            if !railSelectionProvenNoEffect {
+            if !railSelectionProvenNoEffect && !mixerFirst {
                 guard AXHelpers.isAttributeSettable(rail, kAXSelectedChildrenAttribute as String,
                     runtime: logic.ax) == true else { return false }
             }
@@ -2388,7 +2389,7 @@ extension AccessibilityChannel {
                   owned(), selectedChildCustodyMatches(),
                   !requiresNonStackHeader || (AXValueExtractors.extractTrackStackState(from: headers[index],
                     runtime: logic.ax).isStackHeader == false && owned() && selectedChildCustodyMatches()) else { return false }
-            if railSelectionProvenNoEffect {
+            if railSelectionProvenNoEffect || mixerFirst {
                 return await selectThroughHeldMixer(index, referenceIsCurrent: referenceIsCurrent,
                     stoppingWhen: stop, requestedCandidates: requestedMixerCandidates, allView: allView)
             }
@@ -2599,7 +2600,7 @@ extension AccessibilityChannel {
             if !allView || index != originalIndex { requestedCandidates.forEach(appendUnique) }
             // All may interleave arbitrary trackless strips. Never substitute
             // an unrelated child if the physical candidate has gone away.
-            if allView && candidates.isEmpty { return refused("all_view_candidate_missing") }
+            if (allView || mixerFirst) && candidates.isEmpty { return refused("all_view_candidate_missing") }
             // A strip this request already observed as another held header's
             // selected child is the least likely relationship for this header.
             // Order only: there is still one write, and only the verified
@@ -3215,6 +3216,28 @@ extension AccessibilityChannel {
             case .unavailable where originalSelectedChild == nil: break
             case .unavailable, .unverified:
                 effects.reason = "association_selection_unverified"; return []
+            }
+            // #1688: Logic reported a read-only Mixer after an acknowledged
+            // rail no-op but writable later. Sample the held owner
+            // before either gesture. Hints order challenges only. The write
+            // still requires positive capability and reciprocal readback.
+            mixerFirst = false
+            if allHeldHeaders, preferredIndex == nil, observingPeerHeaders == nil, observingPeerStrips == nil,
+               let population = challengePopulation, population.stable, let child = originalSelectedChild,
+               let tracks = population.tracks, tracks.indices.contains(originalIndex),
+               tracks.allSatisfy({ $0.isStackHeader == false }), let rows = population.strips,
+               permitsRead(), !stop() {
+                let hints = allView ? proposals : allViewCandidates(population)
+                let originals = rows.filter { $0.name == tracks[originalIndex].name }
+                let focused = CFEqual(expectedFocus, child)
+                let writable = AXHelpers.isAttributeSettable(mixer, kAXSelectedChildrenAttribute as String, runtime: logic.ax)
+                Log.info("association_mixer_before_rail writable=\(String(describing: writable)) candidates=\(hints.count) headers=\(headers.count) originals=\(originals.count) focused=\(focused)", subsystem: "ax")
+                if writable == true, focused, originals.count == 1,
+                   let original = originals.first?.physicalBinding, CFEqual(original.strip, child),
+                   hints.count == headers.count - 1, hints.values.allSatisfy({ !CFEqual($0, child) }) {
+                    proposals = hints
+                    mixerFirst = true
+                }
             }
             var originalAssociationStrip: AXUIElement { originalSelectedChild ?? originalFocus }
             // The retained source must not fall behind optional peer discovery
