@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from recipe_runner import Live, label_matches
-from session_fixture import copy as copy_session, rail_access, prepare_mixer, report_window, select_track, unexpected
+from session_fixture import copy as copy_session, rail_access, prepare_mixer, report_window, reveal_headers, select_track, unexpected
 from probe_slot_kinds import modes, owned
 
 
@@ -77,6 +77,34 @@ def bus_leaf(it, source, bus, *, choose=False):
             raise RuntimeError("output menu did not close")
 
 
+def reply_summary(operation, reply):
+    fields = " ".join(f"{key}={reply.get(key, '-')}" for key in ("state", "error", "hint"))
+    return " ".join(f"call={operation} {fields}".splitlines())
+
+
+class RepairLive(Live):
+    last_reply = ""
+
+    def submit(self, method, params):
+        if method == "tools/call":
+            op = params["name"].removeprefix("logic_") + "." + params["arguments"]["command"]
+            if op != "navigate.toggle_view":
+                self.last_reply = reply_summary(op, {"hint": "no reply read yet"})
+        return super().submit(method, params)
+
+    def record_reply(self, op, params, front, start, result):
+        reply, refused = super().record_reply(op, params, front, start, result)
+        if op != "navigate.toggle_view" or refused:
+            self.last_reply = reply_summary(op, reply)
+        return reply, refused
+
+    def failure(self, exc):
+        message = unexpected(self, exc)
+        if self.last_reply and self.last_reply not in message:
+            return f"{self.last_reply} {message}"
+        return message
+
+
 def call(it, operation, params):
     owned(it)
     tool, command = operation.split(".")
@@ -85,7 +113,7 @@ def call(it, operation, params):
         "command": command, "params": params}}, limit=240)["result"]
     reply, refused = it.record_reply(operation, params, front, start, result)
     if refused:
-        raise RuntimeError(f"{operation} refused {reply.get('error')}")
+        raise RuntimeError(reply_summary(operation, reply))
     return reply
 
 
@@ -353,7 +381,7 @@ def run(points, body, variants=()):
     points = ["fixture"] + [name for _, labels, _ in runs for name in labels]
     args.out = args.out.resolve()
     args.out.mkdir(parents=True)
-    it = Live(args.binary, args.out, False)
+    it = RepairLive(args.binary, args.out, False)
     # A full Mixer scan matches thousands of AX labels. Reuse Live's loaded
     # ledger without changing logic_live_ax for other callers.
     it.L = SimpleNamespace(**vars(it.L))
@@ -378,6 +406,7 @@ def run(points, body, variants=()):
         it.note(session_fixture=info)
         it.start()
         for scenario, labels, test in runs:
+            it.last_reply = ""
             if it.osa("get count of documents") != "0":
                 raise RuntimeError("expected all documents closed")
             it.copy = Path(info["flat"]) if scenario == "sort" else project
@@ -395,15 +424,7 @@ def run(points, body, variants=()):
                         names = it.read_tracks()
                         if names != info["visible"]:
                             raise RuntimeError(f"reopened rail differs: {names}")
-                        # Show hidden headers without clearing any track's hidden flag.
-                        toggle, = [e for e, _ in it.ax.walk(it.window(), 12)
-                                   if it.get(e, "AXRole") == "AXCheckBox"
-                                   and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0],
-                                                    "trackHiddenViewControl")]
-                        if it.get(toggle, "AXValue") != 0:
-                            raise RuntimeError("unexpected hidden-track view before inspection")
-                        it.ax.perform(toggle, "AXPress")
-                        names = it.settle("tracks", lambda rows: len(rows) == 32)
+                        names = reveal_headers(it, [row["name"] for row in info["rows"]])
                         check_population(info, names)
                         index = select_track(it, info["source"], rail_only=True)
                     prepare_mixer(it)
@@ -421,14 +442,14 @@ def run(points, body, variants=()):
                 except TimeoutError:
                     raise
                 except Exception as exc:
-                    failure = unexpected(it, exc)
+                    failure = it.failure(exc)
                     for label in labels:
                         problems[label] = failure
             owned(it)
             it.osa(f"close (every document whose path is {json.dumps(str(it.copy))}) saving no")
             it.pinned_document = it.held = None
     except Exception as exc:
-        problem = unexpected(it, exc)
+        problem = it.failure(exc)
     finally:
         signal.alarm(45)
         try:
@@ -452,7 +473,7 @@ def run(points, body, variants=()):
                 shutil.rmtree(folder)
                 results["cleanup"] = True
         except Exception as exc:
-            problem += " cleanup " + unexpected(it, exc)
+            problem += " cleanup " + it.failure(exc)
         signal.alarm(0)
         it.record.close()
     for point in points + ["cleanup"]:

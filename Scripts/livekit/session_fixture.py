@@ -7,7 +7,7 @@ import traceback
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from probe_slot_kinds import owned, modes
+from probe_slot_kinds import owned, modes, require
 from recipe_runner import sha256
 
 SHARE = ("New Track With Same Channel", "동일한 채널이 있는 새로운 트랙")
@@ -380,6 +380,34 @@ def set_mixer(live, visible):
             raise RuntimeError(f"Mixer visibility: {reply}")
         wait_for(confirmed, "Mixer pane button")
     owned(live)
+
+
+def reveal_headers(it, saved):
+    def switches():
+        return [it.get(e, "AXValue") for e, _ in it.ax.walk(it.window(), 12)
+                if it.get(e, "AXRole") == "AXCheckBox"
+                and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0], "trackHiddenViewControl")]
+
+    owned(it)
+    require(switches() == [0], "expected one inactive hidden view switch")
+    bar = it.get(it.app(), "AXMenuBar")
+    track, = [e for e in it.ax.children(bar) if it.L.matches(it.get(e, "AXTitle"), "trackMenuBar")]
+    leaf, = [e for menu in it.ax.children(track) for e in it.ax.children(menu)
+             if it.get(e, "AXRole") == "AXMenuItem" and it.L.matches(it.get(e, "AXTitle"), "toggleHideViewMenuItem")]
+    require(it.get(it.app(), "AXFocusedWindow") == it.window() and it.get(leaf, "AXEnabled") == 1,
+            "Toggle Hide View unavailable")
+    status = it.ax.perform(leaf, "AXPress")
+    end = time.monotonic() + 5
+    while True:
+        tracks = it.read_tracks()
+        if tracks == saved or time.monotonic() >= end:
+            values = switches()
+            it.note(hidden_view=dict(press_status=status, switches=values, headers=tracks))
+            if tracks == saved and values == [1]:
+                return tracks
+            if time.monotonic() >= end:
+                raise RuntimeError(f"Toggle Hide View AXPress={status}, switches={values}, headers={tracks}")
+        time.sleep(.12)
 
 
 def header_visible(live, index):

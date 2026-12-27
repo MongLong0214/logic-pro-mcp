@@ -14,7 +14,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from session_fixture import rail_access
+from session_fixture import rail_access, reveal_headers
 from recipe_runner import Live, checked_send_mode
 
 STEREO = dict(kind="stereo_output")
@@ -341,15 +341,9 @@ def exercise(it, results, info):
         tracks = it.read_tracks()
         designated(info, tracks)
         visible = len(tracks)
-        toggle, = [e for e, _ in it.ax.walk(it.window(), 12)
-                   if it.get(e, "AXRole") == "AXCheckBox"
-                   and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0], "trackHiddenViewControl")]
-        require(it.get(toggle, "AXValue") == 0, "unexpected hidden view")
-        it.ax.perform(toggle, "AXPress")
         saved = [row["name"] for row in info["rows"]]
-        wait_for(lambda: it.read_tracks() == saved)
-        tracks = it.read_tracks()
-        check("population32", tracks == saved and it.get(toggle, "AXValue") == 1, [visible, tracks])
+        tracks = reveal_headers(it, saved)
+        check("population32", tracks == saved, [visible, tracks])
     source, peer = (tracks.index(info[key]) for key in ("source", "peer"))
     it.names.update(track0=info["source"], track1=info["peer"])
     select_mode(it, "mixerPresentationAll")
