@@ -72,8 +72,27 @@ def saved(bundle):
                 shift=shift, pitch=detected+shift)
 
 
-def frequency(path):
+def contour(wav, frame, origin=0):
+    # The third note has vibrato. Measure local periods over 25 ms, at the
+    # same source times in both files, before comparing the two contours.
+    rate = wav.getframerate()
+    width = rate // 40
+    samples = []
+    for step in range(2, 10):
+        wav.setpos(origin + round(rate * (frame / 44100 + step / 20)))
+        try:
+            samples.append(estimate(wav.readframes(width + 402), rate, (0,), width, wav.getsampwidth()))
+        except RuntimeError as exc:
+            samples.append(str(exc))
+    return samples
+
+
+def frequency(path, source):
     """Locate bar two by its two untouched tones, independent of the bounce reply."""
+    with wave.open(str(source), "rb") as original:
+        require((original.getframerate(), original.getnchannels(), original.getsampwidth(),
+                 original.getnframes()) == (44100, 2, 2, 88200), f"unexpected source {original.getparams()}")
+        reference = {frame: contour(original, frame) for frame in (31024, 59734)}
     matches, observations = [], []
     with wave.open(str(path), "rb") as wav:
         rate = wav.getframerate()
@@ -84,19 +103,12 @@ def frequency(path):
                 continue
             witnesses = []
             located = True
-            for frame, expected in ((31024, 282.0), (59734, 330.55)):
-                # A single processed window can be aperiodic. Require agreement
-                # from two distinct interiors and reject any contradictory pitch.
-                samples = []
-                for offset in (7200, 14000, 20800):
-                    wav.setpos(origin + round(frame * rate / 44100) + offset)
-                    try:
-                        samples.append(estimate(wav.readframes(5600), rate, (0,)))
-                    except RuntimeError as exc:
-                        samples.append(str(exc))
-                witnesses.append(samples)
-                clear = [hz for hz in samples if isinstance(hz, float)]
-                located &= len(clear) >= 2 and all(abs(12*math.log2(hz/expected)) < .15 for hz in clear)
+            for frame, expected in reference.items():
+                samples = contour(wav, frame, origin)
+                witnesses.append(dict(source=expected, rendered=samples))
+                pairs = [(x, y) for x, y in zip(expected, samples)
+                         if isinstance(x, float) and isinstance(y, float)]
+                located &= len(pairs) >= 6 and all(abs(12*math.log2(x/y)) < .15 for x, y in pairs)
             observations.append((origin, witnesses))
             if located:
                 matches.append(origin)
@@ -110,16 +122,17 @@ def frequency(path):
     return clip, estimate(raw, rate, (0, 5600, 11200)), observations
 
 
-def estimate(raw, rate, starts):
-    x = [int.from_bytes(raw[k:k+3], "little", signed=True) / 8388608 for k in range(0, len(raw), 6)]
+def estimate(raw, rate, starts, width=5000, size=3):
+    scale = 1 << (8*size - 1)
+    x = [int.from_bytes(raw[k:k+size], "little", signed=True) / scale for k in range(0, len(raw), 2*size)]
     estimates = []
     for start in starts:
-        a = x[start:start+5000]
+        a = x[start:start+width]
         power = sum(v*v for v in a)
         require(power > .5, "weak or silent render")
         scores = []
         for lag in range(47, 402):
-            b = x[start+lag:start+lag+5000]
+            b = x[start+lag:start+lag+width]
             scores.append(2*sum(v*w for v, w in zip(a, b))/(power+sum(w*w for w in b)))
         peaks = [k for k in range(1, len(scores)-1) if scores[k] > .98 and scores[k-1] < scores[k] >= scores[k+1]]
         require(peaks, f"unclear period at {start}, peak={max(scores):.5f}, "
@@ -159,7 +172,8 @@ def editor(it, project):
     from Foundation import NSBundle
     api = {}
     objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
-                             [("AXUIElementCopyAttributeNames", b"i@o^@")])
+                             [("AXUIElementCopyAttributeNames", b"i@o^@"),
+                              ("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
     require(it.front() == it.L.LOGIC_BUNDLE, "Logic not frontmost")
     arrange = it.window()
     index = saved(project)["track"] - 1
@@ -183,13 +197,34 @@ def editor(it, project):
     foreground_tracks(it, arrange)
     rail, header, selected, regions = target("foreground")
     if selected != [header]:
-        status = it.ax.set(rail, "AXSelectedChildren", [header])
+        # AXSelectedChildren returned success without moving this header on Logic 13.
+        # Click only a hit-tested header background or its own name field.
+        import Quartz as Q
+        x, y, w, h = it.ax.frame(header)
+        names = [e for e in it.ax.children(header) if it.get(e, "AXRole") == "AXTextField"
+                 and it.get(e, "AXDescription") and it.get(e, "AXDescription") in it.get(header, "AXDescription")]
+        points = [(x+w*u, y+h*v) for v in (.25, .5, .75) for u in (.65, .45, .8, .3)]
+        if len(names) == 1 and it.ax.frame(names[0]):
+            a, b, c, d = it.ax.frame(names[0])
+            points.insert(0, (a+c/2, b+d/2))
+        hits = []
+        for point in points:
+            status, hit = api["AXUIElementCopyElementAtPosition"](it.app(), *point, None)
+            hits.append((point, status, it.get(hit, "AXRole") if hit else None))
+            if status == 0 and hit is not None and (hit == header or names == [hit]):
+                break
+        else:
+            raise RuntimeError(f"no verified header hit {hits}")
+        it.note(header_frame=(x, y, w, h), header_hits=hits)
+        require(it.front() == it.L.LOGIC_BUNDLE and it.window() == arrange
+                and it.get(it.app(), "AXMainWindow") == arrange and it.headers(arrange)[index] == header
+                and api["AXUIElementCopyElementAtPosition"](it.app(), *point, None) == (0, hit),
+                "lost saved header before click")
+        for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
+            event = Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft)
+            Q.CGEventPost(Q.kCGHIDEventTap, event)
         time.sleep(.6)
-        rail, header, selected, regions = target(f"AXSelectedChildren status={status}")
-        if selected != [header]:
-            it.call("tracks.select", dict(index=index))
-            time.sleep(.6)
-            rail, header, selected, regions = target("tracks.select")
+        rail, header, selected, regions = target("header click")
     require(selected == [header] and it.read_tracks_selected() == [index],
             f"expected row {index+1}, selected {[it.get(e, 'AXDescription') for e in selected]}")
     if not it.get(regions[0], "AXSelected"):
@@ -377,7 +412,7 @@ def run(it, work, fixture, passed, errors):
         call("project.close", path=str(project), saving="no", confirmed=True)
         require(it.osa("get count of documents") == "0", "project still open")
         with attempt(name + "_pcm"):
-            clip, hz, witnesses = frequency(work / (name + ".wav"))
+            clip, hz, witnesses = frequency(work / (name + ".wav"), fixture / "Media/Audio Files/v030-tone2.wav")
             it.note(independent_bounce=name, witnesses=witnesses, clip_sha256=digest(clip.read_bytes()), hz=hz)
             return clip, hz
         return None, None
