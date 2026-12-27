@@ -1892,7 +1892,12 @@ struct SystemDispatcher: OperationTraceDispatching {
                             // Availability includes synchronous AX reads. It belongs to
                             // the same lifecycle race as execution, not before its timer.
                             let preflight = await saga.preflight(plan)
-                            let availability = await executor.captureBeforeStateAvailability(plan: plan)
+                            let availability: [SagaBeforeStateAvailability]
+                            if nameBatch, let sampled = approvedSessionRepair?.orderedAvailability {
+                                availability = sampled
+                            } else {
+                                availability = await executor.captureBeforeStateAvailability(plan: plan)
+                            }
                             let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan)
                             let expired = deadlineReached()
                             if expired || !preflight.issues.isEmpty || !availabilityIssues.isEmpty {
@@ -1961,14 +1966,14 @@ struct SystemDispatcher: OperationTraceDispatching {
                             }
                             var finalNameEvidence: [[String: Any]]?
                             var nameGoalFailed = false
-                            if finalOutcome.state == .completed,
+                            if finalOutcome.state == .completed || (nameBatch && finalOutcome.state == .running),
                                let approval = approvedSessionRepair,
                                approval.hasMatchingNameGoals || matchingInputReader != nil {
                                 if let reader = matchingInputReader {
                                     finalNameEvidence = await approval.matchingInputGoalEvidence(using: reader, afterExecution: true)
                                 } else {
                                     finalNameEvidence = await approval.nameGoalEvidence(
-                                        requiringMixerGoal: approval.hasMixerGoal, afterExecution: true)
+                                        requiringMixerGoal: approval.hasMixerGoal, afterExecution: finalOutcome.state == .completed)
                                 }
                                 if finalNameEvidence == nil {
                                     nameGoalFailed = true

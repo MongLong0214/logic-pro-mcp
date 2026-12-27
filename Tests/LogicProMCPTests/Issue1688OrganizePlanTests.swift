@@ -698,6 +698,56 @@ struct Issue1688OrganizePlanTests {
         }
     }
 
+    @Test func shortenedMixerNameNeedsFullCorroboration() {
+        let full = "Deluxe Classic"
+        #expect(ExactTrackNameAdapter.displayedName("Delux...lassic", matches: full, aliases: { [full] }))
+        #expect(ExactTrackNameAdapter.displayedName("Delux…lassic", matches: full, aliases: { [full] }))
+        #expect(!ExactTrackNameAdapter.displayedName("Delux...lassic", matches: full, aliases: { ["Deluxe Plastic"] }))
+        #expect(!ExactTrackNameAdapter.displayedName("Other...lassic", matches: full, aliases: { [full] }))
+        #expect(!ExactTrackNameAdapter.displayedName("...", matches: full, aliases: { [full] }))
+    }
+
+    @Test func orderedNameStepRequiresTheOriginalHeaderAndStrip() async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        let cache = StateCache()
+        let boundary = await cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
+        let now = Date(), document = f.bundle.absoluteString
+        let project = ProjectInfo(name: "Session", filePath: f.bundle.path)
+        let pairs = f.headers.indices.map { i in
+            AccessibilityChannel.HeldSelectionAssociation.Pair(track: .init(window: f.window,
+                header: f.headers[i], document: document, runtime: f.logic(), observedStackHeader: false,
+                observedHeaders: f.headers), strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[i],
+                document: document), source: "held_unique_order_selected_child")
+        }
+        let tracks = pairs.indices.map { i -> TrackState in
+            var row = TrackState(id: i, name: "Track \(i)", type: .audio, isStackHeader: false)
+            row.physicalBinding = pairs[i].track
+            return row
+        }
+        let strips = pairs.indices.map { i -> ChannelStripState in
+            var row = ChannelStripState(trackIndex: i)
+            row.physicalBinding = pairs[i].strip
+            return row
+        }
+        var fresh = SessionPopulationObservation.FreshPopulation(project: project, tracks: tracks, strips: strips,
+            fileTrackCount: tracks.count, beganAt: now, endedAt: now, stable: true)
+        fresh.selectionAssociations = pairs
+        let capture = SessionPopulationObservation.Capture(before: boundary, after: boundary, projectEpoch: 0,
+            project: project, tracks: tracks, tracksFetchedAt: now, channelStrips: strips, mixerFetchedAt: now,
+            fileTrackCount: tracks.count, projectFileNotBound: false, requestedProjectMatches: nil,
+            referencesEnabled: false, targetSnapshot: nil, issued: nil, projectIssuance: nil,
+            beganAt: now, endedAt: now, freshPopulation: fresh)
+        let batch = try #require(ExactTrackNameAdapter.OrderedBatch(capture))
+        #expect(batch.holds(pairs[0]))
+        f.builder.setChildren(f.mixer, Array(f.strips.reversed()))
+        #expect(!batch.holds(pairs[0]))
+        f.builder.setChildren(f.mixer, [f.builder.element(1_688_999), f.strips[1]])
+        #expect(!batch.holds(pairs[0]))
+        f.builder.setChildren(f.mixer, f.strips)
+        f.builder.setChildren(f.rail, Array(f.headers.reversed()))
+        #expect(!batch.holds(pairs[0]))
+    }
+
     @Test func orderedPairsNeedNoSelectionInverseOnlyWhenUntouched() async throws {
         let f = try await Self.labelledInspection()
         let retained = await f.cache.retainedInspection(id: f.snapshot)

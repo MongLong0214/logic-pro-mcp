@@ -912,6 +912,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         var restored: ExactTrackNameAdapter.OwnedInverse?
         var restoredInputControl: AXMixerInputSlotBinding?
     }
+    private var orderedBatch: ExactTrackNameAdapter.OrderedBatch?
+    private(set) var orderedAvailability: [SagaBeforeStateAvailability]?
     private var nameExecutions: [TargetReference: NameExecution] = [:]
     private let document: String
     private let cache: StateCache
@@ -2068,9 +2070,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
 
     private func originalSelectionHeld() -> Bool {
         guard let origin = selectionOrigin else { return true }
-        guard let index = origin.currentIndex(),
+        if let batch = ExactTrackNameAdapter.orderedBatch { return batch.exclusive(origin) }
+        guard let index = ExactTrackNameAdapter.nameIndex(origin),
               AccessibilityChannel.selectionIsExclusive(index: index, runtime: origin.runtime) else { return false }
-        return origin.currentIndex() == index
+        return ExactTrackNameAdapter.nameIndex(origin) == index
     }
 
     private func nameAction(_ goal: NameGoal) -> ExactTrackNameAdapter.Action {
@@ -2322,6 +2325,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
 
     func readState(_ step: SagaStep) async -> ObservedState? {
+        let forward = plan.steps.contains(step)
+        return await ExactTrackNameAdapter.$orderedBatch.withValue(forward ? orderedBatch : nil) {
+            await readStateHeld(step)
+        }
+    }
+
+    private func readStateHeld(_ step: SagaStep) async -> ObservedState? {
         if step.operationID == .mixerSetOutputVerified, outputTask != nil { return await readOutputState(step) }
         if step.operationID == .tracksSortVerified, sortTask != nil { return await readSortState(step) }
         if let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }), let capture = renameCapture {
@@ -2343,7 +2353,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     ownedPeerEffects: step.params["name"] == .string(goal.before) ? [] : ownedNameEffects)
             }
             guard let name = observed,
-                  let initialIndex = goal.binding.currentIndex(),
+                  let initialIndex = ExactTrackNameAdapter.nameIndex(goal.binding),
                   await projectIsCurrent(allowPendingCancellation: true), originalSelectionHeld() else { return nil }
             var index = initialIndex
             if step.params["name"] == .string(goal.before), let original = execution?.restoredInputControl {
@@ -3795,10 +3805,91 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     /// for the final whole-goal receipt. It never supplies inverse permission.
     var hasMixerGoal: Bool { mixerTask != nil }
 
+    // The no-navigation ordered capture has one physical pair per track.
+    // Read the entire captured population once per boundary, including untouched
+    // outputs. Only this adapter's receipts can change a peer's expected bytes.
+    private func orderedEvidence(_ capture: SessionPopulationObservation.Capture,
+                                 afterExecution: Bool) async -> [[String: Any]]? {
+        let start = ContinuousClock.now
+        var stripReads = 0, headerReads = 0
+        defer {
+            let t = start.duration(to: .now).components
+            Log.info("name_population final=\(afterExecution) headers=\(headerReads) strips=\(stripReads) ms=\(t.seconds * 1000 + t.attoseconds / 1_000_000_000_000_000)", subsystem: "ax")
+        }
+        guard let batch = ExactTrackNameAdapter.OrderedBatch(capture), let first = batch.pairs.first,
+              let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot,
+              originalSelectionHeld(),
+              AXTrackBinding.Binding.currentIndices(of: batch.pairs.map(\.track)) == batch.pairs.indices.map({ Optional($0) }),
+              case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: first.track.window, runtime: first.track.runtime),
+              CFEqual(mixer, first.strip.mixer),
+              let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: first.track.runtime.ax),
+              census.strips.count == capture.channelStrips.count else { return nil }
+        var evidence: [[String: Any]] = []
+        var samples: [TargetReference: ObservedState] = [:]
+        for (i, strip) in capture.channelStrips.enumerated() {
+            guard ExactTrackNameAdapter.operationPermitted(), let physical = strip.physicalBinding,
+                  CFEqual(physical.strip, census.strips[i]), CFEqual(physical.mixer, mixer),
+                  let initialStrip = strip.name else { return nil }
+            let pair = batch.pairs.indices.contains(i) ? batch.pairs[i] : nil
+            let goal = pair.flatMap { held in nameGoals.first { $0.binding.matches(held.track) } }
+            let effect = goal.flatMap { nameExecutions[$0.reference]?.inverse }.flatMap(ExactTrackNameAdapter.recordedNameEffect)
+            let expectedStrip = effect?.stripName ?? initialStrip
+            stripReads += 1
+            guard case .success(let observed?) = AXPluginInstanceIdentity.stripNameResult(physical.strip,
+                runtime: first.track.runtime.ax, batching: true),
+                  ExactTrackNameAdapter.stripMatches(observed, expected: expectedStrip, strip: physical.strip,
+                    runtime: first.track.runtime.ax) else {
+                Log.info("Name batch refused: strip name at index \(i)", subsystem: "ax")
+                return nil
+            }
+            guard let pair else { continue }
+            let expected = effect?.trackName ?? capture.tracks[i].name
+            headerReads += 1
+            guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: pair.track.header,
+                runtime: pair.track.runtime.ax), name.utf8.elementsEqual(expected.utf8) else { return nil }
+            guard let goal else { continue }
+            guard !afterExecution || effect != nil, effect?.matches(pair) != false,
+                  name.utf8.elementsEqual((effect == nil ? goal.before : goal.name).utf8),
+                  let target = await registry.resolve(goal.reference), target.physicalTrack?.matches(pair.track) == true,
+                  target.descriptor.trackName.utf8.elementsEqual(name.utf8),
+                  let ref = capture.mixerReference(at: i), await registry.resolve(ref)?.physicalMixerStrip?.matches(physical) == true
+            else { return nil }
+            func sample(_ value: String) -> Any? {
+                let read = SagaReadEvidence(readSource: .axTrackName, provenance: .liveIndependent, trackIndex: i,
+                    projectReference: projectRef.rawValue, field: "name", observed: .string(value),
+                    sampledAt: ISO8601DateFormatter.cacheFormatter.string(from: Date()))
+                samples[goal.reference] = .init(value: .string(value), evidence: read.summary, read: read)
+                return try? JSONSerialization.jsonObject(with: JSONEncoder().encode(read))
+            }
+            headerReads += 1
+            guard let before = sample(name), case .success(let final?) = AXValueExtractors.extractTrackNameResult(
+                from: pair.track.header, runtime: pair.track.runtime.ax), final.utf8.elementsEqual(expected.utf8),
+                let read = sample(final) else { return nil }
+            evidence.append(["target_ref": goal.reference.rawValue, "before": before, "read": read])
+        }
+        guard evidence.count == nameGoals.count, await projectIsCurrent(), await registry.currentSnapshot == snapshot,
+              originalSelectionHeld(), case .success(let headers) = AXHelpers.childrenResult(batch.rail, runtime: first.track.runtime.ax),
+              headers.elementsEqual(batch.pairs, by: { CFEqual($0, $1.track.header) }),
+              let closing = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: first.track.runtime.ax),
+              closing.strips.elementsEqual(census.strips, by: { CFEqual($0, $1) }) else { return nil }
+        if !afterExecution {
+            orderedBatch = batch
+            orderedAvailability = plan.steps.enumerated().map { i, step in
+                SagaBeforeStateAvailability(stepIndex: i, state: step.targetRef.flatMap { samples[$0] })
+            }
+        }
+        return evidence
+    }
+
     func nameGoalEvidence(requiringMixerGoal: Bool = false, afterExecution: Bool = false) async -> [[String: Any]]? {
         guard hasMatchingNameGoals, FeatureFlags.adr004MutationSaga,
               await projectIsCurrent(), await registry.resolveCurrentProject(allocationProject ?? projectRef) != nil else {
             return nil
+        }
+        if isNameBatch, !requiringMixerGoal, nameGoals.count == plan.steps.count,
+           nameGoals.allSatisfy({ $0.mixerRef == nil }), let capture = renameCapture,
+           capture.freshPopulation?.selectionAssociations.first?.source == "held_unique_order_selected_child" {
+            return await orderedEvidence(capture, afterExecution: afterExecution)
         }
         func independentRead(_ goal: NameGoal) async -> SagaReadEvidence? {
             let continuing = !afterExecution && nameExecutions[goal.reference]?.inverse != nil
@@ -3892,6 +3983,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
 
     func performName(_ step: SagaStep, router: ChannelRouter,
         restoredInput: AccessibilityChannel.ChangedInputObservation? = nil) async -> CallTool.Result {
+        let forward = plan.steps.contains(step)
+        return await ExactTrackNameAdapter.$orderedBatch.withValue(forward ? orderedBatch : nil) {
+            await performHeldName(step, router: router, restoredInput: restoredInput)
+        }
+    }
+
+    private func performHeldName(_ step: SagaStep, router: ChannelRouter,
+        restoredInput: AccessibilityChannel.ChangedInputObservation?) async -> CallTool.Result {
         guard supports(step), let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }),
               let capture = renameCapture else {
             return toolStateCResult(.unsupportedState, extras: ["write_attempted": false])
@@ -4483,10 +4582,17 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return toolStateCResult(.staleSnapshot, hint: "An approved free bus is now occupied.",
                 extras: ["reason": "allocation_bus_occupied", "bus": bus, "write_attempted": false])
         }
+        // Admit another name only while a full write/read budget remains.
+        // The journal keeps the verified prefix when the 60s work slice ends.
+        var deadline = dependencies.sagaLifecycleDeadline
+        if approval.isNameBatch {
+            let limit = ContinuousClock.now.advanced(by: .seconds(60 + nameStepBudget))
+            deadline = min(deadline ?? limit, limit)
+        }
         return await SystemDispatcher.handle(command: "saga_execute", params: [:], router: dependencies.router,
             cache: dependencies.cache, targetRegistry: dependencies.targetRegistry,
             dialogPresent: dependencies.dialogPresent, sagaJournal: dependencies.sagaJournal,
             mutationGate: dependencies.mutationGate, sagaRefreshAfterWrite: {},
-            sagaLifecycleDeadline: dependencies.sagaLifecycleDeadline, approvedSessionRepair: approval)
+            sagaLifecycleDeadline: deadline, approvedSessionRepair: approval)
     }
 }
