@@ -14,7 +14,7 @@ import traceback
 from pathlib import Path
 
 from probe_slot_kinds import area, owned, require, select_mode
-from recipe_runner import FIXTURE, Live
+from recipe_runner import FIXTURE, Live, wait_for
 
 
 def observe_legend(it, passed):
@@ -99,6 +99,52 @@ def observe_move_surface(it, headers):
                        writable=[key for key, v in row["attributes"].items() if v["settable"]],
                        unread=[key for key, v in row["attributes"].items() if v["settable"] is None])
             for name, row in readings.items() if name != "control"}
+
+
+def observe_header_menu(it):
+    """Census the selected header's context menu on this build. Press no leaf."""
+    window = owned(it)
+    headers, tracks = it.headers(), it.read_tracks()
+    index, = it.read_tracks_selected()
+    header = headers[index]
+    before = it.strips()
+
+    def roots():
+        menus = []
+        for item in it.ax.children(header) + it.overlays():
+            if isinstance(item, tuple) or it.get(item, "AXRole") != "AXMenu" or item in menus:
+                continue
+            parent = it.get(item, "AXParent")
+            if parent is None or it.get(parent, "AXRole") != "AXMenuItem":
+                menus.append(item)
+        return menus
+
+    require(not it.overlays() and not roots() and it.front() == it.L.LOGIC_BUNDLE
+            and all(it.get(it.pane(key), "AXValue") == 0 for key in ("play", "record"))
+            and it.window() == window and it.headers() == headers and it.read_tracks_selected() == [index],
+            "expected a stopped project with one selected header and no menu")
+    status = it.ax.perform(header, "AXShowMenu")
+    menus = wait_for(roots, bool, 2)
+    it.note(header_menu_open=status, selected=index, tracks=tracks, roots=len(menus))
+    menu, = menus
+    rows = []
+    try:
+        for element, depth in it.ax.walk(menu, 16):
+            rows.append(dict(depth=depth, role=it.get(element, "AXRole"),
+                             title=it.get(element, "AXTitle"), enabled=it.get(element, "AXEnabled")))
+        it.note(header_menu=rows)
+    finally:
+        cancel = it.ax.perform(menu, "AXCancel")
+        closed = not wait_for(it.overlays, lambda pending: not pending, 2) and not roots()
+        it.note(header_menu_cancel=cancel, closed=closed)
+        require(closed, "header menu did not close")
+    require(owned(it) == window and it.headers() == headers and it.read_tracks() == tracks
+            and it.read_tracks_selected() == [index] and it.strips() == before,
+            "project, order, selection or Mixer changed during header menu inspection")
+    items = [row for row in rows if row["role"] == "AXMenuItem"]
+    require(items and all(row["role"] and row["depth"] < 16 for row in rows),
+            "header menu empty, truncated or unreadable")
+    return f'{len(items)} exposed menu items for {tracks[index]}, see header_menu in records.jsonl'
 
 
 def measure(it, passed, errors, summing):
@@ -248,7 +294,7 @@ def measure(it, passed, errors, summing):
             read_order(expected)
             current, flattened = verify("flattened", order)
             preservation(current[order.index(3)], flattened, order, expanded[1], expanded=False)
-        errors["L4-owned-inverse"] = ("two ordinary flattens without a receipt, retained Mixer strips "
+        errors["L4-owned-inverse"] = ("neither Flatten supplied a creation receipt, retained Mixer strips "
                                       + repr([s["name"] for s in retained]))
         passed.add("folder-round-trip")
         if point not in errors:
@@ -295,6 +341,7 @@ def run(args, passed, errors):
             ("legend", ["hidden-track-legend"]),
             ("folder", ["L3-exact-folder-members", "folder-round-trip", "observed-routes-and-regions"]),
             ("summing", ["L3-one-summing-return"]),
+            ("header-menu", ["L2-anchor-move"]),
         ]:
             it.held = None
             subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
@@ -305,6 +352,10 @@ def run(args, passed, errors):
             try:
                 if phase == "legend":
                     observe_legend(it, passed)
+                elif phase == "header-menu":
+                    with it.mixer_for_read():
+                        detail = observe_header_menu(it)
+                    errors[points[0]] = errors.get(points[0], "no qualified mover") + "; " + detail
                 else:
                     if not it.server:
                         it.start()
@@ -316,7 +367,7 @@ def run(args, passed, errors):
                 detail = failure(it, error)
                 for point in points:
                     if point not in passed:
-                        errors.setdefault(point, detail)
+                        errors[point] = (errors[point] + "; " if point in errors else "") + detail
             owned(it)
             it.close_own()
     except Exception as error:
