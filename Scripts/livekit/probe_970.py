@@ -489,9 +489,36 @@ def controls(it, shape, base, results):
             opened = wait_for(lambda: palette(it), lambda x: x is not None, 5)
             require(opened is not None, "Color window did not open")
             try:
-                require(not document(it) and selected(), "palette opening changed state")
-                it.note(shape=shape, palette_open_clean=True, original=original)
+                def opening_state():
+                    # Read every witness even if the first one fails. Closing
+                    # the panel can restore focus and hide the failed witness.
+                    dirty = document(it)
+                    it.note(shape=shape, palette_open_modified=dirty, swatch_attempted=False)
+                    mixer, child = strip("Target")
+                    children = it.get(mixer, "AXSelectedChildren")
+                    return dict(modified=dirty, rail_matches=it.read_tracks() == visible,
+                                headers=it.read_tracks_selected(),
+                                selected_count=None if children is None else len(children),
+                                strip_matches=children is not None and list(children) == [child],
+                                same_palette=palette(it) == opened, front=it.front())
+
+                def ready(state):
+                    return (not state["modified"] and state["rail_matches"] and state["same_palette"]
+                            and state["headers"] == [visible.index("Target")] and state["strip_matches"]
+                            and state["front"] == it.L.LOGIC_BUNDLE)
+
+                first = opening_state()
+                state = first
+                if not ready(first) and not first["modified"] and first["same_palette"]:
+                    state = wait_for(opening_state, lambda r: ready(r) or r["modified"] or not r["same_palette"], 3)
+                unchanged = snapshot(it.copy)[0] == original
+                it.note(shape=shape, palette_open_first=first, settled=state, file_unchanged=unchanged)
+                print("PALETTE_OPEN", shape, first, "settled", state, "file_unchanged", unchanged, flush=True)
+                require(ready(state) and unchanged, f"palette opening changed state {state}, file_unchanged={unchanged}")
                 swatch(it, opened, index)
+            except Exception:
+                checkpoint(it, "before palette cleanup " + shape, window=True)
+                raise
             finally:
                 if palette(it) == opened:
                     close = it.get(opened, "AXCloseButton")

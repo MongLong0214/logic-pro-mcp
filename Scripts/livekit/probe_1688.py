@@ -94,6 +94,21 @@ def compare_full(plan, refs, before, saved):
     return True
 
 
+def mixer_owner(it, mixer):
+    focus = it.get(it.app(), "AXFocusedUIElement")
+    parent = it.get(focus, "AXParent") if focus is not None else None
+    children = it.get(mixer, "AXSelectedChildren")
+    def describe(area):
+        if area is None:
+            return None
+        return dict(role=it.get(area, "AXRole"), description=it.get(area, "AXDescription"),
+                    frame=it.ax.frame(area), capability=selection_capability(it, area),
+                    items=sum(it.get(c, "AXRole") == "AXLayoutItem" for c in it.ax.children(area)))
+    return dict(project=describe(mixer), focus_parent=describe(parent), same_parent=parent == mixer,
+                focus_role=it.get(focus, "AXRole") if focus is not None else None,
+                focus_is_selection=focus is not None and children is not None and list(children) == [focus])
+
+
 def measure_selection(it, before):
     # Only after a failed plan on the disposable copy. A native settable
     # answer, a write acknowledgement and reciprocal selection are distinct.
@@ -121,6 +136,7 @@ def measure_selection(it, before):
         evidence["headers"], evidence["strip_matches"] = wait_for(
             lambda: (it.read_tracks_selected(), list(it.get(mixer, "AXSelectedChildren") or []) == [element]),
             lambda result: result == ([expected_header], True), 2)
+        evidence["owner"] = mixer_owner(it, mixer)
         it.note(mixer_selection=evidence)
         print("MIXER_SELECT", evidence, flush=True)
         return evidence
@@ -141,10 +157,10 @@ def inspect(it, before):
         require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy
                 and it.read_tracks() == before, "document or rail changed before inspection")
         mixer, = it.project_mixers(it.window())
-        capability = selection_capability(it, mixer)
+        capability = mixer_owner(it, mixer)
         report, refused = it.call("project.inspect_session", request)
         current, = it.project_mixers(it.window())
-        observed = dict(before=capability, after=selection_capability(it, current), same_owner=current == mixer)
+        observed = dict(before=capability, after=mixer_owner(it, current), same_owner=current == mixer)
         it.note(inspection_mixer=observed)
         print("INSPECTION_MIXER", observed, flush=True)
         if not refused:
