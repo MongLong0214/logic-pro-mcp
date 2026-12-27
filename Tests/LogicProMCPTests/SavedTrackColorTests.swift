@@ -94,7 +94,7 @@ struct SavedTrackColorTests {
     }
 
     @Test func requiresSaveAndConfirmation() async throws {
-        for missing in ["save", "confirmed", "expected_before", "target_ref"] {
+        for missing in ["save", "confirmed", "color", "expected_before", "target_ref"] {
             var params: [String: Value] = ["save": .bool(true), "confirmed": .bool(true),
                 "target_ref": .string("trk_missing"), "color": .int(73), "expected_before": .int(81)]
             params[missing] = nil
@@ -102,6 +102,8 @@ struct SavedTrackColorTests {
                                                          router: ChannelRouter(), cache: StateCache())
             let body = try #require(sharedJSONObject(sharedToolText(response)))
             #expect(body["error"] as? String == "invalid_params")
+            let verified = try #require(body["verified"] as? Bool)
+            #expect(!verified)
         }
     }
 

@@ -102,11 +102,17 @@ struct TrackDispatcher: OperationTraceDispatching {
         liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil
     ) async -> CallTool.Result {
         let needsSelection = ["rename", "delete", "duplicate", "set_instrument", "set_color_verified"].contains(command)
-        return await ControlSelection.withSelectionLoan(enabled: needsSelection) {
+        let result = await ControlSelection.withSelectionLoan(enabled: needsSelection) {
             await dispatchTrack(command: command, params: params, router: router, cache: cache,
                                 targetRegistry: targetRegistry, dialogPresent: dialogPresent,
                                 liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms)
         }
+        // Project and target resolution can refuse before the colour writer runs.
+        guard command == "set_color_verified", case .text(let raw, _, _) = result.content.first,
+              var body = decodedJSONObject(raw), body["state"] as? String == "C" else { return result }
+        body["verified"] = false
+        body["write_attempted"] = body["write_attempted"] ?? false
+        return toolTextResult(HonestContract.jsonString(body), isError: true)
     }
 
     private static func setColorVerified(
