@@ -1748,25 +1748,27 @@ class ReviewTests(unittest.TestCase):
         rows = it.read_chords()
         self.assertEqual(rows, [[3, 1, "c major"], [3, 3, "d major/f sharp"]])
         reply = dict(cancel_received="after_change", created_at_bar=3, created_at_beat=3,
-                     steps_confirmed=["root", "quality", "bass"], observed_at_bar=["d major/f sharp"])
+                     steps_confirmed=["create", "root", "quality", "bass"], observed_at_bar=["d major/f sharp"])
         for name in ("d major", "d major/f", "d minor/f sharp", "c major/f sharp"):
             self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,3,name]],
                                          dict(reply, observed_at_bar=[name])))
         self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows[1:], reply))
         self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows+rows[1:], reply))
-        partial = dict(reply, steps_confirmed=["root"], observed_at_bar=["d major"])
+        partial = dict(reply, steps_confirmed=["create", "root"], observed_at_bar=["d major"])
         self.assertTrue(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,3,"d major"]], partial))
 
     def test_chord_members_and_menu(self):
         import probe_menu_interruptions as menu
         rows = [[3, 1, "c major"], [3, 3, "d major/f sharp"]]
         reply = dict(cancel_received="after_change", created_at_bar=3, created_at_beat=3,
-                     steps_confirmed=["root", "quality", "bass"], observed_at_bar=["d major/f sharp"])
+                     steps_confirmed=["create", "root", "quality", "bass"], observed_at_bar=["d major/f sharp"])
         self.assertTrue(menu.agrees("edit.write_chord", rows[:1], rows, reply))
+        self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows,
+                                     dict(reply, steps_confirmed=["root", "quality", "bass"])))
         for field in ("created_at_beat", "steps_confirmed"):
             incomplete = {k: v for k, v in reply.items() if k != field}
             self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows, incomplete))
-        self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows, dict(reply, state="A", steps_confirmed=["root"])))
+        self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows, dict(reply, state="A", steps_confirmed=["create", "root"])))
         self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,2,rows[1][2]]], reply))
         it = R.Live.__new__(R.Live)
         it.labels = json.loads(R.LEDGER.read_text())["labels"]
@@ -1874,21 +1876,91 @@ class ReviewTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             volume_records(data[:-1])
 
+    def test_modified_line_truncates_the_negative_delta(self):
+        from probe_884 import line_bytes
+        rows = line_bytes(64)
+        self.assertEqual(rows[2], struct.pack("<HHIIB2xB", 80, 0, 67215, (64 << 24) - 1677721, 7, 0x40))
+        self.assertEqual(rows[-1], struct.pack("<HHIIB2xB", 80, 0, 76800, 0, 7, 0xa1))
+
+    def test_inverse_binds_original_digest_before_rebinding(self):
+        import probe_884 as p
+        from hashlib import sha256
+        with tempfile.TemporaryDirectory() as root:
+            original = Path(root) / "original"
+            restored = Path(root) / "restored"
+            for path in (original, restored):
+                (path / p.DATA).parent.mkdir(parents=True)
+                (path / p.DATA).write_bytes(path.name.encode())
+            ref = lambda path: f"offline_{sha256(path.name.encode()).hexdigest()}_{p.TRACK}"
+            inverse = dict(target_ref=ref(original), field="automation_set")
+            self.assertIs(p.bound_inverse(inverse, original, original), inverse)
+            self.assertEqual(p.bound_inverse(inverse, original, restored)["target_ref"], ref(restored))
+            for path in (original, restored):
+                with self.assertRaises(ValueError):
+                    p.bound_inverse(dict(inverse, target_ref=ref(restored)), original, path)
+
+    def test_gain_preserves_event_kinds_and_unrelated_lanes(self):
+        from probe_1723 import check_trim_bytes
+        a, b = bytes(16), bytes(8) + bytes([1]) + bytes(7)
+        gain = (81, 4)
+        old = {88: {gain: [a, a], (82, 0): [a]}}
+        changed = {88: {gain: [b, a], (82, 0): [a]}}
+        check_trim_bytes(old, changed, [88], gain, [True, False])
+        for key, i in ((gain, 0), (gain, 1), ((82, 0), 0)):
+            row = changed[88][key][i]
+            changed[88][key][i] = row[:-1] + bytes([161])
+            with self.assertRaises(ValueError):
+                check_trim_bytes(old, changed, [88], gain, [True, False])
+            changed[88][key][i] = row
+
+    def test_automation_fade_must_pass_both_bounces(self):
+        import probe_884 as p
+        ref = [20000]*800
+        glide = ref[:600] + [20000*((200-i)/200)**2 for i in range(200)]
+        for takes in ((glide, ref), (ref, glide), (glide, glide)):
+            passed = []
+            with patch.object(p, "render", side_effect=takes) as render:
+                if ref in takes:
+                    with self.assertRaises(ValueError):
+                        p.score_bounces(Mock(), "fade", ref, "Dense", passed)
+                    self.assertNotIn("automation-fade", passed)
+                else:
+                    p.score_bounces(Mock(), "fade", ref, "Dense", passed)
+                    self.assertIn("automation-fade", passed)
+                self.assertTrue(render.call_args.kwargs["rewind"])
+
+    def test_line_read_requires_two_visible_nodes_and_separate_start(self):
+        import probe_884 as p
+        it = Mock()
+        points = [dict(tick=p.START, raw=90, value=0, interpolation="line"), dict(tick=p.END, raw=0, value="-inf")]
+        lane = dict(parameter="volume", unit="dB", point_count=2, points=points,
+                    start_point=dict(tick=p.ORIGIN, raw=90, value=0))
+        row = dict(channel="Inst 2", track_object=p.TRACK, source="track", lanes=[lane], target_ref="ref")
+        it.call.return_value = (dict(project=dict(automation=[row])), False)
+        p.read_pair(it, "pair")
+        for change in (dict(points=points+[points[1]]), dict(point_count=642),
+                       dict(points=[dict(points[0], interpolation="step"), points[1]]),
+                       dict(start_point=dict(tick=p.ORIGIN, raw=0, value="-inf"))):
+            row["lanes"] = [dict(lane, **change)]
+            with self.assertRaises(ValueError):
+                p.read_pair(it, "pair")
+
     def test_fade_copy_checks_one_edit_and_all_saved_lanes(self):
         import probe_884 as p
         before = {p.TRACK: {}, 99: {"pan": []}}
-        dense = [(p.ORIGIN, 0, 90 << 24)] + [
-            (p.START + i*9600//90, (i*9600*65536//90) % 65536, (90-i) << 24) for i in range(91)]
+        dense = [bytes.fromhex("50000000009600000000005a07000000")] + [
+            struct.pack("<HHIIB2xB", 80, 0, p.START + i*15, (640-i)*2359296, 7,
+                        0xa1 if i in (0, 640) else 0x40) for i in range(641)]
         receipt = dict(channel="Inst 2", parameter="volume", tick=p.ORIGIN, unit="dB", raw=90, value=0)
         with patch.object(p, "monitored_edit", return_value=("dense", {"added_points": [receipt]})) as edit, \
                 patch.object(p, "check_source"), patch.object(p, "saved") as read:
             it = Mock()
             read.return_value = {**before, p.TRACK: {p.VOLUME: dense}}
-            self.assertEqual(p.fade_copy(it, "source", before), ("dense", list(range(90, -1, -1))))
+            self.assertEqual(p.fade_copy(it, "source", before), "dense")
             edit.assert_called_once_with(it, "source", "Dense", [dict(field="automation_fade",
                 channel="Inst 2", parameter="volume", from_tick=67200, to_tick=76800,
                 from_value=0, to_value="-inf")])
-            for wrong in (dense[1:], dense[:-1], dense[:3]+dense[4:], dense[:3]+[dense[2]]+dense[4:]):
+            for wrong in ([row[:15]+bytes(1) for row in dense], dense[1:], dense[:-1], dense[:3]+dense[4:], dense[:3]+[dense[2]]+dense[4:]):
                 read.return_value = {**before, p.TRACK: {p.VOLUME: wrong}}
                 with self.assertRaises(ValueError):
                     p.fade_copy(it, "source", before)
@@ -1901,7 +1973,7 @@ class ReviewTests(unittest.TestCase):
         ref = [20000]*800
         held = ref[:-1] + [18600]
         glide = ref[:600] + [20000*((200-i)/200)**2 for i in range(200)]
-        lane = [(p.ORIGIN, 0, 90 << 24), (p.START, 0, 90 << 24), (p.END, 0, 0)]
+        lane = p.line_bytes(90)
         stepped = ref[:600] + [20000*((90-i*91//200)/90)**2 for i in range(200)]
         for takes in ((held, glide), (glide, held), (stepped, stepped), (glide, glide)):
             passed = []
@@ -1917,7 +1989,7 @@ class ReviewTests(unittest.TestCase):
                 self.assertEqual([call.args[1] for call in render.call_args_list], ["source", "pair", "pair"])
                 self.assertTrue(render.call_args.kwargs["rewind"])
         with patch.object(p, "check_source"), patch.object(p, "saved", return_value={
-                p.TRACK:{p.VOLUME:lane[:2]+[(70000, 0, 50 << 24)]+lane[2:]}}):
+                p.TRACK:{p.VOLUME:lane[:2]+[lane[1]]+lane[2:]}}):
             with self.assertRaises(ValueError):
                 p.score_pair(Mock(), "source", "pair", [])
 

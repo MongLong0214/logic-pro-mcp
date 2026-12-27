@@ -122,8 +122,91 @@ struct Issue884OfflineTimelineTests {
         let pair: [[String: Any]] = [["tick": 76800, "value": "-inf"], ["tick": 67200, "value": 0]]
         try Self.apply(Self.volume("automation_set", ["points": pair]), to: &d)
         let events = try d.automationHome(channel: "Audio 1").events
-        let expected = Self.fader(38400, 64) + Self.fader(67200, 90) + Self.fader(76800, 0) + Regions.end
+        var expected = Self.fader(38400, 64)
+        for i in 0...640 {
+            let word = (90 << 24) * (640 - i) / 640
+            expected += Regions.line([0: 0x50, 12: 7, 15: i == 0 || i == 640 ? 0xa1 : 0x40],
+                                     u32: [4: 67200 + i * 15, 8: word])
+        }
+        expected += Regions.end
         #expect(Array(d.bytes[events.payload..<events.end]) == expected)
+    }
+
+    @Test func measuredDonorWords() throws {
+        let id = LogicProjectData.LaneID.fader(number: 7, relative: false)
+        let line = try LogicProjectData.lineEvents(id, .init(position: 57600 << 16, value: 90),
+            .init(position: 63360 << 16, value: Double(0x4bb9be7a) / 16777216))
+        let heads = try line.map { try LogicProjectData.laneLine(id, $0).head }
+        try #require(heads.count == 385)
+        #expect(heads[1] == Regions.line([0: 80, 12: 7, 15: 0x40], u32: [4: 57615, 8: 0x59f67bd5]))
+        #expect(heads[2] == Regions.line([0: 80, 12: 7, 15: 0x40], u32: [4: 57630, 8: 0x59ecf7a9]))
+        #expect(heads.last == Regions.line([0: 80, 12: 7, 15: 0xa1], u32: [4: 63360, 8: 0x4bb9be7a]))
+    }
+
+    @Test func delayedStepAndHeldFadeStart() throws {
+        var d = try Self.project()
+        try d.setFader("Audio 1", decibels: -6)
+        try Self.apply(Self.volume("automation_set", ["interpolation": "step",
+            "points": [["bar": 2, "value": 0], ["bar": 4, "value": "-inf"]]]), to: &d)
+        #expect(try Self.points(d).map(\.value) == [64, 90, 0])
+        try Self.apply(Self.volume("automation_fade", ["from_bar": 3, "to_bar": 4, "to_value": "-inf"]), to: &d)
+        #expect(try Self.points(d).first(where: { $0.node })?.value == 90)
+    }
+
+    @Test func volumeTrimRebuildsFractionalSamples() throws {
+        var d = try Self.project()
+        try Self.apply(Self.volume("automation_fade", ["from_tick": 38400, "to_tick": 48000,
+            "from_value": -6, "to_value": "-inf"]), to: &d)
+        try Self.apply(Self.volume("automation_trim", ["by": -5]), to: &d)
+        let events = try Self.points(d)
+        try #require(events.count == 641)
+        #expect(events.first?.value == 48)
+        #expect(events[630].value == 0.75)
+        #expect(events.last?.value == 0)
+    }
+
+    @Test func hiddenDipIsNotALine() throws {
+        let points = [["tick": 38400, "value": 90, "event_kind": 161],
+                      ["tick": 38415, "value": 0, "event_kind": 64],
+                      ["tick": 38430, "value": 90, "event_kind": 161]]
+        Self.refuses(Self.volume("automation_set", ["unit": "raw", "points": points]), try Self.project(), "line")
+        var bytes = Self.fader(38400, 90) + Self.fader(38415, 0) + Self.fader(38430, 90)
+        bytes[15] = 161
+        bytes[31] = 64
+        bytes[47] = 161
+        let d = try Self.project(bytes)
+        let lanes = try #require(d.automationSnapshot().first?["lanes"] as? [[String: Any]])
+        let rows = try #require(lanes.first?["points"] as? [[String: Any]])
+        #expect(rows.map { $0["raw"] as? Double } == [90, 0, 90])
+        #expect(rows.first?["interpolation"] == nil)
+    }
+
+    @Test func lineEditsAndStep() throws {
+        var d = try Self.project()
+        let pair = [["tick": 38400, "value": 0], ["tick": 38445, "value": -6]]
+        try Self.apply(Self.volume("automation_set", ["points": pair, "interpolation": "step"]), to: &d)
+        #expect(try Self.points(d).map(\.kind) == [0, 0])
+        try Self.apply(Self.volume("automation_set", ["points": pair, "interpolation": "line"]), to: &d)
+        let original = d.bytes
+        let state = TimelineEdit.state(d)
+        var plain = original
+        let home = try d.automationHome(channel: "Audio 1")
+        plain[home.events.payload + 15] = 0
+        #expect(try TimelineEdit.state(LogicProjectData(bytes: plain)) != state)
+        let rows = try #require(d.automationSnapshot().first { $0["channel"] as? String == "Audio 1" }?["lanes"] as? [[String: Any]])
+        #expect(rows.first?["point_count"] as? Int == 2)
+        let visible = try #require(rows.first?["points"] as? [[String: Any]])
+        #expect(visible.first?["interpolation"] as? String == "line")
+        Self.refuses(Self.volume("automation_delete", ["tick": 38415]), d, "0 points")
+        let lane = TimelineEdit.Lane(channel: "Audio 1", parameter: "volume", slot: nil, raw: false)
+        let undo = try lane.restoreEdit(in: d)
+        #expect((undo["points"] as? [[String: Any]])?.count == 2)
+        try Self.apply(Self.volume("automation_change", ["tick": 38445, "value": -12]), to: &d)
+        #expect(try Self.points(d).map(\.value) == [90, 75, 60, 45])
+        try Self.apply(Self.volume("automation_delete", ["tick": 38445]), to: &d)
+        #expect(try Self.points(d).map(\.tick) == [38400])
+        try Self.apply(undo, to: &d)
+        #expect(d.bytes == original)
     }
 
     @Test func delayedVolumePairReportsExistingStartLevel() async throws {
@@ -138,7 +221,7 @@ struct Issue884OfflineTimelineTests {
         #expect(added[0]["channel"] as? String == "Audio 1")
         #expect(added[0]["tick"] as? Int == 38400)
         #expect(added[0]["raw"] as? Double == 45)
-        #expect(try Self.points(OfflineProjectEditor.load(dst)).map(\.value) == [45, 90, 0])
+        #expect(try Self.points(OfflineProjectEditor.load(dst)).filter({ $0.kind != 0x40 }).map(\.value) == [45, 90, 0])
     }
 
     @Test("points are set, added, changed, deleted and cleared; every other lane and track keeps its bytes")
@@ -183,16 +266,16 @@ struct Issue884OfflineTimelineTests {
         let lane = try Self.points(fresh)
         #expect(lane.first == .init(position: 38400 << 16, value: 64))
         let faded = Array(lane.dropFirst())
-        #expect(faded.first == .init(position: 42240 << 16, value: 90) && faded.last == .init(position: 49920 << 16, value: 0))
-        #expect(faded.map(\.value) == (0...90).reversed().map(Double.init))
+        #expect(faded.first == .init(position: 42240 << 16, value: 90, kind: 0xa1) && faded.last == .init(position: 49920 << 16, value: 0, kind: 0xa1))
+        #expect(faded.map(\.value) == (0...512).map { 90 * Double(512 - $0) / 512 })
         #expect(Self.glides(faded, from: 42240, to: 49920, step: 1.01) { 90 - 90 * Double($0 - 42240) / 7680 })
 
         var d = try Self.project(Self.fader(38400, 90) + Self.fader(44160, 70) + Self.fader(61440, 90))
         try Self.apply(Self.volume("automation_fade", ["from_marker": "Intro", "to_marker": "Verse", "to_value": -6]), to: &d)
-        #expect(try Self.points(d).map(\.value) == (64...90).reversed().map(Double.init))
+        #expect(try Self.points(d).filter({ $0.kind != 0x40 }).map(\.value) == [90, 64])
         d = try Self.project(Self.fader(38400, 90) + Self.fader(46080, 70) + Self.fader(61440, 90))
         try Self.apply(Self.volume("automation_fade", ["from_tick": 42240, "to_tick": 49920, "to_value": -6]), to: &d)
-        #expect(try Self.at([38400, 42239.5, 42240, 49920, 61440], Self.points(d)) == [90, 80, 80, 64, 90])
+        #expect(try Self.at([38400, 42239.5, 42240, 49920, 61440], Self.points(d)) == [90, 90, 90, 64, 90])
     }
 
     @Test func denseFadePreservesTheLeadAndReportsOnlyTheStartPoint() async throws {
@@ -204,9 +287,14 @@ struct Issue884OfflineTimelineTests {
         #expect(out.success)
         let saved = try OfflineProjectEditor.load(dst)
         let events = try saved.automationHome(channel: "Audio 1").events
-        let lead = Self.fader(38400, 90) + Self.fader(67200, 90)
+        var lead = Self.fader(38400, 90) + Self.fader(67200, 90)
+        lead[31] = 0xa1
         #expect(Array(saved.bytes[events.payload..<(events.payload + lead.count)]) == lead)
-        #expect(try Self.points(saved).count == 92)
+        #expect(try Self.points(saved).count == 642)
+        let track = try #require(saved.automationSnapshot().first(where: { $0["channel"] as? String == "Audio 1" }))
+        let lanes = try #require(track["lanes"] as? [[String: Any]])
+        #expect(lanes.first?["point_count"] as? Int == 2)
+        #expect((lanes.first?["start_point"] as? [String: Any])?["tick"] as? Int == 38400)
         let added = try #require(out.json["added_points"] as? [[String: Any]])
         try #require(added.count == 1)
         #expect(added[0]["tick"] as? Int == 38400)
@@ -311,6 +399,48 @@ struct Issue884OfflineTimelineTests {
         #expect(saved.map { Int((scale.shown($0.value) * 10).rounded()) } == [-70, -50, -28])
         #expect(throws: LogicProjectData.Failure.self) { try scale.raw(-96.1) }
         #expect(throws: LogicProjectData.Failure.self) { try scale.raw(24.1) }
+    }
+
+    @Test func gainLineTrim() throws {
+        var d = try Self.project()
+        try d.insertPlugin(channel: "Audio 1", at: 1, plugin: "Gain")
+        let lane: [String: Any] = ["channel": "Audio 1", "parameter": "Gain", "slot": 1]
+        try Self.apply(lane.merging(["field": "automation_fade", "from_tick": 38400, "to_tick": 38445,
+                                     "from_value": -2, "to_value": 2]) { _, v in v }, to: &d)
+        let id = LogicProjectData.LaneID.parameter(slot: 1, index: 4)
+        let scale = d.laneTarget(channel: "Audio 1", id).scale
+        let before = try Self.points(d, id)
+        var section = d
+        try section.createMarker(named: "Chorus", atTick: 38415)
+        try section.createMarker(named: "Bridge", atTick: 38445)
+        let restore = try TimelineEdit.Lane(channel: "Audio 1", parameter: "Gain", slot: 1, raw: false).restoreEdit(in: section)
+        let original = section.bytes
+        try Self.apply(lane.merging(["field": "automation_trim", "marker": "Chorus", "by": -5]) { _, v in v }, to: &section)
+        let partial = try Self.points(section, id)
+        let visible = partial.filter { !$0.generated }
+        #expect(visible.map(\.position) == [38400, 38414.5, 38415, 38444.5, 38445].map { Int($0 * 65536) })
+        let track = try #require(section.automationSnapshot().first(where: { $0["channel"] as? String == "Audio 1" }))
+        let lanes = try #require(track["lanes"] as? [[String: Any]])
+        let gain = try #require(lanes.first(where: { $0["parameter"] as? String == "Gain" }))
+        let rows = try #require(gain["points"] as? [[String: Any]])
+        #expect(rows.compactMap { $0["tick"] as? Int } == visible.map(\.tick))
+        let reported = try #require(rows.first(where: { $0["tick"] as? Int == 38415 }))
+        let trimmed = try #require(visible.first(where: { $0.tick == 38415 }))
+        #expect(reported["interpolation"] as? String == "line")
+        #expect(reported["value"] as? Double == (scale.shown(trimmed.value) * 1e4).rounded() / 1e4)
+        #expect(abs(scale.shown(trimmed.value) - scale.shown(before[1].value) + 5) < 0.11)
+        try Self.apply(lane.merging(["field": "automation_change", "tick": 38400, "value": -1]) { _, v in v }, to: &section)
+        #expect(try Self.points(section, id).contains(trimmed))
+        #expect(partial.first == before.first && partial.last == before.last)
+        try Self.apply(restore, to: &section)
+        #expect(section.bytes == original)
+        try Self.apply(lane.merging(["field": "automation_trim", "by": -5]) { _, v in v }, to: &d)
+        let after = try Self.points(d, id)
+        #expect(after.map(\.kind) == [0xa1, 0x40, 0x40, 0xa1])
+        #expect(partial.contains(where: { $0.generated && $0.tick == 38430 }))
+        for (a, b) in zip(before, after) {
+            #expect(abs(scale.shown(a.value) - scale.shown(b.value) - 5) < 0.11)
+        }
     }
 
     @Test("whole plug-in trim preserves fractional positions and its inverse restores exact stored points")
@@ -1077,7 +1207,14 @@ struct Issue884OfflineTimelineTests {
         ], logic)
         #expect(out.success, "\(out.json)")
         let edited = try OfflineProjectEditor.load(dst)
-        #expect(try Self.points(edited).map(\.value) == (64...90).map(Double.init))
+        let ramp = try Self.points(edited)
+        let actualRamp: [Double] = ramp.map(\.value)
+        let expectedRamp: [Double] = (0...512).map { (index: Int) -> Double in
+            let offset = 26.0 * Double(index) / 512.0
+            return 64.0 + offset
+        }
+        #expect(actualRamp == expectedRamp)
+        #expect(ramp.filter({ $0.node }).map(\.value) == [64, 90])
         #expect(edited.tempoEvents().map(\.bpm) == [120, 90])
         #expect(try Self.notes(edited, "Lead").map { $0[2] } == [100, 20, 100, 100])
     }
