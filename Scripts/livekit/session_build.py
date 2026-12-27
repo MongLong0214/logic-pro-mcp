@@ -248,6 +248,8 @@ def build(live, folder, *, tracks=32):
         try:
             open_copy(project)
             with report_window(live):
+                # Start outside the stacks. Recheck the selection before Hide below.
+                select_track(live, hidden[-1], rail_only=True)
                 for name in ("Session Outer", "Session Inner"):
                     set_mixer(live, False)
                     header = live.headers()[live.read_tracks().index(name)]

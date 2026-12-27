@@ -1245,6 +1245,16 @@ extension AXLogicProElements {
             else { return "mixer_headers_incomplete" }
             var tail = census.dropFirst(headers.count)
             if let last = tail.last, isMasterStrip(last, runtime: ax) { tail = tail.dropLast() }
+            if selectionRows != nil {
+                // Mixer-only returns precede Stereo Out. Only their fixed type
+                // controls prove them, never the user-editable strip names.
+                var returns = Set<String>()
+                while let strip = tail.first, let type = typeNumberLabel(in: strip, runtime: ax),
+                      StripTypeLabelObservation(label: type.label).observesAux {
+                    guard returns.insert(type.label).inserted else { return "mixer_strips_differ_from_track_headers" }
+                    tail = tail.dropFirst()
+                }
+            }
             if let output = tail.first {
                 guard tail.count == 1, let field = firstTextField(output),
                       let name = string(field, kAXValueAttribute as String),

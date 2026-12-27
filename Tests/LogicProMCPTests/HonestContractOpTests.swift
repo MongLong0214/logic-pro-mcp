@@ -88,7 +88,7 @@ private let noActivation = ProcessUtils.Runtime(
     #expect(obj["hint"] != nil)
 }
 
-@Test func testTrackSelectReturnsStateBReadbackMismatchOnMismatch() async {
+@Test func testTrackSelectFailsWhenAnotherTrackRemainsSelected() async {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(720)
     let window = builder.element(721)
@@ -117,12 +117,11 @@ private let noActivation = ProcessUtils.Runtime(
     let channel = AccessibilityChannel(runtime: runtime)
 
     let result = await channel.execute(operation: "track.select", params: ["index": "1"])
-    #expect(result.isSuccess, "mismatch is State B (success:true, verified:false)")
+    #expect(!result.isSuccess)
     let obj = decodeJSON(result.message)
-    #expect(!((obj["verified"] as? Bool)!))
-    // v3.1.0 (Ralph-2 / P2-2) — mismatch is readback_mismatch, not
-    // retry_exhausted. The latter is reserved for selectionMetadataUnavailable.
-    #expect(obj["reason"] as? String == "readback_mismatch")
+    #expect(obj["state"] as? String == "C")
+    #expect(obj["error"] as? String == "readback_mismatch")
+    #expect(obj["selected"] == nil)
     #expect(obj["requested"] as? Int == 1)
     #expect(obj["observed"] as? Int == 0)
 }
