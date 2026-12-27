@@ -391,6 +391,24 @@ import Testing
         #expect(snap.noteCompleteness.partialReason == .invalidPPQ)
     }
 
+    @Test func equalPitchAndVelocityRequireUniqueTypedColumns() throws {
+        let calibration = CalibrationTriple(pitch: 60, velocity: 60, startTickValue: 1)
+        var row = Self.noteRow(velocity: "60", length: [0, 240, 0, 0])
+        func snapshot(_ row: RawEventRow) -> MIDIRegionNoteSnapshot {
+            assessReadback(Self.evidence(passA: [RowKey(index: 0): row], calibration: calibration))
+        }
+        let result = snapshot(row)
+        #expect(result.complete)
+        #expect(result.notes.first?.velocity == 60)
+        let expected = try RegionIdentityRegistrySeam.recording([
+            .init(pitch: 60, offsetTicks: 4, durationTicks: 240, velocity: 91, channel: 0)
+        ], region: Self.region)
+        let original = MIDINoteEvent(pitch: 60, startTicks: 4, durationTicks: 240, velocity: 91, channel: 1)
+        #expect(verifyRegion(observed: result, expected: expected) == .mismatch(added: result.notes, removed: [original]))
+        row[Self.pitchCol] = RawCell(sliderValue: 60, valueDescription: "60")
+        #expect(!snapshot(row).complete)
+    }
+
     @Test func calibrationNotDistinctRejected() {
         let snap = assessReadback(Self.evidence(
             calibration: CalibrationTriple(pitch: 60, velocity: 60, startTickValue: 1)

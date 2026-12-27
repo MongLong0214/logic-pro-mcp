@@ -40,6 +40,34 @@ class Probe302Tests(unittest.TestCase):
         table.assert_called_once_with(it, 1000)
         self.assertEqual([c.args for c in it.ax.perform.call_args_list], [("peer", "AXPress"), ("fresh", "AXPress")])
 
+    def test_tab_press_error_does_not_override_observed_switch(self):
+        it = Mock()
+        it.ax.children.return_value = ["event", "peer"]
+        it.get.side_effect = lambda node, key: "AXRadioButton" if key == "AXRole" else "parent"
+        it.ax.perform.return_value = -25204
+        tabs = [("event", "event"), ("event", "peer"), ("event", "event")]
+        with patch.object(probe, "list_tabs", side_effect=tabs), patch.object(probe, "event_table", return_value="new"):
+            self.assertEqual(probe.rebuild_event_table(it), "new")
+        self.assertEqual(it.ax.perform.call_count, 2)
+
+    def test_tab_retry_requires_unchanged_active_tab_for_two_seconds(self):
+        for observed, count in [("event", 2), (None, 1), ("unexpected", 1)]:
+            with self.subTest(observed=observed):
+                it = Mock()
+                it.ax.children.return_value = ["event", "peer"]
+                it.get.side_effect = lambda node, key: "AXRadioButton" if key == "AXRole" else "parent"
+                clock = [0]
+                presses = []
+                it.ax.perform.side_effect = lambda *_: presses.append(clock[0]) or -25204
+                def tabs(_):
+                    return "event", observed if presses else "event"
+                with patch.object(probe, "list_tabs", side_effect=tabs), \
+                        patch.object(probe.time, "monotonic", side_effect=lambda: clock[0]), \
+                        patch.object(probe.time, "sleep", side_effect=lambda _: clock.__setitem__(0, clock[0] + .5)):
+                    with self.assertRaisesRegex(RuntimeError, r"statuses=.*-25204.*active="):
+                        probe.rebuild_event_table(it)
+                self.assertEqual(presses, [0, 2] if count == 2 else [0])
+
     def test_list_tabs_never_walks_rebuilt_table(self):
         it = Mock()
         it.window.return_value = "win"
@@ -67,6 +95,48 @@ class Probe302Tests(unittest.TestCase):
             self.assertEqual(results["authored-match"][0], published)
             if not published:
                 self.assertTrue(results["candidate-authored-match"][0])
+
+    def test_selection_identity_and_unread_flag(self):
+        it = Mock()
+        it.regions.return_value = ["a", "b"]
+        it.get.side_effect = [True, False, False, True, True, None]
+        self.assertNotEqual(probe.selected_regions(it), probe.selected_regions(it))
+        with self.assertRaisesRegex(RuntimeError, "AXSelected"):
+            probe.selected_regions(it)
+
+    def test_cold_row_requires_missing_data_and_live_traversal(self):
+        it = Mock()
+        it.get.side_effect = lambda node, key: {"AXRows": ["a", "b"], "AXIndex": 1,
+                                               "AXVisibleRows": ["a"]}[key]
+        it.ax.children.return_value = list(range(8))
+        it.ax.f = {"AXUIElementCopyAttributeValue": lambda *_: (0, ["value"])}
+        with self.assertRaisesRegex(RuntimeError, "materialized"):
+            probe.cold_row(it, "table")
+        it.ax.f = {"AXUIElementCopyAttributeValue": lambda *_: (-25200, None)}
+        row, index = probe.cold_row(it, "table")
+        self.assertEqual((row, index), ("b", 1))
+        self.assertFalse(probe.drawn_row(it, "table", row, index))
+        it.get.side_effect = lambda node, key: {"AXVisibleRows": ["b"], "AXIndex": 1}[key]
+        self.assertFalse(probe.drawn_row(it, "table", row, index))
+        it.ax.children.side_effect = lambda node: list(range(8)) if node == "b" else ["value"]
+        self.assertTrue(probe.drawn_row(it, "table", row, index))
+        it.submit.return_value = 1
+        it.receive.side_effect = [probe.queue.Empty(), {"result": {}}]
+        it.record_reply.return_value = ({}, False)
+        seen = []
+        probe.observed_call(it, "midi.read_selected_region_events", during=lambda: seen.append(True))
+        self.assertEqual(seen, [True])
+
+    def test_exact_read_without_authored_intent_checks_duplicates(self):
+        note = dict(start_ticks=0, duration_ticks=300, pitch=48, velocity=100, channel=1)
+        expected = Counter([(0, 300, 48, 100, 1)] * 2)
+        answer = dict(region_ref="control", canonical_notes_complete=True, verified=False, ppq=960,
+                      origin_ticks_from_bar_one=7680, notes=[note, note], event_list_owner_proven=True)
+        with patch.object(probe, "observed_call", return_value=(answer, False)) as call:
+            self.assertTrue(probe.exact_read(None, "control", expected)[0])
+            call.assert_called_once_with(None, "midi.read_region_events", {"region_ref": "control"})
+            answer["notes"].pop()
+            self.assertFalse(probe.exact_read(None, "control", expected)[0])
 
     def test_import_observes_panel_while_waiting_without_resubmitting(self):
         it = Mock()

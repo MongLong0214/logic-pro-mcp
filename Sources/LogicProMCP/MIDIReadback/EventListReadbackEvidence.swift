@@ -87,7 +87,7 @@ enum ColumnBinding: Sendable {
     case unresolved
 }
 
-/// Three mutually-distinct values drawn from EXISTING notes, used by the
+/// Three typed values drawn from EXISTING notes, used by the
 /// chokepoint to re-derive column uniqueness against the harvested rows. Values
 /// are raw; the chokepoint checks each resolves to exactly one column.
 struct CalibrationTriple: Sendable {

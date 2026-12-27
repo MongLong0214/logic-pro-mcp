@@ -35,6 +35,15 @@ import Testing
         #expect(SavedEventTiming.resolve([raw], notes: [note], origin: 0, locale: "en-US") == nil)
     }
 
+    @Test func savedVelocityCanEqualThePitchAfterAnEdit() throws {
+        var edited = row(position: [1, 1, 1, 1])
+        edited[.init(id: "Val")] = RawCell(valueDescription: "60")
+        let note = LogicProjectData.Note(tick: 38400, pitch: 60, velocity: 60, channel: 1, length: 480, at: 0)
+        let timing = try #require(SavedEventTiming.resolve([edited], notes: [note], origin: 0, locale: "en-US"))
+        #expect(timing.calibration?.pitch == 60)
+        #expect(timing.calibration?.velocity == 60)
+    }
+
     @Test func noteStatusMustMatchTheObservedLocale() {
         for (locale, status) in [("en-US", "노트"), ("ko-KR", "Note"), ("it-IT", "Note"), ("en-US", "Notes")] {
             #expect(SavedEventTiming.resolve([row(status: status)], notes: [saved], origin: 8640, locale: locale) == nil)
@@ -128,6 +137,17 @@ import Testing
         #expect(!SelectedMIDIRegion.barAlignmentChanged(false, nil))
         #expect(!SelectedMIDIRegion.barAlignmentChanged(true, true))
         #expect(SelectedMIDIRegion.barAlignmentChanged(true, false))
+    }
+
+    @Test func eventListSupportsOnlyReleaseBuildAcrossDeclaredLocales() {
+        let registry = QualifiedProviderRegistry()
+        let locales = AXLocalePolicy.topLevelMenuTitlesByLocale.map { $0.locale }
+        #expect(Set(locales).count == 10)
+        for locale in locales {
+            #expect(registry.permitsEventList(version: "13.0", build: "7801", locale: locale))
+            #expect(!registry.permitsEventList(version: "13.0", build: "7802", locale: locale))
+            #expect(!registry.permitsEventList(version: "13.1", build: "7801", locale: locale))
+        }
     }
 
     @Test func liveBoundsAndUnqualifiedBuild() throws {
