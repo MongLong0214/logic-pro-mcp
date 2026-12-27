@@ -397,7 +397,7 @@ let listingJSON = #"""
  ],
  "serverInfo": {
   "name": "logic-pro-mcp",
-  "version": "3.23.1"
+  "version": "3.23.2"
  },
  "tools": [
   {
