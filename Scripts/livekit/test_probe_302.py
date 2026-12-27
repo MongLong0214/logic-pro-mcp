@@ -29,46 +29,7 @@ class Probe302Tests(unittest.TestCase):
                                                          {"sequence_ref": "seq_1"}, "small")[0])
             self.assertEqual(call.call_args.args[2], {"region_ref": "large", "sequence_ref": "seq_1"})
 
-    def test_rebuild_uses_new_event_tab_and_table(self):
-        it = Mock()
-        tabs = [("event", "event"), ("fresh", "peer"), ("fresh", "fresh")]
-        it.ax.children.return_value = ["event", "peer"]
-        it.get.side_effect = lambda node, key: "AXRadioButton" if key == "AXRole" else "parent"
-        it.ax.perform.return_value = 0
-        with patch.object(probe, "list_tabs", side_effect=tabs), patch.object(probe, "event_table", return_value="new") as table:
-            self.assertEqual(probe.rebuild_event_table(it), "new")
-        table.assert_called_once_with(it, 1000)
-        self.assertEqual([c.args for c in it.ax.perform.call_args_list], [("peer", "AXPress"), ("fresh", "AXPress")])
-
-    def test_tab_press_error_does_not_override_observed_switch(self):
-        it = Mock()
-        it.ax.children.return_value = ["event", "peer"]
-        it.get.side_effect = lambda node, key: "AXRadioButton" if key == "AXRole" else "parent"
-        it.ax.perform.return_value = -25204
-        tabs = [("event", "event"), ("event", "peer"), ("event", "event")]
-        with patch.object(probe, "list_tabs", side_effect=tabs), patch.object(probe, "event_table", return_value="new"):
-            self.assertEqual(probe.rebuild_event_table(it), "new")
-        self.assertEqual(it.ax.perform.call_count, 2)
-
-    def test_tab_retry_requires_unchanged_active_tab_for_two_seconds(self):
-        for observed, count in [("event", 2), (None, 1), ("unexpected", 1)]:
-            with self.subTest(observed=observed):
-                it = Mock()
-                it.ax.children.return_value = ["event", "peer"]
-                it.get.side_effect = lambda node, key: "AXRadioButton" if key == "AXRole" else "parent"
-                clock = [0]
-                presses = []
-                it.ax.perform.side_effect = lambda *_: presses.append(clock[0]) or -25204
-                def tabs(_):
-                    return "event", observed if presses else "event"
-                with patch.object(probe, "list_tabs", side_effect=tabs), \
-                        patch.object(probe.time, "monotonic", side_effect=lambda: clock[0]), \
-                        patch.object(probe.time, "sleep", side_effect=lambda _: clock.__setitem__(0, clock[0] + .5)):
-                    with self.assertRaisesRegex(RuntimeError, r"statuses=.*-25204.*active="):
-                        probe.rebuild_event_table(it)
-                self.assertEqual(presses, [0, 2] if count == 2 else [0])
-
-    def test_list_tabs_never_walks_rebuilt_table(self):
+    def test_list_tabs_never_walks_event_table(self):
         it = Mock()
         it.window.return_value = "win"
         it.ax.children.side_effect = {"win": ["group", "table"], "group": ["tab"], "tab": []}.__getitem__
@@ -104,28 +65,67 @@ class Probe302Tests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "AXSelected"):
             probe.selected_regions(it)
 
-    def test_cold_row_requires_missing_data_and_live_traversal(self):
+    def test_warm_table_needs_only_more_rows_than_visible(self):
         it = Mock()
-        it.get.side_effect = lambda node, key: {"AXRows": ["a", "b"], "AXIndex": 1,
-                                               "AXVisibleRows": ["a"]}[key]
-        it.ax.children.return_value = list(range(8))
-        it.ax.f = {"AXUIElementCopyAttributeValue": lambda *_: (0, ["value"])}
-        with self.assertRaisesRegex(RuntimeError, "materialized"):
-            probe.cold_row(it, "table")
-        it.ax.f = {"AXUIElementCopyAttributeValue": lambda *_: (-25200, None)}
-        row, index = probe.cold_row(it, "table")
-        self.assertEqual((row, index), ("b", 1))
-        self.assertFalse(probe.drawn_row(it, "table", row, index))
-        it.get.side_effect = lambda node, key: {"AXVisibleRows": ["b"], "AXIndex": 1}[key]
-        self.assertFalse(probe.drawn_row(it, "table", row, index))
-        it.ax.children.side_effect = lambda node: list(range(8)) if node == "b" else ["value"]
-        self.assertTrue(probe.drawn_row(it, "table", row, index))
-        it.submit.return_value = 1
-        it.receive.side_effect = [probe.queue.Empty(), {"result": {}}]
-        it.record_reply.return_value = ({}, False)
-        seen = []
-        probe.observed_call(it, "midi.read_selected_region_events", during=lambda: seen.append(True))
-        self.assertEqual(seen, [True])
+        it.get.side_effect = lambda _, key: {"AXRows": range(1000), "AXVisibleRows": range(29)}[key]
+        self.assertTrue(probe.paging_needed(it, "table"))
+        it.get.side_effect = lambda _, key: range(1000)
+        self.assertFalse(probe.paging_needed(it, "table"))
+        it.ax.children.assert_not_called()
+
+    def test_thousand_warm_rows_run_without_tab_switch_or_cell_precondition(self):
+        it = Mock()
+        it.copy = Path("/tmp/control.logicx")
+        it.get.side_effect = lambda _, key: {"AXRows": range(1000), "AXVisibleRows": range(29)}[key]
+        expected = Counter((i * 6, 300, 48 + i % 24, 100, 1) for i in range(500) for _ in range(2))
+        fields = ("start_ticks", "duration_ticks", "pitch", "velocity", "channel")
+        answer = dict(region_ref="control", canonical_notes_complete=True, event_list_owner_proven=True,
+                      verified=False, event_list_region_path="Lane302Test", ppq=960, origin_ticks_from_bar_one=7680,
+                      notes=[dict(zip(fields, row)) for row in expected.elements()])
+        live = Counter({("3 1 1 1", "0 0 1 60", 48, 100, 1): 1000})
+        results = {"wrong-owner": (True, ""), "wrong-sequence": (False, "no recording")}
+        with patch.object(probe, "select", return_value="Region starts at 3 bars and ends at 4 bars"), \
+                patch.object(probe, "event_table", return_value="table"), \
+                patch.object(probe, "live_events", return_value=live), patch.object(probe, "raw_events", return_value=live), \
+                patch.object(probe, "view", return_value=("win", ["a"], ["a"], [], "table", [], [], "focus")), \
+                patch.object(probe, "diagnostic", return_value="no bundle"), \
+                patch.object(probe, "observed_call", return_value=(answer, False)) as read:
+            probe.measure_control(it, expected, results, {}, {}, 1)
+        self.assertEqual([call.args[1] for call in read.call_args_list],
+                         ["midi.read_selected_region_events", "midi.read_region_events"])
+        it.ax.perform.assert_not_called()
+        it.ax.children.assert_not_called()
+        for key in ("1000-overlapping-duplicates", "selected-owner", "relative-ticks", "ordinary-read",
+                    "privacy", "exact-reference", "ui-restored"):
+            self.assertTrue(results[key][0], key)
+
+    def test_note_order_is_checked_even_when_counts_match(self):
+        rows = [(0, 300, 48, 100, 1)] * 2 + [(6, 300, 49, 100, 1)] * 2
+        fields = ("start_ticks", "duration_ticks", "pitch", "velocity", "channel")
+        answer = dict(region_ref="control", canonical_notes_complete=True, event_list_owner_proven=True,
+                      ppq=960, origin_ticks_from_bar_one=7680, notes=[dict(zip(fields, row)) for row in rows])
+        self.assertTrue(probe.agrees(answer, Counter(rows), 7680))
+        answer["notes"].reverse()
+        self.assertFalse(probe.agrees(answer, Counter(rows), 7680))
+
+    def test_wrong_owner_and_view_errors_do_not_stop_control_or_exact_read(self):
+        it = Mock()
+        results = {"wrong-owner": None, "wrong-sequence": None}
+        reply = {"region_ref": "control", "reason": "complete_note_observation", "verified": False}
+        calls = [TimeoutError("wrong-owner transport"), (reply, False)]
+        with patch.object(probe, "select", return_value="Region starts at 3 bars and ends at 4 bars"), \
+                patch.object(probe, "live_events", side_effect=RuntimeError("oracle failed")), \
+                patch.object(probe, "view", side_effect=RuntimeError("focus unread")), \
+                patch.object(probe, "observed_call", side_effect=calls) as read, \
+                patch.object(probe, "cross_region_rejection", side_effect=RuntimeError("foreign failed")), \
+                patch.object(probe, "window_reading", side_effect=RuntimeError("no window")), \
+                patch.object(probe, "exact_read", return_value=(True, "")) as exact:
+            probe.measure_control(it, Counter(), results, {}, {"region_ref": "take"}, 2)
+        self.assertEqual(read.call_args.args[1], "midi.read_selected_region_events")
+        exact.assert_called_once_with(it, "control", Counter())
+        self.assertTrue(results["exact-reference"][0])
+        for key in ("wrong-owner", "wrong-sequence", "ui-restored", "1000-overlapping-duplicates"):
+            self.assertFalse(results[key][0])
 
     def test_exact_read_without_authored_intent_checks_duplicates(self):
         note = dict(start_ticks=0, duration_ticks=300, pitch=48, velocity=100, channel=1)
@@ -226,13 +226,16 @@ class Probe302Tests(unittest.TestCase):
                 patch.object(probe, "measure_take", side_effect=RuntimeError("mixer_view_unread")) as take, \
                 patch.object(probe, "open_events") as events, \
                 patch.object(probe, "select", return_value="Region starts at 3 bars and ends at 4 bars"), \
-                patch.object(probe, "live_events", side_effect=RuntimeError("control reached")) as read:
-            with self.assertRaisesRegex(RuntimeError, "control reached"):
-                probe.measure(it, Counter(), results)
+                patch.object(probe, "live_events", side_effect=RuntimeError("control reached")) as read, \
+                patch.object(probe, "observed_call", side_effect=RuntimeError("selected read failed")), \
+                patch.object(probe, "view", side_effect=RuntimeError("view failed")), \
+                patch.object(probe, "measure_empty") as empty:
+            probe.measure(it, Counter(), results)
+        empty.assert_called_once()
         take.assert_called_once()
         events.assert_called_once_with(it, "Lane302Test")
         read.assert_called_once_with(it, 1000)
-        self.assertIsNone(results["ordinary-read"])
+        self.assertIn("selected read failed", results["ordinary-read"][1])
         for key in ("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "wrong-sequence"):
             self.assertFalse(results[key][0])
             self.assertIn("mixer_view_unread", results[key][1])

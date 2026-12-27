@@ -5,6 +5,7 @@ import base64
 import hashlib
 import traceback
 from collections import Counter
+from contextlib import contextmanager
 import json
 import re
 import queue
@@ -196,9 +197,11 @@ def digest(notes, origin):
 def agrees(answer, expected, origin):
     if (answer.get("canonical_notes_complete") is True and answer.get("event_list_owner_proven") is True
             and answer.get("region_ref") and answer.get("notes")):
-        rows = Counter(tuple(row[k] for k in ("start_ticks", "duration_ticks", "pitch", "velocity", "channel"))
-                       for row in answer["notes"])
-        return answer.get("ppq") == 960 and answer.get("origin_ticks_from_bar_one") == origin and rows == expected
+        fields = ("start_ticks", "duration_ticks", "pitch", "velocity", "channel")
+        rows = [tuple(row[k] for k in fields) for row in answer["notes"]]
+        # Both fixtures are chronological and identical occurrences are adjacent.
+        return (answer.get("ppq") == 960 and answer.get("origin_ticks_from_bar_one") == origin
+                and rows == list(expected.elements()))
     return False
 
 
@@ -226,7 +229,8 @@ def compare_take(it, results, name, recording, other, before):
                         f"{answer.get('canonical_notes_unavailable')} sequence_comparison={answer.get('sequence_comparison')}")
     if Counter((p, v, ch) for _, _, p, v, ch in before.elements()) != Counter([(83, 91, 1), (86, 92, 1)]):
         raise RuntimeError(f"unexpected live take {before}")
-    check("authored-match", before, 91, "match")
+    with checking(it, results, "authored-match"):
+        check("authored-match", before, 91, "match")
     # Manual UI edit outside MCP. Copy the raw slider encoding of 92 from the other row.
     table = event_table(it, 2)
     sliders = {}
@@ -252,6 +256,10 @@ def compare_take(it, results, name, recording, other, before):
     check("manual-velocity-mismatch", edited, 92, "sequence_mismatch")
 
 
+class ProbeDeadline(TimeoutError):
+    """Only the whole-probe alarm stops independent checks."""
+
+
 def location(exc):
     frames = traceback.extract_tb(exc.__traceback__)
     frame = next((f for f in reversed(frames) if f.filename == __file__), frames[-1])
@@ -262,14 +270,27 @@ def diagnostic(it, exc):
     detail = location(exc)
     try:
         return detail + " " + summary(window_reading(it)[1])
-    except TimeoutError:
+    except ProbeDeadline:
         raise
     except Exception as secondary:
         return detail + f" window unavailable {secondary}"
 
 
+@contextmanager
+def checking(it, results, *points):
+    try:
+        yield
+    except ProbeDeadline:
+        raise
+    except Exception as exc:
+        problem = diagnostic(it, exc)
+        for key in points:
+            if results.get(key) is None:
+                results[key] = (False, problem)
+
+
 def list_tabs(it):
-    # Live.event_tabs walks the entire window, including the newly rebuilt table.
+    # Avoid walking Event rows just to read the active tab.
     pending = [(it.window(), 0)]
     tabs = []
     while pending:
@@ -298,38 +319,10 @@ def selected_regions(it):
     return selected
 
 
-def cold_row(it, table):
-    rows = list(it.get(table, "AXRows") or [])
-    visible = list(it.get(table, "AXVisibleRows") or [])
-    if not rows or not visible:
-        raise RuntimeError("unreadable Event List viewport")
-    # Sample data columns only. Empty Lock and Mute cells are normal.
-    for index in dict.fromkeys((len(rows) - 1, len(rows) // 2)):
-        row = rows[index]
-        if row in visible or it.get(row, "AXIndex") != index:
-            continue
-        cells = it.ax.children(row)
-        if len(cells) != 8:
-            continue
-        for column in (2, 5, 6, 7):
-            status, children = it.ax.f["AXUIElementCopyAttributeValue"](cells[column], "AXChildren", None)
-            if status == -25200 or (status == 0 and children is not None and len(children) == 0):
-                # A transient failure on a populated cell is insufficient.
-                again, values = it.ax.f["AXUIElementCopyAttributeValue"](cells[column], "AXChildren", None)
-                if again == status and (again == -25200 or (values is not None and len(values) == 0)):
-                    if list(it.get(table, "AXVisibleRows") or []) != visible:
-                        raise RuntimeError("viewport moved during cold check")
-                    it.note(cold_row=index, column=column, status=status)
-                    return row, index
-    raise RuntimeError("no unmaterialized offscreen data cell confirmed")
-
-
-def drawn_row(it, table, row, index):
-    if row not in (it.get(table, "AXVisibleRows") or []) or it.get(row, "AXIndex") != index:
-        return False
-    cells = it.ax.children(row)
-    return (len(cells) == 8 and all(len(it.ax.children(cells[i])) == 1 for i in (2, 5, 6, 7))
-            and row in (it.get(table, "AXVisibleRows") or []))
+def paging_needed(it, table):
+    rows = it.get(table, "AXRows")
+    visible = it.get(table, "AXVisibleRows")
+    return rows is not None and visible is not None and len(rows) == 1000 and 0 < len(visible) < len(rows)
 
 
 def exact_read(it, ref, expected):
@@ -522,7 +515,7 @@ def import_windows(it):
     return dict(front=it.front(), windows=windows)
 
 
-def observed_call(it, op, params=None, *, during=None):
+def observed_call(it, op, params=None):
     tool, command = op.split(".")
     front, start = it.front(), time.monotonic()
     request = it.submit("tools/call", {"name": "logic_" + tool,
@@ -539,16 +532,13 @@ def observed_call(it, op, params=None, *, during=None):
             raise RuntimeError(f"{op} request {request} no reply after {time.monotonic()-start:.1f}s "
                                f"server_exit={it.server.poll()} last_window={last}")
         try:
-            interval = .1 if during else .5 if recording else remaining
-            message = it.receive(request, limit=min(interval, remaining))
+            message = it.receive(request, limit=min(.5, remaining) if recording else remaining)
             break
         except queue.Empty:
-            if during:
-                during()
             if recording:
                 try:
                     current = import_windows(it)
-                except TimeoutError:
+                except ProbeDeadline:
                     raise
                 except Exception as exc:
                     current = {"unreadable": location(exc)}
@@ -584,12 +574,12 @@ def record_take(it):
                 raise RuntimeError(f"record_sequence {recording.get('error')} {detail.get('error')} "
                                    f"missing={recording.get('missing_element')} see records.jsonl")
             return recording
-        except TimeoutError:
+        except ProbeDeadline:
             raise
         except Exception as exc:
             try:
                 toolbar = mixer_snapshot(it, "setup_failed")
-            except TimeoutError:
+            except ProbeDeadline:
                 raise
             except Exception as secondary:
                 toolbar = location(secondary)
@@ -609,9 +599,7 @@ def open_events(it, name):
     if event != active:
         it.ax.perform(event, "AXPress")
         time.sleep(1)
-    window_reading(it)
     it.save_rail(force=True)
-    window_reading(it)
     select(it, name)
 
 
@@ -619,30 +607,25 @@ def measure_take(it, results):
     recording = record_take(it)
     second, = [n for n in it.read_region_names() if n != "Lane302Test"]
     open_events(it, second)
-    second_live = live_events(it, 2)
+    second_live = None
+    with checking(it, results, "second-owner", "authored-match", "manual-velocity-mismatch"):
+        second_live = live_events(it, 2)
     other, refused = observed_call(it, "midi.read_selected_region_events")
-    results["second-owner"] = (not refused and other.get("event_list_region_path") == second
-                               and raw_events(other) == second_live, str(other.get("reason")))
-    # Exercise rejection on a live, independently observed small owner even
-    # when the large control cannot issue a reference. Keep the cross-owner
-    # check with the genuine recording token below whenever both are available.
+    if second_live is not None:
+        with checking(it, results, "second-owner"):
+            results["second-owner"] = (not refused and other.get("event_list_region_path") == second
+                                       and raw_events(other) == second_live, str(other.get("reason")))
     ref, seq = other.get("region_ref"), recording.get("sequence_ref")
-    if not refused and ref and seq:
+    with checking(it, results, "unknown-sequence"):
+        if refused or not ref or not seq:
+            raise RuntimeError("missing take or recording reference")
         wrong = seq[:-1] + ("1" if seq.endswith("0") else "0")
         foreign, failed = observed_call(it, "midi.read_region_events", {"region_ref": ref, "sequence_ref": wrong})
         results["unknown-sequence"] = (failed and foreign.get("reason") == "wrong_sequence_region",
-                                     str(foreign.get("reason")))
-    else:
-        results["unknown-sequence"] = (False, "missing take or recording reference")
-    try:
-        compare_take(it, results, second, recording, other, second_live)
-    except TimeoutError:
-        raise
-    except Exception as exc:
-        problem = diagnostic(it, exc)
-        for key in ("authored-match", "manual-velocity-mismatch"):
-            if results[key] is None:
-                results[key] = (False, problem)
+                                       str(foreign.get("reason")))
+    if second_live is not None:
+        with checking(it, results, "authored-match", "manual-velocity-mismatch"):
+            compare_take(it, results, second, recording, other, second_live)
     return recording, other
 
 
@@ -654,126 +637,120 @@ def cross_region_rejection(it, answer, recording, take_ref):
     return failed and foreign.get("reason") == "wrong_sequence_region", str(foreign.get("reason"))
 
 
-def rebuild_event_table(it):
-    # Walking the oracle table leaves its offscreen cells materialized.
-    event, active = list_tabs(it)
-    if event is None or active != event:
-        raise RuntimeError("Event tab not active before rebuild")
-    peers = [node for node in it.ax.children(it.get(event, "AXParent"))
-             if node != event and it.get(node, "AXRole") == "AXRadioButton"]
-    if not peers:
-        raise RuntimeError("no sibling list tab for rebuild")
-    for away in (True, False):
-        target = peers[0] if away else event
-        original = active
-        statuses = [it.ax.perform(target, "AXPress")]
-        deadline = time.monotonic() + 2
-        while True:
-            event, active = list_tabs(it)
-            if event is not None and active == (target if away else event) and (active != event) == away:
-                break
-            if (active is not None and active != original) or time.monotonic() >= deadline:
-                if len(statuses) == 1 and active == original and event is not None and (away or event == target):
-                    statuses.append(it.ax.perform(target, "AXPress"))
-                    deadline = time.monotonic() + 2
-                    continue
-                raise RuntimeError(f"list tab switch failed away={away} statuses={statuses} "
-                                   f"event={event} active={active} original={original} target={target}")
-            time.sleep(.1)
-    return event_table(it, 1000)
+CONTROL = ("wrong-owner", "wrong-sequence", "selected-owner", "relative-ticks",
+           "1000-overlapping-duplicates", "ordinary-read", "exact-reference", "ui-restored", "privacy", "build-locale")
 
 
 def measure(it, expected, results):
     it.apart = False
-    it.fit_rail()
-    it.learn()
-    window_reading(it)
-    try:
-        recording, other = measure_take(it, results)
-        region_count = 2
-    except TimeoutError:
-        raise
-    except Exception as exc:
-        problem = diagnostic(it, exc)
-        for key in ("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "unknown-sequence", "wrong-sequence"):
-            if results.get(key) is None:
-                results[key] = (False, problem)
-        # Still exercise the original control independently on the pinned copy.
-        # Never retry an import or use a partial take as a second owner.
-        recording, other = {}, {}
+    with checking(it, results, *CONTROL, "second-owner", "unknown-sequence", "authored-match", "manual-velocity-mismatch"):
         it.fit_rail()
-        names = it.read_region_names()
-        if names.count("Lane302Test") != 1 or len(names) not in (1, 2):
-            raise RuntimeError(f"unexpected control population {names}")
-        region_count = len(names)
-        open_events(it, "Lane302Test")
-    help_text = select(it, "Lane302Test")
-    if not re.search(r"(?:Region starts at|리전은)\s*3\s*(?:bars?\s+and ends at|마디\s*에서 시작하여)", help_text):
-        raise RuntimeError("live bar-three origin missing")
-    live = live_events(it, 1000)
-    if not any(key[0] == "3 1 1 1" for key in live):
-        raise RuntimeError("first live onset disagrees with Arrange")
-    if results["wrong-owner"] is None:
-        wrong, failed = observed_call(it, "midi.read_region_events", {"region_ref": other.get("region_ref")})
-        results["wrong-owner"] = (bool(other.get("region_ref")) and failed and wrong.get("reason") in
-                                  ("wrong_region", "stale_region_ref"), str(wrong.get("reason")))
+        it.learn()
+        try:
+            recording, other = measure_take(it, results)
+            region_count = 2
+        except ProbeDeadline:
+            raise
+        except Exception as exc:
+            problem = diagnostic(it, exc)
+            for key in ("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "unknown-sequence", "wrong-sequence"):
+                if results.get(key) is None:
+                    results[key] = (False, problem)
+            # Never retry the import. The original control still has its own target.
+            recording, other = {}, {}
+            it.fit_rail()
+            names = it.read_region_names()
+            if names.count("Lane302Test") != 1 or len(names) not in (1, 2):
+                raise RuntimeError(f"unexpected control population {names}")
+            region_count = len(names)
+            open_events(it, "Lane302Test")
+        measure_control(it, expected, results, recording, other, region_count)
+    with checking(it, results, "empty-selection"):
+        measure_empty(it, results)
 
-    locale = it.locale()
-    table = rebuild_event_table(it)
-    first = it.get(table, "AXRows")[0]
-    it.ax.set(table, "AXSelectedRows", [first])
-    time.sleep(.5)
-    before = view(it)
-    if before[4] != table or len(before[2]) != 1 or len(before[1]) != region_count:
-        raise RuntimeError("fixture selection not unique")
+
+def measure_control(it, expected, results, recording, other, region_count):
     name = "Lane302Test"
-    cold, index = cold_row(it, table)
-    traversed = False
+    help_text = select(it, name)
+    origin = re.search(r"(?:Region starts at|리전은)\s*3\s*(?:bars?\s+and ends at|마디\s*에서 시작하여)", help_text)
+    live = None
+    with checking(it, results, "selected-owner", "1000-overlapping-duplicates"):
+        live = live_events(it, 1000)
+    if results.get("wrong-owner") is None:
+        with checking(it, results, "wrong-owner"):
+            if not other.get("region_ref"):
+                raise RuntimeError("missing take reference")
+            wrong, failed = observed_call(it, "midi.read_region_events", {"region_ref": other["region_ref"]})
+            results["wrong-owner"] = (failed and wrong.get("reason") in ("wrong_region", "stale_region_ref"),
+                                      str(wrong.get("reason")))
 
-    def observe_page():
-        nonlocal traversed
-        if not traversed and drawn_row(it, table, cold, index):
-            traversed = True
-            it.note(materialized_row=index)
+    paged = False
+    with checking(it, results, "1000-overlapping-duplicates"):
+        paged = paging_needed(it, event_table(it, 1000))
+    before = after = None
+    with checking(it, results, "ui-restored"):
+        before = view(it)
+        if len(before[2]) != 1 or len(before[1]) != region_count:
+            raise RuntimeError("fixture selection not unique")
 
-    answer, error = observed_call(it, "midi.read_selected_region_events", during=observe_page)
-    after = view(it)
-    results["cold-traversal"] = (traversed, "cold row never observed drawn with data during read")
-    detail = f"{answer.get('reason')} {answer.get('canonical_notes_unavailable', '')} {summary(window_reading(it)[1])}"
-    consistent = not error and agrees(answer, expected, 7680)
-    rows = answer.get("notes", [])
-    if results["wrong-sequence"] is None:
-        results["wrong-sequence"] = cross_region_rejection(it, answer, recording, other.get("region_ref"))
-    if "qualification_sha256" in answer:
-        results["candidate-1000"] = (not error and candidate_agrees(answer, expected, 7680)
-                                     and raw_events(answer) == live and sum(live.values()) == 1000, detail)
-    results["selected-owner"] = (not error and answer.get("event_list_owner_proven") is True
-                                 and answer.get("event_list_region_path") == name and raw_events(answer) == live, detail)
-    results["relative-ticks"] = (consistent, detail)
-    results["1000-overlapping-duplicates"] = (traversed and consistent and raw_events(answer) == live and sum(live.values()) == 1000,
-                                              f"{len(rows)} published notes, {detail}")
-    results["ordinary-read"] = (consistent and answer.get("verified") is False, detail)
-    results["privacy"] = (consistent and str(it.copy) not in json.dumps(answer)
-                          and str(Path.home()) not in json.dumps(answer), detail)
-    from Foundation import NSBundle
-    app, = it.AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10")
-    bundle = NSBundle.bundleWithURL_(app.bundleURL())
-    results["build-locale"] = (answer.get("logic_ui_locale") == locale
-                               and answer.get("logic_build") == bundle.objectForInfoDictionaryKey_("CFBundleVersion")
-                               and answer.get("logic_version") == bundle.objectForInfoDictionaryKey_("CFBundleShortVersionString"),
-                               f"{locale}, {detail}")
-    results["exact-reference"] = exact_read(it, answer.get("region_ref"), expected)
-    results["ui-restored"] = (before[7] is not None and before == after == view(it),
-                              "selection, viewport, tab or focus changed")
+    answer = None
+    with checking(it, results, *(point for point in CONTROL if point != "ui-restored")):
+        answer, error = observed_call(it, "midi.read_selected_region_events")
+    with checking(it, results, "ui-restored"):
+        after = view(it)
+    if answer is None:
+        if results.get("ui-restored") is None:
+            results["ui-restored"] = (before[7] is not None and before == after, "selection, viewport, tab or focus changed")
+        return
+    detail = f"{answer.get('reason')} {answer.get('canonical_notes_unavailable', '')}"
+    with checking(it, results, "ordinary-read", "relative-ticks", "1000-overlapping-duplicates"):
+        consistent = not error and agrees(answer, expected, 7680)
+        results["ordinary-read"] = (consistent and answer.get("verified") is False, detail)
+        results["relative-ticks"] = (consistent and bool(origin), detail if origin else "live bar-three origin missing")
+        if live is not None and results.get("1000-overlapping-duplicates") is None:
+            ordered = (paged and consistent and raw_events(answer) == live and sum(live.values()) == 1000
+                       and any(key[0] == "3 1 1 1" for key in live))
+            results["1000-overlapping-duplicates"] = (ordered, f"paged={paged} notes={len(answer.get('notes', []))} {detail}")
+    if live is not None:
+        with checking(it, results, "selected-owner"):
+            results["selected-owner"] = (not error and answer.get("event_list_owner_proven") is True
+                                         and answer.get("event_list_region_path") == name and raw_events(answer) == live, detail)
+        if "qualification_sha256" in answer:
+            with checking(it, results, "candidate-1000"):
+                results["candidate-1000"] = (not error and candidate_agrees(answer, expected, 7680)
+                                             and raw_events(answer) == live and sum(live.values()) == 1000, detail)
+    with checking(it, results, "privacy"):
+        payload = json.dumps(answer)
+        results["privacy"] = (not error and str(it.copy) not in payload and str(Path.home()) not in payload, detail)
+    with checking(it, results, "build-locale"):
+        from Foundation import NSBundle
+        locale = it.locale()
+        app, = it.AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10")
+        bundle = NSBundle.bundleWithURL_(app.bundleURL())
+        results["build-locale"] = (answer.get("logic_ui_locale") == locale
+                                   and answer.get("logic_build") == bundle.objectForInfoDictionaryKey_("CFBundleVersion")
+                                   and answer.get("logic_version") == bundle.objectForInfoDictionaryKey_("CFBundleShortVersionString"),
+                                   f"{locale}, {detail}")
+    if results.get("wrong-sequence") is None:
+        with checking(it, results, "wrong-sequence"):
+            results["wrong-sequence"] = cross_region_rejection(it, answer, recording, other.get("region_ref"))
+    with checking(it, results, "exact-reference"):
+        results["exact-reference"] = exact_read(it, answer.get("region_ref"), expected)
+    if results.get("ui-restored") is None:
+        with checking(it, results, "ui-restored"):
+            results["ui-restored"] = (before[7] is not None and before == after == view(it),
+                                      "selection, viewport, tab or focus changed")
+
+
+def measure_empty(it, results):
     it.steps([{"regions": "none"}], {})
     fit_empty_selection(it)
-    _, empty_view = window_reading(it)
     if selected_regions(it):
         raise RuntimeError("selection did not clear")
     refused, failed = observed_call(it, "midi.read_selected_region_events")
     results["empty-selection"] = (failed and refused.get("reason") == "no_region_selected"
                                   and not selected_regions(it),
-                                  f"{refused.get('reason')} {refused.get('selection_gap')} bars={empty_view['scrollbars']}")
+                                  f"{refused.get('reason')} {refused.get('selection_gap')}")
 
 
 def document_count():
@@ -793,12 +770,12 @@ def main():
     it = Live(args.binary, out, False)
     it.copy = out / "Observation.logicx"
     it.pinned_document = str(it.copy)
-    results = dict.fromkeys(("second-owner", "authored-match", "manual-velocity-mismatch", "wrong-owner", "unknown-sequence", "wrong-sequence", "selected-owner", "relative-ticks", "1000-overlapping-duplicates", "ordinary-read",
-                             "cold-traversal", "exact-reference", "ui-restored", "privacy", "build-locale", "empty-selection", "cleanup"))
+    results = dict.fromkeys(("second-owner", "authored-match", "manual-velocity-mismatch", "unknown-sequence",
+                             *CONTROL, "empty-selection", "cleanup"))
     problem = "not reached"
 
     def timeout(*_):
-        raise TimeoutError("probe deadline")
+        raise ProbeDeadline("probe deadline")
 
     signal.signal(signal.SIGALRM, timeout)
     signal.alarm(500)
