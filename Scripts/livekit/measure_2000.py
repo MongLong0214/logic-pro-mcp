@@ -42,15 +42,40 @@ def project(it, number):
         require(it.read_tracks()[A:B+1] == ["Probe A", "Probe B"], "unexpected fixture order")
         it.call("tracks.select", dict(index=A))
         pane(it, "library", True)
+        for _ in range(40):
+            if it.read_library_visible() and len(it.get(browser(it)[2], "AXRows") or []) >= 200:
+                break
+            time.sleep(.1)
+        else:
+            raise RuntimeError("Browser did not show a populated patch table")
         initial = snapshot(it)
-        require(initial["selected"] == [A] and initial["strip"] == A, initial)
-        # The Browser can retain a row even across document changes.
-        if initial["rows"] == [PATCH]:
-            it.call("tracks.set_instrument", dict(index=A, expected_name="Probe A",
-                                                path="Acoustic Piano/Studio Grand"))
-            require(snapshot(it)["settings"][A] == "Studio Grand", "cannot prime A")
-        it.call("tracks.set_instrument", dict(index=A, expected_name="Probe A", path="Acoustic Piano/" + PATCH))
-        it.call("tracks.select", dict(index=B))
+        require(initial["selected"] == [A] and initial["strip"] == A and not initial["filters"]
+                and not initial["search"], initial)
+        # Opening the Browser can fold the Mixer filters. Do not rely on a
+        # second server selection to prime a disposable, already verified A.
+        panel, _, table = browser(it)
+        toggle, = [c for c in it.ax.children(panel) if it.get(c, "AXIdentifier") == "replaceOnSelectionButton"]
+        expected = initial["settings"].copy()
+        for patch in (["Studio Grand", PATCH] if initial["rows"] == [PATCH] else [PATCH]):
+            rows = it.get(table, "AXRows")
+            position = next(i for i, row in enumerate(rows) if row_name(it, row) == patch)
+            state = snapshot(it)
+            require(state["selected"] == [A] and state["strip"] == A and state["settings"] == expected
+                    and it.get(toggle, "AXValue") == 1, state)
+            require(not select(it, position, patch), "could not select " + patch)
+            expected[A] = patch
+            for _ in range(30):
+                time.sleep(.15)
+                state = snapshot(it)
+                if state["settings"] == expected and state["rows"] == [patch]:
+                    break
+            else:
+                raise RuntimeError(f"failed to prime {patch}: {state}")
+        mixer, = it.project_mixers(it.window())
+        strips = [e for e in it.ax.children(mixer) if it.get(e, "AXRole") == "AXLayoutItem"]
+        require(state["names"] == initial["names"] and state["names"].count("Probe B") == 1
+                and state["names"][B] == "Probe B" and it.strip(strips[B])["name"] == "Probe B", state)
+        require(not it.ax.set(mixer, "AXSelectedChildren", [strips[B]]), "cannot select Probe B")
         time.sleep(.6)
         start = snapshot(it)
         expected = initial["settings"].copy()
