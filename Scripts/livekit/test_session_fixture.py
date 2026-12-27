@@ -489,6 +489,16 @@ class SessionFixtureTests(unittest.TestCase):
             report["project"]["project_ref"] = "issued"
             self.assertEqual(probe.inspect(Mock())[1]["project_ref"], "issued")
 
+    def test_whole_project_plans_use_visible_routes_without_selection_walk(self):
+        import probe_967 as probe
+        report = dict(project=dict(project_ref="p"),
+                      tracks=dict(rows=[dict(is_selected=True, track_ref="source")]))
+        with patch.object(probe, "call", return_value=report) as calls:
+            for scope, navigate in [("whole_project", False), ("selection", True)]:
+                _, policy = probe.inspect(Mock(), scope)
+                self.assertEqual(policy["targets"][0]["track_ref"], "source")
+                self.assertIs(calls.call_args.args[2]["allow_ui_navigation"], navigate)
+
     def test_sort_requests_visibility_without_setting_rail_focus(self):
         import probe_971 as probe
         live = Mock()

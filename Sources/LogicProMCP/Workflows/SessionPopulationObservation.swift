@@ -172,6 +172,9 @@ enum SessionPopulationObservation {
                 requiresProjectReference: false, referenceIsCurrent: { true })
             if let mixer, mixerFocusWouldBeRetired {
                 survivingFocus = navigationBaseline?.survivingFocus(excluding: mixerOwners + [mixer])
+                if navigationBaseline == nil {
+                    Log.info("Mixer focus handoff unavailable: navigation baseline missing", subsystem: "ax")
+                }
             }
         }
 
@@ -359,6 +362,13 @@ enum SessionPopulationObservation {
         // A report describes the visible routes. Internal acquisition for a
         // specific operation has its own requirements for control custody.
         var inspectionReport = false
+
+        // A visible population can supply route proposals. Apply independently
+        // verifies the retained controls and checked endpoints before writing.
+        var canProposeRouting: Bool {
+            allowUINavigation || (inspectionReport && scope == .wholeProject
+                && Set([Domain.tracks, .strips, .associations, .routing]).isSubset(of: domains))
+        }
 
         var nameAssociationsOnly: Bool {
             scope == .wholeProject && allowUINavigation && domains.filter({ $0 != .color }).count == 2
