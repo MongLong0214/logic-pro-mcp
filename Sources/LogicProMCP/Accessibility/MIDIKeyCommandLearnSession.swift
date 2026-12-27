@@ -1,5 +1,6 @@
 @preconcurrency import ApplicationServices
 import Foundation
+import os
 
 /// One already-filtered, session-owned Key Commands window. The caller opens and
 /// closes it. No dialog button (including Replace) is part of the write surface.
@@ -20,6 +21,7 @@ enum MIDIKeyCommandLearnSession {
         let ownedWindow: @Sendable () -> AXUIElement?
         let locale: @Sendable () -> String?
         let permitsMutation: @Sendable () -> Bool
+        var isCancelled: @Sendable () -> Bool = { Task.isCancelled }
         let send: Sender
         let settle: @Sendable () async -> Void
     }
@@ -41,7 +43,7 @@ enum MIDIKeyCommandLearnSession {
         }
     }
 
-    private static func resolve(_ entry: Entry, _ runtime: Runtime) -> Target? {
+    private static func resolve(_ entry: Entry, _ runtime: Runtime, cleanup: Bool = false) -> Target? {
         let ax = runtime.ax
         guard let window = runtime.ownedWindow(), let locale = runtime.locale(),
               let query = MIDIKeyCommandBindingCatalog.searchQuery(for: entry, locale: locale),
@@ -65,7 +67,8 @@ enum MIDIKeyCommandLearnSession {
         var button: AXUIElement?
         var cursor = 0
         while cursor < queue.count {
-            guard queue.count <= 6_000, runtime.permitsMutation(), !Task.isCancelled else { return nil }
+            guard queue.count <= 6_000, runtime.permitsMutation(),
+                  cleanup || (!Task.isCancelled && !runtime.isCancelled()) else { return nil }
             var node = queue[cursor]
             cursor += 1
             let element = node.element
@@ -123,7 +126,13 @@ enum MIDIKeyCommandLearnSession {
 
     static func run(entry: Entry, runtime: Runtime) async -> Result {
         let ax = runtime.ax
-        @Sendable func authorized() -> Bool { !Task.isCancelled && runtime.permitsMutation() }
+        // Cancellation stops forward work. Custody is independently required
+        // for every cleanup read and for the single inverse press.
+        let lostSelection = OSAllocatedUnfairLock(initialState: false)
+        @Sendable func held() -> Bool {
+            runtime.permitsMutation() && !lostSelection.withLock { $0 }
+        }
+        @Sendable func authorized() -> Bool { !Task.isCancelled && !runtime.isCancelled() && held() }
         guard authorized(), MIDIKeyCommandBindingCatalog.learnable.contains(entry),
               MIDIKeyCommandsChannel.mappingTable[entry.operation] == entry.cc,
               (1...16).contains(entry.channel), entry.value == 127,
@@ -131,14 +140,14 @@ enum MIDIKeyCommandLearnSession {
             return .failed(stage: "learn_target", cleanupConfirmed: true, writeAttempted: false)
         }
 
-        @Sendable func read() -> Reading? {
+        @Sendable func read(allowInitialSelection: Bool = false, cleanup: Bool = false) -> Reading? {
             // Each refusal names its step in the log so a live run shows which field failed.
             func refuse(_ step: String) -> Reading? {
                 Log.info("midi_learn_read refused step=\(step)", subsystem: "keycmd")
                 return nil
             }
-            guard authorized() else { return refuse("authorized") }
-            guard let current = resolve(entry, runtime) else { return refuse("resolve") }
+            guard held() else { return refuse("authorized") }
+            guard let current = resolve(entry, runtime, cleanup: cleanup) else { return refuse("resolve") }
             guard target.matches(current) else {
                 return refuse("identity window=\(CFEqual(target.window, current.window)) "
                     + "outline=\(CFEqual(target.outline, current.outline)) learn=\(CFEqual(target.learn, current.learn))")
@@ -154,26 +163,30 @@ enum MIDIKeyCommandLearnSession {
             guard case .success(.elements(let selected)) = AXHelpers.getAXUIElementArrayRead(
                 target.outline, kAXSelectedRowsAttribute, runtime: ax
             ) else { return refuse("selected_rows") }
+            // Logic may clear selection while arming. A different row, even
+            // briefly during send authorization, ends custody for this attempt.
+            let selectedTarget = selected.count == 1 && CFEqual(selected[0], current.row)
+            let foreign = !selected.isEmpty && !selectedTarget
+            if !allowInitialSelection && foreign {
+                lostSelection.withLock { $0 = true }
+                return refuse("foreign_selection")
+            }
             guard let raw = AXHelpers.getValue(current.assignment, runtime: ax) as? String else {
                 return refuse("assignment_value")
             }
-            guard authorized() else { return refuse("authorized_after") }
+            guard held() else { return refuse("authorized_after") }
             if !CFEqual(target.row, current.row) {
                 Log.info("midi_learn_read row element replaced; re-identified by content", subsystem: "keycmd")
             }
             Log.info("midi_learn_read value=\(value) enabled=\(enabled) selected=\(selected.count) raw=\(raw)",
                      subsystem: "keycmd")
             return Reading(
-                selected: selected.count == 1 && CFEqual(selected[0], current.row),
+                selected: selectedTarget,
                 armed: value == 1,
                 enabled: enabled,
-                foreignSelection: !selected.isEmpty && !(selected.count == 1 && CFEqual(selected[0], current.row)),
+                foreignSelection: foreign,
                 observation: MIDIKeyCommandBindingCatalog.observe(rawLabel: raw, expected: entry)
             )
-        }
-
-        func press() -> Bool {
-            authorized() && AXHelpers.performAction(target.learn, kAXPressAction, runtime: ax)
         }
 
         // Never toggle an already armed control, including during cleanup. Disarm
@@ -184,27 +197,30 @@ enum MIDIKeyCommandLearnSession {
         func awaitArmed(_ wanted: Bool) async -> Reading? {
             var last: Reading?
             for _ in 0..<20 {
-                await runtime.settle()
-                last = read()
+                guard held() else { return nil }
+                if Task.isCancelled {
+                    await Task { await runtime.settle() }.value
+                } else {
+                    await runtime.settle()
+                }
+                last = read(cleanup: true)
                 if let last, last.armed == wanted { return last }
             }
             return last
         }
 
         func disarm() async -> Bool {
-            // Logic deselects the command row when Learn arms, so cleanup asks only that the
-            // same target row resolves (read() checks it) and the checkbox reads on.
-            guard let current = read() else { return false }
+            guard let current = read(cleanup: true), !current.foreignSelection else { return false }
             if !current.armed { return true }
-            guard current.enabled, authorized() else { return false }
-            _ = press()
+            guard current.enabled, held() else { return false }
+            _ = AXHelpers.performAction(target.learn, kAXPressAction, runtime: ax)
             guard let final = await awaitArmed(false) else { return false }
-            return !final.armed
+            return !final.armed && !final.foreignSelection && held()
         }
 
         // Logic enables the Learn checkbox only once a key-command row is selected, so the first
         // read does not require it enabled; enabled is required after the selection below.
-        guard let first = read(), !first.armed else {
+        guard let first = read(allowInitialSelection: true), !first.armed else {
             return .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false)
         }
         func refusalBeforeArming(_ observation: MIDIKeyCommandBindingObservation) -> Result? {
@@ -254,14 +270,14 @@ enum MIDIKeyCommandLearnSession {
         guard authorized() else {
             return .failed(stage: "ownership_lost", cleanupConfirmed: true, writeAttempted: false)
         }
-        _ = press()
+        _ = AXHelpers.performAction(target.learn, kAXPressAction, runtime: ax)
         // Live 2026-12-19: arming deselects the command row and adds an empty assignment (the
         // surface column turns into a bare count). Armed = this row's checkbox reading on.
         guard let armed = await awaitArmed(true), armed.armed, !armed.foreignSelection else {
             // Not seen armed within the window. If it armed late, disarm it; otherwise the
             // last read showing it off is the cleanup proof.
             let off: Bool
-            if let now = read(), !now.armed { off = true } else { off = await disarm() }
+            if let now = read(cleanup: true), !now.armed { off = true } else { off = await disarm() }
             return .failed(stage: "learn_arm", cleanupConfirmed: off, writeAttempted: true)
         }
         // Logic can show its temporary "1" only after our observed off-to-on
@@ -279,13 +295,13 @@ enum MIDIKeyCommandLearnSession {
             return .conflict(cleanupConfirmed: await disarm(), writeAttempted: true)
         }
         guard authorized() else {
-            return .failed(stage: "ownership_lost", cleanupConfirmed: false, writeAttempted: true)
+            return .failed(stage: "ownership_lost", cleanupConfirmed: await disarm(), writeAttempted: true)
         }
         do {
             // Send only the binding value. A release while Learn is armed can
             // teach the wrong value. Never repeat an uncertain send.
             try await runtime.send([0xB0 | (entry.channel - 1), entry.cc, entry.value]) {
-                guard let live = read(), live.armed, !live.foreignSelection else { return false }
+                guard authorized(), let live = read(), live.armed, !live.foreignSelection, authorized() else { return false }
                 switch live.observation {
                 case .missing, .provisional: return true
                 case .otherSurfaceAssignment: return !landed(live.observation)
@@ -293,14 +309,18 @@ enum MIDIKeyCommandLearnSession {
                 }
             }
         } catch {
-            _ = await disarm()
-            return .failed(stage: "learn_send", cleanupConfirmed: false, writeAttempted: true)
+            let cleaned = await disarm()
+            return .failed(stage: "learn_send", cleanupConfirmed: cleaned, writeAttempted: true)
         }
 
         for _ in 0..<10 {
             await runtime.settle()
+            guard authorized() else {
+                return .failed(stage: "ownership_lost", cleanupConfirmed: await disarm(), writeAttempted: true)
+            }
             guard let current = read(), !current.foreignSelection else {
-                return .failed(stage: "learn_readback", cleanupConfirmed: false, writeAttempted: true)
+                let cleaned = !authorized() && held() ? await disarm() : false
+                return .failed(stage: "learn_readback", cleanupConfirmed: cleaned, writeAttempted: true)
             }
             switch current.observation {
             case .missing, .provisional:
@@ -308,9 +328,12 @@ enum MIDIKeyCommandLearnSession {
             case .otherSurfaceAssignment where !landed(current.observation):
                 continue
             case .matchingLabelUnverifiedSource, .otherSurfaceAssignment:
-                guard await disarm(), let final = read(), !final.armed,
+                guard await disarm(), let final = read(cleanup: true), !final.armed,
                       landed(final.observation) else {
                     return .failed(stage: "learn_finalize", cleanupConfirmed: false, writeAttempted: true)
+                }
+                guard authorized() else {
+                    return .failed(stage: "ownership_lost", cleanupConfirmed: true, writeAttempted: true)
                 }
                 return .learnedAndObserved(Proof(entry))
             case .conflicting:
@@ -321,6 +344,7 @@ enum MIDIKeyCommandLearnSession {
                 return .failed(stage: "learn_readback", cleanupConfirmed: false, writeAttempted: true)
             }
         }
+        // Disarming cannot establish what happened to an unobserved assignment.
         _ = await disarm()
         return .failed(stage: "learn_timeout", cleanupConfirmed: false, writeAttempted: true)
     }

@@ -274,9 +274,8 @@ func midiSetupRechecksArmedRowAfterAuthorization(changeSelection: Bool) async th
     let packets = recorder.snapshot()
     if changeSelection {
         #expect(packets.isEmpty)
-        // Disarm no longer needs our row selected (Logic deselects it on arm), so the refused
-        // send is followed by the cleanup press.
-        #expect(fixture.presses == 2)
+        // A foreign row owns Learn now. Only Logic's empty selection permits cleanup.
+        #expect(fixture.presses == 1)
         #expect(outcome == .failed(stage: "learn_send", cleanupConfirmed: false, writeAttempted: true))
     } else {
         #expect(packets.count == 1)

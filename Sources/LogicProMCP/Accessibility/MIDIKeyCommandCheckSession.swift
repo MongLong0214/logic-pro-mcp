@@ -24,7 +24,8 @@ enum MIDIKeyCommandCheckSession {
         var ax: AXHelpers.Runtime
         var elements: AXLogicProElements.Runtime
 
-        static func production(ownsGate: @escaping @Sendable () -> Bool) -> Runtime {
+        static func production(ownsGate: @escaping @Sendable () -> Bool,
+                               isCancelled: @escaping @Sendable () -> Bool = { Task.isCancelled }) -> Runtime {
             Runtime(
                 activateLogic: { _ = ProcessUtils.Runtime.production.activateLogicPro() },
                 logicIsFrontmost: ProcessUtils.Runtime.production.logicIsFrontmost,
@@ -35,7 +36,7 @@ enum MIDIKeyCommandCheckSession {
                     AXMouseHelper.typeText(text, isCancelled: { !permitsKey() || Task.isCancelled || !ownsGate() })
                 },
                 sleep: { Thread.sleep(forTimeInterval: $0) },
-                isCancelled: { Task.isCancelled },
+                isCancelled: isCancelled,
                 ownsGate: ownsGate,
                 uiLocale: { AXLogicProElements.logicUILocaleIdentifier() },
                 ax: .production,
@@ -227,7 +228,7 @@ enum MIDIKeyCommandCheckSession {
             return .failed(stage: stage, cleanupConfirmed: cleanup, writeAttempted: false)
         case .ready(let search):
             @Sendable func ownedWindow() -> AXUIElement? {
-                guard runtime.ownsGate(), !runtime.isCancelled(), runtime.logicIsFrontmost(),
+                guard runtime.ownsGate(), runtime.logicIsFrontmost(),
                       runtime.uiLocale() == locale,
                       case .observed(let census) = keyCommandsWindowCensus(runtime: runtime),
                       census.candidates.count == 1, let current = census.candidates.first,
@@ -249,6 +250,7 @@ enum MIDIKeyCommandCheckSession {
                 ownedWindow: ownedWindow,
                 locale: runtime.uiLocale,
                 permitsMutation: runtime.ownsGate,
+                isCancelled: runtime.isCancelled,
                 send: send,
                 settle: { try? await Task.sleep(for: .milliseconds(100)) }
             ))
@@ -256,13 +258,17 @@ enum MIDIKeyCommandCheckSession {
             // Only a final observation of the retained, selected target
             // with Learn disarmed authorizes closing the window.
             switch outcome {
-            case .failed(let stage, _, let attempted):
-                return .failed(stage: stage, cleanupConfirmed: false, writeAttempted: attempted)
+            case .failed(let stage, let disarmed, let attempted):
+                let cleaned = attempted && disarmed && ownedWindow() != nil && close(window: window, runtime: runtime)
+                return .failed(stage: stage, cleanupConfirmed: cleaned, writeAttempted: attempted)
             case .conflict(_, let attempted):
                 return .conflict(cleanupConfirmed: false, writeAttempted: attempted)
             case .learnedAndObserved:
                 guard ownedWindow() != nil, close(window: window, runtime: runtime) else {
                     return .failed(stage: "close_key_commands", cleanupConfirmed: false, writeAttempted: true)
+                }
+                guard runtime.ownsGate(), !runtime.isCancelled() else {
+                    return .failed(stage: "ownership_lost", cleanupConfirmed: true, writeAttempted: true)
                 }
             }
             return outcome
@@ -434,8 +440,11 @@ enum MIDIKeyCommandCheckSession {
             "AXCloseButton",
             runtime: runtime.ax
         ) else { return false }
+        guard runtime.ownsGate() else { return false }
         _ = AXHelpers.performAction(button, kAXPressAction, runtime: runtime.ax)
-        return poll(runtime: runtime, deadline: 2.0, { gone() ? true : nil }) != nil
+        var cleanup = runtime
+        cleanup.isCancelled = { false }
+        return poll(runtime: cleanup, deadline: 2.0, { gone() ? true : nil }) != nil
     }
 
     private static func poll<T>(
