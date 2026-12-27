@@ -752,6 +752,35 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.mixerSelectedStrip == 2)
     }
 
+    @Test(arguments: ["lands", "ignored", "foreign", "snapshot", "snapshot_ignored"])
+    func restoreSecondaryHeader(_ outcome: String) async throws {
+        let f = Logic13SelectFixture(headers: ["Lead", "Keys", "Keys", "Bass"],
+            strips: [.init("Lead", 0), .init("Keys", 1), .init("Bass", 3)], selected: 1)
+        f.version = "13.0.1"
+        f.railWriteMoves = true
+        let selected = await f.publicSelect(2)
+        #expect(channelResultIsVerified(selected))
+        var pair = try #require(ControlSelection.Pairing(f.runtime, 0))
+        f.pressSelect(0)
+        pair.expected = .init(rows: [0], strips: [0])
+        f.railWriteMoves = !outcome.hasSuffix("ignored")
+        if outcome == "foreign" { f.wanderRowOnMixerWrite = 3 }
+        let snapshot = ControlSelection.Snapshot(runtime: f.runtime, rail: pair.rail, mixer: pair.mixer, index: 0, field: .volume)
+        let restored = outcome.hasPrefix("snapshot") ? snapshot.restore(probed: false) : pair.restore()
+        if outcome == "lands" || outcome == "snapshot" {
+            #expect(restored)
+            #expect(f.selectedRow == 2)
+            #expect(f.mixerSelectedStrip == 1)
+        } else {
+            #expect(!restored)
+            #expect(f.selectedRow == (outcome == "foreign" ? 3 : 1))
+            let body = try #require(decodedJSONObject(pair.changed(true, restoring: true).message))
+            #expect(body["reason"] as? String == "selection_changed")
+            let reported = try #require(body["selection_restored"] as? Bool)
+            #expect(!reported)
+        }
+    }
+
     @Test(arguments: ["Keys", "Shared"])
     func sharedChannelTriesTheHeaderAndRestoresOnRefusal(_ second: String) async {
         let tracks = ["Lead", "Keys", second, "Bass"]
