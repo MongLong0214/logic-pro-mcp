@@ -713,8 +713,12 @@ extension AXLogicProElements {
             // rail write is the fallback. Only a visible singleton in both views
             // lets us omit the write. After it, the retained header proves selection.
             let rungScope = trackRungScope(runtime: runtime)
-            let mixerOnly = requireMixer || runtime.logicProPID().flatMap(runtime.observeHost)?.logicVersion == "13.0"
-            let railIsInert = mixerOnly || runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
+            let host = runtime.logicProPID().flatMap(runtime.observeHost)
+            // Prefer the Mixer on newer releases, but only the measured host can
+            // rule out a verified rail fallback when association refuses.
+            let mixerOnly = requireMixer || (host?.logicVersion == "13.0" && host?.logicBuild == "7801")
+            let railIsInert = mixerOnly || LogicProSupport.usesLogic13Behavior(host?.logicVersion)
+                || runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
             var mixerRefusal: String?
             var mixerUnchanged = false
             if railIsInert {

@@ -775,6 +775,26 @@ struct Issue1600TrackSelectLogic13Tests {
         if hidden { #expect(!f.mixerIsShown) }
     }
 
+    @Test func unmeasuredHostCanVerifyRailSelectionInAllView() {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names) + [.init("Aux", nil)], selected: 2, mode: 2)
+        f.railWriteMoves = true
+        let runtime = AXLogicProElements.Runtime(logicProPID: { 1_600_900 }, ax: f.runtime.ax,
+            observeHost: { _ in .init(logicVersion: "13.0.1", logicBuild: "7801.111.1") })
+        #expect(AXLogicProElements.selectTrackViaAX(at: 0, runtime: runtime))
+        #expect(f.events.contains("rail_write"))
+        #expect(f.selectedRow == 0)
+    }
+
+    @Test(arguments: ["13.0", "13.0.1", "13.1", "14.0"])
+    func newerHostsSkipTheInertRail(_ version: String) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        let runtime = AXLogicProElements.Runtime(logicProPID: { 1_600_900 }, ax: f.runtime.ax,
+            observeHost: { _ in .init(logicVersion: version, logicBuild: "7801.111.1") })
+        #expect(AXLogicProElements.selectTrackViaAX(at: 0, runtime: runtime))
+        #expect(f.events.contains("mixer_write:0"))
+        #expect(!f.events.contains("rail_write"))
+    }
+
     @Test(arguments: [2, 3], ["select", "rename"])
     func inspectorFoldsOnlyFilters(selected: Int, command: String) async throws {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: selected)

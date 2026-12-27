@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Run once per Desktop locale under the Logic lock, with no documents open."""
 import argparse
+from datetime import datetime, timezone
 import base64
 import hashlib
 import traceback
@@ -210,6 +211,33 @@ def candidate_agrees(answer, expected, origin):
             and answer.get("qualification_sha256") == digest(expected, origin))
 
 
+def proven(it, answer, expected, origin):
+    if getattr(it, "qualifying", False) is not True:
+        return agrees(answer, expected, origin)
+    host = (answer.get("logic_version"), answer.get("logic_build"), answer.get("logic_ui_locale"))
+    if (not candidate_agrees(answer, expected, origin) or not answer.get("region_ref")
+            or answer.get("event_list_owner_proven") is not True or not all(host)
+            or host != getattr(it, "candidate_host", host)):
+        return False
+    it.candidate_host = host
+    return True
+
+
+def publish(host, proofs, dest):
+    version, build, locale = host
+    if locale not in ("en-US", "ko-KR"):
+        raise ValueError("qualification requires English and Korean Desktop runs")
+    receipt = dict(version=version, build=build, measurement="desktop-event-list")
+    old = json.loads(dest.read_text()) if dest.exists() else {}
+    runs = old.get("runs", {}) if all(old.get(k) == v for k, v in receipt.items()) else {}
+    runs[locale] = dict(measuredAt=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), proofs=sorted(proofs))
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=dest.parent, delete=False) as f:
+        json.dump(dict(receipt, runs=runs), f)
+    Path(f.name).replace(dest)
+    print(dest, "measured", sorted(runs))
+
+
 def compare_take(it, results, name, recording, other, before):
     ref = other.get("region_ref")
     seq = recording.get("sequence_ref")
@@ -225,7 +253,8 @@ def compare_take(it, results, name, recording, other, before):
             results["candidate-" + key] = (bound and candidate_agrees(answer, expected, 0)
                                            and answer.get("qualification_comparison") == verdict,
                                            str(answer.get("qualification_comparison")))
-        results[key] = (bound and agrees(answer, expected, 0) and answer.get("sequence_comparison") == verdict,
+        field = "qualification_comparison" if getattr(it, "qualifying", False) is True else "sequence_comparison"
+        results[key] = (bound and proven(it, answer, expected, 0) and answer.get(field) == verdict,
                         f"{answer.get('canonical_notes_unavailable')} sequence_comparison={answer.get('sequence_comparison')}")
     if Counter((p, v, ch) for _, _, p, v, ch in before.elements()) != Counter([(83, 91, 1), (86, 92, 1)]):
         raise RuntimeError(f"unexpected live take {before}")
@@ -334,7 +363,7 @@ def exact_read(it, ref, expected):
         return False, "missing control reference"
     answer, failed = observed_call(it, "midi.read_region_events", {"region_ref": ref})
     return (not failed and answer.get("region_ref") == ref and ordinary_read(answer)
-            and agrees(answer, expected, 7680),
+            and proven(it, answer, expected, 7680),
             f"{answer.get('reason')} sequence_comparison={answer.get('sequence_comparison')} notes={len(answer.get('notes', []))}")
 
 
@@ -709,7 +738,7 @@ def measure_control(it, expected, results, recording, other, region_count):
         return
     detail = f"{answer.get('reason')} {answer.get('canonical_notes_unavailable', '')}"
     with checking(it, results, "ordinary-read", "relative-ticks", "1000-overlapping-duplicates"):
-        consistent = not error and agrees(answer, expected, 7680)
+        consistent = not error and proven(it, answer, expected, 7680)
         results["ordinary-read"] = (consistent and ordinary_read(answer),
                                     f"{detail} sequence_comparison={answer.get('sequence_comparison')}")
         results["relative-ticks"] = (consistent and bool(origin), detail if origin else "live bar-three origin missing")
@@ -769,15 +798,19 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--qualify", action="store_true", help="verify candidate fingerprints and record this Desktop locale")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, mode=0o700, exist_ok=True)
     out = Path(tempfile.mkdtemp(prefix="probe-302-", dir=out))
     it = Live(args.binary, out, False)
+    it.qualifying = args.qualify
     it.copy = out / "Observation.logicx"
     it.pinned_document = str(it.copy)
     results = dict.fromkeys(("second-owner", "authored-match", "manual-velocity-mismatch", "unknown-sequence",
                              *CONTROL, "empty-selection", "cleanup"))
+    if args.qualify:
+        results.update(dict.fromkeys(("candidate-authored-match", "candidate-manual-velocity-mismatch", "candidate-1000")))
     problem = "not reached"
 
     def timeout(*_):
@@ -831,6 +864,8 @@ def main():
         passed += int(ok)
         print(f"PASS {key}" if ok else f"FAIL {key} " + " ".join(why.split())[:500])
     print(f"RESULT {passed}/{len(results)}")
+    if args.qualify and passed == len(results):
+        publish(it.candidate_host, results, Path.home() / "Library/Application Support/LogicProMCP/event-list.json")
     return int(passed != len(results))
 
 

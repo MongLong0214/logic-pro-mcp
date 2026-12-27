@@ -3924,7 +3924,7 @@
   },
   "pluginWindowControlsViewMenuItem": {
    "canonical": "Controls",
-   "variants": ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制"],
+   "variants": ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制", "控制項目"],
    "rationale": "Measured live on 2026-09-02 in Compressor's scoped View menu; use to select Controls only.",
    "provenance": {
     "컨트롤": {"attribute": "title", "date": "2026-12-16", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "컨트롤", "record": "2026-12-16-ko-KR-scoped-menu-reads", "record_sha256": "ad4d95dd278e1698c4780d38a153564a73c849b22d21dbd075d1a56abcd868dd", "role": "AXMenuItem"}

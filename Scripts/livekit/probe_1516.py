@@ -16,7 +16,7 @@ from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from recipe_runner import FIXTURE, Live, TYPIST, read_table
+from recipe_runner import uses_logic13_behavior, FIXTURE, Live, TYPIST, read_table
 
 SPLIT_PROJECT = "LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT"
 POINTS = ("consent", "apply_metronome", "apply_split", "check_metronome", "check_split",
@@ -770,7 +770,7 @@ def start_server(it, project=None):
 
 def exercise(it, pool, passed, errors):
     it.note(version=it.read_logic_version(), locale=it.locale(), project=str(it.copy))
-    require(it.read_logic_version().startswith("13.") and it.locale() == "en-US", "need English Logic 13")
+    require(uses_logic13_behavior(it.read_logic_version()) and it.locale() == "en-US", "need English Logic 13")
     results = passed, errors
     score(it, results, "consent", lambda: setup(it, pool, "apply", False))
     for mode in ("apply", "check"):

@@ -8,6 +8,31 @@ import probe_302 as probe
 
 
 class Probe302Tests(unittest.TestCase):
+    def test_qualification_binds_fingerprint_owner_build_and_locale(self):
+        from types import SimpleNamespace
+        notes = Counter([(0, 480, 83, 91, 1)])
+        reply = dict(region_ref="take", canonical_notes_complete=False, event_list_owner_proven=True,
+                     qualification_sha256=probe.digest(notes, 0), logic_version="13.1",
+                     logic_build="7900", logic_ui_locale="ko-KR")
+        it = SimpleNamespace(qualifying=True)
+        self.assertTrue(probe.proven(it, reply, notes, 0))
+        self.assertFalse(probe.proven(it, reply, notes, 1))
+        for change in (dict(logic_build="7901"), dict(logic_ui_locale="en-US"),
+                       dict(event_list_owner_proven=False), dict(notes=[])):
+            self.assertFalse(probe.proven(it, dict(reply, **change), notes, 0))
+        it.qualifying = False
+        self.assertFalse(probe.proven(it, reply, notes, 0))
+
+    def test_receipt_never_combines_different_builds(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp, patch("builtins.print"):
+            dest = Path(tmp) / "receipt.json"
+            for locale in ("ko-KR", "en-US"):
+                probe.publish(("13.1", "7900", locale), ["test"], dest)
+            self.assertEqual(set(json.loads(dest.read_text())["runs"]), {"ko-KR", "en-US"})
+            probe.publish(("13.1", "7901", "en-US"), ["test"], dest)
+            self.assertEqual(set(json.loads(dest.read_text())["runs"]), {"en-US"})
+
     def test_unknown_sequence_cannot_prove_cross_region_rejection(self):
         it = Mock()
         it.read_region_names.return_value = ["Lane302Test", "Take"]

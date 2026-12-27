@@ -97,6 +97,20 @@ struct ServerConfig: Sendable {
 }
 
 struct LogicProSupport: Sendable {
+    /// Version selects behavior. Evidence for a particular build is checked separately.
+    static func major(_ version: String?) -> Int? {
+        guard let version else { return nil }
+        let parts = version.split(separator: ".", omittingEmptySubsequences: false)
+        guard let first = parts.first, parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }),
+              let number = Int(first), number > 0 else { return nil }
+        return number
+    }
+
+    static func usesLogic13Behavior(_ version: String?) -> Bool {
+        guard let number = major(version) else { return false }
+        return number >= 13
+    }
+
     static let minimumSupportedLogicVersion = "12.0.1"
     /// Derived, never restated: `AXLocalePolicy.currentLogicVersion` is the one declaration of the
     /// current Logic release (docs/locale/ui-labels.json is judged against it). The canon MANIFEST

@@ -247,7 +247,7 @@ Run the full command suite in English to verify effects, refusals and restoratio
 In each of the ten languages, open the same disposable fixture with an audio insert and a send, then run
 `Scripts/livekit/locale_census.py --binary B --out DIR --locale L` to record the controls Logic exposes.
 Repeat the widest language with a narrow window in a separate directory to identify which toolbars fold (#2026).
-Run `LOCALE_DUMPS=DIR swift test -j 4 --filter LocaleReplayTests` and
+Run `LOCALE_DUMPS=DIR LOCALE_LOGIC_VERSION=VERSION LOCALE_LOGIC_BUILD=BUILD swift test -j 4 --filter LocaleReplayTests` and
 `Scripts/locale_compare.py DIR/*.json --narrow NARROW/L.json --history` to check the readers, structure,
 unique label matches, formatted values and detection of past failures offline.
 Keep live checks in every language for macOS open and save panels, plug-in commands and any lookup or

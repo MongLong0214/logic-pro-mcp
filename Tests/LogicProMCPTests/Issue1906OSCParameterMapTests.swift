@@ -619,7 +619,7 @@ struct Issue1906OSCParameterMapTests {
         }
     }
 
-    @Test("Logic 13.x passes the version gate; other majors do not")
+    @Test("Only Logic 13 has a measured surface address map")
     func versionGate() {
         #expect(OSCChannel.supportsLogicVersion("13.0"))
         #expect(OSCChannel.supportsLogicVersion("13.1.2"))

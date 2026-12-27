@@ -1137,7 +1137,7 @@ extension AccessibilityChannel {
             }
             guard case .found(let window) = AXLogicProElements.pollWindow(runtime: runtime) else { return projectChanged() }
             original = (window, try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get())
-            if version.hasPrefix("13.") {
+            if LogicProSupport.usesLogic13Behavior(version) {
                 guard let lock = GoToPositionDialogExecutionLock.acquire(path: dialogExecutionLockPath) else {
                     return .error(HonestContract.encodeStateC(error: .mutatingOperationInProgress,
                         hint: "Another seek owns the playhead.", extras: ["write_attempted": false]))

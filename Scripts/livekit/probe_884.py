@@ -12,7 +12,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 from probe_1723 import DATA, edit, failure, mixer_strips, only, opened, run, saved, seek, snapshot
-from recipe_runner import census_menus, label_matches
+from recipe_runner import logic_major, census_menus, label_matches
 
 # QualFixtureR11's MIDI region belongs to Inst 2 (ivnE 232). One beat is 960 ticks.
 TRACK = 232
@@ -389,7 +389,7 @@ def bound_inverse(inverse, output, current):
 def measure(it, passed):
     version = it.read_logic_version()
     it.note(version=version, locale=it.locale())
-    if not version.startswith("13."):
+    if logic_major(version) != 13:
         raise RuntimeError(f"Logic {version} is outside the measured Logic 13 offline editor path")
     before = saved(it.copy, event_bytes=True)
     if before[TRACK]:

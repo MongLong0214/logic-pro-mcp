@@ -51,11 +51,15 @@ def needs_focus_click(value):
     return value == 0
 
 
-def apply_evidence(data, samples):
+def apply_evidence(data, samples, host=None):
     """Publish a measured copy with this run. Never infer an individual channel
     from end-to-end success, or discard an unsuccessful attempt on a path."""
+    if host is not None:
+        data["evidence_host"] = host
     grouped = {}
     for sample in samples:
+        if sample.get("logic") != data.get("evidence_host", LOGIC):
+            raise ValueError("mixed Logic builds in evidence")
         key = sample["locale"], sample["control"], sample["path"]
         grouped.setdefault(key, []).append(sample)
     for (locale, name, path), attempts in grouped.items():
@@ -68,6 +72,10 @@ def apply_evidence(data, samples):
 
 
 def validate(data):
+    from Scripts.livekit.recipe_runner import uses_logic13_behavior
+    host = data.get("evidence_host", LOGIC)
+    if not host or host.get("app") != "Logic Pro" or not host.get("build") or not uses_logic13_behavior(host.get("version")):
+        raise ValueError("unsupported evidence host")
     if not LOGIC or data["schema"] != 2 or data["logic"] != census_host(LOGIC) or set(data["locales"]) != set(LOCALES):
         raise ValueError("unsupported Logic UI registry")
     for name, channels in data["server"]["channels"].items():
@@ -107,7 +115,7 @@ def validate(data):
                 if path["state"] == "unmeasured" and evidence is None:
                     continue
                 if (path["state"] != "measured" or not evidence or evidence.get("locale") != locale
-                        or evidence.get("logic") != LOGIC or not evidence.get("date")
+                        or evidence.get("logic") != host or not evidence.get("date")
                         or evidence.get("path") != path["path"] or evidence.get("control") != name
                         or evidence.get("verified") is not True or evidence.get("before") is None
                         or evidence.get("observed") is None or evidence["before"] == evidence["observed"]
@@ -417,8 +425,9 @@ def _strings(locale, table="Localizable", framework="Logic"):
     app = Path("/Applications/Logic Pro.app/Contents")
     with (app/"Info.plist").open("rb") as stream:
         info = plistlib.load(stream)
-    if (info["CFBundleShortVersionString"], info["CFBundleVersion"]) != (LOGIC["version"], LOGIC["build"]):
-        raise ValueError("unmeasured Logic version")
+    from Scripts.livekit.recipe_runner import uses_logic13_behavior
+    if not uses_logic13_behavior(info["CFBundleShortVersionString"]):
+        raise ValueError("expected Logic 13 or newer")
     lang = locale.replace("-", "_") if locale.startswith("zh-") else locale[:2]
     path = app/f"Frameworks/{framework}.framework/Resources/{lang}.lproj/{table}.strings"
     return json.loads(subprocess.check_output(["plutil", "-convert", "json", "-o", "-", path], timeout=3))
@@ -639,10 +648,11 @@ MarkerListRestoration nav.release_marker_list main focusedWindow focusedElement 
 MarkerNaming nav.rename_marker editor button bar mainBefore item field
 Mixer mixer.get_state arrangeWindow
 MixerName mixer.get_channel_strip editor
+MixerPopup track.select button
 MixerPopup mixer.set_send_output_verified,mixer.set_input_bus_verified,mixer.set_send_mode_verified control menu found[0] item current.mixer
 ModalReconcile system.dialog_respond menu
 OutputAssignment mixer.set_output_verified slotButton item
-PatchBrowser track.set_instrument e bar root chips[0] category controls[0] instruments item browser.field filter row
+PatchBrowser track.set_instrument browser.replaceSwitch prior e bar root chips[0] category controls[0] instruments item browser.field filter row
 PluginRemove plugin.remove button acquired item
 Plugins plugin.insert targetSlot.element acquired leaf edit entry
 Project project.new fileItem newItem chooseButton
@@ -654,7 +664,7 @@ RegionRename region.rename editor focused
 RegionRender edit.bounce_in_place child button target menu
 RegionSelectionRestore edit.select_all $0 item
 Regions region.select_last item element
-SelectionAssociation track.select actionBoundary.child selected root view leaf before.control rail mixer control originalFocus
+SelectionAssociation track.select headers[index] actionBoundary.child selected root view leaf before.control rail mixer control originalFocus
 SideChain mixer.set_side_chain_verified target button close first.items[chosen[0]] saved had fields[0] editor
 SliderSteps mixer.set_volume,mixer.set_pan,mixer.set_send_level_verified slider
 TrackCommands track.create_audio,track.create_instrument,track.duplicate,track.delete window item
@@ -1002,21 +1012,26 @@ def observer(route):
 def installed():
     """Use the locale lane's pinned corpus. Only open tables referenced by this product."""
     from Scripts.observations import census_areas
-    from Scripts.observations.locale_canon_value import Corpus
-    from Scripts import nibarchive
-    corpus = Corpus()
-    if corpus.manifest["logic"] != LOGIC:
-        raise ValueError("atlas and installed resource build differ")
-    canon = corpus.canon
+    from Scripts.observations.locale_canon_value import _load
+    from Scripts.livekit.recipe_runner import uses_logic13_behavior
+    from Scripts import logic_canon as canon, nibarchive
+    # Plans can be regenerated from later resources. The measured menu tree and
+    # the canonical observation corpus retain their own exact release checks.
+    app = canon.DEFAULT_APP
+    if canon.load_manifest()["logic"] != LOGIC or not uses_logic13_behavior(canon.app_build(app)["version"]):
+        raise ValueError("incompatible Logic or atlas reference")
+    derived = _load("atlas_derived", ROOT / "Scripts/check-labelsets-are-derived.py")
+    source = (SWIFT / "Accessibility/AXLocalePolicy.swift").read_text()
+    rows_of = {name: keys for name, _, keys, _ in derived.derivations(source)}
     base = Path(census_areas.LOGIC_STRINGS).parent
     principal = [str(base / ("Localizable" + suffix + ".strings"))
                  for suffix in ("", "-PluginSearch", "-UniversalContentManager")]
-    refs = {name: [canon.CanonRef.parse(key) for key in keys] for name, keys in corpus.rows_of.items()}
+    refs = {name: [canon.CanonRef.parse(key) for key in keys] for name, keys in rows_of.items()}
     units = {r.unit for rows in refs.values() for r in rows if r.source in ("strings", "nibstrings")}
     tables = {}
     prefs = str(base / "PrefsGlobal.strings")
     for unit in sorted(units.union(principal, {prefs})):
-        path = Path(corpus.app) / unit
+        path = Path(app) / unit
         for loc, code in census_areas.CODES.items():
             file = path.parent / (code + ".lproj") / path.name
             if file.exists():
@@ -1025,7 +1040,7 @@ def installed():
                 nib = path.parent / "Base.lproj" / (path.stem + ".nib")
                 if nib.is_file():
                     tables[unit, loc] = dict(canon._nib_localizable_pairs(nibarchive.parse(nib.read_bytes()), unit))
-    help_rows = {(u, l, k, f): v for u, l, k, f, v in canon.extract_quickhelp(corpus.app)}
+    help_rows = {(u, l, k, f): v for u, l, k, f, v in canon.extract_quickhelp(app)}
     values = {}
     for name, rows in refs.items():
         values[name] = {}
@@ -1042,7 +1057,7 @@ def installed():
             vector = tuple(tables[unit, loc][key].replace("\xa0", " ") for loc in census_areas.CODES)
             vectors.setdefault(vector, []).append([Path(unit).name, key])
     parameters = {}
-    for plugin, _, pid, field, name in canon.extract_madsp(corpus.app):
+    for plugin, _, pid, field, name in canon.extract_madsp(app):
         if field == "name":
             parameters.setdefault((plugin, name), []).append(pid)
     resources = {}
@@ -1053,7 +1068,7 @@ def installed():
     ):
         resources[key] = dict(keys=[[Path(unit).name, name]], roles=[role],
                               labels={l: [tables[unit, l][name]] for l in census_areas.CODES})
-    return corpus.rows_of, values, vectors, parameters, resources
+    return rows_of, values, vectors, parameters, resources
 
 
 DISPATCHERS = ("globalMenuItemCall:", "localMenuItemAction:")
