@@ -142,3 +142,35 @@ class BackgroundTests(TestCase):
         self.assertTrue(probe.saved_kind(rows, 0, "drummer"))
         track[24] = 123
         self.assertFalse(probe.saved_kind(rows, 0, "drummer"))
+
+    def test_issue_scope_excludes_live_file_edits(self):
+        self.assertEqual(len(probe.POINTS), 29)
+        self.assertFalse(set(probe.POINTS) & {"tracks.rename", "tracks.create_audio", "mixer.insert_plugin",
+                                             "navigate.get_markers", "project.get_tempo_map", "tracks.record_sequence"})
+
+    def test_no_echo_is_not_a_key_error_or_a_pass(self):
+        with self.assertRaisesRegex(ValueError, "osc_echo"):
+            probe.mixer_matches(None, None, {"data_source": "cache_stale"}, True)
+
+    def test_normalized_send_level(self):
+        self.assertEqual(probe.db("-6"), -6)
+        self.assertEqual(probe.db("−6,0 dB"), -6)
+        with self.assertRaises(ValueError):
+            probe.db("-6 Hz")
+
+    def test_preparation_never_inserts_or_routes_live(self):
+        with TemporaryDirectory() as tmp, patch.object(probe, "saved", return_value=True):
+            self.it.out = Path(tmp)
+            fixture = self.it.out / "fixture"
+            fixture.mkdir()
+            self.it.close_own = Mock()
+            self.it.call = Mock(return_value=({}, False))
+            with patch.object(probe, "FIXTURE", fixture):
+                for kind, field in (("compressor", "plugin_insert"), ("send", "send_add")):
+                    self.it.live_fixture(kind)
+                    op, params = self.it.call.call_args.args
+                    self.assertEqual(op, "project.offline_edit")
+                    self.assertEqual(params["edits"][0]["field"], field)
+
+    def test_marker_read_checks_the_stored_template(self):
+        self.assertEqual(probe.marker_name(br"{\rtf1\ansi Marker ##}"), "Marker ##")
