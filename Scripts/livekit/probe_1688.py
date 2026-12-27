@@ -148,6 +148,12 @@ def check_live(it, source, size, results, cancel):
         refs = {r["track_ref"]: r["track_index"] for r in report["tracks"]["rows"] if r.get("track_ref")}
         require(len(refs) == len(set(refs.values())) and all(0 <= i < size for i in refs.values()),
                 "ambiguous inspected row indices")
+        # The mixed fixture naturally cleans only 11 names. Measure 60
+        # actual edits on the larger rail, including the seed tracks.
+        if size == 60:
+            require(len(refs) == size, "missing target for 60-name batch")
+            args["overrides"] = [{"target_ref": ref, "name": f"Take {i+1:02d} Final"}
+                                 for ref, i in refs.items()]
         full = None
         if cancel:
             plan, refused = it.call("project.organize_plan", dict(args, steps=["name"]))
@@ -169,6 +175,9 @@ def check_live(it, source, size, results, cancel):
             require(step["kind"] == "name" and before[i] == step["before"]["name"] != step["after"]["name"],
                     f"stale step {step}")
             after[i] = step["after"]["name"]
+        if size == 60:
+            require(after == [f"Take {i+1:02d} Final" for i in range(size)] and len(indices) == size,
+                    "plan does not cover all 60 requested names")
         params = dict(plan_id=plan["plan_id"], digest=plan["digest"], confirmed=True,
                       idempotency_key="organize-" + label)
         if full is not None:

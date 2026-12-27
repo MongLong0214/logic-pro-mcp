@@ -1837,11 +1837,13 @@ extension AccessibilityChannel {
             let frames: [CGRect]
             let horizontal: MixerViewportPosition?
             let vertical: MixerViewportPosition?
+            var conflictingHorizontalControl = false
 
             var isComplete: Bool { horizontal != nil && vertical != nil }
 
             func hasSameViewportPosition(as other: Self) -> Bool {
-                frames == other.frames && Self.samePosition(horizontal, other.horizontal)
+                !conflictingHorizontalControl && !other.conflictingHorizontalControl
+                    && frames == other.frames && Self.samePosition(horizontal, other.horizontal)
                     && Self.samePosition(vertical, other.vertical)
             }
 
@@ -1899,7 +1901,7 @@ extension AccessibilityChannel {
             mixer: AXUIElement,
             path: [AXUIElement],
             runtime: AXLogicProElements.Runtime,
-            horizontal: Bool
+            horizontal: Bool, conflict: () -> Void = {}
         ) -> MixerViewportPosition? {
             // Owned geometry capture and its availability probe use this
             // non-Help sampler. Complete ownership checks bracket axis/value reads and
@@ -1940,13 +1942,15 @@ extension AccessibilityChannel {
                       children.filter({ CFEqual($0, hit) }).count == 1 else { return nil }
                 control = parent
             }
-            guard AXHelpers.getRole(control, runtime: runtime.ax) == kAXScrollBarRole as String,
-                  AXHelpers.getAttribute(control, kAXOrientationAttribute as String, runtime: runtime.ax) as String? == orientation,
+            // A native bar at this point with a different axis or owner is
+            // contradictory evidence, not an absent bar for frame-only recovery.
+            guard AXHelpers.getRole(control, runtime: runtime.ax) == kAXScrollBarRole as String else { return nil }
+            guard AXHelpers.getAttribute(control, kAXOrientationAttribute as String, runtime: runtime.ax) as String? == orientation,
                   let parent: AXUIElement = AXHelpers.getAttribute(control, kAXParentAttribute as String, runtime: runtime.ax),
                   CFEqual(parent, owner),
                   let controlWindow: AXUIElement = AXHelpers.getAttribute(control, kAXWindowAttribute as String, runtime: runtime.ax),
                   CFEqual(controlWindow, window), let controlFrame = frame(control), controlFrame.contains(point)
-            else { return nil }
+            else { conflict(); return nil }
             guard case .success(.some(let raw)) = AXHelpers.getAttributeResult(control, kAXValueAttribute as String,
                     runtime: runtime.ax) as Result<AnyObject?, AXHelpers.AXStatusError>,
                   CFGetTypeID(raw) == CFNumberGetTypeID(), let value = raw as? NSNumber,
@@ -1960,7 +1964,7 @@ extension AccessibilityChannel {
                   AXHelpers.getAttribute(control, kAXOrientationAttribute as String, runtime: runtime.ax) as String? == orientation,
                   let decidingParent: AXUIElement = AXHelpers.getAttribute(control, kAXParentAttribute as String, runtime: runtime.ax),
                   CFEqual(decidingParent, owner),
-                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
+                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { conflict(); return nil }
             return .init(control: control, owner: owner, value: value.doubleValue,
                 windowFrame: windowFrame, mixerFrame: mixerFrame, ownerFrame: ownerFrame, controlFrame: controlFrame)
         }
@@ -1975,8 +1979,9 @@ extension AccessibilityChannel {
             document: String,
             runtime: AXLogicProElements.Runtime
         ) -> MixerViewportGeometry? {
+            var conflictingHorizontal = false
             let horizontalBefore = mixerViewportPosition(app: app, window: window,
-                mixer: mixer, path: path, runtime: runtime, horizontal: true)
+                mixer: mixer, path: path, runtime: runtime, horizontal: true, conflict: { conflictingHorizontal = true })
             let verticalBefore = mixerViewportPosition(app: app, window: window,
                 mixer: mixer, path: path, runtime: runtime, horizontal: false)
             var frames: [CGRect] = []
@@ -1989,14 +1994,15 @@ extension AccessibilityChannel {
                 frames.append(CGRect(origin: point, size: size))
             }
             let horizontalAfter = mixerViewportPosition(app: app, window: window,
-                mixer: mixer, path: path, runtime: runtime, horizontal: true)
+                mixer: mixer, path: path, runtime: runtime, horizontal: true, conflict: { conflictingHorizontal = true })
             let verticalAfter = mixerViewportPosition(app: app, window: window,
                 mixer: mixer, path: path, runtime: runtime, horizontal: false)
             guard MixerViewportGeometry.samePosition(horizontalBefore, horizontalAfter),
                   MixerViewportGeometry.samePosition(verticalBefore, verticalAfter),
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
             return .init(window: window, mixer: mixer, headers: headers, document: document,
-                frames: frames, horizontal: horizontalAfter, vertical: verticalAfter)
+                frames: frames, horizontal: horizontalAfter, vertical: verticalAfter,
+                conflictingHorizontalControl: conflictingHorizontal)
         }
 
         private func mixerViewportPosition(horizontal: Bool) -> MixerViewportPosition? {
@@ -2072,7 +2078,7 @@ extension AccessibilityChannel {
             defer {
                 if !recovered { Log.info("Owned Mixer Scroll To recovery refused at \(recoveryStage)", subsystem: "ax") }
             }
-            guard CFEqual(original.window, window), CFEqual(original.mixer, mixer),
+            guard !original.conflictingHorizontalControl, CFEqual(original.window, window), CFEqual(original.mixer, mixer),
                   original.document.utf8.elementsEqual(document.utf8),
                   Self.same(original.headers, headers), original.frames.count == strips.count,
                   !stop(), await referenceIsCurrent(), permitsRead() else { return false }

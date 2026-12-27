@@ -492,11 +492,12 @@ enum ExactTrackNameAdapter {
     struct OrderedBatch: @unchecked Sendable {
         let rail: AXUIElement
         private let stripOffsets: [Int]
+        private let pid: pid_t
         let pairs: [AccessibilityChannel.HeldSelectionAssociation.Pair]
 
         init?(_ capture: SessionPopulationObservation.Capture) {
             guard let fresh = capture.freshPopulation, fresh.stable, fresh.namingSelectionPreserved,
-                  let first = fresh.selectionAssociations.first,
+                  let first = fresh.selectionAssociations.first, let pid = first.track.runtime.logicProPID(),
                   let rail = AXLogicProElements.uniqueTrackHeaderRail(in: first.track.window, runtime: first.track.runtime),
                   fresh.selectionAssociations.count == capture.tracks.count,
                   capture.channelStrips.count >= capture.tracks.count,
@@ -512,8 +513,42 @@ enum ExactTrackNameAdapter {
                 offsets.append(offset)
             }
             self.rail = rail
+            self.pid = pid
             stripOffsets = offsets
             pairs = fresh.selectionAssociations
+        }
+
+        // Recheck the complete ordered physical rail without walking unrelated
+        // Mixer controls on every editor and selection bookend.
+        func heldHeaders(for track: AXTrackBinding.Binding) -> [AXUIElement]? {
+            let ax = track.runtime.ax
+            guard operationPermitted(), !AXHelpers.walkStopped, track.runtime.logicProPID() == pid,
+                  !AXLogicProElements.projectPickerPreventsTrackRead(track.window, runtime: track.runtime),
+                  pairs.contains(where: { $0.track.matches(track) }),
+                  case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
+                  rows.elementsEqual(pairs, by: { CFEqual($0, $1.track.header) }) else { return nil }
+            var child = rail
+            for _ in 0..<32 {
+                guard operationPermitted(),
+                      let parent: AXUIElement = AXHelpers.getAttribute(child, kAXParentAttribute as String, runtime: ax),
+                      case .success(let children) = AXHelpers.childrenResult(parent, runtime: ax),
+                      children.filter({ CFEqual($0, child) }).count == 1 else { return nil }
+                if CFEqual(parent, track.window) { return rows }
+                child = parent
+            }
+            return nil
+        }
+
+        func headerMatches(_ pair: AccessibilityChannel.HeldSelectionAssociation.Pair, allowed: [String]) -> Bool {
+            let track = pair.track
+            guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(
+                    from: track.header, runtime: track.runtime.ax),
+                  allowed.contains(where: { $0.utf8.elementsEqual(name.utf8) }),
+                  track.runtime.logicProPID() == pid,
+                  let app = AXLogicProElements.appRoot(runtime: track.runtime),
+                  case .success(.elements(let windows)) = AXHelpers.getAXUIElementArrayRead(
+                    app, kAXWindowsAttribute as String, runtime: track.runtime.ax) else { return false }
+            return windows.filter({ CFEqual($0, track.window) }).count == 1
         }
 
         func index(_ track: AXTrackBinding.Binding) -> Int? {
@@ -801,8 +836,7 @@ enum ExactTrackNameAdapter {
                           case .success(let strip?) = AXPluginInstanceIdentity.stripNameResult(pair.strip.strip,
                             runtime: pair.track.runtime.ax, batching: true),
                           permitsStripName(strip, before: before, after: after),
-                          case .success(let track?) = AXValueExtractors.extractTrackNameResult(
-                            from: pair.track.header, runtime: pair.track.runtime.ax), matches(track),
+                          batch.headerMatches(pair, allowed: names),
                           batch.holds(pair), operationPermitted(),
                           ownedEditor.map({ permitsCoupledEditorRead($0, pair: pair, names: names) }) ?? true else { return false }
                     return true

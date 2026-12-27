@@ -739,12 +739,22 @@ struct Issue1688OrganizePlanTests {
             beganAt: now, endedAt: now, freshPopulation: fresh)
         let batch = try #require(ExactTrackNameAdapter.OrderedBatch(capture))
         #expect(batch.holds(pairs[0]))
+        #expect(batch.headerMatches(pairs[1], allowed: ["Duplicate"]))
+        // A user edits the next row while the first step owns its receipt.
+        f.builder.setAttribute(f.headers[1], kAXTitleAttribute as String, "User edit")
+        #expect(!batch.headerMatches(pairs[1], allowed: ["Duplicate", "Planned"]))
+        #expect(batch.headerMatches(pairs[1], allowed: ["User edit"]))
+        f.builder.setAttribute(f.app, kAXWindowsAttribute as String, [AXUIElement]())
+        #expect(!batch.headerMatches(pairs[1], allowed: ["User edit"]))
+        f.builder.setAttribute(f.app, kAXWindowsAttribute as String, [f.window])
+        #expect(batch.heldHeaders(for: pairs[0].track)?.count == pairs.count)
         f.builder.setChildren(f.mixer, Array(f.strips.reversed()))
         #expect(!batch.holds(pairs[0]))
         f.builder.setChildren(f.mixer, [f.builder.element(1_688_999), f.strips[1]])
         #expect(!batch.holds(pairs[0]))
         f.builder.setChildren(f.mixer, f.strips)
         f.builder.setChildren(f.rail, Array(f.headers.reversed()))
+        #expect(batch.heldHeaders(for: pairs[0].track) == nil)
         #expect(!batch.holds(pairs[0]))
     }
 

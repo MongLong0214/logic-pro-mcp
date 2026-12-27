@@ -336,13 +336,8 @@ def verify_change(before, after, dirty):
 
 
 def show_colors(it):
-    import Quartz as Q
-    pid = it.L.logic_pid()
-    require(it.front() == it.L.LOGIC_BUNDLE and not document(it), "not clean before Option-C")
-    for down in (True, False):
-        event = Q.CGEventCreateKeyboardEvent(None, 8, down)
-        Q.CGEventSetFlags(event, Q.kCGEventFlagMaskAlternate)
-        Q.CGEventPostToPid(pid, event)
+    require(it.front() == it.L.LOGIC_BUNDLE and not document(it), "not clean before opening Color window")
+    press(it, it.L.label("windowMenuBar")[1], it.L.label("trackColorWindow")[1], "globalMenuItemCall:")
 
 
 def swatch(it, opened, index, selected):
@@ -366,7 +361,7 @@ def swatch(it, opened, index, selected):
     frame = rect(opened)
     title = it.get(opened, "AXTitle")
     it.note(palette_window=frame, title=title, position=index)
-    require(title == it.L.label("trackColorWindow")[1][0] and it.get(opened, "AXRole") == "AXWindow"
+    require(it.L.matches(title, "trackColorWindow") and it.get(opened, "AXRole") == "AXWindow"
             and it.get(opened, "AXSubrole") == "AXFloatingWindow" and frame and tuple(frame[2:]) == (733, 130)
             and 0 <= index < 96, f"unmeasured palette {title!r} {frame} index={index}")
     x, y, w, h = frame
@@ -403,14 +398,14 @@ def check_writes(it, target, rows, results, foreign_edit):
         return it.call("tracks.set_color_verified", dict(target_ref=ref, color=new,
                        expected_before=old, confirmed=True, save=True))
 
-    def change(before, new):
+    def change(before, new, existing=None):
         old = before[target]["color"]
         prior, current = [], []
         require(saved_rows(snapshot(it.copy)[1], inventory=prior) == before, "saved baseline moved")
         reply, refused = invoke(old, new)
         actual = saved_rows(snapshot(it.copy)[1], inventory=current)
         require(not refused and reply.get("state") == "A" and reply.get("verified") is True
-                and not document(it) and actual[target]["color"] == new and palette(it) is None,
+                and not document(it) and actual[target]["color"] == new and palette(it) == existing,
                 f"unverified colour {reply.get('hint', reply.get('reason'))} observed {actual[target]}")
         require(reply.get("inverse") == dict(target_ref=ref, color=old, expected_before=new,
                                               confirmed=True, save=True), "wrong inverse")
@@ -432,7 +427,17 @@ def check_writes(it, target, rows, results, foreign_edit):
     results["write"] = results["others-unchanged"] = True
     blocked(prior, new)
     results["retry"] = True
-    restored = change(written, prior)
+    require(palette(it) is None, "unexpected Color window before inverse")
+    show_colors(it)
+    opened = wait_for(lambda: palette(it), lambda x: x is not None, 5)
+    require(opened is not None, "cannot open palette for inverse")
+    try:
+        restored = change(written, prior, existing=opened)
+    finally:
+        if palette(it) == opened:
+            close = it.get(opened, "AXCloseButton")
+            require(close is not None and it.ax.perform(close, "AXPress") == 0
+                    and wait_for(lambda: palette(it) is None, bool, 3), "cannot close owned palette")
     results["inverse"] = restored == rows
     again = change(restored, new)
     foreign = 49  # Independently sampled at position 72.
@@ -530,7 +535,7 @@ def controls(it, shape, base, results):
                 it.note(shape=shape, palette_open_first=first, settled=state, file_unchanged=unchanged)
                 print("PALETTE_OPEN", shape, first, "settled", state, "file_unchanged", unchanged, flush=True)
                 require(ready(state) and unchanged, f"palette opening changed state {state}, file_unchanged={unchanged}")
-                require(not first["modified"] and not state["modified"], "Option-C dirtied the project")
+                require(not first["modified"] and not state["modified"], "opening Color window dirtied the project")
                 it.note(shape=shape, modified_before_open=False, modified_after_open=state["modified"])
                 point = swatch(it, opened, index, selected)
                 dirty = wait_for(lambda: document(it), bool, 3)
@@ -556,7 +561,7 @@ def controls(it, shape, base, results):
                     and unknown.get("reason") == "modified" else str(unknown))
                 require(document(it) and snapshot(it.copy)[0] == original and selected(), "dirty read changed document")
             stopped(it)
-            press(it, it.L.label("fileMenuBar")[1], ("Save", "저장"), "saveDocument:")
+            press(it, it.L.label("fileMenuBar")[1], it.L.label("savePanelWindowTitle")[1], "saveDocument:")
 
             def saved():
                 if document(it):

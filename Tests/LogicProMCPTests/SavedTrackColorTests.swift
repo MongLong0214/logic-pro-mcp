@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import CoreGraphics
 import Foundation
 import Testing
@@ -12,6 +13,7 @@ struct SavedTrackColorTests {
         var unreadable = false
         var selected = [0]
         var pending: Int?
+        var afterClick: String?
         var openingDirties = false
         var replaceOnOpen = false
         var covered = false
@@ -50,9 +52,16 @@ struct SavedTrackColorTests {
                 willClick()
                 self.pending = index
                 self.dirty = !self.inert
+                switch self.afterClick {
+                case "recolour": self.pending = 75
+                case "quit": self.unreadable = true
+                case "cancel": withUnsafeCurrentTask { $0?.cancel() }
+                default: break
+                }
             }, save: { path in
                 guard path == self.url.path, let pending = self.pending else { return false }
                 self.saves += 1
+                if self.afterClick == "save_failure" { return false }
                 do {
                     let file = try OfflineProjectEditor.projectDataURL(self.url)
                     var data = try LogicProjectData(bytes: Array(Data(contentsOf: file)))
@@ -177,6 +186,29 @@ struct SavedTrackColorTests {
         #expect(result.reason == (replace ? "selection_or_file_changed" : "modified"))
     }
 
+    @Test(arguments: ["recolour", "quit", "cancel", "save_failure"])
+    func interruptedAfterClick(fault: String) async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try Document(dir)
+        let target = try doc.reader.read(doc.url.path).reading(0)
+        doc.afterClick = fault
+        let outcome = await Task { await doc.write(target, 81, 73) }.value
+        #expect(outcome.attempted && !outcome.verified)
+        switch fault {
+        case "recolour":
+            #expect(doc.saves == 1 && outcome.observed == 75)
+            #expect(outcome.reason == "saved_inventory_mismatch")
+            let refused = await doc.write(target, 73, 81)
+            #expect(!refused.attempted && doc.saves == 1)
+            #expect(try doc.reader.read(doc.url.path).reading(0).palette_index == 75)
+        case "save_failure":
+            #expect(doc.saves == 1 && doc.dirty && outcome.reason == "save_unconfirmed")
+        default:
+            #expect(doc.saves == 0 && doc.dirty && outcome.observed == nil)
+        }
+    }
+
     @Test func coveredSwatchRefusesBeforeClickAndSave() async throws {
         let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
         defer { scratch.remove() }
@@ -213,12 +245,47 @@ struct SavedTrackColorTests {
         }
     }
 
+    @Test func colorsMenuRequiresTheLocalizedWindowPathAndSelector() throws {
+        let ax = FakeAXRuntimeBuilder()
+        let app = ax.element(970_001), bar = ax.element(970_002), window = ax.element(970_003)
+        let menu = ax.element(970_004), item = ax.element(970_005), assign = ax.element(970_006)
+        ax.setAttribute(app, kAXMenuBarAttribute as String, bar)
+        ax.setRole(window, kAXMenuBarItemRole as String)
+        ax.setRole(menu, kAXMenuRole as String)
+        ax.setChildren(bar, [window])
+        ax.setChildren(window, [menu])
+        ax.setChildren(menu, [assign, item])
+        for leaf in [assign, item] {
+            ax.setRole(leaf, kAXMenuItemRole as String)
+            ax.setAttribute(leaf, kAXEnabledAttribute as String, true)
+            ax.setAttribute(leaf, kAXIdentifierAttribute as String, "globalMenuItemCall:")
+        }
+        ax.setAttribute(assign, kAXTitleAttribute as String, AXLocalePolicy.assignTrackColor.canonical)
+        let runtime = ax.makeLogicRuntime(appElement: app)
+        for title in AXLocalePolicy.windowMenuBar.labels {
+            ax.setAttribute(window, kAXTitleAttribute as String, title)
+            for label in AXLocalePolicy.trackColorWindow.labels {
+                ax.setAttribute(item, kAXTitleAttribute as String, label)
+                let found = try #require(SavedTrackColor.colorsMenuItem(runtime: runtime))
+                #expect(CFEqual(found, item))
+            }
+        }
+        ax.setAttribute(item, kAXEnabledAttribute as String, false)
+        #expect(SavedTrackColor.colorsMenuItem(runtime: runtime) == nil)
+        ax.setAttribute(item, kAXEnabledAttribute as String, true)
+        ax.setAttribute(item, kAXIdentifierAttribute as String, "other:")
+        #expect(SavedTrackColor.colorsMenuItem(runtime: runtime) == nil)
+    }
+
     @Test func measuredPaletteRequiresTheExactVisibleWindow() throws {
         let screen = CGRect(x: -1440, y: 0, width: 1440, height: 900)
         let frame = CGRect(x: -800, y: 500, width: 733, height: 130)
         let title = AXLocalePolicy.trackColorWindow.canonical
         func point(_ index: Int) -> CGPoint? {
             SavedTrackColor.swatchPoint(index, title: title, frame: frame, displays: [screen])
+        }
+        for label in AXLocalePolicy.trackColorWindow.labels {
+            #expect(SavedTrackColor.swatchPoint(0, title: label, frame: frame, displays: [screen]) == point(0))
         }
         #expect(point(0) == CGPoint(x: -742.5, y: 548))
         #expect(point(71) == CGPoint(x: -98.5, y: 588))
@@ -228,6 +295,7 @@ struct SavedTrackColorTests {
         let points = try (0..<96).map { try #require(point($0)) }
         #expect(!points.contains(CGPoint(x: -761, y: 548)))
         #expect(SavedTrackColor.swatchPoint(0, title: "Other", frame: frame, displays: [screen]) == nil)
+        #expect(SavedTrackColor.swatchPoint(8, title: title, frame: frame.offsetBy(dx: 433.5, dy: 0), displays: [screen]) == nil)
         for bad in [frame.insetBy(dx: 1, dy: 0), frame.insetBy(dx: 0, dy: 1), frame.offsetBy(dx: 68, dy: 0)] {
             #expect(SavedTrackColor.swatchPoint(0, title: title, frame: bad, displays: [screen]) == nil)
         }
