@@ -2598,6 +2598,16 @@ extension AccessibilityChannel {
         }
     }
 
+    /// Logic redraws the control bar with the Mixer, so its button can be missing for a moment.
+    /// Each try reads the button first and presses only while the Mixer still shows.
+    private static func hideBorrowedMixer(runtime: AXLogicProElements.Runtime) async -> Bool {
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(for: .milliseconds(150)) }
+            if pressMixerButton(to: false, runtime: runtime)?.reached == true { return true }
+        }
+        return false
+    }
+
     private static func mixerIsReadable(runtime: AXLogicProElements.Runtime) -> Bool {
         guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
               case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime) else { return false }
@@ -2680,10 +2690,10 @@ extension AccessibilityChannel {
                 result = await write()
             }
             if let loan, result != nil {
-                await loan.retain { pressMixerButton(to: false, runtime: runtime)?.reached ?? false }
+                await loan.retain { await hideBorrowedMixer(runtime: runtime) }
                 return (result, nil, nil)
             }
-            return (result, pressMixerButton(to: false, runtime: runtime)?.reached ?? false, selectionWait)
+            return (result, await hideBorrowedMixer(runtime: runtime), selectionWait)
         }
         let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message)
         guard shown?["before_visible"] as? Bool == false, shown?["after_visible"] as? Bool == true else {
@@ -5137,16 +5147,19 @@ extension AccessibilityChannel {
             guard let header = AXLogicProElements.findTrackHeader(at: index, runtime: runtime),
                   nameBeforeRename(header, runtime: runtime) == params["name"] else { return ControlSelection.unreadable(index) }
         }
-        func names() -> [(header: AXUIElement, name: String?)]? {
+        func names(afterEdit: Bool = false) -> [(header: AXUIElement, name: String?)]? {
+            if let pair {
+                let values = afterEdit ? ControlSelection.Pairing.headerNames(pair.rail, runtime: runtime,
+                    within: 2_000_000, required: pair.names) : pair.names
+                return pair.rail.headers.indices.map { (pair.rail.headers[$0], values[$0].isEmpty ? nil : values[$0]) }
+            }
             guard let rail = TrackRailSession.fresh({ AXLogicProElements.getTrackHeaders(runtime: runtime) }),
                   case .success(let rows) = AXHelpers.childrenResult(rail, runtime: runtime.ax) else { return nil }
-            if let pair, pair.rail.current(runtime: runtime) == nil ||
-                !rows.elementsEqual(pair.rail.headers, by: { CFEqual($0, $1) }) { return nil }
             return rows.map { ($0, try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get()) }
         }
         let before = AXHelpers.deadlineSearch { names() }
         let result: ChannelResult
-        if let pair, before?.allSatisfy({ $0.name != nil }) != true || !pair.owns(pair.index) ||
+        if let pair, !pair.owns(pair.index) ||
             AXTrackBinding.current.map({ !CFEqual($0.header, pair.rail.headers[pair.index]) }) == true {
             result = pair.changed(false)
         } else if let pair, let peers = pair.sharedPeers(pair.index) {
@@ -5157,7 +5170,8 @@ extension AccessibilityChannel {
         var facts = decodedJSONObject(result.message) ?? [:]
         guard let index = params["index"].flatMap(Int.init), pair != nil || facts["write_attempted"] as? Bool != false
         else { return result }
-        let after = AXHelpers.deadlineSearch { names() }
+        let after = AXHelpers.deadlineSearch { names(afterEdit: true) }
+        var unread: [Int] = []
         var changed: [String] = [], observed: [String] = []
         var complete = false
         if let before, let after, before.count == after.count, before.indices.contains(index) {
@@ -5173,6 +5187,7 @@ extension AccessibilityChannel {
             for i in before.indices where !CFEqual(before[i].header, target) {
                 let j = held == nil || CFEqual(before[i].header, after[i].header)
                     ? i : after.firstIndex { CFEqual($0.header, before[i].header) }
+                if pair != nil, before[i].name == nil || after[i].name == nil { unread.append(i); continue }
                 guard let j, let old = before[i].name, let new = after[j].name else { complete = false; continue }
                 if !old.utf8.elementsEqual(new.utf8) { changed.append(old); observed.append(new) }
             }
@@ -5184,9 +5199,10 @@ extension AccessibilityChannel {
             let intact = pair.sample(renamed: true)?.0 == pair.expected
             if !intact || facts["reason"] as? String == "selection_changed" || (group && !pair.restore(renamed: true)) {
                 return mergingInventoryExtras(["rename_response": result.message, "changed_peers": changed,
-                    "peer_names_after": observed, "name_audit_complete": complete],
-                    into: pair.changed(facts["write_attempted"] as? Bool ?? true))
+                    "peer_names_after": observed, "name_audit_complete": complete && unread.isEmpty, "name_not_read": unread],
+                    into: pair.changed(facts["write_attempted"] as? Bool ?? true, restoring: intact && group))
             }
+            if complete, changed.isEmpty { return pair.reportUnreadNames(unread, result: result) }
         }
         guard !changed.isEmpty || (!complete && result.isSuccess) else { return result }
         facts["changed_peers"] = changed
@@ -5848,19 +5864,23 @@ extension AccessibilityChannel {
                         default: return false
                         }
                     }
-                    guard physical != nil || parent,
-                          runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
-                          processRuntime.logicIsFrontmost(),
-                          let currentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(currentApp, heldApp),
-                          let committedFocus = settledFocus(), !parent || ordinaryWindowIsFocused(),
-                          targetStillHeld(requiringExclusiveSelection: true),
-                          let after = readHeldName(), after.utf8.elementsEqual(desired.utf8),
-                          ExactTrackNameAdapter.coupledWritePermitted(allowOwnPreview: true),
-                          targetStillHeld(requiringExclusiveSelection: true),
-                          let finalName = readHeldName(), finalName.utf8.elementsEqual(after.utf8),
-                          stillSettled(committedFocus),
-                          runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
-                          processRuntime.logicIsFrontmost() else {
+                    func committedName() -> String? {
+                        guard physical != nil || parent,
+                              runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
+                              processRuntime.logicIsFrontmost(),
+                              let currentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(currentApp, heldApp),
+                              let committedFocus = settledFocus(), !parent || ordinaryWindowIsFocused(),
+                              targetStillHeld(requiringExclusiveSelection: true),
+                              let after = readHeldName(), after.utf8.elementsEqual(desired.utf8),
+                              ExactTrackNameAdapter.coupledWritePermitted(allowOwnPreview: true),
+                              targetStillHeld(requiringExclusiveSelection: true),
+                              let finalName = readHeldName(), finalName.utf8.elementsEqual(after.utf8),
+                              stillSettled(committedFocus),
+                              runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
+                              processRuntime.logicIsFrontmost() else { return nil }
+                        return finalName
+                    }
+                    guard let finalName = ControlSelection.Pairing.read(within: 1_000_000, committedName) else {
                         return refusal("Ordinary rename editor closed without a verified held-target commit")
                     }
                     return .success(HonestContract.encodeStateA(extras: [

@@ -53,6 +53,7 @@ enum HonestContract {
         case selectionNotRestored
         case sharedChannel
         case inputAlreadyArmed
+        case peersNotRead
         case selectionChanged
         /// The server deadline fired after the operation had already crossed its first write
         /// boundary (#1565). The write may still land after the reply, so this is neither a clean
@@ -74,6 +75,7 @@ enum HonestContract {
             case .frontmostChanged: return "frontmost_changed"
             case .sharedChannel: return "shared_channel"
             case .inputAlreadyArmed: return "input_already_armed"
+            case .peersNotRead: return "peers_not_read"
             case .selectionChanged: return "selection_changed"
             case .selectionNotRestored: return "selection_not_restored"
             case .effectUnknownAfterTimeout: return "effect_unknown_after_timeout"

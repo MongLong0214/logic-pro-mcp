@@ -5179,15 +5179,6 @@ extension AXLocalePolicy {
 }
 
 extension AXLocalePolicy {
-    /// Only a source read from the strip's input button can identify an armed peer.
-    /// Neutral captions exclude a match without establishing a routing assignment.
-    static func comparableInputSource(_ slot: AXLogicProElements.InputSlotReading) -> String? {
-        guard case .source(let label) = slot,
-              !unassignedInputSlotLabel.matches(label, mode: .exact),
-              !noInputMenuLabel.matches(label, mode: .exact) else { return nil }
-        return label
-    }
-
     /// Only classify titles from the input popup. The checked root and
     /// submenu relationship are verified by the routing reader.
     enum InputMenu {

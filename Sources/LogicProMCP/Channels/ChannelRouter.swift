@@ -69,8 +69,12 @@ actor ChannelRouter {
 
     private var channels: [ChannelID: any Channel] = [:]
     private var blockedPID: pid_t?
+    private var blockedReason = "selection_changed"
     private var logicPID: pid_t? { (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime?.logicProPID() }
-    func invalidateSelection() { blockedPID = logicPID ?? blockedPID ?? -1 }
+    func invalidateSelection(reason: String = "selection_changed") {
+        blockedPID = logicPID ?? blockedPID ?? -1
+        blockedReason = reason
+    }
     func confirmSelection(_ result: ChannelResult, index: Int) {
         guard channelResultIsVerified(result), decodedJSONObject(result.message)?["observed"] as? Int == index else { return }
         blockedPID = nil
@@ -469,7 +473,7 @@ actor ChannelRouter {
         if blockedPID != nil, Self.usesCurrentTrack.contains(operation) || Self.bypassReadinessOps.contains(operation) {
             return .error(HonestContract.encodeStateC(error: .trackSelectionFailed,
                 hint: "Select and verify a track before using the current selection.",
-                extras: ["operation": operation, "reason": "selection_changed", "write_attempted": false]))
+                extras: ["operation": operation, "reason": blockedReason, "write_attempted": false]))
         }
         guard let defaultChain = Self.routingTable[operation] else {
             return .error("Unknown operation: \(operation)")
@@ -478,7 +482,7 @@ actor ChannelRouter {
         if blockedPID != nil && Self.inheritsSelection(operation, params) {
             return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
                 hint: "The previous Select changed the selection. Verify a track with tracks.select first.",
-                extras: ["operation": operation, "write_attempted": false, "reason": "selection_changed"]))
+                extras: ["operation": operation, "write_attempted": false, "reason": blockedReason]))
         }
 
         // An explicit Mackie request must never fall through to a different writer (#862).
@@ -797,8 +801,9 @@ actor ChannelRouter {
                 invalidateSelection()
             }
             if (operation == "track.select" || operation == "track.rename" || ControlSelection.fields[operation]?.toggle == true),
-               decodedJSONObject(result.message)?["reason"] as? String == "selection_changed" {
-                invalidateSelection()
+               let facts = decodedJSONObject(result.message),
+               facts["reason"] as? String == "selection_changed" || facts["selection_error"] as? String == "readback_unavailable" {
+                invalidateSelection(reason: facts["selection_error"] as? String ?? "selection_changed")
             }
             executedChannelCount += 1
             var completedAttributes = [

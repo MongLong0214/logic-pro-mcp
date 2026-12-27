@@ -1031,9 +1031,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                 observations["target_attempted"] = armSequence.targetAttempted
                 if !disarmed.isEmpty || !unverifiedDisarm.isEmpty { observations["write_attempted"] = true }
                 if let pair = TrackRailSession.selection?.pairing,
-                   regions["selection_restored"] == false || pair.sample()?.0 != pair.start {
-                    await router.invalidateSelection()
-                    armResult = AccessibilityChannel.mergingInventoryExtras(["edit_response": armResult.message], into: pair.changed(true))
+                   regions["selection_restored"] == false || pair.sample()?.0 != pair.restorationTarget {
+                    let failure = pair.changed(true, restoring: true)
+                    await router.invalidateSelection(reason: decodedJSONObject(failure.message)?["reason"] as? String ?? "readback_unavailable")
+                    armResult = AccessibilityChannel.mergingInventoryExtras(["edit_response": armResult.message], into: failure)
                 }
                 let rows = liveTrackArms?()
                 let armed = rows.map { list in list.indices.filter { list[$0].isArmed == true } }
@@ -1743,11 +1744,14 @@ struct TrackDispatcher: OperationTraceDispatching {
             await router.route(operation: "track.select", params: ["index": String(index)])
         }
         guard let boundName, let liveTrackNames, channelResultIsVerified(result) else { return result }
-        let snapshot = liveTrackNames()
+        let snapshot: [Int: String]? = TrackRailSession.selection == nil ? liveTrackNames() : ControlSelection.Pairing.read {
+            guard let names = liveTrackNames(), names[index] != nil else { return nil }
+            return names
+        }
         let observed = snapshot?[index]
         let expected = boundName.trimmingCharacters(in: .whitespacesAndNewlines)
         let stillSelected = TrackRailSession.selection?.pairing.map { pair in
-            pair.rail.current(runtime: pair.runtime) == pair.rail.headers.indices.map { $0 == index }
+            pair.expected.rows == [index] && pair.sample()?.0 == pair.expected
         } ?? (TrackRailSession.selection == nil)
         if let observed, observed.trimmingCharacters(in: .whitespacesAndNewlines) == expected, stillSelected,
            TrackRailSession.selection == nil || snapshot?.values.filter({ $0 == boundName }).count == 1 { return result }
@@ -1755,7 +1759,7 @@ struct TrackDispatcher: OperationTraceDispatching {
         if TrackRailSession.selection != nil {
             extras["success"] = false
             extras["selected"] = stillSelected ? index as Any : NSNull()
-            await router.invalidateSelection()
+            await router.invalidateSelection(reason: observed == nil ? "readback_unavailable" : "selection_changed")
         }
         extras["requested_index"] = index
         extras["expected_track_name"] = boundName
