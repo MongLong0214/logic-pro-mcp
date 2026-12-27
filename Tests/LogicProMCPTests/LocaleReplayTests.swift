@@ -10,12 +10,26 @@ struct LocaleReplayTests {
     func readers(_ locale: String) throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-        let directory = ProcessInfo.processInfo.environment["LOCALE_DUMPS"]
+        let external = ProcessInfo.processInfo.environment["LOCALE_DUMPS"]
+        let directory = external
             .map { URL(fileURLWithPath: $0) } ?? root.appendingPathComponent("Fixtures/Locale")
         typealias Node = [String: Any]
         let data = try Data(contentsOf: directory.appendingPathComponent(locale + ".json"))
         let dump = try #require(try JSONSerialization.jsonObject(with: data) as? Node)
         #expect(dump["lang"] as? String == locale)
+        func checkRelease(_ host: Node) {
+            #expect(host["version"] as? String == AXLocalePolicy.currentLogicVersion)
+            #expect(host["build"] as? String == AXLocalePolicy.currentLogicBuild)
+        }
+        if external != nil {
+            try checkRelease(#require(dump["logic"] as? Node))
+        } else {
+            for surface in ["arrange-menus", "arrange-track_creation-navigated"] {
+                let record = root.appendingPathComponent("docs/observations/2026-12-12-\(locale)-\(surface)-census.json")
+                let source = try JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? Node
+                try checkRelease(#require(source?["host"] as? Node))
+            }
+        }
         let fake = FakeAXRuntimeBuilder()
         let app = fake.element(1)
         var next = 1
