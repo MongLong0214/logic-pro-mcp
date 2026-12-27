@@ -12,7 +12,7 @@ import traceback
 from contextlib import contextmanager
 from pathlib import Path
 
-from recipe_runner import FIXTURE, Live
+from recipe_runner import FIXTURE, Live, association_sources, selected_strip
 
 
 def describe(error):
@@ -277,37 +277,93 @@ def associations(it, passed):
     visible = it.read_mixer_visible()
     # Associations are available only on an already exposed Mixer (docs/API.md).
     with it.mixer_for_read():
-        def selection():
-            mixer, = it.project_mixers(it.window())
-            strips = [e for e in it.ax.children(mixer) if it.get(e, "AXRole") == "AXLayoutItem"]
-            selected, = it.get(mixer, "AXSelectedChildren") or []
-            focus = it.get(it.app(), "AXFocusedUIElement")
-            return (it.read_tracks_selected(), strips.index(selected), it.strip(selected)["name"],
-                    it.read_mutes(), focus, focus == selected)
+        window, headers = it.window(), it.headers()
+        mixer, = it.project_mixers(window)
+        held = list(it.named_strips(mixer))
+        frames = [it.ax.frame(e) for _, e in held]
+        retired = []
+        strip_names = [name for name, _ in held]
+        sources = association_sources()
 
-        before = selection()
-        if before[0] != [index] or before[2] != names[index] or before[4] is None:
-            raise RuntimeError("no single selected AX track and strip with readable focus")
-        # The Mixer group can hold focus while AXSelectedChildren identifies the strip.
-        sources = {"held_exclusive_selection_selected_child"}
-        if before[5]:
-            sources.add("held_exclusive_selection_focus")
-        it.note(phase="association-before", track_index=index, strip_index=before[1],
-                strip_name=before[2], strip_focused=before[5])
-        report, refused = it.call("project.inspect_session", {"allow_ui_navigation": True})
-        with passed.point(it, "inspect-session-association"):
+        def strips():
+            current = list(it.named_strips(mixer))
+            if (it.window() != window or it.headers() != headers or it.read_tracks() != names
+                    or list(it.project_mixers(window)) != [mixer] or [n for n, _ in current] != strip_names):
+                raise RuntimeError("project, rail or Mixer changed during association check")
+            return current
+
+        def selection():
+            items = strips()
+            children = it.get(mixer, "AXSelectedChildren")
+            slot = selected_strip(held, items, frames, [it.ax.frame(e) for _, e in items], children, retired)
+            selected = items[slot][1]
+            if held[slot] != items[slot]:
+                retired.append((held[slot][1], slot))
+                held[slot] = items[slot]
+            track, = it.read_tracks_selected()
+            focus = it.get(it.app(), "AXFocusedUIElement")
+            name = it.strip(selected)["name"]
+            if not name or name != names[track] or name != strip_names[slot] or focus is None:
+                raise RuntimeError("no single selected AX track and strip with readable focus")
+            return track, slot, name, it.read_mutes(), focus, focus == selected
+
+        def choose(slot):
+            items = strips()
+            if items != held or it.ax.set(mixer, "AXSelectedChildren", [items[slot][1]]) != 0:
+                raise RuntimeError(f"cannot select Mixer strip {slot}")
+            for _ in range(15):
+                time.sleep(.1)
+                if (list(it.get(mixer, "AXSelectedChildren") or []) == [strips()[slot][1]]
+                        and it.read_tracks_selected() == [names.index(strip_names[slot])]):
+                    return selection()
+            raise RuntimeError(f"AX selection did not settle on strip {slot}")
+
+        restored = True
+
+        def inspect(observed):
+            nonlocal restored
+            track, slot, name, _, _, focused = observed
+            it.note(phase="association-before", track_index=track, strip_index=slot,
+                    strip_name=name, strip_focused=focused)
+            restored = False
+            report, refused = it.call("project.inspect_session", {"allow_ui_navigation": True})
+            after = selection()
+            if after != observed:
+                raise RuntimeError(f"inspect_session changed AX selection, mutes or focus: {observed} -> {after}")
+            restored = True
             if refused or report.get("sources", {}).get("tracks") != "ax_request_read":
                 raise RuntimeError(f"fresh inspect_session unavailable {report.get('error')}")
-            row, = [r for r in report["tracks"]["rows"] if r["track_index"] == index]
-            strip, = [r for r in report["strips"]["rows"] if r["strip_index"] == before[1]]
-            link, = [a for a in report["associations"]["rows"] if a["track_index"] == index]
-            if (report["sources"]["strips"] != "ax_request_read" or row["name"] != before[2]
-                    or strip["name"] != before[2] or not row.get("track_ref") or not strip.get("mixer_strip_ref")
+            row, = [r for r in report["tracks"]["rows"] if r["track_index"] == track]
+            strip, = [r for r in report["strips"]["rows"] if r["strip_index"] == slot]
+            link, = [a for a in report["associations"]["rows"] if a["track_index"] == track]
+            if (report["sources"]["strips"] != "ax_request_read" or row["name"] != name
+                    or strip["name"] != name or row.get("is_selected") is not True
+                    or not row.get("track_ref") or not strip.get("mixer_strip_ref")
                     or link["track_ref"] != row["track_ref"] or link["mixer_strip_ref"] != strip["mixer_strip_ref"]
                     or link["source"] not in sources):
-                raise RuntimeError(f"AX track {index}, strip {before[1]} ({before[2]}), "
-                                   f"expected source in {sorted(sources)}, got {link}")
-        if selection() != before or it.read_tracks() != names:
+                raise RuntimeError(f"AX track {track}, strip {slot} ({name}), declared proofs {sorted(sources)}, got {link}")
+            return link
+
+        before = selection()
+        if before[0] != index or names.count(before[2]) != 1 or strip_names.count(before[2]) != 1:
+            raise RuntimeError("ambiguous original selection")
+        with passed.point(it, "inspect-session-association"):
+            first = inspect(before)
+            peer = next(i for i, n in enumerate(strip_names)
+                        if i != before[1] and n and names.count(n) == strip_names.count(n) == 1)
+            try:
+                other = choose(peer)
+                if other[0] == index or other[1] != peer or other[3] != before[3]:
+                    raise RuntimeError("AX counter-selection did not move to a distinct pair cleanly")
+                second = inspect(other)
+                if any(first[key] == second[key] for key in ("track_ref", "mixer_strip_ref")):
+                    raise RuntimeError("different AX pairs returned the same reference")
+            except Exception:
+                observe(it, "counter-selection-failed")
+                raise
+            finally:
+                choose(before[1])
+        if selection() != before or not restored:
             raise RuntimeError("AX focus, mutes, selection or inventory changed")
     if it.read_mixer_visible() != visible:
         raise RuntimeError("Mixer visibility changed")

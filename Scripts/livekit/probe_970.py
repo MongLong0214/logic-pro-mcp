@@ -4,6 +4,7 @@ Measure the AppleScript modified flag on flat and stacked disposable projects.
 Operate Logic’s palette on disposable copies and verify saved object colours.
 """
 import json
+import re
 import argparse
 from contextlib import contextmanager
 from pathlib import Path
@@ -14,7 +15,7 @@ import signal
 import subprocess
 import time
 
-from recipe_runner import FIXTURE, Live, wait_for
+from recipe_runner import FIXTURE, Live, REPO, wait_for
 
 
 def require(ok, reason):
@@ -482,7 +483,9 @@ def controls(it, shape, base, results):
         row = inspect_target(it, target)
         require(not document(it) and snapshot(it.copy)[0] == clean_stamp, "read changed the clean file")
         color = row.get("color", {})
-        results["read-clean"] = (True if color.get("source") == "saved_project" and color.get("known") is True
+        producer = REPO / "Sources/LogicProMCP/Workflows/SavedTrackColor.swift"
+        proofs = re.findall(r'Reading\(\s*known:\s*true,\s*source:\s*"([^"]+)"', producer.read_text())
+        results["read-clean"] = (True if color.get("source") in proofs and color.get("known") is True
                                  and color.get("palette_index") == rows[target]["color"]
                                  and color.get("strip") == rows[target]["channel"] else str(color))
         reply, refused = it.call("tracks.select", {"target_ref": row["track_ref"]})
