@@ -212,7 +212,7 @@ struct NativePressTests {
         let router = ChannelRouter()
         let writers = [ChannelID.mcu, .appleScript, .cgEvent, .coreMIDI].map { MockChannel(id: $0) }
         for writer in writers { await router.register(writer) }
-        await router.register(MockChannel(id: .accessibility, failWith: "Control bar Play or Record state could not be read"))
+        await router.register(MockChannel(id: .accessibility, notSent: "Control bar Play or Record state could not be read"))
         let result = await TransportDispatcher.handle(
             command: command, params: [:], router: router, cache: StateCache(), sleep: { _ in })
         for writer in writers { #expect(await writer.executedOps.isEmpty) }
