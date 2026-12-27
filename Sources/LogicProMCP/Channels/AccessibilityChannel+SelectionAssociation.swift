@@ -371,9 +371,17 @@ extension AccessibilityChannel {
                 guard allowsMixerGroupEntry else { return (parent, nil) }
                 guard let parentRole = AXHelpers.getRole(parent, runtime: logic.ax) else { return nil }
                 if parentRole == kAXLayoutAreaRole as String {
-                    guard let area = try? AXLogicProElements.shallowOwnedMixerPopulationAreaBinding(
-                        in: window, runtime: logic, checking: { try SessionPopulationObservation.requireOwnedAcquisition() })
-                    else { return nil }
+                    // This lookup precedes retainAssociation. Asking for Help here
+                    // would latch the editing cutoff before the focused strip can
+                    // prove its passive fields. The population still checks the owner.
+                    let outer = AXHelpers.HelpReadGuard.current
+                    guard outer?.stopped != true else { return nil }
+                    let noHelp = AXHelpers.HelpReadGuard(allowHelpReads: false, stop: { outer?.stopped == true })
+                    let candidate = AXHelpers.HelpReadGuard.$current.withValue(noHelp) {
+                        try? AXLogicProElements.shallowOwnedMixerPopulationAreaBinding(
+                            in: window, runtime: logic, checking: { try SessionPopulationObservation.requireOwnedAcquisition() })
+                    }
+                    guard let area = candidate, outer?.stopped != true else { return nil }
                     if CFEqual(parent, area.mixer) { return (area.mixer, nil) }
                     // The Inspector can hold keyboard focus. It is only a passive
                     // focus witness, never the selected-child owner or a pair.
