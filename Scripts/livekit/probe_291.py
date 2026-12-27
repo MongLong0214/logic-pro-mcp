@@ -14,6 +14,7 @@ import traceback
 import uuid
 from pathlib import Path
 
+from session_fixture import rail_access
 from recipe_runner import Live, checked_send_mode
 
 STEREO = dict(kind="stereo_output")
@@ -336,18 +337,19 @@ def exercise(it, results, info):
                      replace_existing=old != EMPTY, expected_current=old, destination=new),
                      lambda: it.read_strip(0, "sends"), [[new, False]])
 
-    tracks = it.read_tracks()
-    designated(info, tracks)
-    visible = len(tracks)
-    toggle, = [e for e, _ in it.ax.walk(it.window(), 12)
-               if it.get(e, "AXRole") == "AXCheckBox"
-               and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0], "trackHiddenViewControl")]
-    require(it.get(toggle, "AXValue") == 0, "unexpected hidden view")
-    it.ax.perform(toggle, "AXPress")
-    saved = [row["name"] for row in info["rows"]]
-    wait_for(lambda: it.read_tracks() == saved)
-    tracks = it.read_tracks()
-    check("population32", tracks == saved and it.get(toggle, "AXValue") == 1, [visible, tracks])
+    with rail_access(it):
+        tracks = it.read_tracks()
+        designated(info, tracks)
+        visible = len(tracks)
+        toggle, = [e for e, _ in it.ax.walk(it.window(), 12)
+                   if it.get(e, "AXRole") == "AXCheckBox"
+                   and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0], "trackHiddenViewControl")]
+        require(it.get(toggle, "AXValue") == 0, "unexpected hidden view")
+        it.ax.perform(toggle, "AXPress")
+        saved = [row["name"] for row in info["rows"]]
+        wait_for(lambda: it.read_tracks() == saved)
+        tracks = it.read_tracks()
+        check("population32", tracks == saved and it.get(toggle, "AXValue") == 1, [visible, tracks])
     source, peer = (tracks.index(info[key]) for key in ("source", "peer"))
     it.names.update(track0=info["source"], track1=info["peer"])
     select_mode(it, "mixerPresentationAll")
@@ -418,7 +420,8 @@ def exercise(it, results, info):
         require(not failed, [op, body.get("error")])
         return body
 
-    call("tracks.select", dict(index=source))
+    with rail_access(it, source):
+        call("tracks.select", dict(index=source))
     require(it.read_tracks_selected() == [source], it.read_tracks_selected())
     baseline = it.strips()
     report = call("project.inspect_session", dict(allow_ui_navigation=True, scope="selection",
@@ -475,7 +478,8 @@ def unreadable_after(it, info):
         require(not failed, [op, body.get("error")])
         return body
 
-    call("tracks.select", dict(index=index))
+    with rail_access(it, index):
+        call("tracks.select", dict(index=index))
     require(it.read_tracks_selected() == [index] and output(it) == STEREO, it.read_tracks_selected())
     ref = it.reference(index)
     created = call("mixer.set_send_output_verified", dict(target_ref=ref,

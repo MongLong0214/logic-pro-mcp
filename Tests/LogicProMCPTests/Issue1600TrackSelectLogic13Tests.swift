@@ -1104,6 +1104,29 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(await f.verify(0) == .verified)
     }
 
+    @Test(arguments: [0, 8, 60])
+    func unreadableFocusExplainsOnlyACoveredRail(_ height: Int) async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        let viewport = f.b.element(1_600_999)
+        f.b.setRole(viewport, kAXScrollAreaRole as String)
+        f.b.setAttribute(f.rail, kAXParentAttribute as String, viewport)
+        f.b.setAttribute(viewport, kAXPositionAttribute as String, axPoint(10, 100))
+        f.b.setAttribute(viewport, kAXSizeAttribute as String, axSize(200, CGFloat(height)))
+        for (i, row) in f.rows.enumerated() {
+            f.b.setAttribute(row, kAXPositionAttribute as String, axPoint(10, 110 + CGFloat(i) * 40))
+            f.b.setAttribute(row, kAXSizeAttribute as String, axSize(200, 40))
+        }
+        f.missingFocusReads = 100
+        let result = await f.publicSelect(0)
+        #expect(result.message.contains("focus_unreadable"))
+        if height < 10 {
+            #expect(result.message.contains("covers the track list"))
+        } else {
+            #expect(!result.message.contains("covers the track list"))
+        }
+        #expect(f.events.isEmpty)
+    }
+
     @Test func selectionRefusesPersistentlyUnreadableFocus() async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
         f.missingFocusReads = 100

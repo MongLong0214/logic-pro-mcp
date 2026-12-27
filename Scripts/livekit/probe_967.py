@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from recipe_runner import Live, label_matches
-from session_fixture import copy as copy_session, prepare_mixer, report_window, select_track, unexpected
+from session_fixture import copy as copy_session, rail_access, prepare_mixer, report_window, select_track, unexpected
 from probe_slot_kinds import modes, owned
 
 
@@ -390,22 +390,23 @@ def run(points, body, variants=()):
             with it.mixer_for_read(), report_window(it):
                 prepare_mixer(it)
                 if scenario != "sort":
-                    names = it.read_tracks()
-                    if names != info["visible"]:
-                        raise RuntimeError(f"reopened rail differs: {names}")
                     saved_strips = it.strips()
-                    # Show hidden headers without clearing any track's hidden flag.
-                    toggle, = [e for e, _ in it.ax.walk(it.window(), 12)
-                               if it.get(e, "AXRole") == "AXCheckBox"
-                               and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0],
-                                                "trackHiddenViewControl")]
-                    if it.get(toggle, "AXValue") != 0:
-                        raise RuntimeError("unexpected hidden-track view before inspection")
-                    it.ax.perform(toggle, "AXPress")
-                    time.sleep(.6)
-                    names = it.read_tracks()
-                    check_population(info, names)
-                    index = select_track(it, info["source"])
+                    with rail_access(it):
+                        names = it.read_tracks()
+                        if names != info["visible"]:
+                            raise RuntimeError(f"reopened rail differs: {names}")
+                        # Show hidden headers without clearing any track's hidden flag.
+                        toggle, = [e for e, _ in it.ax.walk(it.window(), 12)
+                                   if it.get(e, "AXRole") == "AXCheckBox"
+                                   and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0],
+                                                    "trackHiddenViewControl")]
+                        if it.get(toggle, "AXValue") != 0:
+                            raise RuntimeError("unexpected hidden-track view before inspection")
+                        it.ax.perform(toggle, "AXPress")
+                        names = it.settle("tracks", lambda rows: len(rows) == 32)
+                        check_population(info, names)
+                        index = select_track(it, info["source"], rail_only=True)
+                    prepare_mixer(it)
                     if scenario == "repair":
                         state = observe(it)
                         def routing(rows):

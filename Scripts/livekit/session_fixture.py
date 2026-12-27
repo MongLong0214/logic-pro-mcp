@@ -4,7 +4,7 @@ import shutil
 import hashlib
 import time
 import traceback
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 from probe_slot_kinds import owned, modes
@@ -367,38 +367,71 @@ def select_mode(live, key):
         wait_for(lambda: modes(live)[0] == key, key)
 
 
-def _selection_focus(live, index, attempt):
-    element = live.get(live.app(), "AXFocusedUIElement")
-    live.note(selection_focus=dict(index=index, attempt=attempt,
-                                   role=live.get(element, "AXRole") if element is not None else None,
-                                   subrole=live.get(element, "AXSubrole") if element is not None else None))
-    return element is not None
-
-
-def select_track(live, name, *, stay_in_tracks=False, retry_focus=False):
+def set_mixer(live, visible):
     owned(live)
-    select_mode(live, "mixerPresentationTracks")
+
+    def confirmed():
+        button = live.pane("mixer")
+        return button is not None and live.get(button, "AXValue") == visible
+
+    if not confirmed():
+        reply, refused = live.call("navigate.toggle_view", dict(view="mixer", visible=visible))
+        if refused:
+            raise RuntimeError(f"Mixer visibility: {reply}")
+        wait_for(confirmed, "Mixer pane button")
+    owned(live)
+
+
+def header_visible(live, index):
+    rows = live.headers()
+    if not 0 <= index < len(rows):
+        return False
+    row = rows[index]
+    rail = live.get(row, "AXParent")
+    viewport = live.get(rail, "AXParent") if rail is not None else None
+    if viewport is None or live.get(viewport, "AXRole") != "AXScrollArea":
+        return False
+    rect, bounds = live.ax.frame(row), live.ax.frame(viewport)
+    if not rect or not bounds:
+        return False
+    x, y, w, h = rect
+    left, top, width, height = bounds
+    return w > 0 and h > 0 and left <= x and top <= y and x+w <= left+width and y+h <= top+height
+
+
+@contextmanager
+def rail_access(live, index=None):
+    owned(live)
+    button = live.pane("mixer")
+    value = live.get(button, "AXValue") if button is not None else None
+    if value not in (0, 1):
+        raise RuntimeError("unreadable Mixer pane button")
+    restore = value == 1 and (index is None or not header_visible(live, index))
+    if restore:
+        set_mixer(live, False)
+    try:
+        yield
+    finally:
+        if restore:
+            set_mixer(live, True)
+
+
+def select_track(live, name, *, rail_only=False):
+    owned(live)
+    if rail_only:
+        set_mixer(live, False)
     names = live.read_tracks()
     index, = [i for i, n in enumerate(names) if n == name]
-    if live.read_tracks_selected() != [index]:
-        if retry_focus:
-            _selection_focus(live, index, 1)
-        for attempt in range(1, 5):
+    with nullcontext() if rail_only else rail_access(live, index):
+        if not rail_only and live.read_mixer_visible():
+            select_mode(live, "mixerPresentationTracks")
+        if live.read_tracks() != names:
+            raise RuntimeError("rail changed before selection")
+        if live.read_tracks_selected() != [index]:
             reply, refused = live.call("tracks.select", dict(index=index))
-            if not refused:
-                break
-            if (not retry_focus or attempt == 4 or reply.get("state") != "C"
-                    or reply.get("error") != "unsafe_focus_for_synthetic_key"
-                    or reply.get("focus_guard") != "focus_unreadable"
-                    or reply.get("focus_guard_stage") != "before_actuation"
-                    or reply.get("write_attempted", False) is not False):
+            if refused:
                 raise RuntimeError(f"tracks.select {name}: {reply}")
-            live.bring("com.apple.logic10")
-            owned(live)
-            wait_for(lambda: _selection_focus(live, index, attempt+1), "Logic focus")
-            if live.read_tracks() != names:
-                raise RuntimeError("rail changed before selection retry")
-    if not stay_in_tracks:
+    if not rail_only:
         select_mode(live, "mixerPresentationAll")
     wait_for(lambda: live.read_tracks_selected() == [index], f"selection of {name}")
     owned(live)
