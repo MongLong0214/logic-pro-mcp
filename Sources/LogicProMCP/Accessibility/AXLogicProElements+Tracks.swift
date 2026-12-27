@@ -239,6 +239,8 @@ enum AXTrackBinding {
                     requiringPassiveRead: scopeClosesInsideObservation, ownedPopup: ownedPopup, observingPopulation: {
                     _ = shape.observePopulation($0)
                 })
+            } else if let batch = ExactTrackNameAdapter.orderedBatch {
+                observed = batch.heldHeaders(for: self)
             } else if case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) {
                 observed = headers
             } else { observed = nil }

@@ -5369,6 +5369,14 @@ extension AccessibilityChannel {
         let heldPID = acquire ? runtime.logicProPID() : nil
         let heldApp = acquire ? AXLogicProElements.appRoot(runtime: runtime) : nil
 
+        func currentHeaders() -> [AXUIElement]? {
+            if let physical, let batch = ExactTrackNameAdapter.orderedBatch {
+                return batch.heldHeaders(for: physical)
+            }
+            guard case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime)
+            else { return nil }
+            return rows
+        }
         func targetStillHeld(requiringExclusiveSelection: Bool = false) -> Bool {
             let position = physical?.currentIndex() ?? (physical == nil ? index : nil)
             guard ExactTrackNameAdapter.operationPermitted(),
@@ -5380,7 +5388,7 @@ extension AccessibilityChannel {
                   documentURL.host == nil || documentURL.host == "" || documentURL.host == "localhost",
                   documentURL.standardizedFileURL.path.utf8.elementsEqual(
                     URL(fileURLWithPath: projectPath).standardizedFileURL.path.utf8),
-                  case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
+                  let headers = currentHeaders(),
                   headers.indices.contains(position), CFEqual(headers[position], header),
                   headers.filter({ CFEqual($0, header) }).count == 1 else { return false }
             if parent {

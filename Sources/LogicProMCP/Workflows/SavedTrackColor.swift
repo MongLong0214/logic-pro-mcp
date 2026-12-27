@@ -1,6 +1,5 @@
 import Foundation
 import Darwin
-import Carbon
 @preconcurrency import ApplicationServices
 
 enum SavedTrackColor {
@@ -217,6 +216,7 @@ extension SavedTrackColor {
                 })
                 try unchanged()
                 try reader.check(path, dirty: true)
+                try Task.checkCancellation()
                 guard await save(path) else { throw Failure("save_unconfirmed") }
                 let after = try reader.read(path)
                 observed = after.reading(index).palette_index
@@ -264,7 +264,7 @@ extension SavedTrackColor {
     // Logic 13.0 (7801), in global AX points. The reset at (39, 48)
     // is outside all four rows of indexed centres.
     static func swatchPoint(_ index: Int, title: String?, frame: CGRect, displays: [CGRect]) -> CGPoint? {
-        guard title == AXLocalePolicy.trackColorWindow.canonical, (0..<96).contains(index),
+        guard AXLocalePolicy.trackColorWindow.matches(title), (0..<96).contains(index),
               frame.size == CGSize(width: 733, height: 130),
               displays.contains(where: { $0.contains(frame) }) else { return nil }
         let x = frame.minX + 57.5 + CGFloat(index % 24) * 28
@@ -279,6 +279,15 @@ extension SavedTrackColor {
         case 73...96: return index - 73
         default: return nil
         }
+    }
+
+    static func colorsMenuItem(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
+        guard case .found(let item) = AXLogicProElements.menuItemRead(
+            labelPath: [AXLocalePolicy.windowMenuBar, AXLocalePolicy.trackColorWindow], runtime: runtime),
+              AXHelpers.getIdentifier(item, runtime: runtime.ax) == "globalMenuItemCall:",
+              AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime.ax) as Bool? == true
+        else { return nil }
+        return item
     }
 
     static func pressSwatch(_ index: Int, authorize: () throws -> Void, willClick: () -> Void) throws {
@@ -306,11 +315,13 @@ extension SavedTrackColor {
         }
         let existing = try palette()
         if existing == nil {
-            guard ProcessUtils.logicOwnsTheKeyboard(),
-                  CGEventChannel.Runtime.production.postKeyEvent(CGKeyCode(kVK_ANSI_C), .maskAlternate, pid)
-            else { throw Failure("show_colors_unavailable") }
+            guard let item = colorsMenuItem(runtime: .production),
+                  ProcessUtils.logicProPID() == pid, ProcessUtils.logicOwnsTheKeyboard(),
+                  !Task.isCancelled, try palette() == nil else { throw Failure("show_colors_unavailable") }
+            Press.once(item, runtime: .production)
         }
         guard let window = try waitForPalette(open: true) else { throw Failure("palette_missing") }
+        if let existing, !CFEqual(existing, window) { throw Failure("palette_replaced") }
         func closeOwned() throws {
             guard existing == nil else { return }
             guard let current = try palette() else { return }
