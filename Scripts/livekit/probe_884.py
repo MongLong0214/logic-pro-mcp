@@ -68,14 +68,20 @@ def fade_reading(reference, faded):
                 flat_tail_pairs=sum(a == b for a, b in zip(ratios[600:], ratios[601:])) if ratios else None)
 
 
-def envelope(reference, faded):
-    """Compare 25 ms windows of sustained output. Reject silence, steps and early attenuation."""
+def envelope(reference, faded, *, dense=False):
+    """Require strict descent unless scoring the 90-step fader separately."""
     if len(reference) != 800 or len(faded) != 800 or min(reference) < 32:
         return False
     ratios = [b/a for a, b in zip(reference, faded)]
     tail = ratios[600:]
-    return (all(.94 <= x <= 1.06 for x in ratios[:600]) and .85 <= tail[0] <= 1.06
-            and 0 <= tail[-1] < .06 and all(0 < a-b < .02 for a, b in zip(tail, tail[1:])))
+    if not (all(.94 <= x <= 1.06 for x in ratios[:600]) and .85 <= tail[0] <= 1.06
+            and 0 <= tail[-1] < .06):
+        return False
+    drops = [a-b for a, b in zip(tail, tail[1:])]
+    if not dense:
+        return all(0 < drop < .02 for drop in drops)
+    return (all(0 <= drop < .02 for drop in drops) and sum(drop > 0 for drop in drops) >= 90
+            and all(a > b for a, b in zip(tail, tail[3:])))
 
 
 def strip_mode(labels, groups):
@@ -401,14 +407,16 @@ def measure(it, passed):
     if sustained and all(.94 <= b/a <= 1.06 for take in (faded, rewound)
                          for a, b in zip(reference[:600], take[:600])):
         passed.append("first-15s")
+    if sustained and all(envelope(reference, take, dense=True) for take in (faded, rewound)):
+        passed.append("dense-fade")
     if sustained and all(envelope(reference, take) for take in (faded, rewound)):
         passed.append("continuous-fade")
     else:
-        raise ValueError(f"dense fade mismatch, original {reading}, after rewind {comparison}")
+        raise ValueError(f"fade mismatch, original {reading}, after rewind {comparison}")
     if "two-points-hold" not in passed:
         raise ValueError(f"expected a held pair, saw {fade_reading(reference, held)}, "
                          f"rewound {fade_reading(reference, held_rewind)}, inside {fade_reading(reference, step)}")
 
 
 if __name__ == "__main__":
-    raise SystemExit(run("20s-midi two-points readback modify delete restore two-points-hold stopped-read-mode first-15s continuous-fade".split(), measure))
+    raise SystemExit(run("20s-midi two-points readback modify delete restore two-points-hold stopped-read-mode first-15s dense-fade continuous-fade".split(), measure))
