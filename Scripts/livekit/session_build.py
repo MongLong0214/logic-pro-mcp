@@ -68,6 +68,14 @@ def verify_returns(strips, source, labels, buses):
             raise RuntimeError(f"expected {label} on {route}, saw {receivers}")
 
 
+def prepare_tracks(live):
+    set_mixer(live, True)
+    try:
+        select_mode(live, "mixerPresentationTracks")
+    finally:
+        set_mixer(live, False)
+
+
 def build(live, folder, *, tracks=32):
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
@@ -248,6 +256,7 @@ def build(live, folder, *, tracks=32):
         try:
             open_copy(project)
             with report_window(live):
+                prepare_tracks(live)
                 # Start outside the stacks. Recheck the selection before Hide below.
                 select_track(live, hidden[-1], rail_only=True)
                 for name in ("Session Outer", "Session Inner"):
@@ -268,6 +277,7 @@ def build(live, folder, *, tracks=32):
                 full.insert(first+1, shared)
                 visible.insert(visible.index(shared)+1, shared)
                 rail(visible)
+                prepare_tracks(live)
             owned(live)
             live.save_rail(force=True)
         finally:
@@ -277,8 +287,11 @@ def build(live, folder, *, tracks=32):
             set_mixer(live, False)
             rail(visible)
             with live.mixer_for_read(), report_window(live):
-                all_view()
-                strips = live.strips()
+                try:
+                    all_view()
+                    strips = live.strips()
+                finally:
+                    select_mode(live, "mixerPresentationTracks")
         finally:
             close_copy()
         by_name = {n: [s for s in strips if s["name"] == n] for n in (source, peer, parallel, wrong)}

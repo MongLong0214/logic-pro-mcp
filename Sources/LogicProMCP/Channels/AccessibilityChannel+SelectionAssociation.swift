@@ -2313,6 +2313,24 @@ extension AccessibilityChannel {
             return nil
         }
 
+        // Nomination only. The retained header and selected child must still agree.
+        static func allViewCandidate(index: Int, tracks: [String], strips: [String?],
+                                     input: (Int) -> InputSlotObservation?) -> Int? {
+            guard tracks.indices.contains(index), !tracks[index].isEmpty,
+                  tracks.filter({ $0 == tracks[index] }).count == 1 else { return nil }
+            let matches = strips.indices.filter { strips[$0] == tracks[index] }
+            if matches.count <= 1 { return matches.first }
+            // A sole instrument without an input slot can share its name with returns.
+            var instrument: Int?
+            for i in matches {
+                guard let slot = input(i) else { return nil }
+                if slot.state == .noSlot, instrument == nil { instrument = i; continue }
+                guard slot.state == .observedSource, let label = slot.source,
+                      InputAssignment.classifiedMenuTitle(label)?.busOutputAssignment != nil else { return nil }
+            }
+            return instrument
+        }
+
         // All interleaves trackless strips with tracks in a different order.
         // A unique label can prioritize a Mixer fallback. It is not a
         // prerequisite for the rail's independent reciprocal selection proof.
@@ -2330,24 +2348,11 @@ extension AccessibilityChannel {
                           && CFEqual(owner.strip, strip) && owner.document.utf8.elementsEqual(document.utf8)
                   }) else { return [:] }
             var result: [Int: AXUIElement] = [:]
+            let names = tracks.map(\.name), labels = rows.map(\.name)
             for index in headers.indices where index != originalIndex {
-                let name = tracks[index].name
-                guard !name.isEmpty, tracks.filter({ $0.name == name }).count == 1 else { continue }
-                var matches = rows.filter { $0.name == name }
-                // A return can share the name of an instrument with no input
-                // slot. Only propose that sole physical non-bus candidate.
-                // The reciprocal selection and inverse still decide the pair.
-                if matches.count > 1 {
-                    let withoutInput = matches.filter { $0.inputObservation?.state == .noSlot }
-                    let buses = matches.filter { row in
-                        guard let input = row.inputObservation, input.state == .observedSource,
-                              let label = input.source else { return false }
-                        return InputAssignment.classifiedMenuTitle(label)?.busOutputAssignment != nil
-                    }
-                    guard withoutInput.count == 1, buses.count == matches.count - 1 else { continue }
-                    matches = withoutInput
-                }
-                guard matches.count == 1, let strip = matches.first?.physicalBinding?.strip,
+                guard let candidate = Self.allViewCandidate(index: index, tracks: names, strips: labels,
+                                                             input: { rows[$0].inputObservation }),
+                      let strip = rows[candidate].physicalBinding?.strip,
                       originalSelectedChild.map({ CFEqual($0, strip) }) != true else { continue }
                 result[index] = strip
             }
