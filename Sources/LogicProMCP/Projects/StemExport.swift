@@ -14,6 +14,7 @@ struct StemPanel {
                 // Its title is that of every Open panel, the user's too.
                 isWanted: { panel.identifier($0) == "open-panel" && isOneFilePerTrack(read($0)) }
             )
+            try panel.requireAlone(window)
             guard panel.owns(project, window) else {
                 throw ExportPanel.Refusal(stage: "project_changed", hint: "Another project came to the front.")
             }
