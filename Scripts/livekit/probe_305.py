@@ -83,15 +83,22 @@ def frequency(path):
             if wav.getnframes() < origin + 96000:
                 continue
             witnesses = []
-            for frame in (31024, 59734):
-                wav.setpos(origin + round(frame * rate / 44100) + 7200)
-                try:
-                    witnesses.append(estimate(wav.readframes(5600), rate, (0,)))
-                except RuntimeError as exc:
-                    witnesses.append(str(exc))
+            located = True
+            for frame, expected in ((31024, 282.0), (59734, 330.55)):
+                # A single processed window can be aperiodic. Require agreement
+                # from two distinct interiors and reject any contradictory pitch.
+                samples = []
+                for offset in (7200, 14000, 20800):
+                    wav.setpos(origin + round(frame * rate / 44100) + offset)
+                    try:
+                        samples.append(estimate(wav.readframes(5600), rate, (0,)))
+                    except RuntimeError as exc:
+                        samples.append(str(exc))
+                witnesses.append(samples)
+                clear = [hz for hz in samples if isinstance(hz, float)]
+                located &= len(clear) >= 2 and all(abs(12*math.log2(hz/expected)) < .15 for hz in clear)
             observations.append((origin, witnesses))
-            if all(isinstance(hz, float) and abs(12*math.log2(hz/expected)) < .15
-                   for hz, expected in zip(witnesses, (282.0, 330.55))):
+            if located:
                 matches.append(origin)
         require(len(matches) == 1, f"cannot locate v030-tone2 {wav.getparams()} {observations}")
         wav.setpos(matches[0] + 7200)
@@ -115,7 +122,8 @@ def estimate(raw, rate, starts):
             b = x[start+lag:start+lag+5000]
             scores.append(2*sum(v*w for v, w in zip(a, b))/(power+sum(w*w for w in b)))
         peaks = [k for k in range(1, len(scores)-1) if scores[k] > .98 and scores[k-1] < scores[k] >= scores[k+1]]
-        require(peaks, f"unclear period {max(scores)}")
+        require(peaks, f"unclear period at {start}, peak={max(scores):.5f}, "
+                f"lag={47+scores.index(max(scores))}, rms={math.sqrt(power/len(a)):.5f}")
         i = peaks[0]
         u, v, w = scores[i-1:i+2]
         estimates.append(rate / (47+i + .5*(u-w)/(u-2*v+w)))
@@ -138,6 +146,14 @@ def check_render(reading, before, after):
             f"edit render disagrees with independent bounces {reading}")
 
 
+def foreground_tracks(it, arrange):
+    it.ax.perform(arrange, "AXRaise")
+    it.ax.set(arrange, "AXMain", True)
+    time.sleep(.5)
+    require(it.front() == it.L.LOGIC_BUNDLE and it.window() == arrange
+            and it.get(it.app(), "AXMainWindow") == arrange, "Tracks window not main")
+
+
 def editor(it, project):
     import objc
     from Foundation import NSBundle
@@ -148,25 +164,34 @@ def editor(it, project):
     arrange = it.window()
     index = saved(project)["track"] - 1
 
-    def target():
+    def target(stage):
+        require(it.window() == arrange and it.get(it.app(), "AXMainWindow") == arrange,
+                "lost foreground Tracks window")
         headers = it.headers(arrange)
         labels = [it.get(h, "AXDescription") for h in headers]
         regions = [e for e in it.regions(arrange) if it.get(e, "AXDescription") == "v030-tone2"]
         lanes = [it.get(it.get(e, "AXParent"), "AXDescription") for e in regions]
         rail = it.get(headers[0], "AXParent") if headers else None
         selected = list(it.get(rail, "AXSelectedChildren") or []) if rail else []
-        it.note(saved_row=index + 1, headers=labels, region_lanes=lanes,
+        it.note(stage=stage, main=it.get(arrange, "AXTitle"), saved_row=index + 1,
+                headers=labels, region_lanes=lanes, selected_indices=it.read_tracks_selected(),
                 selected_headers=[it.get(h, "AXDescription") for h in selected])
         require(0 <= index < len(headers) and labels[index] and labels.count(labels[index]) == 1
                 and lanes == [labels[index]], f"saved row {index+1}, headers {labels}, lanes {lanes}")
         return rail, headers[index], selected, regions
 
-    rail, header, selected, regions = target()
+    foreground_tracks(it, arrange)
+    rail, header, selected, regions = target("foreground")
     if selected != [header]:
-        require(it.ax.set(rail, "AXSelectedChildren", [header]) == 0, "cannot select saved track")
+        status = it.ax.set(rail, "AXSelectedChildren", [header])
         time.sleep(.6)
-        rail, header, selected, regions = target()
-        require(selected == [header], "saved track did not become selected")
+        rail, header, selected, regions = target(f"AXSelectedChildren status={status}")
+        if selected != [header]:
+            it.call("tracks.select", dict(index=index))
+            time.sleep(.6)
+            rail, header, selected, regions = target("tracks.select")
+    require(selected == [header] and it.read_tracks_selected() == [index],
+            f"expected row {index+1}, selected {[it.get(e, 'AXDescription') for e in selected]}")
     if not it.get(regions[0], "AXSelected"):
         it.ax.set(regions[0], "AXSelected", True)
         time.sleep(.6)
@@ -288,7 +313,11 @@ def failure(exc, it):
             windows.append(row)
         if it is not None:
             it.note(failure=detail, windows=windows)
-        return detail + " windows=" + json.dumps(windows, ensure_ascii=False)
+        summary = [{key: row[key] for key in ("AXTitle", "AXMain", "edited", "regions")} |
+                   {"selected": [c[1] for c in row["controls"] if c[0] == "AXLayoutItem"],
+                    "flex": [c[3:] for c in row["controls"] if "Flex" in c[2] or c[3] == "Flex Pitch"]}
+                   for row in windows]
+        return detail + " windows=" + json.dumps(summary, ensure_ascii=False)
     except TimeoutError:
         raise
     except Exception as read_error:
@@ -342,11 +371,7 @@ def run(it, work, fixture, passed, errors):
                         and saved(project) == observed, "live note binding mismatch")
                 refs[project] = row["note_ref"]
                 passed.add("editor_mode_selection")
-        arrange = it.window()
-        it.ax.perform(arrange, "AXRaise")
-        it.ax.set(arrange, "AXMain", True)
-        time.sleep(.5)
-        require(it.get(it.app(), "AXMainWindow") == arrange, "Tracks window not main")
+        foreground_tracks(it, it.window())
         call("project.bounce", path=str(project), range="project", output_dir=str(work), filename=name, file_type="wav",
              bit_depth="24", sample_rate=48000)
         call("project.close", path=str(project), saving="no", confirmed=True)
@@ -508,7 +533,10 @@ def main():
         if point in passed:
             print("PASS", point)
         else:
-            print("FAIL", point, " ".join(errors).replace("\n", " "))
+            relevant = [e for e in errors if e.startswith(point + " ")]
+            if point == "analysed_pitch":
+                relevant = [e for e in errors if e.startswith(("before_pcm ", "before_bounce "))] or relevant
+            print("FAIL", point, " ".join(relevant or errors).replace("\n", " "))
     print(f"RESULT {len(passed)}/{len(points)}")
     return int(len(passed) != len(points))
 
