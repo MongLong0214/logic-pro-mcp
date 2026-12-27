@@ -31,45 +31,85 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def saved(bundle):
-    """Find the prepared region by placement, source frames and end anchor."""
+def audio_source(bundle):
+    """Follow the song placement's slot and piece to the packaged recording."""
+    require(bundle.suffix == ".logicx" and not any(p.is_symlink() for p in bundle.rglob("*")),
+            "need self-contained .logicx without links")
     path, = (bundle / "Alternatives").glob("*/ProjectData")
     require(path.stat().st_size < 128 << 20, "ProjectData too large")
     data = path.read_bytes()
-    require(data[:4] == b"\x23G\xc0\xab" and len(data) < 128 << 20, "unexpected ProjectData")
-    found, tempos = [], []
+    require(data[:4] == b"\x23G\xc0\xab", "unexpected ProjectData")
+    files, regions, placements, tempos = [], [], [], []
     at = 24
     while at + 36 <= len(data):
-        end = at + 36 + struct.unpack_from("<I", data, at + 28)[0]
+        start = at + 36
+        end = start + struct.unpack_from("<I", data, at+28)[0]
         require(end <= len(data), "truncated record")
-        if data[at:at+4] == b"gnoS":
-            tempos.append(struct.unpack_from("<I", data, at+36+110)[0])
-        if data[at:at+4] == b"qSvE":
-            for head in range(at+36, end-399, 16):
-                note = head + 80
-                if data[head:head+2] != b"\x24\0" or data[note+7] != 0xaa:
-                    continue
-                frames = [struct.unpack_from("<I", data, note+80*i)[0] for i in range(4)]
-                require(frames == [2304, 31024, 59734, 88200] and data[note+246] & 127 == 3
-                        and all(data[note+80*i+7] == 0xaa for i in range(4))
-                        and all(data[note+80*i+5] & 64 for i in range(3))
-                        and struct.unpack_from("<I", data, head+4)[0] == 38400, f"wrong analysis {frames}")
-                found.append((head, note))
+        tag = data[at:at+4]
+        slot, owner = struct.unpack_from("<H2xH", data, at+10)
+        if tag == b"gnoS":
+            tempos.append(struct.unpack_from("<I", data, start+110)[0])
+        if tag == b"lFuA":
+            n = struct.unpack_from("<H", data, start+8)[0]
+            require(start+10+2*n <= end, "truncated filename")
+            name = data[start+10:start+10+2*n].decode("utf-16le")
+            files.append((slot, name))
+        if tag == b"gRuA":
+            regions.append((slot, owner, data[start:end]))
+        if tag == b"qSvE":
+            for head in range(start, end-79, 16):
+                if (data[head:head+2] == b"\x24\0" and struct.unpack_from("<I", data, head+4)[0] == 38400
+                        and data[head+87:head+88] == b"\xaa" and head+400 <= end):
+                    placements.append(head)
         at = end
-    require(len(found) == 1 and tempos == [1200000], f"unexpected regions or tempo {found}, {tempos}")
-    head, note = found[0]
+    require(len(placements) == 1 and tempos == [1200000], f"unexpected analysis or tempo {placements}, {tempos}")
+    head, = placements
+    require(struct.unpack_from("<H2xH", data, head+16) == (96, 4), "wrong analysed track object or row")
+    piece, slot = struct.unpack_from("<H2xI", data, head+40)
+    region, = [r for key, owner, r in regions if (key, owner) == (slot, piece)]
+    name, = [name for key, name in files if key == slot]
+    require(name == "v030-tone2.wav" and struct.unpack_from("<I", region, 6)[0] == 0
+            and struct.unpack_from("<I", region, 22)[0] == 88200
+            and region[76:76+struct.unpack_from("<H", region, 74)[0]] == b"v030-tone2",
+            f"wrong analysed source {slot} {piece} {name}")
+    expected = {"v030-tone.wav": "55da228971d921890fd2b4bc84d422ba76c657ee579389a9cfa83fbcb2193dce",
+                "v030-tone2.wav": "858387fe628aabab791fc9ef5fdf59d77b01c98552d2b43b586c895da5570a4b"}
+    require(sorted(n for _, n in files) == sorted(expected), f"unexpected fixture files {files}")
+    for filename, sha in expected.items():
+        media = bundle / "Media/Audio Files" / filename
+        require(media.is_file() and media.stat().st_size < 8 << 20 and digest(media.read_bytes()) == sha,
+                f"missing or changed fixture recording {media}")
+    return data, head, expected[name]
+
+
+def saved(bundle):
+    data, head, sha = audio_source(bundle)
+    note = head + 80
+    frames = [struct.unpack_from("<I", data, note+80*i)[0] for i in range(4)]
+    require(frames == [2304, 31024, 59734, 88200] and data[note+246] & 127 == 3
+            and all(data[note+80*i+7] == 0xaa for i in range(4))
+            and all(data[note+80*i+5] & 64 for i in range(3)), f"wrong analysis {frames}")
     block = data[note:note+80]
     frame, length = (struct.unpack_from("<I", block, k)[0] for k in (0, 16))
     correction, shift = struct.unpack_from("<ff", block, 28)
     detected = struct.unpack_from("<f", block, 40)[0]
     require(length > 0 and correction == 0 and 0 < detected < 128, "invalid length, correction or pitch")
     region = f"flex_{digest(data)}_{head}"
-    identity = (data[head+4:head+8], data[head+16:head+18], data[head+40:head+48],
-                frame, length, block[10:16], detected, block[20:22], block[48:52], block[64:68], block[72:],
+    notes = []
+    for i in range(3):
+        at = note + 80*i
+        start, span = (struct.unpack_from("<I", data, at+k)[0] for k in (0, 16))
+        adjust, offset = struct.unpack_from("<ff", data, at+28)
+        pitch = struct.unpack_from("<f", data, at+40)[0] + adjust + offset
+        require(0 < span <= frames[i+1]-start and 0 <= pitch <= 127 and data[at+6] & 127 == 0
+                and all(data[at+k] == 0x88 for k in (23, 39, 55, 71)), f"invalid note {i+1}")
+        notes.append((start, span, pitch, f"{region}_{start}_{digest(data[at:at+80])}"))
+    identity = (sha, data[head+4:head+8], data[head+16:head+22], data[head+40:head+48],
+                block[:6], block[6] & 127, block[7:32], block[36:],
                 tuple(data[i:i+6] + bytes([data[i+6] & 127]) + data[i+7:i+80]
                       for i in range(note+80, note+320, 80)))
     return dict(track=struct.unpack_from("<H", data, head+20)[0], region=region, ref=f"{region}_{frame}_{digest(block)}", identity=identity,
-                shift=shift, pitch=detected+shift)
+                shift=shift, pitch=detected+shift, notes=notes)
 
 
 def contour(wav, frame, origin=0):
@@ -78,8 +118,8 @@ def contour(wav, frame, origin=0):
     rate = wav.getframerate()
     width = rate // 40
     samples = []
-    for step in range(2, 10):
-        wav.setpos(origin + round(rate * (frame / 44100 + step / 20)))
+    for step in range(4, 20):
+        wav.setpos(origin + round(rate * (frame / 44100 + step / 40)))
         try:
             samples.append(estimate(wav.readframes(width + 402), rate, (0,), width, wav.getsampwidth()))
         except RuntimeError as exc:
@@ -233,10 +273,28 @@ def editor(it, project):
     require(it.read_regions_selected() == 1 and it.get(regions[0], "AXSelected"), "wrong selection")
 
     def editors():
-        return [w for w in it.get(it.app(), "AXWindows") or [] if w != arrange and
-                any(it.get(e, "AXRole") == "AXPopUpButton" and it.get(e, "AXValue") == "Flex Pitch"
+        return [w for w in it.get(it.app(), "AXWindows") or [] if w != arrange
+                and it.get(w, "AXRole") == "AXWindow"
+                and Path(unquote(urlsplit(it.get(w, "AXDocument") or "").path)).resolve() == project
+                and not it.L.control_bar_boxes(it.ax, w)
+                and any(it.get(e, "AXRole") == "AXPopUpButton" and it.get(e, "AXValue") == "Flex Pitch"
                     for e, _ in it.ax.walk(w, 8))]
 
+    existing = editors()
+    if existing:
+        prior, = existing
+        lanes = [it.get(it.get(e, "AXParent"), "AXDescription") for e, _ in it.ax.walk(prior, 16)
+                 if it.get(e, "AXRole") == "AXLayoutItem" and it.get(e, "AXDescription") == "v030-tone2"]
+        it.note(restored_editor_lanes=lanes, selected_header=it.get(header, "AXDescription"))
+        if lanes != [it.get(header, "AXDescription")]:
+            close = it.get(prior, "AXCloseButton")
+            require(close and it.get(close, "AXEdited") == 0 and it.window() == arrange
+                    and it.get(it.app(), "AXMainWindow") == arrange and editors() == [prior],
+                    "cannot safely dismiss mismatched restored editor")
+            require(it.ax.perform(close, "AXPress") == 0, "editor close failed")
+            time.sleep(.6)
+            require(not editors() and it.window() == arrange, "restored editor still open")
+            foreground_tracks(it, arrange)
     if not editors():
         menu = it.get(it.app(), "AXMenuBar")
         item, = [e for e, _ in it.ax.walk(menu, 3)
@@ -269,7 +327,10 @@ def editor(it, project):
             lane = it.get(clip, "AXParent")
             if root == arrange:
                 parent = it.get(lane, "AXParent")
-                require(it.L.matches(it.get(parent, "AXDescription"), "trackContentExplicit"), "wrong track contents")
+                content = it.content_area(arrange)
+                require(content is not None and parent == content and lane in it.ax.children(content),
+                        f"wrong track contents parent={it.get(parent, 'AXDescription')} "
+                        f"expected={it.get(content, 'AXDescription') if content else None}")
             text = (it.get(clip, "AXHelp") or "").replace(" ", "")
             require(it.get(clip, "AXSelected") == 1 and it.get(lane, "AXRole") == "AXLayoutArea"
                     and it.get(lane, "AXDescription") == label and clip in it.ax.children(lane)
@@ -283,7 +344,6 @@ def editor(it, project):
                 "inactive Flex controls")
     reads = []
     for _ in range(2):
-        binding()
         rows = []
         for e, depth in it.ax.walk(window, 25):
             require(depth < 25 and len(rows) < 1500, "truncated editor")
@@ -295,7 +355,9 @@ def editor(it, project):
                              **{key: str(it.get(e, key)) for key in
                                 ("AXRole", "AXDescription", "AXTitle", "AXValue", "AXSelected", "AXHelp")}))
         reads.append(rows)
-    host = it.AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_(it.L.LOGIC_BUNDLE)[0]
+        (it.out / "editor.json").write_text(json.dumps(reads, ensure_ascii=False, default=str))
+        binding()
+    host, = it.AppKit.NSRunningApplication.runningApplicationsWithBundleIdentifier_(it.L.LOGIC_BUNDLE)
     bundle = NSBundle.bundleWithURL_(host.bundleURL())
     facts = dict(locale=it.locale(), version=bundle.objectForInfoDictionaryKey_("CFBundleShortVersionString"),
                  build=bundle.objectForInfoDictionaryKey_("CFBundleVersion"), reads=reads)
@@ -313,11 +375,8 @@ def failure(exc, it):
     detail = f"{where} {type(exc).__name__}: {exc}"
     try:
         if it is None:
-            import logic_live_ax as live_ax
-            ax = live_ax.AX()
-            app = ax.f["AXUIElementCreateApplication"](live_ax.logic_pid())
-        else:
-            ax, app = it.ax, it.app()
+            return detail
+        ax, app = it.ax, it.app()
         get = ax.value
         visible = get(app, "AXWindows")
         if visible is None:
@@ -335,6 +394,8 @@ def failure(exc, it):
                 role = get(e, "AXRole")
                 if role == "AXLayoutItem" and get(e, "AXDescription") == "v030-tone2":
                     lane = get(e, "AXParent")
+                    parent = get(lane, "AXParent") if lane else None
+                    row["content"] = [str(get(parent, k)) for k in ("AXRole", "AXDescription")] if parent else None
                     row["regions"].append([str(get(lane, "AXDescription")) if lane else None,
                                            str(get(e, "AXSelected")), str(get(e, "AXHelp"))[:110]])
                 if len(row["controls"]) >= 12 and role not in ("AXLayoutItem", "AXSheet", "AXDialog", "AXProgressIndicator"):
@@ -348,7 +409,7 @@ def failure(exc, it):
             windows.append(row)
         if it is not None:
             it.note(failure=detail, windows=windows)
-        summary = [{key: row[key] for key in ("AXTitle", "AXMain", "edited", "regions")} |
+        summary = [{key: row[key] for key in ("AXTitle", "AXMain", "edited", "regions", "content") if key in row} |
                    {"selected": [c[1] for c in row["controls"] if c[0] == "AXLayoutItem"],
                     "flex": [c[3:] for c in row["controls"] if "Flex" in c[2] or c[3] == "Flex Pitch"]}
                    for row in windows]
@@ -378,6 +439,11 @@ def run(it, work, fixture, passed, errors):
         before = saved(project)
         regions = call("project.offline_read", path=str(project))["project"]["regions"]
         region, = [r for r in regions if r.get("flex_notes")]
+        for i, (start, length, pitch, ref) in enumerate(before["notes"]):
+            item = region["flex_notes"][i]
+            require(item["note"] == i+1 and item["source_frame"] == start and item["length_frames"] == length
+                    and item["saved_note_ref"] == ref and item["saved_analysis_complete"]
+                    and abs(item["pitch"] - pitch) < .001, f"saved note {i+1} disagrees with bytes")
         row, _, _ = region["flex_notes"]
         require(region.get("flex_analysis_status") == "saved" and
                 all("note_ref" not in item for item in region["flex_notes"]), "qualified without a live editor")
@@ -388,29 +454,22 @@ def run(it, work, fixture, passed, errors):
         it.note(independent_file=str(project), **before)
         return before
 
-    refs = {}
-
-    def render(project, name):
+    def open_copy(project):
+        require(it.osa("get count of documents") == "0", "unexpected open document")
         call("project.open", path=str(project), confirmed=True)
         it.pinned_document = str(project)
         it.ready(30)
         require(it.osa("get path of every document") == str(project), "open document mismatch")
-        if name != "restored":
-            with attempt("editor_mode_selection"):
-                editor(it, project)
-                observed = saved(project)
-                region, = [r for r in call("project.offline_read", path=str(project))["project"]["regions"]
-                           if r.get("flex_analysis_status") == "editor_bound"]
-                row = region["flex_notes"][0]
-                require(row["saved_note_ref"] == observed["ref"] and row.get("note_ref")
-                        and saved(project) == observed, "live note binding mismatch")
-                refs[project] = row["note_ref"]
-                passed.add("editor_mode_selection")
+
+    def render(project, name):
+        before = saved(project)
+        open_copy(project)
         foreground_tracks(it, it.window())
         call("project.bounce", path=str(project), range="project", output_dir=str(work), filename=name, file_type="wav",
              bit_depth="24", sample_rate=48000)
         call("project.close", path=str(project), saving="no", confirmed=True)
         require(it.osa("get count of documents") == "0", "project still open")
+        require(saved(project) == before, "bounce changed the saved analysis or recording")
         with attempt(name + "_pcm"):
             clip, hz, witnesses = frequency(work / (name + ".wav"), fixture / "Media/Audio Files/v030-tone2.wav")
             it.note(independent_bounce=name, witnesses=witnesses, clip_sha256=digest(clip.read_bytes()), hz=hz)
@@ -418,18 +477,17 @@ def run(it, work, fixture, passed, errors):
         return None, None
 
     def edit(source, destination, observation, delta):
-        require(saved(source) == observation, "stale source")
+        require(inspect(source) == observation, "stale source")
         reply = call("project.offline_edit", source=str(source), destination=str(destination), confirmed=True,
-                     edits=[dict(field="flex_notes", region="#2", note_ref=refs[source], change=dict(pitch_by=delta))])
-        require(reply.get("verified") is True and reply.get("flex_render"), "no bound render evidence")
+                     edits=[dict(field="flex_notes", region="#2", note=1, change=dict(pitch_by=delta))])
+        require(reply.get("saved_values_verified") is True and reply.get("verified") is False,
+                f"expected saved-only verification {str(reply)[:240]}")
         result = inspect(destination)
         require(result["identity"] == observation["identity"] and result["shift"] == observation["shift"] + delta
                 and result["ref"] != observation["ref"] and saved(source) == observation, "note or source mismatch")
-        return result, reply["flex_render"]
+        return result
 
     require(it.osa("get count of documents") == "0", "close all projects before running")
-    require(fixture.suffix == ".logicx" and not any(p.is_symlink() for p in fixture.rglob("*")),
-            "need self-contained .logicx without links")
     source, changed, restored = [work / (name+".logicx") for name in ("Source", "Changed", "Restored")]
     shutil.copytree(fixture, source)
     original = saved(source)
@@ -437,6 +495,8 @@ def run(it, work, fixture, passed, errors):
         require(inspect(source) == original, "unstable source")
         require(original["shift"] == 0 and inspect(source) == original, "unstable or already edited")
         passed.add("saved_region_note")
+    if "saved_region_note" not in passed:
+        return
     first = base = None
     with attempt("before_bounce"):
         first, base = render(source, "before")
@@ -444,7 +504,7 @@ def run(it, work, fixture, passed, errors):
         require(base is not None, "baseline PCM unread")
         require(abs(69 + 12*math.log2(base/440) - original["pitch"]) < .15, f"baseline {base} Hz")
         passed.add("analysed_pitch")
-    if source not in refs or it.osa("get count of documents") != "0":
+    if it.osa("get count of documents") != "0":
         return
     head = int(original["region"].split("_")[-1])
     denied = work / "Denied.logicx"
@@ -455,14 +515,15 @@ def run(it, work, fixture, passed, errors):
         malformed = bytearray(data_file.read_bytes())
         malformed[head+327] = 0
         data_file.write_bytes(malformed)
+        call("project.offline_read", path=str(damaged))
         refusal, refused = it.call("project.offline_edit", dict(source=str(damaged), destination=str(denied),
-                              confirmed=True, edits=[dict(field="flex_notes", region="#2", note_ref=refs[source], change=dict(pitch_by=2))]))
+                              confirmed=True, edits=[dict(field="flex_notes", region="#2", note=1, change=dict(pitch_by=2))]))
         require(refused and "missing_flex_end" in str(refusal) and not denied.exists()
                 and data_file.read_bytes() == malformed, f"unexpected refusal or write {str(refusal)[:200]}")
         passed.add("incomplete_refusal")
     second = None
     with attempt("same_note_shift"):
-        second, shift_render = edit(source, changed, original, 2)
+        second = edit(source, changed, original, 2)
         passed.add("same_note_shift")
     # Keep the same path, ordinal, timing and valid end marker. Replace only
     # the detected centre on the now disposable original copy.
@@ -475,42 +536,79 @@ def run(it, work, fixture, passed, errors):
         data_file.write_bytes(changed_analysis)
         fresh = saved(source)
         require(fresh["ref"] != original["ref"], "generation did not change")
-        for selector in [dict(note_ref=refs[source]), dict(note=1), dict(saved_note_ref=original["ref"])]:
+        for selector in [dict(note=1), dict(saved_note_ref=original["ref"])]:
             refusal, refused = it.call("project.offline_edit", dict(source=str(source), destination=str(denied),
                                       confirmed=True, edits=[dict(field="flex_notes", region="#2",
                                                                   change=dict(pitch_by=2), **selector)]))
             require(refused and not denied.exists() and saved(source) == fresh, f"unsafe selector {selector}")
-            if "note_ref" in selector:
-                require("stale or ambiguous Flex reference" in str(refusal), f"unrelated refusal {refusal}")
+            if "note" in selector:
+                require("stale saved Flex target" in str(refusal), f"unrelated refusal {refusal}")
         require(inspect(source) == fresh, "replacement analysis did not read back")
         passed.add("stale_refusal")
-    if second is None:
-        return
     after = hz = None
-    with attempt("after_bounce"):
-        after, hz = render(changed, "after")
-    with attempt("rendered_shift"):
-        require(base and hz, "before or after PCM unread")
-        delta = 12*math.log2(hz/base)
-        require(abs(delta-2) < .1, f"rendered {delta:.3f} semitones")
-        check_render(shift_render, base, hz)
-        passed.add("rendered_shift")
-    with attempt("f0_readback"):
-        require(first and after, "before or after PCM unread")
-        result = call("audio.compare_spectra", before_path=str(first), after_path=str(after),
-                      output_root=str(work), comparison_mode="dominant_peak")
-        require(all(result[key]["artifactFingerprint"] == "sha256:" + digest(path.read_bytes())
-                    for key, path in (("before", first), ("after", after))), "artifact binding mismatch")
-        check_f0(result, base, hz)
-        passed.add("f0_readback")
-    if changed not in refs or it.osa("get count of documents") != "0":
-        return
-    inverse, inverse_render = edit(changed, restored, second, -2)
-    _, back = render(restored, "restored")
-    require(base and hz and back, "inverse PCM comparison unavailable")
-    require(inverse["shift"] == 0 and abs(12*math.log2(back/base)) < .1, f"inverse {back} Hz")
-    check_render(inverse_render, hz, back)
-    passed.add("inverse")
+    if second is not None:
+        with attempt("after_bounce"):
+            after, hz = render(changed, "after")
+        with attempt("rendered_shift"):
+            require(base and hz, "before or after PCM unread")
+            delta = 12*math.log2(hz/base)
+            require(abs(delta-2) < .1, f"rendered {delta:.3f} semitones")
+            passed.add("rendered_shift")
+        with attempt("f0_readback"):
+            require(first and after, "before or after PCM unread")
+            result = call("audio.compare_spectra", before_path=str(first), after_path=str(after),
+                          output_root=str(work), comparison_mode="dominant_peak")
+            require(all(result[key]["artifactFingerprint"] == "sha256:" + digest(path.read_bytes())
+                        for key, path in (("before", first), ("after", after))), "artifact binding mismatch")
+            check_f0(result, base, hz)
+            passed.add("f0_readback")
+        with attempt("inverse"):
+            inverse = edit(changed, restored, second, -2)
+            _, back = render(restored, "restored")
+            require(base and hz and back, "inverse PCM comparison unavailable")
+            require(inverse["shift"] == 0 and abs(12*math.log2(back/base)) < .1, f"inverse {back} Hz")
+            passed.add("inverse")
+
+    # F1 is a separate acquisition on a fresh copy. No editor state is a
+    # prerequisite for reading, editing or rendering the saved project.
+    live = work / "Editor.logicx"
+    with attempt("editor_mode_selection"):
+        shutil.copytree(fixture, live)
+        observed = inspect(live)
+        open_copy(live)
+        editor(it, live)
+        region, = [r for r in call("project.offline_read", path=str(live))["project"]["regions"]
+                   if r.get("flex_analysis_status") == "editor_bound"]
+        row = region["flex_notes"][0]
+        require(row["saved_note_ref"] == observed["ref"] and row.get("note_ref")
+                and saved(live) == observed, "live note binding mismatch")
+        call("project.close", path=str(live), saving="no", confirmed=True)
+        require(it.osa("get count of documents") == "0", "editor document still open")
+        passed.add("editor_mode_selection")
+    if "editor_mode_selection" in passed:
+        with attempt("live_reference"):
+            destination = work / "Qualified.logicx"
+            reply = call("project.offline_edit", source=str(live), destination=str(destination), confirmed=True,
+                         edits=[dict(field="flex_notes", region="#2", note_ref=row["note_ref"], change=dict(pitch_by=2))])
+            current = inspect(destination)
+            require(reply.get("verified") is True and current["identity"] == observed["identity"]
+                    and current["shift"] == 2 and saved(live) == observed, "qualified edit mismatch")
+            _, measured = render(destination, "qualified")
+            require(base and measured and abs(12*math.log2(measured/base)-2) < .1, "live render mismatch")
+            check_render(reply["flex_render"], base, measured)
+            passed.add("live_reference")
+        with attempt("live_stale_refusal"):
+            require(it.osa("get count of documents") == "0" and saved(live) == observed, "lost editor copy")
+            file, = (live / "Alternatives").glob("*/ProjectData")
+            changed_analysis = bytearray(file.read_bytes())
+            struct.pack_into("<f", changed_analysis, int(observed["region"].split("_")[-1])+120, observed["pitch"]+1)
+            file.write_bytes(changed_analysis)
+            require(saved(live)["ref"] != observed["ref"], "same analysis")
+            refusal, refused = it.call("project.offline_edit", dict(source=str(live), destination=str(denied),
+                confirmed=True, edits=[dict(field="flex_notes", region="#2", note_ref=row["note_ref"], change=dict(pitch_by=2))]))
+            require(refused and "stale or ambiguous Flex reference" in str(refusal)
+                    and not denied.exists() and file.read_bytes() == changed_analysis, f"unsafe live reference {refusal}")
+            passed.add("live_stale_refusal")
 
 
 def main():
@@ -518,7 +616,7 @@ def main():
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
-    points = "saved_region_note incomplete_refusal stale_refusal editor_mode_selection analysed_pitch same_note_shift rendered_shift f0_readback inverse cleanup".split()
+    points = "source_audio saved_region_note rendered_shift analysed_pitch same_note_shift incomplete_refusal stale_refusal f0_readback inverse editor_mode_selection live_reference live_stale_refusal cleanup".split()
     passed, errors = set(), []
     it = work = None
 
@@ -530,11 +628,15 @@ def main():
     try:
         default = Path.home() / ".hermes/cache/logic-cto/train-e-live/fixture/FlexPitch.logicx"
         fixture = Path(os.environ.get("FLEX_305_FIXTURE", default)).resolve(strict=True)
+        _, _, source_sha = audio_source(fixture)
+        passed.add("source_audio")
+        require(saved(fixture)["shift"] == 0, "fixture is already edited")
         out = args.out.resolve()
         require(fixture not in out.parents and fixture != out, "output inside fixture")
         out.mkdir(parents=True, exist_ok=True)
         require(not any(out.iterdir()), f"output directory is not empty: {out}")
         it = Live(args.binary, out, False)
+        it.note(source_audio_sha256=source_sha)
         it.start()
         work = Path(tempfile.mkdtemp(dir=out))
         run(it, work, fixture, passed, errors)
@@ -544,7 +646,7 @@ def main():
         signal.alarm(65)
         try:
             if work:
-                owned = {str(work / (name+".logicx")) for name in ("Source", "Changed", "Restored", "Denied")}
+                owned = {str(work / (name+".logicx")) for name in ("Source", "Changed", "Restored", "Denied", "Editor", "Qualified", "Damaged")}
                 if it.osa("get count of documents") == "1" and it.osa("get path of every document") in owned:
                     path = it.osa("get path of every document")
                     require(path in owned, "lost cleanup identity")
@@ -569,8 +671,9 @@ def main():
             print("PASS", point)
         else:
             relevant = [e for e in errors if e.startswith(point + " ")]
-            if point == "analysed_pitch":
-                relevant = [e for e in errors if e.startswith(("before_pcm ", "before_bounce "))] or relevant
+            if point in ("analysed_pitch", "rendered_shift", "inverse", "f0_readback"):
+                relevant = [e for e in errors if e.startswith(("before_pcm ", "before_bounce ", "after_pcm ",
+                                                               "after_bounce ", "restored_pcm "))] or relevant
             print("FAIL", point, " ".join(relevant or errors).replace("\n", " "))
     print(f"RESULT {len(passed)}/{len(points)}")
     return int(len(passed) != len(points))
