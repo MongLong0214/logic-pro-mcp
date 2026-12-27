@@ -54,10 +54,13 @@ struct Issue1688OrganizePlanTests {
         #expect(first.digest != second.digest)
         var args: [String: Value] = ["plan_id": .string(first.id), "confirmed": .bool(true),
             "digest": .string(first.digest), "idempotency_key": .string("palette-test")]
-        #expect(ApprovedSessionRepair.ApplyRequest.parse(args) == nil)
-        args["save"] = .bool(true)
         #expect(ApprovedSessionRepair.ApplyRequest.parse(args) != nil)
+        args["save"] = .bool(true)
+        #expect(ApprovedSessionRepair.ApplyRequest.parse(args) == nil)
         let body = try #require(try JSONDecoder().decode(Value.self, from: Data(first.json.utf8)).objectValue)
+        #expect(body["save"] == .bool(true))
+        let scope = try #require(body["save_scope"]?.stringValue)
+        #expect(!scope.isEmpty)
         #expect(body["preview"] == body["steps"])
         #expect(body["steps"]?.arrayValue?.first?.objectValue?["kind"] == .string("color"))
     }
@@ -881,6 +884,11 @@ struct Issue1688OrganizePlanTests {
         let live = try #require(plan["live_plan"] as? [String: Any])
         let call = try #require(plan["apply"] as? [String: Any])
         #expect(call["command"] as? String == "apply_session_repair")
+        let deferred = try #require(plan["copy_only"] as? [[String: Any]])
+        #expect(deferred.contains { $0["kind"] as? String == "color" })
+        #expect(plan["apply_scope"] as? String == "live_plan_only")
+        let confirmed = try #require(call["confirmed"] as? Bool)
+        #expect(!confirmed)
         let id = try #require(call["plan_id"] as? String)
         let digest = try #require(call["digest"] as? String)
         #expect(live["plan_id"] as? String == id)

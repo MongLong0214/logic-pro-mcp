@@ -742,7 +742,6 @@ extension OperationRegistry {
                 // A retained plan by id, or a retained inspection with a policy to plan from.
                 required: [["plan_id", "snapshot_id+policy"]]),
             "project.apply_session_repair": .init(params: [
-                "save": .unconstrained("required true only for an approved plan that saves track colors"),
                 "plan_id": .unconstrained("checked against the retained canonical plan", sample: .string("plan_unavailable")),
                 "digest": .unconstrained("checked against the exact retained digest", sample: .string(String(repeating: "0", count: 64))),
                 "confirmed": .unconstrained("must be exactly true before execution", sample: .bool(true)),

@@ -213,8 +213,9 @@ def check_live(it, source, size, results, cancel):
         colors = [s for s in steps if s["kind"] == "color"]
         names = [s for s in steps if s["kind"] == "name"]
         layout = [s for s in steps if s["kind"] in ("sort", "stack")]
-        require(colors and steps == colors + names + layout and full["apply"].get("save") is True,
-                "need one approved color and name plan")
+        require(colors and steps == colors + names + layout and plan.get("save") is True
+                and plan.get("save_scope") and "save" not in full["apply"],
+                "save scope must be bound to the approved color and name plan")
         if not cancel:
             require(any(s["kind"] == "stack" and s["stack"] == args.get("stack_type", "folder")
                         for s in layout), "no executable stack")
