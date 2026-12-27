@@ -2781,10 +2781,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return .init(value: .bool(value), evidence: evidence.summary, read: evidence)
     }
 
+    private var firstReceiverFailure: String?
     private var outputReadFailure: (stage: String, reason: String)?
 
     func beforeStateIssue(_ issue: [String: Any]) -> [String: Any] {
         guard issue["operation_id"] as? String == "mixer.set_output_verified" else { return issue }
+        if let firstReceiverFailure {
+            return issue.merging(["stage": "bus_prerequisites", "reason": firstReceiverFailure]) { _, new in new }
+        }
         let failure = outputReadFailure ?? (stage: "output_before_state", reason: "no_output_evidence")
         return issue.merging(["stage": failure.stage, "reason": failure.reason]) { _, new in new }
     }
@@ -3507,7 +3511,12 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 let scope = roster.observation
                 let live = AXLogicProElements.inputSlotRead(in: slot.owner.strip, runtime: runtime.ax)
                 guard case .source(let source) = live.reading, source.utf8.elementsEqual(slot.source.utf8),
-                      let control = live.control else { return false }
+                      let control = live.control else {
+                    stage = "receiver_live_slot"
+                    firstReceiverFailure = firstReceiverFailure ?? stage
+                    Log.info("Mixer-only receiver bus=\(bus) reading=\(live.reading) control=\(live.control != nil)", subsystem: "saga")
+                    return false
+                }
                 let current = AXMixerInputSlotBinding(owner: slot.owner, control: control, source: source)
                 let read = await AXMixerStripBinding.$current.withValue(slot.owner) {
                     await AXMixerStripBinding.$outputAssociation.withValue(nil) {
@@ -3517,9 +3526,21 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                             readingOriginalScope: scope)
                     }
                 }
-                guard read.assignment == .bus(bus), Self.checkedInputAgrees(read.inputSlot, with: slot),
-                      slot.owner.currentIndex(runtime: runtime) != nil, roster.permits(runtime: runtime),
-                      await projectIsCurrent(allowPendingCancellation: true) else { return false }
+                // A second preflight may only see the focus left by a failed
+                // popup. Preserve the original deciding read until success.
+                func receiverFailure(_ reason: String) -> Bool {
+                    let detail = decodedJSONObject(read.result.message) ?? [:]
+                    let readings = ["error", "hint", "what_was_observed", "focus_restoration",
+                                    "popup_menu_state"].compactMap { detail[$0] as? String }
+                    Log.info("Mixer-only receiver bus=\(bus) failed at \(reason) readings=\(readings)", subsystem: "saga")
+                    firstReceiverFailure = firstReceiverFailure ?? reason
+                    return false
+                }
+                guard read.assignment == .bus(bus) else { return receiverFailure("receiver_checkmark") }
+                guard Self.checkedInputAgrees(read.inputSlot, with: slot) else { return receiverFailure("receiver_slot") }
+                guard slot.owner.currentIndex(runtime: runtime) != nil else { return receiverFailure("receiver_owner") }
+                guard roster.permits(runtime: runtime) else { return receiverFailure("receiver_source_custody") }
+                guard await projectIsCurrent(allowPendingCancellation: true) else { return receiverFailure("receiver_project") }
             }
         }
         accepted = true
@@ -3564,7 +3585,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         var stage = "project_custody", accepted = false
         outputReadFailure = nil
         defer {
-            if accepted { outputReadFailure = nil }
+            if accepted { outputReadFailure = nil; firstReceiverFailure = nil }
             else if outputReadFailure == nil { outputReadFailure = ("output_before_state", stage) }
             if !accepted, outputTask != nil {
                 Log.info("Canonical Bus output reading refused at \(stage)", subsystem: "saga")

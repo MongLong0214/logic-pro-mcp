@@ -479,6 +479,14 @@ extension AccessibilityChannel {
         return peers
     }
 
+    static func approvedBusHasNoSideChainConsumer(
+        _ scan: (consumer: String?, unread: [String], uninspected: Bool, stock: Int)
+    ) -> Bool {
+        // Known selector-free stock inserts are disclosed in unread. Every
+        // other gap would prevent a verified inverse after allocation.
+        scan.consumer == nil && !scan.uninspected && scan.unread.count == scan.stock
+    }
+
     /// `ensure_aux_bus_verified` (#967): the return of a track, used when it is there and made when it is not. The track's
     /// send or output goes to a bus; for a bus no strip reads, Logic itself makes the Aux. A second call finds the connection and writes nothing.
     static func ensureAuxBus(
@@ -664,8 +672,12 @@ extension AccessibilityChannel {
                     runtime: runtime, timing: timing)
                 if !scan.unread.isEmpty { extras["side_chain_unread"] = scan.unread }
                 if let consumer = scan.consumer { extras["side_chain_consumer"] = consumer }
-                guard scan.consumer == nil, scan.unread.isEmpty, unchanged() else {
+                guard approvedBusHasNoSideChainConsumer(scan) else {
+                    Log.info("Allocation side chain refusal: consumer=\(scan.consumer ?? "none") stock=\(scan.stock) uninspected=\(scan.uninspected) readings=\(scan.unread)", subsystem: "saga")
                     return refuse(.routingDependencyUnknown, "A sidechain uses this bus or could not be checked.")
+                }
+                guard unchanged() else {
+                    return refuse(.staleSnapshot, "The project, headers or Mixer changed during the side chain scan.")
                 }
             }
 

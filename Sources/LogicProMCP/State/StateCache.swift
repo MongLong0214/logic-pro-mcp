@@ -220,7 +220,12 @@ actor StateCache {
             guard let start = prior.versions[section], start.projectEpoch == now.versions[section]?.projectEpoch,
                   start.sectionRevision >= lastContentChange[section, default: 0],
                   section != .tracks || start.sectionRevision >= lastTrackSelectionChange else {
-                Log.info("Inspection changed section=\(section.rawValue)", subsystem: "poller")
+                if section == .tracks {
+                    let delta = Self.trackDifference(capture.tracks, tracks)
+                    Log.info("Inspection changed section=tracks writer=\(trackRevisionWriter) content_revision=\(lastTrackContentChange) selection_revision=\(lastTrackSelectionChange) delta=\(delta)", subsystem: "poller")
+                } else {
+                    Log.info("Inspection changed section=\(section.rawValue)", subsystem: "poller")
+                }
                 return false
             }
         }
@@ -755,7 +760,39 @@ actor StateCache {
         }
     }
 
-    private func advanceSectionRevision(_ section: CacheSectionID) {
+    private var trackRevisionWriter = "initial"
+
+    private static func trackDifference(_ old: [TrackState], _ new: [TrackState]) -> String {
+        guard old.count == new.count else { return "count \(old.count)->\(new.count)" }
+        for (i, rows) in zip(old, new).enumerated() {
+            let (a, b) = rows
+            var fields: [String] = []
+            if a.id != b.id { fields.append("id") }
+            if !a.name.utf8.elementsEqual(b.name.utf8) { fields.append("name") }
+            if a.type != b.type { fields.append("type") }
+            if a.isMuted != b.isMuted || a.isSoloed != b.isSoloed || a.isArmed != b.isArmed
+                || a.isInputMonitoring != b.isInputMonitoring { fields.append("buttons") }
+            if a.hideButtonReadback != b.hideButtonReadback { fields.append("hide") }
+            if a.levelDB != b.levelDB { fields.append("level") }
+            if a.pan != b.pan || a.panObserved != b.panObserved { fields.append("pan") }
+            if a.automationMode != b.automationMode { fields.append("automation") }
+            if a.color != b.color { fields.append("color") }
+            if a.isStackHeader != b.isStackHeader || a.stackCollapsed != b.stackCollapsed { fields.append("stack") }
+            if a.isSelected != b.isSelected { fields.append("selection") }
+            if a.selectionReadback != b.selectionReadback { fields.append("selectionReadback") }
+            if a.placeholder != b.placeholder || a.liveIdentityBacked != b.liveIdentityBacked { fields.append("identity") }
+            if let lhs = a.physicalBinding, let rhs = b.physicalBinding {
+                if !lhs.matches(rhs) { fields.append("binding_changed") }
+            } else if (a.physicalBinding == nil) != (b.physicalBinding == nil) {
+                fields.append(b.physicalBinding == nil ? "binding_lost" : "binding_added")
+            }
+            if !fields.isEmpty { return "row=\(i) fields=\(fields)" }
+        }
+        return "currently_equal"
+    }
+
+    private func advanceSectionRevision(_ section: CacheSectionID, writer: String = #function) {
+        if section == .tracks { trackRevisionWriter = writer }
         lastContentChange[section] = sectionRevision(section) &+ 1
         sectionRevisions[section, default: 0] += 1
     }
@@ -805,6 +842,10 @@ actor StateCache {
     }
 
     func updateTracks(_ newTracks: [TrackState]) {
+        updateTracks(newTracks, writer: #function)
+    }
+
+    private func updateTracks(_ newTracks: [TrackState], writer: String) {
         // v3.1.1 (P1-3) — debounce empty-list overwrites caused by a modal
         // dialog briefly occluding the arrange window. While `hasDocument`
         // is true and the prior cache was non-empty, the first two empty
@@ -826,11 +867,14 @@ actor StateCache {
         let equalPoll = tracks.count == newTracks.count && zip(tracks, newTracks).allSatisfy {
             Self.sameTrackContent($0, $1) && $0.isSelected == $1.isSelected && $0.selectionReadback == $1.selectionReadback
         }
+        if equalPoll {
+            sectionRevisions[.tracks, default: 0] += 1
+        } else {
+            advanceSectionRevision(.tracks, writer: "\(writer) change=\(Self.trackDifference(tracks, newTracks))")
+        }
         tracks = newTracks
         tracksFetchedAt = Date()
         tracksProjectIdentity = currentProjectIdentity()
-        if equalPoll { sectionRevisions[.tracks, default: 0] += 1 }
-        else { advanceSectionRevision(.tracks) }
     }
 
     /// Applies `newTracks` only if the tracks section has not moved on since
@@ -838,7 +882,7 @@ actor StateCache {
     @discardableResult
     func updateTracks(_ newTracks: [TrackState], ifCurrent observed: SectionVersion) -> Bool {
         guard accepts(observed, for: .tracks) else { return false }
-        updateTracks(newTracks)
+        updateTracks(newTracks, writer: #function)
         return true
     }
 
@@ -859,7 +903,7 @@ actor StateCache {
     func applyTracks(_ newTracks: [TrackState], ifCurrent observed: SectionVersion) -> Bool {
         guard accepts(observed, for: .tracks) else { return false }
         let before = sectionRevisions[.tracks, default: 0]
-        updateTracks(newTracks)
+        updateTracks(newTracks, writer: #function)
         return sectionRevisions[.tracks, default: 0] != before
     }
 
@@ -909,7 +953,7 @@ actor StateCache {
         updateDocumentState(true)
         updateAXOccluded(false)
         let before = sectionRevisions[.tracks, default: 0]
-        updateTracks(newTracks)
+        updateTracks(newTracks, writer: #function)
         return sectionRevisions[.tracks, default: 0] != before
     }
 
@@ -933,6 +977,7 @@ actor StateCache {
         if Self.sameTrackContent(old, tracks[index]) {
             sectionRevisions[.tracks, default: 0] += 1
             if old.isSelected != tracks[index].isSelected || old.selectionReadback != tracks[index].selectionReadback {
+                trackRevisionWriter = #function
                 lastTrackSelectionChange = sectionRevision(.tracks)
             }
         } else { advanceSectionRevision(.tracks) }
@@ -963,7 +1008,10 @@ actor StateCache {
             tracks[i].selectionReadback = nil
         }
         sectionRevisions[.tracks, default: 0] += 1
-        if !unchanged { lastTrackSelectionChange = sectionRevision(.tracks) }
+        if !unchanged {
+            trackRevisionWriter = #function
+            lastTrackSelectionChange = sectionRevision(.tracks)
+        }
     }
 
     /// Applies the selection only if the tracks section has not moved on since

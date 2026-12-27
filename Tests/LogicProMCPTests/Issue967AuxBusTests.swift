@@ -1145,6 +1145,19 @@ struct Issue967AuxBusTests {
         }
     }
 
+    @Test func approvedAllocationDistinguishesStockSkipsFromMissingSideChainEvidence() {
+        let stock = ["Channel EQ", "Gain", "ChromaVerb"]
+        let clear = AccessibilityChannel.approvedBusHasNoSideChainConsumer
+        let stockOnly = clear((nil, stock, false, 3))
+        let consumer = clear(("Compressor", stock, false, 3))
+        let unknown = clear((nil, stock + ["Compressor unread"], false, 3))
+        let interrupted = clear((nil, stock, true, 3))
+        #expect(stockOnly)
+        #expect(!consumer)
+        #expect(!unknown)
+        #expect(!interrupted)
+    }
+
     @Test func removalDoesNotOpenNinetySixGainEditors() async throws {
         let names = (1...12).map { "오디오 \($0)" }
         let rows = names.map { FakeMixer.Strip(name: $0, input: "입력 1", output: "스테레오 출력",

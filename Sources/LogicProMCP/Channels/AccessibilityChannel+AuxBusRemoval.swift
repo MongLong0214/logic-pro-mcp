@@ -188,7 +188,7 @@ extension AccessibilityChannel {
                     extras["side_chain_consumer"] = consumer
                     return changed(["side_chain_consumer"])
                 }
-                if scan.uninspected || (compensatingRepair && scan.unread.count > scan.stock) {
+                if scan.uninspected || (compensatingRepair && !approvedBusHasNoSideChainConsumer(scan)) {
                     return changed(["side_chain_unread"])
                 }
                 aux = readers[0]

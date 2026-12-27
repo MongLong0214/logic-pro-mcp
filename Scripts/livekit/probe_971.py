@@ -81,9 +81,26 @@ def wrong_route(it, check, info):
         check(point, after == dict(before, strips=expected), after["strips"])
 
 
+def flat_header_hit(it, hit, header, rect, name):
+    x, y, w, h = rect
+    points = [(x+w*u, y+h*v) for v in (.25, .5, .75) for u in (.65, .45, .8, .3)]
+    names = [e for e in it.ax.children(header) if it.get(e, "AXRole") == "AXTextField"
+             and it.get(e, "AXDescription") == name]
+    if len(names) == 1 and it.ax.frame(names[0]):
+        a, b, c, d = it.ax.frame(names[0])
+        if x <= a+c/2 < x+w and y <= b+d/2 < y+h:
+            points.append((a+c/2, b+d/2))
+    hits = []
+    for point in points:
+        status, element = hit(it.app(), *point, None)
+        hits.append((point, status, it.get(element, "AXRole") if element else None))
+        if status == 0 and element is not None and (element == header or names == [element]):
+            return point, element
+    raise RuntimeError(f"no Flat header or name hit in {rect}: {hits}")
+
+
 def focus_selected_header(it, baseline):
-    # Flat has unique names. Like probe_305, click only the verified header
-    # background, never a button, slider or editable field.
+    # As in probe_305, accept only the header or its own unique name field.
     import Quartz as Q
     import objc
     from Foundation import NSBundle
@@ -98,15 +115,18 @@ def focus_selected_header(it, baseline):
     rect = it.ax.frame(header)
     if not rect or not header_visible(it, index):
         raise RuntimeError(f"selected Flat header outside rail: {index} {rect}")
-    x, y, w, h = rect
-    points = [(x+w*u, y+h*v) for v in (.25, .5, .75) for u in (.65, .45, .8, .3)]
-    point = next((pt for pt in points if hit(it.app(), *pt, None) == (0, header)), None)
-    if (not point or owned(it) != window or it.front() != it.L.LOGIC_BUNDLE
-            or it.get(it.app(), "AXMainWindow") != window
-            or it.read_tracks() != baseline["tracks"] or it.read_tracks_selected() != [index]
-            or it.headers(window)[index] != header or it.ax.frame(header) != rect
-            or hit(it.app(), *point, None) != (0, header)):
-        raise RuntimeError(f"no stable Flat header background: {index} {rect}")
+    name = baseline["tracks"][index]
+    point, target = flat_header_hit(it, hit, header, rect, name)
+    if (owned(it) != window or it.front() != it.L.LOGIC_BUNDLE
+            or it.get(it.app(), "AXMainWindow") != window):
+        raise RuntimeError("Flat lost foreground window before header click")
+    if it.read_tracks() != baseline["tracks"] or it.read_tracks_selected() != [index]:
+        raise RuntimeError("Flat headers or selection changed before click")
+    if (it.headers(window)[index] != header or it.ax.frame(header) != rect
+            or (target != header and (target not in it.ax.children(header)
+                                      or it.get(target, "AXDescription") != name))
+            or hit(it.app(), *point, None) != (0, target)):
+        raise RuntimeError(f"Flat header hit changed: {index} {rect} {point}")
     for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
         Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft))
     def focused():
