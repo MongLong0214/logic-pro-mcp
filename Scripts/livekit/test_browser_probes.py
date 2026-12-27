@@ -162,6 +162,34 @@ class BrowserProbes(unittest.TestCase):
                 it.ax.perform.assert_not_called()
                 self.assertEqual(names, ["Deluxe Classic", "Studio Grand"])
 
+    def test_browser_setup_clears_filters_selects_instruments_and_verifies_sort(self):
+        it = Mock()
+        it.ax.walk.return_value = [("clear", 1), ("category", 1)]
+        attrs = {"clear": {"AXRole": "AXButton", "AXIdentifier": "xmark.circle.fill"},
+                 "field": {"AXValue": "pending"}, "table": {"AXRows": range(5833)},
+                 "category": {"AXRole": "AXCheckBox", "AXValue": 0}}
+        it.get.side_effect = lambda e, k: attrs[e].get(k)
+        it.ax.set.return_value = 0
+        def press(e, action):
+            attrs[e]["AXValue"] = 1
+            return 0
+        it.ax.perform.side_effect = press
+        it.L.matches.side_effect = lambda value, key: key != "patchBrowserName" or value == "Name"
+        state = dict(selected=[2], strip=2, filters=[], search="")
+        view = dict(sort=["Name"], categories={"Instruments": 1}, replace=1)
+        with patch.object(patches, "browser", return_value=("panel", "field", "table")), \
+             patch.object(patches.time, "sleep"), \
+             patch.object(patches, "presentation", return_value=view) as read, \
+             patch.object(patches, "snapshot", return_value=state):
+            self.assertEqual(patches.prepare_browser(it, 2), state)
+            it.ax.set.assert_called_once_with("field", "AXValue", "")
+            self.assertEqual([c.args for c in it.ax.perform.call_args_list],
+                             [("clear", "AXPress"), ("category", "AXPress")])
+            read.assert_called_once_with(it, choose_name=True)
+            view["sort"] = ["Relevance"]
+            with self.assertRaisesRegex(RuntimeError, "Sort By > Name"):
+                patches.prepare_browser(it, 2)
+
     def test_retained_patch_requires_a_change_only_on_B(self):
         for failure in ("smart", "chip", "wrong_strip", "hidden", "no_load", "sort", "scroll", "categories", None):
             with self.subTest(failure=failure):
@@ -175,19 +203,30 @@ class BrowserProbes(unittest.TestCase):
                 it.ax.children.side_effect = lambda e: [0, 1] if e == "mixer" else ["name" + str(e)]
                 it.read_tracks_selected.side_effect = lambda: state["selected"]
 
+                it.strip.side_effect = lambda e: {"name": names[e]}
+                it.ax.walk.return_value = [("instruments", 1)]
                 def read(e, key):
+                    if e == "instruments":
+                        return {"AXRole": "AXCheckBox", "AXValue": 1}.get(key)
+                    if e == "field" and key == "AXValue":
+                        return state["search"]
                     if key == "AXSelectedChildren":
                         return state["selected"]
                     if key == "AXRole":
                         return "AXLayoutItem" if isinstance(e, int) else "AXTextField"
                     if key == "AXValue" and str(e).startswith("name"):
                         return names[int(e[-1])]
-                    return [1] if key == "AXRows" else int(it.opened and failure == "smart")
+                    if key == "AXRows":
+                        return range(5833) if it.ax.walk.called else []
+                    return int(it.opened and failure == "smart")
                 it.get.side_effect = read
                 it.opened = False
-                state = dict(settings=names.copy(), rows=[], search="", filters=[])
+                state = dict(names=names, settings=names.copy(), rows=[], search="", filters=[])
 
                 def seed(field, key, value):
+                    if key == "AXSelectedChildren":
+                        state.update(selected=value, strip=value[0])
+                        return 0
                     state["search"] = value
                     if value == "Vintage":
                         state["filters"] = [("", "Vintage", ""), ("", "Other", "")]
@@ -202,6 +241,8 @@ class BrowserProbes(unittest.TestCase):
                     elif op == "tracks.rename":
                         names[args["index"]] = args["name"]
                     elif op == "tracks.select":
+                        if it.opened:
+                            return {"mixer_refusal": "mixer_type_filters_unread"}, True
                         state.update(selected=[args["index"]], strip=args["index"])
                     elif op == "tracks.set_instrument":
                         if args["index"] == 0 or failure != "no_load":
@@ -217,7 +258,8 @@ class BrowserProbes(unittest.TestCase):
 
                 it.call.side_effect = call
                 results = {}
-                with patch.object(patches, "presentation", side_effect=[{}, {}, {}, {failure: 1} if failure in ("sort", "scroll", "categories") else {}]), patch.object(patches, "skip_tables"), patch.object(patches, "pane"), \
+                start = dict(sort=["Name"], categories={"Instruments": 1}, replace=1)
+                with patch.object(patches, "alternate_view"), patch.object(patches, "presentation", side_effect=[start, {}, {}, {}, {failure: 1} if failure in ("sort", "scroll", "categories") else {}]), patch.object(patches, "skip_tables"), patch.object(patches, "pane"), \
                      patch.object(patches, "browser", return_value=("panel", "field", "table")), \
                      patch.object(patches, "remove_seed", side_effect=lambda *a: state.update(filters=[], search="")), \
                      patch.object(patches.time, "sleep"), patch.object(patches, "snapshot", side_effect=lambda it: dict(
@@ -343,15 +385,35 @@ class BrowserProbes(unittest.TestCase):
             evidence = patches.restored_rows(it, "Studio Grand")
         self.assertEqual(evidence, dict(total=5833, checked=100, matches=[9], unreadable=[17]))
 
-    def test_submission_needs_focus_refusal_or_real_wav(self):
+    def test_unresolved_requires_observed_sheet_and_false_retry(self):
+        reply = dict(state="C", failure_stage="unexpected_sheet", safe_to_retry=False, write_attempted=False)
+        self.assertTrue(bounce.withheld(reply, True))
+        self.assertFalse(bounce.withheld(reply, False))
+        self.assertFalse(bounce.withheld(dict(reply, safe_to_retry=True), True))
+        self.assertFalse(bounce.withheld(dict(reply, failure_stage="other"), True))
+
+    def test_alternate_view_detects_forced_sort_and_category(self):
+        it = Mock()
+        it.ax.walk.return_value = [("all", 0)]
+        it.get.return_value = "AXCheckBox"
+        it.ax.perform.return_value = 0
+        start = dict(categories={"All": 1}, sort=["Relevance"])
+        for changed in (dict(categories={"Instruments": 1}), dict(sort=["Name"])):
+            check = Mock()
+            with patch.object(patches, "browser", return_value=["panel"]), patch.object(patches.time, "sleep"), patch.object(
+                    patches, "presentation", side_effect=[start, dict(start, **changed)]), patch.object(
+                    patches, "snapshot"), patch.object(patches, "unfiltered_loads"), patch.object(patches, "prepare_browser"):
+                patches.alternate_view(it, 2, check)
+            self.assertFalse(check.call_args.args[1])
+
+    def test_bounce_requires_r11_duration_and_wav(self):
         with tempfile.TemporaryDirectory() as directory:
             target = Path(directory) / "Focus.wav"
-            for stage in ("folder_button_unavailable", "folder_key_withheld"):
-                reply = dict(state="C", failure_stage=stage, safe_to_retry=False)
-                self.assertEqual(bounce.submission_result(reply, [], target, []), (stage == "folder_key_withheld", False))
             target.write_bytes(b"RIFFxxxxWAVE" + bytes(44))
-            with patch.object(bounce.subprocess, "run", return_value=Mock(returncode=1, stdout="")):
-                self.assertEqual(bounce.submission_result(dict(state="A"), [target], target, []), (False, False))
+            for seconds, ok in [(1.0, False), (2.01, True), (3.0, False)]:
+                result = Mock(returncode=0, stdout=f"48000 Hz estimated duration: {seconds}")
+                with patch.object(bounce.subprocess, "run", return_value=result):
+                    self.assertEqual(bounce.valid_bounce(target), ok)
 
     def test_sampling_reacquires_invalid_control_until_matching_reply(self):
         it = Mock(out=Path("/unused"))

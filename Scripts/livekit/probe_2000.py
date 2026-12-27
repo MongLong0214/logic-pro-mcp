@@ -102,7 +102,7 @@ def browser(it):
     return panel, field, table
 
 
-def presentation(it):
+def presentation(it, choose_name=False, choose_relevance=False):
     panel, _, table = browser(it)
     nodes = [e for e, _ in it.ax.walk(panel, 12)]
     toggle, = [e for e in nodes if it.get(e, "AXIdentifier") == "replaceOnSelectionButton"]
@@ -150,6 +150,15 @@ def presentation(it):
                     continue
                 items = it.ax.children(submenus[0])
                 marks = [it.get(i, "AXTitle") for i in items if it.get(i, "AXMenuItemMarkChar")]
+                sort = "patchBrowserRelevance" if choose_relevance else "patchBrowserName"
+                if (choose_name or choose_relevance) and marks and not any(it.L.matches(m, sort) for m in marks):
+                    choices = [i for i in items if it.get(i, "AXRole") == "AXMenuItem"
+                               and it.L.matches(it.get(i, "AXTitle"), sort)]
+                    if len(choices) != 1 or it.get(choices[0], "AXEnabled") != 1 or it.ax.perform(choices[0], "AXPress"):
+                        raise RuntimeError(f"Browser Sort By > {sort} unavailable")
+                    owned = None
+                    time.sleep(.5)
+                    return presentation(it)
                 if marks and all(marks):
                     return dict(categories=categories, sort=marks, scroll=offset, replace=replace)
         raise RuntimeError("unreadable Browser sort marks")
@@ -309,31 +318,111 @@ def unfiltered_loads(it, index, state, sequence, closed_check=None):
     return state
 
 
+def prepare_browser(it, index):
+    step = "Browser shown"
+    try:
+        panel, field, _ = browser(it)
+        step = "empty search and no active filters"
+        text = it.get(field, "AXValue")
+        if text is None or (text and it.ax.set(field, "AXValue", "")):
+            raise RuntimeError("search field unavailable")
+        clear = [e for e, _ in it.ax.walk(panel, 12) if it.get(e, "AXIdentifier") == "xmark.circle.fill"
+                 and it.get(e, "AXRole") == "AXButton"]
+        if clear:
+            if (len(clear) != 1 or not it.L.matches(it.get(clear[0], "AXDescription"), "patchBrowserClear")
+                    or it.ax.perform(clear[0], "AXPress")):
+                raise RuntimeError("cannot clear active filters")
+            time.sleep(.6)
+        step = "Instruments category"
+        panel = browser(it)[0]
+        instruments, = [e for e, _ in it.ax.walk(panel, 12) if it.get(e, "AXRole") == "AXCheckBox"
+                        and it.L.matches(it.get(e, "AXDescription"), "patchBrowserInstruments")]
+        if it.get(instruments, "AXValue") == 0:
+            if it.ax.perform(instruments, "AXPress"):
+                raise RuntimeError("Instruments press failed")
+            time.sleep(.6)
+        if it.get(instruments, "AXValue") != 1:
+            raise RuntimeError("Instruments not selected")
+        step = "Sort By > Name"
+        view = presentation(it, choose_name=True)
+        if not any(it.L.matches(mark, "patchBrowserName") for mark in view["sort"]):
+            raise RuntimeError(f"observed marks {view['sort']}")
+        step = "populated Instruments table"
+        previous = None
+        for _ in range(30):
+            count = len(it.get(browser(it)[2], "AXRows") or [])
+            if count >= 200 and count == previous:
+                break
+            previous = count
+            time.sleep(.1)
+        else:
+            raise RuntimeError(f"last count {previous}")
+        step = "Mixer and Browser readback"
+        state = snapshot(it)
+        it.note(browser_start=state, presentation=view, row_count=count)
+        if state["search"] or state["filters"]:
+            raise RuntimeError(f"search or filters still present: {state}")
+        if view["categories"]["Instruments"] != 1 or view["replace"] != 1:
+            raise RuntimeError(f"Instruments or Replace on Selection unavailable: {view}")
+        if state["selected"] != [index] or state["strip"] != index:
+            raise RuntimeError(f"Probe A not selected on both rail and Mixer: {state}")
+        return state
+    except (RuntimeError, ValueError, StopIteration, TypeError) as exc:
+        raise RuntimeError(f"Browser setup failed at {step}: {exc}") from exc
+
+
+def alternate_view(it, index, check):
+    panel = browser(it)[0]
+    all_items, = [e for e, _ in it.ax.walk(panel, 12) if it.get(e, "AXRole") == "AXCheckBox"
+                  and it.L.matches(it.get(e, "AXDescription"), "patchBrowserAll")]
+    if it.ax.perform(all_items, "AXPress"):
+        raise RuntimeError("could not seed All")
+    time.sleep(.6)
+    before = presentation(it, choose_relevance=True)
+    if before["categories"]["All"] != 1 or not any(it.L.matches(m, "patchBrowserRelevance") for m in before["sort"]):
+        raise RuntimeError(f"All and Relevance not established: {before}")
+    unfiltered_loads(it, index, snapshot(it), ("Vintage Upright",))
+    after = presentation(it)
+    check("alternate_view", before == after, (before, after))
+    state = prepare_browser(it, index)
+    unfiltered_loads(it, index, state, ("Studio Grand",))
+
+
 def patches(it, check):
     skip_tables(it)
     targets = prepare_tracks(it)
+    # Select while the Mixer still has the width it had during rename.
+    index = it.read_tracks().index(targets[0])
+    reply, refused = it.call("tracks.select", dict(index=index))
+    if refused or it.read_tracks_selected() != [index]:
+        raise RuntimeError(f"fixture selection of Probe A failed before opening Browser: {reply}")
     smart = it.get(it.pane("smartControls"), "AXValue")
     if smart not in (0, 1):
         raise RuntimeError("Smart Controls unreadable")
     _, refused = it.call("navigate.toggle_view", {"view": "library"})
     time.sleep(1.8)
     now = it.get(it.pane("smartControls"), "AXValue")
-    panel, field, table = browser(it)
-    shown = (not refused and smart == now and it.read_library_visible()
-             and bool(it.get(table, "AXRows")))
-    check("toggle_library_only", shown, (smart, now, it.read_library_visible()))
-    if not shown:
+    visible = it.read_library_visible()
+    if refused or smart != now or not visible:
+        check("toggle_library_only", False, dict(browser_visible=visible, smart_before=smart,
+                                                smart_after=now, refused=refused))
         return
+    # A retained filter may leave a visible table empty. Prove the table
+    # came from toggle_view before changing anything in the Browser.
+    try:
+        table = browser(it)[2]
+    except (ValueError, StopIteration, TypeError) as exc:
+        raise RuntimeError("Browser shown but patch table unavailable after toggle_view") from exc
+    populated = bool(it.get(table, "AXRows"))
+    if populated:
+        check("toggle_library_only", True, "")
     chip, typed = "Vintage", "warm pad"
-    initial = snapshot(it)
-    if initial["filters"] or initial["search"]:
-        raise RuntimeError(f"need an unfiltered fixture Browser before seeding {initial}")
-    index = it.read_tracks().index(targets[0])
-    it.call("tracks.select", dict(index=index))
-    time.sleep(.6)
-    state = snapshot(it)
+    state = prepare_browser(it, index)
+    if not populated:
+        check("toggle_library_only", True, "")  # stable, populated table after clearing the search
     unfiltered_loads(it, index, state, ("Vintage Upright", "Studio Grand") * 3, check)
     check("unfiltered_pairs", True, "")
+    alternate_view(it, index, check)
     field = browser(it)[1]
     if it.ax.set(field, "AXValue", chip) or it.ax.perform(field, "AXConfirm"):
         raise RuntimeError("could not seed an existing filter")
@@ -354,8 +443,17 @@ def verify_loads(it, check, targets, chip, typed, seeded):
     restored = True
     for name in targets:
         index = it.read_tracks().index(name)
-        it.call("tracks.select", dict(index=index))
-        time.sleep(.6)
+        if name == targets[1]:
+            # Keep the retained row in view. The narrower toolbar can hide
+            # the type filters, so select the uniquely named fixture strip.
+            current = snapshot(it)
+            mixer, = it.project_mixers(it.window())
+            strips = [e for e in it.ax.children(mixer) if it.get(e, "AXRole") == "AXLayoutItem"]
+            if (current["names"].count(name) != 1 or current["names"][index] != name
+                    or it.strip(strips[index])["name"] != name
+                    or it.ax.set(mixer, "AXSelectedChildren", [strips[index]])):
+                raise RuntimeError(f"cannot select fixture strip {name}: {current}")
+            time.sleep(.6)
         if name == targets[0] or not seeded["chip"]:
             it.ax.set(browser(it)[1], "AXValue", typed)
         before = snapshot(it)
@@ -397,4 +495,4 @@ def verify_loads(it, check, targets, chip, typed, seeded):
 
 
 if __name__ == "__main__":
-    run(patches, "toggle_library_only", "load_from_closed", "unfiltered_pairs", "load_only_A", "retained_on_B", "load_only_B", "browser_and_selection")
+    run(patches, "toggle_library_only", "load_from_closed", "unfiltered_pairs", "alternate_view", "load_only_A", "retained_on_B", "load_only_B", "browser_and_selection")
