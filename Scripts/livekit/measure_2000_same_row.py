@@ -56,8 +56,13 @@ def attempt(it, start, way):
                 if current is not None and 2 < len(current) < len(rows):
                     names = [row_name(it, r) for r in current[1:-1]]
                     print("search", len(current), names[:4], "retained hits", names.count(PATCH), flush=True)
-                    if query in names and all(names) and PATCH not in names:
+                    chips = [e for e, _ in it.ax.walk(panel, 12) if it.get(e, "AXRole") == "AXButton"
+                             and it.get(e, "AXDescription") == query]
+                    if (len(chips) == 1 and all(names) and PATCH not in names
+                            and len(it.get(table, "AXRows") or []) == len(current)):
                         break
+                    if PATCH in names or not all(names):
+                        raise RuntimeError("retained or unreadable row after search")
             else:
                 raise RuntimeError("no proof row left")
             observe("absent", .4)
@@ -117,16 +122,14 @@ def main():
     signal.alarm(395)
     failed = False
     try:
-        for number, way in enumerate(["preview_current", "clear", "search", *((key, action) for key in ("row", "cell0")
+        for number, way in enumerate(["preview_current", "search", "clear", *((key, action) for key in ("row", "cell0")
                                       for action in ("AXPress", "AXConfirm", "AXOpen")), "replace"], 1):
-            with project(it, number) as start:
-                try:
+            try:
+                with project(it, number) as start:
                     attempt(it, start, way)
-                except Exception as error:
-                    from probe_2001 import diagnose
-                    diagnose(it, error)
-                    print(way, "UNMEASURED", repr(error), flush=True)
-                    failed = True
+            except Exception as error:
+                print(way, "UNMEASURED", repr(error), flush=True)
+                failed = True
     finally:
         signal.alarm(15)
         if it.server:

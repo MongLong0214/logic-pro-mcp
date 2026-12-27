@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import measure_2000 as measurement
 import measure_2000_same_row as same
+import measure_2001_submit as submit
 from recipe_runner import LEDGER
 import probe_1999 as timing
 import probe_2000 as patches
@@ -251,6 +252,46 @@ class BrowserProbes(unittest.TestCase):
         for sample, ok in ((before["settings"], False), (after["settings"], True),
                            (["Vintage Upright", "Other"], False), (["Wrong", "Old"], False)):
             self.assertEqual(patches.retained_load(before, after, [sample] if sample == before["settings"] else [sample, after["settings"]], dict(state="A", verified=True)), ok)
+
+    def test_setup_failure_does_not_skip_search_on_new_copy(self):
+        it = Mock(server=None)
+        def fresh(obj, n):
+            if n == 1:
+                raise RuntimeError("setup failed")
+            return nullcontext(n)
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(same, "Live", return_value=it), \
+             patch.object(same, "skip_tables"), patch.object(same.signal, "signal"), \
+             patch.object(same.signal, "alarm"), patch("sys.argv", ["measure", "--binary", "bin", "--out", tmp + "/run"]), \
+             patch.object(same, "project", side_effect=fresh) as project, \
+             patch.object(same, "attempt") as trial:
+            with self.assertRaises(SystemExit) as result:
+                same.main()
+            self.assertEqual(result.exception.code, 1)
+            self.assertEqual(trial.call_args_list[0].args, (it, 2, "search"))
+            self.assertEqual(project.call_count, trial.call_count + 1)
+
+    def test_suggestion_compares_whole_paths_in_descendants(self):
+        it = Mock()
+        it.ax.walk.side_effect = lambda row, depth: [(row, 0), (row + "-cell", 1)]
+        it.get.side_effect = lambda cell, attr: {"a-cell": "/tmp/a-longer", "b-cell": "file:///tmp/a/"}.get(cell) if attr == "AXValue" else None
+        self.assertEqual([r for r in ("a", "b") if submit.suggestion_paths(it, r) == ["/tmp/a"]], ["b"])
+
+    def test_transfer_refuses_name_collision_and_changed_source(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "LPM-unique.wav"
+            dst = Path(tmp) / "Delivered-LPM-unique.wav"
+            src.write_bytes(b"render")
+            dst.write_bytes(b"user")
+            proof = submit.identity(src)
+            with self.assertRaises(FileExistsError):
+                submit.transfer(src, dst, "LPM-unique", proof)
+            self.assertEqual(dst.read_bytes(), b"user")
+            self.assertEqual(src.read_bytes(), b"render")
+            src.write_bytes(b"changed")
+            with self.assertRaises(RuntimeError):
+                submit.transfer(src, dst, "LPM-unique", proof)
+            self.assertEqual(src.read_bytes(), b"changed")
 
     def test_same_row_rejects_transient_other_setting(self):
         it = Mock()
