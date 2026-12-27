@@ -29,7 +29,20 @@ actor SagaJournal {
     /// Bounds the COMPACT tier: every key begun in this generation.
     static let defaultCompactCapacity = 65_536
 
+    // Session-only native custody. Eviction removes the ability to continue,
+    // while the compact identity still prevents a fresh run under this key.
+    final class NameCheckpoint: Equatable, Sendable {
+        let approval: ApprovedSessionRepair
+        let prefix: SagaOutcome
+        init(_ approval: ApprovedSessionRepair, _ prefix: SagaOutcome) {
+            self.approval = approval
+            self.prefix = prefix
+        }
+        static func == (lhs: NameCheckpoint, rhs: NameCheckpoint) -> Bool { lhs === rhs }
+    }
+
     struct StoredOutcome: Equatable, Sendable {
+        var checkpoint: NameCheckpoint? = nil
         let body: String
         let isError: Bool
         // Native inverse authority follows body eviction and session clear. Never decoded from wire data.
@@ -134,6 +147,7 @@ actor SagaJournal {
         let plan: SagaPlan
         let claim: Claim
         var record: LiveRecord
+        var paused: StoredOutcome? = nil
         var auxReceipt: AuxBus.Receipt? = nil
     }
 
@@ -245,7 +259,12 @@ actor SagaJournal {
         return canAdmitNewKey() ? .available : .capacityExceeded
     }
 
-    func begin(_ plan: SagaPlan) -> BeginResult {
+    func pausedNames(_ claim: Claim) -> SagaOutcome? {
+        guard let entry = entries[claim.idempotencyKey], entry.claim == claim else { return nil }
+        return entry.paused?.checkpoint?.prefix
+    }
+
+    func begin(_ plan: SagaPlan, continuing approval: ApprovedSessionRepair? = nil) -> BeginResult {
         if let entry = entries[plan.idempotencyKey] {
             guard entry.plan == plan else { return .conflict }
             switch entry.record {
@@ -264,7 +283,15 @@ actor SagaJournal {
                 return .outcomeEvicted(terminal: terminal)
             }
             switch body.record {
-            case .completed(let outcome): return .completed(outcome)
+            case .completed(let outcome):
+                guard let approval, let saved = outcome.checkpoint, saved.approval === approval,
+                      approval.plan == plan else { return .completed(outcome) }
+                sequence &+= 1
+                let claim = Claim(idempotencyKey: plan.idempotencyKey, generation: generation, sequence: sequence)
+                entries[plan.idempotencyKey] = Entry(plan: plan, claim: claim, record: .inProgress, paused: outcome)
+                outcomeBodies.removeValue(forKey: plan.idempotencyKey)
+                idempotencySet[plan.idempotencyKey]?.terminal = nil
+                return .started(claim)
             case .cancelled: return .cancelled
             }
         }
@@ -352,7 +379,9 @@ actor SagaJournal {
               entry.claim == claim else { return }
         switch entry.record {
         case .inProgress:
-            forget(claim.idempotencyKey)
+            if let paused = entry.paused {
+                finalize(claim.idempotencyKey, record: .completed(paused), sequence: claim.sequence)
+            } else { forget(claim.idempotencyKey) }
         case .cancellationRequested:
             finalize(
                 claim.idempotencyKey,
@@ -425,6 +454,7 @@ actor SagaJournal {
         }
         var proposed = proposed
         proposed.auxReceipt = entry.auxReceipt
+        if entry.record == .cancellationRequested { proposed.checkpoint = nil }
         switch entry.record {
         case .inProgress:
             finalize(claim.idempotencyKey, record: .completed(proposed), sequence: claim.sequence)
@@ -827,7 +857,7 @@ enum SagaWire {
                     // Cancellation after capturing before-state, before dispatch.
                     status = "not_run"
                 } else if record.compensationEvidence?.disposition == .verified { status = "recovered" }
-                else if outcome.state == .completed && outcome.complete && record.verificationEvidence?.disposition == .applied { status = "done" }
+                else if ((outcome.state == .completed && outcome.complete) || outcome.state == .running) && record.verificationEvidence?.disposition == .applied { status = "done" }
                 else if record.writeBoundaryCrossed && record.verificationEvidence?.disposition != .notApplied { status = "residual" }
                 else { status = "failed" }
                 return ["id": id, "status": status]
@@ -868,6 +898,16 @@ enum SagaWire {
 
         // The worker may unwind before the timer runs. Keep its actual evidence
         // without claiming it was abandoned or that a user requested cancellation.
+        if outcome.state == .running, plan.canonicalStepIDs != nil, !outcome.journal.isEmpty,
+           outcome.journal.count < plan.steps.count, plan.steps.allSatisfy({ $0.operationID == .tracksRename }),
+           outcome.journal.allSatisfy({ $0.verificationEvidence?.disposition == .applied }) {
+            extras["safe_to_retry"] = true
+            extras["write_attempted"] = true
+            extras["verified"] = false
+            return .init(body: HonestContract.encodeStateC(error: .operationTimeout,
+                hint: "Repeat the same approved request and key to continue after the verified names.",
+                extras: extras), isError: true)
+        }
         if deadlineExpired && outcome.state != .completed {
             extras["compensation"] = compensationObject(outcome)
             extras["safe_to_retry"] = false

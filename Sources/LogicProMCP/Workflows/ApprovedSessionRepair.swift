@@ -787,7 +787,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                       && CFEqual($0.binding.window, goals[0].binding.window) }) else { return nil }
         }
         let changed = goals.filter { !$0.before.utf8.elementsEqual($0.name.utf8) }
-        guard changed.count <= SagaWire.maxPlanSteps else { return nil }
+        guard changed.count <= ProjectSessionAudit.maximumApprovedNames else { return nil }
         var selectionOrigin: AXTrackBinding.Binding?
         if changed.count > 1 {
             // Display-name collisions do not retarget these exact physical pairs.
@@ -3777,6 +3777,17 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     var verifiesMatchingSortOnly: Bool {
         sortTask.map { $0.before == $0.policy.expectedOrder } == true && mixerTask == nil && plan.steps.isEmpty
     }
+    static var nameStepBudget: Double {
+        2 * (OperationRegistry.spec(tool: ToolID.logicTracks.rawValue, command: "rename")?.deadline.seconds
+            ?? DeadlineClass.short.seconds)
+    }
+
+    var isNameBatch: Bool {
+        plan.steps.count > 1 && plan.steps.count == changedNameGoals.count
+            && plan.canonicalStepIDs?.count == plan.steps.count
+            && plan.steps.allSatisfy { $0.operationID == .tracksRename && supports($0) }
+    }
+
     var hasMatchingNameGoals: Bool { !nameGoals.isEmpty }
 
     /// The same issued-name proof is used before a composed forward action and
@@ -3789,7 +3800,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return nil
         }
         func independentRead(_ goal: NameGoal) async -> SagaReadEvidence? {
-            let expected = afterExecution ? goal.name : goal.before
+            let continuing = !afterExecution && nameExecutions[goal.reference]?.inverse != nil
+            let expected = afterExecution || continuing ? goal.name : goal.before
             guard await projectIsCurrent(),
                   let target = await registry.resolve(allocationTrack ?? goal.reference), target.kind == .track,
                   target.physicalTrack?.matches(goal.binding) == true,
@@ -3814,7 +3826,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     // The two header reads bracket the independent allocation reading below.
                     // That census compares the live Mixer name with this exact name effect.
                     observed = name
-                } else if afterExecution, let proof = nameExecutions[goal.reference]?.inverse {
+                } else if afterExecution || continuing, let proof = nameExecutions[goal.reference]?.inverse {
                     // Track-origin aliases may leave the Mixer name unchanged.
                     // An explicitly approved Mixer-origin coupled_after may not.
                     // Frozen receipt data is corroborated by the native read below;
@@ -3827,7 +3839,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 } else {
                     observed = await ExactTrackNameAdapter.readCapturedCoupledName(nameAction(goal),
                         capture: capture, registry: registry, capturedRead: nameExecutions[goal.reference]?.capturedRead,
-                        ownedPeerEffects: afterExecution ? ownedNameEffects : [])
+                        ownedPeerEffects: ownedNameEffects)
                 }
                 guard let coupled = observed,
                     coupled.utf8.elementsEqual(expected.utf8),
@@ -4430,6 +4442,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         if let replay = await dependencies.sagaJournal.canonicalReplay(key: key, planID: id, digest: digest) {
             switch replay {
             case .completed(let outcome):
+                if let checkpoint = outcome.checkpoint, checkpoint.approval.cache === dependencies.cache,
+                   checkpoint.approval.registry === dependencies.targetRegistry {
+                    return await execute(checkpoint.approval, dependencies: dependencies)
+                }
                 let duplicate = SagaWire.duplicateOutcome(outcome)
                 return toolTextResult(duplicate.body, isError: duplicate.isError)
             case .conflict: return SagaWire.idempotencyConflict(key)
@@ -4450,6 +4466,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             )
             return toolTextResult(stored.body, isError: stored.isError)
         }
+        return await execute(approval, dependencies: dependencies)
+    }
+
+    private static func execute(_ approval: ApprovedSessionRepair, dependencies: HandlerDependencies) async -> CallTool.Result {
         if let task = approval.outputTask, let bus = task.creationBus,
            let snapshot = task.capture.targetSnapshot, await dependencies.targetRegistry.currentSnapshot == snapshot,
            AccessibilityChannel.document(of: task.pair.track.window, runtime: task.pair.track.runtime) == approval.document,

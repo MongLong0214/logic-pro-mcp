@@ -806,8 +806,9 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("Inspector focus cannot supply the project Mixer or authorize a mismatched census",
-          arguments: [true, false])
-    func inspectorIsNotAssociationOwner(mismatch: Bool) async throws {
+          arguments: ["unchanged", "mismatch", "redrawn", "foreign"])
+    func inspectorIsNotAssociationOwner(profile: String) async throws {
+        let mismatch = profile == "mismatch"
         let f = try Fixture(withViewport: true, fourTracks: true)
         defer { f.removeBundle() }
         configureTracksViewMixerOrder(f) { $0 }
@@ -833,10 +834,16 @@ extension Issue965HeldSelectionAssociationTests {
             let select = try #require(f.mixerSelection)
             f.mixerSelection = { candidate in
                 guard select(candidate) else { return false }
+                if (profile == "redrawn" || profile == "foreign"), CFEqual(candidate, f.strips[2]) {
+                    Issue1688RecreatedStripIdentityTests.recreate(f, strip: 2, id: 1_688_910,
+                        name: profile == "redrawn" ? "Take 2" : "Foreign")
+                    f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.recreatedStrips[2]!])
+                }
                 f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.builder.element(1_688_803))
                 return true
             }
             let tracks = f.headers.indices.map { i -> TrackState in
+                b.setFrame(f.strips[i], x: CGFloat(i) * 100, y: 50, width: 100, height: 300)
                 let name = "Take \(i)"
                 b.setAttribute(f.headers[i], kAXTitleAttribute as String, name)
                 b.setAttribute(b.element(f.nameFieldID(i)), kAXValueAttribute as String, name)
@@ -862,6 +869,15 @@ extension Issue965HeldSelectionAssociationTests {
             }
             let population = SessionPopulationObservation.FreshPopulation(project: nil, tracks: boundTracks,
                 strips: rows, fileTrackCount: 4, beganAt: Date(), endedAt: Date(), stable: true)
+            var ordered = population
+            ordered.mixerPresentation = .init(mode: "tracks")
+            for i in boundTracks.indices { ordered.tracks?[i].selectionReadback = i == 0 }
+            #expect(held.orderedPairs(ordered)?.count == (mismatch ? nil : 4))
+            ordered.strips?[2].name = tracks[1].name
+            #expect(held.orderedPairs(ordered) == nil)
+            ordered.strips = Array(rows.reversed())
+            #expect(held.orderedPairs(ordered) == nil)
+            #expect(f.mixerSelectionWrites.isEmpty && f.selections.isEmpty)
             let pairs = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
                 allHeldHeaders: true, challengePopulation: population)
             #expect(f.selections.isEmpty)
@@ -869,6 +885,10 @@ extension Issue965HeldSelectionAssociationTests {
                 #expect(pairs.isEmpty)
                 #expect(held.effects.reason == "association_wrong_owner")
                 #expect(f.mixerSelectionWrites.isEmpty)
+            } else if profile == "foreign" {
+                #expect(f.recreatedStrips[2] != nil)
+                #expect(pairs.isEmpty)
+                #expect(held.effects.reason != nil)
             } else {
                 #expect(pairs.count == 4)
                 #expect(f.mixerSelectionWrites.count == 4)
