@@ -109,3 +109,36 @@ class BackgroundTests(TestCase):
             self.assertEqual(results["tracks.arm"], "refused")
             self.assertEqual(results["plugins.set_bypass_verified"], "")
             self.assertFalse((root / "run.resume.json").exists())
+
+    def test_creation_kind_follows_new_row_not_header_text(self):
+        import json
+        import struct
+        from uuid import UUID
+        track = bytearray(58)
+        track[51] = 1
+        track[24:40] = bytes(range(16))
+        def obj(kind, number, size):
+            data = bytearray(size)
+            struct.pack_into("<I12xI", data, 0, kind, number)
+            return b"ivnE", 0, 0, data
+        child = obj(468, 104, 262)
+        child[-1][256] = 100
+        track[8] = 104
+        rows = [(b"karT", 0, 0, track), child, obj(496, 100, 2302)]
+        self.assertTrue(probe.saved_kind(rows, 0, "external_midi"))
+        self.assertFalse(probe.saved_kind(rows[:-1], 0, "external_midi"))
+        instrument = obj(1312, 96, 469)
+        instrument[-1][-16:] = bytes(range(16))
+        strip = bytearray(201)
+        strip[24:26] = b"\1\1"
+        strip[60:67] = b" Inst 3"
+        strip[-48:-32] = bytes(range(16))
+        state = {"genInstDrummerBaseModel.state": {"drummerModelTrackStates":
+                 {str(UUID(bytes=bytes(range(16)))).upper(): {"selectedCharacterIdentifier": "Acoustic"}}}}
+        rows.extend([instrument, (b"OCuA", 0, 65535, strip),
+                     (b"MneG", 0, 0, bytes(36) + json.dumps(state).encode())])
+        self.assertFalse(probe.saved_kind(rows, 0, "drummer"))
+        track[8] = 96
+        self.assertTrue(probe.saved_kind(rows, 0, "drummer"))
+        track[24] = 123
+        self.assertFalse(probe.saved_kind(rows, 0, "drummer"))
