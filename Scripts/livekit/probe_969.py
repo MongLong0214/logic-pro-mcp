@@ -62,6 +62,45 @@ def failure(it, error):
     return f"{frame.filename}:{frame.lineno} {type(error).__name__} {error} window={json.dumps(seen, ensure_ascii=False, default=str)}"
 
 
+def observe_move_surface(it, headers):
+    """Record native capabilities only. Never invoke a candidate action."""
+    import objc
+    from Foundation import NSBundle
+    api = {}
+    objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api, [
+        ("AXUIElementCopyActionNames", b"i@o^@"), ("AXUIElementCopyAttributeNames", b"i@o^@"),
+        ("AXUIElementIsAttributeSettable", b"i@@o^Z")])
+
+    def inspect(element):
+        action_status, actions = api["AXUIElementCopyActionNames"](element, None)
+        attribute_status, attributes = api["AXUIElementCopyAttributeNames"](element, None)
+        writable = {}
+        if attribute_status == 0 and attributes is not None:
+            for key in attributes:
+                status, value = api["AXUIElementIsAttributeSettable"](element, key, None)
+                writable[key] = dict(status=status, settable=bool(value) if status == 0 and value is not None else None)
+        return dict(role=it.get(element, "AXRole"), label=it.get(element, "AXDescription"),
+                    action_status=action_status, actions=list(actions) if action_status == 0 and actions is not None else None,
+                    attribute_status=attribute_status, attributes=writable)
+
+    owned(it)
+    target, anchor = headers[3], headers[2]
+    rail = it.get(target, "AXParent")
+    require(rail and it.get(anchor, "AXParent") == rail and it.headers() == headers, "sibling rail changed")
+    # A known checkbox supplies a positive control for action discovery.
+    control = next((c for c in it.ax.children(target) if it.get(c, "AXRole") == "AXCheckBox"), None)
+    items = dict(rail=rail, target=target, anchor=anchor)
+    if control is not None:
+        items["control"] = control
+    readings = {name: inspect(element) for name, element in items.items()}
+    it.note(move_surface=readings, tracks=it.read_tracks(), target_index=3, anchor_index=2)
+    require(control is not None and "AXPress" in (readings["control"]["actions"] or []), "AXPress control unread")
+    return {name: dict(actions=row["actions"], attribute_status=row["attribute_status"],
+                       writable=[key for key, v in row["attributes"].items() if v["settable"]],
+                       unread=[key for key, v in row["attributes"].items() if v["settable"] is None])
+            for name, row in readings.items() if name != "control"}
+
+
 def measure(it, passed, errors, summing):
     def stack(**params):
         owned(it)
@@ -136,8 +175,15 @@ def measure(it, passed, errors, summing):
                     f"{stage} row {i} expected source {source}, {levels[source]} dB, saw {actual[i]}")
         return current, actual
 
-    _, strips = verify("baseline", list(range(4)))
+    initial, strips = verify("baseline", list(range(4)))
     if not summing:
+        try:
+            surface = observe_move_surface(it, initial)
+            errors["L2-anchor-move"] = "no qualified mover, observed " + json.dumps(surface, ensure_ascii=False)
+        except TimeoutError:
+            raise
+        except Exception as error:
+            errors["L2-anchor-move"] = failure(it, error)
         point = "observed-routes-and-regions"
 
         retained = []
@@ -202,6 +248,8 @@ def measure(it, passed, errors, summing):
             read_order(expected)
             current, flattened = verify("flattened", order)
             preservation(current[order.index(3)], flattened, order, expanded[1], expanded=False)
+        errors["L4-owned-inverse"] = ("two ordinary flattens without a receipt, retained Mixer strips "
+                                      + repr([s["name"] for s in retained]))
         passed.add("folder-round-trip")
         if point not in errors:
             passed.add(point)
@@ -324,7 +372,7 @@ def main():
     blocked = {"L2-anchor-move": "blocked, no qualified physical anchor mover",
                "L4-owned-inverse": "blocked, folder round trip is not caller-owned compensation"}
     for point in points:
-        reason_seen = blocked.get(point, errors.get(point, reason))
+        reason_seen = errors.get(point, blocked.get(point, reason))
         reason_seen = " ".join(reason_seen.splitlines())
         print(f"PASS {point}" if point in passed else f"FAIL {point} {reason_seen}")
     print(f"RESULT {len(passed)}/{len(points)}")
