@@ -2431,7 +2431,7 @@ actor LogicProServer {
         await registerTools(dialogPresent: dialogPresent)
         await registerResources()
         await registerPrompts()
-        try await server.start(transport: transport)
+        try await server.start(transport: HandshakeTransport(transport))
     }
 
     func stopProtocolProbe() async {
@@ -2537,7 +2537,7 @@ actor LogicProServer {
                     let transport: any Transport = self.runtimeOverrides?.makeTransport?()
                         ?? SerializedStdioTransport(onPeerGone: { ClientDisconnect.report($0) },
                                                     responseLedger: ClientDisconnect.responses)
-                    try await server.start(transport: transport)
+                    try await server.start(transport: HandshakeTransport(transport))
                     await server.waitUntilCompleted()
                     // The end of the input is not the end of the work: replies may still be owed
                     // and a mutation may hold the gate. When the entry point owns teardown, the
