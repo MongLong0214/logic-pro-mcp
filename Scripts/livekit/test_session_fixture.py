@@ -523,6 +523,17 @@ class SessionFixtureTests(unittest.TestCase):
             self.assertEqual(probe.seed_wrong_send(it, dict(buses=[1, 2])), 2)
         read.assert_called_once_with(it, "whole_project")
 
+    def test_flat_focus_accepts_only_the_selected_headers_own_name_field(self):
+        from probe_971 import flat_name_focused
+        live = Mock()
+        live.ax.children.return_value = ["name"]
+        live.get.side_effect = lambda e, k: {"AXDescription": "A", "AXRole": "AXTextField",
+                                             "AXParent": "header"}[k]
+        self.assertTrue(flat_name_focused(live, "header", "A", "name"))
+        self.assertFalse(flat_name_focused(live, "header", "A", "editor"))
+        self.assertFalse(flat_name_focused(live, "other", "A", "name"))
+        self.assertFalse(flat_name_focused(live, "header", "B", "name"))
+
     def test_flat_header_accepts_only_its_own_unique_name_or_background(self):
         from probe_971 import flat_header_hit
         live = Mock()

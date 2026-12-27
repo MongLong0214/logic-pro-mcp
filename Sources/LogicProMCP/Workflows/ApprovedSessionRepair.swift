@@ -1664,6 +1664,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         // These captured owners only bound optional relationship discovery.
         // Current checked Bus inputs and the deciding writer remain mandatory.
         let requestedReceivers = buses.allSatisfy({ candidateBuses.contains($0) }) ? receiverCandidates : nil
+        if let requestedReceivers, let fresh = task.capture.freshPopulation,
+           Self.passiveSourceRoster(task.pair, proof: proof, receivers: requestedReceivers,
+                                    associations: fresh.selectionAssociations) != nil {
+            // No captured receiver header to challenge. The writer still checks
+            // both physical receiver inputs and the original source.
+            sendInputPeerHeaders = [original.track]
+            return true
+        }
         let focus = AccessibilityChannel.OwnedTrackStackObservationNavigation.ReadFocusScope()
         focus.retainAssociation(proof)
         let observed = await AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: true, stop: {
@@ -2781,10 +2789,15 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return .init(value: .bool(value), evidence: evidence.summary, read: evidence)
     }
 
+    var sendReadFailure: (stage: String, reason: String)?
     private var firstReceiverFailure: String?
     private var outputReadFailure: (stage: String, reason: String)?
 
     func beforeStateIssue(_ issue: [String: Any]) -> [String: Any] {
+        if issue["operation_id"] as? String == "mixer.set_send_output_verified" {
+            let failure = sendReadFailure ?? (stage: "send_before_state", reason: "no_send_evidence")
+            return issue.merging(["stage": failure.stage, "reason": failure.reason]) { _, new in new }
+        }
         guard issue["operation_id"] as? String == "mixer.set_output_verified" else { return issue }
         if let firstReceiverFailure {
             return issue.merging(["stage": "bus_prerequisites", "reason": firstReceiverFailure]) { _, new in new }
@@ -2816,7 +2829,15 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               proof.document.utf8.elementsEqual(pair.strip.document.utf8),
               proof.strips.filter({ CFEqual($0, pair.strip.strip) }).count == 1,
               restorationBaseline != nil || proof.hasOriginalSourceFocus(pair.strip)
-        else { refused("mixer_source_mismatch"); return nil }
+        else {
+            let members = proof.strips.indices.filter { CFEqual(proof.strips[$0], pair.strip.strip) }
+            let selected: [AXUIElement]? = AXHelpers.getAttribute(proof.mixer,
+                kAXSelectedChildrenAttribute as String, runtime: pair.track.runtime.ax)
+            let indices = selected?.map { child in proof.strips.firstIndex { CFEqual($0, child) } ?? -1 }
+            Log.info("Routing source mismatch header=\(proof.originalIndex) retained=\(members) selected=\(String(describing: indices)) mixer=\(CFEqual(proof.mixer, pair.strip.mixer)) document=\(proof.document.utf8.elementsEqual(pair.strip.document.utf8))", subsystem: "saga")
+            refused("mixer_source_mismatch")
+            return nil
+        }
         guard proof.permitsRead() else { refused("association_custody_lost"); return nil }
         return proof
     }
@@ -3335,6 +3356,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }
             stage = "source_checked_read"
             guard read.inputAssignment == expected else {
+                firstReceiverFailure = firstReceiverFailure ?? stage
+                Log.info("Canonical Bus source checked input: \(read.result.message)", subsystem: "saga")
                 Log.info("Canonical Bus input read: assignment_present=\(read.inputAssignment != nil),slot_present=\(read.inputSlot != nil),renewed=\(read.inputRenewal != nil)", subsystem: "saga")
                 return false
             }

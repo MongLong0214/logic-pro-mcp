@@ -8,6 +8,19 @@ import Testing
 /// Reuses the scalar setter's actual AX fixture, not an executor that echoes a goal.
 @Suite("#971 approved Mixer view through the existing Saga", .serialized)
 struct Issue971ApprovedMixerSagaTests {
+    @Test func occupiedSendAfterTwoEmptyRows() {
+        var slots = [SendSlotObservation(ordinal: 0, state: .observedEmpty),
+                     .init(ordinal: 1, state: .observedEmpty),
+                     .init(ordinal: 2, state: .occupiedUnknownDestination, levelRaw: 0, bypassed: false)]
+        #expect(SendRemovalSagaAdapter.occupiedBefore(slots, ordinal: 2))
+        #expect(!SendRemovalSagaAdapter.occupiedBefore(slots, ordinal: 1))
+        slots[2].bypassed = true
+        #expect(!SendRemovalSagaAdapter.occupiedBefore(slots, ordinal: 2))
+        slots[2].bypassed = false
+        slots[1].state = .occupiedUnknownDestination
+        #expect(!SendRemovalSagaAdapter.occupiedBefore(slots, ordinal: 2))
+    }
+
     @Test func passiveRouteProposalRequiresWholeProjectInspection() {
         var request = SessionPopulationObservation.Request(
             domains: [.tracks, .strips, .associations, .routing], allowUINavigation: false)
