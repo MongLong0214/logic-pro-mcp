@@ -110,7 +110,10 @@ enum OfflineProjectEditor {
                 switch kind {
                 case "audio": k = .audio
                 case "instrument": k = .softwareInstrument
-                default: throw LogicProjectData.Failure.outOfRange("a track kind is audio or instrument")
+                case "external_midi": try data.createExternalMIDI(after: after, name: name); return
+                case "drummer":
+                    throw LogicProjectData.Failure.outOfRange("Session Player kit and generated region need Logic; use tracks.create_drummer in open Logic")
+                default: throw LogicProjectData.Failure.outOfRange("a track kind is audio, instrument or external_midi")
                 }
                 try data.createTrack(k, after: after, name: name)
             case let .trackDuplicate(c, n): try data.duplicateTrack(c, name: n)
@@ -361,7 +364,7 @@ enum OfflineProjectEditor {
                 return .pluginReplace(channel: try need(channel, "channel"), slot: try pluginSlot(),
                                       plugin: try need(e["value"] as? String, "a plug-in name value"), donor: try donor())
             case "track_create":
-                return .trackCreate(kind: try need(e["value"] as? String, "a kind value (audio or instrument)"),
+                return .trackCreate(kind: try need(e["value"] as? String, "a kind value (audio, instrument or external_midi)"),
                                     after: try need(e["after"] as? String, "after (a channel label)"),
                                     name: try need(e["name"] as? String, "name"))
             case "track_duplicate": return .trackDuplicate(channel: try need(channel, "channel"), name: e["name"] as? String)
@@ -579,6 +582,7 @@ enum OfflineProjectEditor {
         }
         if let run = try? data.arrangeRun() {
             let rows = data.arrangeRows(run)
+            if rows.contains(where: { $0.objectID == 104 }) { out["external_midi:104"] = data.externalMIDIState() }
             out["track_order"] = rows.map { "\($0.objectID)" }.joined(separator: ",")
             let objectAt = Dictionary(rows.map { ($0.key, $0.objectID) }, uniquingKeysWith: { a, _ in a })
             out["track_stacks"] = LogicProjectData.trackStacks(rows).map { s in
@@ -717,7 +721,7 @@ enum OfflineProjectEditor {
 
     /// Routing, track-object and send keys Logic's own re-save may legitimately rewrite (index
     /// words, stamps, normalised routes) on channels no edit targeted.
-    static let editScopedKeyKinds = ["route:", "track:", "sends:", "plugins:", "track_order", "track_stacks"]
+    static let editScopedKeyKinds = ["external_midi:", "route:", "track:", "sends:", "plugins:", "track_order", "track_stacks"]
 
     /// What each Logic save must read back: every requested value, every key of the kinds the
     /// editor has always held fixed, and the routing/track/send keys only of the channels an

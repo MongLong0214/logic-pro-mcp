@@ -265,9 +265,9 @@ def saved_kind(rows, index, kind):
         return [p for t, _, _, p in rows if t == b"ivnE" and len(p) > 176 and word(p, 16) == number]
     obj, = objects(word(track, 8))
     if kind == "external_midi":
-        if len(obj) != 262 or word(obj, 0) != 468:
+        if len(obj) < 244 or word(obj, 0) != 468 or obj[-84:-82] != b"\0\0":
             return False
-        parents = objects(word(obj, 256))
+        parents = objects(word(obj, len(obj) - 6))
         return len(parents) == 1 and word(parents[0], 0) == 496
     strips = [p for t, _, _, p in rows if t == b"OCuA" and len(p) >= 201 and p[-48:-32] == obj[-16:]]
     if len(strips) != 1:
@@ -298,6 +298,12 @@ def saved(project, point):
     if point.startswith("file.create_"):
         kind = point.removeprefix("file.create_")
         prefix = {"audio": b"Audio ", "instrument": b"Inst "}.get(kind)
+        if kind == "external_midi":
+            new = [p for t, _, _, p in rows if t == b"karT" and len(p) >= 52 and p[51]][1]
+            obj, = [p for t, _, _, p in rows if t == b"ivnE" and word(p, 16) == word(new, 8)]
+            device, = [p for t, _, _, p in rows if t == b"ivnE" and word(p, 16) == word(obj, len(obj)-6)]
+            return (saved_kind(rows, 1, kind) and obj[158:168] == b"\x08\x00Back1906"
+                    and device[158:181] == b"\x15\x00Logic Pro Virtual Out")
         if not prefix:
             return saved_kind(rows, 1, kind) and sum(
                 t == b"ivnE" and body[160:168] == b"Back1906" for t, _, _, body in rows) == 1
@@ -554,6 +560,30 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
     def read_recording(self):
         return self.button("Record")
 
+    def record_landed(self):
+        end = time.monotonic() + 2
+        previous = False
+        while time.monotonic() < end:
+            current = self.read_recording()
+            if previous and current:
+                return True
+            previous = current
+            time.sleep(.08)
+        raise ValueError("Record did not stay on")
+
+    def eq_gain(self, editor):
+        table, = [e for e, _ in self.ax.walk(editor, 12) if self.get(e, "AXRole") == "AXTable"]
+        cell, = [c for row in self.get(table, "AXRows") or [] for c in self.ax.children(row)
+                 if self.get(c, "AXRole") == "AXCell" for label in self.ax.children(c)
+                 if self.get(label, "AXRole") == "AXStaticText"
+                 and (self.get(label, "AXValue") or "").strip(" :") == "Peak 1 Gain"]
+        sliders = [e for e, _ in self.ax.walk(cell, 5) if self.get(e, "AXRole") == "AXSlider"]
+        if not 1 <= len(sliders) <= 2:
+            raise ValueError("missing or ambiguous Controls gain")
+        raw, = {float(self.get(e, "AXValue")) for e in sliders}
+        display, = {db(text) for e in sliders if (text := self.get(e, "AXValueDescription"))}
+        return raw, display
+
     def slider(self, key):
         try:
             if key in ("barSliderLabel", "beatSliderLabel"):
@@ -667,7 +697,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             return self.call(op, params)
         reply, refused = self.type_while(work)
         typed = self.arrived()
-        after = read()
+        after = self.record_landed() if op == "transport.record" and not refused else read()
         self.note(point=op, before=before, after=after, typed=typed, resource=reply if uri else None)
         if uri and not osc_off:
             resource_echo(reply)
@@ -691,19 +721,37 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             if not before:
                 raise ValueError("unreadable window baseline")
             editor = None
+            def current_view():
+                if editor not in windows():
+                    raise ValueError("plugin window changed")
+                nodes = [e for e, _ in self.ax.walk(editor, 12)]
+                tables = [e for e in nodes if self.get(e, "AXRole") == "AXTable"]
+                if len(tables) == 1 and self.get(tables[0], "AXRows"):
+                    return "Controls"
+                if not tables and any(self.get(e, "AXRole") == "AXSlider" for e in nodes):
+                    return "Editor"
+                raise ValueError("unsettled plugin view")
             def switch(kind):
                 owned(self)
                 switcher, = [e for e, _ in self.ax.walk(editor, 8)
                              if self.get(e, "AXRole") == "AXMenuButton" and
                              self.L.matches(self.get(e, "AXDescription") or "", "pluginWindowViewSwitcher")]
                 self.ax.perform(switcher, "AXPress")
-                time.sleep(.4)
-                item, = [e for e, _ in self.ax.walk(switcher, 5) if self.get(e, "AXRole") == "AXMenuItem"
-                         and self.L.matches(self.get(e, "AXTitle") or "", "pluginWindow" + kind + "ViewMenuItem")
-                         and self.get(e, "AXEnabled") == 1]
-                self.ax.perform(item, "AXPress")
-                time.sleep(.5)
-            restore = False
+                def menu_item():
+                    item, = [e for e, _ in self.ax.walk(switcher, 5) if self.get(e, "AXRole") == "AXMenuItem"
+                             and self.L.matches(self.get(e, "AXTitle") or "", "pluginWindow" + kind + "ViewMenuItem")
+                             and self.get(e, "AXEnabled") == 1]
+                    return item
+                item = self.settle_parameter(menu_item)
+                if self.front() != self.L.LOGIC_BUNDLE or editor not in windows() or item != menu_item():
+                    raise ValueError("plugin view menu changed")
+                self.ax.perform(item, "AXPick")
+                def confirmed():
+                    if current_view() != kind:
+                        raise ValueError(f"expected {kind} view")
+                self.settle_parameter(confirmed)
+            restore = None
+            controls = op == "plugins.get_channel_eq_state_verified"
             try:
                 for attempt in range(2):
                     owned(self)
@@ -725,10 +773,11 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                         break
                 if editor is None:
                     raise ValueError(f"{plugin} editor did not open")
-                time.sleep(.4)
                 def read():
                     if editor not in windows():
                         raise ValueError(f"{plugin} editor closed")
+                    if controls:
+                        return self.eq_gain(editor)
                     slider = parameter(self, editor, {"role": "AXSlider", "description": label}, None)
                     if plugin == "Channel EQ":
                         return db(self.get(slider, "AXValueDescription"))
@@ -736,10 +785,11 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     if not 0 <= value <= 100:
                         raise ValueError(f"invalid Threshold {value}")
                     return value
-                if any(self.get(e, "AXRole") == "AXTable" and self.get(e, "AXRows")
-                       for e, _ in self.ax.walk(editor, 12)):
-                    switch("Editor")
-                    restore = True
+                initial = self.settle_parameter(current_view)
+                required = "Controls" if controls else "Editor"
+                if initial != required:
+                    switch(required)
+                    restore = initial
                 self.read_parameter = read
                 self.settle_parameter(read)
                 yield
@@ -749,7 +799,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     owned(self)
                     try:
                         if restore:
-                            switch("Controls")
+                            switch(restore)
                     finally:
                         self.ax.perform(self.get(editor, "AXCloseButton"), "AXPress")
                     end = time.monotonic() + 3
@@ -868,10 +918,28 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                           mode="duplicate_applyback", project_expected_path=str(self.copy))
             self.measure(op, params, self.read_parameter, lambda a, b, _: a != b == 3)
         elif op == "plugins.get_channel_eq_state_verified":
+            target = self.names["insert0"]()
             def agrees(a, b, r):
-                peak, = [v for v in r["bands"] if v["band"] == "Peak 1" and v["parameter"] == "Gain"]
-                return a == b == peak["observed_value"] and r["target_identity"]["track_name"] == self.names["track0"]
-            self.measure(op, dict(target_ref=self.names["insert0"]()), self.read_parameter, agrees)
+                identity = r["target_identity"]
+                peak, = [v for v in r["bands"] if v["band"] == 3 and v["name"] == "Peak 1"]
+                gain = peak["gain"]
+                if [v["band"] for v in r["bands"]] != list(range(1, 9)):
+                    return False
+                for v in r["bands"]:
+                    shape = "slope" if v["band"] in (1, 8) else "gain"
+                    for key in ("frequency", shape, "q", "enabled"):
+                        field = v[key]
+                        if field["read_status"] != "read" or field["observed_raw"] is None:
+                            return False
+                        if key != "enabled" and (field["display_read_status"] != "read" or not field["observed_display"]):
+                            return False
+                return (r["state"] == "A" and r["verified"] is True and r["complete"] is True
+                        and r["target_ref"] == target and identity["track_index"] == identity["insert"] == 0
+                        and identity["plugin_id"] == "logic.stock.effect.channel_eq"
+                        and not r.get("opener_action_attempted") and not r.get("plugin_view_restore_attempted")
+                        and gain["read_status"] == gain["display_read_status"] == "read"
+                        and a == b == (gain["observed_raw"], db(gain["observed_display"])))
+            self.measure(op, dict(target_ref=target), self.read_parameter, agrees)
         elif op == "logic://transport/state":
             self.measure(op, {}, lambda: self.button("Play"), transport_matches, uri=op)
         elif op.startswith("logic://mixer"):

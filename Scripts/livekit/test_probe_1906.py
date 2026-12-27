@@ -127,6 +127,11 @@ class BackgroundTests(TestCase):
         rows = [(b"karT", 0, 0, track), child, obj(496, 100, 2302)]
         self.assertTrue(probe.saved_kind(rows, 0, "external_midi"))
         self.assertFalse(probe.saved_kind(rows[:-1], 0, "external_midi"))
+        child[-1][160:178] = b"Back1906"
+        child[-1][158] = 8
+        self.assertTrue(probe.saved_kind(rows, 0, "external_midi"))
+        child[-1][-84] = 1
+        self.assertFalse(probe.saved_kind(rows, 0, "external_midi"))
         instrument = obj(1312, 96, 469)
         instrument[-1][-16:] = bytes(range(16))
         strip = bytearray(201)
@@ -196,6 +201,26 @@ class BackgroundTests(TestCase):
         self.assertTrue(probe.transport_matches(False, False, current))
         self.assertFalse(probe.transport_matches(False, False, dict(current, cache_age_sec=6)))
 
+    def test_record_needs_two_positive_readings(self):
+        with patch.object(probe.time, "sleep"):
+            self.it.read_recording = Mock(side_effect=[False, True, False, True, True])
+            self.assertTrue(self.it.record_landed())
+            self.assertEqual(self.it.read_recording.call_count, 5)
+            self.it.read_recording = Mock(side_effect=[True, ValueError("unread")])
+            with self.assertRaises(ValueError):
+                self.it.record_landed()
+
+    def test_eq_requires_matching_direct_and_inline_values(self):
+        self.tree.update(editor=["table"], table=["row"], row=["cell"], cell=["name", "direct", "inline"])
+        self.fields.update(table=dict(AXRole="AXTable", AXRows=["row"]), row=dict(AXRole="AXRow"),
+                           cell=dict(AXRole="AXCell"), name=dict(AXRole="AXStaticText", AXValue="Peak 1 Gain:"),
+                           direct=dict(AXRole="AXSlider", AXValue=240),
+                           inline=dict(AXRole="AXSlider", AXValue=240, AXValueDescription="0.0 dB"))
+        self.assertEqual(self.it.eq_gain("editor"), (240, 0))
+        self.fields["inline"]["AXValue"] = 241
+        with self.assertRaises(ValueError):
+            self.it.eq_gain("editor")
+
     def test_parameter_editor_retries_inert_press_and_reuses_one_window(self):
         from types import SimpleNamespace
         for op, plugin, label, value in (("plugins.get_param_verified", "Compressor", "Threshold", 38),
@@ -212,6 +237,12 @@ class BackgroundTests(TestCase):
                                    open=dict(AXDescription="pluginSlotOpenControl"),
                                    editor=dict(AXCloseButton="close"), slider=dict(AXRole="AXSlider",
                                    AXDescription=label, AXValue=value, AXValueDescription=f"{value} dB"))
+                if plugin == "Channel EQ":
+                    self.tree["editor"] = ["table"]
+                    self.tree.update(table=["row"], row=["cell"], cell=["name", "slider"])
+                    self.fields.update(table=dict(AXRole="AXTable", AXRows=["row"]), row=dict(AXRole="AXRow"),
+                                       cell=dict(AXRole="AXCell"), name=dict(AXRole="AXStaticText", AXValue=label))
+                    value = (value, value)
                 calls = []
                 def press(key, action):
                     calls.append(key)
