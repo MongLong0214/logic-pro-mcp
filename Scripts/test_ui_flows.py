@@ -13,6 +13,118 @@ from Scripts.livekit import probe_1921 as probe
 
 
 class UiFlowsTests(unittest.TestCase):
+    def test_partial_census_reuses_only_unchanged_successes(self):
+        prior = dict(locale="en-US", controls={"a": [], "b": [], "c": []},
+                     readOutcomes={"a": True, "b": False, "c": True})
+        now = dict(locale="en-US", controls={"a": [], "b": [], "c": [1], "d": []})
+        self.assertEqual(probe.retained_readings(prior, now), {"a": True})
+        self.assertEqual(probe.retained_readings(None, now), {})
+
+    def test_settings_and_region_template_are_resource_rows(self):
+        controls = ui_flows.registry()["controls"]
+        self.assertEqual(controls["settings.27.label"]["labels"]["es-ES"], ["Gestión del proyecto"])
+        self.assertEqual(controls["settings.FAh-CO-ZL6.title"]["labels"]["ja-JP"], ["現在のプロジェクトを開いたままにする"])
+        self.assertEqual(controls["region.muted"]["labels"]["ko-KR"], ["%@, 음소거"])
+
+    def test_mixer_setup_requires_independent_header_selection(self):
+        from unittest.mock import Mock, patch
+        it = Mock()
+        it.read_tracks.return_value = ["Bass", "Drums"]
+        it.read_tracks_selected.return_value = [1]
+        it.settle.return_value = [1]
+        with patch.object(probe, "owned"):
+            with self.assertRaisesRegex(RuntimeError, "first strip"):
+                probe.select_first_track(it)
+            it.call.assert_called_once_with("tracks.select", {"index": 0})
+            it.settle.return_value = [0]
+            probe.select_first_track(it)
+
+    def test_every_ax_action_has_an_owner_role_and_area(self):
+        for key, entry in ui_flows.registry()["actions"].items():
+            if "Accessibility" in entry["routes"] or "AXPress" in entry["routes"]:
+                self.assertTrue(entry["roles"] and entry["owner"] and entry["area"], key)
+
+    def test_plugin_keys_are_scoped_and_faders_are_observed(self):
+        controls = ui_flows.registry()["controls"]
+        self.assertEqual(controls["limiter_gain"]["keys"], [["MADSP", "Limiter", "1"]])
+        self.assertEqual(controls["gain_gain"]["keys"], [["MADSP", "Gain", "5"]])
+        self.assertEqual(controls["chromaverb_room_type"]["keys"], [["MADSP", "ChromaVerb", "3"]])
+        self.assertEqual(controls["channel_eq_gain"]["keys"], [])
+        self.assertEqual(controls["mixer_fader"]["labels"]["de-DE"], ["Lautstärkeregler"])
+        self.assertEqual(controls["mixer_fader"]["source"], "census")
+
+    def test_read_only_projection_uses_locale_tables_without_english_fallback(self):
+        atlas, rows = probe.census_selectors("de-DE")
+        self.assertIn("Stumm", atlas["trackMuteButton"]["labels"])
+        self.assertNotIn("Mute", atlas["trackMuteButton"]["labels"])
+        self.assertEqual(rows["settings_general"]["find"]["menu"][-1], "Allgemein …")
+        self.assertEqual(set(rows), set(ui_flows.flows("en-US")))
+
+    def test_fold_changes_are_local_to_affected_controls(self):
+        labels = {"controlBar/playButton": ["controlBar/playButton"], "track_mute": ["track_mute"]}
+        forms = {"window/0": dict(wide=[("AXButton", "controlBar/playButton", 0)], narrow=[])}
+        self.assertEqual(probe.related_folds(forms, labels["track_mute"]), [])
+        self.assertEqual(probe.related_folds(forms, labels["controlBar/playButton"]), ["window/0"])
+
+    def test_dispatcher_requires_every_stable_occurrence_in_order(self):
+        for locale in ui_flows.registry()["resources"]["locales"]:
+            expected = probe.predict(ui_flows.registry()["commands"], locale)
+            self.assertEqual(len(expected), 430)
+            probe.check_commands(expected, expected)
+            with self.assertRaises(RuntimeError):
+                probe.check_commands(expected, expected[1:])
+            with self.assertRaises(RuntimeError):
+                probe.check_commands(expected, expected[:134] + expected[135:])
+
+    def test_grouped_chord_position_is_not_just_a_count(self):
+        recipe = dict(read="chords", params=dict(root="D", quality="major", bar=3, beat=3))
+        before = [[3, 1, "c major"]]
+        for beat in [2, 3]:
+            after = before + [[3, beat, "d major"]]
+            self.assertEqual(probe.recipe_verified(recipe, {"delta": 1}, before, after), beat == 3)
+
+    def test_shared_controls_do_not_hide_missing_action_entries(self):
+        data = json.loads(ui_flows.FILE.read_text())
+        del data["actions"]["edit.cut"]
+        with self.assertRaises(ValueError):
+            ui_flows.validate(data)
+
+    def test_dispatcher_census_is_keyed_and_keeps_occurrences(self):
+        data = ui_flows.registry()
+        commands = data["commands"]
+        self.assertGreaterEqual(len(commands), 391)
+        self.assertEqual(len({c["id"] for c in commands}), len(commands))
+        for command in commands:
+            self.assertEqual(len(command["labels"]), 10)
+            self.assertTrue(command["keys"])
+            self.assertTrue(command["ancestry"])
+        self.assertEqual(data["resources"]["keyCount"], 10146)
+        self.assertIn("Mute", data["controls"]["trackMuteButton"]["labels"]["en-US"])
+        self.assertIn("음소거", data["controls"]["trackMuteButton"]["labels"]["ko-KR"])
+        self.assertEqual(set(data["actions"]), set(ui_flows.flows()))
+        for action in data["actions"].values():
+            self.assertTrue(action["routes"])
+            self.assertIn("lastMeasuredBuild", action)
+            self.assertTrue(action["readback"])
+
+    def test_probe_parts_keep_all_paths_for_a_control_and_isolate_errors(self):
+        keys = sorted(ui_flows.flows())
+        groups = [probe.partition(keys, (i, 4)) for i in range(1, 5)]
+        self.assertEqual(sorted(sum(groups, [])), keys)
+        self.assertEqual(probe.partition(keys, (3, 4)), probe.partition(list(reversed(keys)), (3, 4)))
+        errors = []
+        observed = []
+        for key in ("bad", "good"):
+            def run():
+                if key == "bad":
+                    raise ValueError("unknown editor view")
+                observed.append(key)
+            probe.isolate(None, key, run, lambda *args: errors.append(args))
+        self.assertEqual(observed, ["good"])
+        self.assertIn("unknown editor view", errors[0][2])
+        with self.assertRaises(TimeoutError):
+            probe.isolate(None, "timeout", lambda: (_ for _ in ()).throw(TimeoutError()), None)
+
     def test_isolated_recipe_initializes_runner_and_reports_real_failure(self):
         from unittest.mock import Mock
         it = Mock()
