@@ -5309,9 +5309,10 @@ extension AccessibilityChannel {
               let desired = params["name"],
               TrackDispatcher.renameNameFailure(desired) == nil,
               let window = physical?.window ?? AXLogicProElements.mainWindow(runtime: runtime),
-              let header = physical?.header ?? AXHelpers.deadlineSearch({ AXLogicProElements.findTrackHeader(at: index, runtime: runtime) }) else {
+              let initialHeader = physical?.header ?? AXHelpers.deadlineSearch({ AXLogicProElements.findTrackHeader(at: index, runtime: runtime) }) else {
             return refusal("Exact rename requires an observed project and a held track name field")
         }
+        var header: AXUIElement { physical?.header ?? initialHeader }
         guard let parent = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader else { return refusal("Stack disclosure unreadable") }
         let acquire = physical != nil || parent
         let expected: String
@@ -5369,15 +5370,17 @@ extension AccessibilityChannel {
         let heldPID = acquire ? runtime.logicProPID() : nil
         let heldApp = acquire ? AXLogicProElements.appRoot(runtime: runtime) : nil
 
-        func currentHeaders() -> [AXUIElement]? {
-            if let physical, let batch = ExactTrackNameAdapter.orderedBatch {
-                return batch.heldHeaders(for: physical)
-            }
-            guard case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime)
-            else { return nil }
-            return rows
-        }
         func targetStillHeld(requiringExclusiveSelection: Bool = false) -> Bool {
+            if let physical, let batch = ExactTrackNameAdapter.orderedBatch {
+                guard !parent, physical.projectPath == projectPath,
+                      let main = AXLogicProElements.mainWindow(runtime: runtime), CFEqual(main, window),
+                      let position = batch.index(physical), position == index,
+                      AXTrackBinding.corroboratedIndex.map({ $0 == position }) ?? true,
+                      AXValueExtractors.extractTrackStackState(from: physical.header, runtime: runtime.ax).isStackHeader == false,
+                      field.map({ held in nameField().map { CFEqual($0, held) } == true }) ?? true
+                else { return false }
+                return requiringExclusiveSelection ? batch.exclusive(physical) : batch.index(physical) == position
+            }
             let position = physical?.currentIndex() ?? (physical == nil ? index : nil)
             guard ExactTrackNameAdapter.operationPermitted(),
                   let position,
@@ -5388,7 +5391,7 @@ extension AccessibilityChannel {
                   documentURL.host == nil || documentURL.host == "" || documentURL.host == "localhost",
                   documentURL.standardizedFileURL.path.utf8.elementsEqual(
                     URL(fileURLWithPath: projectPath).standardizedFileURL.path.utf8),
-                  let headers = currentHeaders(),
+                  case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
                   headers.indices.contains(position), CFEqual(headers[position], header),
                   headers.filter({ CFEqual($0, header) }).count == 1 else { return false }
             if parent {
@@ -5542,7 +5545,16 @@ extension AccessibilityChannel {
                     return true
                 })
             guard menu.isSuccess else { return refusal("Ordinary rename could not open its held name field") }
-            usleep(150_000)
+            if ExactTrackNameAdapter.orderedBatch != nil, let heldApp {
+                _ = ReadbackPoll.until(bound: 300_000, step: 8_000, confirm: false) {
+                    guard ExactTrackNameAdapter.operationPermitted() else { return true }
+                    guard let editor: AXUIElement = AXHelpers.getAttribute(heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+                          AXHelpers.getRole(editor, runtime: runtime.ax) == kAXTextFieldRole as String,
+                          let value: String = AXHelpers.getAttribute(editor, kAXValueAttribute, runtime: runtime.ax)
+                    else { return false }
+                    return value.utf8.elementsEqual(expected.utf8)
+                }
+            } else { usleep(150_000) }
         }
         if acquire, field == nil { field = nameField() }
         if acquire, field == nil {
@@ -5585,10 +5597,21 @@ extension AccessibilityChannel {
                 guard
                       let editorWindow: AXUIElement = AXHelpers.getAttribute(editor, kAXWindowAttribute, runtime: runtime.ax),
                       CFEqual(editorWindow, window) else { return unavailable("editor_window") }
-                guard targetStillHeld(requiringExclusiveSelection: true) else { return unavailable("original_target") }
-                guard let current = readHeldName(),
-                      current.utf8.elementsEqual(expected.utf8)
-                        || (allowOwnNamePreview && current.utf8.elementsEqual(desired.utf8)) else { return unavailable("original_name") }
+                var targetHeld = targetStillHeld(requiringExclusiveSelection: true)
+                var current = targetHeld ? readHeldName() : nil
+                if current == nil, !allowOwnNamePreview, let physical, let batch = ExactTrackNameAdapter.orderedBatch {
+                    if batch.index(physical) == nil, !batch.renewEditorRow(physical, expected: expected, editor: editor) {
+                        return unavailable("original_target")
+                    }
+                    targetHeld = targetStillHeld(requiringExclusiveSelection: true)
+                    if targetHeld { current = readHeldName() }
+                }
+                guard targetHeld else { return unavailable("original_target") }
+                guard let current else { return unavailable("original_header_unreadable") }
+                guard current.utf8.elementsEqual(expected.utf8)
+                        || (allowOwnNamePreview && current.utf8.elementsEqual(desired.utf8)) else {
+                    return unavailable("header_name_mismatch expected=\(String(reflecting: expected)) header=\(String(reflecting: current))")
+                }
                 if parent {
                     guard ordinaryWindowIsFocused(),
                           let owner: AXUIElement = AXHelpers.getAttribute(editor, kAXWindowAttribute, runtime: runtime.ax),
