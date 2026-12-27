@@ -201,6 +201,65 @@ class BackgroundTests(TestCase):
         self.assertTrue(probe.transport_matches(False, False, current))
         self.assertFalse(probe.transport_matches(False, False, dict(current, cache_age_sec=6)))
 
+    def test_typing_checks_live_keyboard_owner_on_every_edge(self):
+        import sys
+        from types import SimpleNamespace
+        it = self.it
+        it.typed = ""
+        it.arrived = Mock(return_value=True)
+        it.typist = SimpleNamespace(pid=42)
+        it.front_pid = lambda: 42
+        it.stayed = Mock(return_value=True)
+        it.ax.f = {"AXUIElementCreateSystemWide": lambda: "desktop",
+                   "AXUIElementGetPid": lambda app, _: (0, 42 if app == "typist" else 99)}
+        self.fields["desktop"] = dict(AXFocusedApplication="typist")
+        quartz = Mock()
+        with TemporaryDirectory() as directory, patch.dict(sys.modules, {
+                "Quartz": quartz, "objc": Mock(), "Foundation": Mock()}), \
+                patch.object(probe, "typist_state", return_value={"ready": True}):
+            it.losses = Path(directory) / "losses"
+            it.losses.touch()
+            it.type_while(lambda: None)
+            self.assertTrue(it.focus_ok)
+            self.assertGreaterEqual(it.sent, 3)
+            self.assertEqual(quartz.CGEventPost.call_count, 2 * len(it.typed))
+            self.assertEqual(it.stayed.call_count, 2)
+            quartz.reset_mock()
+            self.fields["desktop"]["AXFocusedApplication"] = "elsewhere"
+            with self.assertRaisesRegex(RuntimeError, "lost foreground"):
+                it.type_while(lambda: None)
+            quartz.CGEventPost.assert_not_called()
+
+    def test_control_only_explains_sender_delay(self):
+        row = dict(front=True, delivered=True, duration=1.0, gap=.30, sender_errors=[], sent=12)
+        for idle, passes in ((.31, True), (.28, True), (.12, False)):
+            self.it._typing_interval = Mock(side_effect=[("result", row), (None, dict(row, gap=idle))])
+            self.assertEqual(self.it.type_while(lambda: None), "result")
+            self.assertEqual(self.it._typing_interval.call_args.args, (None, 1.0))
+            self.assertEqual(self.it.sender_ok, passes)
+            self.assertTrue(self.it.focus_ok and self.it.delivery_ok)
+        self.it._typing_interval = Mock(side_effect=[("result", row), (None, dict(row, duration=.2))])
+        self.it.type_while(lambda: None)
+        self.assertFalse(self.it.sender_ok)
+        for field in ("front", "delivered"):
+            self.it._typing_interval = Mock(return_value=("result", dict(row, gap=.1, **{field: False})))
+            self.it.type_while(lambda: None)
+            self.assertEqual(self.it.focus_ok, field != "front")
+            self.assertEqual(self.it.delivery_ok, field != "delivered")
+            self.assertFalse(self.it.typing_ok())
+
+    def test_gap_phase_uses_time_overlap(self):
+        phases = [(1, "opening"), (3, "saving"), (4, "closing"), (5, "closed")]
+        self.assertEqual(probe.gap_phases(2.9, 3.2, phases), ["opening", "saving"])
+        self.assertEqual(probe.gap_phases(5.2, 6, phases), [])
+
+    def test_only_documented_drummer_refusal_without_write_counts(self):
+        reply = dict(state="C", error="invalid_params", success=False, verified=False, write_attempted=False,
+                     hint="Session Player kit and generated region need Logic; use tracks.create_drummer in open Logic")
+        self.assertTrue(probe.drummer_refusal(reply))
+        for change in (dict(write_attempted=True), dict(hint="unknown kind"), dict(state="B")):
+            self.assertFalse(probe.drummer_refusal(dict(reply, **change)))
+
     def test_record_needs_two_positive_readings(self):
         with patch.object(probe.time, "sleep"):
             self.it.read_recording = Mock(side_effect=[False, True, False, True, True])
