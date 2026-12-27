@@ -63,33 +63,39 @@ def interrupt(it, params, steps, indices, before, after):
 
 
 def compare_full(plan, refs, before, saved):
-    palette = dict(red=73, orange=75, yellow=77, green=81, cyan=85, blue=16, purple=20, pink=24)
     ids = {ref: before[i]["uuid"] for ref, i in refs.items()}
-    observed = {r["uuid"]: r for r in saved}
-    gaps = []
-    kinds = {s["kind"] for s in plan["steps"]}
-    for kind in {"rename", "move", "color", "stack"} - kinds:
-        gaps.append("missing " + kind)
-    if [ids[r] for r in plan["planned_order"]] != [r["uuid"] for r in saved if r["uuid"] in ids.values()]:
-        gaps.append("order")
+    channels = {ref: before[i]["channel"] for ref, i in refs.items()}
+    if len(set(ids.values())) != len(before) or len(saved) != len(before):
+        return "incomplete physical rail"
+    live_order = sorted(refs, key=refs.get)
     for step in plan["steps"]:
-        if step["kind"] == "stack":
-            members = [ids[r] for r in step["members"]]
-            first = next(i for i, r in enumerate(saved) if r["uuid"] == members[0])
-            end = first + len(members)
-            if (first == 0 or saved[first-1]["depth"] != 0 or saved[first-1]["uuid"] in ids.values()
-                    or [r["uuid"] for r in saved[first:end] if r["depth"] == 1] != members
-                    or (end < len(saved) and saved[end]["depth"] != 0)):
-                gaps.append("stack " + step["group"])
-        elif step["kind"] in ("rename", "color"):
-            row = observed[ids[step["target_ref"]]]
-            if step["kind"] == "rename" and row["name"] != step["to"]:
-                gaps.append("name " + row["channel"])
-            if step["kind"] == "color" and row["color"] != palette[step["color"]]:
-                gaps.append("color " + row["channel"])
-    blocked = sorted({s["kind"] for s in plan["steps"] if not s.get("executable")})
-    if gaps or blocked or plan.get("execution_mode") == "dry_run_only":
-        return f"disabled={blocked}, differences={len(gaps)} {gaps[:5]}"
+        if step["kind"] == "move" and step.get("executable"):
+            moved = live_order.pop(step["from_position"])
+            if moved != step["target_ref"]:
+                return "move source differs from preview"
+            live_order.insert(step["to_position"], moved)
+    if live_order != plan["live_order"] or [ids[r] for r in live_order] != [r["uuid"] for r in saved]:
+        return "live order differs from saved UUID order"
+    observed = {r["uuid"]: r for r in saved}
+    deferred = []
+    for step in plan["steps"]:
+        if step["kind"] == "rename":
+            if observed[ids[step["target_ref"]]]["name"] != step["to"]:
+                return "saved name differs from preview"
+        elif not step.get("executable"):
+            deferred.append(step)
+        elif step["kind"] != "move":
+            return "unverified live step " + step["kind"]
+    if ({s["kind"] for s in plan["steps"]} != {"move", "stack", "color", "rename"}
+            or plan.get("copy_only") != deferred):
+        return "unaccounted copy steps"
+    call = plan.get("copy_call", {})
+    options = call.get("organize_plan", {})
+    if (call.get("command") != "offline_edit" or call.get("mode") != "organize"
+            or call.get("confirmed") is not True or not call.get("destination")
+            or len(options.get("digest", "")) != 64
+            or options.get("order") != [channels[r] for r in plan["planned_order"]]):
+        return plan.get("copy_requirement", "missing bound copy request")
     return True
 
 
@@ -134,13 +140,15 @@ def check_live(it, source, size, results, cancel):
         refs = {r["track_ref"]: r["track_index"] for r in report["tracks"]["rows"] if r.get("track_ref")}
         require(len(refs) == len(set(refs.values())) and all(0 <= i < size for i in refs.values()),
                 "ambiguous inspected row indices")
-        if not cancel:
+        full = None
+        if cancel:
+            plan, refused = it.call("project.organize_plan", dict(args, steps=["name"]))
+        else:
             full, refused = it.call("project.organize_plan", args)
             require(it.read_tracks() == before, "live preview changed rail")
-            results["live-full"] = full.get("hint", "preview refused") if refused else "no verified open-session result"
-            if refused:
-                full = None
-        plan, refused = it.call("project.organize_plan", dict(args, steps=["name"]))
+            require(not refused and full.get("execution_mode") == "apply_session_repair",
+                    f"full plan blocked {full.get('hint') or full.get('live_blocked') or full.get('live_plan', {}).get('reasons')}")
+            plan = full["live_plan"]
         if refused:
             print("PLAN_REFUSAL", {k: plan.get(k) for k in ("error", "reason", "snapshot_reason",
                   "association_reason", "missing_track_indices", "hint")}, flush=True)
@@ -155,6 +163,10 @@ def check_live(it, source, size, results, cancel):
             after[i] = step["after"]["name"]
         params = dict(plan_id=plan["plan_id"], digest=plan["digest"], confirmed=True,
                       idempotency_key="organize-" + label)
+        if full is not None:
+            params = dict(full["apply"])
+            require(params.pop("command") == "apply_session_repair" and params["plan_id"] == plan["plan_id"]
+                    and params["digest"] == plan["digest"], "apply differs from retained preview")
         stopped(it)
         if cancel:
             interrupt(it, params, steps, indices, before, after)

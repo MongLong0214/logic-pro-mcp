@@ -678,6 +678,63 @@ struct Issue1688OrganizePlanTests {
         #expect(read == nil)
     }
 
+    @Test func copyRequestBindsThePreviewOrderAndOriginalFile() throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let bytes = OfflineOrganizeTests.projectBytes(["Bass", "Kick_01.wav"])
+        let file = try Issue1906OfflineEditorTests.makeProject(in: dir, bytes: bytes)
+        let preview = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p",
+            inputs: [input(0, "Bass"), input(1, "Kick_01.wav")], overrides: [])
+        let call = try SessionOrganizePlanner.copyCall(plan: preview, path: file.path, digest: OfflineOrganize.sha256(bytes))
+        let options = try #require(call["organize_plan"] as? [String: Any])
+        #expect(options["order"] as? [String] == ["Audio 2", "Audio 1"])
+        let encoded = try JSONSerialization.data(withJSONObject: options)
+        let value = try JSONDecoder().decode(Value.self, from: encoded)
+        let destination = try #require(call["destination"] as? String)
+        let request = try OfflineOrganize.request(source: file.path, destination: destination, applying: value)
+        #expect(request.organize?.result.map(\.name) == ["Kick 01", "Bass"])
+        #expect(throws: LogicProjectData.Failure.self) {
+            try SessionOrganizePlanner.copyCall(plan: preview, path: file.path, digest: "changed")
+        }
+    }
+
+    @Test func orderedPairsNeedNoSelectionInverseOnlyWhenUntouched() async throws {
+        let f = try await Self.labelledInspection()
+        let retained = await f.cache.retainedInspection(id: f.snapshot)
+        var fresh = try #require(retained?.capture.freshPopulation)
+        fresh.uiEffects = .init()
+        #expect(!fresh.namingSelectionPreserved)
+        for i in fresh.selectionAssociations.indices {
+            fresh.selectionAssociations[i].source = "held_unique_order_selected_child"
+        }
+        #expect(fresh.namingSelectionPreserved)
+        fresh.uiEffects.attempted = ["mixer_selection"]
+        #expect(!fresh.namingSelectionPreserved)
+        fresh.uiEffects = .init(restoration: "not_restored")
+        #expect(!fresh.namingSelectionPreserved)
+    }
+
+    @Test func fullPreviewOffersOneRetainedApplyForItsLiveNames() async throws {
+        let f = try await Self.labelledInspection()
+        let plan = try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+            try await Self.organize(f.snapshot, overrides: [
+                .object(["target_ref": .string(f.refs[0]), "name": .string("Lead")])
+            ], cache: f.cache, registry: f.registry)
+        }
+        let live = try #require(plan["live_plan"] as? [String: Any])
+        let call = try #require(plan["apply"] as? [String: Any])
+        #expect(call["command"] as? String == "apply_session_repair")
+        let id = try #require(call["plan_id"] as? String)
+        let digest = try #require(call["digest"] as? String)
+        #expect(live["plan_id"] as? String == id)
+        #expect(live["digest"] as? String == digest)
+        let retained = await f.cache.retainedRepairPlan(id: id, digest: digest)
+        #expect(retained != nil)
+        let steps = try #require(live["steps"] as? [[String: Any]])
+        #expect(steps.count == 1)
+        #expect(steps.first?["associated_strip_names"] is [[String: Any]])
+    }
+
     @Test func organizeNameIntentRetained() async throws {
         let f = try await Self.labelledInspection()
         let args: [String: Value] = ["snapshot_id": .string(f.snapshot), "steps": .array([.string("name")]),

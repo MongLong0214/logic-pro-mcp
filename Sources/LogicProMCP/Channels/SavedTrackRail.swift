@@ -20,6 +20,7 @@ struct SavedTrackRail {
     private let modified: Date
     private let names: [String]
     let types: [TrackType]
+    let sourceDigest: String
 
     static func names(in data: LogicProjectData) -> [String]? {
         decoded(in: data)?.names
@@ -92,7 +93,8 @@ struct SavedTrackRail {
               let bytes = reader.readPlistData(file), bytes.count <= LogicProjectFileReader.maxPlistBytes,
               let data = try? LogicProjectData(bytes: Array(bytes)), let rail = Self.decoded(in: data),
               reader.mtime(file) == modified else { return nil }
-        return Self(document: document, file: file, modified: modified, names: rail.names, types: rail.types)
+        return Self(document: document, file: file, modified: modified, names: rail.names, types: rail.types,
+                    sourceDigest: OfflineOrganize.sha256(data.bytes))
     }
 
     // AXChildren includes rows beyond the viewport. Compare the unfiltered list:

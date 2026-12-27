@@ -37,6 +37,7 @@ enum SessionPopulationObservation {
         /// Requires an independent bound count for complete whole-population coverage.
         var populationEndSource: String? = nil
         var savedArrangeTypes: [TrackType]? = nil
+        var savedArrangeDigest: String? = nil
         var trackGap: SavedTrackRail.Gap? = nil
         /// Strict selected-child membership corroborated against physical headers
         /// throughout the fresh read. Never an end witness for the whole project.
@@ -44,6 +45,15 @@ enum SessionPopulationObservation {
         /// Request-local physical witnesses from explicit selection and verified restoration.
         /// Never decoded or reconstructed from a wire reference, name or ordinal.
         var selectionAssociations: [AccessibilityChannel.HeldSelectionAssociation.Pair] = []
+
+        // A complete ordered observation made no selection excursion to undo.
+        var namingSelectionPreserved: Bool {
+            if uiEffects.restoration == "restored" { return true }
+            return uiEffects.restoration == "not_applicable" && !uiEffects.navigationPerformed
+                && uiEffects.attempted.isEmpty && uiEffects.changed.isEmpty && uiEffects.reason == nil
+                && !selectionAssociations.isEmpty && selectionAssociations.count == tracks?.count
+                && selectionAssociations.allSatisfy { $0.source == "held_unique_order_selected_child" }
+        }
         /// Native global membership after an owned Edit Select All and verified original selection/view inverse.
         /// Never reconstructed from the currently exposed strip count or a wire reference.
         var ownedMixerSelectedPopulation: [AXMixerStripBinding.Binding]? = nil

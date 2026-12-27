@@ -284,7 +284,7 @@ enum ExactTrackNameAdapter {
     private static func capturedMirror(_ action: Action, capture: SessionPopulationObservation.Capture,
                                       source: AXTrackBinding.Binding) -> CoupledMirror? {
         guard capture.before == capture.after, capture.referencesEnabled, !capture.referencesStale,
-              let fresh = capture.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",
+              let fresh = capture.freshPopulation, fresh.stable, fresh.namingSelectionPreserved,
               let snapshot = capture.targetSnapshot,
               case .issued(let project)? = capture.projectIssuance, project == action.projectReference else { return nil }
         let pairs = fresh.selectionAssociations.filter { $0.track.matches(source) }
