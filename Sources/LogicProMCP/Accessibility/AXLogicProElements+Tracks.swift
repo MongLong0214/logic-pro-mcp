@@ -470,7 +470,7 @@ extension AXLogicProElements {
         // to still be the rail of the same window and document (`TrackRailSession`).
         guard !AXHelpers.walkStopped else { return nil }
         let runtime = AXHelpers.searchEndsWithRequest ? runtime.stopping(when: { AXHelpers.walkStopped }) : runtime
-        let session = TrackRailSession.current
+        let session = TrackRailSession.selection ?? TrackRailSession.current
         if let rail = session?.provenRail(runtime: runtime) { return rail }
         guard let window = mainWindow(runtime: runtime) else { return nil }
         if projectPickerPreventsTrackRead(window, runtime: runtime) { return nil }
@@ -660,7 +660,7 @@ extension AXLogicProElements {
             // rail write is the fallback. Only a visible singleton in both views
             // lets us omit the write. After it, the retained header proves selection.
             let rungScope = trackRungScope(runtime: runtime)
-            let mixerOnly = requireMixer || runtime.logicProPID().flatMap(runtime.observeHost)?.logicVersion == "13.0"
+            let mixerOnly = requireMixer || runtime.usesMixerSelection
             let railIsInert = mixerOnly || runtime.rungMemory.isInert(.railSelectionWrite, in: rungScope)
             var mixerRefusal: String?
             var mixerUnchanged = false
@@ -1018,7 +1018,7 @@ extension AXLogicProElements {
     /// otherwise the reason it does not. Read by role, position and state; a title is only a
     /// cross-check against the shipped ten-locale labels.
     static func mixerTrackLayoutRefusal(
-        mixer: AXUIElement, census: [AXUIElement], runtime: Runtime, requireUniqueMapping: Bool = false, allowAll: Bool = false
+        mixer: AXUIElement, census: [AXUIElement], runtime: Runtime, requireUniqueMapping: Bool = false, allowAll: Bool = false, selectionOnly: Bool = false
     ) -> String? {
         let ax = runtime.ax
         func string(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -1079,11 +1079,13 @@ extension AXLogicProElements {
             else { return "mixer_view_unread" }
             guard selected[1] == true || (allowAll && requireUniqueMapping && selected[2] == true)
             else { return "mixer_not_in_tracks_view" }
+            if selectionOnly, filterGroups.isEmpty, controls.contains(where: { role($0) == kAXMenuButtonRole as String }) { return nil }
             guard filterGroups.count == 1, let filters = filterGroups.first else { return "mixer_type_filters_unread" }
             let filterValues = filters.map(flag)
             guard filterValues.allSatisfy({ $0 != nil }) else { return "mixer_type_filters_unread" }
             guard filterValues.allSatisfy({ $0 == true }) else { return "mixer_type_filter_off" }
         }
+        if selectionOnly { return nil }
         // Every header's strip: the strip at its row carries its name in its own name field.
         let headers = allTrackHeaders(runtime: runtime)
         guard !headers.isEmpty, census.count >= headers.count else { return "mixer_strips_differ_from_track_headers" }
@@ -1723,7 +1725,8 @@ extension AXLogicProElements {
         let id: SelectorID
         if labels == AXLocalePolicy.trackSoloButton.labels {
             id = .trackHeaderSoloToggle
-        } else if labels == AXLocalePolicy.trackRecordEnableCheckbox.labels {
+        } else if labels == AXLocalePolicy.trackRecordEnableCheckbox.labels ||
+                    labels == AXLocalePolicy.trackRecordEnableCheckbox.labels + AXLocalePolicy.trackRecordEnableRecording.labels {
             id = .trackHeaderArmToggle
         } else if labels == AXLocalePolicy.trackInputMonitoringButton.labels {
             id = .trackHeaderInputMonitoringToggle
@@ -1805,8 +1808,14 @@ extension AXLogicProElements {
                 from: header, runtime: runtime.ax) {
                 name = read
             }
-            let armed = trackArmControl(in: header, ax: runtime.ax)
-                .flatMap { AXValueExtractors.extractButtonState($0, runtime: runtime.ax) }
+            let control = trackArmControl(in: header, ax: runtime.ax)
+            var armed = control.flatMap { AXValueExtractors.extractButtonState($0, runtime: runtime.ax) }
+            if control == nil, TrackRailSession.selection != nil {
+                // A folder without record enable cannot be armed. Only a complete read proves absence.
+                if let flags = ControlSelection.Pairing.flags(header, ax: runtime.ax), flags[2] == nil {
+                    armed = false
+                }
+            }
             rows.append(LiveArmRow(name: name, isArmed: armed))
         }
         return AXHelpers.walkStopped ? nil : rows
@@ -1822,7 +1831,9 @@ extension AXLogicProElements {
         in header: AXUIElement, ax: AXHelpers.Runtime, observingExposure: AXTrackBinding.Exposure? = nil
     ) -> AXUIElement? {
         findTrackToggleControl(
-            in: header, labels: AXLocalePolicy.trackRecordEnableCheckbox.labels, legacyTitle: "R", ax: ax,
+            in: header, labels: AXLocalePolicy.trackRecordEnableCheckbox.labels +
+                (TrackRailSession.selection == nil ? [] : AXLocalePolicy.trackRecordEnableRecording.labels),
+            legacyTitle: "R", ax: ax,
             observingExposure: observingExposure
         )
     }

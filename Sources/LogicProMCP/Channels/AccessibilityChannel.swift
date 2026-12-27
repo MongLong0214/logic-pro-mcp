@@ -2331,6 +2331,23 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             default: return await trackStack(params: params, runtime: runtime.logicRuntime)
             }
         }
+        let logic = runtime.logicRuntime
+        if runtime.observesWriteEffects, let field = ControlSelection.fields[operation], field.toggle,
+           let index = params["index"].flatMap(Int.init) {
+            // The focus is the first reading of all. A process that does not read is refused here;
+            // asked for its version first, it passed as an older Logic and the button was pressed.
+            if let refusal = toggleFocusRefusal(runtime: logic) {
+                return .error(HonestContract.encodeStateC(error: refusal.error, hint: refusal.hint, extras: refusal.extras))
+            }
+            if logic.usesMixerSelection {
+                return await TrackRailSession.$selection.withValue(TrackRailSession.selection ?? TrackRailSession()) {
+                    await trackMixerWrite(operation: operation, runtime: logic, controlLoan: true) {
+                        guard let pair = ControlSelection.Pairing(logic, index) else { return ControlSelection.unreadable(index) }
+                        return await pair.toggle(field, params, runtime)
+                    }
+                }
+            }
+        }
         if ControlSelection.covered == .automation && operation == "track.set_automation" { return await write() }
         if ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation) {
             // Most toggles need no Mixer. Borrow it only when the track could not be selected alone,

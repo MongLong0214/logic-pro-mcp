@@ -688,7 +688,7 @@ extension OperationRegistry {
                 "source": .unconstrained("an existing absolute .logicx path saved by the current Logic; for mode new, the template (a path or a name in the Project Templates folder)", sample: .string("/tmp/lpm-1906.logicx")),
                 "destination": .unconstrained("a new absolute .logicx path the tool creates; omit only with owned: true",
                                               sample: .string("/tmp/lpm-1906-edited.logicx")),
-                "owned": .unconstrained("true edits source in place after a backup; only a project an earlier offline_edit created",
+                "owned": .unconstrained("true replaces source once a copy with the edit is verified and keeps the previous source as backup; only a project an earlier offline_edit created",
                                         sample: .bool(true)),
                 "edits": .enforced(.array, .array([.object(["field": .string("tempo"), "value": .int(120)])])),
                 "mode": .unconstrained("edit (default), save_as, new, session_repair or organize; checked by OfflineProjectEditor.projectMode",
