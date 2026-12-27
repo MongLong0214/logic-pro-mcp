@@ -1194,6 +1194,8 @@ private func operationTraceCoverageParams(
             params["path"] = .string(URL(fileURLWithPath: fixtures.outputRoot).appendingPathComponent("track.mid").path)
         }
         return params
+    case .midiTransformRegion:
+        return ["action": .string("preview"), "region_ref": .string("rgn_none"), "velocity": .int(91)]
     case .midiCreateVirtualPort:
         return ["name": .string("Trace Coverage")]
     case .midiStepInput:

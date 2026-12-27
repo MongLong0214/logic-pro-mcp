@@ -752,7 +752,7 @@
    "rationale": "Colors palette command under View in all ten Logic 13.0 menu censuses. The globalMenuItemCall: identifier is shared.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Colors", "ko-KR": "strings:ko:ships_up_to_case:색상", "ja-JP": "strings:ja:ships_up_to_case:カラー", "de-DE": "strings:de:ships_up_to_case:Farben", "es-ES": "strings:es:ships_up_to_case:Colores", "fr-FR": "strings:fr:ships_up_to_case:Couleurs", "it-IT": "strings:it:ships_up_to_case:Colori", "pt-BR": "strings:pt:ships_up_to_case:Cores", "zh-CN": "strings:zh_CN:ships_up_to_case:颜色", "zh-TW": "strings:zh_TW:ships_up_to_case:顏色"}
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Colors", "ko-KR": "niblabels:ko:ships_up_to_case:색상", "ja-JP": "niblabels:ja:ships_up_to_case:カラー", "de-DE": "quickhelp:de:ships_up_to_case:Farben", "es-ES": "quickhelp:es:ships_up_to_case:Colores", "fr-FR": "strings:fr:ships_up_to_case:Couleurs", "it-IT": "strings:it:ships_up_to_case:Colori", "pt-BR": "strings:pt:ships_up_to_case:Cores", "zh-CN": "niblabels:zh_CN:ships_up_to_case:颜色", "zh-TW": "niblabels:zh_TW:ships_up_to_case:顏色"}
   },
   "controlBarGroupLabel": {
    "canonical": "control bar",
@@ -5543,7 +5543,7 @@
    "rationale": "Logic track colour palette window (#448), also identified by its 96 swatches.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Color", "ko-KR": "strings:ko:ships_up_to_case:색상", "ja-JP": "strings:ja:ships_up_to_case:カラー", "de-DE": "strings:de:ships_up_to_case:Farbe", "es-ES": "strings:es:ships_up_to_case:Color", "fr-FR": "strings:fr:ships_up_to_case:Couleur", "it-IT": "strings:it:ships_up_to_case:Colore", "pt-BR": "strings:pt:ships_up_to_case:Cor", "zh-CN": "strings:zh_CN:ships_up_to_case:颜色", "zh-TW": "strings:zh_TW:ships_up_to_case:顏色"}
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Color", "ko-KR": "niblabels:ko:ships_up_to_case:색상", "ja-JP": "niblabels:ja:ships_up_to_case:カラー", "de-DE": "niblabels:de:ships_up_to_case:Farbe", "es-ES": "niblabels:es:ships_up_to_case:Color", "fr-FR": "niblabels:fr:ships_up_to_case:Couleur", "it-IT": "niblabels:it:ships_up_to_case:Colore", "pt-BR": "niblabels:pt:ships_up_to_case:Cor", "zh-CN": "niblabels:zh_CN:ships_up_to_case:颜色", "zh-TW": "niblabels:zh_TW:ships_up_to_case:顏色"}
   },
   "trackContentExplicit": {
    "canonical": "트랙 콘텐츠",

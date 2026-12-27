@@ -248,6 +248,7 @@ enum SemanticOracleTable {
         .navigateCaptureMarkers,
         .projectApplySessionRepair,
         .midiExportTrackMIDI, .midiReadTrackNotes,
+        .midiTransformRegion,
         .mixerBank,
         .mixerSetOutputVerified,
         // #1695: standalone bounce reaches State A only when the written file's header matches.
@@ -637,6 +638,7 @@ enum SemanticOracleTable {
         navigateSetMixerVisibility,
         projectApplySessionRepair,
         midiExportTrackMIDI, midiReadTrackNotes,
+        midiTransformRegion,
         mixerBank,
         mixerSetOutputVerified,
         projectSetTempoEvent,
@@ -3272,6 +3274,15 @@ enum SemanticOracleTable {
     // File-artifact facts only; these do not pin project/import equivalence.
     static let midiExportTrackMIDI = nativeTrackMIDIOracle(.midiExportTrackMIDI)
     static let midiReadTrackNotes = nativeTrackMIDIOracle(.midiReadTrackNotes)
+    static let midiTransformRegion = SafeMutationOracle.oracle(.midiTransformRegion, semantics: [
+        .valueEquals(key: "phase", expected: .string("applied")),
+        .valueEquals(key: "write_attempted", expected: .bool(true)),
+        .numericRange(key: "selected_count", min: 1, max: 1),
+        .numericRange(key: "after.velocity", min: 1, max: 127),
+        .typedField(key: "region_ref", type: .string),
+        .typedField(key: "plan_ref", type: .string),
+        .typedField(key: "after_digest", type: .string),
+    ])
 
     private static func nativeTrackMIDIOracle(_ id: OperationID) -> OperationOracle {
         SafeMutationOracle.oracle(id, semantics: [

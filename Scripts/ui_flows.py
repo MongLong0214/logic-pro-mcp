@@ -515,7 +515,9 @@ ControlSelection track.select mixer.owner
 TrackStacks track.stack mixer.mixer
 ControlsViewBooleanParameterWriter plugin.set_param_verified switcher target checkbox
 MIDITrackExportPanel midi.export_track_midi filename path button cancel element
-EventListReadbackCollector midi.read_track_notes,midi.read_selected_region_events eventTab tab table button acquisition.menu
+EventListReadbackCollector midi.transform_region control
+EventListReadbackCollector midi.read_track_notes,midi.read_selected_region_events eventTab tab button acquisition.menu
+EventListReadbackCollector midi.read_track_notes,midi.read_selected_region_events,midi.read_region_events,midi.transform_region table
 OSCEditorWindowWatch view.toggle_plugin_windows button
 BouncePanel project.bounce confirm save popup items[0] menu box
 ExportPanel project.export_run app window menu list control filename field confirm button
@@ -788,6 +790,7 @@ def bind_controls(rows, atlas):
     bind(r"chord\..*", "chordTrackLane", "chordTrackChordGroupFormat")
     bind(r"midi\.export_track_midi", "allMIDITracksAsMIDIFileMenuItem")
     bind(r"midi\.read_.*", "eventListTab")
+    bind(r"midi\.transform_region", "eventListTab", "eventListColumnNumber", "eventListColumnValue")
     for route, key in (("project.new", "new_project"), ("project.bounce", "bounce_project"),
                        ("midi.import_file", "import_midi")):
         rows[route]["find"].update(rows[key]["find"])
@@ -1147,6 +1150,10 @@ def generate():
             if op not in routed and not op.startswith(("audio.", "system.saga_", "system.get_", "system.list_", "system.clear_", "midi.mmc_")):
                 rows[op] = flow(dict(operation=op), ["dispatcher"], dict(read=recipe["read"], expect=recipe["expect"]),
                                 state=recipe.get("state"))
+        color = ids["tracksSetColorVerified"]
+        rows[color] = flow(
+            dict(operation=color, controls=["trackHeadersDescription", "trackColorWindow"]),
+            ["dispatcher"], "saved target track color equals requested palette index")
         for identifier, pattern, expected in (
             ("systemSetupArmKey", "ArmKeyCommandSetup.swift", "record-arm assignment reads the requested key"),
             ("systemSetupMIDIKeyCommands", "MIDIKeyCommand*.swift", "controller assignment column matches requested binding"),

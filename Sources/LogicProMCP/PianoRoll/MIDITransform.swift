@@ -31,6 +31,7 @@ enum QuantizeGrid: String, Codable, Sendable {
 enum MIDITransform: Codable, Equatable, Sendable {
     case transpose(semitones: Int)
     case setVelocity(Int)
+    case scaleVelocityPercent(percent: Int, pivot: Int)
     case scaleVelocity(factor: Double, pivot: Int)
     case quantize(grid: QuantizeGrid, strength: Double, swing: Double)
     case humanize(timingTicks: Int, velocity: Int, seed: UInt64)
@@ -49,6 +50,13 @@ func applyTransform(
         }
     case .setVelocity(let velocity):
         return notes.map { replacing($0, velocity: midiVelocity(velocity)) }
+    case .scaleVelocityPercent(let percent, let pivot):
+        guard (0...12700).contains(percent), (0...127).contains(pivot) else { return notes }
+        return notes.map { note in
+            let numerator = Int(note.velocity) * percent + pivot * (100 - percent)
+            let (whole, remainder) = numerator.quotientAndRemainder(dividingBy: 100)
+            return replacing(note, velocity: midiVelocity(whole + (remainder >= 50 ? 1 : 0)))
+        }
     case .scaleVelocity(let factor, let pivot):
         guard factor.isFinite else { return notes }
         return notes.map { note in

@@ -1569,6 +1569,7 @@ enum SemanticOracleFixtures {
         ),
         .midiExportTrackMIDI: nativeTrackMIDI,
         .midiReadTrackNotes: nativeTrackMIDI,
+        .midiTransformRegion: SemanticOracleFixture(response: #"{"success":true,"verified":true,"state":"A","phase":"applied","write_attempted":true,"selected_count":1,"after":{"velocity":91},"region_ref":"rgn_fixture","plan_ref":"plan_fixture","after_digest":"fixture"}"#, readback: "{}"),
         // defaultImportMIDIFile State A: track created (delta 1), imported region
         // read back (imported_region_count 1, imported_regions non-empty).
         .midiImportFile: SemanticOracleFixture(

@@ -216,3 +216,73 @@ func validateApply(
     else { return [.snapshotChanged] }
     return []
 }
+
+/// Independent arithmetic for one authored scalar change. Never infer the
+/// requested value from the writer or from a subsequent observation.
+struct NoteEdit: Sendable {
+    enum Request: Sendable {
+        case velocity(Int)
+        case scale(percent: Int, pivot: Int)
+        case transpose(Int)
+    }
+    let plan: RegionTransformPlan
+    let expected: [MIDINoteEvent]
+    let occurrence: Int
+    var change: MIDINoteTransformChange { plan.predictedChanges[0] }
+    var pitchEdit: Bool { change.before.pitch != change.after.pitch }
+
+    init?(snapshot: MIDIRegionNoteSnapshot, index: Int, request: Request, restoring: Bool = false) {
+        guard snapshot.notes.indices.contains(index) else { return nil }
+        let old = snapshot.notes[index]
+        var pitch = Int(old.pitch), velocity = Int(old.velocity)
+        let transform: MIDITransform
+        switch request {
+        case .velocity(let value):
+            velocity = value
+            transform = .setVelocity(value)
+        case .scale(let percent, let pivot):
+            guard (0...127).contains(pivot), (0...12700).contains(percent) else { return nil }
+            velocity = (pivot * 100 + (velocity - pivot) * percent + 50) / 100
+            transform = .scaleVelocityPercent(percent: percent, pivot: pivot)
+        case .transpose(let delta):
+            guard (-127...127).contains(delta) else { return nil }
+            pitch += delta
+            transform = .transpose(semitones: delta)
+        }
+        guard (0...127).contains(pitch), (1...127).contains(velocity) else { return nil }
+        let new = MIDINoteEvent(pitch: UInt8(pitch), startTicks: old.startTicks,
+            durationTicks: old.durationTicks, velocity: UInt8(velocity), channel: old.channel)
+        var population = snapshot.notes
+        guard old != new, restoring || !population.contains(new) else { return nil }
+        population[index] = new
+        guard let plan = planTransform(region: snapshot.regionReference, selection: .occurrences([index]),
+                  overlapPolicy: .allow, transform: transform, beforeSnapshot: snapshot),
+              plan.predictedChanges.count == 1, plan.predictedAfter == population else { return nil }
+        self.plan = plan
+        expected = population
+        occurrence = 1 + snapshot.notes.prefix(index).filter { $0 == old }.count
+    }
+
+    func inverse(on fresh: MIDIRegionNoteSnapshot) -> NoteEdit? {
+        // A replacement with the same post-image must not inherit the
+        // edit. Compare all peers indistinguishable except for the edited field.
+        func peers(_ notes: [MIDINoteEvent]) -> [UInt8] {
+            notes.compactMap { note -> UInt8? in
+                let old = change.before
+                guard note.startTicks == old.startTicks, note.durationTicks == old.durationTicks,
+                      note.channel == old.channel else { return nil }
+                if pitchEdit { return note.velocity == old.velocity ? note.pitch : nil }
+                return note.pitch == old.pitch ? note.velocity : nil
+            }.sorted()
+        }
+        guard peers(fresh.notes) == peers(expected), fresh.regionReference == plan.regionRef, fresh.projectEpoch == plan.boundProjectEpoch,
+              fresh.ppq == plan.beforeSnapshot.ppq,
+              let index = fresh.notes.firstIndex(of: change.after),
+              index == fresh.notes.lastIndex(of: change.after),
+              fresh.notes.filter({ $0 == change.before }).count == expected.filter({ $0 == change.before }).count
+        else { return nil }
+        return NoteEdit(snapshot: fresh, index: index, request: pitchEdit
+            ? .transpose(Int(change.before.pitch) - Int(change.after.pitch))
+            : .velocity(Int(change.before.velocity)), restoring: true)
+    }
+}

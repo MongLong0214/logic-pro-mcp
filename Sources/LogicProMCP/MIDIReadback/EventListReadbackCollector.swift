@@ -38,6 +38,7 @@ enum EventListReadbackCollector {
         let rawRegionPath: String
         var selectedHarvest: RowHarvest?
         var selectedFilters: FilterEvidence?
+        var soleSelectedIndex: Int?
     }
 
     enum VisibleRowsAfterRead: String, Sendable {
@@ -298,10 +299,25 @@ enum EventListReadbackCollector {
                 firstRowCellChildren: firstRowCellChildren,
                 rawItemCountText: baseline.count,
                 rawRegionPath: baseline.path,
-                selectedHarvest: harvest, selectedFilters: baseline.filterEvidence
+                selectedHarvest: harvest, selectedFilters: baseline.filterEvidence,
+                soleSelectedIndex: originalRows.count == 1
+                    ? baseline.rows.firstIndex(where: { CFEqual($0, originalRows[0]) }) : nil
             )
         }
 
+        if telemetry.writeAttempted, target?.restoringViewport == true, let initialVisible,
+           let first = initialVisible.rows.first, let last = initialVisible.rows.last {
+            // Minimal scrolling puts the requested row at the near edge.
+            // Re-expose the two original edges under the same selection claim.
+            for edge in [first, last] {
+                guard let shown = visibleRows(of: table, in: baseline.rows, runtime: runtime.ax) else { break }
+                if shown.members.contains(edge) { continue }
+                guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime.ax),
+                      restorationActionPermitted(),
+                      AXHelpers.setAttribute(table, kAXSelectedRowsAttribute, [edge] as CFArray, runtime: runtime.ax),
+                      telemetry.ownsSelection(in: table, runtime: runtime.ax, confirming: edge) else { break }
+            }
+        }
         let restored = !telemetry.writeAttempted || restoreRowSelection(
             originalRows, table: table, runtime: runtime.ax, telemetry: &telemetry
         )
@@ -1541,6 +1557,7 @@ enum EventListReadbackCollector {
         fields: inout AXHelpers.ElementIdentitySet,
         runtime: AXHelpers.Runtime,
         drawn: Bool = false,
+        observeControl: (Int, AXUIElement) -> Void = { _, _ in },
         onContextFailure: (String) -> Void = { _ in },
         unavailableFlag: () throws -> Void = { throw EventListReadbackCollectorError.contextChanged }
     ) throws -> RawEventRow {
@@ -1613,6 +1630,7 @@ enum EventListReadbackCollector {
                 if drawn { throw WindowRedraw.sharedControl }
                 throw EventListReadbackCollectorError.contextChanged
             }
+            observeControl(columnIndex, child)
             let value = rawCell(title: title, child: child, runtime: runtime)
             if isFlag, (value.valueDescription ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 onContextFailure("empty_flag_description column=\(columnIndex)")
@@ -1992,5 +2010,171 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
                 .compactMap { $0 }
                 .joined(separator: " ")
         }
+    }
+}
+
+extension EventListReadbackCollector {
+    // Logic 13.0/7801 exposes a MIDI 2.0 velocity in the high 16 bits.
+    // Expand the seven-bit value around the exact midpoint, repeating the
+    // lower six bits above it. Readback still uses AXValueDescription.
+    static func velocityControlValue(_ velocity: UInt8) -> UInt32 {
+        let value = UInt32(velocity)
+        let low = value & 63
+        let extra: UInt32 = value > 64 ? (low << 3) | (low >> 3) : 0
+        return ((value << 9) | extra) << 16
+    }
+
+    struct EditView: @unchecked Sendable {
+        let window: AXUIElement
+        let table: AXUIElement
+        let focus: AXUIElement
+        let selected: [AXUIElement]
+        let visible: [AXUIElement]
+
+        static func capture() -> Self? {
+            let runtime = AXLogicProElements.Runtime.production
+            guard let pid = runtime.logicProPID(),
+                  let window = AXLogicProElements.mainWindow(runtime: runtime),
+                  let tab = try? findEventTab(in: window, runtime: runtime.ax),
+                  (try? checkedState(of: tab, runtime: runtime.ax)) == true,
+                  let pair = try? findEventPaneAndTable(for: tab, in: window, runtime: runtime.ax),
+                  let focus: AXUIElement = AXHelpers.getAttribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute),
+                  let selected: [AXUIElement] = AXHelpers.getAttribute(pair.table, kAXSelectedRowsAttribute),
+                  let visible: [AXUIElement] = AXHelpers.getAttribute(pair.table, "AXVisibleRows"), !visible.isEmpty
+            else { return nil }
+            return Self(window: window, table: pair.table, focus: focus, selected: selected, visible: visible)
+        }
+
+        func preserved() -> Bool {
+            guard let current = Self.capture() else { return false }
+            return matches(current)
+        }
+
+        func matches(_ current: Self) -> Bool {
+            return CFEqual(window, current.window) && CFEqual(table, current.table)
+                && CFEqual(focus, current.focus) && rowSelectionsMatch(selected, current.selected)
+                && rowSelectionsMatch(visible, current.visible)
+        }
+    }
+
+    // The AX handles are retained only for CFEqual checks. Each write resolves
+    // the numeric control again under the server's mutation claim.
+    struct EditCell: @unchecked Sendable {
+        let table: AXUIElement
+        let row: AXUIElement
+        let index: Int
+        let original: NSNumber
+        let desired: NSNumber
+        fileprivate let control: AXUIElement
+
+        func sameSelection(_ other: Self) -> Bool {
+            index == other.index && CFEqual(table, other.table) && CFEqual(row, other.row)
+                && original == other.original && desired == other.desired
+        }
+
+        func sameEvent(_ other: Self) -> Bool {
+            CFEqual(table, other.table) && CFEqual(row, other.row)
+        }
+
+        func submit() -> Bool {
+            AXHelpers.setAttribute(control, kAXValueAttribute, desired)
+        }
+
+        func witnessed(_ edit: NoteEdit) -> Bool {
+            guard let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows"),
+                  rows.indices.contains(index), CFEqual(rows[index], row),
+                  case let .success(cells) = AXHelpers.childrenResult(row, runtime: .production),
+                  cells.count == 8,
+                  case let .success(children) = AXHelpers.childrenResult(cells[edit.pitchEdit ? 5 : 6], runtime: .production),
+                  children.count == 1, CFEqual(children[0], control),
+                  AXHelpers.getValue(control) as? NSNumber == desired else { return false }
+            if edit.pitchEdit { return desired.intValue == Int(edit.change.after.pitch) }
+            let description: String? = AXHelpers.getAttribute(control, kAXValueDescriptionAttribute)
+            return description == String(edit.change.after.velocity)
+        }
+
+        func selectedAfterRead(at index: Int) -> Bool {
+            guard let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows"),
+                  rows.indices.contains(index), CFEqual(rows[index], row),
+                  let selected: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute) else { return false }
+            return rowSelectionsMatch(selected, [row])
+        }
+    }
+
+    static func editCell(read: SelectedRegionEventListReader.PartialRead, target: SelectedMIDIRegion,
+                         request: NoteEdit.Request?, inverse: NoteEdit? = nil,
+                         restoreValue: NSNumber? = nil) throws -> (NoteEdit, EditCell) {
+        let runtime = AXLogicProElements.Runtime.production
+        let ax = runtime.ax
+        let stale = EventListReadbackCollectorError.contextChanged
+        guard read.canonicalNotesComplete, let snapshot = read.canonical?.snapshot,
+              let window = AXLogicProElements.mainWindow(runtime: runtime) else { throw stale }
+        let tab = try findEventTab(in: window, runtime: ax)
+        guard try checkedState(of: tab, runtime: ax) else { throw stale }
+        let (pane, table) = try findEventPaneAndTable(for: tab, in: window, runtime: ax)
+        let context = try harvestContext(pane: pane, table: table, runtime: ax)
+        let rows = context.rows
+        guard context.path.utf8.elementsEqual(read.rawRegionPath.utf8),
+              context.count == read.rawItemCountText, context.titles == read.liveHeaderTitles,
+              rows.count == read.rawRows.count, let visible = visibleRows(of: table, in: rows, runtime: ax)
+        else { throw stale }
+        let edit: NoteEdit
+        if let inverse {
+            edit = inverse
+        } else {
+            guard let request, let selected: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute),
+                  selected.count == 1, let i = rows.firstIndex(where: { CFEqual($0, selected[0]) }),
+                  read.soleSelectedIndex == i, let planned = NoteEdit(snapshot: snapshot, index: i, request: request) else { throw stale }
+            edit = planned
+        }
+        let index = edit.change.occurrenceIndex
+        let column = edit.pitchEdit ? 5 : 6
+        let desired = edit.pitchEdit ? edit.change.after.pitch : edit.change.after.velocity
+        var fields = AXHelpers.ElementIdentitySet()
+        guard rows.indices.contains(index), visible.members.contains(rows[index]),
+              SavedEventTiming.canCalibrate(read.rawRows, index: index, after: edit.change.after) else { throw stale }
+        var selectedControl: (AXUIElement, NSNumber)?
+        var encodingMatches = true
+        var donor: NSNumber?
+        for (i, row) in rows.enumerated() where visible.members.contains(row) {
+            var field: AXUIElement?
+            guard try readRow(row, index: i, headers: context.headers, fields: &fields, runtime: ax,
+                              observeControl: { if $0 == column { field = $1 } },
+                              unavailableFlag: {}) == read.rawRows[i], let child = field,
+                  let raw = AXHelpers.getValue(child, runtime: ax) as? NSNumber,
+                  CFGetTypeID(raw) != CFBooleanGetTypeID(), raw.doubleValue.isFinite else { throw stale }
+            let value = edit.pitchEdit ? snapshot.notes[i].pitch : snapshot.notes[i].velocity
+            let encoded = edit.pitchEdit ? UInt32(value) : velocityControlValue(value)
+            encodingMatches = encodingMatches && raw.doubleValue == Double(encoded)
+            if value == desired {
+                guard donor == nil || donor == raw else { throw stale }
+                donor = raw
+            }
+            if i == index { selectedControl = (child, raw) }
+        }
+        guard let (control, original) = selectedControl else { throw stale }
+        let encoded = edit.pitchEdit ? UInt32(desired) : velocityControlValue(desired)
+        // An exact same-value control also supplies the units directly. Never
+        // extrapolate an encoding contradicted by any row in this observation.
+        guard let new = restoreValue ?? donor ?? (encodingMatches ? NSNumber(value: encoded) : nil),
+              new != original, target.currentForEdit(clean: true), forwardActionPermitted(),
+              let currentTab = try? findEventTab(in: window, runtime: ax), CFEqual(tab, currentTab),
+              (try? checkedState(of: currentTab, runtime: ax)) == true,
+              let renewed = try? findEventPaneAndTable(for: currentTab, in: window, runtime: ax),
+              CFEqual(renewed.pane, pane), CFEqual(renewed.table, table),
+              let current: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows"),
+              rowSelectionsMatch(rows, current),
+              case let .success(cells) = AXHelpers.childrenResult(rows[index], runtime: ax),
+              cells.indices.contains(column),
+              case let .success(children) = AXHelpers.childrenResult(cells[column], runtime: ax),
+              children.count == 1, CFEqual(children[0], control),
+              AXHelpers.getValue(control) as? NSNumber == original
+        else { throw stale }
+        if inverse == nil {
+            guard let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute),
+                  selection.count == 1, CFEqual(selection[0], rows[index]) else { throw stale }
+        }
+        return (edit, EditCell(table: table, row: rows[index], index: index, original: original,
+                               desired: new, control: control))
     }
 }

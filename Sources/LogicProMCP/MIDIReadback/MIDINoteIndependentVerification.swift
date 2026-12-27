@@ -18,6 +18,7 @@ enum RegionMatchVerdict: Equatable, Sendable {
 /// Only a pre-write commitment re-bound to its physical result grants positive verification.
 enum IndependentExpectedProof: Sendable {
     case unproven
+    case transform(CommittedNoteEdit)
     case recorded(SelectedMIDIRegion.BoundIntent)
     #if FAULT_TEST_SEAM
     case testFixture(CallerTrustedFixture)
@@ -27,6 +28,11 @@ enum IndependentExpectedProof: Sendable {
         root: IndependentExpectedRoot, rootID: String, region: MIDIRegionReference,
         notes: [MIDINoteEvent], ppq: Int, contentBinding: String
     )? {
+        if case let .transform(commit) = self {
+            let edit = commit.edit
+            return (.authoredIntent, commit.id, edit.plan.regionRef, edit.expected,
+                    edit.plan.beforeSnapshot.ppq, commit.digest)
+        }
         if case let .recorded(bound) = self {
             let intent = bound.intent
             guard Data(SHA256.hash(data: intent.artifact)) == intent.artifactDigest else { return nil }

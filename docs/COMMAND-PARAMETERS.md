@@ -62,6 +62,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `send_program_change` | `channel`: integer, `port`: string (keycmd, midi), `program`: integer | `program` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_sysex` | `bytes`, `data` | `bytes` or `data` | closed | mutating | none | none | none | never_automatic | default_install |
 | `step_input` | `duration`: stringOrInteger, `note`: integer | `note`; `duration` | closed | mutating | none | none | none | never_automatic | default_install |
+| `transform_region` | `action`: string, `pivot`: integer, `plan_ref`: string, `region_ref`: string, `save_project`: boolean, `scale_percent`: integer, `semitones`: integer, `velocity`: integer | `action`; `region_ref` or `plan_ref` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_mixer`
 

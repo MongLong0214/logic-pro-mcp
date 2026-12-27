@@ -1101,6 +1101,7 @@ struct OperationRegistryTests {
         ("midi.read_track_notes", "read_track_notes", .mutating, .long, .readbackRequired),
         ("midi.read_selected_region_events", "read_selected_region_events", .readOnly, .medium, .none),
         ("midi.read_region_events", "read_region_events", .readOnly, .medium, .none),
+        ("midi.transform_region", "transform_region", .mutating, .long, .readbackRequired),
         ("midi.list_ports", "list_ports", .readOnly, .short, .none),
         ("midi.create_virtual_port", "create_virtual_port", .mutating, .short, .none),
         ("midi.step_input", "step_input", .mutating, .short, .none),
@@ -1172,6 +1173,7 @@ struct OperationRegistryTests {
             "send_aftertouch", "send_sysex", "play_sequence", "import_file", "create_virtual_port",
             "step_input", "mmc_play", "mmc_stop", "mmc_record", "mmc_locate",
             "export_track_midi", "read_track_notes",
+            "transform_region",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
         #expect(!expected.contains("list_ports"))
@@ -1185,7 +1187,7 @@ struct OperationRegistryTests {
     func midiDeadlineParity() {
         #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 12)
         #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["send_note", "send_chord", "play_sequence", "read_selected_region_events", "read_region_events"])
-        #expect(Self.midiCommands.filter { $0.deadline == .long }.map(\.command) == ["import_file", "export_track_midi", "read_track_notes"])
+        #expect(Self.midiCommands.filter { $0.deadline == .long }.map(\.command) == ["import_file", "export_track_midi", "read_track_notes", "transform_region"])
 
         for entry in Self.midiCommands {
             #expect(OperationRegistry.deadlineSeconds(tool: "logic_midi", command: entry.command)

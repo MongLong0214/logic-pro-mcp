@@ -248,6 +248,7 @@ struct OperationCatalogTests {
         .midiExportTrackMIDI: ["allow_temporary_track_rename", "path"],
         .midiReadTrackNotes: ["allow_temporary_track_rename"],
         .midiReadRegionEvents: ["region_ref", "sequence_ref"],
+        .midiTransformRegion: ["action", "region_ref", "velocity", "semitones", "scale_percent", "pivot", "plan_ref", "save_project"],
         .midiCreateVirtualPort: ["name"],
         .midiStepInput: ["duration", "note"],
         .midiMMCLocate: ["bar", "time"],

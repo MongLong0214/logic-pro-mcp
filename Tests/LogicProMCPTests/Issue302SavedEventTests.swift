@@ -187,6 +187,7 @@ import Testing
         #expect(bodyCanonicalNotesComplete)
         let bodyVerified = try #require(body["verified"] as? Bool)
         #expect(!bodyVerified)
+        #expect(body["sequence_comparison"] == nil)
         #expect(body["state"] as? String == "B")
         #expect((body["notes"] as? [[String: Int]])?.first?["start_ticks"] == 240)
         let oracle = try #require(SemanticOracleTable.byOperationID[.midiReadSelectedRegionEvents])
@@ -257,5 +258,17 @@ extension Issue302SavedEventTests {
         #expect(RecordedMIDIIntent.notes(events, bar: 3) == [
             MIDINoteEvent(pitch: 83, startTicks: 3960, durationTicks: 240, velocity: 91, channel: 16)
         ])
+    }
+}
+
+extension Issue302SavedEventTests {
+    @Test func predictedCalibrationNeedsAtLeastOneUsableRow() {
+        let first = row(position: [1, 1, 1, 1])
+        func note(_ pitch: UInt8, _ velocity: UInt8) -> MIDINoteEvent {
+            .init(pitch: pitch, startTicks: 0, durationTicks: 480, velocity: velocity, channel: 1)
+        }
+        #expect(!SavedEventTiming.canCalibrate([first], index: 0, after: note(60, 1)))
+        #expect(!SavedEventTiming.canCalibrate([first], index: 0, after: note(16, 90)))
+        #expect(SavedEventTiming.canCalibrate([first, row()], index: 0, after: note(16, 1)))
     }
 }

@@ -113,41 +113,41 @@
     "index/strings.values.tsv": "fb1479b115b4a84b309fb0915d96ef5737a1f4a5ae62bb4d0fb14dc2d4c7f4b0",
     "index/stringsdict.tsv": "538081502dfdd84fb916e331a08b1682b64807cdbc2adbfe6faf9c70a983a511",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
-    "ledger/casefold.tsv": "596b4973d8529342800b08e0d3a8747322796fa529f913ca23d3621949c9a444",
-    "ledger/presence.tsv": "4da07c21b647fab42746070b91d848a63108818e5272d23f9b13acc8d40b48ba"
+    "ledger/casefold.tsv": "de1860269de4a1ce5a75103e3cc4c7892ff55effe0a163a9e61ae1bda0f27c2a",
+    "ledger/presence.tsv": "86939b3d4cf4507d428f339b52a148f8d84283134d5df9824803b35d7485b122"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
     "madsp": {
-      "-": 24
+      "-": 25
     },
     "niblabels": {
-      "-": 55,
-      "de": 41,
-      "en": 45,
-      "es": 40,
-      "fr": 42,
-      "it": 41,
-      "ja": 44,
-      "ko": 46,
-      "pt": 43,
-      "zh_CN": 46,
-      "zh_TW": 45
+      "-": 56,
+      "de": 42,
+      "en": 46,
+      "es": 41,
+      "fr": 43,
+      "it": 42,
+      "ja": 45,
+      "ko": 47,
+      "pt": 44,
+      "zh_CN": 47,
+      "zh_TW": 46
     },
     "nibstrings": {
-      "en": 140
+      "en": 142
     },
     "pluginsettings": {
       "-": 1
     },
     "quickhelp": {
-      "de": 95,
-      "en": 104,
-      "es": 103,
+      "de": 97,
+      "en": 106,
+      "es": 105,
       "fr": 16,
-      "ja": 108,
-      "ko": 109,
-      "zh_CN": 86
+      "ja": 109,
+      "ko": 111,
+      "zh_CN": 87
     },
     "strings": {
       "-": 2,
@@ -165,23 +165,23 @@
   },
   "ledger_presence_entries": {
     "madsp": {
-      "-": 28
+      "-": 29
     },
     "niblabels": {
       "-": 102,
-      "de": 85,
-      "en": 90,
-      "es": 90,
-      "fr": 97,
-      "it": 90,
+      "de": 86,
+      "en": 91,
+      "es": 91,
+      "fr": 98,
+      "it": 91,
       "ja": 112,
       "ko": 111,
-      "pt": 93,
+      "pt": 94,
       "zh_CN": 107,
       "zh_TW": 102
     },
     "nibstrings": {
-      "en": 338
+      "en": 339
     },
     "plugin_names": {
       "-": 9
