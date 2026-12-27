@@ -1535,7 +1535,7 @@ func outputAssignmentRefusesAnUntitledEntryWithASubmenu() async throws {
 /// input slot's help is wording the LabelSet does not know. Bus 2's receiver outputs Bus 1, so
 /// Bus 2 would close a loop. Reading that strip as "no input slot" would clear the loop check and
 /// press; its input is unknown instead, and the assignment is refused before anything is pressed.
-@Test("a source whose input slot help is unrecognised but names a bus is unverified")
+@Test("an unrecognised source input naming a bus refuses before opening the output popup")
 func outputAssignmentReportsAnUnrecognisedInputThatNamesABus() async throws {
     var options = R2Fixture.Options()
     options.sourceInput = R2PopupLanguage.en.bus(1)
@@ -1545,11 +1545,14 @@ func outputAssignmentReportsAnUnrecognisedInputThatNamesABus() async throws {
     let fixture = R2Fixture(options)
     let envelope = try await runChannel(fixture, destination: .bus(2))
 
-    #expect(envelope["state"] as? String == "A")
+    #expect(envelope["state"] as? String == "C")
+    #expect(envelope["error"] as? String == "routing_dependency_unknown")
     #expect(envelope["dependency_check"] as? String == "unverified")
     #expect(envelope["dependency_strip"] as? Int == 0)
     #expect(envelope["dependency_unread"] as? String == "input")
-    #expect(fixture.presses.count == 2)
+    let attempted = try #require(envelope["write_attempted"] as? Bool)
+    #expect(!attempted)
+    #expect(fixture.presses.isEmpty)
 }
 
 // MARK: - inputSlotReading establishes absence (#1062 review R2-02)
