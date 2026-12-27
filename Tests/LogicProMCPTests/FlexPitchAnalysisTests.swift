@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import Testing
@@ -313,7 +314,14 @@ extension FlexPitchAnalysisTests {
         #expect(reading.success)
         let request = try OfflineProjectEditor.parse(params)
         let logic = Base.FakeLogic()
-        let result = await OfflineProjectEditor.run(request, session: logic.session())
+        var session = logic.session()
+        session.watchOpen = {
+            let watch = OfflineProjectEditor.Session.OpenWatch(logic: .current, keyboardOwner: { nil })
+            return { watch?.finish() }
+        }
+        let result = await OfflineProjectEditor.run(request, session: session)
+        #expect(result.json["front_taken_ms"] is NSNull)
+        #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
         #expect(result.success)
         let saved = try #require(result.json["saved_values_verified"] as? Bool)
         #expect(saved)
