@@ -4,7 +4,7 @@ import queue
 import time
 import uuid
 
-from session_fixture import rail_access, select_track, wait_for
+from session_fixture import header_visible, rail_access, select_track, wait_for
 
 from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, reply_summary, run
 
@@ -81,6 +81,48 @@ def wrong_route(it, check, info):
         check(point, after == dict(before, strips=expected), after["strips"])
 
 
+def focus_selected_header(it, baseline):
+    # Flat has unique names. Like probe_305, click only the verified header
+    # background, never a button, slider or editable field.
+    import Quartz as Q
+    import objc
+    from Foundation import NSBundle
+    api = {}
+    objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
+                             [("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
+    hit = api["AXUIElementCopyElementAtPosition"]
+    window = owned(it)
+    index, = baseline["selected"]
+    header = it.headers(window)[index]
+    rail = it.get(header, "AXParent")
+    rect = it.ax.frame(header)
+    if not rect or not header_visible(it, index):
+        raise RuntimeError(f"selected Flat header outside rail: {index} {rect}")
+    x, y, w, h = rect
+    points = [(x+w*u, y+h*v) for v in (.25, .5, .75) for u in (.65, .45, .8, .3)]
+    point = next((pt for pt in points if hit(it.app(), *pt, None) == (0, header)), None)
+    if (not point or owned(it) != window or it.front() != it.L.LOGIC_BUNDLE
+            or it.get(it.app(), "AXMainWindow") != window
+            or it.read_tracks() != baseline["tracks"] or it.read_tracks_selected() != [index]
+            or it.headers(window)[index] != header or it.ax.frame(header) != rect
+            or hit(it.app(), *point, None) != (0, header)):
+        raise RuntimeError(f"no stable Flat header background: {index} {rect}")
+    for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
+        Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft))
+    def focused():
+        focus = it.get(it.app(), "AXFocusedUIElement")
+        return focus is not None and focus in (rail, header, it.get(rail, "AXParent"))
+
+    try:
+        wait_for(focused, "selected Flat header focus")
+    finally:
+        focus = it.get(it.app(), "AXFocusedUIElement")
+        print("DIAG Flat header", index, rect, "focus", it.get(focus, "AXRole") if focus else None,
+              "selected", it.read_tracks_selected(), flush=True)
+    if observe(it) != baseline:
+        raise RuntimeError("Flat focus preparation changed selection or Mixer")
+
+
 def presentation(it, check, info):
     # Use the flat population before adding the mixed topology.
     def shown():
@@ -105,7 +147,7 @@ def presentation(it, check, info):
     if names == expected:
         raise RuntimeError("sort needs a nontrivial permutation")
 
-    def plan(view=None):
+    def plan(view=None, prepare_focus=False):
         owned(it)
         report = call(it, "project.inspect_session", dict(domains=["tracks"], scope="whole_project",
                       allow_ui_navigation=True))
@@ -120,12 +162,16 @@ def presentation(it, check, info):
             intent["mixer_visible"] = view
         policy = dict(schema="logic_pro_mcp_repair_policy.v1", targets=[], presentation=intent,
                       project_ref=reference)
-        return approval(call(it, "project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy)))
+        result = call(it, "project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy))
+        if prepare_focus and "mixer_focus_would_be_retired" in result.get("reasons", []):
+            focus_selected_header(it, start)
+            return plan(view)
+        return approval(result)
 
     start = observe(it)
     if start["tracks"] != names:
         raise RuntimeError("sort setup changed")
-    params = plan(False)
+    params = plan(False, prepare_focus=True)
     call(it, "project.apply_session_repair", params)
     check("whole_order", it.read_tracks() == expected, it.read_tracks())
     check("final_view", it.read_mixer_visible() is False, it.read_mixer_visible())

@@ -713,6 +713,23 @@ struct Issue967AuxBusTests {
         return try await request(f, kept, ["receipt": .string(id), "confirmed": .bool(true)], removing: true)
     }
 
+    @Test func heldSourceWithIdenticalUnrelatedRoutes() async throws {
+        let f = FakeMixer()
+        f.strips.insert(.init(name: "오디오 2", input: "입력 1", output: "스테레오 출력"), at: 2)
+        let strip = try #require(f.b.makeAXRuntime().children(f.area).first)
+        let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.area,
+            strip: strip, document: "file:///tmp/Aux.logicx")
+        let journal = SagaJournal()
+        let args: [String: Value] = ["target_ref": .string("mix_test")]
+        let made = try await AXMixerStripBinding.$current.withValue(owner) {
+            let preview = try await request(f, journal, args)
+            return try await request(f, journal, approve(preview, args))
+        }
+        #expect(made["state"] as? String == "A")
+        #expect(f.strips[0].sends.count == 1)
+        #expect(f.strips[1].sends.isEmpty && f.strips[2].sends.isEmpty)
+    }
+
     @Test(arguments: ["unchanged", "source", "hidden_peer"])
     func physicalReferenceSurvivesOurTwoViewChangesOnlyWithTheSameContent(_ change: String) async throws {
         let changed = change != "unchanged"

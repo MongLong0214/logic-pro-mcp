@@ -3219,6 +3219,24 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return outputFootprintHeld(pair: pair, assignment: assignment)
     }
 
+    // A Mixer-only receiver cannot participate in an Arrange selection walk.
+    // Retain only the already selected source. The receiver still has to pass
+    // the native-owner and checked Input reads below, without any rebinding.
+    static func passiveSourceRoster(_ pair: AccessibilityChannel.HeldSelectionAssociation.Pair,
+        proof: AccessibilityChannel.HeldSelectionAssociation?,
+        receivers: [AXMixerStripBinding.Binding],
+        associations: [AccessibilityChannel.HeldSelectionAssociation.Pair])
+        -> AccessibilityChannel.OriginalHeaderSourceRenewal? {
+        guard pair.source == "held_name_order", !receivers.isEmpty,
+              receivers.allSatisfy({ receiver in
+                  !associations.contains { $0.strip.matches(receiver) }
+              }), let proof, proof.hasOriginalSourceFocus(pair.strip),
+              CFEqual(proof.headers[proof.originalIndex], pair.track.header),
+              let index = pair.strip.currentIndex(in: proof), proof.permitsRead() else { return nil }
+        return .init(pair: pair, index: index, original: pair.strip, originalTrack: pair.track,
+                     observation: proof, observedPairs: [pair])
+    }
+
     /// Bus output or restoration needs current checked prerequisites, not capture-time
     /// captions. These read-only menus run before forward/inverse ownership is
     /// established; neither an input write nor receiver creation is authorized.
@@ -3266,12 +3284,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             // input control. A retired one can only renew through its header.
             let requestedReceivers = task.prerequisiteBuses.allSatisfy { coveredBuses.contains($0) }
                 ? receiverCandidates : nil
-            let observed = await AccessibilityChannel.renewSourceThroughOriginalHeader(current, original: current.strip,
-                runtime: runtime, sourceDisposition: .survivingOriginal,
-                restoringMixerGeometry: outputOriginalMixerGeometry,
-                observingReadFocus: { inputFocus.retainAssociation($0) },
-                observingPeerStrips: requestedReceivers)
-            guard let renewal = observed.source, renewal.permits(runtime: runtime) else { return false }
+            let renewal: AccessibilityChannel.OriginalHeaderSourceRenewal
+            if let requestedReceivers, let fresh = task.capture.freshPopulation,
+               let held = Self.passiveSourceRoster(current, proof: outputProof,
+                   receivers: requestedReceivers, associations: fresh.selectionAssociations) {
+                renewal = held
+                inputFocus.retainAssociation(held.observation)
+            } else {
+                let observed = await AccessibilityChannel.renewSourceThroughOriginalHeader(current, original: current.strip,
+                    runtime: runtime, sourceDisposition: .survivingOriginal,
+                    restoringMixerGeometry: outputOriginalMixerGeometry,
+                    observingReadFocus: { inputFocus.retainAssociation($0) },
+                    observingPeerStrips: requestedReceivers)
+                guard let source = observed.source else { return false }
+                renewal = source
+            }
+            guard renewal.permits(runtime: runtime) else { return false }
             outputPair = renewal.pair; outputRenewal = renewal; outputProof = renewal.observation
         }
         switch own.state {
@@ -4030,19 +4058,20 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
 
     private func performAllocation(_ task: OutputTask, bus: Int, inverse: Bool) async -> CallTool.Result {
-        func refused() -> CallTool.Result {
-            toolStateCResult(.staleSnapshot, hint: "The approved free Bus or its source could not be proved.",
+        func refused(_ stage: String) -> CallTool.Result {
+            Log.info("Approved allocation refused at \(stage)", subsystem: "saga")
+            return toolStateCResult(.staleSnapshot, hint: "The approved free Bus or its source could not be proved.",
                 extras: ["write_attempted": false])
         }
         let runtime = task.pair.track.runtime
-        guard let key = allocationKey else { return refused() }
+        guard let key = allocationKey else { return refused("allocation_key") }
         let prior = await registry.currentSnapshot
         guard prior.projectEpoch == registryProjectEpoch, inverse || prior == task.capture.targetSnapshot else {
-            return refused()
+            return refused("registry_snapshot")
         }
         let result: CallTool.Result
         if inverse {
-            guard await journal.record(for: "remove_" + key) == nil else { return refused() }
+            guard await journal.record(for: "remove_" + key) == nil else { return refused("removal_journal") }
             outputInverseConsumed = true
             let removal: [String: Value] = ["receipt": .string(key), "confirmed": .bool(true)]
             result = await MixerDispatcher.auxRequest("remove_aux_bus_verified", removal, journal,
@@ -4056,7 +4085,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             if let send = sendTask {
                 guard let change = allocationSend, let desired = send.desired,
                       await AccessibilityChannel.readChangedSendObservation(change, runtime: runtime).assignment == desired
-                else { return refused() }
+                else { return refused("send_readback") }
             }
             let intent: [String: Value] = ["via": .string("output"), "bus": .int(bus),
                 "target_ref": .string(task.mixerRef.rawValue)]
@@ -4064,7 +4093,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             encoder.outputFormatting = [.sortedKeys]
             guard let data = try? encoder.encode(intent),
                   let session = await journal.auxSession(for: registryProjectEpoch),
-                  await journal.record(for: key) == nil else { return refused() }
+                  await journal.record(for: key) == nil else { return refused("preview_journal") }
             let preview = AuxBus.Execution(session: session, request: AuxBus.digest(data), journal: journal, key: key)
             let params = ["via": "output", "bus": String(bus)]
             let reading = await AuxBus.$execution.withValue(preview) {
@@ -4075,11 +4104,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 }
             }
             guard let hash = AuxBus.creationHash(reading, bus: bus, before: task.before) else {
+                let fields = decodedJSONObject(reading.message) ?? [:]
+                let why = ["error", "reason", "strip_unproved_reason", "hint", "outcome"].compactMap { fields[$0] as? String }
+                Log.info("Approved allocation preview refused: \(why)", subsystem: "saga")
                 return toolStateCResult(.staleSnapshot,
                     hint: "The live output and Bus availability did not prove the approved allocation. No route was pressed.",
                     extras: ["write_attempted": false, "reason": "allocation_menu_or_source_mismatch", "bus": bus])
             }
-            guard await projectIsCurrent(), task.pair.track.currentIndex() != nil else { return refused() }
+            guard await projectIsCurrent(), task.pair.track.currentIndex() != nil else { return refused("project_or_header") }
             let approved = intent.merging(["confirmed": .bool(true), "allow_create_aux": .bool(true),
                 "idempotency_key": .string(key), "confirmed_plan_hash": .string(hash)]) { _, new in new }
             outputAttempted = true
@@ -4099,7 +4131,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             await registry.bumpTopologyGeneration()
             return result
         }
-        guard fields["write_attempted"] as? Bool != false else { return result }
+        guard fields["write_attempted"] as? Bool != false else {
+            let why = ["error", "reason", "strip_unproved_reason", "hint"].compactMap { fields[$0] as? String }
+            Log.info("Approved allocation confirmation refused: \(why)", subsystem: "saga")
+            return result
+        }
         await registry.bumpTopologyGeneration()
         guard AuxBus.restored(fields), fields["state"] as? String == "A",
               !inverse || fields["repair_compensation"] as? Bool == true,
