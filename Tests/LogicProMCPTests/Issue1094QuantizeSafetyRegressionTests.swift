@@ -10,6 +10,8 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var runtime: AXLogicProElements.Runtime!
     var showingMenu = false
     var popupNumber: Int? = 142035
+    /// Window lists read after the press that do not show the menu yet.
+    var listsBeforePopup = 0
     var popupPresses = 0
     var leafPresses = 0
     var cleanups = 0
@@ -167,6 +169,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
                         executeAppleScript: { _ in Issue.record("no live script"); return .error("owned") },
                         onScreenWindowList: { [self] in
                             guard let popupNumber, showingMenu else { return [] }
+                            if listsBeforePopup > 0 { listsBeforePopup -= 1; return [] }
                             return [[kCGWindowOwnerPID as String: 4242, kCGWindowNumber as String: popupNumber,
                                      kCGWindowLayer as String: 101]]
                         }, postPopupMenuEscape: { Issue.record("no live Escape") },
@@ -564,6 +567,36 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.leafPresses == 0)
         #expect(f.currentValue == "Off")
         #expect(f.runtime.ax.children(f.app).isEmpty)
+    }
+
+    /// The server slept from before the menu appeared until after the deadline: the loop has ended,
+    /// the menu stands open. It is ours and it is closed.
+    @Test func aMenuThatAppearsDuringTheLastPauseIsClosed() async throws {
+        let f = QuantizeSafetyFixture()
+        let expired = SagaAbandonFlag()
+        let context = OperationTraceContext(mutationGateAcquired: true,
+            menuChoiceRefusal: { _, _ in expired.value ? .operationTimeout : nil }, reserveMenuCleanup: {})
+        f.listsBeforePopup = 1
+        f.onOpen = { expired.set(true) }
+        let result = await OperationTraceContext.$current.withValue(context) { await f.run() }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["error"] as? String == "operation_timeout")
+        #expect(body["quantize_popup_window"] as? Int == 142035)
+        #expect(f.cleanups == 1)
+        #expect(f.leafPresses == 0)
+        #expect(f.runtime.ax.children(f.app).isEmpty)
+    }
+
+    /// Read on Logic 13.0.1 (7801.111.1), en-US, 2026-12-28: item 1 has the title "" and no identifier.
+    @Test(arguments: ["separator", "enabled", "identified"])
+    func onlyADisabledItemWithoutANameIsASeparator(_ kind: String) async throws {
+        let f = QuantizeSafetyFixture(titles: ["Off", "", "1/8 Note", "1/16 Note"])
+        f.b.setAttribute(f.items[1], kAXEnabledAttribute as String, kind == "enabled")
+        if kind == "identified" { f.b.setAttribute(f.items[1], "AXIdentifier", "1/32 Note") }
+        let result = await f.run()
+        #expect(result.isSuccess == (kind == "separator"), "\(result.message)")
+        #expect(f.leafPresses == (kind == "separator" ? 1 : 0))
+        #expect(f.currentValue == (kind == "separator" ? "1/16 Note" : "Off"))
     }
 
     @Test(arguments: ["missing", "identifier", "mark"])

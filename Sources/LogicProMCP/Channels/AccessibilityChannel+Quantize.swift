@@ -253,22 +253,29 @@ extension AccessibilityChannel {
             // new menu, not the action's return code, and retain that exact menu for the leaf.
             extras["popup_press_returned"] = AXHelpers.performAction(target.value, kAXPressAction as String, runtime: runtime.ax)
             var menus: [AXUIElement] = []
-            let openDeadline = Date().addingTimeInterval(Double(timing.menuOpenTimeoutMs) / 1000)
-            repeat {
-                if let number = quantizePopupNumber(runtime) {
-                    if popupNumber == nil {
-                        popupNumber = number
-                        extras["quantize_popup_window"] = number
-                    }
-                    guard number == popupNumber else { break }
-                    menus = try OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
-                        try quantizeMenus(target, runtime)
-                    }
-                    if !menus.isEmpty { break }
+            /// False when another popup stands where the first one was seen.
+            func observeOpenedMenu() throws -> Bool {
+                guard let number = quantizePopupNumber(runtime) else { return true }
+                if popupNumber == nil {
+                    popupNumber = number
+                    extras["quantize_popup_window"] = number
                 }
-                if Task.isCancelled { break }
+                guard number == popupNumber else { return false }
+                menus = try OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                    try quantizeMenus(target, runtime)
+                }
+                return true
+            }
+            let openDeadline = Date().addingTimeInterval(Double(timing.menuOpenTimeoutMs) / 1000)
+            var same = true
+            repeat {
+                same = try observeOpenedMenu()
+                if !same || !menus.isEmpty || Task.isCancelled { break }
                 await quantizePause(timing)
             } while Date() < openDeadline
+            // The menu can appear during the last pause. Without this look nobody owned it, and it
+            // stayed open in front of Logic (13.0.1, 2026-12-28: a pause that outlasted the deadline).
+            if same, menus.isEmpty { _ = try observeOpenedMenu() }
             extras["menus_opened"] = menus.count
             guard OperationTraceContext.canPrepareMenu else {
                 if menus.count == 1 { ownedMenu = menus[0] }
@@ -760,6 +767,9 @@ extension AccessibilityChannel {
             let role = try quantizeString(item, "AXRole", ax, stage: "item_role")
             let name = try quantizeString(item, "AXTitle", ax, stage: "item_title")
             let id = try quantizeString(item, "AXIdentifier", ax, stage: "item_identifier")
+            // Logic 13.0.1 draws separators between the groups: no title, no identifier, not enabled.
+            if role == "AXMenuItem", name == "", (id ?? "").isEmpty,
+               try !quantizeBool(item, kAXEnabledAttribute as String, ax, stage: "item_separator") { continue }
             // French Logic draws Swing titles with a normal space but uses NBSP in the identifier.
             guard role == "AXMenuItem", let title = name, let identifier = id,
                   AXLocalePolicy.plain(identifier) == AXLocalePolicy.plain(title) else {
