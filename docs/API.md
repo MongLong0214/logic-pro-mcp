@@ -391,7 +391,7 @@ Minimal `set_param_verified` shape:
 
 ### `logic_midi`
 
-Common commands: `send_note`, `send_chord`, `send_cc`, `send_program_change`, `send_pitch_bend`, `send_aftertouch`, `send_sysex`, `play_sequence`, `import_file`, `list_ports`, `create_virtual_port`, `step_input`, `mmc_play`, `mmc_stop`, `mmc_record`, `mmc_locate`.
+Common commands: `send_note`, `send_chord`, `send_cc`, `send_program_change`, `send_pitch_bend`, `send_aftertouch`, `send_sysex`, `play_sequence`, `import_file`, `transform_region`, `list_ports`, `create_virtual_port`, `step_input`, `mmc_play`, `mmc_stop`, `mmc_record`, `mmc_locate`.
 
 `logic_tracks` `set_color_verified` requires a `target_ref` from `inspect_session` with domains `tracks` and `color`, distinct palette indices `expected_before` and `color` (0–95), `confirmed: true` and `save: true`. It saves your open project once to verify the change. Start with a clean saved document. A dirty or unreadable document gives an unknown colour. To undo, exchange the indices and use the same track. A changed before-colour blocks the write.
 
