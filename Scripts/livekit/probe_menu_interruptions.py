@@ -473,13 +473,24 @@ class LiveMenu(Probe):
             for group in children(lists[0], "AXGroup"):
                 for header in children(group, "AXGroup"):
                     for scroll in children(header, "AXScrollArea"):
-                        for title in children(scroll, "AXButton"):
+                        rows = self.ax.children(scroll)
+                        for index, title in enumerate(rows):
+                            if self.get(title, "AXRole") != "AXButton":
+                                continue
                             label, _, name = (self.get(title, "AXDescription") or "").partition(", ")
                             if not name.strip() or not label_matches(label, LABELS["regionHelpKeyword"]):
                                 continue
                             for disclosure in children(title, "AXButton"):
                                 if self.get(disclosure, "AXDescription") == label:
-                                    sections.append((title, disclosure, []))
+                                    following = rows[index+1:]
+                                    ends = [i for i, e in enumerate(following)
+                                            if self.get(e, "AXRole") == "AXButton" and label_matches(
+                                                (self.get(e, "AXDescription") or "").partition(", ")[0],
+                                                LABELS["trackMenuBar"])]
+                                    if following and len(ends) != 1:
+                                        raise RuntimeError(f"Region boundaries={ends}")
+                                    sections.append((self.ax.children(title) + following[:ends[0] if ends else 0],
+                                                     disclosure, []))
                     buttons = children(header, "AXButton")
                     for button in buttons:
                         label = self.get(button, "AXDescription") or ""
@@ -492,11 +503,11 @@ class LiveMenu(Probe):
                         if len(titles) > 1:
                             raise RuntimeError("ambiguous Region title")
                         if static or titles:
-                            sections.append((header, button, titles))
+                            sections.append((self.ax.children(header), button, titles))
             if len(sections) != 1:
                 raise RuntimeError(f"Region sections={len(sections)}, see grid_candidates")
-            header, button, titles = sections[0]
-            controls = [e for e in self.ax.children(header) if e != button and e not in titles
+            contents, button, titles = sections[0]
+            controls = [e for e in contents if e != button and e not in titles
                         and self.get(e, "AXRole") != "AXStaticText"]
             self.note(region_controls=[describe(e) for e in controls])
             level = "region"
@@ -1539,6 +1550,20 @@ def check_edges():
     title = node("Button", "Region, MIDI 리전", *flat[1:])
     header["children"] = (node("ScrollArea", "", title, node("Button", "Track, Other")),)
     assert LiveMenu.grid(reader)["grid"] == "Off"
+    track = node("Button", "Track, Other", node("Button", "Track"))
+    title["children"] = (flat[1],)
+    scroll = node("ScrollArea", "", title, node("Button", "General"), *flat[2:], track,
+                  node("Button", quantize), node("Group", "", node("Button", quantize+", Wrong"), node("Button")))
+    header["children"] = (scroll,)
+    assert LiveMenu.grid(reader)["grid"] == "Off"
+    scroll["children"] = (title, track, *flat[2:])
+    flat[1]["AXEnabled"] = 0
+    try:
+        LiveMenu.grid(reader)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("accepted a Track grid for Region")
     header["children"] = flat
     inspector["children"][0]["children"][0]["children"] += (header,)
     try:
