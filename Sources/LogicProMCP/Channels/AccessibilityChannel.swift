@@ -2173,8 +2173,13 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                let tracks = first.tracks, !tracks.isEmpty, tracks.allSatisfy({ $0.isStackHeader == false }),
                let strips = first.strips, !strips.isEmpty, strips.allSatisfy({ $0.physicalBinding != nil }),
                tracks.allSatisfy({ $0.physicalBinding != nil }) {
-                preparingBookend(firstReadStarted.duration(to: .now), finishBookend)
-                return first
+                // A track and return can share a label. Finish both reads first so
+                // completeReport can challenge each matching strip from a stable baseline.
+                let labels = Dictionary(grouping: strips.compactMap(\.name), by: { $0 })
+                if !request.inspectionReport || tracks.allSatisfy({ (labels[$0.name]?.count ?? 0) < 2 }) {
+                    preparingBookend(firstReadStarted.duration(to: .now), finishBookend)
+                    return first
+                }
             }
             let candidate = try finishBookend(false)
             if candidate.stable { return candidate }

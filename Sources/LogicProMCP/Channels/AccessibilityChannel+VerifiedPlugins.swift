@@ -655,7 +655,11 @@ extension AccessibilityChannel {
             // read again inside it, directly in front of the post (2026-12-08 review IME-01).
             switch actuators.keyInputSource.withKeyCommandLayout(keyCode: 7, flags: [], settleAfter: { $0 }, {
                 guard windowCurrent(), OperationTraceContext.admitMenuChoice() else { return false }
-                return actuators.postKeyEvent(7, [], pid)
+                let sent = actuators.postKeyEvent(7, [], pid)
+                #if FAULT_TEST_SEAM
+                if sent { OperationTraceContext.menuPressReturned() }
+                #endif
+                return sent
             }) {
             case let .posted(sent, posting):
                 keySent = sent

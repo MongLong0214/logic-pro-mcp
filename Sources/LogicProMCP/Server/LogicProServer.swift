@@ -1358,9 +1358,8 @@ actor LogicProServer {
         let probe = ProcessInfo.processInfo.environment
         let shortened = menu && probe["LOGIC_MCP_MENU_PROBE"] == "1"
             && probe["LOGIC_MCP_MENU_PROBE_DEADLINE"] == "\(tool).\(command)"
-        // The input check can take 13 s before the first choice, so an
-        // eight-second debug deadline could never exercise its late case.
-        let probeSeconds: Double = operationID == .mixerSetInputBusVerified ? 18 : 8
+        // Checked routing and Aux preparation can exceed eight seconds.
+        let probeSeconds: Double = tool == "logic_mixer" && command.hasSuffix("_verified") ? 22 : 8
         let deadline = deadlineOverride ?? (shortened ? min(probeSeconds, normalDeadline) : normalDeadline)
         #else
         let deadline = deadlineOverride ?? normalDeadline

@@ -117,6 +117,20 @@ final class OperationTraceContext: @unchecked Sendable {
     // The opt-in live probe serializes requests and tails a private stderr file.
     // Observe admission and cancellation under the same lock, without a test pause.
     private static let menuProbeEnabled = ProcessInfo.processInfo.environment["LOGIC_MCP_MENU_PROBE"] == "1"
+    private var pendingMenuPress = false
+
+    // Record completion of the first native action after admission. A
+    // cancellation inside the native call cannot establish a late placement.
+    static func menuPressReturned() {
+        guard menuProbeEnabled, let context = current else { return }
+        let pending = context.lock.withLock {
+            let armed = context.pendingMenuPress
+            context.pendingMenuPress = false
+            return armed
+        }
+        if pending { traceMenuProbe("press") }
+    }
+
     static func traceMenuProbe(_ event: String) {
         guard menuProbeEnabled else { return }
         let line = "menu-probe \(DispatchTime.now().uptimeNanoseconds) \(event)\n"
@@ -225,7 +239,15 @@ final class OperationTraceContext: @unchecked Sendable {
     /// check before a forward action does that. Cleanup and readback use neither.
     static var menuInterrupted: Bool { current?.menuReadbackDeadline != nil && !canPrepareMenu }
     static var canPrepareMenu: Bool { choiceRefusal(committing: false) == nil }
-    static func admitMenuChoice() -> Bool { choiceRefusal(committing: true) == nil }
+    static func admitMenuChoice() -> Bool {
+        guard choiceRefusal(committing: true) == nil else { return false }
+        #if FAULT_TEST_SEAM
+        if menuProbeEnabled, let context = current {
+            context.lock.withLock { context.pendingMenuPress = true }
+        }
+        #endif
+        return true
+    }
 
     /// Single-step mutations (tempo, volume, pan, mute, solo, arm, rename): every physical effect
     /// (an AX write or action, a posted event, an MCU packet) asks this first. It answers false
