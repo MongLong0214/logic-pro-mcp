@@ -13,6 +13,64 @@ from Scripts.livekit import probe_1921 as probe
 
 
 class UiFlowsTests(unittest.TestCase):
+    def test_generated_citation_requires_its_value(self):
+        import subprocess
+        from tempfile import TemporaryDirectory
+        data = ui_flows.generate()
+        citation = data["controls"]["track_mute"]["keys"][0]
+        with TemporaryDirectory() as tmp:
+            flow = Path(tmp) / "flow.json"
+            def check():
+                flow.write_text(ui_flows.compact({"controls": {"track_mute": {"keys": [citation]}}}))
+                return subprocess.run([sys.executable, str(SCRIPTS / "check-canon-citations.py"),
+                                       "--text", str(flow)], capture_output=True, text=True)
+            valid = check()
+            self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+            citation.pop("value")
+            invalid = check()
+            self.assertNotEqual(invalid.returncode, 0)
+            self.assertIn("resolves to", invalid.stdout + invalid.stderr)
+            with self.assertRaises(ValueError):
+                ui_flows.validate(data)
+
+    def test_multiline_citations_round_trip_and_reject_changed_text(self):
+        from Scripts import logic_canon
+        data = json.loads(ui_flows.FILE.read_text())
+        row = data["controls"]["systemOverloadAlertText"]
+        for uri, citation in zip(ui_flows.resource_keys(row), row["keys"]):
+            self.assertIn("\n", citation["value"])
+            logic_canon.check_citation(uri, citation["value"])
+        row["keys"][0]["value"] = row["keys"][0]["value"].splitlines()[0]
+        with self.assertRaises(ValueError):
+            ui_flows.validate(data)
+
+    def test_patch_build_records_running_host_and_retries_old_success(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        host = dict(ui_flows.LOGIC, version=ui_flows.LOGIC["version"] + ".1",
+                    build=ui_flows.LOGIC["build"] + ".111.1")
+        it = Mock()
+        it.record.closed = False
+        rows = ui_flows.flows("en-US")
+        hits = dict.fromkeys(set(rows) | set(ui_flows.registry()["controls"]), [])
+        old = dict(locale="en-US", logic=ui_flows.LOGIC, controls=hits,
+                   outcomes={"cycle": {"AXPress": True}}, evidence=[])
+        results = {}
+        def report(point, ok, detail):
+            results[point] = ok
+        with TemporaryDirectory() as tmp, patch.object(probe, "owned"), \
+                patch.object(probe, "layout", return_value={}), patch.object(probe, "widths", return_value={}) as resize, \
+                patch.object(probe, "crawl", return_value=([], hits)), patch.object(probe, "reversible") as write:
+            it.out = Path(tmp)
+            probe.inspect_fixture(it, old, report, 0, (1, 1), "en-US", host)
+            probe.finish(it, results, report)
+            self.assertTrue(results["host"])
+            resize.assert_called_once()
+            self.assertTrue(any(call.args[2:4] == ("cycle", "AXPress") and call.args[1]["logic"] == host
+                                for call in write.call_args_list))
+            self.assertEqual(json.loads((it.out / "atlas.json").read_text())["logic"], host)
+            self.assertEqual(json.loads((it.out / "ui-flows.json").read_text())["evidence_host"], host)
+
     def test_offline_resource_replay_refuses_changed_labels_or_build(self):
         snapshot = json.loads(ui_flows.FILE.read_text())
         ui_flows.replay_resources(snapshot)

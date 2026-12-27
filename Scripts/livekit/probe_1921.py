@@ -1185,12 +1185,17 @@ def measure(it, previous, report, deadline, part):
     inspect_fixture(it, previous, report, deadline, part, locale, logic)
 
 
+def supported_host(logic):
+    return (logic.get("app") == "Logic Pro" and uses_logic13_behavior(logic.get("version"))
+            and isinstance(logic.get("build"), str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", logic["build"]) is not None)
+
+
 def inspect_fixture(it, previous, report, deadline, part, locale, logic):
     registry = ui.registry()
     require(locale in registry["resources"]["locales"], f"unknown locale {locale}")
-    qualified = logic == ui.LOGIC
+    qualified = supported_host(logic)
     window = it.window_evidence()
-    report("host", qualified, f"seen={logic} expected={ui.LOGIC} locale={locale} AX={window}")
+    report("host", qualified, f"seen={logic} locale={locale} AX={window}")
     reference = previous
     if previous and previous.get("logic") != logic:
         previous = None  # never transfer a successful path across builds
@@ -1303,15 +1308,15 @@ def finish(it, results, report):
     for sample in samples:
         if not outcomes.get(sample["control"], {}).get(sample["path"]):
             sample["verified"] = False
-    if snapshot.get("logic") == ui.LOGIC and snapshot["locale"] in ui.LOCALES:
+    if supported_host(snapshot.get("logic", {})) and snapshot["locale"] in ui.LOCALES:
         measured = json.loads(ui.FILE.read_text())
         retained = snapshot.get("evidence", [])
-        ui.apply_evidence(measured, retained + samples)
+        ui.apply_evidence(measured, retained + samples, host=snapshot["logic"])
         snapshot["evidence"] = retained + [s for s in samples if s.get("verified") is True]
         forms = snapshot.get("folds", {})
         for action in measured["actions"].values():
             action["foldedForms"] = [forms[k] for k in related_folds(forms, action["controls"])]
-        (it.out / "ui-flows.json").write_text(json.dumps(measured, ensure_ascii=False))
+        (it.out / "ui-flows.json").write_text(ui.compact(measured) + "\n")
     temp = it.out / "atlas.tmp"
     temp.write_text(json.dumps(snapshot, ensure_ascii=False))
     temp.replace(it.out / "atlas.json")
