@@ -65,6 +65,11 @@ class BackgroundTests(TestCase):
         self.assertEqual(probe.layout_changes(reply), [("1=4/1", "1=4/1,0"), ("12=4/1", "12=4/1,1")])
 
     def test_queue_continuation_runs_interrupted_point_and_retries_failures(self):
+        for exception in (probe.BudgetExpired, KeyboardInterrupt):
+            with self.subTest(exception=exception):
+                self.check_continuation(exception)
+
+    def check_continuation(self, exception):
         with TemporaryDirectory() as tmp, patch.object(probe, "Background") as background, \
                 patch.object(probe, "run_identity", return_value="same"), patch.object(probe, "tone"), \
                 patch.object(probe.signal, "alarm"):
@@ -82,7 +87,7 @@ class BackgroundTests(TestCase):
             def interrupt(results):
                 results["tracks.arm"] = "refused"
                 host.point = "plugins.set_bypass_verified"
-                raise probe.BudgetExpired()
+                raise exception()
 
             def finish(results):
                 self.assertEqual(host.priority, {"plugins.set_bypass_verified"})

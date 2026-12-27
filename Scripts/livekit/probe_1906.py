@@ -352,8 +352,9 @@ def mixer_matches(before, after, reply, indexed):
 
 def error_frame(exc):
     frames = traceback.extract_tb(exc.__traceback__)
-    if isinstance(exc, SystemExit) and len(frames) > 1 and frames[-1].name == "stop":
-        return next((f for f in reversed(frames[:-1]) if Path(f.filename).name == "probe_1906.py"), frames[-2])
+    if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+        return next((f for f in reversed(frames) if Path(f.filename).name == "probe_1906.py"
+                     and f.name != "stop"), frames[-1])
     return frames[-1]
 
 
@@ -429,7 +430,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         self.note(point=getattr(self, "point", "setup"), error=repr(exc), where=where, observed=seen,
                   traceback=traceback.format_exc())
         return (f"{where} pid={seen.get('pid')} bundle={seen.get('bundle') or seen.get('front')} "
-                f"window={seen.get('windows')} selected={seen.get('logic', {}).get('selected')} "
+                f"front_window={seen.get('typist', {}).get('title') if seen.get('helper') == seen.get('pid') else None} "
+                f"logic_windows={seen.get('windows')} selected={seen.get('logic', {}).get('selected')} "
                 f"{exc!r} text={seen.get('messages')}")
 
     def close_own(self):
@@ -819,14 +821,14 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             if not any(x.casefold() in desc.casefold() for key in keys for x in self.L.label(key)[1] if x):
                 raise ValueError(f"cannot prove {kind} from {desc!r}")
 
-    def run_points(self, results):
+    def run_points(self, results, points=POINTS):
         table = read_table()
         recipes = {r["op"]: r for r in table["recipes"]}
         self.apart = False
         self.prepared, self.share_next = None, False
         self.sent = 0
         reset, first = False, True
-        for op in sorted(POINTS, key=lambda k: k not in self.priority):
+        for op in sorted(points, key=lambda k: k not in self.priority):
             if results.get(op) != "not run":
                 continue
             self.point = op
@@ -1083,10 +1085,15 @@ def run(args, results):
             except Exception as exc:
                 it.note(resume_unavailable=it.failure(exc))
         it.start()
-        if it.priority:
-            it.run_points(results)
+        # Obtain Logic-written examples before the file sweep consumes the budget.
+        examples = ["tracks.create_external_midi", "tracks.create_drummer"]
+        if it.priority or (cache and any(results.get(k) == "not run" for k in examples)):
+            if it.priority:
+                it.run_points(results)
+            else:
+                it.run_points(results, examples)
             if any(results.get(k) == "not run" for k in OFFLINE):
-                it.copy = out / "FileChecks.logicx"
+                it.copy.rename(out / "LiveChecks.logicx")
                 shutil.copytree(FIXTURE, it.copy)
                 it.open_copy()
         if any(results.get(k) == "not run" for k in OFFLINE):
@@ -1104,7 +1111,7 @@ def run(args, results):
             cache.unlink(missing_ok=True)
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         detail = it.failure(exc)
-        if isinstance(exc, BudgetExpired) and cache and identity:
+        if isinstance(exc, (BudgetExpired, KeyboardInterrupt)) and cache and identity:
             # liveq preserves this sibling between jobs. Only completed passes count.
             if it.point in results and results[it.point] == "":
                 results[it.point] = "not run"
