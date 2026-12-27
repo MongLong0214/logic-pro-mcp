@@ -483,6 +483,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     ) async throws -> SessionPopulationObservation.FreshPopulation {
         try SessionPopulationObservation.requireOwnedAcquisition()
         defer { readFocusScope?.retain(nil) }
+        let acquisitionStart = ContinuousClock.now
         let regionSelection = request.allowUINavigation && request.domains.contains(.associations)
             ? InspectionRegionSelection(runtime: runtime.logicRuntime) : nil
         var navigation: OwnedMixerObservationNavigation?
@@ -737,6 +738,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 }
             }
             let populationReadDuration = populationReadStarted.duration(to: .now)
+            var associationDuration = Duration.zero
+            var orderedCount = 0
             if association != nil, originalPresentation == nil {
                 // These fresh independent bookends precede every association
                 // selection. Retain them instead of another full view discovery.
@@ -1089,13 +1092,23 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                !stackNavigationPerformed || associationCapturedAfterStackExposure,
                navigation?.effects.reason == nil, population.stable,
                association.effects.reason == nil {
-                population.selectionAssociations = await association.observe(
-                    referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop,
-                    allHeldHeaders: request.scope == .wholeProject,
-                    narrowChallengeHeaders: (population.tracks ?? []).filter { $0.isStackHeader == false }
-                        .compactMap(\.physicalBinding),
-                    challengePopulation: population,
-                    populationReadDuration: populationReadDuration)
+                let associationStart = ContinuousClock.now
+                if request.scope == .wholeProject, !stackNavigationPerformed, !mixerNavigationPerformed,
+                   Set(request.domains) == Set([.tracks, .strips, .associations]),
+                   !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population),
+                   await navigationReferenceIsCurrent(), !stop() {
+                    orderedCount = pairs.count
+                    population.selectionAssociations = pairs
+                } else {
+                    population.selectionAssociations = await association.observe(
+                        referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop,
+                        allHeldHeaders: request.scope == .wholeProject,
+                        narrowChallengeHeaders: (population.tracks ?? []).filter { $0.isStackHeader == false }
+                            .compactMap(\.physicalBinding),
+                        challengePopulation: population,
+                        populationReadDuration: populationReadDuration)
+                }
+                associationDuration = associationStart.duration(to: .now)
                 population.uiEffects = association.effects
                 if association.effects.reason != nil {
                     // A failed optional probe or scroll inverse supplies no
@@ -1412,8 +1425,26 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             if population.stable, stackEffects.restoration == "restored" {
                 population.disclosureExposures = disclosureExposures
             }
-            if regionSelection?.restore(runtime: runtime.logicRuntime, effects: &population.uiEffects) == false {
-                population.stable = false
+            let cleanupStart = ContinuousClock.now
+            let regionsRestored = regionSelection?.restore(runtime: runtime.logicRuntime, effects: &population.uiEffects)
+            if regionsRestored == false {
+                let regionOnly = population.uiEffects.reason == "region_selection_not_restored"
+                let currentDocument = regionOnly ? regionSelection?.current(runtime.logicRuntime) : false
+                if currentDocument != true || request.scope != .wholeProject
+                    || Set(request.domains) != Set([.tracks, .strips, .associations]) {
+                    population.stable = false
+                }
+            }
+            if request.domains.contains(.associations) {
+                func ms(_ d: Duration) -> Int64 { d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000 }
+                let setup = acquisitionStart.duration(to: populationReadStarted)
+                let readback = populationReadStarted.duration(to: cleanupStart) - populationReadDuration - associationDuration
+                let selectedBefore = regionSelection?.before.regions.filter { $0.selected }.count
+                Log.info("association_timing tracks=\(population.tracks?.count ?? 0) pairs=\(population.selectionAssociations.count)"
+                    + " ordered=\(orderedCount) selection_writes=\(association?.selectionWrites ?? 0)"
+                    + " selected_regions_before=\(selectedBefore ?? -1) setup_ms=\(ms(setup))"
+                    + " population_ms=\(ms(populationReadDuration)) association_ms=\(ms(associationDuration))"
+                    + " readback_restore_ms=\(ms(readback)) region_ms=\(ms(cleanupStart.duration(to: .now)))", subsystem: "ax")
             }
             try SessionPopulationObservation.requireOwnedAcquisition()
             return population

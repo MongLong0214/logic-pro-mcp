@@ -6,6 +6,22 @@ import MCP
 
 @Suite("Issue1688 organize dry-run plan")
 struct Issue1688OrganizePlanTests {
+    @Test(arguments: [30, 60, 128, 129])
+    func wholeNamingIntent(count: Int) throws {
+        let steps: [[String: Any]] = (0..<count).map { i in
+            ["kind": "rename", "executable": true, "target_ref": "trk_\(i)", "to": "Take \(i)"]
+        }
+        let intent = SessionOrganizePlanner.namingIntent(["snapshot_id": "s", "project_ref": "prj_1",
+            "unmatched_overrides": [String](), "steps": steps])
+        if count > 128 { #expect(intent == nil); return }
+        let fields = try #require(intent)
+        let policy = try #require(fields["policy"]?.objectValue)
+        guard case .accepted(let parsed) = ProjectSessionAudit.parseIntentPolicy(policy) else {
+            Issue.record("Name policy refused"); return
+        }
+        #expect(ProjectSessionAudit.parseApprovedNames(fields["names"], policy: parsed)?.count == count)
+    }
+
     private func input(_ index: Int, _ name: String, _ type: TrackType = .audio,
                        stack: Bool? = false, ref: String? = nil) -> SessionOrganizePlanner.Input {
         .init(trackIndex: index, name: name, type: type, isStackHeader: stack, targetRef: ref ?? "trk_\(index)")

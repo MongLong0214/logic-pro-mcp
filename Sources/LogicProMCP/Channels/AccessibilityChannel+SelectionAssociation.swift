@@ -89,8 +89,9 @@ extension AccessibilityChannel {
         private var stripIdentities: [MemberIdentity?] = []
 
         private func captureIdentitiesBeforeFirstWrite() {
-            guard let originalRailFocus, railPath.contains(where: { CFEqual($0, originalRailFocus) }),
-                  stripIdentities.isEmpty else { return }
+            guard stripIdentities.isEmpty, let originalRailFocus,
+                  railPath.contains(where: { CFEqual($0, originalRailFocus) })
+                    || mixerGroupPath.map({ Self.isInspectorStrip($0, ax: logic.ax) }) == true else { return }
             stripIdentities = strips.map { MemberIdentity.strip($0, ax: logic.ax) }
         }
 
@@ -106,6 +107,7 @@ extension AccessibilityChannel {
         private var expectedSelectedChild: AXUIElement?
         private var mixerSelectionByHeader: [Int: AXUIElement] = [:]
         private var railSelectionProvenNoEffect = false
+        private(set) var selectionWrites = 0
         private var mixerFirst = false
         private let originalRailFocus: AXUIElement?
         private let mixerGroupPath: [AXUIElement]?
@@ -2452,6 +2454,7 @@ extension AccessibilityChannel {
             var precedingSelectedChild: AXUIElement? { heldPrecedingSelectedChild.map(renewed) }
             settlingSelection = true
             defer { settlingSelection = false }
+            selectionWrites += 1
             let accepted = AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute as String, [headers[index]] as CFArray, runtime: logic.ax)
             for attempt in 0...Self.selectionSettlementDelays.count {
                 guard owned() else { return false }
@@ -2654,6 +2657,7 @@ extension AccessibilityChannel {
             if !effects.attempted.contains("mixer_selection") { effects.attempted.append("mixer_selection") }
             settlingSelection = true
             defer { settlingSelection = false }
+            selectionWrites += 1
             let accepted = AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute as String,
                 [candidate] as CFArray, runtime: logic.ax)
             let writtenIndex = strips.firstIndex { CFEqual($0, candidate) }
@@ -3136,6 +3140,37 @@ extension AccessibilityChannel {
                   CFEqual(expectedFocus, originalFocus), permitsRead(), !stop(), await referenceIsCurrent() else { return false }
             effects.restoration = "restored"
             return true
+        }
+
+        // A complete, flat, one-to-one order corroborated by the selected
+        // pair. Never use partial matches to fill holes in a challenged walk.
+        func orderedPairs(_ population: SessionPopulationObservation.FreshPopulation) -> [Pair]? {
+            guard population.stable, population.mixerPresentation?.mode == "tracks",
+                  let tracks = population.tracks, tracks.count == headers.count,
+                  population.fileTrackCount == tracks.count, population.trackGap == nil,
+                  let rows = population.strips, rows.count == strips.count, rows.count >= tracks.count,
+                  Set(rows.compactMap(\.name)).count == rows.count,
+                  case .observed(let child) = selectedChildRead(), CFEqual(child, strips[originalIndex]),
+                  originalSelectedChild.map({ CFEqual(child, $0) }) ?? CFEqual(originalFocus, child)
+            else { return nil }
+            var pairs: [Pair] = []
+            for (i, row) in rows.enumerated() {
+                guard let strip = row.physicalBinding, CFEqual(strip.window, window),
+                      CFEqual(strip.mixer, mixer), CFEqual(strip.strip, strips[i]),
+                      strip.document.utf8.elementsEqual(document.utf8), row.nameReadError == nil,
+                      let name = row.name, !name.isEmpty else { return nil }
+                if i >= tracks.count { continue }
+                let track = tracks[i]
+                guard track.isStackHeader == false, track.name.utf8.elementsEqual(name.utf8),
+                      track.selectionReadback == (i == originalIndex),
+                      let binding = track.physicalBinding, CFEqual(binding.header, headers[i]),
+                      CFEqual(binding.window, window), binding.document.utf8.elementsEqual(document.utf8),
+                      binding.exposure?.hasEnded != true else { return nil }
+                pairs.append(.init(track: binding, strip: strip, source: "held_unique_order_selected_child"))
+            }
+            guard permitsRead(), case .observed(let current) = selectedChildRead(), CFEqual(current, child)
+            else { return nil }
+            return pairs
         }
 
         func observe(referenceIsCurrent: @Sendable () async -> Bool,

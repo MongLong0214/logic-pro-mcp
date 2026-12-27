@@ -375,7 +375,7 @@ enum SessionOrganizePlanner {
             targets.append(.object(["handle": handle, "track_ref": .string(ref)]))
             names.append(.object(["target": handle, "name": .string(name)]))
         }
-        guard !names.isEmpty, names.count <= SagaWire.maxPlanSteps else { return nil }
+        guard !names.isEmpty, names.count <= ProjectSessionAudit.maximumApprovedNames else { return nil }
         return ["snapshot_id": .string(snapshot), "names": .array(names),
                 "policy": .object(["schema": .string(ProjectSessionAudit.intentPolicySchema),
                                    "project_ref": .string(project), "targets": .array(targets)])]

@@ -459,7 +459,10 @@ actor MutationSaga {
             tool: ToolID.logicSystem.rawValue,
             command: "saga_execute"
         )?.deadline.seconds ?? DeadlineClass.saga.seconds
-        let modeledSeconds = worstCaseSeconds * 2
+        // Only an approved name batch has a verified continuation boundary
+        // between every two steps. Reserve a full write/read pair per admission.
+        let resumable = approvedSessionRepair?.plan == plan && approvedSessionRepair?.isNameBatch == true
+        let modeledSeconds = resumable ? ApprovedSessionRepair.nameStepBudget : worstCaseSeconds * 2
         if modeledSeconds >= budgetSeconds {
             issues.append(.deadlineBudgetExceeded(
                 totalSeconds: modeledSeconds,
@@ -476,6 +479,8 @@ actor MutationSaga {
     func execute<Executor: SagaStepExecutor>(
         _ plan: SagaPlan,
         executor: Executor,
+        verifiedPrefix: SagaOutcome? = nil,
+        pauseBeforeNext: @Sendable () -> Bool = { false },
         cancellationRequested: @Sendable () async -> Bool = { false },
         // #412: the lifecycle deadline threads through execute -> the private
         // cancel() -> compensate() so the compensation-abandon checkpoint is
@@ -514,8 +519,20 @@ actor MutationSaga {
         advance(.awaitingConfirmation, outcome: &outcome)
         advance(.running, outcome: &outcome)
 
-        var appliedIndices: [Int] = []
-        for (index, step) in plan.steps.enumerated() {
+        if let prefix = verifiedPrefix {
+            guard prefix.idempotencyKey == plan.idempotencyKey, prefix.state == .running,
+                  plan.canonicalStepIDs?.count == plan.steps.count, !prefix.journal.isEmpty,
+                  plan.steps.allSatisfy({ $0.operationID == .tracksRename }),
+                  prefix.journal.count < plan.steps.count,
+                  prefix.journal.enumerated().allSatisfy({ i, record in
+                      record.stepIndex == i && record.verificationEvidence?.disposition == .applied
+                          && record.inverseOperation?.targetRef == plan.steps[i].targetRef
+                  }) else { return rejectedOutcome(plan, issues: [.automaticReplayBlocked]) }
+            outcome = prefix
+            sessions[plan.idempotencyKey] = outcome
+        }
+        var appliedIndices = Array(outcome.journal.indices)
+        for (index, step) in plan.steps.enumerated().dropFirst(outcome.journal.count) {
             if await cancellationRequested() {
                 return await cancel(
                     appliedIndices: appliedIndices,
@@ -524,6 +541,7 @@ actor MutationSaga {
                     deadlineReached: deadlineReached
                 )
             }
+            if index > 0, pauseBeforeNext() { return outcome }
             guard let beforeState = await executor.readState(step),
                   step.operationID != .pluginsSetParamVerified || CompressorParameterSaga.beforeMatches(beforeState, step),
                   step.operationID != .pluginsSetEQBandVerified || SelectedEQParameterSaga.beforeMatches(beforeState, step),

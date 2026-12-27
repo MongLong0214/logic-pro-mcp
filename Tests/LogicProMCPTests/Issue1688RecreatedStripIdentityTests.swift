@@ -44,7 +44,7 @@ struct Issue1688RecreatedStripIdentityTests {
 
     /// Logic's re-creation: a new element (and new name field) takes strip `index`'s place at
     /// the same frame; the old element no longer exposes its name.
-    private static func recreate(_ f: Fixture, strip index: Int, id: Int, name: String) {
+    static func recreate(_ f: Fixture, strip index: Int, id: Int, name: String) {
         let old = f.recreatedStrips[index] ?? f.strips[index]
         let fresh = f.builder.element(id), field = f.builder.element(id + 1)
         f.builder.setRole(fresh, kAXLayoutItemRole as String)

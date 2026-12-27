@@ -1597,7 +1597,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                         "human_dependent_transitions": 0,
                     ]), traceID: traceID)
             }
-            switch await sagaJournal.begin(plan) {
+            switch await sagaJournal.begin(plan, continuing: approvedSessionRepair) {
             case .inProgress:
                 return await finalizeTrace(
                     SagaWire.scopedStateC(
@@ -1760,6 +1760,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                     approvedOutputRefreshAfterWrite: refreshAfterWrite
                 )
                 #endif
+                let verifiedPrefix = await sagaJournal.pausedNames(journalClaim)
+                let nameBatch = approvedSessionRepair?.isNameBatch == true
+                let nameStepBudget = ApprovedSessionRepair.nameStepBudget
                 let saga = MutationSaga(
                     targetRegistry: targetRegistry,
                     approvedSessionRepair: approvedSessionRepair,
@@ -1927,6 +1930,10 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 await saga.execute(
                                     plan,
                                     executor: surfaceExecutor,
+                                    verifiedPrefix: verifiedPrefix,
+                                    pauseBeforeNext: {
+                                        nameBatch && ContinuousClock.now.advanced(by: .seconds(nameStepBudget)) >= lifecycleDeadline
+                                    },
                                     cancellationRequested: {
                                         if deadlineReached() || dispatcherCancellation.value { return true }
                                         if pluginPlan, outerTraceContext?.cancellationRequested() == true { return true }
@@ -1942,7 +1949,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                             var finalOutcome: SagaOutcome
                             let journalCancelled = await sagaJournal.record(for: plan.idempotencyKey)
                                 == .cancellationRequested
-                            if outcome.state == .completed,
+                            if outcome.state == .completed || outcome.state == .running,
                                journalCancelled || dispatcherCancellation.value {
                                 finalOutcome = await saga.cancel(
                                     outcome: outcome,
@@ -1991,6 +1998,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                             }
                             if let approval = approvedSessionRepair {
                                 proposed = await approval.includingAllocation(proposed)
+                                if nameBatch, finalOutcome.state == .running {
+                                    proposed.checkpoint = .init(approval, finalOutcome)
+                                }
                             }
                             let (winner, _) = await sagaJournal.finalizeReturningWinner(
                                 journalClaim,

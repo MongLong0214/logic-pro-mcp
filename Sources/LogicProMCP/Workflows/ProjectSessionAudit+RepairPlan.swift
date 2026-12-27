@@ -5,6 +5,8 @@ import MCP
 extension ProjectSessionAudit {
     static let sessionRepairPlanSchema = "logic_pro_mcp_session_repair_plan.v2"
 
+    static let maximumApprovedNames = 128
+
     struct ApprovedName: Sendable {
         let target: String
         let name: String
@@ -13,7 +15,7 @@ extension ProjectSessionAudit {
     /// Names are explicit approved values, not inferred roles or a second naming policy.
     static func parseApprovedNames(_ value: Value?, policy: IntentPolicy) -> [ApprovedName]? {
         guard let value else { return [] }
-        guard case .array(let entries) = value, entries.count <= 32 else { return nil }
+        guard case .array(let entries) = value, entries.count <= maximumApprovedNames else { return nil }
         let handles = Set(policy.targets.map(\.handle))
         var seen = Set<String>()
         var result: [ApprovedName] = []
