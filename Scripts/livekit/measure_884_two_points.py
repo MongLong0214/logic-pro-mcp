@@ -7,7 +7,7 @@ import time
 
 from probe_1723 import DATA, only, opened, run, saved
 from probe_884 import (START, END, TRACK, VOLUME, check_source, monitored_edit, pulse_file,
-                       render, select_cycle, automation_modes)
+                       render, select_cycle, automation_modes, line_bytes)
 from recipe_runner import census_menus
 
 
@@ -117,7 +117,7 @@ def measure(it, passed):
         raise ValueError("existing automation")
     pair, _ = monitored_edit(it, source, "Pair", [dict(field="automation_set", channel="Inst 2",
         parameter="volume", points=[dict(tick=START, value=0), dict(tick=END, value="-inf")])])
-    if saved(pair)[TRACK][VOLUME][-2:] != [(START, 0, 90 << 24), (END, 0, 0)]:
+    if saved(pair, event_bytes=True)[TRACK][VOLUME] != line_bytes(90):
         raise ValueError("comparison pair changed")
     donor = source.with_name("Donor.logicx")
     shutil.copytree(source, donor)

@@ -504,7 +504,7 @@ For several tracks, put one edit per track in the same `edits` array. Use the `t
 ]
 ```
 
-Omit `marker` and both range endpoints to shift every point in place. A single `marker` selects every exact match from its start up to the next marker, excluding that boundary. A final match continues to the end. Each section uses the held value at its boundaries. Explicit endpoints still take unique names or `#N`. Use the reported unit. Gain's Gain parameter has a raw 0–1 scale only, so a dB offset needs further measurement.
+Omit `marker` and both range endpoints to shift every point in place. A single `marker` selects every exact match from its start up to the next marker, excluding that boundary. A final match continues to the end. Each section uses the held value at its boundaries. Explicit endpoints still take unique names or `#N`. Use the reported unit. Gain's Gain parameter accepts a dB offset.
 
 After both saves verify a trim-only batch, pass the returned `inverse_edits` as `edits` with the verified output path as `source` and a fresh `destination`. These `automation_set` edits restore the original raw points including `tick_fraction` in 1/65536 ticks.
 
@@ -513,7 +513,7 @@ Verified batches containing only `automation_change`, `automation_delete` and `a
 Limitations
 
 - Automation of a region (Region mode) is read, not edited.
-- `automation_set` writes only the supplied points within the fade interval, and a Logic 13.0 bounce holds each level until the next point, so use `automation_fade` for an even fade (one point per fader step or every 1/256 for a plug-in parameter). A trim with explicit range endpoints does the same on the slopes it touches.
+- `automation_fade` and a two-point volume `automation_set` with different levels write a line. Set `"interpolation":"line"` or `"interpolation":"step"` on `automation_set` to choose a line or a hold explicitly. The reader reports the two endpoints, marks the first with `"interpolation":"line"` for a line, and reports a separate project-start level as `start_point`.
 - Volume moves in Logic's own 128 fader steps, so a value is rounded to the nearest one.
 - A fade or trim needs a parameter that moves continuously. A switch or a choice such as mute takes single points.
 - `notes` edits one MIDI region. An alias, a region with a key signature event and one with polyphonic aftertouch are refused.
