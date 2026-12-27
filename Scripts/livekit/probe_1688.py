@@ -38,7 +38,7 @@ def interrupt(it, params, steps, indices, before, after):
                             "command": "saga_cancel", "params": {"idempotency_key": params["idempotency_key"]}}})
             time.sleep(.005)
         require(pending is not None, "no change observed before apply returned")
-        answer = it.receive(pending)["result"]
+        answer = it.receive(pending, limit=130)["result"]
         ack, refused = it.record_reply("system.saga_cancel", params, front, start, answer)
         require(not refused and ack.get("status") == "cancellation_requested"
                 and ack.get("idempotency_key") == params["idempotency_key"], f"cancel {ack}")
@@ -46,7 +46,7 @@ def interrupt(it, params, steps, indices, before, after):
             seen.update(i for i in indices if it.get(fields[i], "AXDescription") == after[i])
             time.sleep(.005)
     finally:
-        answer = it.receive(request)["result"]
+        answer = it.receive(request, limit=130)["result"]
         reply, _ = it.record_reply("project.apply_session_repair", params, front, start, answer)
     final = it.read_tracks()
     require(reply.get("digest") == params["digest"] and reply.get("idempotency_key") == params["idempotency_key"]
@@ -128,6 +128,14 @@ def inspect(it, before):
         it.call("system.refresh_cache")
 
 
+def apply_names(it, params):
+    front, start = it.front(), time.monotonic()
+    request = it.submit("tools/call", {"name": "logic_project", "arguments": {
+        "command": "apply_session_repair", "params": params}})
+    result = it.receive(request, limit=130)["result"]
+    return it.record_reply("project.apply_session_repair", params, front, start, result)
+
+
 def check_live(it, source, size, results, cancel):
     label = ("cancel-" if cancel else "apply-") + str(size)
     with project(it, source, label):
@@ -172,7 +180,23 @@ def check_live(it, source, size, results, cancel):
             interrupt(it, params, steps, indices, before, after)
             results["interruption"] = True
             return
-        reply, refused = it.call("project.apply_session_repair", params)
+        applied, apply_start = 0, time.monotonic()
+        while True:
+            reply, refused = apply_names(it, params)
+            if not (refused and reply.get("safe_to_retry") is True and reply.get("saga_state") == "running"):
+                break
+            require(reply.get("digest") == params["digest"] and reply.get("plan_id") == params["plan_id"]
+                    and reply.get("idempotency_key") == params["idempotency_key"], "foreign checkpoint")
+            done = sum(s["status"] == "done" for s in reply["step_status"])
+            require(applied < done < len(steps), "checkpoint without progress")
+            receipt(steps, reply["step_status"], ["done"] * done + ["not_run"] * (len(steps)-done))
+            expected = before.copy()
+            for index in indices[:done]:
+                expected[index] = after[index]
+            require(it.read_tracks() == expected, "checkpoint differs from the live rail")
+            applied = done
+            stopped(it)
+        print(f"MEASURE apply names={len(steps)} seconds={time.monotonic()-apply_start:.3f}", flush=True)
         elapsed = time.monotonic()-start
         print(f"MEASURE live_names tracks={size} seconds={elapsed:.3f} calls={it.number-initial} manual_seconds_for_100x={100*elapsed:.3f}", flush=True)
         require(not refused and reply.get("digest") == plan["digest"] and reply.get("verified") is True
@@ -191,7 +215,7 @@ def check_live(it, source, size, results, cancel):
         require(actual == [dict(r, name=n) for r, n in zip(rows, after)],
                 "Logic save differs in names, order, identity, hierarchy or colours")
         results["live-names"] = True
-        replay, refused = it.call("project.apply_session_repair", params)
+        replay, refused = apply_names(it, params)
         require(not refused and replay.get("duplicate") is True and replay.get("verified") is True
                 and replay.get("final_disposition") == "completed_verified" and replay.get("digest") == plan["digest"]
                 and it.read_tracks() == after and saved_rows(data(it.copy)) == actual, "incorrect live replay")
