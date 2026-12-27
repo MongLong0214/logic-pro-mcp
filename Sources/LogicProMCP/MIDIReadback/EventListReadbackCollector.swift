@@ -1292,7 +1292,7 @@ enum EventListReadbackCollector {
         let rows = telemetry.population
         let started = ContinuousClock.now
         let passA = try harvestVirtualWindowPass(
-            rows: rows,
+            pass: "A", rows: rows,
             table: table,
             headers: headers,
             runtime: runtime,
@@ -1304,7 +1304,7 @@ enum EventListReadbackCollector {
             throw EventListReadbackCollectorError.contextChanged
         }
         let passB = try harvestVirtualWindowPass(
-            rows: rows,
+            pass: "B", rows: rows,
             table: table,
             headers: headers,
             runtime: runtime,
@@ -1318,7 +1318,7 @@ enum EventListReadbackCollector {
     }
 
     private static func harvestVirtualWindowPass(
-        rows: [AXUIElement],
+        pass: String, rows: [AXUIElement],
         table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
@@ -1328,12 +1328,13 @@ enum EventListReadbackCollector {
         var observedKeys: Set<RowKey> = []
         var selections = 0
         var lastRequested: Int?
+        var windowsRead = 0
         let started = ContinuousClock.now
         defer {
-            let elapsed = started.duration(to: .now)
-            if elapsed > .seconds(2) {
-                Log.info("Event List pass read \(observedKeys.count)/\(rows.count) rows, \(selections) selections in \(elapsed)", subsystem: "midi")
-            }
+            let elapsed = started.duration(to: .now).components
+            let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+            Log.info("Event List pass=\(pass) windows_read=\(windowsRead) discarded=\(windowsRead - windows.count) "
+                     + "seconds=\(seconds) rows=\(observedKeys.count)/\(rows.count) selections=\(selections)", subsystem: "midi")
         }
         var coverageAtSelection = -1
         var retriedRead = false
@@ -1341,7 +1342,7 @@ enum EventListReadbackCollector {
         while true {
             let window = try readVirtualWindow(
                 rows, table: table, headers: headers, runtime: runtime, telemetry: &telemetry,
-                materializing: retriedRead ? nil : lastRequested
+                windowsRead: &windowsRead
             )
             windows.append(window)
             observedKeys.formUnion(window.rows.map(\.key))
@@ -1401,72 +1402,98 @@ enum EventListReadbackCollector {
         }
     }
 
+    private enum WindowRedraw: Error {
+        case sharedControl, moved
+        case incomplete(EventListReadbackCollectorError)
+    }
+
     private static func readVirtualWindow(
         _ rows: [AXUIElement],
         table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
         telemetry: inout RowSelectionTelemetry,
-        materializing: Int?
+        windowsRead: inout Int
     ) throws -> VirtualWindowObservation {
-        // Logic recycles drawn controls for undrawn rows on both sides of the viewport.
-        // Keep field identities and flag evidence local to a single stable sample.
-        for attempt in 0...1 {
-            let visible = visibleRows(of: table, in: rows, runtime: runtime)
-            let paged = (visible?.rows.count ?? rows.count) < rows.count
-            var fields = AXHelpers.ElementIdentitySet()
-            var unavailableFlags = false
-            // Only the just-selected row may still be filling in. Leave its key
-            // missing for the pass's one reread. AX errors and aliases are terminal.
-            let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
-                if paged, visible?.members.contains(rows[index]) != true { return nil }
-                let row: RawEventRow
-                do {
-                    row = try readRow(
-                        rows[index], index: index, headers: headers, fields: &fields, runtime: runtime,
-                        onContextFailure: { reason in
-                            let viewport = visible.map { "visible=\($0.members.contains(rows[index])) shown=\($0.rows.count)" }
-                                ?? "visibility=unread"
-                            Log.info("Event List row=\(index) total=\(rows.count) \(viewport) \(reason)", subsystem: "midi")
-                        },
-                        unavailableFlag: {
-                            guard telemetry.permitsUnavailableFlags else {
-                                throw EventListReadbackCollectorError.contextChanged
-                            }
-                            unavailableFlags = true
-                        }
-                    )
-                } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
-                    guard visible == nil || index == materializing else { throw EventListReadbackCollectorError.contextChanged }
-                    return nil
-                } catch EventListReadbackCollectorError.cellChildCountMismatch(_, _, 0) {
-                    guard visible == nil || index == materializing else { throw EventListReadbackCollectorError.contextChanged }
-                    return nil
-                }
-                guard isPopulated(row, headers: headers) else {
-                    guard visible == nil || index == materializing else { throw EventListReadbackCollectorError.rowSelectionFailed(index: index) }
-                    return nil
-                }
-                return VirtualWindowRow(key: RowKey(index: index), row: row)
+        // The caller checked the initial context and selection. A redraw must
+        // renew both after the wait, without another selection write.
+        var retriedIncomplete = false
+        for delay in [0.0, 0.05, 0.1, 0.2, 0.4] {
+            if delay > 0 {
+                guard forwardActionPermitted() else { throw EventListReadbackCollectorError.contextChanged }
+                Thread.sleep(forTimeInterval: delay)
+                guard forwardActionPermitted(), telemetry.contextHolds(),
+                      telemetry.ownsSelection(in: table, runtime: runtime)
+                else { throw EventListReadbackCollectorError.contextChanged }
             }
-            if let visible {
-                guard let end = visibleRows(of: table, in: rows, runtime: runtime) else {
-                    throw EventListReadbackCollectorError.contextChanged
-                }
-                if !rowSelectionsMatch(visible.rows, end.rows) {
-                    if attempt == 0 { continue }
-                    throw EventListReadbackCollectorError.contextChanged
-                }
+            windowsRead += 1
+            do {
+                let visible = visibleRows(of: table, in: rows, runtime: runtime)
+                guard delay == 0 || visible != nil else { throw EventListReadbackCollectorError.contextChanged }
+                return try sampleWindow(rows, table: table, headers: headers, runtime: runtime,
+                                        telemetry: &telemetry, visible: visible)
+            } catch WindowRedraw.incomplete(let refusal) {
+                guard !retriedIncomplete, delay < 0.4 else { throw refusal }
+                retriedIncomplete = true
+            } catch WindowRedraw.sharedControl, WindowRedraw.moved {
+                continue
             }
-            if paged { telemetry.observedVirtualData = true }
-            // Missing flags alone never authorize a selection.
-            if unavailableFlags && !(telemetry.boundOwner && telemetry.observedVirtualData) {
-                guard !telemetry.writeAttempted else { throw EventListReadbackCollectorError.contextChanged }
-                telemetry.permitsMaterialization = false
-            }
-            return VirtualWindowObservation(totalRows: rows.count, rows: observations)
         }
         throw EventListReadbackCollectorError.contextChanged
+    }
+
+    private static func sampleWindow(
+        _ rows: [AXUIElement], table: AXUIElement, headers: HeaderBinding, runtime: AXHelpers.Runtime,
+        telemetry: inout RowSelectionTelemetry,
+        visible: (rows: [AXUIElement], members: AXHelpers.ElementIdentitySet)?
+    ) throws -> VirtualWindowObservation {
+        let paged = (visible?.rows.count ?? rows.count) < rows.count
+        var fields = AXHelpers.ElementIdentitySet()
+        var unavailableFlags = false
+        let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
+            if paged, visible?.members.contains(rows[index]) != true { return nil }
+            let row: RawEventRow
+            do {
+                row = try readRow(
+                    rows[index], index: index, headers: headers, fields: &fields, runtime: runtime, drawn: visible != nil,
+                    onContextFailure: { reason in
+                        let viewport = visible.map { "visible=\($0.members.contains(rows[index])) shown=\($0.rows.count)" }
+                            ?? "visibility=unread"
+                        Log.info("Event List row=\(index) total=\(rows.count) \(viewport) \(reason)", subsystem: "midi")
+                    },
+                    unavailableFlag: {
+                        guard telemetry.permitsUnavailableFlags else {
+                            throw EventListReadbackCollectorError.contextChanged
+                        }
+                        unavailableFlags = true
+                    }
+                )
+            } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
+                if visible != nil { throw WindowRedraw.incomplete(.contextChanged) }
+                return nil
+            } catch EventListReadbackCollectorError.cellChildCountMismatch(_, _, 0) {
+                if visible != nil { throw WindowRedraw.incomplete(.contextChanged) }
+                return nil
+            }
+            guard isPopulated(row, headers: headers) else {
+                if visible != nil { throw WindowRedraw.incomplete(.rowSelectionFailed(index: index)) }
+                return nil
+            }
+            return VirtualWindowRow(key: RowKey(index: index), row: row)
+        }
+        if let visible {
+            guard let end = visibleRows(of: table, in: rows, runtime: runtime) else {
+                throw EventListReadbackCollectorError.contextChanged
+            }
+            guard rowSelectionsMatch(visible.rows, end.rows) else { throw WindowRedraw.moved }
+        }
+        if paged { telemetry.observedVirtualData = true }
+        // Missing flags alone never authorize a selection.
+        if unavailableFlags && !(telemetry.boundOwner && telemetry.observedVirtualData) {
+            guard !telemetry.writeAttempted else { throw EventListReadbackCollectorError.contextChanged }
+            telemetry.permitsMaterialization = false
+        }
+        return VirtualWindowObservation(totalRows: rows.count, rows: observations)
     }
 
     private static func readRows(
@@ -1486,6 +1513,7 @@ enum EventListReadbackCollector {
         headers: HeaderBinding,
         fields: inout AXHelpers.ElementIdentitySet,
         runtime: AXHelpers.Runtime,
+        drawn: Bool = false,
         onContextFailure: (String) -> Void = { _ in },
         unavailableFlag: () throws -> Void = { throw EventListReadbackCollectorError.contextChanged }
     ) throws -> RawEventRow {
@@ -1508,6 +1536,7 @@ enum EventListReadbackCollector {
         for (columnIndex, cell) in cells.enumerated() {
             guard fields.insert(cell) else {
                 onContextFailure("reused_cell column=\(columnIndex)")
+                if drawn { throw WindowRedraw.sharedControl }
                 throw EventListReadbackCollectorError.contextChanged
             }
             let title = expectedHeaderTitles[columnIndex]
@@ -1554,11 +1583,13 @@ enum EventListReadbackCollector {
             }
             guard fields.insert(child) else {
                 onContextFailure("reused_child column=\(columnIndex)")
+                if drawn { throw WindowRedraw.sharedControl }
                 throw EventListReadbackCollectorError.contextChanged
             }
             let value = rawCell(title: title, child: child, runtime: runtime)
             if isFlag, (value.valueDescription ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                 onContextFailure("empty_flag_description column=\(columnIndex)")
+                if drawn { throw WindowRedraw.incomplete(.contextChanged) }
                 throw EventListReadbackCollectorError.contextChanged
             }
             result[headers.orderedIDs[columnIndex]] = value
