@@ -1044,8 +1044,9 @@ struct OperationRegistryTests {
                     String($0.drop(while: { $0 == " " }))
                 }
             )
+            // An unsupported command stays registered so that a call gets its refusal; it is not offered.
             let registered = Set(
-                OperationRegistry.specs.filter { $0.tool == toolID }.map(\.command)
+                OperationRegistry.specs.filter { $0.tool == toolID && $0.availability != .unsupported }.map(\.command)
             )
             #expect(
                 listed == registered,
