@@ -1734,11 +1734,9 @@ RunLoop.main.run()
         evidence = dict(control=wanted, strip=self.names["track0"], button_frame=frame,
                         description=self.get(button, "AXDescription"), enabled=self.get(button, "AXEnabled"))
         if not frame:
-            evidence.update(position=self.get(button, "AXPosition"), size=self.get(button, "AXSize"))
-            self.note(bus_open=evidence)
-            raise RuntimeError(f"unreadable Bus control frame before press: {evidence}")
-        # Logic can open the popup even when AXPress reports an error. Press
-        # once and let the new menu and the held control prove what opened.
+            raise RuntimeError("held Bus control has no frame")
+        # Logic can return cannotComplete (-25204) while the menu is up.
+        # Only the new menu anchored to this button proves the press landed.
         start = time.monotonic()
         status = self.ax.perform(button, "AXPress")
         evidence.update(press_status=status, press_seconds=round(time.monotonic() - start, 3))
