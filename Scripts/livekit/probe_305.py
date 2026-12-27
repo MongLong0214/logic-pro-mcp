@@ -370,8 +370,12 @@ def editor(it, project):
 
 
 def failure(exc, it):
-    frames = traceback.extract_tb(exc.__traceback__)
-    where = " > ".join(f"{Path(f.filename).name}:{f.lineno}" for f in frames[-4:])
+    frames = traceback.extract_tb(exc.__cause__.__traceback__ if exc.__cause__ else exc.__traceback__)
+    site = next((f for f in reversed(frames) if f.filename == __file__ and f.name != "require"), None)
+    trace = frames[-4:]
+    if site and site not in trace:
+        trace.insert(0, site)
+    where = " > ".join(f"{Path(f.filename).name}:{f.lineno}" for f in trace)
     detail = f"{where} {type(exc).__name__}: {exc}"
     try:
         if it is None:
@@ -428,6 +432,14 @@ def run(it, work, fixture, passed, errors):
         except TimeoutError:
             raise
         except Exception as exc:
+            status = it.server.poll()
+            if status is not None:
+                # A write may already have landed. Stop before the stale-reference
+                # case can change the source or issue more calls to a dead server.
+                it.note(interrupted=point, server_pid=it.server.pid, server_exit=status,
+                        saved_copies={str(f.relative_to(work)): digest(f.read_bytes())
+                                      for f in work.glob("*.logicx/Alternatives/*/ProjectData")})
+                raise RuntimeError(f"{point} server pid={it.server.pid} exited {status} during {type(exc).__name__}") from exc
             errors.append(point + " " + failure(exc, it))
 
     def call(op, **params):
@@ -652,7 +664,11 @@ def main():
                     require(path in owned, "lost cleanup identity")
                     it.call("project.close", dict(path=path, saving="no", confirmed=True))
                 require(it.osa("get count of documents") == "0", f"cannot verify closure, retained {work}")
-                it.server.stdin.close()
+                if it.server.poll() is None:
+                    try:
+                        it.server.stdin.close()
+                    except BrokenPipeError:
+                        pass  # wait for confirmed exit before deleting any copies
                 it.server.wait(15)
                 require(it.osa("get count of documents") == "0", "document opened during shutdown")
                 shutil.rmtree(work)
