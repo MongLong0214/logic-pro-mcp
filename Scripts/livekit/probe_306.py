@@ -58,7 +58,7 @@ def close_copy(it):
     wait(lambda: it.osa("get count of documents") == "0")
 
 
-def registered_version():
+def registered_version(it):
     # Query the registry without creating a second Audio Unit instance.
     audio = ctypes.CDLL("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
     word = ctypes.c_uint32
@@ -67,11 +67,33 @@ def registered_version():
     find.restype = ctypes.c_void_p
     find.argtypes = [ctypes.c_void_p, ctypes.POINTER(word)]
     component = find(None, desc)
-    if not component or find(component, desc):
-        return None
-    version = word()
-    status = audio.AudioComponentGetVersion(ctypes.c_void_p(component), ctypes.byref(version))
-    return version.value if status == 0 else None
+    second = find(component, desc) if component else None
+    count = audio.AudioComponentCount
+    count.argtypes = [ctypes.POINTER(word)]
+    count.restype = word
+    readings = []
+    for entry in (component, second):
+        if entry:
+            version = word()
+            status = audio.AudioComponentGetVersion(ctypes.c_void_p(entry), ctypes.byref(version))
+            readings.append(dict(osstatus=status, version=version.value if status == 0 else None))
+    it.note(au_query=["aufx", "Ni$Q", "-NI-"], exact_count=count(desc),
+            registry_count=count((word * 5)()), first_two=readings,
+            repeated_handle=bool(second and second == component))
+    return readings[0]["version"] if len(readings) == 1 else None
+
+
+def log_auval(it):
+    # Compare the live process registry with the system tool. Never grant
+    # write permission from its output or instantiate a separate plug-in.
+    try:
+        result = subprocess.run(["/usr/bin/auval", "-a"], timeout=12, capture_output=True,
+                                text=True, errors="replace")
+        lines = result.stdout.splitlines()
+        it.note(auval_exit=result.returncode, auval_lines=len(lines), auval_stderr=result.stderr[:500],
+                raum_entries=[s for s in lines if "raum" in s.lower() or "Ni$Q" in s])
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        it.note(auval_unread=failure(exc, it))
 
 
 def check_manifest(reply, sample):
@@ -369,8 +391,11 @@ def measure(it, passed, reasons):
             reply, failed = it.call("plugins.get_host_parameter_manifest", dict(target, expected_build_fingerprint=BUILD))
             require(not failed and reply.get("state") == "A" and sample() == baseline, reply)
             check_manifest(reply, baseline)
-            registered = registered_version()
-            it.note(registered_version=registered, reported_version=reply.get("registered_component_version"))
+            registered = registered_version(it)
+            reported = reply.get("registered_component_version")
+            it.note(registered_version=registered, reported_version=reported)
+            if registered != 66311 or reported != 66311:
+                log_auval(it)
             if reply.get("mix_parameter_ref"):
                 require(registered == reply.get("registered_component_version") == 66311,
                         ("AU registration mismatch", registered, reply.get("registered_component_version")))
