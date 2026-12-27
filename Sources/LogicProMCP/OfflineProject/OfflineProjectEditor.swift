@@ -1,10 +1,9 @@
-import Darwin
 import Foundation
 
 /// #1906 phase 3: edit a closed project's file, then prove the edit in Logic.
 ///
-/// The edit goes to a copy this editor makes (`destination`), or, with `owned: true`, to the
-/// caller's own project after a backup beside it. It never runs while Logic has a document open.
+/// Both modes verify a copy. For owned edits one exchange installs that copy
+/// and leaves the previous project beside it as the backup.
 /// Success is reported only after two round trips: Logic opens the edited project, the live
 /// readback (tempo, through the product's transport read) matches, Logic saves it, and the file
 /// Logic wrote reads back every edited value; then the same again from that save.
@@ -155,8 +154,9 @@ enum OfflineProjectEditor {
         /// The product's live tempo read while the document is open; nil when unreadable.
         var liveTempo: @Sendable () async -> Double?
         var sleep: @Sendable (Double) async -> Void
-        var beforeStageCheck: (@Sendable (URL) throws -> Void)?
-        var beforeRestoreSwap: (@Sendable () throws -> Void)?
+        var exchange: @Sendable (URL, URL) -> Int32 = { a, b in
+            renamex_np(a.path, b.path, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
+        }
         var openTimeout: Double = 60
         /// Where the editor records the projects it created (see `defaultOwnershipLedger`).
         var ownershipLedger: URL = OfflineProjectEditor.defaultOwnershipLedger
@@ -633,11 +633,11 @@ enum OfflineProjectEditor {
     }
 
     /// Valid entries only: one per path, each still naming the bundle it was written for.
-    static func ownedEntries(_ ledger: URL) -> [OwnedEntry] {
+    static func ownedEntries(_ ledger: URL, where keep: (OwnedEntry) -> Bool = identityHolds) -> [OwnedEntry] {
         guard let text = try? String(contentsOf: ledger, encoding: .utf8) else { return [] }
         var byPath: [String: OwnedEntry] = [:]
         for line in text.split(separator: "\n") { if let e = OwnedEntry(line: line) { byPath[e.path] = e } }
-        return byPath.values.filter(identityHolds).sorted { $0.path < $1.path }
+        return byPath.values.filter(keep).sorted { $0.path < $1.path }
     }
 
     static func isOwned(_ path: URL, ledger: URL) -> Bool {
@@ -652,60 +652,41 @@ enum OfflineProjectEditor {
     }
 
     /// Marks `path` as created by the editor: a fresh token inside the bundle, then the ledger
-    /// rewritten atomically with stale and duplicate entries pruned.
+    /// rewritten atomically with stale and duplicate entries pruned. A project whose folder is
+    /// not there now, such as one on a disconnected disk, keeps its entry.
     @discardableResult
     static func recordOwned(_ path: URL, ledger: URL) -> Bool {
         let bundle = canonical(path)
         let token = UUID().uuidString
         guard (try? Data(token.utf8).write(to: bundle.appendingPathComponent(ownerTokenName), options: .atomic)) != nil,
               let created = creationTime(bundle) else { return false }
-        var entries = ownedEntries(ledger).filter { $0.path != bundle.path }
+        var entries = ownedEntries(ledger) {
+            $0.path != bundle.path && (identityHolds($0)
+                || !FileManager.default.fileExists(atPath: URL(fileURLWithPath: $0.path).deletingLastPathComponent().path))
+        }
         entries.append(OwnedEntry(path: bundle.path, token: token, created: created))
         writeLedger(entries, to: ledger)
-        return true
+        return isOwned(bundle, ledger: ledger)
     }
 
-    private static func itemID(_ url: URL, directory: Bool = true) -> String? {
-        var info = stat()
-        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else { return nil }
-        return "\(info.st_dev):\(info.st_ino)"
-    }
-
-    static func restore(_ target: URL, from backup: URL,
-                        expected: (directory: String, last: Data, original: Data)? = nil,
-                        session: Session? = nil) -> String? {
+    /// Every visible file of a bundle with its identity, size and time of change. A recording that
+    /// somebody replaces leaves ProjectData as it was, so ProjectData alone does not show it.
+    static func files(_ bundle: URL) -> [String: String] {
         let fm = FileManager.default
-        let staged = backup.deletingLastPathComponent().appendingPathComponent(".lpm-restore-\(UUID().uuidString).logicx")
-        do {
-            try fm.copyItem(at: backup, to: staged)
-            guard let expected, let stagedID = itemID(staged) else { return "Cannot identify the recovery copies" }
-            func matches(_ url: URL, _ id: String, _ bytes: Data) -> Bool {
-                itemID(url) == id && (try? Data(contentsOf: projectDataURL(url))) == bytes
-            }
-            func intactCopy() -> Bool {
-                matches(staged, stagedID, expected.original) && fm.contentsEqual(atPath: staged.path, andPath: backup.path)
-            }
-            try session?.beforeStageCheck?(staged)
-            guard intactCopy() else { return "Staged project does not match the backup. Kept \(staged.path)" }
-            // After a swap this path may hold somebody else's work. Never clean it up blindly.
-            defer { if intactCopy() { try? fm.removeItem(at: staged) } }
-            guard matches(target, expected.directory, expected.last) else {
-                return "Project directory, alternatives or ProjectData changed during verification"
-            }
-            try session?.beforeRestoreSwap?()
-            guard renamex_np(staged.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
-                return "Atomic restore failed: \(String(cString: strerror(errno)))"
-            }
-            guard matches(staged, expected.directory, expected.last) else {
-                guard renamex_np(staged.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
-                    return "Swap back failed. The displaced project is at \(staged.path)"
-                }
-                return "Project changed during the restore exchange. Swapped back"
-            }
-            try? fm.removeItem(at: staged)
-            return nil
-        } catch {
-            return "Could not stage or verify the backup at \(staged.path): \(error.localizedDescription)"
+        var found: [String: String] = [:]
+        for name in fm.subpaths(atPath: bundle.path) ?? [] where !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }) {
+            guard let a = try? fm.attributesOfItem(atPath: bundle.appendingPathComponent(name).path),
+                  a[.type] as? FileAttributeType != .typeDirectory else { continue }
+            let changed = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            found[name] = "\(a[.systemFileNumber] ?? "") \(a[.size] ?? "") \(changed)"
+        }
+        return found
+    }
+
+    private static func requireReal(_ url: URL, directory: Bool = true) throws {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_mode & S_IFMT == (directory ? S_IFDIR : S_IFREG) else {
+            throw LogicProjectData.Failure.notAProject("Missing or linked project component at \(url.path)")
         }
     }
 
@@ -722,7 +703,6 @@ enum OfflineProjectEditor {
             // A missing project is the world's state, not a malformed parameter.
             return refuse("element_not_found", "source must be an existing absolute .logicx path")
         }
-        guard let sourceID = itemID(source) else { return refuse("stale_snapshot", "Cannot identify the project directory") }
         let target: URL
         if let d = request.destination {
             let raw = URL(fileURLWithPath: d).standardizedFileURL
@@ -735,7 +715,9 @@ enum OfflineProjectEditor {
             guard isOwned(source, ledger: ownershipLedger) else {
                 return refuse("invalid_params", "owned: true edits only a project this editor created (a destination copy of an earlier offline_edit); give destination for any other project")
             }
-            target = source
+            let stamp = Int(now().timeIntervalSince1970)
+            target = source.deletingLastPathComponent().appendingPathComponent(
+                "\(source.deletingPathExtension().lastPathComponent).offline-copy-\(stamp)-\(UUID().uuidString.prefix(8)).logicx")
         }
 
         // Logic must hold no document: the verification opens, saves and closes the edited
@@ -752,6 +734,7 @@ enum OfflineProjectEditor {
         var inverse: [[String: Any]] = []
         var edited: LogicProjectData
         let original: LogicProjectData
+        let before = files(source)
         do {
             original = try load(source)
             try original.requireSupportedFormat()
@@ -781,8 +764,8 @@ enum OfflineProjectEditor {
             guard wrong.isEmpty else {
                 return refuse("invalid_params", "the edit would not hold the requested value for \(wrong.joined(separator: ", ")): \(wrong.map { "\(got[$0] ?? "missing") instead of \(want.values[$0] ?? "")" }.joined(separator: "; "))")
             }
-            let before = state(original), after = state(edited)
-            let collateral = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] && !want.touched.contains($0) }
+            let old = state(original), after = state(edited)
+            let collateral = Set(old.keys).union(after.keys).filter { old[$0] != after[$0] && !want.touched.contains($0) }
             guard collateral.isEmpty else {
                 return refuse("invalid_params", "the edit would also change \(collateral.sorted().joined(separator: ", ")); nothing was written")
             }
@@ -792,64 +775,41 @@ enum OfflineProjectEditor {
             return refuse("invalid_params", "\(error)")
         }
 
-        // Write: a copy we create, or the owned project after a backup beside it.
-        var lastWritten = Data(edited.bytes)
-        var backup: URL?
-        var copied = false
+        let owned = request.destination == nil
+        let result = owned ? source : target
         do {
-            if request.destination != nil {
-                try fm.copyItem(at: source, to: target)
-                copied = true
-            } else {
-                let stamp = Int(now().timeIntervalSince1970)
-                let b = source.deletingLastPathComponent().appendingPathComponent(
-                    "\(source.deletingPathExtension().lastPathComponent).offline-backup-\(stamp)-\(UUID().uuidString.prefix(8)).logicx")
-                try fm.copyItem(at: source, to: b)
-                backup = b
-            }
-            guard let targetID = itemID(target), copied || targetID == sourceID else {
-                return refuse("stale_snapshot", "The project directory changed", ["backup": backup?.path as Any? ?? NSNull()])
-            }
-            var newMedia: [(file: URL, source: String, id: String)] = []
-            var newFolders: [(URL, String)] = []
-            // A WAV import's file goes into the edited bundle's media folder (the name as Logic keeps it, NFD).
-            for case let .audioImport(_, _, wav, folder) in request.operations {
-                let audio = URL(fileURLWithPath: folder)
-                let missing = [audio.deletingLastPathComponent(), audio].filter { !fm.fileExists(atPath: $0.path) }
-                try fm.createDirectory(atPath: folder, withIntermediateDirectories: true)
-                for dir in missing {
-                    if let id = itemID(dir) { newFolders.append((dir, id)) }
+            try fm.copyItem(at: source, to: target)
+            try requireReal(target)
+            try requireReal(target.appendingPathComponent("Alternatives"))
+            let file = try projectDataURL(target)
+            try requireReal(file.deletingLastPathComponent())
+            try requireReal(file, directory: false)
+            // The file record names the final folder, but imports go only into the copy.
+            for case let .audioImport(_, _, wav, _) in request.operations {
+                let media = target.appendingPathComponent("Media")
+                let audio = media.appendingPathComponent("Audio Files")
+                for dir in [media, audio] {
+                    if !fm.fileExists(atPath: dir.path) { try fm.createDirectory(at: dir, withIntermediateDirectories: false) }
+                    try requireReal(dir)
                 }
-                let dest = URL(fileURLWithPath: folder).appendingPathComponent(URL(fileURLWithPath: wav).lastPathComponent.decomposedStringWithCanonicalMapping)
+                let dest = audio.appendingPathComponent(URL(fileURLWithPath: wav).lastPathComponent.decomposedStringWithCanonicalMapping)
                 if !fm.fileExists(atPath: dest.path) {
                     try fm.copyItem(atPath: wav, toPath: dest.path)
-                    if let id = itemID(dest, directory: false) { newMedia.append((dest, wav, id)) }
                 } else if !fm.contentsEqual(atPath: dest.path, andPath: wav) {
                     // The new region's file record describes `wav`; a different file under that name would play instead.
                     throw LogicProjectData.Failure.outOfRange("the project's media folder already holds a different file named \(dest.lastPathComponent); rename the WAV before importing it")
                 }
             }
-            let documents = await session.openDocuments()
-            guard documents == [], itemID(target) == targetID,
-                  (try? Data(contentsOf: projectDataURL(target))) == Data(original.bytes) else {
-                // Undo only our unchanged imports. rmdir cannot remove a populated directory.
-                for media in newMedia where itemID(media.file, directory: false) == media.id
-                    && fm.contentsEqual(atPath: media.file.path, andPath: media.source) {
-                    _ = unlink(media.file.path)
-                }
-                for (dir, id) in newFolders.reversed() where itemID(dir) == id { _ = rmdir(dir.path) }
-                var extra: [String: Any] = ["path": target.path, "write_attempted": copied]
-                if let backup { extra["backup"] = backup.path }
-                let reason = documents == [] ? "stale_snapshot" : (documents == nil ? "readback_unavailable" : "invalid_params")
-                return refuse(reason, "Cannot confirm an unchanged project and no open documents. ProjectData was not replaced."
-                              + (backup.map { " Backup kept at \($0.path)" } ?? ""), extra)
-            }
-            try lastWritten.write(to: projectDataURL(target), options: .atomic)
-            if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }
+            try Data(edited.bytes).write(to: file, options: .atomic)
+            if !owned { recordOwned(target, ledger: ownershipLedger) }
         } catch {
-            // The destination copy exists once copied: that is a write, even if the edit then failed.
-            return refuse("ax_write_failed", "writing the project failed: \(error.localizedDescription)",
-                          ["write_attempted": copied, "path": target.path])
+            let copied = fm.fileExists(atPath: target.path)
+            var extra: [String: Any] = ["path": result.path, "write_attempted": copied]
+            if owned {
+                extra["project_unchanged"] = true
+                if copied { extra["copy"] = target.path }
+            }
+            return refuse("ax_write_failed", "Writing the copy failed: \(error)", extra)
         }
 
         var rounds: [[String: Any]] = []
@@ -857,16 +817,26 @@ enum OfflineProjectEditor {
         var leftOpen = false
         var verified: LogicProjectData?
         for round in 1...2 where failure == nil {
-            let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified, lastWritten: &lastWritten)
+            let r = await roundTrip(target: target, ops: request.operations, expected: expected, session: session, verified: &verified)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
             leftOpen = r.stillOpen
         }
 
         var json: [String: Any] = [
-            "path": target.path, "source": source.path, "write_attempted": true,
+            "path": result.path, "source": source.path, "write_attempted": true,
             "edits": request.operations.count, "rounds": rounds, "expected": expected,
         ]
+        func failed(_ error: String, _ hint: String, unchanged: Bool = true) -> Outcome {
+            if owned {
+                json["project_unchanged"] = unchanged
+                json["restored_from_backup"] = false
+                json["copy"] = target.path
+            }
+            json["state_after"] = (try? load(result)).map(snapshot) ?? NSNull()
+            return refuse(error, hint, json)
+        }
+
         // A MIDI import keeps its notes' bars and beats; a file tempo that differs is reported, not applied.
         let imports = request.operations.compactMap { op -> [String: Any]? in
             let r: String, n: [LogicProjectData.ImportedNote], bpm: Double?
@@ -880,7 +850,6 @@ enum OfflineProjectEditor {
                     "tempo_mismatch": bpm.flatMap { b in project.map { abs($0 - b) >= 0.01 } } ?? false]
         }
         if !imports.isEmpty { json["imports"] = imports }
-        if let backup { json["backup"] = backup.path }
         if failure == nil, inverse.count == request.operations.count, !inverse.isEmpty {
             let refs = verified?.automationRefs() ?? [:]
             for i in inverse.indices {
@@ -890,34 +859,50 @@ enum OfflineProjectEditor {
                 }
                 inverse[i]["target_ref"] = ref
             }
-            if failure == nil { json["inverse_edits"] = Array(inverse.reversed()) }
         }
         if let failure {
             // Sorted JSON previews otherwise end in the full expected snapshot, before the hint.
             json["diagnostic"] = "Round \(rounds.count): \(failure)"
-            var hint = failure
-            var error = "readback_mismatch"
             if leftOpen {
-                // Never replace a bundle under an open document: its next save would overwrite it.
-                error = "document_left_open"
                 json["document_left_open"] = true
                 json["restored_from_backup"] = false
-            } else if let backup {
-                if let why = restore(target, from: backup, expected: (sourceID, lastWritten, Data(original.bytes)), session: session) {
-                    hint += ". Automatic restore failed: \(why). Check \(target.path) and backup \(backup.path) before retrying."
-                    json["restored_from_backup"] = false
-                    json["restore_error"] = why
-                } else {
-                    json["restored_from_backup"] = true
-                    // The restore made a new bundle (new creation time): record it again, or the
-                    // ledger would no longer recognise the project as the editor's own.
-                    json["ownership_kept"] = recordOwned(target, ledger: ownershipLedger)
-                }
             }
-            json["state_after"] = (try? load(target)).map(snapshot) ?? NSNull()
-            json.merge(["success": false, "verified": false, "state": "C", "error": error, "hint": hint]) { _, b in b }
-            return Outcome(success: false, json: json)
+            return failed(leftOpen ? "document_left_open" : "readback_mismatch", failure)
         }
+        if owned {
+            let documents = await session.openDocuments()
+            let finished = "The finished edit is at \(target.path)."
+            guard documents == [] else {
+                return failed(documents == nil ? "readback_unavailable" : "invalid_params",
+                              "Cannot confirm that all documents are closed. \(finished)")
+            }
+            // Only the displaced bundle tells us what was actually at the path at commit.
+            func bytes(_ url: URL) -> Data? { try? Data(contentsOf: projectDataURL(url)) }
+            guard let verified, bytes(target) == Data(verified.bytes) else {
+                return failed("stale_snapshot", "The verified copy at \(target.path) changed before it was installed.")
+            }
+            // Past the deadline the caller has its answer and would never learn of the exchange.
+            guard !Task.isCancelled else {
+                return failed("timeout", "The call ended before the edit was installed. \(finished)")
+            }
+            let code = session.exchange(source, target)
+            guard code == 0 else {
+                return failed("ax_write_failed", "Cannot exchange projects: \(String(cString: strerror(code))). \(finished)")
+            }
+            guard bytes(target) == Data(original.bytes), files(target) == before else {
+                let back = session.exchange(source, target)
+                let hint = back == 0
+                    ? "Project changed. The displaced project is back at \(source.path). The exchanged copy is at \(target.path)."
+                    : "Swap back failed: \(String(cString: strerror(back))). The displaced project is at \(target.path). The installed edit is at \(source.path)."
+                return failed("stale_snapshot", hint, unchanged: back == 0)
+            }
+            json["backup"] = target.path
+            guard bytes(source) == Data(verified.bytes) else {
+                return failed("stale_snapshot", "The installed project changed at \(source.path). Backup kept at \(target.path).", unchanged: false)
+            }
+            json["ownership_kept"] = recordOwned(source, ledger: ownershipLedger)
+        }
+        if inverse.count == request.operations.count, !inverse.isEmpty { json["inverse_edits"] = Array(inverse.reversed()) }
         json["state_after"] = verified.map(snapshot) ?? NSNull()
         json.merge(["success": true, "verified": true, "state": "A"]) { _, b in b }
         return Outcome(success: true, json: json)
@@ -943,7 +928,7 @@ enum OfflineProjectEditor {
 
     /// Open in Logic, read live, save, close, then read the file Logic wrote.
     static func roundTrip(target: URL, ops: [Operation], expected: [String: String],
-                          session: Session, verified: inout LogicProjectData?, lastWritten: inout Data) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
+                          session: Session, verified: inout LogicProjectData?) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
         var report: [String: Any] = [:]
         func fail(_ why: String) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
             let left = await abandon(target, session)
@@ -975,22 +960,17 @@ enum OfflineProjectEditor {
         }
         // One close, not repeated: its result is read, and a refusal or an unknown result leaves the document as it is.
         let notClosed = await session.close(target.path)
-        // Capture Logic's save before the next asynchronous inventory can observe a later save.
-        let saved = notClosed == nil ? (try? Data(contentsOf: projectDataURL(target))) : nil
         let stillOpen = await isOpen(target, session) != false
         guard notClosed == nil, !stillOpen else {
             report["document_left_open"] = stillOpen
             return (report, "Logic did not close the edited project" + (notClosed.map { ". \($0)" } ?? ""), stillOpen)
         }
         report["saved_and_closed"] = true
-        if let saved { lastWritten = saved }
         let after = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
         guard let after, before.map({ after > $0 }) ?? true else {
             return (report, "Logic's save did not rewrite the project file, so it proves nothing", false)
         }
-        guard let saved, let resaved = try? load(target), Data(resaved.bytes) == saved else {
-            return (report, "the file Logic saved changed or could not be read", false)
-        }
+        guard let resaved = try? load(target) else { return (report, "the file Logic saved could not be read", false) }
         guard (try? resaved.requireSupportedFormat()) != nil else {
             return (report, "Logic saved the project in file format \(resaved.fileFormat), not one these edits were measured on", false)
         }

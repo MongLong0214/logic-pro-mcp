@@ -8,8 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
-- `offline_edit` with `owned: true` no longer overwrites work that was saved while the edit was being checked. If the check fails and the project has changed meanwhile, nothing is put back: the current project and the backup both stay, and the answer names them.
-- `offline_edit` looks again whether a project is open in Logic right before it replaces the file. If that cannot be read, it refuses and changes nothing.
+- `offline_edit` with `owned: true` no longer edits your project in place. It edits and verifies a copy, then exchanges the two in one step, and your previous project stays beside it as the backup. In 3.22.0 and 3.23.0, work saved into the project while the edit was being verified could be lost. Now that work stays in your project and the edit is refused. Edits with a `destination` were always made in a copy.
+- `offline_edit` refuses a project whose alternative or `ProjectData` is a link into another project, instead of writing through the link.
 
 ---
 
