@@ -32,6 +32,61 @@ class Probe291Tests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             probe.designated(dict(info, source=names[5]), info["visible"])
 
+    @patch.object(probe, "owned")
+    def test_hidden_view_reacquires_switch_and_checks_saved_order(self, owned):
+        saved = [f"Session {i}" for i in range(32)]
+        visible = saved[:7] + saved[9:]
+        attrs = {"app": dict(AXMenuBar="bar", AXFocusedWindow="project"),
+                 "track": dict(AXTitle="trackMenuBar"),
+                 "leaf": dict(AXRole="AXMenuItem", AXTitle="toggleHideViewMenuItem", AXEnabled=1)}
+        for value in (0, 1):
+            attrs[value] = dict(AXRole="AXCheckBox", AXDescription="trackHiddenViewControl", AXValue=value)
+        for after, switch in [(saved, 1), (visible, 0), (saved[::-1], 1), (saved, 0)]:
+            presses = []
+            it = SimpleNamespace(app=lambda: "app", window=lambda: "project",
+                get=lambda node, key: attrs[node].get(key),
+                L=SimpleNamespace(matches=lambda a, b: a == b),
+                ax=SimpleNamespace(walk=lambda *_: [(switch if presses else 0, 0)],
+                    children=lambda node: dict(bar=["track"], track=["menu"], menu=["leaf"])[node],
+                    perform=lambda node, action: presses.append((node, action))),
+                read_tracks=lambda: after, note=lambda **kwargs: None)
+            with patch.object(probe.time, "monotonic", side_effect=[0, 6, 7]):
+                if after == saved and switch:
+                    self.assertEqual(probe.reveal_headers(it, saved), saved)
+                else:
+                    with self.assertRaisesRegex(RuntimeError, "Toggle Hide View"):
+                        probe.reveal_headers(it, saved)
+            self.assertEqual(presses, [("leaf", "AXPress")])
+
+    @patch.object(probe, "owned")
+    def test_peer_setup_uses_actual_shared_fixture_index(self, owned):
+        def select(it, name):
+            self.assertEqual(name, "Session 002")
+            return 2
+        presses = []
+        attrs = dict(app=dict(AXMainWindow="project"), area=dict(AXSelectedChildren=["peer"]),
+                     peer=dict(AXParent="area"), input=dict(AXRole="AXButton", AXParent="peer"),
+                     menu=dict(AXRole="AXMenu", AXParent="area"), parent=dict(AXTitle="Bus"),
+                     item=dict(AXRole="AXMenuItem", AXTitle="Bus 5", AXEnabled=1))
+        def children(node):
+            return dict(area=["menu"] if len(presses) == 1 else [], peer=["input"], menu=["parent"])[node]
+        it = SimpleNamespace(names={"track0": "Session 001", "track1": "Session 002"},
+            window=lambda: "project", app=lambda: "app", project_mixers=lambda w: ["area"],
+            get=lambda node, key: attrs[node].get(key), front=lambda: "logic",
+            L=SimpleNamespace(LOGIC_BUNDLE="logic", matches=lambda title, key: title == "Bus"),
+            target_strip=lambda index, area: ("peer" if index == 1 else "source", {"input": "Input 1"}, []),
+            ax=SimpleNamespace(children=children, frame=lambda e: (10, 20, 60, 20),
+                               walk=lambda *_: [("item", 2)], perform=lambda e, a: presses.append(e)),
+            read_tracks_selected=lambda: [2], slot_kinds=lambda rows: ["input"], overlays=lambda: [],
+            input_bus_leaf=lambda title, n: title == f"Bus {n}", popup_windows=lambda: [],
+            note=lambda **kwargs: None, read_strip=lambda i, field: probe.BUS if i == 1 else None)
+        with patch.dict("sys.modules", session_fixture=SimpleNamespace(select_track=select)):
+            with self.assertRaisesRegex(RuntimeError, "peer header moved"):
+                probe.prepare_peer_input(it, 0)
+            self.assertEqual(presses, [])
+            probe.prepare_peer_input(it, 2)
+            self.assertEqual(presses, ["input", "item"])
+
     def test_live_census_moves_occupied_row_and_rejects_stale_ordinals(self):
         empty = dict(AXRole="AXButton", kind="send")
         group = dict(AXRole="AXGroup", kind="other", children=[

@@ -76,7 +76,8 @@ def wait_for(read, limit=4):
         if value:
             return value
         time.sleep(.08)
-    raise RuntimeError("AX observation timed out")
+    caller = traceback.extract_stack(limit=2)[0]
+    raise RuntimeError(f"AX observation timed out at {Path(caller.filename).name}:{caller.lineno} {caller.line}")
 
 
 def strip(it, i):
@@ -203,6 +204,89 @@ def designated(info, tracks):
         require(saved.count(name) == tracks.count(name) == 1, name)
         indices.append(tracks.index(name))
     return indices
+
+
+def reveal_headers(it, saved):
+    def switches():
+        return [it.get(e, "AXValue") for e, _ in it.ax.walk(it.window(), 12)
+                if it.get(e, "AXRole") == "AXCheckBox"
+                and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0], "trackHiddenViewControl")]
+
+    owned(it)
+    require(switches() == [0], "expected one inactive hidden view switch")
+    bar = it.get(it.app(), "AXMenuBar")
+    track, = [e for e in it.ax.children(bar) if it.L.matches(it.get(e, "AXTitle"), "trackMenuBar")]
+    leaf, = [e for menu in it.ax.children(track) for e in it.ax.children(menu)
+             if it.get(e, "AXRole") == "AXMenuItem" and it.L.matches(it.get(e, "AXTitle"), "toggleHideViewMenuItem")]
+    require(it.get(it.app(), "AXFocusedWindow") == it.window() and it.get(leaf, "AXEnabled") == 1,
+            "Toggle Hide View unavailable")
+    status = it.ax.perform(leaf, "AXPress")
+    end = time.monotonic() + 5
+    while True:
+        tracks = it.read_tracks()
+        if tracks == saved or time.monotonic() >= end:
+            values = switches()
+            it.note(hidden_view=dict(press_status=status, switches=values, headers=tracks))
+            if tracks == saved and values == [1]:
+                return tracks
+            if time.monotonic() >= end:
+                raise RuntimeError(f"Toggle Hide View AXPress={status}, switches={values}, headers={tracks}")
+        time.sleep(.12)
+
+
+def prepare_peer_input(it, peer):
+    # The mixed fixture shares a strip and the designated receiver is not track zero.
+    from session_fixture import select_track
+    owned(it)
+    require(select_track(it, it.names["track1"]) == peer, "peer header moved")
+    area, = it.project_mixers(it.window())
+    row, fields, _ = it.target_strip(1, area)
+    children = it.ax.children(row)
+    button, = [e for e, kind in zip(children, it.slot_kinds(children))
+               if kind == "input" and it.get(e, "AXRole") == "AXButton"]
+
+    frame = it.ax.frame(button)
+    window = it.window()
+
+    def held():
+        return (it.front() == it.L.LOGIC_BUNDLE and it.window() == window and it.get(it.app(), "AXMainWindow") == window
+                and list(it.project_mixers(window)) == [area] and it.read_tracks_selected() == [peer]
+                and frame and it.ax.frame(button) == frame
+                and list(it.get(area, "AXSelectedChildren") or []) == [row]
+                and it.get(row, "AXParent") == area and it.get(button, "AXParent") == row
+                and button in it.ax.children(row))
+
+    def menus():
+        return [e for e in it.ax.children(area) if it.get(e, "AXRole") == "AXMenu"]
+
+    require(fields["input"] and fields["input"] not in (BUS, OTHER) and held() and not menus() and not it.overlays(),
+            "peer input setup lost custody")
+    status = it.ax.perform(button, "AXPress")
+    it.note(peer_input_open=dict(index=peer, status=status, frame=it.ax.frame(button)))
+    menu, = wait_for(menus)
+
+    def attached():
+        rect = it.ax.frame(menu)
+        if not rect or menus() != [menu] or it.get(menu, "AXParent") != area or not held():
+            return False
+        x, y, w, h = frame
+        left, top, width, height = rect
+        return (min(w, h, width, height) > 0 and left <= x + w and x <= left + width
+                and top <= y + h and y <= top + height)
+
+    try:
+        require(attached(), "input popup not attached to peer")
+        parent, = [e for e in it.ax.children(menu)
+                   if it.L.matches(it.get(e, "AXTitle"), "outputPopupBusSubmenuTitle")]
+        item, = [e for e, _ in it.ax.walk(parent, 4) if it.get(e, "AXRole") == "AXMenuItem"
+                 and it.input_bus_leaf(it.get(e, "AXTitle") or "", BUS["number"])]
+        require(it.get(item, "AXEnabled") == 1 and attached(), "peer input menu changed")
+        it.ax.perform(item, "AXPress")
+    finally:
+        if menus() == [menu] and attached():
+            it.ax.perform(menu, "AXCancel")
+        wait_for(lambda: not menus() and not it.popup_windows())
+    wait_for(lambda: it.read_strip(1, "input") == BUS)
 
 
 def send_ordinal(it, slots, creating=False):
@@ -339,15 +423,9 @@ def exercise(it, results, info):
     tracks = it.read_tracks()
     designated(info, tracks)
     visible = len(tracks)
-    toggle, = [e for e, _ in it.ax.walk(it.window(), 12)
-               if it.get(e, "AXRole") == "AXCheckBox"
-               and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0], "trackHiddenViewControl")]
-    require(it.get(toggle, "AXValue") == 0, "unexpected hidden view")
-    it.ax.perform(toggle, "AXPress")
     saved = [row["name"] for row in info["rows"]]
-    wait_for(lambda: it.read_tracks() == saved)
-    tracks = it.read_tracks()
-    check("population32", tracks == saved and it.get(toggle, "AXValue") == 1, [visible, tracks])
+    tracks = reveal_headers(it, saved)
+    check("population32", tracks == saved, [visible, tracks])
     source, peer = (tracks.index(info[key]) for key in ("source", "peer"))
     it.names.update(track0=info["source"], track1=info["peer"])
     select_mode(it, "mixerPresentationAll")
@@ -358,11 +436,7 @@ def exercise(it, results, info):
     owned(it)
     require(output(it) == STEREO and it.read_strip(0, "sends") == [], it.strip(strip(it, 0)))
     require(all(s["input"] not in (BUS, OTHER) for s in it.strips()), "reserved bus already occupied")
-    it.names["track0"] = tracks[peer]
-    try:
-        it.prepare_bus_input()
-    finally:
-        it.names["track0"] = tracks[source]
+    prepare_peer_input(it, peer)
     inverse = write("input-change", "set_input_bus_verified", dict(target_ref=reference(peer),
                     replace_existing=True, expected_current=BUS, destination=OTHER),
                     lambda: it.read_strip(1, "input"), OTHER)
