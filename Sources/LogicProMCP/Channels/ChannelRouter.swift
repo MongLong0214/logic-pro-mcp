@@ -68,6 +68,37 @@ actor ChannelRouter {
     }
 
     private var channels: [ChannelID: any Channel] = [:]
+    private var selectionChanged = false
+
+    // No implicit edit may inherit the accidental landing of an MCU Select.
+    static func inheritsSelection(_ operation: String, _ params: [String: String]) -> Bool {
+        if operation == "track.stack" {
+            switch params["action"] {
+            case "read": return false
+            case "create": return params["indices"]?.isEmpty != false
+            case "flatten": return params["stack_index"]?.isEmpty != false
+            default: return true
+            }
+        }
+        if ["index", "track", "track_index", "target_ref", "track_ref", "region_ref"].contains(where: {
+            params[$0]?.isEmpty == false
+        }) { return false }
+        switch operation {
+        case "track.select", "track.get_tracks", "track.get_selected", "track.sort_verified",
+             "edit.undo", "edit.redo", "region.get_regions", "mixer.get_state", "mixer.bank",
+             "mixer.set_master_volume", "plugin.scan_presets": return false
+        case "track.create_audio", "track.create_instrument", "track.create_external_midi", "track.create_drummer":
+            return false
+        case "midi.send_note", "midi.send_chord", "midi.play_sequence", "midi.send_cc", "midi.send_program_change",
+             "midi.send_pitch_bend", "midi.send_aftertouch", "midi.send_sysex",
+             "transport.record", "transport.capture_recording", "mmc.record_strobe",
+             "midi.step_input", "midi.import_file", "chord.write": return true
+        default:
+            return ["track.", "edit.", "region.", "mixer.", "plugin.", "automation.", "note."].contains {
+                operation.hasPrefix($0)
+            }
+        }
+    }
     /// #1692: a continuous wind this router's MCU started. Per router (one per server), so a wind
     /// on one server never changes how another one's Stop runs.
     nonisolated let windState = TransportWindState()
@@ -426,6 +457,12 @@ actor ChannelRouter {
             return .error("Unknown operation: \(operation)")
         }
 
+        if selectionChanged && Self.inheritsSelection(operation, params) {
+            return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
+                hint: "The previous Select changed the selection. Verify a track with tracks.select first.",
+                extras: ["operation": operation, "write_attempted": false, "reason": "selection_changed"]))
+        }
+
         // An explicit Mackie request must never fall through to a different writer (#862).
         let configuredChain: [ChannelID]
         if operation == "transport.stop", stopRequiresPlaybackRead {
@@ -727,6 +764,12 @@ actor ChannelRouter {
             } else if channelID == .mcu {
                 result = result.reportingAXRefusal(axRefusal)
             }
+            if operation == "track.select", channelResultIsVerified(result) {
+                selectionChanged = false
+            } else if channelID == .mcu, let body = decodedJSONObject(result.message),
+                      body["selection_restored"] as? Bool == false {
+                selectionChanged = true
+            }
             executedChannelCount += 1
             var completedAttributes = [
                 "channel": channelID.rawValue,
@@ -819,7 +862,7 @@ actor ChannelRouter {
         return fields["operation"] as? String == "track.select"
             && fields["write_attempted"] as? Bool == true
             && fields["selection_probe_attempted"] as? Bool == true
-            && fields["selection_before"] as? Int != nil
+            && (fields["selection_before"] as? Int != nil || (fields["selection_before_tracks"] as? [Int])?.isEmpty == false)
             && fields["selection_restored"] as? Bool == true
     }
 
