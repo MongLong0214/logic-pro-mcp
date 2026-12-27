@@ -803,7 +803,7 @@ struct SemanticOracleCensusTests {
             "target_identity": ["track_index": 16, "track_name": "Piano", "insert_index": 0, "plugin_id": "logic.stock.effect.channel_eq"],
             "param": "peak_1_gain", "unit": "mcu_raw_ax_value", "requested_raw": 241, "before_raw": 240, "observed_raw": 241,
             "controller_gain_cell": "+0.0dB", "peer_gains_raw": [230], "lcd_name_matches": true,
-            "selection_restored": true, "strip": 0, "selection_probe_observed": 16, "window_before": first, "write_attempted": true,
+            "selection_restored": true, "strip": 0, "mixer_position": 16, "selection_probe_observed": 16, "window_before": first, "write_attempted": true,
             "requested_step_windows": [middle, last], "window_after": last,
             "bank_presses_sent": 2, "upper_row_writes_observed": 2,
         ]
@@ -817,6 +817,11 @@ struct SemanticOracleCensusTests {
             return oracle.evaluate(responseData: data, readbackData: reading) == true
         }
         #expect(try accepts(receipt, ax))
+        var shifted = receipt
+        shifted["mixer_position"] = 8
+        shifted["bank_presses_sent"] = 1
+        shifted["requested_step_windows"] = [last]
+        #expect(try accepts(shifted, ax))
         #expect(try !accepts(receipt, [:]))
         for change: [String: Any] in [["observed_raw": 240], ["target_identity": ["track_index": 8]]] {
             let other = ax.merging(change, uniquingKeysWith: { _, new in new })

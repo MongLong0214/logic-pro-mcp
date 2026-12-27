@@ -331,7 +331,7 @@ def exercise(it, point, target):
         ok = (bool(progressed) and refused and reply.get("error") == "target_identity_mismatch"
               and reply.get("hint") == "Peak 1 Gain is not unique across Channel EQ strips"
               and reply.get("write_attempted") is False and presses == walk
-              and before[17] == before[18])
+              and before[17] == before[18] and reply.get("lcd_name_matches") is False)
         if ok:
             ok = (banks[1][1] == banks[1][2] == names[18] if point == "ambiguous-prefix"
                   else banks[1][2] == "StdGrn" != names[18][:6])
@@ -339,6 +339,7 @@ def exercise(it, point, target):
         expected[target] = wanted
         turn = "B01201" if wanted > before[target] else "B01241"
         ok = (bool(progressed) and not refused and reply.get("state") == "A"
+              and reply.get("lcd_name_matches") is (not point.startswith("twin-") and point != "undo-stale")
               and raw == before[target] and list(before.values()).count(raw) == 1
               and presses in (walk + ["902B7F", push, turn], walk + ["902B7F", "902C7F", turn]))
         if point.startswith("twin-"):
@@ -347,6 +348,7 @@ def exercise(it, point, target):
                 controller_raw=raw, page=page, assignment=display, refused=refused, hint=reply.get("hint"))
     if point == "undo-stale":
         seen["stale_reproduced"] = len(banks) == 2 and banks[1][2] == moved[target][:6] != names[target][:6]
+        ok = ok and seen["stale_reproduced"]
     it.note(point=point, **seen)
     return ok and expected == after and restored and it.read_tracks() == names and it.listener.poll() is None, seen
 
@@ -460,8 +462,6 @@ def main():
             results[POINTS[-1]] = False, f"{results.get(POINTS[-1])}, cleanup failed {failure(it, exc)}"
         it.record.close()
     for point, (ok, seen) in results.items():
-        if point == "undo-stale" and ok and not seen["stale_reproduced"]:
-            point = "undo-refreshed"
         print(f"PASS {point}" if ok else f"FAIL {point} {str(seen).replace(chr(10), ' ')}")
     passed = sum(bool(ok) for ok, _ in results.values())
     print(f"RESULT {passed}/{len(POINTS)}")

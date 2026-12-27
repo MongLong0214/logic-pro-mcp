@@ -212,7 +212,7 @@ struct MCUBankPublicPathTests {
 private actor PluginSurface862: MCUTransportProtocol {
     enum Fault: CaseIterable, Sendable {
         case changedValue, wrongDocument, switched, split, replacedSlot, lostSlotAfterWrite, restoreFailed
-        case lateTrackOverlay, stuckTrackOverlay
+        case lateTrackOverlay, stuckTrackOverlay, missThenUser, delayedSelection, shifted
         case twin, staleName, emptyInsertPage, equalGain, unknownPeer, wrongGain, missingGain
         case nonadjacent, cancelAfterPan, reordered, emptyStart, selectToast, translatedToast, stuckToast, wrongReturn, transientRebank
         case none, duplicate, offscreen, wrongCell, missing, partial, staleInsert, rebank, wrongTrack
@@ -240,7 +240,17 @@ private actor PluginSurface862: MCUTransportProtocol {
         await draw(fault == .wrongReturn ? "T00019" : "T00018", offset: 14)
         await draw("+0.0dB", offset: 70)
     }
+    var header: Int { fault == .shifted && selection == 18 ? 19 : selection }
+    var sampledAnchor = false
     var selection = 18
+    func membership() -> MCUChannel.Membership {
+        if fault == .delayedSelection && selection == 18 && !pushed && restoreCalls == 0 {
+            if !sampledAnchor { sampledAnchor = true; return .init(headers: [0], strips: [0]) }
+        }
+        let seen = selection
+        if fault == .missThenUser && seen == 10 { selection = 3 }
+        return .init(headers: [fault == .shifted && seen == 18 ? 19 : seen], strips: [seen])
+    }
     var channel: MCUChannel?
     var parameterMessages = [[UInt8]]()
     var pushed = false
@@ -250,7 +260,7 @@ private actor PluginSurface862: MCUTransportProtocol {
     var restoreCalls = 0
     func front() -> Bool { fault != .wrongDocument && !(fault == .switched && pushed) }
     func originalSelected() -> Bool {
-        selection == 18 && fault != .split && !(fault == .restoreFailed && pushed)
+        selection == 18 && !(fault == .delayedSelection && pushed && restoreCalls == 0) && fault != .split && !(fault == .restoreFailed && pushed)
             && !(fault == .reordered && pushed)
     }
     func restore() async -> Bool {
@@ -324,7 +334,8 @@ private actor PluginSurface862: MCUTransportProtocol {
             await draw(lcdRow(MCUChannel.eqPage))
             await draw("0.0 dB", offset: 70)
         } else if bytes == MCUProtocol.encodeButton(.select, strip: 2, on: true) {
-            selection = fault == .wrongTrack ? 10 : 18
+            selection = fault == .wrongTrack || fault == .missThenUser ? 10 : 18
+            await channel?.handleFeedback(.noteOn(channel: 0, note: 0x1A, velocity: 127))
             if fault == .rebank { await draw(bank1Row) }
             if recorded {
                 if fault == .transientRebank {
@@ -398,7 +409,7 @@ extension MCUBankPublicPathTests {
             let recorded = await surface.recorded
             let cache = StateCache()
             let channel = MCUChannel(transport: surface, cache: cache, axReadback: .init(
-                readSelectedTrack: { await surface.selection }, selectTrack: {
+                readSelectedTrack: { await surface.header }, selectTrack: {
                     await surface.select($0) ? .success(HonestContract.encodeStateA()) : .notSent("AX refused")
                 }
             ), pluginTarget: { _, _, _ in
@@ -412,7 +423,8 @@ extension MCUBankPublicPathTests {
                       },
                       selected: { await surface.selected() }, read: { await surface.reading() },
                       front: { await surface.front() }, originalSelected: { await surface.originalSelected() },
-                      restore: { await surface.restore() })
+                      restore: { await surface.restore() }, mixerPosition: 18,
+                      membership: { await surface.membership() })
             }, sleep: { duration in
                 await surface.tick(duration)
                 if fault == .cancelAfterPan { withUnsafeCurrentTask { $0?.cancel() } }
@@ -421,13 +433,22 @@ extension MCUBankPublicPathTests {
             let router = ChannelRouter()
             await router.register(channel)
             let request = Task { await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: "set_param_verified",
-                params: ["track": .int(18), "insert": .int(0),
+                params: ["track": .int(fault == .shifted ? 19 : 18), "insert": .int(0),
                          "plugin": .string("Channel EQ"), "param": .string("peak_1_gain"),
                          "value": .int(fault == .twin ? 251 : 241), "unit": .string("mcu_raw_ax_value"), "mode": .string("duplicate_applyback"),
                          "project_expected_path": .string("/tmp/862.logicx")], router: router, cache: cache) }
             let result = await request.value
             let body = try envelope(result)
             let sent = await surface.parameterMessages
+            if fault == .missThenUser {
+                #expect(await surface.selection == 3)
+                #expect(await surface.restoreCalls == 0)
+                #expect(sent.isEmpty)
+                #expect(body["state"] as? String == "B")
+                #expect(body["reason"] as? String == "selection_changed")
+                #expect(body["observed_selected_track"] as? Int == 3)
+                continue
+            }
             #expect(await surface.selection == 18)
             if fault == .wrongDocument || fault == .split {
                 #expect(await surface.commands.isEmpty)
@@ -452,12 +473,20 @@ extension MCUBankPublicPathTests {
             if fault == .lateTrackOverlay { #expect(body["window_before"] as? String == bank0Row) }
             if fault == .stuckTrackOverlay { #expect(!(await surface.commands.contains(bankRightPress))) }
             if fault == .emptyInsertPage { #expect(!(await surface.pushed)) }
+            if [PluginSurface862.Fault.duplicate, .wrongCell, .offscreen, .equalGain, .staleName, .twin, .none].contains(fault) {
+                let matches = try #require(body["lcd_name_matches"] as? Bool)
+                if fault == .equalGain || fault == .none {
+                    #expect(matches)
+                } else {
+                    #expect(!matches)
+                }
+            }
             if fault == .equalGain {
                 #expect(await surface.commands.contains(MCUProtocol.encodeButton(.select, strip: 2, on: true)))
                 #expect(body["hint"] as? String == "Peak 1 Gain is not unique across Channel EQ strips")
             }
             let verified = [PluginSurface862.Fault.twin, .staleName, .emptyInsertPage, .none,
-                            .selectToast, .translatedToast, .lateTrackOverlay].contains(fault)
+                            .selectToast, .translatedToast, .lateTrackOverlay, .delayedSelection, .shifted].contains(fault)
             if verified || fault == .ignoredWrite || fault == .restoreFailed || fault == .lostSlotAfterWrite {
                 #expect(sent == [[0xB0, 0x12, 1]], "\(body)")
                 var last = recorded ? "T00016 T00017 T00018 T00019 T00020 T00021 T00022 T00023 "

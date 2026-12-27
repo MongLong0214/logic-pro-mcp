@@ -651,6 +651,7 @@ actor LogicProServer {
         self.mcuChannel = MCUChannel(
             transport: mcuTransport, cache: cache, axReadback: mcuAXReadback,
             stripNames: { AXLogicProElements.trackNames() },
+            selectBinding: MCUChannel.SelectBinding.live,
             mmcSend: { bytes in
                 do { try await midiEngine.sendSysEx(bytes); return true } catch { return false }
             }
