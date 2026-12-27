@@ -126,23 +126,30 @@ def prepare(it):
 
 
 def bank_cells(data):
-    # Decode the incoming SysEx independently. A target cell must be fully
-    # refreshed after its own press, not assembled from an older bank.
+    # Logic sends deltas. Carry unchanged characters across presses, but
+    # require all six target bytes anew and freeze each bank before Select.
+    display = [None] * 56
     banks = []
-    current = None
-    for line in data.splitlines():
+    fresh = set()
+    banking = False
+    for line in data.splitlines() + [b"TX862 end"]:
         if line.startswith(b"TX862 "):
-            current = [None] * 56 if line == b"TX862 47" else None
-            if current is not None:
-                banks.append(current)
-        if current is None or not line.startswith(b"LCD862 "):
+            if banking:
+                row = display.copy()
+                if not fresh.issuperset(range(14, 20)):
+                    row[14:20] = [None] * 6
+                banks.append(row)
+            banking = line == b"TX862 47"
+            fresh.clear()
+        if not line.startswith(b"LCD862 "):
             continue
         raw = base64.b64decode(line[7:], validate=True)
         if raw[:6] != bytes.fromhex("F00000661412") or raw[-1] != 247:
             raise ValueError("invalid Mackie LCD packet")
         for index, byte in enumerate(raw[7:-1], raw[6]):
             if index < 56:
-                current[index] = chr(byte) if 32 <= byte <= 126 else None
+                display[index] = chr(byte) if 32 <= byte <= 126 else None
+                fresh.add(index)
     return [["".join(row[i:i+6]).strip() if None not in row[i:i+6] else None
              for i in range(0, 56, 7)] for row in banks]
 
@@ -223,6 +230,8 @@ def measure(it, point):
         ok = (bool(progressed) and banks[1][2] == names[TARGET] and not refused and reply.get("state") == "A" and
               presses == ["902F7F", "902F7F", "901A7F", "90227F", "B01201" if wanted > before[TARGET] else "B01241"])
     seen = dict(before=before, after=after, selection_restored=restored, midi=wire, lcd=banks, refused=refused, hint=reply.get("hint"))
+    if point == "undo-stale" and len(banks) == 2 and banks[1][2] == names[TARGET]:
+        seen["setup"] = "Logic refreshed the target name after Undo; stale LCD not reproduced"
     it.note(point=point, **seen)
     return ok and expected == after and restored and it.read_tracks() == names and it.listener.poll() is None, seen
 

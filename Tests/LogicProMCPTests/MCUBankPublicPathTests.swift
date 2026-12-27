@@ -212,11 +212,24 @@ struct MCUBankPublicPathTests {
 private actor PluginSurface862: MCUTransportProtocol {
     enum Fault: CaseIterable, Sendable {
         case changedValue, wrongDocument, switched, split, replacedSlot, lostSlotAfterWrite, restoreFailed
-        case nonadjacent, cancelAfterPan, reordered, emptyStart
+        case nonadjacent, cancelAfterPan, reordered, emptyStart, selectToast, translatedToast, stuckToast, wrongReturn, transientRebank
         case none, duplicate, offscreen, wrongCell, missing, partial, staleInsert, rebank, wrongTrack
         case wrongMixer, stalePage, lostAfterPush, ignoredWrite, assignmentRebank, partialPage
     }
     let fault: Fault
+    var recorded: Bool {
+        [Fault.selectToast, .translatedToast, .stuckToast, .wrongReturn, .transientRebank].contains(fault)
+    }
+    var waitingForName = false
+    var ticks = 0
+    func tick(_ duration: Duration) async {
+        guard waitingForName, duration == .milliseconds(50) else { return }
+        ticks += 1
+        guard ticks == 2, fault != .stuckToast else { return }
+        waitingForName = false
+        await draw(fault == .wrongReturn ? "T00019" : "T00018", offset: 14)
+        await draw("+0.0dB", offset: 70)
+    }
     var selection = 18
     var channel: MCUChannel?
     var parameterMessages = [[UInt8]]()
@@ -249,7 +262,7 @@ private actor PluginSurface862: MCUTransportProtocol {
         await draw(bank2Row)
     }
     func selected() -> Bool {
-        selection == 18 && fault != .wrongMixer && fault != .replacedSlot && !(fault == .reordered && pushed) && !(pushed && fault == .lostAfterPush)
+        !waitingForName && selection == 18 && fault != .wrongMixer && fault != .replacedSlot && !(fault == .reordered && pushed) && !(pushed && fault == .lostAfterPush)
     }
     func select(_ track: Int) async -> Bool {
         selection = track
@@ -270,6 +283,10 @@ private actor PluginSurface862: MCUTransportProtocol {
             bank += 1
             if fault == .changedValue { raw = 241 }
             if bank == 1 { await draw(bank1Row); return }
+            if recorded {
+                await draw("T00016 T00017 T00018 T00019 T00020 T00021 T00022 T00023 ")
+                return
+            }
             var names = bank2Names
             names[2] = "PianoA"
             switch fault {
@@ -286,6 +303,22 @@ private actor PluginSurface862: MCUTransportProtocol {
         } else if bytes == MCUProtocol.encodeButton(.select, strip: 2, on: true) {
             selection = fault == .wrongTrack ? 10 : 18
             if fault == .rebank { await draw(bank1Row) }
+            if recorded {
+                if fault == .transientRebank {
+                    await draw("T00009", offset: 7)
+                    await draw("T00017", offset: 7)
+                }
+                // Logic 13.0 recorded two overlays on the upper and lower third cells.
+                if fault == .selectToast {
+                    await draw("Select", offset: 14)
+                    await draw("T00018", offset: 70)
+                    await draw("T00018", offset: 14)
+                    await draw("+0.0dB", offset: 70)
+                }
+                await draw(fault == .translatedToast ? "Wahlen" : "Select", offset: 14)
+                await draw("T00018", offset: 70)
+                waitingForName = true
+            }
         } else if bytes == [0x90, 0x22, 127] {
             pushed = true
             if fault == .partialPage { await draw("Pea1Ga ", offset: 14) }
@@ -333,17 +366,19 @@ extension MCUBankPublicPathTests {
     @Test func pluginEditRequiresFreshOrderedWindowsAndPhysicalSelection() async throws {
         for fault in PluginSurface862.Fault.allCases {
             let surface = PluginSurface862(fault)
+            let recorded = await surface.recorded
             let cache = StateCache()
             let channel = MCUChannel(transport: surface, cache: cache, axReadback: .init(
                 readSelectedTrack: { await surface.selection }, selectTrack: {
                     await surface.select($0) ? .success(HonestContract.encodeStateA()) : .notSent("AX refused")
                 }
             ), pluginTarget: { _, _, _ in
-                .init(name: "PianoA", otherNames: fault == .offscreen ? ["PianoA Two"] : [],
+                .init(name: recorded ? "T00018" : "PianoA", otherNames: fault == .offscreen ? ["PianoA Two"] : [],
                       selected: { await surface.selected() }, read: { await surface.reading() },
                       front: { await surface.front() }, originalSelected: { await surface.originalSelected() },
                       restore: { await surface.restore() })
-            }, sleep: { _ in
+            }, sleep: { duration in
+                await surface.tick(duration)
                 if fault == .cancelAfterPan { withUnsafeCurrentTask { $0?.cancel() } }
             })
             await surface.attach(channel)
@@ -376,10 +411,15 @@ extension MCUBankPublicPathTests {
                 #expect(await surface.commands == [MCUProtocol.encodeButton(.assignPan, on: true),
                                                    MCUProtocol.encodeButton(.assignPan, on: false)])
             }
-            if fault == .none || fault == .ignoredWrite || fault == .restoreFailed || fault == .lostSlotAfterWrite {
+            if fault == .stuckToast { #expect(await surface.ticks == 60) }
+            if fault == .wrongReturn { #expect(await surface.ticks == 2) }
+            let verified = fault == .none || fault == .selectToast || fault == .translatedToast
+            if verified || fault == .ignoredWrite || fault == .restoreFailed || fault == .lostSlotAfterWrite {
                 #expect(sent == [[0xB0, 0x12, 1]], "\(body)")
-                #expect(body["requested_step_windows"] as? [String] == [bank1Row, bank2Row.replacingOccurrences(of: "Piano  ", with: "PianoA ")])
-                #expect(body["state"] as? String == (fault == .none ? "A" : "B"))
+                let last = recorded ? "T00016 T00017 T00018 T00019 T00020 T00021 T00022 T00023 "
+                    : bank2Row.replacingOccurrences(of: "Piano  ", with: "PianoA ")
+                #expect(body["requested_step_windows"] as? [String] == [bank1Row, last])
+                #expect(body["state"] as? String == (verified ? "A" : "B"))
             } else {
                 #expect(sent.isEmpty, "\(fault)")
                 if ![PluginSurface862.Fault.stalePage, .partialPage, .lostAfterPush, .changedValue, .switched, .reordered].contains(fault) {
