@@ -3424,6 +3424,32 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     }.count == confirmCount)
 }
 
+@Test func exclusiveHeaderWithoutMixerRequiresCompleteSelection() {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(600), window = builder.element(601), rail = builder.element(602)
+    let first = builder.element(603), second = builder.element(604)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    builder.setRole(window, kAXWindowRole as String)
+    builder.setAttribute(window, kAXTitleAttribute as String, "Session - Tracks")
+    builder.setChildren(window, [rail])
+    builder.setRole(rail, kAXListRole as String)
+    builder.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+    builder.setChildren(rail, [first, second])
+    for header in [first, second] {
+        builder.setRole(header, kAXLayoutItemRole as String)
+        builder.setChildren(header, [])
+    }
+    builder.setAttribute(first, kAXSelectedAttribute as String, true)
+    let runtime = builder.makeLogicRuntime(appElement: app)
+    #expect(!ControlSelection.mixerTargets(0, runtime: runtime, allowAbsent: true))
+    builder.setAttribute(second, kAXSelectedAttribute as String, true)
+    #expect(!ControlSelection.mixerTargets(0, runtime: runtime, allowAbsent: true))
+    builder.setAttribute(second, kAXSelectedAttribute as String, false)
+    #expect(ControlSelection.mixerTargets(0, runtime: runtime, allowAbsent: true))
+    #expect(!ControlSelection.mixerTargets(0, runtime: runtime))
+    #expect(!ControlSelection.mixerTargets(1, runtime: runtime, allowAbsent: true))
+}
+
 @Test func testAccessibilityChannelAXBackedTrackSelectVerifiesReadbackWhenSelectionMetadataExists() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(600)

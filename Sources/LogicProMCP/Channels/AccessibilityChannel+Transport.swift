@@ -624,6 +624,7 @@ extension AccessibilityChannel {
     static func defaultSetCycleRange(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
+        allowWrite: Bool = true,
         runFallback: @escaping @Sendable (String, String) -> Bool = runCycleRangeFallbackScript
     ) -> ChannelResult {
         guard let startStr = params["start"], let endStr = params["end"] else {
@@ -637,6 +638,17 @@ extension AccessibilityChannel {
         let startPos = startStr.contains(".") ? startStr : "\(startStr).1.1.1"
         let endPos = endStr.contains(".") ? endStr : "\(endStr).1.1.1"
         let requested = cycleRangeRequested(start: startPos, end: endPos)
+
+        guard allowWrite else {
+            return .error(HonestContract.encodeStateC(
+                error: .notImplemented,
+                hint: "Logic 13 exposes no verified numeric locator pair. No locator was changed.",
+                extras: ["operation": "transport.set_cycle_range", "write_attempted": false,
+                         "safe_to_retry": false, "terminal": true, "requested": requested,
+                         "observed": cycleRangeObserved(start: nil, end: nil),
+                         "scanned_landmarks": cycleRangeLandmarks(runtime: runtime)]
+            ))
+        }
 
         // #1677 review (CB-05): a refused Control Bar lookup writes nothing on any route.
         if case .refused(let reason) = AXLogicProElements.controlBarResolution(runtime: runtime) {

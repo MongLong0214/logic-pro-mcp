@@ -4335,13 +4335,13 @@ extension AccessibilityChannel {
         return selectionStatesAreExclusive(states, index: index)
     }
 
-    /// Skipping Select requires a visible singleton in both views.
+    /// Skipping Select requires an exclusive header and agreement from any visible Mixer.
     static func isNotSelectedAlone(_ header: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
         guard let rail = ToggleSelection(runtime: runtime),
               let index = rail.headers.firstIndex(where: { CFEqual($0, header) }) else { return true }
         guard selectionStatesAreExclusive(rail.selected, index: index) else { return true }
         if let selected = ExactTrackNameAdapter.coupledStripSelected(for: header) { return !selected }
-        return !ControlSelection.mixerTargets(index, runtime: runtime)
+        return !ControlSelection.mixerTargets(index, runtime: runtime, allowAbsent: true)
     }
 
     /// The same predicate over states already read: the target reads `true` and every other row
@@ -5155,11 +5155,11 @@ extension AccessibilityChannel {
         }
         guard !AXHelpers.controlLookupStopped else { return interrupted() }
         if !selectionStatesAreExclusive(selectionStates, index: index) ||
-            (ControlSelection.pressedTrack != index && !ControlSelection.mixerTargets(index, runtime: runtime)) {
+            (ControlSelection.pressedTrack != index && !ControlSelection.mixerTargets(index, runtime: runtime, allowAbsent: true)) {
             let hasSelectionMetadata = selectionStates.contains(where: { $0 != nil })
             if hasSelectionMetadata { _ = ProcessUtils.activateLogicPro(runtime: processRuntime) }
             guard hasSelectionMetadata, confirmExclusiveSelection(index: index, runtime: runtime,
-                willWrite: { attempted = true }), ControlSelection.mixerTargets(index, runtime: runtime) else {
+                willWrite: { attempted = true }), ControlSelection.mixerTargets(index, runtime: runtime, allowAbsent: true) else {
                 guard !AXHelpers.controlLookupStopped else { return interrupted() }
                 let states = AXLogicProElements.allTrackHeaders(runtime: runtime)
                     .map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }

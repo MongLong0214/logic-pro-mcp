@@ -47,6 +47,7 @@ enum SessionPopulationObservation {
         /// Request-local physical witnesses from a held population with selected-child
         /// agreement or from a verified selection excursion. Never decoded from wire rows.
         var unresolvedSharedHeaders = Set<Int>()
+        var unchangedSelectionHeaders = Set<Int>()
         var selectionAssociations: [AccessibilityChannel.HeldSelectionAssociation.Pair] = []
 
         // Passive association has no selection excursion to undo.
@@ -1544,6 +1545,10 @@ enum SessionPopulationObservation {
                     if request.inspectionReport && request.scope == .wholeProject {
                         if capture.freshPopulation?.unresolvedSharedHeaders.contains(row.trackIndex) == true {
                             missing("shared_header_selection_unverified")
+                            continue
+                        }
+                        if capture.freshPopulation?.unchangedSelectionHeaders.contains(row.trackIndex) == true {
+                            missing("selection_transition_not_observed")
                             continue
                         }
                         let anchored = pairs.contains { $0.source == "held_name_order" }

@@ -158,8 +158,17 @@ enum ControlSelection {
         !headerOnly && AccessibilityChannel.selectionIsExclusive(index: index, runtime: runtime)
     }
 
-    static func mixerTargets(_ index: Int, runtime: AXLogicProElements.Runtime, beforeKey: Bool = false) -> Bool {
-        guard let mixer = Mixer.read(runtime) else {
+    static func mixerTargets(_ index: Int, runtime: AXLogicProElements.Runtime, beforeKey: Bool = false, allowAbsent: Bool = false) -> Bool {
+        guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime) else { return false }
+        let lookup = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime)
+        if case .notFound = lookup {
+            // Never downgrade an existing Mixer loan or a lost linked selection.
+            guard allowAbsent, !beforeKey, selectionLoan == nil, probe?.source.mixer == nil,
+                  let rail = Snapshot.Rail(runtime: runtime), rail.headers.indices.contains(index),
+                  !AXHelpers.controlLookupStopped else { return false }
+            return rail.selected == rail.headers.indices.map { $0 == index }
+        }
+        guard case .found(let owner) = lookup, let mixer = Mixer.read(runtime, window: window, owner: owner) else {
             if beforeKey { Log.info("Toggle key refused: no readable Mixer selection", subsystem: "ax") }
             return false
         }
@@ -208,8 +217,12 @@ enum ControlSelection {
 
         static func read(_ runtime: AXLogicProElements.Runtime) -> Mixer? {
             guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
-                  case .found(let owner) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
-                  let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: owner, runtime: runtime.ax)?.strips,
+                  case .found(let owner) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime) else { return nil }
+            return read(runtime, window: window, owner: owner)
+        }
+
+        static func read(_ runtime: AXLogicProElements.Runtime, window: AXUIElement, owner: AXUIElement) -> Mixer? {
+            guard let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: owner, runtime: runtime.ax)?.strips,
                   case .success(.elements(let children)) = AXHelpers.getAXUIElementArrayRead(
                     owner, kAXSelectedChildrenAttribute as String, runtime: runtime.ax) else { return nil }
             let selected = strips.indices.filter { i in children.contains { CFEqual($0, strips[i]) } }

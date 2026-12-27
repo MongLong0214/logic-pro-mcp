@@ -298,17 +298,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 setCycleRange: {
                     // Keep the old wire name for a typed refusal. An unsupported
                     // operation must never drive the Set Locators dialog.
-                    guard let spec = OperationRegistry.spec(tool: "logic_transport", command: "set_cycle_range"),
-                          spec.availability != .unsupported else {
-                        return .error(HonestContract.encodeStateC(
-                            error: .notImplemented,
-                            hint: "Logic 13 exposes no verified numeric locator pair. No locator was changed.",
-                            extras: ["operation": "transport.set_cycle_range", "write_attempted": false,
-                                     "safe_to_retry": false, "terminal": true]
-                        ))
-                    }
+                    let spec = OperationRegistry.spec(tool: "logic_transport", command: "set_cycle_range")
                     return AccessibilityChannel.defaultSetCycleRange(
-                        params: $0, runtime: logicRuntime, runFallback: runCycleRangeFallback)
+                        params: $0, runtime: logicRuntime, allowWrite: spec != nil && spec?.availability != .unsupported,
+                        runFallback: runCycleRangeFallback)
                 },
                 tracks: { AccessibilityChannel.defaultGetTracks(runtime: logicRuntime) },
                 trackStates: { AccessibilityChannel.defaultGetTrackStates(runtime: logicRuntime) },
@@ -1479,10 +1472,12 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // Population renewal replaces the samples after selection and Select All.
             // Carry the per-header refusal only onto the final held population.
             if population.stable, let association, let tracks = population.tracks {
-                population.unresolvedSharedHeaders = association.unresolvedSharedHeaders.filter { i in
+                func retained(_ i: Int) -> Bool {
                     tracks.indices.contains(i) && association.headers.indices.contains(i)
                         && tracks[i].physicalBinding.map { CFEqual($0.header, association.headers[i]) } == true
                 }
+                population.unresolvedSharedHeaders = association.unresolvedSharedHeaders.filter(retained)
+                population.unchangedSelectionHeaders = association.unchangedSelectionHeaders.filter(retained)
             }
             try SessionPopulationObservation.requireOwnedAcquisition()
             return population
