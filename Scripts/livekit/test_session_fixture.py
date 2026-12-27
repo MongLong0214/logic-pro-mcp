@@ -280,47 +280,48 @@ class SessionFixtureTests(unittest.TestCase):
         self.assertEqual(rows, [("audio", 0, "✓"), ("aux", -25212, None)])
         self.assertEqual([c.args for c in live.ax.perform.call_args_list], [("button", "AXPress"), ("popup", "AXCancel")])
 
-    def test_builder_retries_only_clean_unreadable_focus(self):
-        refusal = dict(state="C", error="unsafe_focus_for_synthetic_key", focus_guard="focus_unreadable",
-                       focus_guard_stage="before_actuation")
-        for fault, calls in ((None, 2), ("persistent", 4), ("editor", 1), ("attempted", 1), ("missing", 1)):
+    def test_rail_hides_mixer_for_clipped_or_unreadable_header_only(self):
+        for y in (0, 80, 110, None):
             live = Mock()
-            live.read_tracks.return_value = ["A", "B"]
-            live.read_tracks_selected.side_effect = [[0], [1]]
-            reply = refusal.copy()
-            if fault == "editor":
-                reply["focus_guard"] = "AXTextField"
-            if fault == "attempted":
-                reply["write_attempted"] = True
-            live.call.side_effect = [(reply, True)] * (4 if fault else 1) + [({}, False)]
-            focus = [] if fault == "missing" else [None, "field"]
+            live.pane.return_value = "button"
+            live.headers.return_value = ["row"]
+            visible = [True]
+            def toggle(op, params):
+                self.assertEqual((op, params["view"]), ("navigate.toggle_view", "mixer"))
+                visible[0] = params["visible"]
+                return {}, False
+            live.call.side_effect = toggle
             def get(e, key):
-                if key == "AXFocusedUIElement":
-                    return focus.pop(0) if focus else (None if fault == "missing" else "field")
-                return {"AXRole": "AXGroup", "AXSubrole": "sub"}[key]
+                if e == "button":
+                    return visible[0]
+                return {"row": "rail", "rail": "viewport", "viewport": "AXScrollArea"}[e]
             live.get.side_effect = get
-            with patch.object(fixture, "owned"), patch.object(fixture, "select_mode"), patch("time.sleep"), \
-                    patch("time.monotonic", side_effect=range(100)):
-                if fault:
-                    with self.assertRaises(RuntimeError):
-                        fixture.select_track(live, "B", retry_focus=True)
-                else:
-                    self.assertEqual(fixture.select_track(live, "B", retry_focus=True), 1)
-                    self.assertEqual(live.note.call_args.kwargs["selection_focus"]["role"], "AXGroup")
-                    self.assertEqual(live.note.call_args.kwargs["selection_focus"]["subrole"], "sub")
-            self.assertEqual(live.call.call_count, calls, fault)
+            live.ax.frame.side_effect = lambda e: (0, 0, 100, 100) if e == "viewport" else (
+                None if y is None else (0, y, 100, 30))
+            with patch.object(fixture, "owned"), fixture.rail_access(live, 0):
+                self.assertEqual(visible[0], y == 0)
+            self.assertTrue(visible[0])
+            self.assertEqual(live.call.call_count, 0 if y == 0 else 2)
+
+    def test_unconfirmed_hidden_mixer_blocks_selection(self):
+        live = Mock()
+        live.get.return_value = 1
+        live.call.return_value = ({}, False)
+        with patch.object(fixture, "owned"), patch("time.monotonic", side_effect=[0, 6]), self.assertRaises(RuntimeError):
+            fixture.select_track(live, "B", rail_only=True)
+        live.call.assert_called_once_with("navigate.toggle_view", dict(view="mixer", visible=False))
 
     def test_tracks_selection_before_share_and_no_direct_fallback(self):
         live = Mock()
         live.read_tracks.return_value = ["A", "B"]
         live.read_tracks_selected.side_effect = [[0], [1], [0]]
         live.call.side_effect = [({}, False), ({"error": "stale"}, True)]
-        with patch.object(fixture, "owned"), patch.object(fixture, "select_mode") as mode:
-            self.assertEqual(fixture.select_track(live, "B", stay_in_tracks=True), 1)
-            mode.assert_called_once_with(live, "mixerPresentationTracks")
+        with patch.object(fixture, "owned"), patch.object(fixture, "set_mixer") as pane:
+            self.assertEqual(fixture.select_track(live, "B", rail_only=True), 1)
+            pane.assert_called_once_with(live, False)
             live.call.assert_called_once_with("tracks.select", {"index": 1})
             with self.assertRaisesRegex(RuntimeError, "stale"):
-                fixture.select_track(live, "B")
+                fixture.select_track(live, "B", rail_only=True)
         live.ax.set.assert_not_called()
 
     def test_selection_requires_exclusive_header_even_if_mixer_agrees(self):
@@ -328,9 +329,9 @@ class SessionFixtureTests(unittest.TestCase):
         live.read_tracks.return_value = ["A", "B"]
         live.read_tracks_selected.return_value = [0, 1]
         live.call.return_value = ({}, False)
-        with patch.object(fixture, "owned"), patch.object(fixture, "select_mode"), \
+        with patch.object(fixture, "owned"), patch.object(fixture, "set_mixer"), \
                 patch("time.monotonic", side_effect=[0, 6]), self.assertRaisesRegex(RuntimeError, "selection"):
-            fixture.select_track(live, "B")
+            fixture.select_track(live, "B", rail_only=True)
         live.ax.set.assert_not_called()
 
     def test_setup_commands_are_unique_in_both_recorded_track_menus(self):

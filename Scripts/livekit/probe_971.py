@@ -3,7 +3,7 @@
 import time
 import uuid
 
-from session_fixture import select_track
+from session_fixture import rail_access, select_track, wait_for
 
 from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, replay, run
 
@@ -93,12 +93,13 @@ def presentation(it, check, info):
             raise RuntimeError("hidden view unreadable")
         return bool(value)
 
-    if not shown():
-        it.press_menu(["trackMenuBar", "toggleHideViewMenuItem"])
-        time.sleep(.5)
-    names = it.read_tracks()
-    if not shown() or names != info["flat_names"] or not all(names) or len(set(names)) != len(names):
-        raise RuntimeError("flat unique-name fixture required")
+    with rail_access(it):
+        if not shown():
+            it.press_menu(["trackMenuBar", "toggleHideViewMenuItem"])
+            wait_for(shown, "hidden track view")
+        names = it.read_tracks()
+        if not shown() or names != info["flat_names"] or not all(names) or len(set(names)) != len(names):
+            raise RuntimeError("flat unique-name fixture required")
     expected = sorted(names, key=str.casefold)
     if names == expected:
         raise RuntimeError("sort needs a nontrivial permutation")

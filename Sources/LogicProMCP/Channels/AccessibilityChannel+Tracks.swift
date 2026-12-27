@@ -2098,13 +2098,14 @@ extension AccessibilityChannel {
         return (viewport, scrollbar)
     }
 
-    private static func trackSortFrame(_ element: AXUIElement, runtime: AXLogicProElements.Runtime) -> CGRect? {
+    private static func trackSortFrame(_ element: AXUIElement, runtime: AXLogicProElements.Runtime,
+                                       allowZeroHeight: Bool = false) -> CGRect? {
         let geometry = AXHelpers.getNonHelpAttributes(element, [kAXPositionAttribute, kAXSizeAttribute] as [String],
             runtime: runtime.ax, permittingRead: { !Task.isCancelled })
         guard case .success(.some(let p)) = geometry[0], case .success(.some(let s)) = geometry[1],
               let point = AXHelpers.point(fromRawAttribute: p), let size = AXHelpers.size(fromRawAttribute: s),
               point.x.isFinite, point.y.isFinite, size.width.isFinite, size.height.isFinite,
-              size.width > 0, size.height > 0 else { return nil }
+              size.width > 0, size.height > 0 || (allowZeroHeight && size.height == 0) else { return nil }
         return CGRect(origin: point, size: size)
     }
 
@@ -2716,6 +2717,21 @@ extension AccessibilityChannel {
         return result.with(message: HonestContract.jsonString(envelope))
     }
 
+    private static func trackListCovered(runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
+        let reading = AXLogicProElements.allTrackHeadersReadWithRail(in: window, runtime: runtime)
+        guard case .read(let headers) = reading.read, !headers.isEmpty, let rail = reading.rail,
+              let scroll: AXUIElement = AXHelpers.getAttribute(rail, kAXParentAttribute as String, runtime: runtime.ax),
+              AXHelpers.getRole(scroll, runtime: runtime.ax) == kAXScrollAreaRole as String,
+              let viewport = trackSortFrame(scroll, runtime: runtime, allowZeroHeight: true) else { return false }
+        if viewport.isEmpty { return true }
+        for header in headers {
+            guard !AXHelpers.controlLookupStopped, let frame = trackSortFrame(header, runtime: runtime),
+                  viewport.intersection(frame).isEmpty else { return false }
+        }
+        return true
+    }
+
     static func defaultSelectTrack(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
@@ -2748,9 +2764,17 @@ extension AccessibilityChannel {
            !(refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String
              && leaveUnchangedNameField(runtime: runtime)) {
             guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
+            var hint = refusal.hint
+            if refusal.extras["focus_guard"] as? String == "focus_unreadable" {
+                let covered = trackListCovered(runtime: runtime)
+                hint = "Logic's focused element did not read, so track selection was refused to protect pending text."
+                if covered {
+                    hint += " The Mixer or an editor covers the track list, so close it or make it smaller."
+                }
+            }
             return .error(HonestContract.encodeStateC(
                 error: refusal.error,
-                hint: refusal.hint,
+                hint: hint,
                 extras: ["requested": index].merging(refusal.extras) { _, new in new }
             ))
         }

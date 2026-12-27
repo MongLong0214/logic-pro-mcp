@@ -15,7 +15,7 @@ from types import SimpleNamespace
 from probe_1906 import records
 from recipe_runner import FIXTURE, Live, label_matches, level_db
 from session_fixture import (SHARE, HIDE, _expose_tail, owned, report_window, select_mode,
-                             select_track, unexpected, wait_for, digest, seal, inventory)
+                             select_track, set_mixer, unexpected, wait_for, digest, seal, inventory)
 
 
 @contextmanager
@@ -113,6 +113,7 @@ def build(live, folder, *, tracks=32):
 
     def menu(*titles):
         owned(live)
+        set_mixer(live, False)
         bar = live.get(live.app(), "AXMenuBar")
         track, = [e for e in live.ax.children(bar) if live.L.matches(live.get(e, "AXTitle"), "trackMenuBar")]
         item, = [e for e, _ in live.ax.walk(track, 6) if live.get(e, "AXRole") == "AXMenuItem"
@@ -203,11 +204,10 @@ def build(live, folder, *, tracks=32):
         buses = []
         try:
             open_copy(path)
-            with live.mixer_for_read(), report_window(live):
-                all_view()
-                index = select_track(live, parallel, retry_focus=True)
+            with report_window(live):
+                index = select_track(live, parallel, rail_only=True)
                 for label in returns:
-                    _expose_tail(live)
+                    set_mixer(live, False)
                     params = dict(track=index, via="send", name=label, level_db="-12.0")
                     preview = call("mixer.ensure_aux_bus_verified", **params)
                     if preview.get("will_create_aux") is not True or preview.get("outcome") != "preview":
@@ -218,11 +218,9 @@ def build(live, folder, *, tracks=32):
                     if reply.get("state") != "A" or reply.get("verified") is not True or reply.get("outcome") != "created":
                         raise RuntimeError(f"{label} creation failed: {reply.get('landing_failure')}")
                     buses.append(reply["bus"])
-                    labels = returns[:len(buses)]
-                    _expose_tail(live)
-                    targets = [live.strip(e) for name, e in live.named_strips(live.mixer_area())
-                               if name == parallel or name in labels]
-                    verify_returns(targets, parallel, labels, buses)
+                with live.mixer_for_read():
+                    all_view()
+                    verify_returns(live.strips(), parallel, returns, buses)
             owned(live)
             live.save_rail(force=True)
         finally:
@@ -249,9 +247,9 @@ def build(live, folder, *, tracks=32):
         visible = full.copy()
         try:
             open_copy(project)
-            with live.mixer_for_read(), report_window(live):
-                select_mode(live, "mixerPresentationTracks")
+            with report_window(live):
                 for name in ("Session Outer", "Session Inner"):
+                    set_mixer(live, False)
                     header = live.headers()[live.read_tracks().index(name)]
                     tri, = [e for e in live.ax.children(header) if live.get(e, "AXRole") == "AXDisclosureTriangle"]
                     if live.get(tri, "AXValue") == 0:
@@ -259,11 +257,11 @@ def build(live, folder, *, tracks=32):
                         wait_for(lambda: live.get(tri, "AXValue") == 1, name)
                 rail(full)
                 for name in reversed(hidden):
-                    select_track(live, name, stay_in_tracks=True, retry_focus=True)
+                    select_track(live, name, rail_only=True)
                     menu(*HIDE)
                     visible.remove(name)
                     rail(visible)
-                select_track(live, shared, stay_in_tracks=True, retry_focus=True)
+                select_track(live, shared, rail_only=True)
                 menu(*SHARE)
                 full.insert(first+1, shared)
                 visible.insert(visible.index(shared)+1, shared)
@@ -274,8 +272,9 @@ def build(live, folder, *, tracks=32):
             close_copy()
         try:
             open_copy(project)
+            set_mixer(live, False)
+            rail(visible)
             with live.mixer_for_read(), report_window(live):
-                rail(visible)
                 all_view()
                 strips = live.strips()
         finally:
