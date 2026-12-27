@@ -29,6 +29,15 @@ private final class ExactNameFixture: @unchecked Sendable {
     var nameReadsAfterWrite = 0
     var permitsSelection = false
     var useBulkReads = false
+    var measuredReads = (attributes: 0, children: 0, walks: 0)
+    var countingRename = false
+    var redrawAtMenu: String?
+    var orderedMixer: AXUIElement?
+    func countChildren(_ node: AXUIElement) {
+        guard countingRename else { return }
+        measuredReads.children += 1
+        if CFEqual(node, window) { measuredReads.walks += 1 }
+    }
     var globalMixerDiscoveries = 0
     var countedMixer: AXUIElement?
     var mixerPopulationReads = 0
@@ -132,6 +141,7 @@ private final class ExactNameFixture: @unchecked Sendable {
             ax: builder.makeAXRuntime(
                 appElement: app,
                 attributeValueHandler: { [self] element, attribute in
+                    if countingRename { measuredReads.attributes += 1 }
                     if CFEqual(element, window), attribute == kAXDocumentAttribute as String {
                         physicalOwnerDocumentReads += 1
                         onPhysicalOwnerDocumentRead?(physicalOwnerDocumentReads)
@@ -189,10 +199,13 @@ private final class ExactNameFixture: @unchecked Sendable {
                     }
                     guard passiveHeaderNameLabel, CFEqual(element, field),
                           attribute == kAXValueAttribute as String else { return nil }
+                    if countingRename { measuredReads.attributes += 1 }
                     // Preserve the actual stored CFNumber: the generic fixture bridge
                     // can cast NSNumber(0) through Bool, which is not this native label.
                     return .success(builder.attributeValue(element, attribute) as AnyObject?)
                 },
+                childrenHandler: { [self] node in countChildren(node); return nil },
+                childrenResultHandler: { [self] node in countChildren(node); return nil },
                 setAttributeHandler: { [self] element, attribute, value in
                     if let menuFocusedEditor, CFEqual(element, menuFocusedEditor),
                        attribute == kAXValueAttribute as String, let name = value as? String {
@@ -201,6 +214,20 @@ private final class ExactNameFixture: @unchecked Sendable {
                             builder.setAttribute(element, attribute, name)
                         }
                         onMenuEditorValueSet?()
+                        return true
+                    }
+                    if let orderedMixer, CFEqual(element, orderedMixer),
+                       attribute == kAXSelectedChildrenAttribute as String,
+                       let selected = value as? [AXUIElement], selected.count == 1 {
+                        let tree = builder.makeAXRuntime()
+                        let rows = tree.children(rail)
+                        guard let index = tree.children(orderedMixer).firstIndex(where: { CFEqual($0, selected[0]) }),
+                              rows.indices.contains(index) else { return false }
+                        for (i, row) in rows.enumerated() {
+                            builder.setAttribute(row, kAXSelectedAttribute as String, i == index)
+                        }
+                        builder.setAttribute(rail, kAXSelectedChildrenAttribute as String, [rows[index]])
+                        selectionWrites.append(rows[index])
                         return true
                     }
                     if permitsSelection, CFEqual(element, rail), attribute == kAXSelectedChildrenAttribute as String,
@@ -235,6 +262,21 @@ private final class ExactNameFixture: @unchecked Sendable {
                     }
                     if let renameMenuItem, CFEqual(element, renameMenuItem), action == kAXPressAction as String {
                         events.append("rename_menu")
+                        if let redrawAtMenu, let orderedMixer {
+                            let tree = builder.makeAXRuntime()
+                            var rows = tree.children(rail)
+                            let fresh = builder.element(968_238)
+                            builder.setRole(fresh, kAXLayoutItemRole as String)
+                            builder.setAttribute(fresh, kAXSelectedAttribute as String, true)
+                            builder.setAttribute(field, kAXDescriptionAttribute as String, redrawAtMenu == "foreign" ? "User" : "A")
+                            builder.setChildren(header, [])
+                            builder.setChildren(fresh, [field])
+                            rows[0] = fresh
+                            if redrawAtMenu == "neighbour" { rows.swapAt(1, 2) }
+                            builder.setChildren(rail, rows)
+                            builder.setAttribute(rail, kAXSelectedChildrenAttribute as String, [fresh])
+                            builder.linkMixerSelection(orderedMixer, headers: rows, strips: tree.children(orderedMixer))
+                        }
                         if renameMenuRequiresOriginalWindow,
                            let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute as String,
                                 runtime: builder.makeAXRuntime()), !CFEqual(focused, window) {
@@ -554,6 +596,16 @@ private final class ExactNameFixture: @unchecked Sendable {
             let peerStrip = try #require(strips.dropFirst().first?.physicalBinding)
             population.selectionAssociations.append(.init(track: peerTrack, strip: peerStrip))
         }
+        if link == "ordered" {
+            orderedMixer = mixer
+            builder.setAttributeSettable(mixer, kAXSelectedChildrenAttribute as String, true)
+            population.selectionAssociations = try zip(tracks, strips).map { row, strip in
+                let track = try #require(row.physicalBinding)
+                let owner = try #require(strip.physicalBinding)
+                return .init(track: track, strip: owner, source: "held_unique_order_selected_child")
+            }
+            builder.setAttribute(rail, kAXSelectedChildrenAttribute as String, [header])
+        }
         population.uiEffects.restoration = "restored"
         let boundary = await cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
         let accepted = SessionPopulationObservation.AcceptedPopulation(
@@ -570,13 +622,14 @@ private final class ExactNameFixture: @unchecked Sendable {
     }
 
     func applyCoupled(_ capture: SessionPopulationObservation.Capture, project: TargetReference,
-                      target: TargetReference, before: String = "A", after: String = "C") async -> ExactTrackNameAdapter.Receipt {
+                      target: TargetReference, before: String = "A", after: String = "C",
+                      origin: AXTrackBinding.Binding? = nil) async -> ExactTrackNameAdapter.Receipt {
         let runtime = runtime
         return await ExactTrackNameAdapter.applyCoupled(
             .init(projectReference: project, targetReference: target, expectedBefore: before, desiredAfter: after),
             capture: capture, router: router, cache: cache, registry: registry,
             liveTrackName: { AXLogicProElements.trackName(at: $0, runtime: runtime) },
-            liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) })
+            liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) }, selectionOrigin: origin)
     }
 
     func canonicalNameApproval(_ capture: SessionPopulationObservation.Capture, project: TargetReference,
@@ -2166,6 +2219,75 @@ struct Issue968ExactTrackNameAdapterTests {
             #expect(result.inverse == nil)
             #expect(result.survivingReference == nil)
             #expect(f.writes == ["C"])
+        }
+    }
+
+    @Test func orderedRenameReadsStayBoundedAcrossRailSizes() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            var baseline: (attributes: Int, children: Int, walks: Int)?
+            let cases: [(Int, String?)] = [(4, nil), (30, nil), (60, nil), (4, "same"), (4, "foreign"), (4, "neighbour")]
+            for (count, redraw) in cases {
+                let f = ExactNameFixture()
+                let peers = (1..<count).map { "Peer \($0)" }
+                for name in peers { _ = f.appendTrack(name: name, selected: false) }
+                f.passiveHeaderNameLabel = true
+                f.builder.setAttribute(f.field, kAXValueAttribute as String, NSNumber(value: 0))
+                f.builder.setAttributeSettable(f.field, kAXValueAttribute as String, false)
+                let bar = f.builder.element(968_230), trackMenu = f.builder.element(968_231)
+                let menu = f.builder.element(968_232), rename = f.builder.element(968_233)
+                let editor = f.builder.element(968_234)
+                f.renameMenuItem = rename
+                f.menuFocusedEditor = editor
+                f.builder.setAttribute(f.app, kAXMenuBarAttribute as String, bar)
+                for (element, role) in [(bar, kAXMenuBarRole), (trackMenu, kAXMenuBarItemRole),
+                                       (menu, kAXMenuRole), (rename, kAXMenuItemRole), (editor, kAXTextFieldRole)] {
+                    f.builder.setRole(element, role as String)
+                }
+                f.builder.setAttribute(trackMenu, kAXTitleAttribute as String, AXLocalePolicy.trackMenuBar.canonical)
+                f.builder.setAttribute(rename, kAXTitleAttribute as String, AXLocalePolicy.renameTrackMenuItem.canonical)
+                f.builder.setAttribute(editor, kAXWindowAttribute as String, f.window)
+                f.builder.setAttribute(editor, kAXParentAttribute as String, f.rail)
+                f.builder.setAttribute(editor, kAXValueAttribute as String, "A")
+                f.builder.setAttributeSettable(editor, kAXValueAttribute as String, true)
+                f.builder.setChildren(bar, [trackMenu])
+                f.builder.setChildren(trackMenu, [menu])
+                f.builder.setChildren(menu, [rename])
+                let (capture, project, target, _, _) = try await f.coupledCapture(link: "ordered", extraMixerPeerNames: peers)
+                let batch = try #require(ExactTrackNameAdapter.OrderedBatch(capture))
+                let origin = batch.pairs[1].track
+                f.builder.setAttribute(f.header, kAXSelectedAttribute as String, false)
+                f.builder.setAttribute(origin.header, kAXSelectedAttribute as String, true)
+                f.builder.setAttribute(f.rail, kAXSelectedChildrenAttribute as String, [origin.header])
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
+                f.redrawAtMenu = redraw
+                f.onReturn = { f.onConfirm?() }
+                f.countingRename = true
+                let result = await ExactTrackNameAdapter.$orderedBatch.withValue(batch) {
+                    await f.applyCoupled(capture, project: project, target: target, origin: origin)
+                }
+                f.countingRename = false
+                if redraw == "foreign" || redraw == "neighbour" {
+                    #expect(f.events.contains("rename_menu"))
+                    #expect(f.menuEditorValueWrites.isEmpty && f.writes.isEmpty)
+                    #expect(result.status != .applied)
+                    continue
+                }
+                #expect(f.selectionWrites.count == 2)
+                #expect(batch.exclusive(origin))
+                #expect(result.status == .applied)
+                #expect(f.writes == ["C"])
+                #expect(result.inverse != nil)
+                if redraw != nil { continue }
+                let reads = f.measuredReads
+                print("rename tracks=\(count) attributes=\(reads.attributes) children=\(reads.children) window_walks=\(reads.walks)")
+                // Include selection and restoration. No larger session may
+                // spend more reads than the four-row control.
+                let limit = baseline ?? reads
+                #expect(reads.attributes > 0 && reads.attributes <= limit.attributes)
+                #expect(reads.children > 0 && reads.children <= limit.children)
+                #expect(reads.walks <= limit.walks)
+                baseline = limit
+            }
         }
     }
 

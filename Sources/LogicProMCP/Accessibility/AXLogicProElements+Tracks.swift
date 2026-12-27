@@ -123,11 +123,21 @@ enum AXTrackBinding {
         /// This corroborates custody, not a general logical-track identity provider.
         private final class ShapeContinuity: @unchecked Sendable {
             let stackHeader: Bool?
-            let headers: [AXUIElement]?
+            private var population: [AXUIElement]?
+            var headers: [AXUIElement]? { lock.withLock { population } }
+            private var renewed: AXUIElement?
+            func header(_ issued: AXUIElement) -> AXUIElement { lock.withLock { renewed ?? issued } }
+            func replace(_ old: AXUIElement, with fresh: AXUIElement, issued: AXUIElement) {
+                lock.withLock {
+                    guard !retired, let index = population?.firstIndex(where: { CFEqual($0, old) }) else { return }
+                    if CFEqual(renewed ?? issued, old) { renewed = fresh }
+                    population?[index] = fresh
+                }
+            }
             private let lock = NSLock()
             private var retired = false
             init(_ stackHeader: Bool?, headers: [AXUIElement]?) {
-                self.stackHeader = stackHeader; self.headers = headers
+                self.stackHeader = stackHeader; self.population = headers
             }
             var isCurrent: Bool { stackHeader != nil && headers?.isEmpty == false && !lock.withLock { retired } }
             func matchesPopulation(_ current: [AXUIElement]?) -> Bool {
@@ -154,7 +164,11 @@ enum AXTrackBinding {
         }
 
         let window: AXUIElement
-        let header: AXUIElement
+        private let issuedHeader: AXUIElement
+        var header: AXUIElement { shape.header(issuedHeader) }
+        func renewOrderedEditorRow(_ old: AXUIElement, with fresh: AXUIElement) {
+            shape.replace(old, with: fresh, issued: issuedHeader)
+        }
         let document: String
         let runtime: AXLogicProElements.Runtime
         let exposure: Exposure?
@@ -163,7 +177,7 @@ enum AXTrackBinding {
         init(window: AXUIElement, header: AXUIElement, document: String, runtime: AXLogicProElements.Runtime,
              exposure: Exposure? = nil, observedStackHeader: Bool? = nil,
              observedHeaders: [AXUIElement]? = nil) {
-            self.window = window; self.header = header; self.document = document
+            self.window = window; self.issuedHeader = header; self.document = document
             self.runtime = runtime; self.exposure = exposure
             // The ordinary population reader already sampled this without Help.
             // Other internal constructors take their own read-only baseline.
@@ -203,7 +217,8 @@ enum AXTrackBinding {
         func matches(_ other: Binding) -> Bool {
             sharesCarrier(with: other) && shape.isCurrent && other.shape.isCurrent
                 && shape.stackHeader == other.shape.stackHeader
-                && shape.matchesPopulation(other.shape.headers)
+                && ((shape === other.shape && ExactTrackNameAdapter.orderedBatch != nil)
+                    || shape.matchesPopulation(other.shape.headers))
         }
 
         func currentIndex(in observation: AccessibilityChannel.HeldSelectionAssociation,
@@ -240,7 +255,11 @@ enum AXTrackBinding {
                     _ = shape.observePopulation($0)
                 })
             } else if let batch = ExactTrackNameAdapter.orderedBatch {
-                observed = batch.heldHeaders(for: self)
+                // The ordered batch owns the full census at its boundaries.
+                // Each intervening read must still prove this row and its window.
+                guard let index = batch.index(self), batch.railBelongs(to: self),
+                      currentWindowAndDocumentMatch() else { return nil }
+                return index
             } else if case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) {
                 observed = headers
             } else { observed = nil }

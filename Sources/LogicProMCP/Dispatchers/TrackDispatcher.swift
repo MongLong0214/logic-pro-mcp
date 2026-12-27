@@ -602,7 +602,13 @@ struct TrackDispatcher: OperationTraceDispatching {
             var selected = false
             // Skip only selection. The adapter must still verify the live
             // name and any exact project and track preconditions itself.
-            if let logic,
+            if let ordered = ExactTrackNameAdapter.orderedBatch, let physical {
+                guard ordered.exclusive(physical) else {
+                    return await finalizeTrace(toolStateCResult(.trackSelectionFailed,
+                        hint: "The original header and Mixer strip are no longer selected alone.",
+                        extras: ["write_attempted": false]), traceID: traceID)
+                }
+            } else if let logic,
                let header = physical?.header ?? AXLogicProElements.findTrackHeader(at: index, runtime: logic),
                (exactBefore ?? AccessibilityChannel.nameBeforeRename(header, runtime: logic))?.utf8.elementsEqual(name.utf8) != true,
                params["expected_name"] == nil || AccessibilityChannel.selectionIsExclusive(index: index, runtime: logic),
