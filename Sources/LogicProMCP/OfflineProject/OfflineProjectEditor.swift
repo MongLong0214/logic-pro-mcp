@@ -757,6 +757,29 @@ enum OfflineProjectEditor {
         return fields.joined(separator: "|")
     }
 
+    // Logic 13.0 (7801), R11 and its unedited save: on the first save Gain and
+    // Klopfgeist can gain a spare zero word. Logic also creates the two missing
+    // Klopfgeist properties. Neither change may mask a moved insert or a send.
+    private static func savedLayoutMatches(_ expected: String, _ observed: String, in data: LogicProjectData) -> Bool {
+        let old = expected.components(separatedBy: "|"), new = observed.components(separatedBy: "|")
+        guard data.fileFormat == 2514, old.count == new.count, old.contains("count=4") else { return false }
+        let properties = sendPropertyKeys(data)
+        for (before, after) in zip(old, new) where before != after {
+            guard let owner = Int(after.prefix(while: { $0 != "=" })),
+                  properties[String(owner)] == [4, 12, 13],
+                  let slot = data.records.first(where: { $0.tag == LogicProjectData.Send.tag && $0.owner == owner && $0.key == 4 }),
+                  let component = OfflinePlugins.pluginIdentity(Array(data.bytes[slot.payload..<slot.end])),
+                  component == .nativeType(183) || component == .nativeType(158) else { return false }
+            let flags = (0..<15).map { [4, 12, 13].contains($0) ? "1" : "0" }
+            let prefix = "\(owner)=4/"
+            guard after == prefix + flags.joined(separator: ","),
+                  before == prefix + flags.prefix(14).joined(separator: ",") ||
+                    (component == .nativeType(158) && before == prefix + flags.prefix(5).joined(separator: ","))
+            else { return false }
+        }
+        return true
+    }
+
     /// What a `requested` or `state` key reads in `data`.
     static func observe(_ keys: some Sequence<String>, in data: LogicProjectData) -> [String: String] {
         let full = state(data)
@@ -1404,7 +1427,13 @@ enum OfflineProjectEditor {
         }
         let got = observe(expected.keys, in: resaved)
         report["readback"] = got
-        let wrong = expected.keys.sorted().filter { got[$0] != expected[$0] }
+        let wrong = expected.keys.sorted().filter { key in
+            guard key == "send_layout", let layout = expected[key], let saved = got[key] else {
+                return got[key] != expected[key]
+            }
+            if let verified, sendLayout(verified) != saved { return true }
+            return layout != saved && !savedLayoutMatches(layout, saved, in: resaved)
+        }
         guard wrong.isEmpty else {
             if wrong.contains("send_layout") {
                 report["saved_property_keys_by_owner"] = sendPropertyKeys(resaved)

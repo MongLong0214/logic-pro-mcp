@@ -309,6 +309,54 @@ extension Issue1906OfflineSendsTests {
         #expect(d.records.filter { d.isMixerRecord($0) }.allSatisfy { d.bytes[$0.payload + 28] == 4 })
     }
 
+    @Test("Rebase accepts Logic 13 peer property creation and padding, but no missing flags or second-save loss",
+          arguments: ["Gain", "Klopfgeist"])
+    func rebasePeerSave(_ plugin: String) async throws {
+        typealias Editor = OfflineProjectEditor
+        var project = try twoSends(insert: true)
+        try project.addSend("Audio 1", bus: 3)
+        let donor = Issue1906OfflinePluginsTests.donor(plugin)
+        let slot = try OfflinePlugins.stamp(donor.raw, owner: 42, key: 4, fmt: nil, idOffsets: donor.idOffsets,
+                                            typeID: donor.typeID, bypass: false, first: 4)
+        func copy(_ count: Int, keys: [Int], flags: [Int]) -> [UInt8] {
+            var row = Edit.channel(plugin == "Gain" ? "Audio 2" : "Inst 3", own: 42, size: 201 + count * 4)
+            row[26] = UInt8(count)
+            row[28] = 4
+            for key in flags { row[132 + key * 4] = 1 }
+            var bytes = project.bytes + Edit.record("OCuA", owner: 42, ver: 7, row) + slot
+            for key in keys { bytes += Edit.record("UCuA", owner: 42, key: key, ver: 5, [UInt8](repeating: 0, count: 300)) }
+            LogicProjectData.put32(&bytes, 16, bytes.count - 24)
+            return bytes
+        }
+        let before = plugin == "Gain" ? copy(14, keys: [12, 13], flags: [4, 12, 13]) : copy(5, keys: [], flags: [4])
+        let saved = copy(15, keys: [12, 13], flags: [4, 12, 13])
+        let expected = Editor.observe(["send_layout"], in: try LogicProjectData(bytes: before))
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let target = try Base.makeProject(in: dir, bytes: before)
+        let targetID = try Editor.itemID(target, directory: true)
+        let logic = Base.FakeLogic()
+        var verified: LogicProjectData?
+        func save(_ bytes: [UInt8]) async -> String? {
+            logic.resave = { _ in bytes }
+            let result = await Editor.roundTrip(target: target, targetID: targetID, ops: [], expected: expected,
+                                                session: logic.session(), verified: &verified)
+            return result.failure
+        }
+        let missingKey = await save(copy(15, keys: [12], flags: [4, 12, 13]))
+        let missingFlag = await save(copy(15, keys: [12, 13], flags: [4, 12]))
+        #expect(missingKey != nil)
+        #expect(missingFlag != nil)
+        let first = await save(saved)
+        #expect(first == nil)
+        let lost = await save(copy(15, keys: [12], flags: [4, 12, 13]))
+        #expect(lost != nil)
+        let second = await save(saved)
+        #expect(second == nil)
+        let reverted = await save(before)
+        #expect(reverted != nil)
+    }
+
     @Test("the last send removed from a base-3 mixer lowers property keys and trims the channel flags")
     func lowerBase() throws {
         var bytes = Self.flaggedProjectBytes()
