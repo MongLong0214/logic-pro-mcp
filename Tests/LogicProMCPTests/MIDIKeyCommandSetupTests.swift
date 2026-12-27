@@ -684,6 +684,7 @@ func midiSetupApplyDoesNotPublishRoutingAuthority(conflict: Bool) async throws {
 @Test(arguments: [
     (SystemDispatcher.MetronomeFunctionalCheck.flippedAndRestored(before: false), "A"),
     (.notFlipped(before: false), "C"),
+    (.interruptedAfterRestore(before: false), "C"),
     (.restoreFailed(before: true), "C"),
     (.unavailable("keycmd_unavailable"), "B"),
 ])
@@ -704,6 +705,12 @@ func midiSetupApplyFunctionalReadback(check: SystemDispatcher.MetronomeFunctiona
         #expect(body["bound_operations"] as? [String] == ["transport.toggle_metronome"])
         let flag12 = try #require(body["metronome_restored"] as? Bool)
         #expect(flag12)
+    case .interruptedAfterRestore:
+        let restored = try #require(body["metronome_restored"] as? Bool)
+        let cleaned = try #require(body["cleanup_confirmed"] as? Bool)
+        #expect(restored)
+        #expect(cleaned)
+        #expect(body["bound_operations"] as? [String] == [])
     case .uncertain:
         Issue.record("unexpected verification outcome")
     case .notFlipped:
@@ -748,14 +755,45 @@ func midiSetupApplyFunctionalReadback(check: SystemDispatcher.MetronomeFunctiona
 
 actor MetronomeReadback: Channel {
     nonisolated let id = ChannelID.accessibility
-    private var readings = [false, true, false]
+    private var readings: [Bool?]
+    init(_ readings: [Bool?] = [false, true, true, false]) { self.readings = readings }
     func start() async throws {}
     func stop() async {}
     func healthCheck() async -> ChannelHealth { .healthy(detail: "fixture") }
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         guard operation == "transport.get_state", !readings.isEmpty else { return .error("unexpected read") }
-        return .success("{\"isMetronomeEnabled\":\(readings.removeFirst())}")
+        guard let bit = readings.removeFirst() else { return .error("unreadable") }
+        return .success("{\"isMetronomeEnabled\":\(bit)}")
     }
+}
+
+@Test(arguments: ["cancel", "user", "unreadable", "gate"])
+func metronomeRestoreRequiresFreshOwnedFlip(event: String) async {
+    let router = ChannelRouter()
+    let transport = MockKeyCmdTransport()
+    let channel = MIDIKeyCommandsChannel(transport: transport)
+    await router.register(channel)
+    let fresh: Bool? = event == "unreadable" ? nil : event != "user"
+    await router.register(MetronomeReadback([false, true, fresh, false]))
+    _ = await router.startAll(deferMIDIGroup: false)
+    let interrupted = MutableBox(false)
+    let context = OperationTraceContext(mutationGateAcquired: true,
+        ownsGate: { event != "gate" || !interrupted.value },
+        cancellationRequested: { event == "cancel" && interrupted.value })
+    let result = await OperationTraceContext.$current.withValue(context) {
+        await SystemDispatcher.productionMetronomeCheck(router, learnedOn: channel, pid: nil,
+            settle: { interrupted.value = true })
+    }
+    if event == "cancel" {
+        #expect(result == .interruptedAfterRestore(before: false))
+    } else {
+        let stage = event == "gate" ? "functional_verify" : "functional_restore"
+        #expect(result == .uncertain(stage: stage, before: false))
+    }
+    let pair: [[UInt8]] = [[0xBF, 98, 127], [0xBF, 98, 0]]
+    #expect(await transport.sentBytes == (event == "cancel" ? pair + pair : pair))
+    #expect(!(await channel.isReady(operation: "transport.toggle_metronome")))
+    await router.stopAll()
 }
 
 // Exercise the public apply path with only the Learn window and hardware replaced.

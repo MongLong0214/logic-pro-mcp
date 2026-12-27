@@ -76,6 +76,7 @@ struct SystemDispatcher: OperationTraceDispatching {
     /// control-bar metronome must flip, then a second send must restore it.
     enum MetronomeFunctionalCheck: Equatable, Sendable {
         case flippedAndRestored(before: Bool)
+        case interruptedAfterRestore(before: Bool)
         case notFlipped(before: Bool)
         case restoreFailed(before: Bool)
         case uncertain(stage: String, before: Bool)
@@ -97,9 +98,13 @@ struct SystemDispatcher: OperationTraceDispatching {
             !Task.isCancelled && context.ownsGate() && !context.cancellationRequested()
                 && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
         }
-        @Sendable func owned() async -> Bool {
-            guard permitted(), await router.ownsLearnChannel(keycmd),
+        @Sendable func held() async -> Bool {
+            guard context.ownsGate(), await router.ownsLearnChannel(keycmd),
                   let current = await router.channel(.accessibility), current === ax else { return false }
+            return context.ownsGate()
+        }
+        @Sendable func owned() async -> Bool {
+            guard permitted(), await held() else { return false }
             return permitted()
         }
         @Sendable func read() async -> Bool? {
@@ -109,12 +114,12 @@ struct SystemDispatcher: OperationTraceDispatching {
             else { return nil }
             return object["isMetronomeEnabled"] as? Bool
         }
-        func waitFor(_ wanted: Bool) async -> Bool? {
+        @Sendable func waitFor(_ wanted: Bool) async -> Bool? {
             var last: Bool?
             for _ in 0..<20 {
                 await settle()
-                guard await owned() else { return nil }
-                last = await read()
+                guard await held(), let bit = await read(), await held() else { return nil }
+                last = bit
                 if last == wanted { break }
             }
             return last
@@ -123,18 +128,30 @@ struct SystemDispatcher: OperationTraceDispatching {
         guard let press = await keycmd.probeMetronome(pid: pid, authorized: owned) else {
             return .unavailable("keycmd_unavailable")
         }
-        guard press.isSuccess, let observed = await waitFor(!before) else {
-            return .uncertain(stage: "functional_verify", before: before)
-        }
-        guard observed != before else { return .notFlipped(before: before) }
-        guard let restore = await keycmd.probeMetronome(pid: pid, authorized: owned),
-              restore.isSuccess, let restored = await waitFor(before) else {
-            return .uncertain(stage: "functional_restore", before: before)
-        }
-        guard restored == before else { return .restoreFailed(before: before) }
+        guard press.isSuccess else { return .uncertain(stage: "functional_verify", before: before) }
+        // Once sent, cancellation stops certification, not the bounded inverse.
+        // The channel invokes authorization after readiness, immediately before sending.
+        let result = await Task<MetronomeFunctionalCheck, Never> { @Sendable in
+            guard let observed = await waitFor(!before) else {
+                return .uncertain(stage: "functional_verify", before: before)
+            }
+            guard observed != before else { return .notFlipped(before: before) }
+            guard let restore = await keycmd.probeMetronome(pid: pid, authorized: {
+                guard await held(), let fresh = await read(), fresh == observed else { return false }
+                return await held()
+            }), restore.isSuccess, let restored = await waitFor(before) else {
+                return .uncertain(stage: "functional_restore", before: before)
+            }
+            guard restored == before else { return .restoreFailed(before: before) }
+            return .flippedAndRestored(before: before)
+        }.value
+        guard case .flippedAndRestored = result else { return result }
+        guard permitted() else { return .interruptedAfterRestore(before: before) }
         guard await keycmd.transport.readiness().available, await owned(), await keycmd.recordVerifiedBinding(
             operation: "transport.toggle_metronome", pid: pid, authorized: permitted
-        ) else { return .unavailable("readiness_rejected") }
+        ) else {
+            return permitted() ? .unavailable("readiness_rejected") : .interruptedAfterRestore(before: before)
+        }
         return .flippedAndRestored(before: before)
     }
 
@@ -156,6 +173,17 @@ struct SystemDispatcher: OperationTraceDispatching {
             extras["metronome_before"] = before
             extras["metronome_restored"] = true
             return toolTextResult(HonestContract.encodeStateA(extras: extras))
+        case .interruptedAfterRestore(let before):
+            extras["bound_operations"] = [String]()
+            extras["source_unverified_operations"] = [entry.operation]
+            extras["metronome_before"] = before
+            extras["metronome_restored"] = true
+            extras["stage"] = "functional_interrupted"
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: "Verification was interrupted. The metronome was restored. Inspect the assignment before retrying.",
+                extras: extras
+            ), isError: true)
         case .uncertain(let stage, let before):
             extras["bound_operations"] = [String]()
             extras["source_unverified_operations"] = [entry.operation]
@@ -755,11 +783,13 @@ struct SystemDispatcher: OperationTraceDispatching {
         midiKeyCommandApply: @Sendable (ChannelRouter, MIDIKeyCommandBindingCatalog.Entry) async
             -> MIDIKeyCommandSetup.LearnResult = { router, entry in
             let ownsGate = SystemDispatcher.midiSetupOwnership()
-            guard ownsGate(), !Task.isCancelled, let channel = await router.learnChannel() else {
+            guard let context = OperationTraceContext.current, ownsGate(), !Task.isCancelled,
+                  let channel = await router.learnChannel() else {
                 return .failed(stage: "keycmd_unavailable", cleanupConfirmed: true, writeAttempted: false)
             }
             return await MIDIKeyCommandCheckSession.learn(
-                entry: entry, runtime: .production(ownsGate: ownsGate)
+                entry: entry, runtime: .production(ownsGate: context.ownsGate,
+                    isCancelled: { Task.isCancelled || !ownsGate() })
             ) { bytes, stillArmed in
                 try await channel.sendLearnValue(bytes, entry: entry, stillArmed: stillArmed) {
                     let current = await router.ownsLearnChannel(channel)
