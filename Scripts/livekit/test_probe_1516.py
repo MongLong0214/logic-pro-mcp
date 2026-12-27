@@ -12,6 +12,7 @@ class ObserverTests(TestCase):
     def setUp(self):
         self.it = Mock(L=L)
         self.it.window.return_value = "window"
+        self.it.popup_windows.return_value = []
         self.it.app.return_value = "app"
         self.tree = {"window": ["bar"], "bar": ["play", "group"], "group": ["click"]}
         self.fields = {
@@ -182,13 +183,33 @@ class ObserverTests(TestCase):
         self.tree["mode"] = ["menu"]
         self.fields["menu"] = dict(AXRole="AXMenu")
         _sleep.side_effect = lambda _: self.fields["menu"].update(AXParent="mode")
-        self.assertEqual(probe.display_menu(self.it, "mode"), "menu")
+        self.assertEqual(probe.display_menu(self.it, "mode"), ("menu", "mode"))
+        self.fields["other"] = dict(AXRole="AXPopUpButton", AXDescription="Display Mode", AXWindow="foreign")
         self.fields["menu"]["AXParent"] = "other"
         with self.assertRaisesRegex(RuntimeError, "menu not owned"):
             probe.display_menu(self.it, "mode")
 
+    def test_refresh_requires_unique_live_display_parent_in_pinned_window(self):
+        self.tree["mode"] = ["menu"]
+        self.fields["menu"] = dict(AXRole="AXMenu", AXParent="new")
+        self.fields["new"] = dict(AXRole="AXPopUpButton", AXDescription="Display Mode", AXWindow="window")
+        self.fields["app"]["AXFocusedWindow"] = "window"
+        self.tree["bar"].append("new")
+        self.assertEqual(probe.display_menu(self.it, "mode"), ("menu", "new"))
+        self.it.ax.perform.assert_not_called()
+
     @patch.object(probe.time, "sleep")
-    def test_fixture_beats_display_and_restore(self, _sleep):
+    def test_display_waits_for_both_menu_witnesses(self, _sleep):
+        self.it.popup_windows.side_effect = [[("popup", 123, 7)], [], []]
+        with patch.object(probe, "display_candidates", side_effect=[[], ["replacement"], []]) as read:
+            probe.wait_display_release(self.it, "mode", "before")
+        self.assertEqual(read.call_count, 3)
+        self.it.ax.perform.assert_not_called()
+
+    @patch.object(probe.time, "sleep")
+    @patch.object(probe, "display_candidates")
+    def test_fixture_beats_display_and_restore(self, candidates, _sleep):
+        candidates.side_effect = lambda it, popup, offset: self.tree.get(popup, [])
         it = self.it
         self.fields["app"]["AXFocusedWindow"] = "window"
         self.tree["bar"].extend(["mode", "position"])
@@ -210,10 +231,16 @@ class ObserverTests(TestCase):
                 self.tree["position"] = ["sbar", "sbeat"] + (["sdivision", "stick"] if node == "beats" else [])
             return 0
         it.ax.perform.side_effect = perform
+        # One AXShowMenu per transition, even when tracking outlives AX.
+        it.popup_windows.side_effect = [[("popup", 1, 5)], [], [("popup", 1, 6)], [], [], []]
         probe.ensure_beats(it)
+        self.assertEqual(it.popup_windows.call_count, 4)
         self.assertEqual(self.fields["mode"]["AXValue"], "Beats")
         probe.restore_display(it)
         self.assertEqual(self.fields["mode"]["AXValue"], "Beats & Project")
+        self.assertEqual([call.args for call in it.ax.perform.call_args_list],
+                         [("mode", "AXShowMenu"), ("beats", "AXPress"),
+                          ("mode", "AXShowMenu"), ("old", "AXPress")])
 
     @patch.object(probe.time, "sleep")
     @patch.object(probe, "focus")

@@ -351,6 +351,8 @@ def background(it, pool, op, params, expected, internal=None):
             reply, refused = call.result()
         loop.runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.2))
         sent = packets(it)[start:]
+        if op == "edit.split":
+            it.note(after_split_popup_windows=it.popup_windows())
         check_focus()
         arrived = it.arrived()
         typing = typist_state(it)
@@ -605,6 +607,18 @@ def position_fields(it):
             for group in groups for e, _ in it.ax.walk(group, 5) if it.get(e, "AXRole") == "AXSlider"]
 
 
+def wait_display_release(it, popup, stage):
+    deadline = time.monotonic() + 2
+    while True:
+        menus = display_candidates(it, popup, 20)
+        tracking = it.popup_windows()
+        it.note(display_release=stage, ax_menus=len(menus), popup_windows=tracking)
+        if not menus and not tracking:
+            return
+        require(time.monotonic() < deadline, ("display menu still tracked", stage, len(menus), tracking))
+        time.sleep(.025)
+
+
 def display_menu(it, popup):
     # The checked item affects popup placement. Hit tests only locate
     # candidates; every candidate must still prove the exact popup parent.
@@ -613,8 +627,18 @@ def display_menu(it, popup):
         parent = it.get(menus[0], "AXParent") if len(menus) == 1 else None
         it.note(display_menus=len(menus), parent_read=parent is not None, owned=parent == popup)
         if len(menus) > 1 or parent is not None:
-            require(parent == popup, "Display Mode menu not owned")
-            return menus[0]
+            if parent != popup:
+                it.note(display_parent_role=it.get(parent, "AXRole") if parent is not None else None,
+                        display_parent_description=it.get(parent, "AXDescription") if parent is not None else None,
+                        popup_windows=it.popup_windows())
+                # A refreshed control is only eligible if the pinned fixture now
+                # exposes that exact parent as its one Display Mode popup.
+                require(parent is not None and it.get(parent, "AXRole") == "AXPopUpButton"
+                        and it.get(parent, "AXDescription") == "Display Mode"
+                        and it.get(parent, "AXWindow") == it.window()
+                        and it.get(it.app(), "AXFocusedWindow") == it.window()
+                        and display_popup(it) == parent, "Display Mode menu not owned")
+            return menus[0], parent
         time.sleep(.1)
     raise RuntimeError("Display Mode menu not owned")
 
@@ -632,10 +656,13 @@ def display_candidates(it, popup, offset):
         point = (x + min(20, w/2), y + h + offset)
         status, hit = api["AXUIElementCopyElementAtPosition"](it.app(), *point, None)
         it.note(display_hit=point, status=status, role=it.get(hit, "AXRole") if hit is not None else None)
+        require(status == 0 and hit is not None, ("display hit unreadable", status, point))
         for _ in range(4):
-            if status or hit is None:
+            if hit is None:
                 break
-            if it.get(hit, "AXRole") == "AXMenu":
+            role = it.get(hit, "AXRole")
+            require(role, ("display hit role unreadable", point))
+            if role == "AXMenu":
                 menus.append(hit)
                 break
             hit = it.get(hit, "AXParent")
@@ -645,27 +672,28 @@ def display_candidates(it, popup, offset):
 def set_display(it, title):
     require(it.get(it.app(), "AXFocusedWindow") == it.window(), "fixture not focused for display change")
     popup = display_popup(it)
+    wait_display_release(it, popup, "before " + title)
+    require(it.get(it.app(), "AXFocusedWindow") == it.window() and display_popup(it) == popup,
+            "display target changed before opening")
     if it.get(popup, "AXValue") == title:
         return
     it.note(display_show_status=it.ax.perform(popup, "AXShowMenu"), requested=title)
-    time.sleep(.35)
-    try:
-        menu = display_menu(it, popup)
-    except Exception:
-        it.note(display_cancel_status=it.ax.perform(popup, "AXCancel"))
-        raise
+    menu, popup = display_menu(it, popup)
     items = [e for e, _ in it.ax.walk(menu, 2) if it.get(e, "AXRole") == "AXMenuItem"]
     names = [it.get(e, "AXTitle") for e in items]
     it.note(display_choices=names, requested=title)
+    require(display_candidates(it, popup, 20) == [menu] and it.get(menu, "AXParent") == popup,
+            "display menu replaced before selection")
     if names.count(title) != 1 or it.get(items[names.index(title)], "AXEnabled") != 1:
-        it.ax.perform(menu, "AXCancel")
+        it.note(display_cancel_status=it.ax.perform(menu, "AXCancel"))
+        wait_display_release(it, popup, "cancel " + title)
         raise RuntimeError(("display mode unavailable", title, names))
-    it.ax.perform(items[names.index(title)], "AXPress")
+    it.note(display_press_status=it.ax.perform(items[names.index(title)], "AXPress"))
+    wait_display_release(it, popup, "after " + title)
     for _ in range(20):
         time.sleep(.1)
         if it.get(display_popup(it), "AXValue") == title:
             return
-    it.ax.perform(menu, "AXCancel")
     raise RuntimeError(("display mode did not settle", title, it.get(display_popup(it), "AXValue")))
 
 
@@ -817,6 +845,7 @@ def split_once(it, pool, before, target, original, *, move):
     require(start + 1 < end and before.count(target) == 1, target)
     if move:
         it.steps([{"call": "transport.goto_position", "params": {"position": f"{start+1}.1.1.1"}}], {})
+        it.note(after_goto_popup_windows=it.popup_windows())
     select_exact(it, before, [before.index(target)])
     background(it, pool, "edit.split", {}, ["BF237F", "BF2300"])
     after = regions(it)

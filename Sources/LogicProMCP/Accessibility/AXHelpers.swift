@@ -36,6 +36,8 @@ enum AXHelpers {
         /// Both scalar seams delegate through the helpers and therefore perform
         /// their own fresh Help guard. This is delegation, not stored permission.
         let helpReadsAreGuarded: Bool
+        /// Injected AX fixtures have no WindowServer unless supplied by the test.
+        var popupWindowsClear: @Sendable (AXUIElement) -> Bool
 
         /// Explicit memberwise initializer, replacing the compiler-synthesized one so
         /// `childrenResult` can default to `nil`. Every existing construction that omits
@@ -55,7 +57,8 @@ enum AXHelpers {
             performActionResult: (@Sendable (AXUIElement, String) -> Result<Void, AXStatusError>)? = nil,
             elementAtPosition: (@Sendable (AXUIElement, CGPoint) -> Result<AXUIElement?, AXStatusError>)? = nil,
             attributeValuesResult: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXStatusError>)? = nil,
-            helpReadsAreGuarded: Bool = false
+            helpReadsAreGuarded: Bool = false,
+            popupWindowsClear: @escaping @Sendable (AXUIElement) -> Bool = { _ in true }
         ) {
             self.axApp = axApp
             self.attributeValue = attributeValue
@@ -72,6 +75,7 @@ enum AXHelpers {
             self.elementAtPosition = elementAtPosition
             self.attributeValuesResult = attributeValuesResult
             self.helpReadsAreGuarded = helpReadsAreGuarded
+            self.popupWindowsClear = popupWindowsClear
         }
 
         /// #1565 review: the same runtime, except that once the current task is cancelled no
@@ -131,7 +135,8 @@ enum AXHelpers {
                 childCount: childCount, actionNames: actionNames, actionNamesResult: actionNamesResult,
                 childrenResult: childrenResult, attributeValueResult: attributeValueResult,
                 performActionResult: performActionResult, elementAtPosition: elementAtPosition,
-                attributeValuesResult: attributeValuesResult, helpReadsAreGuarded: base.helpReadsAreGuarded)
+                attributeValuesResult: attributeValuesResult, helpReadsAreGuarded: base.helpReadsAreGuarded,
+                popupWindowsClear: { !stop() && base.popupWindowsClear($0) })
         }
 
         static let production = Runtime(
@@ -228,6 +233,12 @@ enum AXHelpers {
                 guard status == .success else { return .failure(AXStatusError(raw: status.rawValue)) }
                 guard let values else { return .failure(AXStatusError(raw: AXError.cannotComplete.rawValue)) }
                 return .success(values as [AnyObject])
+            },
+            popupWindowsClear: { owner in
+                var pid: pid_t = 0
+                guard AXUIElementGetPid(owner, &pid) == .success, pid > 0,
+                      let windows = AXLogicProElements.Runtime.liveOnScreenWindowList() else { return false }
+                return LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0
             }
         )
     }
