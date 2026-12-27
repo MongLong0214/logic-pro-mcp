@@ -6,6 +6,58 @@ import Testing
 
 @Suite("#291 bounded input assignment", .serialized)
 struct Issue291InputAssignmentTests {
+    @Test("Selected input renewal challenges a visible peer and returns to the exact original header",
+          arguments: [false, true])
+    func selectedInputRenewalAvoidsClippedMixerPeer(wrongHeader: Bool) async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(withViewport: true, fourTracks: true)
+        defer { f.removeBundle() }
+        let b = f.builder
+        b.setFrame(f.mixer, x: 0, y: 313, width: 240, height: 750)
+        for (i, strip) in f.strips.enumerated() {
+            b.setFrame(strip, x: CGFloat(i) * 73 - 73, y: 313, width: 73, height: 750)
+        }
+        b.setAttribute(f.headers[1], kAXTitleAttribute as String, "Peer")
+        b.setAttribute(b.element(f.nameFieldID(3)), kAXValueAttribute as String, "Peer")
+        f.fault = "no_op"
+        b.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        f.mixerSelection = { candidate in
+            let landed: Int
+            if CFEqual(candidate, f.strips[3]) { landed = wrongHeader ? 2 : 1 }
+            else if CFEqual(candidate, f.strips[1]) { landed = 0 }
+            else { return false }
+            for (i, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, i == landed)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+            return true
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "mixer.set_input_bus_verified"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let runtime = f.logic()
+            let source = AccessibilityChannel.HeldSelectionAssociation.Pair(
+                track: .init(window: f.window, header: f.headers[0], document: f.bundle.absoluteString, runtime: runtime),
+                strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[1], document: f.bundle.absoluteString))
+            let result = await AccessibilityChannel.renewInputWriterSource(source, original: source.strip,
+                runtime: runtime, sourceDisposition: .readObservation)
+            let first = try #require(f.mixerSelectionWrites.first)
+            #expect(CFEqual(first, f.strips[3]))
+            if wrongHeader {
+                #expect(result.source == nil)
+            } else {
+                let renewed = try #require(result.source)
+                #expect(renewed.pair.track.matches(source.track))
+                #expect(renewed.pair.strip.matches(source.strip))
+                #expect(result.effects.restoration == "restored")
+                #expect(f.mixerSelectionWrites.count == 2)
+            }
+        }
+    }
+
     final class Fixture: @unchecked Sendable {
         let f: Issue291PhysicalStripReferenceTests.Fixture
         let input: AXUIElement

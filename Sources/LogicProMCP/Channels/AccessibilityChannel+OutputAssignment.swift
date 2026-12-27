@@ -995,12 +995,45 @@ extension AccessibilityChannel {
         // Assignment authority still requires the actual pair and inverse below.
         observingReadFocus(observation)
         let originalMixerGeometry = restoringMixerGeometry ?? observation.observedMixerViewportGeometry()
+        // Challenging a clipped strip can scroll the selected source out of view.
+        // Scroll To cannot restore an arbitrary offset. Names only order the
+        // challenge. The reciprocal selection and return still prove both pairs.
+        func visibleChallenge() -> (track: AXTrackBinding.Binding, strip: AXMixerStripBinding.Binding)? {
+            guard observingPeerHeaders?.isEmpty == true, observingPeerStrips == nil,
+                  prioritizingMixerStrip == nil, addedStrips == 0,
+                  CFEqual(observation.headers[observation.originalIndex], originalPair.track.header),
+                  let geometry = originalMixerGeometry, geometry.frames.count == observation.strips.count,
+                  let bounds = AXLogicProElements.elementFrame(original.mixer, runtime: runtime.ax),
+                  let first = geometry.frames.first, !bounds.intersects(first) else { return nil }
+            var names: [String] = []
+            for header in observation.headers {
+                guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
+                    from: header, runtime: runtime.ax) else { return nil }
+                names.append(name)
+            }
+            var labels: [String?] = []
+            for strip in observation.strips {
+                guard case .success(let label) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime.ax)
+                else { return nil }
+                labels.append(label)
+            }
+            for i in names.indices where i != observation.originalIndex {
+                guard let j = HeldSelectionAssociation.allViewCandidate(index: i, tracks: names,
+                    strips: labels, input: { _ in nil }), bounds.contains(geometry.frames[j]) else { continue }
+                return (track: .init(window: original.window, header: observation.headers[i],
+                    document: original.document, runtime: runtime, observedHeaders: observation.headers),
+                    strip: .init(window: original.window, mixer: original.mixer, strip: observation.strips[j],
+                        document: original.document))
+            }
+            return nil
+        }
+        let challenge = visibleChallenge()
         let pairs = await observation.observe(referenceIsCurrent: {
             originalPair.track.currentIndex(in: observation) != nil
                 && (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
         }, stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil },
-            allHeldHeaders: true, prioritizingHeader: originalPair.track,
-            prioritizingMixerStrip: prioritizingMixerStrip,
+            allHeldHeaders: true, prioritizingHeader: challenge?.track ?? originalPair.track,
+            prioritizingMixerStrip: challenge?.strip ?? prioritizingMixerStrip,
             observingPeerHeaders: observingPeerHeaders, observingPeerStrips: observingPeerStrips)
         // With strips added, frames necessarily moved: the caller compares the layout once it has verified
         // which strip is new (`hasSameScrollPosition(as:insertedAt:)`), and this recovery would try to undo it.
