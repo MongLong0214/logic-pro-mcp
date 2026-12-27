@@ -954,7 +954,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                 observations["target_attempted"] = armSequence.targetAttempted
                 if !disarmed.isEmpty || !unverifiedDisarm.isEmpty { observations["write_attempted"] = true }
                 if let pair = TrackRailSession.selection?.pairing,
-                   regions["selection_restored"] == false || pair.sample()?.0 != pair.start {
+                   regions["selection_restored"] == false || !pair.atHome {
                     let failure = pair.changed(true, restoring: true)
                     await router.invalidateSelection(reason: decodedJSONObject(failure.message)?["reason"] as? String ?? "readback_unavailable")
                     armResult = AccessibilityChannel.mergingInventoryExtras(["edit_response": armResult.message], into: failure)

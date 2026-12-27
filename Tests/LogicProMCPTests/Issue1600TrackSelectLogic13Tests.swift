@@ -676,6 +676,41 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect((AXHelpers.getValue(box, runtime: f.runtime.ax) as? NSNumber)?.intValue == 1)
     }
 
+    // LB-200. After an Undo a track can be selected while no strip is. That is a start like any other.
+    @Test(arguments: ["track.select", "track.set_mute"], [true, false])
+    func anEmptyMixerSelectionIsAStart(operation: String, twins: Bool) async throws {
+        let tracks = twins ? ["Bass", "Keys", "Bass"] : names
+        let f = Logic13SelectFixture(headers: tracks, strips: inOrder(tracks), selected: 0)
+        f.version = "13.0.1"
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        let box = f.b.element(1_608_600)
+        f.b.setRole(box, kAXCheckBoxRole as String)
+        f.b.setAttribute(box, kAXDescriptionAttribute, AXLocalePolicy.trackMuteButton.canonical)
+        f.b.setAttribute(box, kAXValueAttribute, 0)
+        f.b.setChildren(box, [])
+        f.b.setChildren(f.rows[1], [f.b.element(1_600_201), box])
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(guarded: true) { params in
+            f.b.setAttribute(f.b.element(1_608_600), kAXValueAttribute, params["enabled"] == "true" ? 1 : 0)
+            return .success(HonestContract.encodeStateA())
+        }))
+        let result = await router.route(operation: operation, params: ["index": "1", "enabled": "true"],
+                                        debugRestriction: .unrestricted)
+        #expect(channelResultIsVerified(result))
+        if operation == "track.select" {
+            #expect(f.selectedRow == 1)
+        } else {
+            // One of the twins was selected: which strip was its own cannot be told, so the target stays selected.
+            let restored = decodedJSONObject(result.message)?["selection_restored"] as? Bool
+            do {
+                let held = restored == !twins
+                #expect(held)
+            }
+            #expect(f.selectedRow == (twins ? 1 : 0))
+        }
+    }
+
     // LB-198/199. A redraw lists a control twice, a member of a muted stack blinks without any solo.
     @Test(arguments: [[0, 0], [0, -1], [-1], [0, 1]])
     func aPeerThatIsDrawnAgainOrBlinks(_ peer: [Int]) async throws {
