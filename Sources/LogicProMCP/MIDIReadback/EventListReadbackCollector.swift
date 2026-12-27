@@ -1328,6 +1328,9 @@ enum EventListReadbackCollector {
         var observedKeys: Set<RowKey> = []
         var selections = 0
         var lastRequested: Int?
+        var pendingRow: AXUIElement?
+        var jump: ClosedRange<Int>?
+        var backwards = false
         var windowsRead = 0
         let started = ContinuousClock.now
         defer {
@@ -1340,17 +1343,22 @@ enum EventListReadbackCollector {
         var retriedRead = false
 
         while true {
-            let window = try readVirtualWindow(
+            let (window, shown) = try readVirtualWindow(
                 rows, table: table, headers: headers, runtime: runtime, telemetry: &telemetry,
-                windowsRead: &windowsRead
+                pendingRow: pendingRow, windowsRead: &windowsRead
             )
             windows.append(window)
             observedKeys.formUnion(window.rows.map(\.key))
             if observedKeys.count == rows.count { return windows }
 
-            guard let nextIndex = rows.indices.first(where: {
-                !observedKeys.contains(RowKey(index: $0))
-            }) else {
+            func missing(_ index: Int) -> Bool { !observedKeys.contains(RowKey(index: index)) }
+            // Start the independent verification pass at the end we just reached.
+            // Without an observed viewport keep the original first-gap traversal.
+            if windows.count == 1 {
+                backwards = pass == "B" && shown != nil && !missing(rows.count - 1)
+            }
+            let gap = backwards ? rows.indices.last(where: missing) : rows.indices.first(where: missing)
+            guard let firstMissing = gap else {
                 throw EventListReadbackCollectorError.harvestIncomplete(
                     populated: observedKeys.count,
                     total: rows.count,
@@ -1362,7 +1370,7 @@ enum EventListReadbackCollector {
             }
             // Selection can be acknowledged before the row's cells arrive.
             // Allow one more observation, but never reselect a stalled row.
-            if lastRequested == nextIndex {
+            if lastRequested == firstMissing {
                 guard !retriedRead else {
                     throw EventListReadbackCollectorError.harvestIncomplete(
                         populated: observedKeys.count, total: rows.count, passes: selections
@@ -1380,6 +1388,19 @@ enum EventListReadbackCollector {
                     passes: selections
                 )
             }
+            // Logic normally draws the requested row at the near edge. Aim at
+            // the far end of one unseen page. If the last jump skipped a gap,
+            // target that gap directly for this step, then resume page jumps.
+            var nextIndex = firstMissing
+            if let shown, jump?.contains(firstMissing) != true {
+                let direction = backwards ? -1 : 1
+                for _ in 1..<shown {
+                    let candidate = nextIndex + direction
+                    guard rows.indices.contains(candidate), missing(candidate) else { break }
+                    nextIndex = candidate
+                }
+            }
+            jump = nextIndex == firstMissing ? nil : min(firstMissing, nextIndex)...max(firstMissing, nextIndex)
             guard telemetry.permitsMaterialization, forwardActionPermitted() else {
                 throw EventListReadbackCollectorError.rowSelectionFailed(index: nextIndex)
             }
@@ -1397,6 +1418,7 @@ enum EventListReadbackCollector {
             }
             coverageAtSelection = observedKeys.count
             lastRequested = nextIndex
+            pendingRow = shown == nil ? nil : rows[nextIndex]
             retriedRead = false
             selections += 1
         }
@@ -1413,15 +1435,16 @@ enum EventListReadbackCollector {
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
         telemetry: inout RowSelectionTelemetry,
+        pendingRow: AXUIElement?,
         windowsRead: inout Int
-    ) throws -> VirtualWindowObservation {
+    ) throws -> (VirtualWindowObservation, Int?) {
         // The caller checked the initial context and selection. A redraw must
         // renew both after the wait, without another selection write.
         var retriedIncomplete = false
-        for delay in [0.0, 0.05, 0.1, 0.2, 0.4] {
-            if delay > 0 {
+        for attempt in 0..<5 {
+            if attempt > 0 {
                 guard forwardActionPermitted() else { throw EventListReadbackCollectorError.contextChanged }
-                Thread.sleep(forTimeInterval: delay)
+                Thread.sleep(forTimeInterval: 0.025)
                 guard forwardActionPermitted(), telemetry.contextHolds(),
                       telemetry.ownsSelection(in: table, runtime: runtime)
                 else { throw EventListReadbackCollectorError.contextChanged }
@@ -1429,11 +1452,15 @@ enum EventListReadbackCollector {
             windowsRead += 1
             do {
                 let visible = visibleRows(of: table, in: rows, runtime: runtime)
-                guard delay == 0 || visible != nil else { throw EventListReadbackCollectorError.contextChanged }
-                return try sampleWindow(rows, table: table, headers: headers, runtime: runtime,
-                                        telemetry: &telemetry, visible: visible)
+                guard attempt == 0 || visible != nil else { throw EventListReadbackCollectorError.contextChanged }
+                // AXSelectedRows can acknowledge the write while AXVisibleRows
+                // still describes the previous page. Do not sample its controls.
+                if let pendingRow, visible?.members.contains(pendingRow) != true { continue }
+                let window = try sampleWindow(rows, table: table, headers: headers, runtime: runtime,
+                                              telemetry: &telemetry, visible: visible)
+                return (window, visible?.rows.count)
             } catch WindowRedraw.incomplete(let refusal) {
-                guard !retriedIncomplete, delay < 0.4 else { throw refusal }
+                guard !retriedIncomplete, attempt < 4 else { throw refusal }
                 retriedIncomplete = true
             } catch WindowRedraw.sharedControl, WindowRedraw.moved {
                 continue

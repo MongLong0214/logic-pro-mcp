@@ -393,6 +393,80 @@ import Testing
     /// resolve went ambiguous. The labels are what separate them.
     private static let decoyHeaderTitles = ["L", "M", "Position", "Marker", "Color", "Note"]
 
+    @Test func minimalScrollingNeedsAtMostFortySelectionsPerThousandRowPass() throws {
+        let f = Self.fixture(rowCount: 1_000)
+        let b = f.builder
+        let rows = f.rows
+        let table = f.table
+        let width = 29
+        let counter = SelectionCounter()
+        let positions = rows.indices.map { "1 1 1 \($0 + 1)" }
+        for index in rows.indices {
+            b.setAttribute(f.rowFields[index].position, kAXDescriptionAttribute as String, positions[index])
+        }
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(width)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { node, key, value in
+            guard node == table, key == kAXSelectedRowsAttribute as String,
+                  let row = (value as? [AXUIElement])?.first, let index = rows.firstIndex(of: row),
+                  let visible = b.attributeValue(table, "AXVisibleRows") as? [AXUIElement],
+                  let first = visible.first, let start = rows.firstIndex(of: first) else { return false }
+            // Logic scrolls only far enough to put the target at the nearest edge.
+            let newStart = min(index, max(start, index - width + 1))
+            counter.selectedIndices.append(index)
+            b.setAttribute(table, key, value)
+            b.setAttribute(table, "AXVisibleRows", Array(rows[newStart..<(newStart + width)]))
+            return true
+        }, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(result.rows.compactMap { $0[AXColumnID(id: "Position")]?.valueDescription } == positions)
+        #expect(result.verificationRows == result.rows)
+        let indices = counter.selectedIndices
+        let turn = try #require(indices.firstIndex(of: 999))
+        #expect(indices.first == 57)
+        #expect(turn + 1 <= 40)
+        #expect(indices.count - turn - 1 <= 40)
+        #expect(indices.dropFirst(turn + 1).first == 942)
+        #expect(indices.last == 0)
+        #expect(attempt.rowSelectionRestored)
+    }
+
+    @Test func delayedCenteredPageRecoversFirstSkippedRowWithoutReselecting() throws {
+        let f = Self.fixture(rowCount: 9)
+        let b = f.builder
+        let rows = f.rows
+        let table = f.table
+        let counter = SelectionCounter()
+        let probe = Probe()
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(3)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { node, key in
+            guard node == table, key == "AXVisibleRows", probe.pending else { return nil }
+            probe.pending = false
+            return .some(Array(rows.prefix(3)) as NSArray)
+        }, childrenResultHandler: { node in
+            if counter.selectedIndices == [5], node == rows[0] { probe.violations += 1 }
+            return nil
+        }, setAttributeHandler: { node, key, value in
+            guard node == table, key == kAXSelectedRowsAttribute as String,
+                  let row = (value as? [AXUIElement])?.first, let index = rows.firstIndex(of: row) else { return false }
+            probe.pending = counter.selectedIndices.isEmpty
+            counter.selectedIndices.append(index)
+            let start = max(0, min(index - 1, rows.count - 3))
+            b.setAttribute(table, key, value)
+            b.setAttribute(table, "AXVisibleRows", Array(rows[start..<(start + 3)]))
+            return true
+        }, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(Array(counter.selectedIndices.prefix(2)) == [5, 3])
+        #expect(probe.violations == 0)
+        #expect(result.rows.count == rows.count)
+        #expect(result.verificationRows == result.rows)
+        #expect(attempt.rowSelectionRestored)
+    }
+
     @Test func measuredVirtualPagesReadEveryOccurrenceTwiceWithoutRescanningHiddenCells() throws {
         let f = Self.fixture(rowCount: 4)
         let b = f.builder
@@ -454,7 +528,7 @@ import Testing
                   let selected = (value as? [AXUIElement])?.first else { return false }
             probe.writes += 1
             b.setAttribute(table, key, value)
-            b.setAttribute(table, "AXVisibleRows", selected == rows[2] ? Array(rows.suffix(2)) : Array(rows.prefix(2)))
+            b.setAttribute(table, "AXVisibleRows", rows.suffix(2).contains(selected) ? Array(rows.suffix(2)) : Array(rows.prefix(2)))
             return true
         }, performActionHandler: nil)
         let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
