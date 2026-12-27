@@ -69,6 +69,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
     private var wanderCountdown = 0
     /// The rail's AXSelectedChildren write moves the selection, as on Logic 12.
     var railWriteMoves = false
+    var headerPressMoves = false
     /// Logic's process id as the runtime answers it.
     var pid: pid_t = 1_600_900
     /// An empty element in the window that every tree walk visits: its child reads count the walks.
@@ -419,6 +420,11 @@ final class Logic13SelectFixture: @unchecked Sendable {
             },
             performActionHandler: { [self] element, action in
                 if let mixerButton, CFEqual(element, mixerButton) { pressMixerButton(); return true }
+                if action == kAXPressAction as String, let i = rows.firstIndex(where: { CFEqual($0, element) }) {
+                    events.append("header_press:\(i)")
+                    if headerPressMoves { selectRow(i) }
+                    return true
+                }
                 events.append("action:\(action)")
                 return false
             }
@@ -1076,6 +1082,66 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.selectedRow == target)
         #expect(f.mixerSelectedStrip == (target == 7 ? 8 : 18))
         #expect(!f.mixerIsShown)
+    }
+
+    @Test(arguments: [5, 6])
+    func allViewLeavesEitherSharedHeaderWithHideViewOn(_ selected: Int) async throws {
+        var tracks = (0..<32).map { "Session \($0)" }
+        tracks[6] = tracks[5]
+        tracks[15] = tracks[14]
+        var strips = Array(inOrder(tracks).reversed())
+        strips.removeAll { $0.owner == 6 }
+        strips.insert(.init("Room", nil), at: 8)
+        strips.insert(.init("Delay", nil), at: 19)
+        let f = Logic13SelectFixture(headers: tracks, strips: strips, selected: selected, mode: 2)
+        let mixer = try #require(f.mixer)
+        let shared = try #require(strips.firstIndex(where: { $0.owner == 5 }))
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute, [f.strips[shared]])
+        f.hideMixerWithRegionInFocus()
+        let hide = f.b.element(1_609_001)
+        f.b.setRole(hide, kAXCheckBoxRole as String)
+        f.b.setAttribute(hide, kAXDescriptionAttribute, AXLocalePolicy.trackHiddenViewControl.canonical)
+        f.b.setAttribute(hide, kAXValueAttribute, 1)
+        f.b.setChildren(f.window, f.b.makeAXRuntime().children(f.window) + [hide])
+        let result = await f.publicSelect(1)
+        #expect(channelResultIsVerified(result), "\(result)")
+        #expect(f.selectedRow == 1)
+        #expect(f.mixerSelectedStrip == strips.firstIndex(where: { $0.owner == 1 }))
+        #expect(!f.mixerIsShown)
+        #expect(f.b.attributeValue(hide, kAXValueAttribute) as? Int == 1)
+    }
+
+    @Test func allViewSelectsPastTheLastStripOrdinal() async {
+        let tracks = ["Shared", "Shared", "Target"]
+        let f = Logic13SelectFixture(headers: tracks, strips: [.init("Target", 2), .init("Shared", 0)],
+                                     selected: 0, mode: 2)
+        f.alsoSelect(1)
+        let result = await f.publicSelect(2)
+        #expect(channelResultIsVerified(result), "\(result)")
+        #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 0)
+    }
+
+    @Test(arguments: ["lands", "ignored", "clipped", "duplicate"])
+    func allViewHeaderPressRequiresVisibleUniqueTargetAndReadback(_ condition: String) async {
+        var tracks = names
+        if condition == "duplicate" { tracks[1] = tracks[0] }
+        let f = Logic13SelectFixture(headers: tracks, strips: inOrder(tracks) + [.init(names[0], nil)],
+                                     selected: 2, mode: 2)
+        let viewport = f.b.element(1_600_999)
+        f.b.setRole(viewport, kAXScrollAreaRole as String)
+        f.b.setAttribute(f.rail, kAXParentAttribute as String, viewport)
+        f.b.setAttribute(viewport, kAXPositionAttribute as String, axPoint(10, 100))
+        f.b.setAttribute(viewport, kAXSizeAttribute as String, axSize(200, 100))
+        f.b.setAttribute(f.rows[0], kAXPositionAttribute as String, axPoint(10, condition == "clipped" ? 90 : 110))
+        f.b.setAttribute(f.rows[0], kAXSizeAttribute as String, axSize(200, 40))
+        f.b.setActionNames(f.rows[0], [kAXPressAction as String])
+        f.headerPressMoves = condition != "ignored"
+        let result = await f.publicSelect(0)
+        if condition == "lands" { #expect(channelResultIsVerified(result)) }
+        else { #expect(!result.isSuccess) }
+        if condition == "lands" || condition == "ignored" {
+            #expect(f.events == ["rail_write", "header_press:0"])
+        } else { #expect(f.events == ["rail_write"]) }
     }
 
     @Test func allViewCandidateMustSelectOnlyTheRetainedHeader() async {
