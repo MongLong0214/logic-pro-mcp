@@ -98,9 +98,13 @@ struct Issue971ApprovedMixerSagaTests {
                 #expect(reason == "mixer_source_mismatch")
             }
             let original = AXMixerInputSlotBinding(owner: pair.strip, control: b.element(710), source: "Bus 7")
-            let new = AXMixerInputSlotBinding(owner: pair.strip, control: b.element(711), source: "Bus 7")
-            #expect(ApprovedSessionRepair.checkedInputAgrees(new, with: original))
-            #expect(!ApprovedSessionRepair.checkedInputAgrees(.init(owner: pair.strip, control: new.control, source: "Bus 8"), with: original))
+            let redraw = AXMixerInputSlotBinding(owner: pair.strip, control: b.element(711), source: "Bus 7")
+            let reroute = AXMixerInputSlotBinding(owner: pair.strip, control: redraw.control, source: "Bus 8")
+            // Keep the Bool result out of Swift Testing's optional function-call overload.
+            let acceptsRedraw: Bool = ApprovedSessionRepair.checkedInputAgrees(redraw, with: original)
+            let acceptsReroute: Bool = ApprovedSessionRepair.checkedInputAgrees(reroute, with: original)
+            #expect(acceptsRedraw)
+            #expect(!acceptsReroute)
         }
     }
 
