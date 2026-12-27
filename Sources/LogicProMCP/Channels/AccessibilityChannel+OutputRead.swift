@@ -3311,10 +3311,25 @@ extension AccessibilityChannel {
                     if let control = routingControlAfterMenu(ownerCurrent: {
                         source.permits(runtime: runtime)
                     }, resolve: {
-                        let input = AXLogicProElements.inputSlotRead(in: source.pair.strip.strip, runtime: runtime.ax)
-                        guard case .source(let label) = input.reading,
-                              label.utf8.elementsEqual(originalLabel.utf8) else { return nil }
-                        return input.control
+                        let owner = source.pair.strip.strip
+                        let children = AXLogicProElements.childrenIfRead(owner, runtime: runtime.ax)
+                        let input = AXLogicProElements.inputSlotRead(in: owner, runtime: runtime.ax)
+                        guard case .source(let label) = input.reading, label.utf8.elementsEqual(originalLabel.utf8),
+                              let button = input.control,
+                              case .success(.some(let caption)) = AXHelpers.getAttributeResult(button,
+                                kAXDescriptionAttribute as String, runtime: runtime.ax) as Result<String?, AXHelpers.AXStatusError>,
+                              caption.utf8.elementsEqual(originalLabel.utf8) else { return nil }
+                        // The caption read itself can retire the button. Return
+                        // only the unique input now attached to the renewed owner.
+                        let current = AXLogicProElements.inputSlotRead(in: owner, runtime: runtime.ax)
+                        guard case .source(let live) = current.reading, live.utf8.elementsEqual(originalLabel.utf8),
+                              let replacement = current.control else { return nil }
+                        if !CFEqual(button, replacement) {
+                            guard let index = children?.firstIndex(where: { CFEqual($0, button) }),
+                                  let now = AXLogicProElements.childrenIfRead(owner, runtime: runtime.ax),
+                                  now.indices.contains(index), CFEqual(now[index], replacement) else { return nil }
+                        }
+                        return replacement
                     }, endpointMatches: { control in
                         guard case .success(.some(let label)) = AXHelpers.getAttributeResult(control,
                             kAXDescriptionAttribute as String, runtime: runtime.ax) as Result<String?, AXHelpers.AXStatusError>,

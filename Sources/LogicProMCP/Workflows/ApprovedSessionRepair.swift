@@ -178,12 +178,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               let sink = proposedOutput(source.channelStrips[stripIndex], checked: outputs, passive: request.inspectionReport),
               localAssignmentForBefore(sink) != nil,
               source.channelStrips.allSatisfy({ strip in
-                  if request.inspectionReport, let owner = strip.physicalBinding, !owner.matches(pair.strip) { return true }
-                  guard let owner = strip.physicalBinding, strip.name != nil, strip.nameReadError == nil,
-                        strip.volumeReadback != nil, strip.panReadback != nil,
-                        strip.pluginsSource == "ax", strip.pluginsReadError == nil, strip.pluginsFullyObserved == true,
-                        let observedInput = strip.inputObservation, observedInput.state != .unreadable,
-                        let sends = strip.sendSlots else { return false }
+                  guard let owner = strip.physicalBinding, let sends = strip.sendSlots else { return false }
+                  if !request.inspectionReport || owner.matches(pair.strip) {
+                      guard strip.name != nil, strip.nameReadError == nil,
+                            strip.volumeReadback != nil, strip.panReadback != nil,
+                            strip.pluginsSource == "ax", strip.pluginsReadError == nil, strip.pluginsFullyObserved == true,
+                            let observedInput = strip.inputObservation, observedInput.state != .unreadable else { return false }
+                  }
                   // Only a zero-write matching goal may preserve an occupied peer.
                   // Raw display/level/bypass observations are a protected baseline,
                   // never a Send destination, routing edge or writer capability.
