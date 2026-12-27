@@ -30,6 +30,10 @@ brew reinstall logic-pro-mcp
 
 ## Server Startup
 
+### A client sends `initialize` again
+
+The server answers repeated `initialize` requests without resetting the session. Callers on one process share target references, subscriptions and notifications, the Saga journal and write gate, traces, MIDI port ownership, and request IDs for cancellation. Give a second person or client a separate server process.
+
 ### MCP client registers but does not respond
 
 Run:
