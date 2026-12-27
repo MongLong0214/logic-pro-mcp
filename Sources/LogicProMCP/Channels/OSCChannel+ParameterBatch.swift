@@ -642,7 +642,7 @@ extension OSCChannel {
                                         "status": record.written.isEmpty ? "unchanged" : "applied"]
             let message = HonestContract.encodeV2StateA(extras: [
                 "operation": operation, "idempotency_key": key, "plan_digest": digest, "entries": [entry],
-                "unread_peer_rows": data.unread,
+                "build_evidence": RaumMix.buildEvidence, "unread_peer_rows": data.unread,
                 "unread_peer_reason": data.unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                 "provider": "controls_view_ax", "written_count": record.written.count,
                 "write_attempted": !record.written.isEmpty, "target_identity": data.identity,
@@ -993,7 +993,7 @@ extension OSCChannel {
             applied[key] = record
             return .success(HonestContract.encodeV2StateA(extras: [
                 "operation": operation, "idempotency_key": key, "write_attempted": true,
-                "unread_peer_rows": receipt.unread,
+                "build_evidence": RaumMix.buildEvidence, "unread_peer_rows": receipt.unread,
                 "unread_peer_reason": receipt.unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                 "target_identity": receipt.identity, "provider": "controls_view_ax",
                 "restoration": ["outcome": "fully_restored", "entries": [

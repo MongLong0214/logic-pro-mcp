@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """#306. Start under the Logic lock with no documents open. Uses only an R11 copy."""
 import argparse
+import ctypes
 import hashlib
 import plistlib
 import shutil
@@ -12,7 +13,7 @@ from pathlib import Path
 from probe_299 import failure
 from recipe_runner import FIXTURE, Live
 
-POINTS = ("build", "insert", "manifest", "changed-build", "forward", "no-op",
+POINTS = ("build", "insert", "manifest", "forward",
           "reverse", "repeat", "restored", "missing-page", "duplicates", "batch-undo", "cleanup")
 BUILD = "sha256:3b892e9f7376b81564bff6ec2360a20a9911303a3e318727586f6071d870fe15"
 LABELS = ["Sync", "Predelay", "-", "-", "Feedback", "Low Cut", "High Cut", "Mix",
@@ -57,6 +58,22 @@ def close_copy(it):
     wait(lambda: it.osa("get count of documents") == "0")
 
 
+def registered_version():
+    # Query the registry without creating a second Audio Unit instance.
+    audio = ctypes.CDLL("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
+    word = ctypes.c_uint32
+    desc = (word * 5)(*[int.from_bytes(code, "big") for code in (b"aufx", b"Ni$Q", b"-NI-")], 0, 0)
+    find = audio.AudioComponentFindNext
+    find.restype = ctypes.c_void_p
+    find.argtypes = [ctypes.c_void_p, ctypes.POINTER(word)]
+    component = find(None, desc)
+    if not component or find(component, desc):
+        return None
+    version = word()
+    status = audio.AudioComponentGetVersion(ctypes.c_void_p(component), ctypes.byref(version))
+    return version.value if status == 0 else None
+
+
 def check_manifest(reply, sample):
     raw, values, labels = sample
     rows = reply["row_observations"]
@@ -76,8 +93,7 @@ def measure(it, passed, reasons):
     def attempt(point, action):
         try:
             result = action()
-            if point != "no-op":
-                passed.add(point)
+            passed.add(point)
             return result
         except TimeoutError:
             raise
@@ -326,7 +342,12 @@ def measure(it, passed, reasons):
             reply, failed = it.call("plugins.get_host_parameter_manifest", dict(target, expected_build_fingerprint=BUILD))
             require(not failed and reply.get("state") == "A" and sample() == baseline, reply)
             check_manifest(reply, baseline)
-            if not reply.get("mix_parameter_ref"):
+            registered = registered_version()
+            it.note(registered_version=registered, reported_version=reply.get("registered_component_version"))
+            if reply.get("mix_parameter_ref"):
+                require(registered == reply.get("registered_component_version") == 66311,
+                        ("AU registration mismatch", registered, reply.get("registered_component_version")))
+            else:
                 for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
                     reasons[point] = reply.get("mix_write_refusal", "no instance-qualified write reference")
             return reply.get("mix_parameter_ref")
@@ -349,11 +370,11 @@ def measure(it, passed, reasons):
             if value == 50:
                 require(observed == baseline, observed)
 
-        def scalar(point, prior, value):
+        def scalar(prior, value):
             at(prior)
             reply = write(value)
             at(value)
-            require(reply.get("state") == "A" and reply.get("write_attempted") is (point != "no-op"), reply)
+            require(reply.get("state") == "A" and reply.get("write_attempted") is True, reply)
 
         def batch_undo():
             at(50)
@@ -369,9 +390,9 @@ def measure(it, passed, reasons):
             for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
                 reasons[point] = "manifest prerequisite failed " + reasons["manifest"]
         if parameter and baseline[0] == 5000:
-            for point, prior, value in [("forward", 50, 80), ("no-op", 80, 80), ("reverse", 80, 50),
+            for point, prior, value in [("forward", 50, 80), ("reverse", 80, 50),
                                         ("repeat", 50, 80), ("restored", 80, 50)]:
-                attempt(point, lambda: scalar(point, prior, value))
+                attempt(point, lambda: scalar(prior, value))
             attempt("batch-undo", batch_undo)
         elif parameter:
             for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
@@ -441,8 +462,7 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     out = args.out.resolve()
-    reasons = {"changed-build": "unproven, no different hosted image tested",
-               "no-op": "unproven, no independent setter count"}
+    reasons = {}
     passed, errors = set(), []
     it, opened = None, False
 
@@ -456,7 +476,9 @@ def main():
         contents = Path("/Library/Audio/Plug-Ins/Components/Raum.component/Contents")
         info = plistlib.loads((contents / "Info.plist").read_bytes())
         digest = "sha256:" + hashlib.sha256((contents / "MacOS/Raum").read_bytes()).hexdigest()
-        require(info["CFBundleVersion"] == "1.3.7" and info["AudioComponents"][0]["version"] == 66311
+        unit, = info["AudioComponents"]
+        require((unit["type"], unit["subtype"], unit["manufacturer"]) == ("aufx", "Ni$Q", "-NI-")
+                and info["CFBundleVersion"] == "1.3.7" and unit["version"] == 66311
                 and digest == BUILD, (info["CFBundleVersion"], digest))
         passed.add("build")
         it = Live(args.binary, out, False)

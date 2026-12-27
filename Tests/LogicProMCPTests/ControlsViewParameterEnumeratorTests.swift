@@ -1542,14 +1542,16 @@ struct RaumMixTests {
         let unit: [String: Any] = ["type": "aufx", "manufacturer": "-NI-", "subtype": "Ni$Q", "version": 66311]
         let info: [String: Any] = ["CFBundleIdentifier": "com.native-instruments.Raum.component",
                                    "CFBundleVersion": "1.3.7", "AudioComponents": [unit]]
-        #expect(RaumMix.matches(info: info, digest: RaumMix.build))
-        #expect(!RaumMix.matches(info: info, digest: "different"))
+        #expect(RaumMix.matches(info: info, digest: RaumMix.build, registeredVersion: 66311))
+        #expect(!RaumMix.matches(info: info, digest: "different", registeredVersion: 66311))
+        #expect(!RaumMix.matches(info: info, digest: RaumMix.build, registeredVersion: nil))
+        #expect(!RaumMix.matches(info: info, digest: RaumMix.build, registeredVersion: 66312))
         var changed = info
         changed["CFBundleVersion"] = "1.3.8"
-        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build))
+        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build, registeredVersion: 66311))
         changed = info
         changed["AudioComponents"] = [unit, unit]
-        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build))
+        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build, registeredVersion: 66311))
     }
 
     @Test func inactiveColonLabelsRemainRefused() throws {
@@ -1594,6 +1596,18 @@ struct RaumMixTests {
         f.builder.setAttribute(f.builder.element(90245), "AXValue", 5000)
         f.builder.setAttribute(f.builder.element(90243), "AXValueDescription", "50.0 %")
         #expect(sample(f) == nil)
+    }
+
+    @Test func unchangedMixVerifiesWithoutCallingSetter() throws {
+        let f = fixture()
+        let before = try #require(sample(f))
+        var calls = 0
+        let outcome = RaumMix.apply(before, percent: 50, current: { true }, set: { _, _ in
+            calls += 1
+            return true
+        }, read: { sample(f) })
+        #expect(outcome == .verified(attempted: false))
+        #expect(calls == 0)
     }
 
     @Test func repeatRestoreAndNoOpUseOnlyRawSlider() throws {
