@@ -335,11 +335,11 @@ extension Issue965HeldSelectionAssociationTests {
                     f.routingLateScopeInjected = true
                     f.builder.setChildren(f.mixer, [replacement, otherReplacement])
                 }
-                if decidingDescription, condition == "deciding_read" || condition == "deciding_control_replaced" {
+                if decidingDescription, ["deciding_read", "deciding_control_replaced", "deciding_endpoint_changed"].contains(condition) {
                     f.routingLateScopeInjected = true
-                    if condition == "deciding_control_replaced" {
+                    if condition != "deciding_read" {
                         let changedInput = f.builder.element(1_965_972)
-                        f.builder.setButton(changedInput, description: "Bus 256",
+                        f.builder.setButton(changedInput, description: condition == "deciding_endpoint_changed" ? "Bus 2" : "Bus 256",
                             help: "Input slot. Choose the channel strip input source.",
                             x: 0, y: 0, width: 1, height: 1)
                         f.builder.setChildren(changedInput, [])
@@ -737,11 +737,19 @@ extension Issue965HeldSelectionAssociationTests {
         #expect(!current.strips.contains { CFEqual($0, f.strips[1]) }, "The original source is genuinely absent, not renamed in place")
         let succeeded = condition == "paired" || condition == "unselected_pair" || condition == "selected_child"
             || condition == "missing_pair"
-            || condition == "public_input_unrequested_peer"
+            || condition == "public_input_unrequested_peer" || condition == "deciding_control_replaced"
         #expect(body["state"] as? String == (succeeded ? "A" : "C"), "Input renewal response: \(sharedToolText(result))")
         let attempted = try #require(body["write_attempted"] as? Bool)
         #expect(!attempted)
         if succeeded {
+            if condition == "deciding_control_replaced" {
+                #expect(f.routingLateScopeInjected)
+                let children = f.builder.makeAXRuntime().children(replacement)
+                #expect(children.count == 1)
+                let button = try #require(children.first)
+                #expect(CFEqual(button, f.builder.element(1_965_972)))
+                #expect(!CFEqual(button, newInput))
+            }
             #expect(f.inputMenuHadOwnedClaim, "The real read-only deadline path must hold the existing observation claim")
             let expectedSelections = condition == "missing_pair" ? [1, 0, 1, 0, 1, 0]
                 : condition == "unselected_pair" ? [1, 0, 0, 1] : [1, 0, 1, 0]
@@ -764,7 +772,7 @@ extension Issue965HeldSelectionAssociationTests {
             #expect(!gate.isHeldByEntitledHolder())
         } else {
             #expect(body["current_input"] == nil)
-            if condition == "partial_restore" || condition == "deciding_read" || condition == "deciding_control_replaced" {
+            if ["partial_restore", "deciding_read", "deciding_endpoint_changed"].contains(condition) {
                 #expect(f.routingLateScopeInjected, "The refusing late boundary must actually be reached")
             } else { #expect(f.selections == [1, 0], "Unavailable original authority must not acquire by duplicate name or ordinal") }
         }
@@ -2369,7 +2377,11 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertInputBusRenewal(number: 1, condition: "missing_pair")
     }
 
-    @Test(arguments: ["replaced_header", "foreign_project", "foreign_focus", "partial_restore", "deciding_read", "deciding_control_replaced", "popup_still_open"])
+    @Test func inputBusRenewalAcceptsRedrawnSameInputSlot() async throws {
+        try await assertInputBusRenewal(number: 1, condition: "deciding_control_replaced")
+    }
+
+    @Test(arguments: ["replaced_header", "foreign_project", "foreign_focus", "partial_restore", "deciding_read", "deciding_endpoint_changed", "popup_still_open"])
     func inputBusRenewalRefusesLostOriginalAuthority(condition: String) async throws {
         try await assertInputBusRenewal(number: 1, condition: condition)
     }
