@@ -543,6 +543,29 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.leafPresses == 1)
     }
 
+    @Test
+    func deadlineDuringPopupOpenRetainsOnlyCleanup() async throws {
+        let f = QuantizeSafetyFixture()
+        let expired = SagaAbandonFlag()
+        let reserved = SagaAbandonFlag()
+        let context = OperationTraceContext(
+            mutationGateAcquired: true,
+            menuChoiceRefusal: { _, _ in expired.value ? .operationTimeout : nil },
+            reserveMenuCleanup: { reserved.set(true) })
+        f.onOpen = {
+            #expect(reserved.value)
+            expired.set(true)
+        }
+        f.onCleanup = { #expect(OperationTraceContext.dismissingOwnedMenu) }
+        let result = await OperationTraceContext.$current.withValue(context) { await f.run() }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["error"] as? String == "operation_timeout")
+        #expect(f.cleanups == 1)
+        #expect(f.leafPresses == 0)
+        #expect(f.currentValue == "Off")
+        #expect(f.runtime.ax.children(f.app).isEmpty)
+    }
+
     @Test(arguments: ["missing", "identifier", "mark"])
     func detachedMenuRequiresWindowAndConsistentItems(_ fault: String) async throws {
         let f = QuantizeSafetyFixture()
@@ -555,6 +578,13 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(!result.isSuccess)
         #expect(f.leafPresses == 0)
         if fault != "missing" { #expect(f.runtime.ax.children(f.app).isEmpty) }
+        if fault == "identifier" {
+            let status = try #require(sharedJSONObject(result.message)?["read_status"] as? String)
+            #expect(status.contains("index=2"))
+            #expect(status.contains("AXMenuItem"))
+            #expect(status.contains("1/16 Note"))
+            #expect(status.contains("1/8 Note"))
+        }
     }
 
     // French Logic 13.0 (7801), read 2026-12-25: only the twelve Swing items keep a no-break space in their identifier.

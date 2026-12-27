@@ -260,7 +260,11 @@ def exchange(host, op, params, side):
             if not isinstance(body, dict):
                 raise ValueError("missing receipt")
             # A terminal request can still have an active worker owning UI cleanup.
-            if body.get("underlying_operation_stopped") is False and any(k == "route" for _, k in events):
+            # Read-only timeouts omit underlying_operation_stopped. The Library
+            # worker can still be closing its pane when the terminal reply arrives.
+            drain()
+            if (body.get("underlying_operation_stopped") is False or body.get("error") == "operation_timeout") and any(
+                    k == "route" for _, k in events):
                 while True:
                     drain()
                     if any(k == "released" for _, k in events):
@@ -351,6 +355,9 @@ def run_case(op, side, attempt):
         # Replaying an unchanged, refused precondition cannot place an
         # interruption. Preserve its actual receipt instead of waiting twice.
         refusal = result.get("reply") or {}
+        if not result.get("fired") and refusal.get("read_stage") == "grid_item_identity":
+            result["reason"] = f"grid_item_identity: {refusal.get('read_status')}"
+            return dict(op=op, case=side, status=status, retries=missed, **result)
         if not result.get("fired") and refusal.get("state") == "C" and refusal.get("write_attempted") is False:
             result["reason"] = f"refused before interruption: {refusal}"
             return dict(op=op, case=side, status=status, retries=missed, **result)
@@ -1452,9 +1459,11 @@ if fault not in ("no choice", "late"):
         log("choice", 5)
 if fault in ("delayed", "unreleased"):
     body["underlying_operation_stopped"] = False
+if side.startswith("deadline") and fault not in ("delayed", "unreleased", "delayed_read"):
+    log("released", 6)
 if fault != "lost":
     print(json.dumps(dict(jsonrpc="2.0", id=request["id"], result=dict(content=[dict(text=json.dumps(body))]))), flush=True)
-if fault == "delayed":
+if fault in ("delayed", "delayed_read"):
     import time
     time.sleep(.05)
     log("released", 6)
@@ -1838,6 +1847,8 @@ def check_edges():
         assert not agrees(op, old, wrong, dict(receipt, cancel_received="after_change"))
     delayed = fake_attempt("edit.write_chord", "deadline", fault="delayed")
     assert delayed["events"][-1][1] == "released", delayed
+    library = fake_attempt("tracks.list_library", "deadline", fault="delayed_read")
+    assert library["events"][-1][1] == "released", library
     missing = fake_attempt("edit.write_chord", "deadline", fault="unreleased")
     assert "worker release not witnessed" in missing["error"], missing
     late_chord = fake_attempt("edit.write_chord", "after")
