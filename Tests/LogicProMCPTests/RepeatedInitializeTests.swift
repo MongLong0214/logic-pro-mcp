@@ -17,7 +17,8 @@ struct RepeatedInitializeTests {
             id: id, name: "logic_system", command: "list_recent_traces"))
         let frame = try await waitForProbeResponse(transport, id: id)
         let result = try #require(frame["result"] as? [String: Any])
-        #expect(result["isError"] as? Bool != true)
+        let refused = result["isError"] as? Bool ?? false
+        #expect(!refused)
         #expect(result["content"] != nil)
     }
 
