@@ -429,6 +429,73 @@ import Testing
         #expect(attempt.rowSelectionRestored)
     }
 
+    @Test(arguments: [false, true])
+    func pageTurnDiscardsSharedControlsUntilSettled(permanent: Bool) throws {
+        let f = Self.fixture(rowCount: 4)
+        let b = f.builder
+        let rows = f.rows
+        let table = f.table
+        let cells = rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
+        let shared = AXHelpers.getChildren(cells[2][3], runtime: b.makeAXRuntime())
+        let pitch = f.rowFields[2].number
+        b.setAttribute(pitch, kAXValueAttribute as String, 61)
+        let probe = Probe()
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(2)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { node in
+            guard probe.writes == 1, node == cells[3][3] else { return nil }
+            probe.reads += 1
+            // The earlier row was already sampled with stale pitch on both discarded reads.
+            if probe.reads == 2 { b.setAttribute(pitch, kAXValueAttribute as String, 60) }
+            if permanent || probe.reads <= 2 { return .success(shared) }
+            return nil
+        }, setAttributeHandler: { node, key, value in
+            guard node == table, key == kAXSelectedRowsAttribute as String,
+                  let selected = (value as? [AXUIElement])?.first else { return false }
+            probe.writes += 1
+            b.setAttribute(table, key, value)
+            b.setAttribute(table, "AXVisibleRows", selected == rows[2] ? Array(rows.suffix(2)) : Array(rows.prefix(2)))
+            return true
+        }, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if permanent {
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+            #expect(probe.reads == 5)
+            #expect(probe.writes == 2)
+        } else {
+            let result = try attempt.result.get()
+            try #require(result.rows.count == 4)
+            #expect(result.rows[2][AXColumnID(id: "Num")]?.sliderValue == 60)
+            #expect(result.verificationRows == result.rows)
+            // The settled page also opens the second pass.
+            #expect(probe.reads == 4)
+        }
+        #expect(attempt.rowSelectionRestored)
+    }
+
+    @Test(arguments: ["missing", "emptyFlag"])
+    func drawnCellGetsOneRedrawWithoutSelecting(_ fault: String) throws {
+        let f = Self.fixture()
+        let b = f.builder
+        let probe = Probe()
+        let cells = AXHelpers.getChildren(f.rows[1], runtime: b.makeAXRuntime())
+        let empty = b.element(6060)
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(f.table, "AXVisibleRows", f.rows)
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { node in
+            guard node == cells[fault == "missing" ? 2 : 0] else { return nil }
+            probe.reads += 1
+            guard probe.reads == 1 else { return nil }
+            return .success(fault == "missing" ? [] : [empty])
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(result.rows.count == 2)
+        #expect(result.verificationRows == result.rows)
+        #expect(probe.reads == 3)
+        #expect(!attempt.rowSelectionWriteAttempted)
+    }
+
     @Test(arguments: ["reused", "missing", "emptyFlag"])
     func malformedDrawnCellCannotAuthorizePaging(_ fault: String) {
         let f = Self.fixture(rowCount: 3)
@@ -474,7 +541,7 @@ import Testing
     }
 
     @Test(arguments: [false, true])
-    func viewportMovementCannotEraseFieldFailure(alias: Bool) {
+    func viewportMovementRetriesSharedControlButNotAXFailure(alias: Bool) throws {
         let f = Self.fixture(rowCount: 3)
         let b = f.builder
         let probe = Probe()
@@ -492,12 +559,18 @@ import Testing
             return .failure(.init(raw: AXError.cannotComplete.rawValue))
         }, setAttributeHandler: nil, performActionHandler: nil)
         let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
-        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        if alias {
+            let result = try attempt.result.get()
+            #expect(result.rows.count == 3)
+            #expect(result.verificationRows == result.rows)
+        } else {
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        }
         #expect(!attempt.rowSelectionWriteAttempted)
     }
 
     @Test(arguments: [false, true])
-    func viewportMovementDiscardsWindowAndRetriesOnlyOnce(repeated: Bool) throws {
+    func viewportMovementDiscardsWindowAndStopsAfterFiveAttempts(repeated: Bool) throws {
         let f = Self.fixture(rowCount: 3)
         let b = f.builder
         let probe = Probe()
@@ -516,7 +589,7 @@ import Testing
         let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
         if repeated {
             #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
-            #expect(probe.reads == 2)
+            #expect(probe.reads == 5)
         } else {
             let result = try attempt.result.get()
             #expect(result.rows.count == 3)
