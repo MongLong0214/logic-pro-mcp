@@ -341,11 +341,16 @@ final class Logic13SelectFixture: @unchecked Sendable {
         if let walkProbe, CFEqual(element, walkProbe) { probeReads += 1 }
     }
 
+    var missingFocusReads = 0
     var runtime: AXLogicProElements.Runtime {
         b.makeLogicRuntime(
             pid: pid, appElement: app,
             attributeValueHandler: { [self] element, attribute in
                 onAttributeRead?(element, attribute)
+                if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String, missingFocusReads > 0 {
+                    missingFocusReads -= 1
+                    return .some(nil)
+                }
                 if wanderCountdown > 0, attribute == kAXSelectedAttribute as String {
                     wanderCountdown -= 1
                     if wanderCountdown == 0, let back = wanderReturnRow { wanderReturnRow = nil; selectRow(back) }
@@ -1089,6 +1094,25 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(!f.events.contains { $0.hasPrefix("mixer_write") })
         #expect(!selected)
         #expect(await f.verify(0) == .mismatch(selectedIndex: 2))
+    }
+
+    @Test func selectionClassifiesTheSecondFocusReading() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.missingFocusReads = 1
+        let result = await f.publicSelect(0)
+        #expect(channelResultIsVerified(result))
+        #expect(await f.verify(0) == .verified)
+    }
+
+    @Test func selectionRefusesPersistentlyUnreadableFocus() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.missingFocusReads = 100
+        let result = await f.publicSelect(0)
+        #expect(result.message.contains("focus_unreadable"))
+        #expect(f.missingFocusReads < 99)
+        #expect(f.events.isEmpty)
+        #expect(f.activations == 0)
+        #expect(await f.verify(2) == .verified)
     }
 
     /// TRACK-1600-EDITOR: the Mixer route reads no AXHelp, which ends an inline rename.

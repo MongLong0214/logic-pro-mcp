@@ -280,6 +280,36 @@ class SessionFixtureTests(unittest.TestCase):
         self.assertEqual(rows, [("audio", 0, "✓"), ("aux", -25212, None)])
         self.assertEqual([c.args for c in live.ax.perform.call_args_list], [("button", "AXPress"), ("popup", "AXCancel")])
 
+    def test_builder_retries_only_clean_unreadable_focus(self):
+        refusal = dict(state="C", error="unsafe_focus_for_synthetic_key", focus_guard="focus_unreadable",
+                       focus_guard_stage="before_actuation")
+        for fault, calls in ((None, 2), ("persistent", 4), ("editor", 1), ("attempted", 1), ("missing", 1)):
+            live = Mock()
+            live.read_tracks.return_value = ["A", "B"]
+            live.read_tracks_selected.side_effect = [[0], [1]]
+            reply = refusal.copy()
+            if fault == "editor":
+                reply["focus_guard"] = "AXTextField"
+            if fault == "attempted":
+                reply["write_attempted"] = True
+            live.call.side_effect = [(reply, True)] * (4 if fault else 1) + [({}, False)]
+            focus = [] if fault == "missing" else [None, "field"]
+            def get(e, key):
+                if key == "AXFocusedUIElement":
+                    return focus.pop(0) if focus else (None if fault == "missing" else "field")
+                return {"AXRole": "AXGroup", "AXSubrole": "sub"}[key]
+            live.get.side_effect = get
+            with patch.object(fixture, "owned"), patch.object(fixture, "select_mode"), patch("time.sleep"), \
+                    patch("time.monotonic", side_effect=range(100)):
+                if fault:
+                    with self.assertRaises(RuntimeError):
+                        fixture.select_track(live, "B", retry_focus=True)
+                else:
+                    self.assertEqual(fixture.select_track(live, "B", retry_focus=True), 1)
+                    self.assertEqual(live.note.call_args.kwargs["selection_focus"]["role"], "AXGroup")
+                    self.assertEqual(live.note.call_args.kwargs["selection_focus"]["subrole"], "sub")
+            self.assertEqual(live.call.call_count, calls, fault)
+
     def test_tracks_selection_before_share_and_no_direct_fallback(self):
         live = Mock()
         live.read_tracks.return_value = ["A", "B"]

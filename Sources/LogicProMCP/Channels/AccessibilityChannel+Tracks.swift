@@ -2730,7 +2730,21 @@ extension AccessibilityChannel {
         // Measured on Logic 13.0 (7801), ko-KR, at b024d60c: with Track > Rename Track open on
         // track 2 holding "Pending1600", select index 0 answered State A, the field was gone and
         // track 2 was named "Pending1600", in 3 of 3 trials.
-        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection", sendsNoKey: true),
+        // During a presentation change Logic can briefly omit AXFocusedUIElement.
+        // Classify the next reading before testing for persistent unnamed Tracks focus.
+        let localDeadline = ContinuousClock.now + .milliseconds(100)
+        let focusDeadline = min(localDeadline, OperationTraceContext.current?.deadline ?? localDeadline)
+        var selectionFocus = readLogicKeyboardFocus(runtime: runtime)
+        if selectionFocus == .unreadable(.focusedElement), !AXHelpers.controlLookupStopped,
+           ContinuousClock.now + .milliseconds(20) < focusDeadline {
+            try? await Task.sleep(for: .milliseconds(20))
+            guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
+            if ContinuousClock.now < focusDeadline {
+                selectionFocus = readLogicKeyboardFocus(runtime: runtime)
+            }
+        }
+        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection",
+                                                  sendsNoKey: true, initialFocus: selectionFocus),
            !(refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String
              && leaveUnchangedNameField(runtime: runtime)) {
             guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
@@ -4777,9 +4791,10 @@ extension AccessibilityChannel {
     /// read as a text field at once, so no editor is open; the Tracks area is then given the focus as a group,
     /// which reads, and that reading decides.
     static func textEditorFocusedRefusal(
-        runtime: AXLogicProElements.Runtime, operation: String = "track toggle", sendsNoKey: Bool = false
+        runtime: AXLogicProElements.Runtime, operation: String = "track toggle", sendsNoKey: Bool = false,
+        initialFocus: LogicKeyboardFocus? = nil
     ) -> RungRefusal? {
-        var focus = readLogicKeyboardFocus(runtime: runtime)
+        var focus = initialFocus ?? readLogicKeyboardFocus(runtime: runtime)
         if sendsNoKey, focus == .unreadable(.focusedElement), tracksAreaHoldsTheFocusUnnamed(runtime) {
             _ = focusTracksArea(runtime)
             focus = readLogicKeyboardFocus(runtime: runtime)
