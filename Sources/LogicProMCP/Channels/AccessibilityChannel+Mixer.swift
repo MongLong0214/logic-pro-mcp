@@ -92,7 +92,7 @@ extension AccessibilityChannel {
         from strips: [AXUIElement], runtime: AXLogicProElements.Runtime,
         window: AXUIElement? = nil, mixer: AXUIElement? = nil,
         readingPlugins: Bool = true, readingRouting: Bool = true,
-        readingScalarHelp: Bool = true, sharingHelpWithinBoundStripRead: Bool = false,
+        readingScalarHelp: Bool = true, sharingHelpWithinBoundStripRead: Bool = false, namesOnly: Bool = false,
         stoppingWhen stop: () -> Bool
     ) -> [ChannelStripState]? {
         var channelStrips: [ChannelStripState] = []
@@ -105,6 +105,15 @@ extension AccessibilityChannel {
 
         for (index, strip) in strips.enumerated() {
             if stop() { return nil }
+            if namesOnly {
+                var state = ChannelStripState(trackIndex: index, levelDB: nil, pan: 0)
+                if let window, let mixer, let document {
+                    state.physicalBinding = .init(window: window, mixer: mixer, strip: strip, document: document)
+                }
+                readStripName(of: strip, into: &state, runtime: runtime, batching: true)
+                channelStrips.append(state)
+                continue
+            }
             let ownsAcquisition = (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
             // A poller's strip came from this exact window/Mixer population, and is read-only.
             // Freeze only its raw Help statuses for this one strip extraction so independent
@@ -215,9 +224,10 @@ extension AccessibilityChannel {
     }
 
     private static func readStripName(
-        of strip: AXUIElement, into state: inout ChannelStripState, runtime: AXLogicProElements.Runtime
+        of strip: AXUIElement, into state: inout ChannelStripState, runtime: AXLogicProElements.Runtime,
+        batching: Bool = false
     ) {
-        switch AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime.ax) {
+        switch AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime.ax, batching: batching) {
         case .success(.some(let name)):
             state.name = name
         case .success(nil):

@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import Carbon
 @preconcurrency import ApplicationServices
 
 enum SavedTrackColor {
@@ -62,10 +63,10 @@ enum SavedTrackColor {
         let document: @Sendable () -> (path: String, modified: Bool)?
         let names: @Sendable () -> [Int: String]?
 
-        func check(_ path: String, dirty: Bool? = false) throws {
+        func check(_ path: String, dirty: Bool = false) throws {
             guard let observed = document() else { throw Failure("modified_unreadable") }
             guard observed.path.utf8.elementsEqual(path.utf8) else { throw Failure("document_moved") }
-            if let dirty, observed.modified != dirty { throw Failure(dirty ? "no_modified_transition" : "modified") }
+            if observed.modified != dirty { throw Failure(dirty ? "no_modified_transition" : "modified") }
         }
 
         func read(_ path: String) throws -> Snapshot {
@@ -209,9 +210,7 @@ extension SavedTrackColor {
                 try unchanged()
                 try reader.check(path)
                 try press(color) {
-                    // Logic 13 (7801) marks both flat and stacked projects edited
-                    // on opening Color alone. Keep the exact path and file proof.
-                    try reader.check(path, dirty: nil)
+                    try reader.check(path)
                     try unchanged()
                     attempted = true
                     observed = nil
@@ -229,13 +228,49 @@ extension SavedTrackColor {
         }
     }
 
+    // Logic 13's 24 x 4 grid has a separate reset button. The AX child
+    // array has no ordering contract. Only accept a complete regular grid.
+    static func paletteOrder(_ frames: [CGRect]) -> [Int]? {
+        let cells = frames.indices.filter { i in
+            let f = frames[i]
+            return f.width > 0 && f.height > 0 && !f.isInfinite && !f.isNull
+                && f.minX.isFinite && f.minY.isFinite
+        }
+        let sizes = Dictionary(grouping: cells, by: { [frames[$0].width, frames[$0].height] })
+        let grids = sizes.values.filter { $0.count == 96 }
+        guard grids.count == 1, let grid = grids.first else { return nil }
+        let order = grid.sorted { (frames[$0].minY, frames[$0].minX) < (frames[$1].minY, frames[$1].minX) }
+        let first = frames[order[0]]
+        let dx = frames[order[1]].minX - first.minX, dy = frames[order[24]].minY - first.minY
+        guard dx >= first.width, dy >= first.height else { return nil }
+        for (i, offset) in order.enumerated() {
+            let f = frames[offset]
+            guard f.minX == first.minX + CGFloat(i % 24) * dx,
+                  f.minY == first.minY + CGFloat(i / 24) * dy else { return nil }
+        }
+        return order
+    }
+
+    private static func paletteFrame(_ element: AXUIElement) -> CGRect? {
+        if let value: AnyObject = AXHelpers.getAttribute(element, "AXFrame"),
+           CFGetTypeID(value) == AXValueGetTypeID() {
+            var rect = CGRect.zero
+            if AXValueGetValue(value as! AXValue, .cgRect, &rect), !rect.isEmpty { return rect }
+        }
+        guard let origin = AXHelpers.getPosition(element), let size = AXHelpers.getSize(element) else { return nil }
+        return CGRect(origin: origin, size: size)
+    }
+
     static func pressSwatch(_ index: Int, authorize: () throws -> Void) throws {
         guard let pid = ProcessUtils.logicProPID(), ProcessUtils.logicOwnsTheKeyboard() else { throw Failure("not_frontmost") }
         let app = AXHelpers.axApp(pid: pid)
         func palette() throws -> AXUIElement? {
             guard let windows: [AXUIElement] = AXHelpers.getAttribute(app, kAXWindowsAttribute as String)
             else { throw Failure("windows_unreadable") }
-            let matches = windows.filter { AXLocalePolicy.trackColorWindow.matches(AXHelpers.getTitle($0)) }
+            let matches = windows.filter {
+                AXLocalePolicy.trackColorWindow.matches(AXHelpers.getTitle($0))
+                    && (AXHelpers.getAttribute($0, kAXSubroleAttribute as String) as String?) == kAXFloatingWindowSubrole as String
+            }
             guard matches.count <= 1 else { throw Failure("ambiguous_palette") }
             return matches.first
         }
@@ -250,21 +285,9 @@ extension SavedTrackColor {
         }
         let existing = try palette()
         if existing == nil {
-            guard let bar: AXUIElement = AXHelpers.getAttribute(app, kAXMenuBarAttribute as String)
-            else { throw Failure("menu_unreadable") }
-            let menus = AXHelpers.getChildren(bar).filter {
-                AXLocalePolicy.matchesMenuBarItem(AXLocalePolicy.trackMenuBar, role: AXHelpers.getRole($0) ?? "",
-                                                  title: AXHelpers.getTitle($0) ?? "")
-            }
-            guard menus.count == 1 else { throw Failure("track_menu_unavailable") }
-            let commands = AXHelpers.getChildren(menus[0]).flatMap { AXHelpers.getChildren($0) }.filter {
-                AXHelpers.getRole($0) == kAXMenuItemRole as String &&
-                    AXLocalePolicy.assignTrackColor.matches(AXHelpers.getTitle($0)) &&
-                    AXHelpers.getIdentifier($0) == "globalMenuItemCall:"
-            }
-            guard commands.count == 1, AXHelpers.getAttribute(commands[0], kAXEnabledAttribute as String) == true,
-                  ProcessUtils.logicOwnsTheKeyboard(), AXHelpers.performAction(commands[0], kAXPressAction as String)
-            else { throw Failure("assign_color_unavailable") }
+            guard ProcessUtils.logicOwnsTheKeyboard(),
+                  CGEventChannel.Runtime.production.postKeyEvent(CGKeyCode(kVK_ANSI_C), .maskAlternate, pid)
+            else { throw Failure("show_colors_unavailable") }
         }
         guard let window = try waitForPalette(open: true) else { throw Failure("palette_missing") }
         func closeOwned() throws {
@@ -276,30 +299,63 @@ extension SavedTrackColor {
             _ = try waitForPalette(open: false)
         }
         do {
-            var groups = [[AXUIElement]]()
+            var groups: [(AXUIElement, [AXUIElement])] = []
             func visit(_ node: AXUIElement, _ depth: Int) {
                 let children = AXHelpers.getChildren(node)
-                if children.count == 96 { groups.append(children) }
-                else if depth < 5 { for child in children { visit(child, depth + 1) } }
+                if children.count >= 90 { groups.append((node, children)); return }
+                if depth < 5 {
+                    for child in children where AXHelpers.getRole(child) == kAXGroupRole as String {
+                        visit(child, depth + 1)
+                    }
+                }
             }
             visit(window, 0)
-            guard groups.count == 1, groups[0].indices.contains(index) else { throw Failure("palette_layout_unknown") }
-            let cell = groups[0][index]
+            guard let (group, children) = groups.max(by: { $0.1.count < $1.1.count }),
+                  groups.filter({ $0.1.count == children.count }).count == 1,
+                  let bounds = paletteFrame(group), !bounds.isEmpty, !bounds.isInfinite,
+                  let hitTest = AXHelpers.Runtime.production.elementAtPosition
+            else { throw Failure("palette_layout_unknown") }
+            var cells: [(AXUIElement, CGRect)] = []
+            func collect(_ child: AXUIElement) {
+                guard let frame = paletteFrame(child), bounds.contains(frame),
+                      !cells.contains(where: { CFEqual($0.0, child) }) else { return }
+                cells.append((child, frame))
+            }
+            for child in children { collect(child) }
+            if paletteOrder(cells.map({ $0.1 })) == nil {
+                // Sample inside the group only to materialize lazy AX children.
+                // No sample point is itself a click target.
+                for y in 0..<10 {
+                    for x in 0..<50 {
+                        let point = CGPoint(x: bounds.minX + (CGFloat(x) + 0.5) * bounds.width / 50,
+                                            y: bounds.minY + (CGFloat(y) + 0.5) * bounds.height / 10)
+                        guard case .success(.some(let hit)) = hitTest(app, point) else { continue }
+                        if children.contains(where: { CFEqual($0, hit) }) {
+                            collect(hit)
+                        } else if let parent: AXUIElement = AXHelpers.getAttribute(hit, kAXParentAttribute as String),
+                                  CFEqual(parent, group) {
+                            collect(hit)
+                        }
+                    }
+                }
+            }
+            guard let order = paletteOrder(cells.map({ $0.1 })), order.indices.contains(index)
+            else { throw Failure("palette_layout_unknown") }
+            // probe_970 verifies the row boundary (71 -> 72) against
+            // two independent ProjectData saves before exercising this path.
+            let (cell, frame) = cells[order[index]]
             guard case .success(let actions) = AXHelpers.getActionNamesResult(cell),
                   let current = try palette(), CFEqual(current, window) else { throw Failure("swatch_unreadable") }
-            if actions.contains(kAXPressAction as String) {
-                try authorize()
-                guard ProcessUtils.logicOwnsTheKeyboard(), AXHelpers.performAction(cell, kAXPressAction as String)
-                else { throw Failure("press_failed") }
+            let point = CGPoint(x: frame.midX, y: frame.midY)
+            guard actions.isEmpty || actions.contains(kAXPressAction as String) else { throw Failure("swatch_action_unavailable") }
+            try authorize()
+            guard paletteFrame(cell) == frame, ProcessUtils.logicOwnsTheKeyboard(),
+                  case .success(.some(let hit)) = hitTest(app, point), CFEqual(hit, cell)
+            else { throw Failure("swatch_moved") }
+            if actions.isEmpty {
+                guard AXMouseHelper.click(at: point) else { throw Failure("swatch_click_failed") }
             } else {
-                guard actions.isEmpty, let origin = AXHelpers.getPosition(cell), let size = AXHelpers.getSize(cell),
-                      size.width > 0, size.height > 0, let hitTest = AXHelpers.Runtime.production.elementAtPosition
-                else { throw Failure("swatch_action_unavailable") }
-                let point = CGPoint(x: origin.x + size.width / 2, y: origin.y + size.height / 2)
-                try authorize()
-                guard case .success(.some(let hit)) = hitTest(app, point), CFEqual(hit, cell),
-                      ProcessUtils.logicOwnsTheKeyboard(), AXMouseHelper.click(at: point)
-                else { throw Failure("swatch_click_failed") }
+                guard AXHelpers.performAction(cell, kAXPressAction as String) else { throw Failure("press_failed") }
             }
         } catch {
             try closeOwned()

@@ -94,7 +94,7 @@ def compare_full(plan, refs, before, saved):
 
 
 def inspect(it, before):
-    request = dict(scope="whole_project", allow_ui_navigation=True, domains=["tracks", "strips", "associations"])
+    request = dict(scope="whole_project", allow_ui_navigation=True, domains=["tracks", "associations"])
     # Each disposable copy has a new path. Refresh before capturing it.
     it.call("system.refresh_cache")
     for attempt in range(2):

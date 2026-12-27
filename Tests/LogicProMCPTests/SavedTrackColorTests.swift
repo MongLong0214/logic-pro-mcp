@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 import MCP
@@ -161,19 +162,33 @@ struct SavedTrackColorTests {
     }
 
     @Test(arguments: [false, true])
-    func openingPaletteDirtiesDocument(replace: Bool) async throws {
+    func showColorsRequiresUnchangedCleanDocument(replace: Bool) async throws {
         let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
         defer { scratch.remove() }
         let doc = try Document(dir)
         let target = try doc.reader.read(doc.url.path).reading(0)
-        doc.openingDirties = true
+        doc.openingDirties = !replace
         doc.replaceOnOpen = replace
         let result = await doc.write(target, 81, 73)
-        if replace {
-            #expect(!result.attempted && doc.saves == 0)
-        } else {
-            #expect(result.verified && doc.saves == 1 && result.observed == 73)
+        #expect(!result.attempted && doc.saves == 0)
+        #expect(result.reason == (replace ? "selection_or_file_changed" : "modified"))
+    }
+
+    @Test func paletteIgnoresResetAndAXChildOrder() throws {
+        var frames: [CGRect] = []
+        for i in (0..<96).reversed() {
+            let x: Int = 845 + (i % 24) * 28
+            let y: Int = 747 + (i / 24) * 20
+            frames.append(CGRect(x: CGFloat(x), y: CGFloat(y), width: 25, height: 16))
         }
+        frames.insert(CGRect(x: 817, y: 743, width: 25, height: 24), at: 0)
+        let grid = try #require(SavedTrackColor.paletteOrder(frames))
+        #expect(grid.count == 96)
+        #expect(grid[71] == 25 && grid[72] == 24)
+        frames[2] = frames[1]
+        #expect(SavedTrackColor.paletteOrder(frames) == nil)
+        frames.removeLast()
+        #expect(SavedTrackColor.paletteOrder(frames) == nil)
     }
 
     @Test func unprovenOrCollateral() async throws {

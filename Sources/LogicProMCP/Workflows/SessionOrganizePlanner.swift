@@ -87,15 +87,27 @@ enum SessionOrganizePlanner {
     /// a uniquely associated physical strip in this same inspection. Never join
     /// the two populations by ordinal, display name or editable strip name.
     static func observedType(_ row: SessionPopulationObservation.TrackRow,
-                             in report: SessionPopulationObservation.Report) -> TrackType {
+                             in report: SessionPopulationObservation.Report, savedTypes: [TrackType]? = nil) -> TrackType {
         let header = TrackType(rawValue: row.type) ?? .unknown
         guard let reference = row.trackRef, let pairs = report.associations.rows,
               let pair = pairs.first(where: { $0.trackRef == reference }),
               pairs.filter({ $0.mixerStripRef == pair.mixerStripRef }).count == 1 else { return header }
         let strips = report.strips.rows.filter { $0.mixerStripRef == pair.mixerStripRef }
-        guard strips.count == 1, let label = strips.first?.observedTypeLabel else { return header }
-        guard let kind = numberedKind(label.label), header == .unknown || kind == header else { return .unknown }
-        return kind
+        guard strips.count == 1, let strip = strips.first else { return header }
+        let saved: TrackType?
+        if let savedTypes, savedTypes.count == report.tracks.rows.count,
+           savedTypes.indices.contains(row.trackIndex),
+           report.tracks.rows.filter({ $0.name == row.name }).count == 1,
+           strip.name?.utf8.elementsEqual(row.name.utf8) == true {
+            saved = savedTypes[row.trackIndex]
+        } else { saved = nil }
+        if let label = strip.observedTypeLabel {
+            guard let kind = numberedKind(label.label), header == .unknown || kind == header,
+                  saved == nil || saved == .unknown || saved == kind else { return .unknown }
+            return kind
+        }
+        guard let saved, saved != .unknown else { return header }
+        return header == .unknown || header == saved ? saved : .unknown
     }
 
     static func classify(name: String, type: TrackType) -> Classification {
@@ -359,6 +371,27 @@ enum SessionOrganizePlanner {
             "unmatched_overrides": overrides.map(\.targetRef)
                 .filter { ref in !organizable.contains { $0.input.targetRef == ref } },
         ]
+    }
+
+    static func namingFailure(_ plan: [String: Any]) -> String? {
+        guard plan["project_ref"] is String else { return "The project is unbound. Inspect the open project again." }
+        if let unmatched = plan["unmatched_overrides"] as? [String], !unmatched.isEmpty {
+            return "Unbound or excluded override targets: \(unmatched)."
+        }
+        for row in plan["tracks"] as? [[String: Any]] ?? [] {
+            if let reason = row["excluded"] as? String,
+               ["track_type_unverified", "stack_state_unreadable", "no_target_ref"].contains(reason) {
+                return "Track \(row["track_index"] as? Int ?? -1) (\(row["name"] as? String ?? "")): \(reason)."
+            }
+        }
+        let changes = (plan["steps"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "rename" }
+        for change in changes where change["executable"] as? Bool != true {
+            return "Invalid name \(change["to"] as? String ?? "") for \(change["target_ref"] as? String ?? "unbound track")."
+        }
+        if changes.count > ProjectSessionAudit.maximumApprovedNames {
+            return "The plan has \(changes.count) name changes. The limit is \(ProjectSessionAudit.maximumApprovedNames)."
+        }
+        return nil
     }
 
     /// Only an explicit name-only request can become a rename Saga. Never

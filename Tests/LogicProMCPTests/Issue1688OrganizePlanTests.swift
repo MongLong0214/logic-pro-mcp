@@ -627,6 +627,57 @@ struct Issue1688OrganizePlanTests {
                              ["id": "third", "status": "not_run"]])
     }
 
+    @Test func alreadyCleanNamingPlanDoesNotRequireAnApply() async throws {
+        let f = try await Self.labelledInspection()
+        let args: [String: Value] = ["snapshot_id": .string(f.snapshot), "steps": .array([.string("name")])]
+        let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+            await ProjectDispatcher.handle(command: "organize_plan", params: args, router: ChannelRouter(),
+                                           cache: f.cache, targetRegistry: f.registry)
+        }
+        let reply = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(reply["execution_mode"] as? String == "no_changes")
+        let steps = try #require(reply["steps"] as? [Any])
+        #expect(steps.isEmpty)
+        let wrote = try #require(reply["write_attempted"] as? Bool)
+        #expect(!wrote)
+    }
+
+    @Test func namingRefusalIdentifiesTheBlockedTrack() throws {
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "project",
+            inputs: [input(0, "Kick_01.wav"), input(1, "Track 2", .unknown)], overrides: [])
+        let reason = try #require(SessionOrganizePlanner.namingFailure(plan))
+        #expect(reason.contains("Track 2"))
+        #expect(reason.contains("track_type_unverified"))
+    }
+
+    @Test func savedTypesUseTheJoinedChannelInsteadOfDisplayNames() throws {
+        let bundle = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".logicx")
+        defer { try? FileManager.default.removeItem(at: bundle) }
+        try SavedTrackRailTests.writeBundle(at: bundle, names: ["Inst 8", "Aux 1"])
+        let file = try OfflineProjectEditor.projectDataURL(bundle)
+        let data = try LogicProjectData(bytes: Array(Data(contentsOf: file)))
+        let rail = try #require(SavedTrackRail.decoded(in: data))
+        #expect(rail.names == ["Inst 8", "Aux 1"])
+        #expect(rail.types == [.audio, .audio])
+    }
+
+    @Test func reducedInspectionReadsBoundNamesWithoutSlotEvidence() throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        let strips = try #require(AccessibilityChannel.readChannelStrips(from: f.strips, runtime: f.logic(),
+            window: f.window, mixer: f.mixer, readingPlugins: false, readingRouting: false,
+            readingScalarHelp: false, namesOnly: true, stoppingWhen: { false }))
+        #expect(strips.count == f.strips.count)
+        #expect(strips.allSatisfy { $0.name == "Duplicate" && $0.physicalBinding != nil &&
+            $0.pluginsSource == nil && $0.sendEvidence == nil })
+        let extra = f.builder.element(1_688_877)
+        f.builder.setRole(extra, kAXTextFieldRole as String)
+        f.builder.setAttribute(extra, kAXDescriptionAttribute as String, "Name")
+        f.builder.setAttribute(extra, kAXValueAttribute as String, "Different")
+        f.builder.setChildren(f.strips[0], [extra, f.builder.element(f.nameFieldID(0))])
+        let read = try AXPluginInstanceIdentity.stripNameResult(f.strips[0], runtime: f.logic().ax, batching: true).get()
+        #expect(read == nil)
+    }
+
     @Test func organizeNameIntentRetained() async throws {
         let f = try await Self.labelledInspection()
         let args: [String: Value] = ["snapshot_id": .string(f.snapshot), "steps": .array([.string("name")]),
