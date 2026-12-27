@@ -5,7 +5,7 @@ import uuid
 
 from session_fixture import rail_access, select_track, wait_for
 
-from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, replay, run
+from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, run
 
 
 def repair(it, check, info):
@@ -120,6 +120,7 @@ def presentation(it, check, info):
         focus_rail(it)
         report = call(it, "project.inspect_session", dict(domains=["tracks"], scope="whole_project",
                       allow_ui_navigation=True))
+        reference = project_reference(report)
         rows = report["tracks"]["rows"]
         if [r["name"] for r in rows] != it.read_tracks() or len(rows) != len(expected):
             raise RuntimeError("inspection does not match the complete rail")
@@ -129,7 +130,7 @@ def presentation(it, check, info):
         if view is not None:
             intent["mixer_visible"] = view
         policy = dict(schema="logic_pro_mcp_repair_policy.v1", targets=[], presentation=intent,
-                      project_ref=report["project"]["project_ref"])
+                      project_ref=reference)
         return approval(call(it, "project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy)))
 
     start = observe(it)
