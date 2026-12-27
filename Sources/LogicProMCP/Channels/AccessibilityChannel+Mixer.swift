@@ -252,7 +252,10 @@ extension AccessibilityChannel {
                         readInputSource(of: strip, into: &state, runtime: runtime)
                         // #291: occupancy per send slot, from the send-level knob beside an assigned send's
                         // group. `nil` stays nil — an absent key is "nobody could look", never "no sends".
-                        state.sendEvidence = sendEvidence(of: strip, runtime: runtime.ax)
+                        var controls: [AXLogicProElements.AssignedSendMenuControl] = []
+                        state.sendEvidence = sendEvidence(of: strip, runtime: runtime.ax,
+                            observingAssignedGroup: { controls.append($0) })
+                        state.assignedSendControls = controls
                         state.sendSlots = state.sendEvidence?.slots
                     }
                 }

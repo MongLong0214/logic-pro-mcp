@@ -153,7 +153,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               source.before == source.after, source.referencesEnabled, !source.referencesStale,
               source.requestedProjectMatches != false, !source.before.axOccluded,
               case .issued(let project)? = source.projectIssuance, policy.projectRef == project,
-              let fresh = source.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",
+              let fresh = source.freshPopulation, fresh.stable, fresh.namingSelectionPreserved,
               let refs = source.issued, case .located(let index) = ProjectSessionAudit.locate(target.trackRef, in: refs),
               source.tracks.allSatisfy({ $0.selectionReadback != nil }),
               source.tracks.filter({ $0.selectionReadback == true }).count == 1 else { return nil }
@@ -170,11 +170,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let checked = fresh.checkedInputs.filter { $0.receiver.matches(pair.strip) }
         let outputs = fresh.checkedOutputs.filter { $0.source.matches(pair.strip) && $0.sendOrdinal == nil }
         guard strips.count == 1, let stripIndex = strips.first, let mixerRef = source.mixerReference(at: stripIndex),
-              checked.count == 1, case .bus(let before)? = checked.first?.assignment,
+              case .bus(let before)? = proposedInput(source.channelStrips[stripIndex], held: checked, passive: request.inspectionReport),
               OutputAssignment.busNumbers.contains(before),
               let control = source.channelStrips[stripIndex].inputSlotBinding, control.owner.matches(pair.strip),
-              outputs.count == 1, let sink = outputs.first?.assignment, localAssignmentForBefore(sink) != nil,
+              let sink = proposedOutput(source.channelStrips[stripIndex], checked: outputs, passive: request.inspectionReport),
+              localAssignmentForBefore(sink) != nil,
               source.channelStrips.allSatisfy({ strip in
+                  if request.inspectionReport, let owner = strip.physicalBinding, !owner.matches(pair.strip) { return true }
                   guard let owner = strip.physicalBinding, strip.name != nil, strip.nameReadError == nil,
                         strip.volumeReadback != nil, strip.panReadback != nil,
                         strip.pluginsSource == "ax", strip.pluginsReadError == nil, strip.pluginsFullyObserved == true,
@@ -253,7 +255,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               source.before == source.after, source.referencesEnabled, !source.referencesStale,
               source.requestedProjectMatches != false, !source.before.axOccluded,
               case .issued(let project)? = source.projectIssuance, policy.projectRef == project,
-              let fresh = source.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",
+              let fresh = source.freshPopulation, fresh.stable,
+              fresh.uiEffects.restoration == "restored" || (request.inspectionReport && fresh.namingSelectionPreserved),
               let presentation = fresh.presentationBinding, let path = source.project.filePath,
               URL(string: presentation.document)?.path == path else { return nil }
         var goals: [ReceiverKeep] = []
@@ -263,9 +266,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             for (row, strip) in source.channelStrips.enumerated() {
                 guard let owner = strip.physicalBinding else { continue }
                 let checked = fresh.checkedInputs.filter { $0.receiver.matches(owner) }
-                guard checked.contains(where: { $0.busNumber == bus }),
+                guard proposedInput(strip, held: checked, passive: request.inspectionReport) == .bus(bus),
                       SessionPopulationObservation.reportedTypeLabel(of: strip, capture: source)?.observesAux == true else { continue }
-                guard checked.count == 1, let label = strip.typeLabelBinding,
+                guard let label = strip.typeLabelBinding,
                       let input = strip.inputSlotBinding, input.owner.matches(owner),
                       let observedInput = strip.inputObservation, observedInput.state == .observedSource,
                       observedInput.source?.utf8.elementsEqual(input.source.utf8) == true,
@@ -320,6 +323,38 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
     }
 
+    // A display is the proposed before-value only. The writer must still
+    // independently prove it from the exact control before choosing a leaf.
+    static func proposedOutput(_ row: ChannelStripState,
+        checked: [SessionPopulationObservation.HeldCheckedOutput], passive: Bool) -> OutputAssignment? {
+        if !checked.isEmpty { return checked.count == 1 ? checked.first?.assignment : nil }
+        guard passive, row.outputObservation?.state == .observedDestination, let label = row.outputObservation?.destination else { return nil }
+        return OutputAssignment.observed(slotLabel: label)
+    }
+
+    static func unreadAllocationRows(_ rows: [ChannelStripState]) -> [String] {
+        rows.compactMap { row in
+            guard let input = row.inputObservation, input.state != .unreadable,
+                  let output = row.outputObservation, output.state == .noSlot
+                    || output.destination.flatMap(OutputAssignment.observed(slotLabel:)) != nil,
+                  let evidence = row.sendEvidence, evidence.isComplete, evidence.slots == row.sendSlots,
+                  evidence.slots.allSatisfy({ slot in
+                      slot.state == .observedEmpty || slot.destinationDisplay.flatMap(AuxBus.sendNumber) != nil
+                          || slot.destinationDisplay.flatMap(OutputAssignment.observed(slotLabel:)) != nil
+                  }) else { return row.name ?? "strip #\(row.trackIndex)" }
+            return nil
+        }
+    }
+
+    private static func proposedInput(_ row: ChannelStripState,
+        held: [SessionPopulationObservation.HeldCheckedInput], passive: Bool = true) -> InputAssignment? {
+        if !held.isEmpty { return held.count == 1 ? held.first?.assignment : nil }
+        guard passive, let slot = row.inputSlotBinding,
+              row.inputObservation?.state == .observedSource,
+              row.inputObservation?.source?.utf8.elementsEqual(slot.source.utf8) == true else { return nil }
+        return InputAssignment.classifiedMenuTitle(slot.source)
+    }
+
     /// A local direct-output contract, not a complete routing-graph claim. All observations
     /// are immutable facts from the same request; execution still renews their physical custody.
     private static func capturedOutput(policy: ProjectSessionAudit.IntentPolicy, names: [ProjectSessionAudit.ApprovedName],
@@ -337,7 +372,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               source.before == source.after, source.referencesEnabled, !source.referencesStale,
               source.requestedProjectMatches != false, !source.before.axOccluded,
               case .issued(let project)? = source.projectIssuance, policy.projectRef == project,
-              let fresh = source.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",
+              let fresh = source.freshPopulation, fresh.stable, fresh.namingSelectionPreserved,
               let refs = source.issued, case .located(let index) = ProjectSessionAudit.locate(target.trackRef, in: refs),
               source.tracks.allSatisfy({ $0.selectionReadback != nil }),
               source.tracks.filter({ $0.selectionReadback == true }).count == 1 else { return nil }
@@ -353,10 +388,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let strips = source.channelStrips.indices.filter { source.channelStrips[$0].physicalBinding?.matches(pair.strip) == true }
         let checked = fresh.checkedOutputs.filter { $0.source.matches(pair.strip) && $0.sendOrdinal == nil }
         guard strips.count == 1, let stripIndex = strips.first, let mixerRef = source.mixerReference(at: stripIndex),
-              checked.count == 1, let before = checked.first?.assignment else { return nil }
-        // The only mixed routing shape admitted here is another already occupied,
-        // independently checked Send on this same source. Both direct endpoints must
-        // remain local, so this grants no Bus-output or Aux lifecycle authority.
+              let before = proposedOutput(source.channelStrips[stripIndex], checked: checked, passive: request.inspectionReport) else { return nil }
+        // A mixed plan must retain the exact occupied Send on this source.
+        // The approved allocation, if any, is independently admitted below.
         let combinedOccupiedSend: Bool
         if let send = policy.sends.first {
             let allocating = policy.receivers.count == 1 && names.count == 1
@@ -373,23 +407,16 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard request.scope == .wholeProject, fresh.hiddenTracksShown == true,
                   fresh.mixerPresentation?.mode == "all", fresh.mixerPresentation?.typeFilters.count == 8,
                   fresh.mixerPresentation?.typeFilters.values.allSatisfy({ $0 == true }) == true,
-                  let membership = fresh.ownedMixerSelectedPopulation, membership.count == source.channelStrips.count,
-                  zip(source.channelStrips, membership).allSatisfy({ row, owner in
-                      guard row.physicalBinding?.matches(owner) == true,
-                            let evidence = row.sendEvidence, evidence.isComplete, evidence.slots == row.sendSlots,
-                            let output = row.outputObservation, output.state != .unreadable,
-                            output.state == .noSlot || output.destination.flatMap(OutputAssignment.observed(slotLabel:)) != nil
-                      else { return false }
-                      return evidence.slots.allSatisfy { slot in
-                          slot.state == .observedEmpty || slot.destinationDisplay.flatMap(AuxBus.sendNumber) != nil
-                              || slot.destinationDisplay.flatMap(OutputAssignment.observed(slotLabel:)) != nil
+                  (request.inspectionReport || fresh.ownedMixerSelectedPopulation.map({ membership in
+                      membership.count == source.channelStrips.count && zip(source.channelStrips, membership).allSatisfy {
+                          $0.physicalBinding?.matches($1) == true
                       }
-                  }),
+                  }) == true),
+                  unreadAllocationRows(source.channelStrips).isEmpty,
                   receiver == .new, desired == .bus(bus), OutputAssignment.busNumbers.contains(bus),
                   (policy.sends.isEmpty || combinedOccupiedSend), policy.inputs.isEmpty, localAssignmentForBefore(before) != nil,
-                  checked.first?.allocationCandidates?.contains(bus) == true,
-                  let namespace = checked.first?.observedBusNumbers, namespace.contains(bus),
-                  Set(namespace).count == namespace.count,
+                  (checked.isEmpty && request.inspectionReport) || (checked.first?.allocationCandidates?.contains(bus) == true
+                    && checked.first?.observedBusNumbers.map({ $0.contains(bus) && Set($0).count == $0.count }) == true),
                   !fresh.checkedOutputs.contains(where: { $0.assignment == .bus(bus) }),
                   !source.channelStrips.contains(where: { strip in
                       if let label = strip.inputObservation?.source, AuxBus.number(label) == bus { return true }
@@ -430,6 +457,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     && ((before == .stereoOutput && desired == .noOutput)
                         || (before == .noOutput && desired == .stereoOutput))),
               source.channelStrips.allSatisfy({ strip in
+                  if request.inspectionReport, creationBus == nil, let owner = strip.physicalBinding,
+                     !owner.matches(pair.strip) { return true }
                   guard let binding = strip.physicalBinding, strip.name != nil, strip.nameReadError == nil,
                         strip.volumeReadback != nil, strip.panReadback != nil,
                         strip.pluginsSource == "ax", strip.pluginsReadError == nil, strip.pluginsFullyObserved == true,
@@ -438,8 +467,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   if binding.matches(pair.strip) {
                       if combinedOccupiedSend, let intent = policy.sends.first,
                          let ordinal = intent.observedOrdinal {
-                          guard sends.count == 2,
-                                sends.filter({ $0.state == .observedEmpty }).count == 1,
+                          guard sends.count >= 2,
+                                sends.filter({ $0.state == .observedEmpty }).count == sends.count - 1,
                                 let occupied = sends.first(where: { $0.state == .occupiedUnknownDestination }),
                                 occupied.ordinal == ordinal, occupied.levelRaw?.isFinite == true,
                                 occupied.bypassed != nil, occupied.destinationDisplay?.isEmpty == false else { return false }
@@ -487,12 +516,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         let own = input(source.channelStrips[sourceIndex])
         guard own != .unreadable else { return false }
-        // Use the scalar loop check's non-Bus-input case only with a positive
-        // physical-input menu fact. An unclassified display is not that proof.
+        // Require a physical input proposal here. Execution checks the
+        // original native input before admitting the Bus change.
         if case .source(let label) = own {
             guard RoutingGraphPublication.classifyOutputLabel(label).0 != .bus,
-                  SessionPopulationObservation.reportedCheckedInput(of: source.channelStrips[sourceIndex],
-                      capture: source, qualified: true)?.kind == "physical" else { return false }
+                  let owner = source.channelStrips[sourceIndex].physicalBinding,
+                  case .physical? = proposedInput(source.channelStrips[sourceIndex],
+                    held: source.freshPopulation?.checkedInputs.filter { $0.receiver.matches(owner) } ?? []) else { return false }
         }
         return source.channelStrips.enumerated().contains { index, strip in
             guard index != sourceIndex, case .source(let label) = input(strip) else { return false }
@@ -546,7 +576,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               source.before == source.after, source.referencesEnabled, !source.referencesStale,
               source.requestedProjectMatches != false, !source.before.axOccluded,
               case .issued(let project)? = source.projectIssuance, policy.projectRef == project,
-              let fresh = source.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",
+              let fresh = source.freshPopulation, fresh.stable, fresh.namingSelectionPreserved,
               let refs = source.issued, case .located(let index) = ProjectSessionAudit.locate(target.trackRef, in: refs),
               source.tracks.filter({ $0.id == index }).count == 1,
               let track = source.tracks.first(where: { $0.id == index })?.physicalBinding,
@@ -561,47 +591,64 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let checked = fresh.checkedOutputs.filter { $0.source.matches(pair.strip) && $0.sendOrdinal == ordinal }
         let desired = intent.localOutput ?? intent.bus.map(OutputAssignment.bus)
         guard rows.count == 1, let row = rows.first, let mixerRef = source.mixerReference(at: row),
-              checked.count == 1, let reading = checked.first else { return nil }
+              let slots = source.channelStrips[row].sendSlots,
+              let occupied = slots.first(where: { $0.ordinal == ordinal && $0.state == .occupiedUnknownDestination })
+        else { return nil }
+        let assignment: OutputAssignment
+        let control: AXLogicProElements.AssignedSendMenuControl
+        if checked.isEmpty && request.inspectionReport {
+            let controls = source.channelStrips[row].assignedSendControls
+            let hits = controls.filter { $0.ordinal == ordinal }
+            guard hits.count == 1, let held = hits.first,
+                  controls.filter({ CFEqual($0.list, held.list) }).count == 1,
+                  let label = occupied.destinationDisplay,
+                  let value = AuxBus.sendNumber(label).map(OutputAssignment.bus) ?? OutputAssignment.observed(slotLabel: label)
+            else { return nil }
+            assignment = value
+            control = held
+        } else {
+            guard checked.count == 1, let read = checked.first, let held = read.sendControl,
+                  AXLocalePolicy.isOnlyPostFader(read.sendNonRoutingChecks) else { return nil }
+            assignment = read.assignment
+            control = held
+        }
         if let output = policy.outputs.first {
             let checkedMain = fresh.checkedOutputs.filter { $0.source.matches(pair.strip) && $0.sendOrdinal == nil }
             let allocating: Bool
             if case .bus(let bus)? = localAssignment(output.destination), policy.receivers[bus] == .new,
-               case .bus(let old) = reading.assignment, case .bus(let new)? = desired {
+               case .bus(let old) = assignment, case .bus(let new)? = desired {
                 allocating = names.count == 1 && old != new && old != bus && new != bus
             } else { allocating = false }
             guard (names.isEmpty || allocating), policy.inputs.isEmpty,
                   output.subject == .target(target.handle),
                   let desiredOutput = localAssignment(output.destination),
                   localAssignmentForBefore(desiredOutput) != nil || allocating,
-                  checkedMain.count == 1, let beforeOutput = checkedMain.first?.assignment,
+                  let beforeOutput = proposedOutput(source.channelStrips[row], checked: checkedMain, passive: request.inspectionReport),
                   localAssignmentForBefore(beforeOutput) != nil,
                   beforeOutput != desiredOutput else { return nil }
         }
         let namedBusReplacement: Bool
-        if case .bus(let before) = reading.assignment, case .bus(let after)? = desired {
+        if case .bus(let before) = assignment, case .bus(let after)? = desired {
             namedBusReplacement = names.count == 1 && before != after
         } else { namedBusReplacement = false }
         let capturedBusChange = (names.isEmpty || namedBusReplacement) && policy.inputs.isEmpty
-            && capturedExistingSendBusChange(before: reading.assignment, desired: desired,
+            && capturedExistingSendBusChange(before: assignment, desired: desired,
                 source: source, sourceIndex: row)
         guard
               // Each involved Bus retains its positive existing receiver proof.
               // A source name also needs its exact coupled footprint below.
               intent.bus == nil || ((names.isEmpty || namedBusReplacement) && policy.inputs.isEmpty
-                && (reading.assignment == desired || capturedBusChange)),
-              desired.map({ reading.assignment == $0 || supportsCapturedSendDirection(before: reading.assignment, after: $0)
+                && (assignment == desired || capturedBusChange)),
+              desired.map({ assignment == $0 || supportsCapturedSendDirection(before: assignment, after: $0)
                 || capturedBusChange })
-                ?? (intent.isRemoval && reading.assignment == .stereoOutput),
-              AXLocalePolicy.isOnlyPostFader(reading.sendNonRoutingChecks),
-              let control = reading.sendControl, control.ordinal == ordinal,
-              let slots = source.channelStrips[row].sendSlots, slots.count == 2,
-              slots.filter({ $0.state == .observedEmpty }).count == 1,
-              let occupied = slots.first(where: { $0.state == .occupiedUnknownDestination }),
+                ?? (intent.isRemoval && assignment == .stereoOutput),
+              control.ordinal == ordinal, slots.count >= 2,
+              slots.filter({ $0.state == .observedEmpty }).count == slots.count - 1,
               occupied.ordinal == ordinal, occupied.levelRaw == 0, occupied.bypassed == false else { return nil }
         if let name = names.first {
             guard name.target == target.handle, let desired,
                   intent.localOutput != nil || namedBusReplacement,
-                  desired != reading.assignment,
+                  desired != assignment,
                   let row = source.tracks.first(where: { $0.physicalBinding?.matches(pair.track) == true }),
                   !row.name.utf8.elementsEqual(name.name.utf8),
                   ExactTrackNameAdapter.hasCapturedCoupledFootprint(.init(projectReference: project,
@@ -609,7 +656,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     capture: source) else { return nil }
         }
         return .init(reference: target.trackRef, mixerRef: mixerRef, pair: pair,
-            control: control, ordinal: ordinal, before: reading.assignment, desired: desired,
+            control: control, ordinal: ordinal, before: assignment, desired: desired,
             footprint: slots, capture: source, goalID: "send.target.\(intent.target).\(intent.selectorID)", handle: target.handle)
     }
 
@@ -627,7 +674,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard let task = capturedSend(policy: policy, names: names, source: source, request: request),
               task.desired != task.before,
               var before = assignmentValue(task.before).objectValue else { return nil }
-        before["mode"] = .string("post_fader")
+        let checkedMode = source.freshPopulation?.checkedOutputs.contains {
+            $0.source.matches(task.pair.strip) && $0.sendOrdinal == task.ordinal
+        } == true
+        if checkedMode { before["mode"] = .string("post_fader") }
+        else { before["required_mode_at_apply"] = .string("post_fader") }
         if let level = task.footprint.first(where: { $0.ordinal == task.ordinal })?.levelDB {
             before["level_db"] = .string(level)
         }
@@ -752,7 +803,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 guard let before = source.freshPopulation?.presentationObservation?.mixerVisible,
                       sort.binding.navigationBaseline != nil, sort.binding.focus != nil,
                       before == desired || sort.binding.finalVisibilityFocusQualified,
-                      !(before && !desired && sort.binding.mixerFocusWouldBeRetired) else { return nil }
+                      !(before && !desired && sort.binding.mixerFocusWouldBeRetired && sort.binding.survivingFocus == nil) else { return nil }
                 mixer = .init(before: before, desired: desired, binding: sort.binding)
             }
             return .init(projectRef: project, document: sort.binding.document, mixer: mixer,
@@ -823,7 +874,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               binding.pid != nil, binding.app != nil, binding.focus != nil,
               goals.allSatisfy({ CFEqual($0.binding.window, binding.window)
                   && $0.binding.document.utf8.elementsEqual(binding.document.utf8) }) else { return nil }
-        if before, !desired, binding.mixerFocusWouldBeRetired { return nil }
+        if before, !desired, binding.mixerFocusWouldBeRetired, binding.survivingFocus == nil { return nil }
         if before != desired, !binding.finalVisibilityFocusQualified { return nil }
         return .init(projectRef: issued, document: binding.document,
             mixer: .init(before: before, desired: desired, binding: binding), names: goals, renameCapture: nil)
@@ -924,6 +975,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private let registryProjectEpoch: UInt64
     private let receiverKeeps: [ReceiverKeep]
     private var ran = false
+    private var transferredFocus: AXUIElement?
     private var ownedVisibility: Bool?
     private var ownedMixer: AXUIElement?
 
@@ -1668,7 +1720,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             case .observedSource:
                 stage = "source_input"
                 let held = task.capture.freshPopulation?.checkedInputs.filter { $0.receiver.matches(task.pair.strip) } ?? []
-                guard held.count == 1, let expectedInput = held.first?.assignment, case .physical = expectedInput,
+                guard let expectedInput = Self.proposedInput(capturedSource, held: held), case .physical = expectedInput,
                       let original = capturedSource.inputSlotBinding else { return nil }
                 let slot = AXLogicProElements.inputSlotRead(in: pair.strip.strip, runtime: runtime.ax)
                 guard case .source(let label) = slot.reading, let nativeControl = slot.control,
@@ -1836,8 +1888,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                         ordinal: task.ordinal, runtime: runtime.ax),
                       let slots = AXLogicProElements.sendSlotObservations(in: pair.strip.strip, runtime: runtime.ax),
                       slots == (ownedChange?.footprint ?? task.footprint),
-                      slots.count == 2, slots.filter({ $0.state == .occupiedUnknownDestination }).count == 1,
-                      slots.filter({ $0.state == .observedEmpty }).count == 1 else { return nil }
+                      slots.count >= 2, slots.filter({ $0.state == .occupiedUnknownDestination }).count == 1,
+                      slots.filter({ $0.state == .observedEmpty }).count == slots.count - 1 else { return nil }
                 if let ownedChange {
                     // The verified forward effect, complete protected footprint
                     // and actual original-header Input renewal retain only its
@@ -2110,7 +2162,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               await projectIsCurrent(allowPendingCancellation: allowPendingCancellation), let pid = binding.pid, runtime.logicProPID() == pid,
               let app = binding.app, let currentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(app, currentApp),
               let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
-              let originalFocus = binding.focus, CFEqual(focus, originalFocus),
+              let originalFocus = transferredFocus ?? binding.focus, CFEqual(focus, originalFocus),
               let target = await registry.resolve(sortProject ?? projectRef),
               let original = binding.navigationBaseline,
               let navigation = AccessibilityChannel.OwnedMixerObservationNavigation(window: binding.window, runtime: runtime,
@@ -2501,6 +2553,36 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }
         }
         var expected = task.capture.channelStrips
+        // Keep all comparable peer fields. A clipped label on an unrelated
+        // channel is neither a route edit nor evidence about a receiver.
+        if task.creationBus == nil, outputTask?.creationBus == nil,
+           let population = task.capture.freshPopulation, population.checkedOutputs.isEmpty,
+           population.checkedInputs.isEmpty, population.namingSelectionPreserved {
+            let affected = Set(task.prerequisiteBuses + [sendTask?.before, sendTask?.desired].compactMap { assignment -> Int? in
+                if case .bus(let number)? = assignment { return number }
+                return nil
+            })
+            for i in expected.indices where i != index {
+                let old = expected[i], live = strips[i]
+                if [old.input, live.input].compactMap({ $0.flatMap(AuxBus.number) }).contains(where: affected.contains) {
+                    continue
+                }
+                if old.inputObservation?.state == .unreadable || live.inputObservation?.state == .unreadable {
+                    expected[i].input = live.input
+                    expected[i].inputObservation = live.inputObservation
+                    recordUnreadPeers([i])
+                }
+                if [old, live].contains(where: { row in
+                    row.outputObservation?.state == .unreadable || row.output.map {
+                        AXLocalePolicy.outputPopupOutputSubmenuTitle.matches($0, mode: .exact)
+                    } == true
+                }) {
+                    expected[i].output = live.output
+                    expected[i].outputObservation = live.outputObservation
+                    recordUnreadPeers([i])
+                }
+            }
+        }
         // The owned row was freshly read and already proved to encode `assignment` above.
         // Preserve that paired display/observation even for a no-op assignment: capture-time
         // rows can predate output observations, and treating corroborating evidence as drift
@@ -2785,9 +2867,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 receiverCandidates.append(slot.owner)
                 coveredBuses.insert(bus)
             }
-            // Captured owners only bound optional relationship discovery. Every
-            // receiver still needs an actual singleton header/strip pair and a
-            // current checked input below; missing coverage keeps ordinary discovery.
+            // A receiver with no Arrange header needs the original physical
+            // input control. A retired one can only renew through its header.
             let requestedReceivers = task.prerequisiteBuses.allSatisfy { coveredBuses.contains($0) }
                 ? receiverCandidates : nil
             let observed = await AccessibilityChannel.renewSourceThroughOriginalHeader(current, original: current.strip,
@@ -2806,8 +2887,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         case .observedSource:
             stage = "source_checked_baseline"
             let held = task.capture.freshPopulation?.checkedInputs.filter { $0.receiver.matches(task.pair.strip) } ?? []
-            guard held.count == 1, case .physical? = held.first?.assignment,
-                  let expected = held.first?.assignment,
+            guard let expected = Self.proposedInput(source, held: held), case .physical = expected,
                   let original = source.inputSlotBinding else { return false }
             stage = "source_native_slot"
             let slot = AXLogicProElements.inputSlotRead(in: pair.strip.strip, runtime: runtime.ax)
@@ -2991,7 +3071,30 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 receiverVerified = true
                 break
             }
-            guard receiverVerified else { stage = "no_retained_receiver"; return false }
+            // Mixer-only returns have no original Arrange header to renew.
+            // Only the still-live native control can prove the checked input.
+            if !receiverVerified {
+                let slots = task.capture.channelStrips.compactMap(\.inputSlotBinding).filter { slot in
+                    !slot.owner.matches(task.pair.strip) && AuxBus.number(slot.source) == bus
+                }
+                guard slots.count == 1, let slot = slots.first,
+                      !roster.observedPairs.contains(where: { $0.strip.matches(slot.owner) }),
+                      slot.owner.currentIndex(runtime: runtime) != nil, roster.permits(runtime: runtime)
+                else { stage = "no_retained_receiver"; return false }
+                stage = "mixer_only_receiver_checked_read"
+                let scope = roster.observation
+                let read = await AXMixerStripBinding.$current.withValue(slot.owner) {
+                    await AXMixerStripBinding.$outputAssociation.withValue(nil) {
+                        await AccessibilityChannel.getInputBusObservation(runtime: runtime,
+                            requiringOriginalInputControl: slot, restoringMixerGeometry: outputOriginalMixerGeometry,
+                            observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) },
+                            readingOriginalScope: scope)
+                    }
+                }
+                guard read.assignment == .bus(bus), read.inputSlot?.matches(slot) == true,
+                      slot.owner.currentIndex(runtime: runtime) != nil, roster.permits(runtime: runtime),
+                      await projectIsCurrent(allowPendingCancellation: true) else { return false }
+            }
         }
         accepted = true
         return true
@@ -3501,9 +3604,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
 
     func permitsAuxCreation(bus: Int, key: String, offered: [Int]) async -> Bool {
         guard let task = outputTask, task.creationBus == bus, allocationKey == key,
-              let checked = task.capture.freshPopulation?.checkedOutputs.first(where: {
-                  $0.source.matches(task.pair.strip) && $0.sendOrdinal == nil
-              }), checked.observedBusNumbers == offered,
+              offered.contains(bus), Set(offered).count == offered.count,
+              let population = task.capture.freshPopulation,
+              population.checkedOutputs.filter({ $0.source.matches(task.pair.strip) && $0.sendOrdinal == nil })
+                  .allSatisfy({ $0.observedBusNumbers == offered }),
               outputAttempted, !outputInverseConsumed,
               await projectIsCurrent(),
               task.pair.track.currentIndex() != nil else { return false }
@@ -3559,8 +3663,12 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     }
                 }
             }
-            guard let hash = AuxBus.creationHash(reading, bus: bus, before: task.before),
-                  await projectIsCurrent(), task.pair.track.currentIndex() != nil else { return refused() }
+            guard let hash = AuxBus.creationHash(reading, bus: bus, before: task.before) else {
+                return toolStateCResult(.staleSnapshot,
+                    hint: "The live output and Bus availability did not prove the approved allocation. No route was pressed.",
+                    extras: ["write_attempted": false, "reason": "allocation_menu_or_source_mismatch", "bus": bus])
+            }
+            guard await projectIsCurrent(), task.pair.track.currentIndex() != nil else { return refused() }
             let approved = intent.merging(["confirmed": .bool(true), "allow_create_aux": .bool(true),
                 "idempotency_key": .string(key), "confirmed_plan_hash": .string(hash)]) { _, new in new }
             outputAttempted = true
@@ -4471,10 +4579,33 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               // Journal cancellation still denies each new forward boundary below.
               // It must not revoke owned cleanup or the independent post-write
               // proof needed to retain custody for the existing conditional inverse.
-              let navigation = await navigation(runtime: runtime, allowPendingCancellation: true) else {
+              let initial = await navigation(runtime: runtime, allowPendingCancellation: true) else {
             return .error(HonestContract.encodeStateC(error: .staleTargetReference,
                 hint: "The retained view custody or conditional inverse is unavailable.", extras: ["write_attempted": false]))
         }
+        func focusFailure(attempted: Bool = true, restored: Bool = false) -> ChannelResult {
+            .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "The approved Mixer focus transfer or its restoration could not be verified.",
+                extras: ["focus_restoration": restored ? "restored" : "unverified", "write_attempted": attempted]))
+        }
+        let navigation: AccessibilityChannel.OwnedMixerObservationNavigation
+        if !desired, !ownedInverse, let destination = binding.survivingFocus, let mixer = binding.mixer {
+            guard let current = await initial.approvedVisibility(expectedTransport: binding.transport,
+                      stoppingWhen: { [self] in stop(runtime: runtime) }),
+                  let visible = current.1, CFEqual(visible, mixer),
+                  let candidate = initial.survivingFocus(excluding: binding.mixerOwners + [mixer]),
+                  CFEqual(candidate, destination), await projectIsCurrent(), let original = binding.focus
+            else { return focusFailure(attempted: false) }
+            let moved = await initial.moveApprovedFocus(to: destination, stoppingWhen: { [self] in stop(runtime: runtime) })
+            transferredFocus = destination
+            guard moved, let held = await self.navigation(runtime: runtime, allowPendingCancellation: true) else {
+                let restored = await initial.moveApprovedFocus(to: original, from: destination,
+                    stoppingWhen: { [self] in stop(runtime: runtime) })
+                transferredFocus = nil
+                return focusFailure(restored: restored)
+            }
+            navigation = held
+        } else { navigation = initial }
         let result = await navigation.setFinalVisibility(desired, expectedBefore: expected,
             expectedMixer: expectedMixer, permittingVisibilityChange: { [self] in
                 if !ownedInverse, hasMatchingNameGoals, await nameGoalEvidence() == nil { return false }
@@ -4504,13 +4635,25 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }
             ownedVisibility = desired; ownedMixer = observed.1
         }
+        if transferredFocus != nil, ownedVisibility != false {
+            guard let original = binding.focus,
+                  let visible = await navigation.approvedVisibility(expectedTransport: binding.transport,
+                      stoppingWhen: { [self] in stop(runtime: runtime) }), visible.0,
+                  await navigation.moveApprovedFocus(to: original, stoppingWhen: { [self] in stop(runtime: runtime) })
+            else { return focusFailure() }
+            transferredFocus = nil
+        }
         return result
     }
 
     // Preserve the Saga's own disposition. The nested native receipt describes
     // what happened at creation, never a claim about what still exists on replay.
     func includingAllocation(_ proposed: SagaJournal.StoredOutcome) async -> SagaJournal.StoredOutcome {
-        guard outputTask?.creationBus != nil, let key = allocationKey else { return proposed }
+        guard outputTask?.creationBus != nil, let key = allocationKey else {
+            guard !unreadAllocationPeers.isEmpty, var body = decodedJSONObject(proposed.body) else { return proposed }
+            body["unread_peers"] = unreadAllocationPeers.sorted()
+            return .init(body: HonestContract.jsonString(body), isError: proposed.isError)
+        }
         return await Self.withAuxEvidence(proposed, journal: journal, key: key, unread: unreadAllocationPeers.sorted())
     }
 

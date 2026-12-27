@@ -640,6 +640,22 @@ private final class FakeMixer: @unchecked Sendable {
 
 @Suite("#967 a track's return: made, found again, taken back", .serialized)
 struct Issue967AuxBusTests {
+    @Test func passiveAllocationNamesOnlyUnreadRoutes() {
+        var row = ChannelStripState(trackIndex: 0)
+        row.name = "Source"
+        row.inputObservation = .init(state: .noSlot, source: nil)
+        row.outputObservation = .init(state: .observedDestination, destination: "Stereo Out")
+        row.sendSlots = []
+        row.sendEvidence = .init(slots: [], clusters: [])
+        #expect(ApprovedSessionRepair.proposedOutput(row, checked: [], passive: true) == .stereoOutput)
+        #expect(ApprovedSessionRepair.proposedOutput(row, checked: [], passive: false) == nil)
+        #expect(ApprovedSessionRepair.unreadAllocationRows([row]).isEmpty)
+        var clipped = row
+        clipped.name = "Peer"
+        clipped.outputObservation = .init(state: .observedDestination, destination: "output")
+        #expect(ApprovedSessionRepair.unreadAllocationRows([row, clipped]) == ["Peer"])
+    }
+
     private let timing = AccessibilityChannel.MixerPopupTiming(popup: 0.2, landing: 0.4, poll: 0.001)
     private func request(_ f: FakeMixer, _ journal: SagaJournal, _ params: [String: Value],
                          removing: Bool = false, epoch: UInt64 = 0, compensatingRepair: Bool = false, strictSettings: Bool = false,

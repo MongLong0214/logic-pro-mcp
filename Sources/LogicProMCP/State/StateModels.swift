@@ -230,6 +230,7 @@ struct ChannelStripState: Sendable, Codable {
     /// this is occupancy and not a send list, and `sends` above stays absent.
     var sendSlots: [SendSlotObservation]?
     // Request-only physical evidence, never inferred from decoded send slots.
+    var assignedSendControls: [AXLogicProElements.AssignedSendMenuControl] = []
     var sendEvidence: AccessibilityChannel.SendEvidence? = nil
     var input: String?
     /// The existing input-slot reader's result. Nil means not read (including legacy/MCU data),

@@ -8,6 +8,35 @@ import Testing
 /// Reuses the scalar setter's actual AX fixture, not an executor that echoes a goal.
 @Suite("#971 approved Mixer view through the existing Saga", .serialized)
 struct Issue971ApprovedMixerSagaTests {
+    @Test(arguments: [true, false])
+    func approvedHideTransfersMixerFocusBeforePress(lands: Bool) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                let f = try Fixture(showing: true)
+                defer { f.removeBundle() }
+                f.view.builder.setAttribute(f.view.app, kAXFocusedUIElementAttribute as String, f.view.mixer)
+                for element in [f.view.mixer, f.view.rail] {
+                    f.view.builder.setAttributeSettable(element, kAXFocusedAttribute as String, true)
+                }
+                f.view.permitsCapturedFocusRestore = true
+                f.view.additionalRestorableFocus = f.view.mixer
+                f.view.focusRestoreChangesFocus = lands
+                await f.router.register(f.view.channel())
+                let plan = try await f.plan(desired: false)
+                let executable = try #require(plan["executable"] as? Bool)
+                #expect(executable)
+                let outcome = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "focus-handoff"))
+                if lands {
+                    #expect(outcome["saga_state"] as? String == "completed")
+                    #expect(!f.view.showing)
+                } else {
+                    #expect(f.view.showing)
+                    #expect(!f.view.events.contains("hide_mixer"))
+                }
+            }
+        }
+    }
+
     private final class Clock: @unchecked Sendable {
         private let lock = NSLock()
         private var instant = ContinuousClock.now

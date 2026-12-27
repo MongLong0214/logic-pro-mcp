@@ -148,6 +148,11 @@ extension ProjectSessionAudit {
         if !policy.inputs.isEmpty, localInputStep == nil, matchingInputID == nil { reasons.insert("input_goal_verification_unavailable") }
         reasons.formUnion(naming.reasons.values)
         if !snapshotCurrent { reasons.insert("snapshot_changed") }
+        if request.inspectionReport, policy.receivers.values.contains(.new) {
+            for name in ApprovedSessionRepair.unreadAllocationRows(capture.channelStrips) {
+                reasons.insert("bus_availability_unread: " + name)
+            }
+        }
         if !viewOnly && !capturedLocalTask && request.scope != .wholeProject { reasons.insert("whole_project_scope_required") }
         let gate = assessmentGate(policy: policy, capture: capture, graph: graph)
         if !viewOnly && !capturedLocalTask, let gate { reasons.insert(gate.reason.rawValue) }
@@ -623,7 +628,8 @@ extension ProjectSessionAudit {
                 blocked.insert("workspace_focus_restoration_unavailable")
             }
             if observation?.mixerVisible == true, !desired,
-               capture.freshPopulation?.presentationBinding?.mixerFocusWouldBeRetired == true {
+               capture.freshPopulation?.presentationBinding?.mixerFocusWouldBeRetired == true,
+               capture.freshPopulation?.presentationBinding?.survivingFocus == nil {
                 blocked.insert("mixer_focus_would_be_retired")
             }
             if observation?.isPlaying == nil || observation?.isRecording == nil {
@@ -638,6 +644,7 @@ extension ProjectSessionAudit {
             let dependencies = steps.compactMap { $0.objectValue?["id"]?.stringValue }.sorted()
             steps.append(.object([
                 "id": .string("mixer_visibility"), "kind": .string("mixer_visibility"),
+                "focus_handoff": .bool(!desired && capture.freshPopulation?.presentationBinding?.survivingFocus != nil),
                 "target_ref": policy.projectRef.map { .string($0.rawValue) } ?? .null,
                 "before": .object(["visible": observation?.mixerVisible.map(Value.bool) ?? .null]),
                 "after": .object(["visible": .bool(desired)]),

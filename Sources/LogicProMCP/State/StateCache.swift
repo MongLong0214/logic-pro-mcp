@@ -210,8 +210,20 @@ actor StateCache {
     }
 
     func inspectionIsCurrent(_ capture: SessionPopulationObservation.Capture) -> Bool {
-        SessionPopulationObservation.captureMovementReason(capture: capture) == nil &&
-            capture.after == captureBoundary(watching: SessionPopulationObservation.watchedSections)
+        let now = captureBoundary(watching: SessionPopulationObservation.watchedSections)
+        let prior = capture.after
+        guard SessionPopulationObservation.captureMovementReason(capture: capture) == nil,
+              now.hasDocument == prior.hasDocument, now.axOccluded == prior.axOccluded,
+              now.occlusionRevision == prior.occlusionRevision else { return false }
+        for section in SessionPopulationObservation.watchedSections where now.versions[section] != prior.versions[section] {
+            guard let start = prior.versions[section], start.projectEpoch == now.versions[section]?.projectEpoch,
+                  start.sectionRevision >= lastContentChange[section, default: 0],
+                  section != .tracks || start.sectionRevision >= lastTrackSelectionChange else {
+                Log.info("Inspection changed section=\(section.rawValue)", subsystem: "poller")
+                return false
+            }
+        }
+        return true
     }
 
     func retainRepairPlan(_ plan: ProjectSessionAudit.CanonicalRepairPlan, snapshotID: String) -> Bool {
@@ -721,7 +733,10 @@ actor StateCache {
     // Ordinary CAS and retained captures still see every revision. A fresh AX
     // walk can outlive equal polls and its own MCU Select echoes, never an edit
     // (including a rename followed by a rename back).
-    private var lastTrackContentChange: UInt64 = 0
+    // CAS still advances on an equal poll. Retained plans care about intervening
+    // content changes, including a change followed by a return to the same value.
+    private var lastContentChange: [CacheSectionID: UInt64] = [:]
+    private var lastTrackContentChange: UInt64 { lastContentChange[.tracks, default: 0] }
     private var lastTrackSelectionChange: UInt64 = 0
 
     private static func sameTrackContent(_ a: TrackState, _ b: TrackState) -> Bool {
@@ -740,7 +755,7 @@ actor StateCache {
     }
 
     private func advanceSectionRevision(_ section: CacheSectionID) {
-        if section == .tracks { lastTrackContentChange = sectionRevision(.tracks) &+ 1 }
+        lastContentChange[section] = sectionRevision(section) &+ 1
         sectionRevisions[section, default: 0] += 1
     }
 
@@ -916,7 +931,9 @@ actor StateCache {
         mutator(&tracks[index])
         if Self.sameTrackContent(old, tracks[index]) {
             sectionRevisions[.tracks, default: 0] += 1
-            lastTrackSelectionChange = sectionRevision(.tracks)
+            if old.isSelected != tracks[index].isSelected || old.selectionReadback != tracks[index].selectionReadback {
+                lastTrackSelectionChange = sectionRevision(.tracks)
+            }
         } else { advanceSectionRevision(.tracks) }
     }
 
@@ -939,12 +956,13 @@ actor StateCache {
     func selectOnly(trackAt index: Int) {
         ensureTrackExists(at: index)
         guard tracks.indices.contains(index) else { return }
+        let unchanged = tracks.indices.allSatisfy { tracks[$0].isSelected == ($0 == index) && tracks[$0].selectionReadback == nil }
         for i in tracks.indices {
             tracks[i].isSelected = (i == index)
             tracks[i].selectionReadback = nil
         }
         sectionRevisions[.tracks, default: 0] += 1
-        lastTrackSelectionChange = sectionRevision(.tracks)
+        if !unchanged { lastTrackSelectionChange = sectionRevision(.tracks) }
     }
 
     /// Applies the selection only if the tracks section has not moved on since
@@ -957,9 +975,26 @@ actor StateCache {
     }
 
     func updateChannelStrips(_ strips: [ChannelStripState]) {
+        let equal = channelStrips.count == strips.count && zip(channelStrips, strips).allSatisfy { a, b in
+            guard a.volumeReadback == b.volumeReadback, a.panReadback == b.panReadback,
+                  a.sendEvidence == b.sendEvidence, a.pluginsFullyObserved == b.pluginsFullyObserved,
+                  a.physicalBinding.map({ owner in b.physicalBinding?.matches(owner) == true }) ?? (b.physicalBinding == nil),
+                  a.assignedSendControls.count == b.assignedSendControls.count,
+                  zip(a.assignedSendControls, b.assignedSendControls).allSatisfy({ $0.matches($1) }),
+                  a.typeLabelBinding.map({ owner in b.typeLabelBinding?.matches(owner) == true }) ?? (b.typeLabelBinding == nil),
+                  a.inputSlotBinding.map({ owner in b.inputSlotBinding?.matches(owner) == true }) ?? (b.inputSlotBinding == nil)
+            else { return false }
+            return true
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let unchanged = equal && (try? encoder.encode(strips)).map { bytes in
+            bytes == (try? encoder.encode(channelStrips))
+        } == true
         channelStrips = strips
         mixerFetchedAt = Date()
-        advanceSectionRevision(.mixer)
+        if unchanged { sectionRevisions[.mixer, default: 0] += 1 }
+        else { advanceSectionRevision(.mixer) }
     }
 
     /// Applies `strips` only if the mixer has not changed since `observed` was
@@ -1038,9 +1073,13 @@ actor StateCache {
             advanceProjectEpoch()
             clearProjectDependentState()
         }
+        let equal = project.name.utf8.elementsEqual(info.name.utf8) && project.filePath == info.filePath
+            && project.tempo == info.tempo && project.timeSignature == info.timeSignature
+            && project.sampleRate == info.sampleRate && project.bitDepth == info.bitDepth && project.trackCount == info.trackCount
         project = info
         projectFetchedAt = Date()
-        advanceSectionRevision(.project)
+        if equal { sectionRevisions[.project, default: 0] += 1 }
+        else { advanceSectionRevision(.project) }
     }
 
     /// Applies `info` only if the project section has not changed since

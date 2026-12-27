@@ -6,6 +6,39 @@ import Testing
 
 @Suite("#965 inspect_session reaches fresh population acquisition", .serialized)
 struct Issue965FreshPopulationAcquisitionTests {
+    @Test(arguments: ["tracks", "mixer", "project"])
+    func equalPollPreservesInspectionButRevertedChangeRetiresIt(section: String) async {
+        let cache = StateCache()
+        let project = ProjectInfo(name: "Session")
+        let tracks = [TrackState(id: 0, name: "Voice", type: .audio)]
+        var strip = ChannelStripState(trackIndex: 0)
+        strip.name = "Voice"
+        await cache.updateProject(project)
+        await cache.updateTracks(tracks)
+        await cache.updateChannelStrips([strip])
+        let capture = await SessionPopulationObservation.capture(cache: cache, targetRegistry: nil, fileReader: .unavailable)
+        await cache.updateProject(project)
+        await cache.updateTracks(tracks)
+        await cache.updateTrack(at: 0) { $0.name = "Voice" }
+        await cache.updateChannelStrips([strip])
+        #expect(await cache.inspectionIsCurrent(capture))
+        switch section {
+        case "tracks":
+            await cache.updateTrack(at: 0) { $0.name = "Edit" }
+            await cache.updateTracks(tracks)
+        case "mixer":
+            var edited = strip
+            edited.name = "Edit"
+            await cache.updateChannelStrips([edited])
+            await cache.updateChannelStrips([strip])
+        default:
+            await cache.updateProject(ProjectInfo(name: "Other"))
+            await cache.updateProject(project)
+        }
+        let current = await cache.inspectionIsCurrent(capture)
+        #expect(!current)
+    }
+
     private actor SuspendedRead {
         private var entered = false
         private var entryWaiter: CheckedContinuation<Void, Never>?
