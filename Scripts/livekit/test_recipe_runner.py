@@ -1553,6 +1553,22 @@ class Recipes(unittest.TestCase):
             selected = {r["op"] for r in R.select_rows(rows, None, True)}
         self.assertTrue(expected <= selected, expected - selected)
 
+    def test_association_proofs_follow_swift_producer(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(R, "REPO", Path(folder)):
+            producer = R.REPO / "Sources/LogicProMCP/Channels/AccessibilityChannel+SelectionAssociation.swift"
+            producer.parent.mkdir(parents=True)
+            producer.write_text('''var source = "default"
+                // source: "retired"
+                let source = held
+                    ? "first"
+                    : "second"
+                Pair(track: track, strip: strip, source: "third", reason: "unproven")
+            ''')
+            self.assertEqual(R.association_sources(), {"default", "first", "second", "third"})
+            producer.write_text('// source: "retired"')
+            with self.assertRaises(ValueError):
+                R.association_sources()
+
     def test_population_requires_indexed_selection_physical_pairs_and_sources(self):
         seen = dict(names=["A","B"], selected=[1], strips=["B","A"], pairs=[1,0])
         reply = dict(sources=dict(tracks="ax_request_read", strips="ax_request_read", expected_count="project_file"),
@@ -1561,10 +1577,20 @@ class Recipes(unittest.TestCase):
                      strips=dict(rows=[dict(strip_index=i, name=n, mixer_strip_ref="m"+n)
                                        for i,n in enumerate(seen["strips"])]),
                      associations=dict(rows=[dict(track_index=i, track_ref=n, mixer_strip_ref="m"+n,
-                                                   source="held_exclusive_selection_selected_child")
+                                                   source=sorted(R.association_sources())[0])
                                              for i,n in enumerate(seen["names"])]))
         row, = R.select_rows(R.read_table()["recipes"], "project.inspect_session", False)
         self.assertFalse(R.unmet(row["expect"], seen, seen, reply))
+        for source in R.association_sources():
+            for link in reply["associations"]["rows"]:
+                link["source"] = source
+            self.assertFalse(R.unmet(row["expect"], seen, seen, reply))
+        with patch.object(R, "association_sources", return_value={"new_proof"}):
+            self.assertTrue(R.unmet(row["expect"], seen, seen, reply))
+            changed = json.loads(json.dumps(reply))
+            for link in changed["associations"]["rows"]:
+                link["source"] = "new_proof"
+            self.assertFalse(R.unmet(row["expect"], seen, seen, changed))
         for field, key, value in (("tracks","is_selected",None), ("tracks","track_index",1),
                                   ("associations","mixer_strip_ref","mB"), ("associations","source","name")):
             bad = json.loads(json.dumps(reply))

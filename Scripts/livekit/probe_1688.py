@@ -7,7 +7,7 @@ import hashlib
 from pathlib import Path
 import time
 
-from probe_970 import checkpoint, diagnostic, data, edit, require, run, saved_rows, project, stopped
+from probe_970 import checkpoint, diagnostic, data, edit, require, run, saved_rows, project, snapshot, stopped
 
 
 def receipt(steps, statuses, expected):
@@ -267,7 +267,7 @@ def check_saved(it, source, size, results):
             f"unverified apply {reply.get('error')} {reply.get('hint')}")
     receipt(plan["steps"], reply["organize"]["step_status"],
             ["done" if s["possible"] else "not_run" for s in plan["steps"]])
-    saved = data(dest)
+    stamp, saved = snapshot(dest)
     actual = saved_rows(saved)
     it.note(seconds=elapsed, calls=calls, tracks=len(before), actual=actual)
     print(f"MEASURE tracks={size} seconds={elapsed:.3f} calls={calls} manual_seconds_for_100x={100*elapsed:.3f}", flush=True)
@@ -289,9 +289,12 @@ def check_saved(it, source, size, results):
                              else f"observed changes {changed}, reordered={reordered}")
     retry, refused = it.call("project.offline_edit", edits)
     require(refused and retry.get("state") == "C" and retry.get("error") == "invalid_params"
-            and retry.get("write_attempted") is False and "destination must be a new" in retry.get("hint", ""),
+            and retry.get("write_attempted") is False and retry.get("mode") == "organize"
+            and plan.get("digest") and retry.get("organize", {}).get("digest") == plan["digest"]
+            and reply["organize"].get("digest") == plan["digest"],
             f"unrelated retry outcome {retry.get('error')} {retry.get('hint')}")
-    results["retry"] = True if data(dest) == saved else "copy changed"
+    receipt(plan["steps"], retry["organize"]["step_status"], ["not_run"] * len(plan["steps"]))
+    results["retry"] = True if snapshot(dest) == (stamp, saved) else "copy changed"
     require(it.read_document_count() == 0 and data(source) == original, "retry changed source or left document open")
     results["source-preserved"] = True
     it.note(saved_sha256=hashlib.sha256(saved).hexdigest())

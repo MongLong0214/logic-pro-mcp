@@ -34,8 +34,15 @@ def cancel_partial(it, ref, changes, before, after):
             it.note(cancelled=reply, writes_at_reply=sent)
             text = (reply.get("result", {}).get("content") or [{}])[0].get("text", "{}")
             result = json.loads(text)
-            cancelled = (reply.get("error", {}).get("code") == -32800
-                         or (result.get("state") == "C" and "cancel" in result.get("hint", "").lower()))
+            entries = result.get("entries", [])
+            cancelled = reply.get("id") == request and (
+                reply.get("error", {}).get("code") == -32800
+                or (result.get("state") == "C" and result.get("idempotency_key") == "interrupt"
+                    and result.get("write_attempted") is True and result.get("written_count") == 1
+                    and len(entries) == len(changes) > 1 and entries[0].get("param") == "LoCutFrq"
+                    and entries[0].get("write_attempted") is True
+                    and all(e.get("write_attempted") is False for e in entries[1:])
+                    and result.get("restoration", {}).get("outcome") == "fully_restored"))
             require(cancelled, ("missing cancellation result", request, result.get("state"),
                                 result.get("hint"), "writes", len(sent), sent[:2]))
             # A reply can precede shielded cleanup. Wait for the inverse, then verify by a fresh page walk.
@@ -233,7 +240,8 @@ def measure(it, check):
     held = snapshot(it, ref, 41)
     writes = [line for line in trace(it)[mark:] if re.search(r" T /3/par\d+ ", line)]
     check("restart", error and result.get("error") == "invalid_params" and result.get("write_attempted") is False
-          and "this server has applied no list" in result.get("hint", "") and not writes and held == expected,
+          and result.get("state") == "C" and result.get("operation") == "logic_plugins.undo_parameters_verified"
+          and not writes and held == expected,
           (result, writes))
 
 

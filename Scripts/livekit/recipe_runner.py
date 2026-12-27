@@ -350,6 +350,20 @@ def selected_strip(held, current, frames, now, children, retired):
     return index
 
 
+def association_sources():
+    # Read the Pair producer, including both branches of its source choices.
+    producer = REPO / "Sources/LogicProMCP/Channels/AccessibilityChannel+SelectionAssociation.swift"
+    sources = set()
+    code = re.sub(r"//[^\n]*|/\*.*?\*/", "", producer.read_text(), flags=re.S)
+    # Swift may wrap the ternary onto the next line.
+    code = re.sub(r"\s*([?:=])\s*", r"\1", code)
+    for expression in re.findall(r'\bsource(?:=(?!=)|:)([^,;\n]*)', code):
+        sources.update(re.findall(r'(?:^|[?:])"([^"]+)"', expression))
+    if not sources:
+        raise ValueError("no association proofs found in " + str(producer))
+    return sources
+
+
 def population_matches(reply, seen):
     tracks = reply["tracks"]["rows"]
     strips = reply["strips"]["rows"]
@@ -364,14 +378,14 @@ def population_matches(reply, seen):
     for i, strip in enumerate(strips):
         if strip["strip_index"] != i or strip["name"] != seen["strips"][i]:
             return False
+    sources = association_sources()
     for i, track in enumerate(tracks):
         if (track["row"] != i or track["track_index"] != i or track["name"] != seen["names"][i]
                 or track["is_selected"] is not (i in seen["selected"])):
             return False
         expected = dict(track_index=i, track_ref=track["track_ref"],
-                        mixer_strip_ref=strips[seen["pairs"][i]]["mixer_strip_ref"],
-                        source="held_exclusive_selection_selected_child")
-        if pairs.count(expected) != 1:
+                        mixer_strip_ref=strips[seen["pairs"][i]]["mixer_strip_ref"])
+        if sum(pairs.count(dict(expected, source=source)) for source in sources) != 1:
             return False
     return True
 

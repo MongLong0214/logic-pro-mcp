@@ -372,8 +372,11 @@ def measure(it, check):
         wanted = {names[r["param"]]: r["value"] for r in advice["changes"] if r["reason"]}
         require(len(wanted) == 7, wanted)
         params = dict(changes=advice["changes"], recommendation=advice["recommendation"])
+        mark = len(trace(it))
         refusal, error = it.call("plugins.apply_parameters_verified", dict(target_ref=ref, idempotency_key="advice", **params))
-        check("confirmation", "confirmation_required" in json.dumps(refusal)
+        check("confirmation", error and refusal.get("state") == "C" and refusal.get("write_attempted") is False
+              and refusal.get("error") == "confirmation_required"
+              and not any(re.search(r" T /3/par\d+ ", line) for line in trace(it)[mark:])
               and snapshot(it, ref, 20) == before, refusal)
         params["recommendation"] = refusal["recommendation"]
         apply(it, ref, "advice", **params)
