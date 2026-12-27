@@ -7,8 +7,7 @@ import hashlib
 from pathlib import Path
 import time
 
-from recipe_runner import wait_for
-from probe_970 import checkpoint, diagnostic, data, edit, require, run, saved_rows, project, stopped, selection_capability
+from probe_970 import checkpoint, diagnostic, data, edit, require, run, saved_rows, project, stopped
 
 
 def receipt(steps, statuses, expected):
@@ -94,60 +93,6 @@ def compare_full(plan, refs, before, saved):
     return True
 
 
-def mixer_owner(it, mixer):
-    focus = it.get(it.app(), "AXFocusedUIElement")
-    parent = it.get(focus, "AXParent") if focus is not None else None
-    children = it.get(mixer, "AXSelectedChildren")
-    def describe(area):
-        if area is None:
-            return None
-        return dict(role=it.get(area, "AXRole"), description=it.get(area, "AXDescription"),
-                    frame=it.ax.frame(area), capability=selection_capability(it, area),
-                    items=sum(it.get(c, "AXRole") == "AXLayoutItem" for c in it.ax.children(area)))
-    return dict(project=describe(mixer), focus_parent=describe(parent), same_parent=parent == mixer,
-                focus_role=it.get(focus, "AXRole") if focus is not None else None,
-                focus_is_selection=focus is not None and children is not None and list(children) == [focus])
-
-
-def measure_selection(it, before):
-    # Only after a failed plan on the disposable copy. A native settable
-    # answer, a write acknowledgement and reciprocal selection are distinct.
-    def owned():
-        stopped(it)
-        require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy
-                and it.read_tracks() == before, "lost disposable project or rail")
-        area, = it.project_mixers(it.window())
-        return area
-
-    mixer = owned()
-    prior, = it.read_tracks_selected()
-    original, = it.get(mixer, "AXSelectedChildren") or []
-    strips = list(it.named_strips(mixer))
-    require([e for n, e in strips if n == before[prior]] == [original], "ambiguous original selection")
-    index = 0 if prior else 1
-    target, = [e for n, e in strips if n == before[index]]
-    require(before.count(before[index]) == 1 and target != original, "ambiguous challenge")
-
-    def select(name, element):
-        require(owned() == mixer and element in it.ax.children(mixer), "mixer changed")
-        evidence = dict(phase=name, capability=selection_capability(it, mixer))
-        evidence["write"] = it.ax.set(mixer, "AXSelectedChildren", [element])
-        expected_header = index if name == "challenge" else prior
-        evidence["headers"], evidence["strip_matches"] = wait_for(
-            lambda: (it.read_tracks_selected(), list(it.get(mixer, "AXSelectedChildren") or []) == [element]),
-            lambda result: result == ([expected_header], True), 2)
-        evidence["owner"] = mixer_owner(it, mixer)
-        it.note(mixer_selection=evidence)
-        print("MIXER_SELECT", evidence, flush=True)
-        return evidence
-
-    try:
-        select("challenge", target)
-    finally:
-        evidence = select("restore", original)
-    require(evidence["headers"] == [prior] and evidence["strip_matches"], "selection not restored")
-
-
 def inspect(it, before):
     request = dict(scope="whole_project", allow_ui_navigation=True, domains=["tracks", "strips", "associations"])
     # Each disposable copy has a new path. Refresh before capturing it.
@@ -156,13 +101,7 @@ def inspect(it, before):
         stopped(it)
         require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy
                 and it.read_tracks() == before, "document or rail changed before inspection")
-        mixer, = it.project_mixers(it.window())
-        capability = mixer_owner(it, mixer)
         report, refused = it.call("project.inspect_session", request)
-        current, = it.project_mixers(it.window())
-        observed = dict(before=capability, after=mixer_owner(it, current), same_owner=current == mixer)
-        it.note(inspection_mixer=observed)
-        print("INSPECTION_MIXER", observed, flush=True)
         if not refused:
             summary = {k: (report[k].get("coverage"), report[k].get("reasons"))
                        for k in ("tracks", "strips", "associations")}
@@ -205,11 +144,6 @@ def check_live(it, source, size, results, cancel):
         if refused:
             print("PLAN_REFUSAL", {k: plan.get(k) for k in ("error", "reason", "snapshot_reason",
                   "association_reason", "missing_track_indices", "hint")}, flush=True)
-        effects = report.get("ui_effects", {})
-        if (refused and effects.get("reason") == "association_selection_unverified"
-                and effects.get("restoration") == "restored"):
-            checkpoint(it, "selection unverified", window=True)
-            measure_selection(it, before)
         require(not refused and plan.get("executable") is True, f"name plan blocked {plan.get('hint', plan.get('blocked_reasons'))}")
         steps = plan["steps"]
         indices = [refs[s["target_ref"]] for s in steps]

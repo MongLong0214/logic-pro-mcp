@@ -805,6 +805,78 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test("Inspector focus cannot supply the project Mixer or authorize a mismatched census",
+          arguments: [true, false])
+    func inspectorIsNotAssociationOwner(mismatch: Bool) async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        defer { f.removeBundle() }
+        configureTracksViewMixerOrder(f) { $0 }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let b = f.builder
+            let pane = b.element(1_688_801), inspector = b.element(1_688_802), focus = b.element(1_688_803)
+            b.setRole(pane, kAXGroupRole as String)
+            b.setAttribute(pane, kAXDescriptionAttribute as String, "Mixer")
+            b.setRole(f.mixer, kAXLayoutAreaRole as String)
+            b.setAttribute(f.mixer, kAXDescriptionAttribute as String, "Mixer")
+            b.setChildren(pane, [f.mixer])
+            b.setRole(inspector, kAXLayoutAreaRole as String)
+            b.setRole(focus, kAXLayoutItemRole as String)
+            b.setAttributeSettable(focus, kAXValueAttribute as String, false)
+            b.setChildren(focus, [])
+            b.setChildren(inspector, [focus])
+            b.setChildren(f.window, [f.rail, inspector, pane, b.element(1_965_720), f.scroll])
+            b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, focus)
+            let select = try #require(f.mixerSelection)
+            f.mixerSelection = { candidate in
+                guard select(candidate) else { return false }
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.builder.element(1_688_803))
+                return true
+            }
+            let tracks = f.headers.indices.map { i -> TrackState in
+                let name = "Take \(i)"
+                b.setAttribute(f.headers[i], kAXTitleAttribute as String, name)
+                b.setAttribute(b.element(f.nameFieldID(i)), kAXValueAttribute as String, name)
+                return TrackState(id: i, name: name, type: .audio, isSelected: i == 0, isStackHeader: false)
+            }
+            let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false,
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true))
+            #expect(CFEqual(held.mixer, f.mixer))
+            #expect(held.strips.elementsEqual(f.strips, by: { CFEqual($0, $1) }))
+            let boundTracks = tracks.enumerated().map { i, track -> TrackState in
+                var row = track
+                row.physicalBinding = .init(window: f.window, header: f.headers[i], document: held.document,
+                    runtime: f.logic(), observedStackHeader: false, observedHeaders: f.headers)
+                return row
+            }
+            let rows = f.strips.indices.map { i -> ChannelStripState in
+                var row = ChannelStripState(trackIndex: i)
+                row.physicalBinding = .init(window: f.window, mixer: f.mixer,
+                    strip: mismatch && i == 1 ? focus : f.strips[i], document: held.document)
+                row.name = tracks[i].name
+                return row
+            }
+            let population = SessionPopulationObservation.FreshPopulation(project: nil, tracks: boundTracks,
+                strips: rows, fileTrackCount: 4, beganAt: Date(), endedAt: Date(), stable: true)
+            let pairs = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true, challengePopulation: population)
+            #expect(f.selections.isEmpty)
+            if mismatch {
+                #expect(pairs.isEmpty)
+                #expect(held.effects.reason == "association_wrong_owner")
+                #expect(f.mixerSelectionWrites.isEmpty)
+            } else {
+                #expect(pairs.count == 4)
+                #expect(f.mixerSelectionWrites.count == 4)
+                #expect(held.effects.restoration == "restored")
+            }
+        }
+    }
+
     @Test("A uniquely proposed held Mixer can be challenged before an inert rail gesture removes capability")
     func mixerBeforeInertRail() async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)

@@ -722,8 +722,9 @@ struct ProjectDispatcher: OperationTraceDispatching {
             }
             guard let inspection = await cache.retainedInspection(id: snapshot) else { return await staleInspection() }
             let population = inspection.capture.freshPopulation
-            let selectionFailure = population?.uiEffects.reason == "association_selection_unverified"
-                && population?.uiEffects.restoration == "restored"
+            let selectionFailure = (population?.uiEffects.reason == "association_selection_unverified"
+                && population?.uiEffects.restoration == "restored")
+                || population?.uiEffects.reason == "association_wrong_owner"
             let currentInspection = await cache.inspectionIsCurrent(inspection.capture)
             guard currentInspection || selectionFailure else { return await staleInspection() }
             // ORG-04: a selection report or one that did not read tracks cannot plan the session.
