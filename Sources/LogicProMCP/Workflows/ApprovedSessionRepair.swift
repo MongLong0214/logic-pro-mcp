@@ -457,12 +457,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     && ((before == .stereoOutput && desired == .noOutput)
                         || (before == .noOutput && desired == .stereoOutput))),
               source.channelStrips.allSatisfy({ strip in
-                  if request.inspectionReport, creationBus == nil, let owner = strip.physicalBinding,
-                     !owner.matches(pair.strip) { return true }
                   guard let binding = strip.physicalBinding, strip.name != nil, strip.nameReadError == nil,
                         strip.volumeReadback != nil, strip.panReadback != nil,
-                        strip.pluginsSource == "ax", strip.pluginsReadError == nil, strip.pluginsFullyObserved == true,
-                        let input = strip.inputObservation, input.state != .unreadable,
+                        strip.pluginsSource == "ax", strip.pluginsReadError == nil, strip.pluginsFullyObserved == true else { return false }
+                  // Only route coverage is target-specific. The writer preserves
+                  // these scalar and plug-in observations on every strip.
+                  if request.inspectionReport, creationBus == nil, !binding.matches(pair.strip) { return true }
+                  guard let input = strip.inputObservation, input.state != .unreadable,
                         let sends = strip.sendSlots else { return false }
                   if binding.matches(pair.strip) {
                       if combinedOccupiedSend, let intent = policy.sends.first,
