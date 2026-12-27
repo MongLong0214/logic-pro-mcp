@@ -213,6 +213,7 @@ private actor PluginSurface862: MCUTransportProtocol {
     enum Fault: CaseIterable, Sendable {
         case changedValue, wrongDocument, switched, split, replacedSlot, lostSlotAfterWrite, restoreFailed
         case lateTrackOverlay, stuckTrackOverlay
+        case twin, staleName, emptyInsertPage, equalGain, unknownPeer, wrongGain, missingGain
         case nonadjacent, cancelAfterPan, reordered, emptyStart, selectToast, translatedToast, stuckToast, wrongReturn, transientRebank
         case none, duplicate, offscreen, wrongCell, missing, partial, staleInsert, rebank, wrongTrack
         case wrongMixer, stalePage, lostAfterPush, ignoredWrite, assignmentRebank, partialPage
@@ -263,7 +264,10 @@ private actor PluginSurface862: MCUTransportProtocol {
         return raw
     }
 
-    init(_ fault: Fault) { self.fault = fault }
+    init(_ fault: Fault) {
+        self.fault = fault
+        if fault == .twin { raw = 250 }
+    }
     func start(onReceive: @escaping @Sendable (MIDIFeedback.Event) -> Void) async throws {}
     func stop() {}
     func attach(_ channel: MCUChannel) async {
@@ -306,14 +310,19 @@ private actor PluginSurface862: MCUTransportProtocol {
             switch fault {
             case .missing: return
             case .partial: await draw("Choir  "); return
-            case .duplicate: names[3] = "PianoA"
+            case .staleName: names[2] = "OLD862"
+            case .duplicate, .twin: names[3] = "PianoA"
             case .wrongCell: names.swapAt(1, 2)
             default: break
             }
             await draw(lcdRow(names))
         } else if bytes == MCUProtocol.encodeButton(.assignPlugin, on: true) {
             if fault == .assignmentRebank { await draw(bank1Row) }
-            if fault != .staleInsert { await draw("Cha EQ ", offset: 70) }
+            if fault == .emptyInsertPage { await draw("--    ", offset: 70) }
+            else if fault != .staleInsert { await draw("Cha EQ ", offset: 70) }
+        } else if bytes == MCUProtocol.encodeButton(.assignEQ, on: true), fault == .emptyInsertPage {
+            await draw(lcdRow(MCUChannel.eqPage))
+            await draw("0.0 dB", offset: 70)
         } else if bytes == MCUProtocol.encodeButton(.select, strip: 2, on: true) {
             selection = fault == .wrongTrack ? 10 : 18
             if fault == .rebank { await draw(bank1Row) }
@@ -336,7 +345,13 @@ private actor PluginSurface862: MCUTransportProtocol {
         } else if bytes == [0x90, 0x22, 127] {
             pushed = true
             if fault == .partialPage { await draw("Pea1Ga ", offset: 14) }
-            else if fault != .stalePage { await draw(lcdRow(MCUChannel.eqPage)) }
+            else if fault != .stalePage {
+                await draw(lcdRow(MCUChannel.eqPage))
+                if fault != .missingGain {
+                    let gain = fault == .twin ? "+1.0dB" : (fault == .wrongGain ? "-1.0dB" : "+0.0dB")
+                    await draw(gain, offset: 70)
+                }
+            }
         }
     }
 }
@@ -387,7 +402,14 @@ extension MCUBankPublicPathTests {
                     await surface.select($0) ? .success(HonestContract.encodeStateA()) : .notSent("AX refused")
                 }
             ), pluginTarget: { _, _, _ in
-                .init(name: recorded ? "T00018" : "PianoA", otherNames: fault == .offscreen ? ["PianoA Two"] : [],
+                .init(name: recorded ? "T00018" : "PianoA", otherNames: fault == .offscreen ? ["PianoA Two"] : (fault == .twin ? ["PianoA"] : []),
+                      peers: { baseline in
+                          switch fault {
+                          case .unknownPeer: return nil
+                          case .duplicate, .wrongCell, .offscreen, .equalGain: return [baseline]
+                          default: return [230]
+                          }
+                      },
                       selected: { await surface.selected() }, read: { await surface.reading() },
                       front: { await surface.front() }, originalSelected: { await surface.originalSelected() },
                       restore: { await surface.restore() })
@@ -401,7 +423,7 @@ extension MCUBankPublicPathTests {
             let request = Task { await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: "set_param_verified",
                 params: ["track": .int(18), "insert": .int(0),
                          "plugin": .string("Channel EQ"), "param": .string("peak_1_gain"),
-                         "value": .int(241), "unit": .string("mcu_raw_ax_value"), "mode": .string("duplicate_applyback"),
+                         "value": .int(fault == .twin ? 251 : 241), "unit": .string("mcu_raw_ax_value"), "mode": .string("duplicate_applyback"),
                          "project_expected_path": .string("/tmp/862.logicx")], router: router, cache: cache) }
             let result = await request.value
             let body = try envelope(result)
@@ -429,16 +451,24 @@ extension MCUBankPublicPathTests {
             if fault == .wrongReturn { #expect(await surface.ticks == 2) }
             if fault == .lateTrackOverlay { #expect(body["window_before"] as? String == bank0Row) }
             if fault == .stuckTrackOverlay { #expect(!(await surface.commands.contains(bankRightPress))) }
-            let verified = fault == .none || fault == .selectToast || fault == .translatedToast || fault == .lateTrackOverlay
+            if fault == .emptyInsertPage { #expect(!(await surface.pushed)) }
+            if fault == .equalGain {
+                #expect(await surface.commands.contains(MCUProtocol.encodeButton(.select, strip: 2, on: true)))
+                #expect(body["hint"] as? String == "Peak 1 Gain is not unique across Channel EQ strips")
+            }
+            let verified = [PluginSurface862.Fault.twin, .staleName, .emptyInsertPage, .none,
+                            .selectToast, .translatedToast, .lateTrackOverlay].contains(fault)
             if verified || fault == .ignoredWrite || fault == .restoreFailed || fault == .lostSlotAfterWrite {
                 #expect(sent == [[0xB0, 0x12, 1]], "\(body)")
-                let last = recorded ? "T00016 T00017 T00018 T00019 T00020 T00021 T00022 T00023 "
+                var last = recorded ? "T00016 T00017 T00018 T00019 T00020 T00021 T00022 T00023 "
                     : bank2Row.replacingOccurrences(of: "Piano  ", with: "PianoA ")
+                if fault == .twin { last = last.replacingOccurrences(of: "Rhodes ", with: "PianoA ") }
+                if fault == .staleName { last = last.replacingOccurrences(of: "PianoA ", with: "OLD862 ") }
                 #expect(body["requested_step_windows"] as? [String] == [bank1Row, last])
                 #expect(body["state"] as? String == (verified ? "A" : "B"))
             } else {
                 #expect(sent.isEmpty, "\(fault)")
-                if ![PluginSurface862.Fault.stalePage, .partialPage, .lostAfterPush, .changedValue, .switched, .reordered].contains(fault) {
+                if ![PluginSurface862.Fault.stalePage, .wrongGain, .missingGain, .partialPage, .lostAfterPush, .changedValue, .switched, .reordered].contains(fault) {
                     let pushed = await surface.pushed
                     #expect(!pushed, "\(fault)")
                 }
