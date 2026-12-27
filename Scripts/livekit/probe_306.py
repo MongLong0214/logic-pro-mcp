@@ -181,12 +181,17 @@ def measure(it, passed, reasons):
         finally:
             remained = still_open()
             if remained:
+                if not insert:
+                    it.note(before_view_cancel=describe(owner), tables=len(below(window, "AXTable")))
                 frame = it.ax.frame(root)
                 status = it.ax.perform(root, "AXCancel")
                 it.note(cancel_root=status, popup_frame=frame)
                 wait(lambda: not still_open(), 2)
             it.note(popup_closed=True, insert_menu=insert, cancelled=remained)
-        require(not remained, ("popup remained after selection", titles))
+        # Logic can apply the view change while retaining the popup. Only
+        # view() can confirm that result after closure. Never retry the press.
+        if insert:
+            require(not remained, ("popup remained after selection", titles))
         owned()
 
     owned()
@@ -260,12 +265,34 @@ def measure(it, passed, reasons):
     passed.add("insert")
 
     def view(controls):
+        def switches():
+            return [e for e in children(window) if role(e) == "AXMenuButton"
+                    and matches(get(e, "AXDescription"), "pluginWindowViewSwitcher")]
+
         if bool(below(window, "AXTable")) != controls:
-            switch, = [e for e in children(window) if role(e) == "AXMenuButton"
-                       and matches(get(e, "AXDescription"), "pluginWindowViewSwitcher")]
+            switch, = switches()
             choose(switch, [it.L.label("pluginWindowControlsViewMenuItem")[1] if controls else
                             ["Raum"] + it.L.label("pluginWindowEditorViewMenuItem")[1]])
-        wait(lambda: editor() == window and len(below(window, "AXTable")) == int(controls))
+
+        observed = {}
+
+        def view_confirmed():
+            same_editor = editor() == window
+            titles = [get(e, "AXTitle") for e in switches()]
+            tables = len(below(window, "AXTable"))
+            observed.update(requested_controls=controls, same_editor=same_editor, view_titles=titles, tables=tables)
+            if not same_editor or tables != int(controls) or len(titles) != 1:
+                return False
+            if controls:
+                return matches(titles[0], "pluginWindowControlsViewMenuItem")
+            return titles[0] == "Raum" or matches(titles[0], "pluginWindowEditorViewMenuItem")
+
+        try:
+            wait(view_confirmed)
+        except RuntimeError as exc:
+            raise RuntimeError(f"{exc}: {observed}") from exc
+        finally:
+            it.note(**observed)
 
     def log_owners(table=None, row=None):
         # Diagnostics only. A Logic-owned table cannot attest an AU service image.
