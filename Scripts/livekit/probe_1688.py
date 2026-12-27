@@ -7,6 +7,7 @@ import hashlib
 from pathlib import Path
 import time
 
+from recipe_runner import wait_for
 from probe_970 import checkpoint, diagnostic, data, edit, require, run, saved_rows, project, stopped, selection_capability
 
 
@@ -116,9 +117,10 @@ def measure_selection(it, before):
         require(owned() == mixer and element in it.ax.children(mixer), "mixer changed")
         evidence = dict(phase=name, capability=selection_capability(it, mixer))
         evidence["write"] = it.ax.set(mixer, "AXSelectedChildren", [element])
-        time.sleep(.5)
-        evidence["headers"] = it.read_tracks_selected()
-        evidence["strip_matches"] = list(it.get(mixer, "AXSelectedChildren") or []) == [element]
+        expected_header = index if name == "challenge" else prior
+        evidence["headers"], evidence["strip_matches"] = wait_for(
+            lambda: (it.read_tracks_selected(), list(it.get(mixer, "AXSelectedChildren") or []) == [element]),
+            lambda result: result == ([expected_header], True), 2)
         it.note(mixer_selection=evidence)
         print("MIXER_SELECT", evidence, flush=True)
         return evidence
@@ -138,7 +140,13 @@ def inspect(it, before):
         stopped(it)
         require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy
                 and it.read_tracks() == before, "document or rail changed before inspection")
+        mixer, = it.project_mixers(it.window())
+        capability = selection_capability(it, mixer)
         report, refused = it.call("project.inspect_session", request)
+        current, = it.project_mixers(it.window())
+        observed = dict(before=capability, after=selection_capability(it, current), same_owner=current == mixer)
+        it.note(inspection_mixer=observed)
+        print("INSPECTION_MIXER", observed, flush=True)
         if not refused:
             summary = {k: (report[k].get("coverage"), report[k].get("reasons"))
                        for k in ("tracks", "strips", "associations")}
@@ -178,6 +186,9 @@ def check_live(it, source, size, results, cancel):
             if refused:
                 full = None
         plan, refused = it.call("project.organize_plan", dict(args, steps=["name"]))
+        if refused:
+            print("PLAN_REFUSAL", {k: plan.get(k) for k in ("error", "reason", "snapshot_reason",
+                  "association_reason", "missing_track_indices", "hint")}, flush=True)
         effects = report.get("ui_effects", {})
         if (refused and effects.get("reason") == "association_selection_unverified"
                 and effects.get("restoration") == "restored"):

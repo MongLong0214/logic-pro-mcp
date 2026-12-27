@@ -516,6 +516,68 @@ struct Issue1688OrganizePlanTests {
         #expect(!executable)
     }
 
+    @Test func snapshotRemovalCauses() async throws {
+        final class Clock: @unchecked Sendable { var instant = ContinuousClock.now }
+        let clock = Clock()
+        let cache = StateCache(sessionCaptureNow: { clock.instant })
+        let registry = TargetRegistry()
+        func reason(_ id: String) async throws -> String? {
+            let result = try await Self.organize(id, overrides: [], cache: cache, registry: registry)
+            #expect(result["error"] as? String == "stale_snapshot")
+            let attempted = try #require(result["write_attempted"] as? Bool)
+            #expect(!attempted)
+            return result["snapshot_reason"] as? String
+        }
+        #expect(try await reason("missing") == "unbound")
+        let path = "/tmp/Organize.logicx"
+        await cache.updateProject(ProjectInfo(name: "Organize", filePath: path))
+        let epoch = await cache.auditSnapshot().projectEpoch
+        #expect(try await reason("missing") == "unknown")
+        for i in 0...StateCache.sessionCaptureLimit {
+            let stored = await cache.storeSessionReport(id: "s\(i)", json: "{}", capturedEpoch: epoch, capturedPath: path)
+            #expect(stored == .retained)
+        }
+        #expect(try await reason("s0") == "evicted")
+        clock.instant = clock.instant.advanced(by: .seconds(61))
+        #expect(await cache.retainedSessionReport(id: "s1") == nil)
+        #expect(try await reason("s1") == "expired")
+        _ = await cache.storeSessionReport(id: "other", json: "{}", capturedEpoch: epoch, capturedPath: path)
+        await cache.updateProject(ProjectInfo(name: "Next", filePath: "/tmp/Next.logicx"))
+        #expect(try await reason("other") == "no_longer_current")
+    }
+
+    @Test(arguments: [true, false])
+    func retainedAssociationFailureNamesTracks(restoredSelectionFailure: Bool) async throws {
+        let cache = StateCache()
+        let project = ProjectInfo(name: "Mixed", filePath: "/tmp/Mixed.logicx")
+        await cache.updateProject(project)
+        await cache.updateDocumentState(true)
+        let epoch = await cache.auditSnapshot().projectEpoch
+        let boundary = await cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
+        let tracks = (0..<30).map { TrackState(id: $0, name: "Track \($0)", type: .audio, isStackHeader: false) }
+        let now = Date()
+        var population = SessionPopulationObservation.FreshPopulation(project: project, tracks: tracks,
+            strips: [], fileTrackCount: 30, beganAt: now, endedAt: now, stable: !restoredSelectionFailure)
+        if restoredSelectionFailure {
+            population.uiEffects.reason = "association_selection_unverified"
+            population.uiEffects.restoration = "restored"
+        }
+        let capture = SessionPopulationObservation.Capture(before: boundary, after: boundary, projectEpoch: epoch,
+            project: project, tracks: tracks, tracksFetchedAt: now, channelStrips: [], mixerFetchedAt: now,
+            fileTrackCount: 30, projectFileNotBound: false, requestedProjectMatches: nil, referencesEnabled: false,
+            targetSnapshot: nil, issued: nil, projectIssuance: nil, beganAt: now, endedAt: now, freshPopulation: population)
+        let stored = await cache.storeSessionReport(id: capture.captureID, json: "{}", capturedEpoch: epoch,
+            capturedPath: project.filePath, capture: capture,
+            request: .init(domains: [.tracks, .strips, .associations], allowUINavigation: true))
+        #expect(stored == .retained)
+        let result = try await Self.organize(capture.captureID, overrides: [], cache: cache, registry: TargetRegistry())
+        #expect(result["error"] as? String == "incomplete_inventory")
+        #expect(result["reason"] as? String == "incomplete_associations")
+        #expect(result["missing_track_indices"] as? [Int] == Array(0..<30))
+        let attempted = try #require(result["write_attempted"] as? Bool)
+        #expect(!attempted)
+    }
+
     @Test func retentionFailureDistinguishesProjectAndSize() async {
         let cache = StateCache()
         let path = "/tmp/Organize.logicx"

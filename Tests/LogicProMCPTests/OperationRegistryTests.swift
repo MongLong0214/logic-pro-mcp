@@ -839,6 +839,7 @@ struct OperationRegistryTests {
         ("logic_mixer", "remove_plugin", .l2),
         ("logic_mixer", "remove_aux_bus_verified", .l2),
         ("logic_system", "clear_traces", .l2),
+        ("logic_tracks", "set_color_verified", .l2),
         ("logic_tracks", "sort_verified", .l2),
         ("logic_plugins", "apply_parameters_verified", .l2),
         ("logic_project", "close", .l3),
@@ -1224,6 +1225,7 @@ struct OperationRegistryTests {
         deadline: DeadlineClass,
         verification: VerificationPolicy
     )] = [
+        ("tracks.set_color_verified", "set_color_verified", .mutating, .medium, .readbackRequired),
         ("tracks.select", "select", .mutating, .short, .readbackRequired),
         ("tracks.create_audio", "create_audio", .mutating, .short, .readbackRequired),
         ("tracks.create_instrument", "create_instrument", .mutating, .short, .readbackRequired),
@@ -1274,7 +1276,7 @@ struct OperationRegistryTests {
         let tool = try #require(ToolID(rawValue: "logic_tracks"))
         let targetBearingCommands: Set<String> = [
             "select", "delete", "duplicate", "rename", "mute", "solo", "arm", "arm_only",
-            "set_automation", "set_instrument", "set_input_monitoring",
+            "set_color_verified", "set_automation", "set_instrument", "set_input_monitoring",
         ]
 
         for entry in Self.trackCommands {
@@ -1284,7 +1286,7 @@ struct OperationRegistryTests {
             #expect(spec.tool == tool)
             #expect(spec.command == entry.command)
             #expect(spec.mutability == entry.mutability)
-            let expectedConfirmation: ConfirmationPolicy = entry.command == "sort_verified" ? .l2 : .none
+            let expectedConfirmation: ConfirmationPolicy = ["set_color_verified", "sort_verified"].contains(entry.command) ? .l2 : .none
             #expect(spec.confirmation == expectedConfirmation)
             #expect(spec.target == (targetBearingCommands.contains(entry.command) ? .acceptsStableTarget : .none))
             #expect(spec.verification == entry.verification)
@@ -1313,7 +1315,7 @@ struct OperationRegistryTests {
         #expect(expected == Set([
             "select", "create_audio", "create_instrument", "create_drummer", "create_external_midi",
             "delete", "duplicate", "rename", "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified",
-            "stack", "set_automation", "set_instrument", "set_input_monitoring",
+            "set_color_verified", "stack", "set_automation", "set_instrument", "set_input_monitoring",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
         for command in ["list_library", "scan_library", "resolve_path", "scan_plugin_presets"] {
@@ -1328,7 +1330,7 @@ struct OperationRegistryTests {
     @Test("tracks deadlines preserve short medium long and read-only long tiers")
     func tracksDeadlineParity() {
         #expect(Self.trackCommands.filter { $0.deadline == .short }.count == 15)
-        #expect(Self.trackCommands.filter { $0.deadline == .medium }.map(\.command) == ["sort_verified", "stack", "set_instrument"])
+        #expect(Self.trackCommands.filter { $0.deadline == .medium }.map(\.command) == ["set_color_verified", "sort_verified", "stack", "set_instrument"])
         #expect(Set(Self.trackCommands.filter { $0.deadline == .long }.map(\.command)) == Set([
             "record_sequence", "list_library", "scan_library", "scan_plugin_presets",
         ]))

@@ -1209,6 +1209,9 @@ private func operationTraceCoverageParams(
         ]
     case .tracksRename:
         return ["index": .int(0), "name": .string("Trace Coverage")]
+    case .tracksSetColorVerified:
+        return ["target_ref": .string("trk_00000000-0000-0000-0000-000000000002"),
+                "color": .int(73), "expected_before": .int(81), "confirmed": .bool(true), "save": .bool(true)]
     case .tracksSortVerified:
         return [
             "criterion": .string("track_name"),

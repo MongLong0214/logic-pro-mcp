@@ -119,6 +119,7 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_tracks", command: "arm_only", params: ["index": .int(1)], operation: "track.arm_only", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "set_automation", params: ["index": .int(0), "mode": .string("read")], operation: "track.set_automation", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "set_instrument", params: ["index": .int(2), "path": .string("/Library/Application Support/Logic/Patches/Instrument/HC.patch"), "expected_name": .string("Bass")], operation: "track.set_instrument", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_tracks", command: "set_color_verified", params: ["target_ref": .string("trk_hc_missing"), "color": .int(73), "expected_before": .int(81), "confirmed": .bool(true), "save": .bool(true)], operation: "track.set_color_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "sort_verified", params: ["criterion": .string("track_name"), "expected_order": .array([.string("trk_hc_bass"), .string("trk_hc_kick")]), "confirmed": .bool(true)], operation: "track.sort_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "stack", params: ["action": .string("flatten"), "stack_index": .int(0)], operation: "track.stack", destinations: [], invariant: .minimumV1),
 

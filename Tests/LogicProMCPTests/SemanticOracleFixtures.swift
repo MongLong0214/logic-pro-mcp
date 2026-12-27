@@ -1057,6 +1057,13 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
+        .tracksSetColorVerified: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","source":"saved_project","saved":true,
+                 "color":73,"observed_color":73,"expected_before":81,"target_ref":"trk_target","strip":"Audio 1"}
+                """,
+            readback: "{}"
+        ),
         // #448 AccessibilityChannel+Tracks.defaultSortTracks: State A contains
         // the complete independently re-read order, exactly matching expected.
         .tracksSortVerified: SemanticOracleFixture(

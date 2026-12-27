@@ -1073,6 +1073,19 @@ enum AXLocalePolicy {
     /// was measured on Logic 12.3 with `AppleLanguages=ja` and is a third spelling rather than a
     /// variant. Moving them here does not add a measurement; it puts them where the next measured
     /// language can join them instead of becoming a fourth element in a literal array.
+    static let assignTrackColor = LabelSet(
+        canonical: "Assign Track Color…",
+        variants: ["트랙 색상 할당…"],
+        rationale: "Track menu item in the 2026-12-12 English and Korean navigation-free censuses.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value"
+    )
+
+    static let trackColorWindow = LabelSet(
+        canonical: "Color",
+        variants: ["Colors", "색상"],
+        rationale: "Logic track colour palette window (#448), also identified by its 96 swatches."
+    )
+
     static let trackMenuBar = LabelSet(
         canonical: "Track",
         variants: ["트랙", "トラック", "Spur", "Pista", "Piste", "Traccia", "轨道", "音軌"],
@@ -4795,6 +4808,7 @@ enum AXLocalePolicy {
         stemExportProgressWindowTitle,
         editMenuBar,
         navigateMenuBar,
+        assignTrackColor, trackColorWindow,
         trackMenuBar,
         toggleHideViewMenuItem,
         trackHideControl,

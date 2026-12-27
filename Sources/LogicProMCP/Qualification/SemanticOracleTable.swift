@@ -241,6 +241,7 @@ enum SemanticOracleTable {
     /// the caller's requested criterion order.
     static let postClosureMutatingOperationIDs: Set<OperationID> = [
         .editMoveToPlayhead,
+        .tracksSetColorVerified,
         .tracksSortVerified,
         // Explicit Mixer final-state mode only; omitted blind toggles remain State B.
         .navigateToggleView,
@@ -577,6 +578,7 @@ enum SemanticOracleTable {
         mixerSetMasterVolume,
         tracksSelect,
         tracksRename,
+        tracksSetColorVerified,
         tracksSortVerified,
         tracksMute,
         tracksSolo,
@@ -2320,6 +2322,18 @@ enum SemanticOracleTable {
             .fieldsEqual(keyA: "requested", keyB: "observed"),
             .typedField(key: "track", type: .number),
             .typedField(key: "via", type: .string),
+        ]
+    )
+
+    static let tracksSetColorVerified = SafeMutationOracle.oracle(
+        .tracksSetColorVerified,
+        semantics: [
+            .valueEquals(key: "source", expected: .string("saved_project")),
+            .valueEquals(key: "saved", expected: .bool(true)),
+            .typedField(key: "target_ref", type: .string),
+            .typedField(key: "strip", type: .string),
+            .integerMinimum(key: "color", min: 0),
+            .fieldsEqual(keyA: "color", keyB: "observed_color"),
         ]
     )
 

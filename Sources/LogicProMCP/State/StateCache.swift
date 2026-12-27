@@ -12,6 +12,7 @@ actor StateCache {
     private struct RetainedSessionReport: Sendable {
         let id: String
         let json: String
+        let colors: [(String, SavedTrackColor.Reading)]
         let projectEpoch: UInt64
         let projectPath: String?
         let hasDocument: Bool
@@ -36,6 +37,35 @@ actor StateCache {
         let strips: [ChannelStripState]
     }
     private var sessionReports: [RetainedSessionReport] = []
+    // Retain only recent removal causes, never discarded captures or their contents.
+    private var removedReportIDs: [(id: String, reason: String)] = []
+
+    private func rememberRemoval(_ id: String, _ reason: String) {
+        if removedReportIDs.count == Self.sessionCaptureLimit * 4 { removedReportIDs.removeFirst() }
+        removedReportIDs.append((id, reason))
+    }
+
+    private func pruneReports(at now: ContinuousClock.Instant, checkDocument: Bool = true) {
+        var retained: [RetainedSessionReport] = []
+        for report in sessionReports {
+            if report.expiresAt <= now { rememberRemoval(report.id, "expired") }
+            else if report.projectEpoch != projectEpoch ||
+                (checkDocument && (report.projectPath != project.filePath || report.hasDocument != hasDocument)) {
+                rememberRemoval(report.id, "no_longer_current")
+            } else { retained.append(report) }
+        }
+        sessionReports = retained
+    }
+
+    func organizeSnapshotFailure(_ id: String) -> String {
+        pruneReports(at: sessionCaptureNow())
+        guard Self.sessionReportHasBoundPath(project.filePath) else { return "unbound" }
+        if let report = sessionReports.first(where: { $0.id == id }) {
+            return report.capture == nil || report.request == nil ? "unbound" : "no_longer_current"
+        }
+        return removedReportIDs.last(where: { $0.id == id })?.reason ?? "unknown"
+    }
+
     private let sessionCaptureNow: @Sendable () -> ContinuousClock.Instant
 
     init(sessionCaptureNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
@@ -61,14 +91,25 @@ actor StateCache {
         case captureIDMismatch, captureEpochMismatch, capturePathMismatch, contentEncodingFailed, combinedSizeExceeded
     }
 
+    func savedColorBinding(_ ref: String) -> SavedTrackColor.Reading? {
+        let now = sessionCaptureNow()
+        for report in sessionReports.reversed() where report.expiresAt > now && report.projectEpoch == projectEpoch
+            && report.projectPath == project.filePath && report.hasDocument == hasDocument {
+            let matches = report.colors.filter { $0.0 == ref }
+            if !matches.isEmpty { return matches.count == 1 ? matches[0].1 : nil }
+        }
+        return nil
+    }
+
     func storeSessionReport(id: String, json: String, capturedEpoch: UInt64, capturedPath: String?,
                             capture: SessionPopulationObservation.Capture? = nil,
                             request: SessionPopulationObservation.Request? = nil,
+                            colors: [(String, SavedTrackColor.Reading)] = [],
                             stoppingWhen stop: @Sendable () -> Bool = { false }) -> ReportStorage {
         guard !Task.isCancelled else { return .cancelled }
         guard !stop() else { return .ownershipLost }
         let now = sessionCaptureNow()
-        sessionReports.removeAll { $0.expiresAt <= now || $0.projectEpoch != projectEpoch }
+        pruneReports(at: now, checkDocument: false)
         guard Self.sessionReportHasBoundPath(capturedPath) else { return .unboundPath }
         let reportBytes = json.utf8.count
         guard reportBytes <= Self.sessionCaptureByteLimit else { return .reportTooLarge }
@@ -87,9 +128,12 @@ actor StateCache {
         }
         guard !Task.isCancelled else { return .cancelled }
         guard !stop() else { return .ownershipLost }
-        if sessionReports.count == Self.sessionCaptureLimit { sessionReports.removeFirst() }
+        if sessionReports.count == Self.sessionCaptureLimit {
+            let evicted = sessionReports.removeFirst()
+            rememberRemoval(evicted.id, "evicted")
+        }
         sessionReports.append(RetainedSessionReport(
-            id: id, json: json, projectEpoch: capturedEpoch, projectPath: capturedPath,
+            id: id, json: json, colors: colors, projectEpoch: capturedEpoch, projectPath: capturedPath,
             hasDocument: hasDocument, capture: capture, request: request,
             expiresAt: now.advanced(by: Self.sessionCaptureLifetime)
         ))
@@ -98,9 +142,7 @@ actor StateCache {
 
     func retainedSessionReport(id: String) -> String? {
         let now = sessionCaptureNow()
-        sessionReports.removeAll {
-            $0.expiresAt <= now || $0.projectEpoch != projectEpoch || $0.projectPath != project.filePath || $0.hasDocument != hasDocument
-        }
+        pruneReports(at: now)
         return sessionReports.first { $0.id == id }?.json
     }
 
@@ -117,9 +159,7 @@ actor StateCache {
     func retainedMixerAssociation(reference: TargetReference, source: AXMixerStripBinding.Binding,
                                   snapshot: TargetRegistrySnapshot) -> AccessibilityChannel.HeldSelectionAssociation.Pair? {
         let now = sessionCaptureNow()
-        sessionReports.removeAll {
-            $0.expiresAt <= now || $0.projectEpoch != projectEpoch || $0.projectPath != project.filePath || $0.hasDocument != hasDocument
-        }
+        pruneReports(at: now)
         var result: AccessibilityChannel.HeldSelectionAssociation.Pair?
         for report in sessionReports {
             guard let capture = report.capture, capture.targetSnapshot == snapshot,
@@ -145,9 +185,7 @@ actor StateCache {
     func retainedTrackMixerAssociation(reference: TargetReference, track: AXTrackBinding.Binding,
                                        snapshot: TargetRegistrySnapshot) -> AccessibilityChannel.HeldSelectionAssociation.Pair? {
         let now = sessionCaptureNow()
-        sessionReports.removeAll {
-            $0.expiresAt <= now || $0.projectEpoch != projectEpoch || $0.projectPath != project.filePath || $0.hasDocument != hasDocument
-        }
+        pruneReports(at: now)
         var result: AccessibilityChannel.HeldSelectionAssociation.Pair?
         for report in sessionReports {
             guard let capture = report.capture, capture.targetSnapshot == snapshot,

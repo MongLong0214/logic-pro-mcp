@@ -805,6 +805,52 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test("A uniquely proposed held Mixer can be challenged before an inert rail gesture removes capability")
+    func mixerBeforeInertRail() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        defer { f.removeBundle() }
+        configureTracksViewMixerOrder(f) { $0 }
+        for i in f.headers.indices {
+            f.builder.setAttribute(f.headers[i], kAXTitleAttribute as String, "Take \(i)")
+            f.builder.setAttribute(f.builder.element(f.nameFieldID(i)), kAXValueAttribute as String, "Take \(i)")
+        }
+        f.routingSettableRead = { element, key in
+            if CFEqual(element, f.mixer), key == kAXSelectedChildrenAttribute as String {
+                f.builder.setAttributeSettable(element, key, f.selections.isEmpty)
+            }
+        }
+        defer { f.routingSettableRead = nil }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let tracks = f.headers.indices.map { i -> TrackState in
+                var row = TrackState(id: i, name: "Take \(i)", type: .audio, isSelected: i == 0, isStackHeader: false)
+                row.physicalBinding = .init(window: f.window, header: f.headers[i], document: held.document,
+                    runtime: f.logic(), observedStackHeader: false, observedHeaders: f.headers)
+                return row
+            }
+            let strips = f.strips.indices.map { i -> ChannelStripState in
+                var row = ChannelStripState(trackIndex: i)
+                row.name = "Take \(i)"
+                row.physicalBinding = .init(window: f.window, mixer: f.mixer, strip: f.strips[i], document: held.document)
+                return row
+            }
+            let population = SessionPopulationObservation.FreshPopulation(project: nil, tracks: tracks,
+                strips: strips, fileTrackCount: 4, beganAt: Date(), endedAt: Date(), stable: true)
+            let pairs = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true, challengePopulation: population)
+            #expect(f.selections.isEmpty)
+            #expect(f.mixerSelectionWrites.count == 4)
+            #expect(pairs.count == 4)
+            #expect(held.effects.restoration == "restored")
+            #expect(selectedHeaders(f) == [true, false, false, false])
+        }
+    }
+
     @Test("Logic 13 Tracks-view Mixer fallback challenges unclaimed strips before strips already paired")
     func mixerFallbackPrefersStripsNotAlreadyObservedForAnotherHeader() async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)

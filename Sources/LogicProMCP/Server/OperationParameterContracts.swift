@@ -427,6 +427,10 @@ extension OperationRegistry {
                                               required: []),
 
             // logic_tracks
+            "tracks.set_color_verified": .init(params: [
+                "target_ref": targetRef, "project_ref": projectRef, "color": index(73), "expected_before": index(81),
+                "confirmed": .enforced(.boolean, .bool(true)), "save": .enforced(.boolean, .bool(true)),
+            ], required: [["target_ref"], ["color"], ["expected_before"], ["confirmed"], ["save"]]),
             "tracks.select": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "name": .unconstrained("read as text, and not read at all when an index is given", sample: .string("Track 1")),
