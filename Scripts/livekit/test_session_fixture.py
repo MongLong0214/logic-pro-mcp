@@ -523,6 +523,21 @@ class SessionFixtureTests(unittest.TestCase):
             self.assertEqual(probe.seed_wrong_send(it, dict(buses=[1, 2])), 2)
         read.assert_called_once_with(it, "whole_project")
 
+    def test_flat_header_accepts_only_its_own_unique_name_or_background(self):
+        from probe_971 import flat_header_hit
+        live = Mock()
+        live.ax.children.return_value = ["button", "field"]
+        live.get.side_effect = lambda e, k: ("A" if k == "AXDescription" else
+                                            "AXButton" if e == "button" else "AXTextField")
+        live.ax.frame.return_value = (10, 210, 60, 20)
+        rect = (0, 200, 325, 65)
+        hit = lambda app, x, y, out: (0, "field" if (x, y) == (40, 220) else "button")
+        self.assertEqual(flat_header_hit(live, hit, "header", rect, "A"), ((40, 220), "field"))
+        with self.assertRaisesRegex(RuntimeError, "AXButton"):
+            flat_header_hit(live, hit, "header", rect, "B")
+        with self.assertRaisesRegex(RuntimeError, "AXTextField"):
+            flat_header_hit(live, Mock(return_value=(0, "other")), "header", rect, "A")
+
     def test_flat_focus_preparation_replans_once_with_fresh_snapshot(self):
         import probe_971 as probe
         live = Mock()
