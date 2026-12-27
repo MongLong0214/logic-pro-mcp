@@ -18,6 +18,8 @@ BUILD = "sha256:3b892e9f7376b81564bff6ec2360a20a9911303a3e318727586f6071d870fe15
 LABELS = ["Sync", "Predelay", "-", "-", "Feedback", "Low Cut", "High Cut", "Mix",
           "MixLock", "Mode", "Diffusion", "Size", "Decay", "Density", "Modulation",
           "Damp", "Reverb", "Freeze"]
+# The Mono->Stereo insert on Logic 13.0 (7801) exposes MixLock last.
+TRAILING_LOCK = LABELS[:8] + LABELS[9:] + ["MixLock"]
 
 
 def require(ok, detail):
@@ -56,12 +58,12 @@ def close_copy(it):
 
 
 def check_manifest(reply, sample):
-    raw, values = sample
+    raw, values, labels = sample
     rows = reply["row_observations"]
     require(len(rows) == len(values) == len(LABELS) and reply.get("mix_percent") == raw/100, reply)
     for index, (row, controls) in enumerate(zip(rows, values)):
         observed = [c for c in controls if c[0] != "AXValueIndicator"]
-        require(row["row_index"] == index and str(row["observed_label"]).rstrip(":") == LABELS[index]
+        require(row["row_index"] == index and str(row["observed_label"]).rstrip(":") == labels[index]
                 and row["control_roles"] == sorted(c[0] for c in observed)
                 and row["control_values"] == [c[1] for c in observed], (index, row, controls))
         raw_value = observed[0][1] if len(observed) == 1 else None
@@ -249,7 +251,7 @@ def measure(it, passed, reasons):
                             ["Raum"] + it.L.label("pluginWindowEditorViewMenuItem")[1]])
         wait(lambda: editor() == window and len(below(window, "AXTable")) == int(controls))
 
-    def log_owners(table, row):
+    def log_owners(table=None, row=None):
         # Diagnostics only. A Logic-owned table cannot attest an AU service image.
         try:
             import objc
@@ -258,6 +260,11 @@ def measure(it, passed, reasons):
                 objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), it.ax.f,
                                          [("AXUIElementGetPid", b"i@o^i")])
             pid = it.ax.f["AXUIElementGetPid"]
+            if table is None:
+                it.note(native_editor_pid=pid(window, None), native_elements=[
+                    dict(depth=depth, role=role(c), identifier=get(c, "AXIdentifier"), pid=pid(c, None))
+                    for c, depth in it.ax.walk(window, 8)])
+                return
             it.note(editor_pid=pid(window, None), table_pid=pid(table, None),
                     mix_pids=[pid(c, None) for c in below(row, "AXSlider")])
         except TimeoutError:
@@ -269,33 +276,40 @@ def measure(it, passed, reasons):
         owned()
         require(editor() == window and it.strip(strip)["inserts"] == slots, "insert or editor drift")
         table, = below(window, "AXTable")
-        rows = get(table, "AXRows") or [r for r in children(table) if role(r) == "AXRow"]
+        direct = [r for r in children(table) if role(r) == "AXRow"]
+        listed = get(table, "AXRows")
+        rows = direct if listed is None else list(listed)
+        it.note(ax_rows=len(rows), direct_rows=len(direct), same_order=rows == direct)
         values, labels = [], []
         for row in rows:
             text, = below(row, "AXStaticText")
-            labels.append(str(get(text, "AXValue")).strip().rstrip(":"))
+            label = str(get(text, "AXValue")).strip()
+            labels.append(label.rstrip(":"))
             if labels[-1] == "Mix":
                 log_owners(table, row)
             controls = [(role(c), get(c, "AXValue"), get(c, "AXValueDescription"))
                         for c, _ in it.ax.walk(row, 8)
                         if role(c) in ("AXSlider", "AXValueIndicator", "AXCheckBox", "AXPopUpButton")]
-            it.note(row=labels[-1], controls=controls)
+            it.note(row=labels[-1], raw_label=label, controls=controls)
             require(controls and all(c[1] is not None for c in controls), (labels[-1], controls))
             values.append(controls)
         it.note(labels=labels, values=values)
-        require(labels == LABELS, labels)
+        require(labels in (LABELS, TRAILING_LOCK), labels)
         for i, controls in enumerate(values):
             roles = sorted(c[0] for c in controls if c[0] != "AXValueIndicator")
-            expected = ["AXCheckBox"] if i in (0, 8) else ["AXPopUpButton"] if i == 17 else ["AXSlider"]*2
+            expected = {"Sync": ["AXCheckBox"], "MixLock": ["AXCheckBox"],
+                        "Freeze": ["AXPopUpButton"]}.get(labels[i], ["AXSlider"]*2)
             require(roles == expected, (i, controls))
         mix = values[7]
         require(sorted(c[0] for c in mix) == ["AXSlider", "AXSlider", "AXValueIndicator"], mix)
         display, = [c[2] for c in mix if c[2]]
         raw, = {float(c[1]) for c in mix}
         require(display == f"{raw/100:.1f} %", mix)
-        return raw, values
+        return raw, values, labels
 
     initial_view = bool(below(window, "AXTable"))
+    if not initial_view:
+        log_owners()
     try:
         view(True)
         baseline = sample()
@@ -329,7 +343,8 @@ def measure(it, passed, reasons):
 
         def at(value):
             observed = sample()
-            require(observed[0] == value*100 and observed[1][:7]+observed[1][8:] == baseline[1][:7]+baseline[1][8:],
+            require(observed[2] == baseline[2] and observed[0] == value*100
+                    and observed[1][:7]+observed[1][8:] == baseline[1][:7]+baseline[1][8:],
                     observed)
             if value == 50:
                 require(observed == baseline, observed)
