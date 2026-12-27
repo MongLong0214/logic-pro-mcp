@@ -107,17 +107,30 @@ def measure(it, passed, reasons):
 
     def choose(owner, path, expected=None):
         insert = expected is not None
+        # Logic services AX but can block Apple events while tracking a popup.
+        # Check sole document ownership before opening, then use only AX until closed.
+        owned()
+        project = it.window()
         press(owner)
         menus = [m for m in children(owner) if role(m) == "AXMenu"
                  and any(get(c, "AXTitle") in path[0] for c in children(m))]
-        if not menus and insert:
+        application_menu = not menus and insert
+        if application_menu:
             roots = below(it.app(), "AXMenu", 8)
             menus = [m for m in roots if any(get(c, "AXTitle") in path[0] for c in children(m))]
             if not menus:
                 it.note(menu_titles=[[get(c, "AXTitle") for c in children(m)] for m in roots])
         it.note(menu_path=path, menu_count=len(menus), owner=describe(owner))
         require(len(menus) == 1, ("menu count", len(menus), path))
-        menu, = menus
+        root, = menus
+        menu = root
+        it.note(popup_frame=it.ax.frame(root), application_menu=application_menu)
+
+        def still_open():
+            # The format submenu can be present but never visible. Track the
+            # original popup in the same tree from which it was acquired.
+            return root in (below(it.app(), "AXMenu", 8) if application_menu else children(owner))
+
         try:
             for i, names in enumerate(path):
                 items = children(menu)
@@ -135,9 +148,10 @@ def measure(it, passed, reasons):
                     require(get(item, "AXEnabled") == 1, ("menu leaf disabled", describe(item)))
                     if insert:
                         require(not any(role(c) == "AXMenu" for c in children(item)), "format is not a leaf")
-                        require(selected() and target_strip() == strip and owner in children(strip)
+                        it.note(before_pick=it.window_evidence(), format_leaf=describe(item))
+                        require(it.window() == project and get(it.app(), "AXMainWindow") == project
+                                and selected() and target_strip() == strip and owner in children(strip)
                                 and it.strip(strip)["inserts"] == expected, "menu owner or inserts changed")
-                        it.note(format_leaf=describe(item))
                         picked = it.ax.perform(item, "AXPick")
                         it.note(pick=picked, path=path)
                         require(picked == 0, ("AXPick", picked))
@@ -146,9 +160,16 @@ def measure(it, passed, reasons):
                         press(item)
                 else:
                     menu, = [c for c in children(item) if role(c) == "AXMenu"]
-        except Exception:
-            it.ax.perform(menu, "AXCancel")
-            raise
+        finally:
+            remained = still_open()
+            if remained:
+                frame = it.ax.frame(root)
+                status = it.ax.perform(root, "AXCancel")
+                it.note(cancel_root=status, popup_frame=frame)
+                wait(lambda: not still_open(), 2)
+            it.note(popup_closed=True, insert_menu=insert, cancelled=remained)
+        require(not remained, ("popup remained after selection", titles))
+        owned()
 
     owned()
     it.note(project=it.window_evidence())
@@ -156,7 +177,7 @@ def measure(it, passed, reasons):
     name = it.read_tracks()[0]
 
     def target_strip():
-        owned()
+        # Live.window() matches the pinned AXDocument and unique control bar.
         tracks = it.read_tracks()
         require(it.headers()[:1] == [header] and name and tracks[:1] == [name] and tracks.count(name) == 1, tracks)
         area, = it.project_mixers(it.window())
@@ -184,6 +205,7 @@ def measure(it, passed, reasons):
     it.note(selected_project=it.window_evidence())
 
     def insert_raum(expected):
+        owned()
         require(selected() and target_strip() == strip and it.strip(strip)["inserts"] == expected, "insert chain changed")
         parts = children(strip)
         it.note(before_insert=expected, strip_children=[describe(c) for c in parts])
@@ -299,6 +321,7 @@ def measure(it, passed, reasons):
         key = parameter or "mix@unqualified"
 
         def write(value):
+            owned()
             require(target_strip() == strip and it.strip(strip)["inserts"] == slots and editor() == window,
                     "target changed")
             return it.call("plugins.set_param_verified", dict(target, param=key, unit="%", value=value,
