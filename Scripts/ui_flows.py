@@ -78,6 +78,8 @@ def validate(data):
         raise ValueError("unsupported evidence host")
     if not LOGIC or data["schema"] != 2 or data["logic"] != census_host(LOGIC) or set(data["locales"]) != set(LOCALES):
         raise ValueError("unsupported Logic UI registry")
+    for row in data["controls"].values():
+        resource_keys(row)
     for name, channels in data["server"]["channels"].items():
         if channels and data["actions"].get(name, {}).get("routes") != channels:
             raise ValueError(f"server routing drift for {name}")
@@ -560,6 +562,14 @@ def pipeline_sites(rows, atlases, menus):
         constants = {node.targets[0].id: node.value for node in tree.body
                      if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)}
         for call in ast.walk(tree):
+            if (isinstance(call, ast.Compare) and len(call.ops) == 1 and isinstance(call.ops[0], ast.Eq)
+                    and isinstance(call.left, ast.Call) and isinstance(call.left.func, ast.Attribute)
+                    and call.left.func.attr == "v" and len(call.left.args) == 2
+                    and isinstance(call.left.args[1], ast.Constant) and call.left.args[1].value == "Identifier"
+                    and isinstance(call.comparators[0], ast.Constant) and isinstance(call.comparators[0].value, str)):
+                ident = call.comparators[0].value
+                for atlas in atlases.values():
+                    atlas.setdefault(ident, dict(identifier=ident))
             if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Attribute):
                 continue
             if call.func.attr in ("get", "find") and len(call.args) >= 2 and isinstance(call.args[1], ast.Constant):
@@ -671,16 +681,17 @@ TrackCommands track.create_audio,track.create_instrument,track.duplicate,track.d
 VerifiedPlugins plugin.set_param_verified,plugin.insert_verified,plugin.set_bypass_verified item initial.control pair.strip.strip binding.mixer destination focus menu element original slot.element rootMenu pane.window window main leaf cancel close
 Views nav.set_zoom_level sliders[index]
 Views navigate.toggle_view element
-ControlSelection track.select mixer.owner
+ControlSelection track.select mixer.owner live.owner header rail.rail
+MCUChannel track.select live.owner
 TrackStacks track.stack mixer.mixer
 ControlsViewBooleanParameterWriter plugin.set_param_verified switcher target checkbox
-MIDITrackExportPanel midi.export_track_midi filename path button cancel element
+MIDITrackExportPanel midi.export_track_midi popup filename path button cancel element
 EventListReadbackCollector midi.transform_region control
 EventListReadbackCollector midi.read_track_notes,midi.read_selected_region_events eventTab tab button acquisition.menu
 EventListReadbackCollector midi.read_track_notes,midi.read_selected_region_events,midi.read_region_events,midi.transform_region table
 OSCEditorWindowWatch view.toggle_plugin_windows button
 BouncePanel project.bounce confirm save popup items[0] menu box
-ExportPanel project.export_run app window menu list control filename field confirm button
+ExportPanel project.export_run create cancel app window menu list control filename field confirm button
 StemExport project.export_run window
 OwnedAuxLifecycle mixer.remove_aux_bus_verified ownedMenu.menu bindings[0].mixer options edit finalDelete
 """
@@ -1008,10 +1019,55 @@ def observer(route):
     return "unqualified without independent channel feedback"
 
 
+@lru_cache(maxsize=None)
+def pinned_digest(uri):
+    from Scripts import logic_canon as canon
+    return canon.resolve_offline(canon.CanonRef.parse(uri))
+
+
+def cite_keys(row):
+    from Scripts import logic_canon as canon
+    from Scripts.observations.census_areas import CODES
+    citations = []
+    for uri in row["keys"]:
+        if not isinstance(uri, str):
+            citations.append(uri)
+            continue
+        ref = canon.CanonRef.parse(uri)
+        matches = [v for locale, values in row["labels"].items() if CODES[locale] == ref.locale
+                   for v in values if canon.short_digest(v) == pinned_digest(uri)]
+        if len(matches) != 1:
+            raise ValueError(f"expected one pinned label for {uri}")
+        value = matches[0]
+        # JSON escapes embedded newlines. Preserve the complete row address for
+        # multiline alerts and verify the decoded text against the same index.
+        address = ({field: getattr(ref, field) for field in ("source", "unit", "locale", "key", "field")}
+                   if "\n" in value else uri)
+        citations.append(dict(ref=address, value=value))
+    return citations
+
+
+def resource_keys(row):
+    from Scripts import logic_canon as canon
+    keys = []
+    for item in row["keys"]:
+        if isinstance(item, list):
+            keys.append(item)
+            continue
+        if not isinstance(item, dict) or not isinstance(item.get("value"), str) or "ref" not in item:
+            raise ValueError("missing control citation or value")
+        ref = item["ref"]
+        uri = str(canon.CanonRef(**ref)) if isinstance(ref, dict) else ref
+        if canon.short_digest(item["value"]) != pinned_digest(uri):
+            raise ValueError(f"incorrect control citation for {uri}")
+        keys.append(uri)
+    return keys
+
+
 def resource_digest(data):
     """Cover only captured table inputs. Sites, routes and selectors must always regenerate."""
     import hashlib
-    rows = {key: (r["keys"], r["labels"]) for key, r in data["controls"].items() if r["keys"]}
+    rows = {key: (resource_keys(r), r["labels"]) for key, r in data["controls"].items() if r["keys"]}
     commands = [(r["keys"], r["labels"]) for r in data["commands"]]
     payload = [data["logic"], data["resources"]["keyCount"], rows, commands]
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
@@ -1029,7 +1085,7 @@ def replay_resources(data):
     for row in data["commands"]:
         vectors[tuple(row["labels"][l] for l in census_areas.CODES)] = row["keys"]
     for name, row in data["controls"].items():
-        keys, labels = row["keys"], row["labels"]
+        keys, labels = resource_keys(row), row["labels"]
         if name in refs:
             if keys != refs[name]:
                 raise ValueError("new installed resource capture required for " + name)
@@ -1127,8 +1183,8 @@ def resource_changes(baseline, values, vectors):
 def compare_bundle(app, baseline):
     """Diagnostic only. Never replace the pinned corpus with another build."""
     from Scripts import logic_canon
-    refs = {k: v["keys"] for k, v in baseline["controls"].items()
-            if v["keys"] and isinstance(v["keys"][0], str)}
+    refs = {k: keys for k, v in baseline["controls"].items()
+            if (keys := resource_keys(v)) and isinstance(keys[0], str)}
     _, values, vectors, _, resources, count = read_resources(logic_canon, app, refs)
     values.update({key: row["labels"] for key, row in resources.items()})
     return dict(keyCount=count, changes=resource_changes(baseline, values, vectors))
@@ -1423,23 +1479,28 @@ def generate():
     data["values"] = values
     data["bindings"] = bindings(data)
     compile_atlas(data)
+    for row in data["controls"].values():
+        row["keys"] = cite_keys(row)
     data["resources"]["digest"] = resource_digest(data)
     data["server"] = server_section(data)
     validate(data)
     return data
 
 
-if __name__ == "__main__":
-    # Keep one action per line so a single changed route has a local diff.
-    def compact(value, depth=0):
-        if isinstance(value, list) and depth == 1:
-            return "[\n    " + ",\n    ".join(json.dumps(v, ensure_ascii=False) for v in value) + "\n  ]"
-        if not isinstance(value, dict) or depth == 3:
-            return json.dumps(value, ensure_ascii=False)
-        indent = "  " * depth
-        fields = [f"{indent}  {json.dumps(k)}: {compact(v, depth + 1)}" for k, v in value.items()]
-        return "{\n" + ",\n".join(fields) + "\n" + indent + "}"
+# Keep one action per line so a single changed route has a local diff.
+def compact(value, depth=0):
+    if isinstance(value, list) and depth == 1:
+        return "[\n    " + ",\n    ".join(json.dumps(v, ensure_ascii=False) for v in value) + "\n  ]"
+    if depth == 3 and isinstance(value, list) and value and isinstance(value[0], dict) and "ref" in value[0]:
+        return json.dumps(value, ensure_ascii=False, indent=2).replace("\n", "\n" + "  " * depth)
+    if not isinstance(value, dict) or depth == 3:
+        return json.dumps(value, ensure_ascii=False)
+    indent = "  " * depth
+    fields = [f"{indent}  {json.dumps(k)}: {compact(v, depth + 1)}" for k, v in value.items()]
+    return "{\n" + ",\n".join(fields) + "\n" + indent + "}"
 
+
+if __name__ == "__main__":
     data = generate()
     FILE.write_text(compact(data) + "\n")
     NATIVE.write_text(native(json.loads(FILE.read_text())))
