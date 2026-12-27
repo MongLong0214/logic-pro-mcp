@@ -345,28 +345,12 @@ def show_colors(it):
         Q.CGEventPostToPid(pid, event)
 
 
-def palette_grid(cells):
-    from collections import Counter
-    sizes = Counter(frame[2:] for _, frame in cells)
-    sizes = [size for size, count in sizes.items() if count == 96]
-    if len(sizes) != 1:
-        return None
-    grid = sorted((pair for pair in cells if pair[1][2:] == sizes[0]),
-                  key=lambda pair: (pair[1][1], pair[1][0]))
-    x, y, w, h = grid[0][1]
-    dx, dy = grid[1][1][0]-x, grid[24][1][1]-y
-    if dx < w or dy < h or any(frame[:2] != (x+i%24*dx, y+i//24*dy)
-                               for i, (_, frame) in enumerate(grid)):
-        return None
-    return grid
-
-
 def swatch(it, opened, index, selected):
     import objc
     from Foundation import NSBundle
     api = {}
     objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api, [
-        ("AXUIElementCopyActionNames", b"i@o^@"), ("AXUIElementCopyElementAtPosition", b"i@ffo^@"),
+        ("AXUIElementCreateSystemWide", b"@"), ("AXUIElementCopyElementAtPosition", b"i@ffo^@"),
         ("AXValueGetValue", b"Z@Io^{CGRect={CGPoint=dd}{CGSize=dd}}")])
 
     def rect(element):
@@ -378,58 +362,29 @@ def swatch(it, opened, index, selected):
                 return x, y, w, h
         return it.ax.frame(element)
 
-    groups = [(e, it.ax.children(e)) for e, _ in it.ax.walk(opened, 5)
-              if it.get(e, "AXRole") == "AXGroup"]
-    largest = max((len(g) for _, g in groups), default=0)
-    require(largest >= 90, f"no palette group, sizes {[len(g) for _, g in groups]}")
-    (group, children), = [(e, g) for e, g in groups if len(g) == largest]
-    gx, gy, gw, gh = rect(group)
-    cells = []
-
-    def collect(child):
-        frame = rect(child)
-        if not frame or any(e == child for e, _ in cells):
-            return
-        x, y, w, h = frame
-        if w > 0 and h > 0 and gx <= x and gy <= y and x+w <= gx+gw and y+h <= gy+gh:
-            cells.append((child, frame))
-
-    for child in children:
-        collect(child)
-    direct = len(cells)
-    grid = palette_grid(cells)
-    if grid is None:
-        app = it.app()
-        for row in range(10):
-            for col in range(50):
-                rc, hit = api["AXUIElementCopyElementAtPosition"](
-                    app, gx+(col+.5)*gw/50, gy+(row+.5)*gh/10, None)
-                if rc == 0 and hit is not None and (hit in children or it.get(hit, "AXParent") == group):
-                    collect(hit)
-        grid = palette_grid(cells)
-    it.note(palette_children=largest, direct_frames=direct, frames=[f for _, f in cells])
-    print("PALETTE_GRID", largest, "direct", direct, "resolved", len(cells), flush=True)
-    require(grid is not None, "no unique regular 24 by 4 grid, see recorded frames")
-    cell, frame = grid[index]
-    status, actions = api["AXUIElementCopyActionNames"](cell, None)
-    require(status == 0 and actions is not None, f"swatch actions unreadable {status}")
-    it.note(swatch_position=divmod(index, 24), actions=list(actions), frame=frame)
-    require(it.front() == it.L.LOGIC_BUNDLE and palette(it) == opened and selected() and not document(it) and rect(cell) == frame,
-            "lost clean palette target")
-    if "AXPress" in actions:
-        require(it.ax.perform(cell, "AXPress") == 0, "swatch AXPress failed")
-        return frame
-    require(not actions and frame and min(frame[2:]) > 0, "no usable swatch action or frame")
     import Quartz as Q
+    frame = rect(opened)
+    title = it.get(opened, "AXTitle")
+    it.note(palette_window=frame, title=title, position=index)
+    require(title == it.L.label("trackColorWindow")[1][0] and it.get(opened, "AXRole") == "AXWindow"
+            and it.get(opened, "AXSubrole") == "AXFloatingWindow" and frame and tuple(frame[2:]) == (733, 130)
+            and 0 <= index < 96, f"unmeasured palette {title!r} {frame} index={index}")
     x, y, w, h = frame
-    point = (x+w/2, y+h/2)
-    rc, hit = api["AXUIElementCopyElementAtPosition"](it.app(), *point, None)
-    require(rc == 0 and hit == cell and it.front() == it.L.LOGIC_BUNDLE and palette(it) == opened,
-            "swatch hit was not owned")
+    row, column = divmod(index, 24)
+    point = (x + 57.5 + column * 28, y + 48 + row * 20)
+    require(not document(it) and selected(), "lost clean single-track selection")
+    status, displays, count = Q.CGGetActiveDisplayList(32, None, None)
+    require(status == 0 and any(Q.CGRectContainsRect(Q.CGDisplayBounds(d), ((x, y), (w, h)))
+                                for d in displays[:count]), f"palette off screen {frame}")
+    rc, hit = api["AXUIElementCopyElementAtPosition"](api["AXUIElementCreateSystemWide"](), *point, None)
+    owned = rc == 0 and hit is not None and (hit == opened or it.get(hit, "AXWindow") == opened)
+    require(owned and it.front() == it.L.LOGIC_BUNDLE and palette(it) == opened
+            and it.get(opened, "AXTitle") == title and rect(opened) == frame,
+            f"swatch {point} not owned or palette moved, hit_status={rc} owned={owned}")
     for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
         event = Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft)
         Q.CGEventPost(Q.kCGHIDEventTap, event)
-    return frame
+    return point
 
 
 def inspect_target(it, index, *, require_ref=True):
@@ -577,7 +532,7 @@ def controls(it, shape, base, results):
                 require(ready(state) and unchanged, f"palette opening changed state {state}, file_unchanged={unchanged}")
                 require(not first["modified"] and not state["modified"], "Option-C dirtied the project")
                 it.note(shape=shape, modified_before_open=False, modified_after_open=state["modified"])
-                frame = swatch(it, opened, index, selected)
+                point = swatch(it, opened, index, selected)
                 dirty = wait_for(lambda: document(it), bool, 3)
                 it.note(shape=shape, modified_after_swatch_before_close=dirty)
                 print("MODIFIED_BEFORE_CLOSE", shape, dirty, flush=True)
@@ -618,7 +573,7 @@ def controls(it, shape, base, results):
             it.note(shape=shape, modified_after_save=False, saved=stamp, rows=after)
             print("MODIFIED", shape, "after_save=false", "target", rows[target]["color"], after[target]["color"], flush=True)
             verify_change(rows, after, dirty)
-            sample = dict(position=index, row=index//24, column=index%24, frame=frame,
+            sample = dict(position=index, row=index//24, column=index%24, center=point,
                           saved_index=after[target]["color"])
             samples.append(sample)
             it.note(shape=shape, palette_sample=sample)
@@ -626,8 +581,8 @@ def controls(it, shape, base, results):
             return after
 
         after = palette_edit(rows, 71)
-        results["modified-turns-true"] = True
         after = palette_edit(after, 72)
+        results["modified-turns-true"] = True
         step = samples[1]["saved_index"] - samples[0]["saved_index"]
         origin = samples[0]["saved_index"] - samples[0]["position"]*step
         mapping = dict(samples=samples.copy(), step=step, origin=origin, columns=24, rows=4)

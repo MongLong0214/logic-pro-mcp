@@ -173,7 +173,7 @@ extension SavedTrackColor {
         let reader: Reader
         let select: @Sendable () async -> Bool
         let selected: @Sendable () -> [Int]?
-        let press: (Int, () throws -> Void) throws -> Void
+        let press: (Int, () throws -> Void, () -> Void) throws -> Void
         let save: @Sendable (String) async -> Bool
 
         struct Outcome {
@@ -201,20 +201,20 @@ extension SavedTrackColor {
                 func unchanged() throws {
                     let file = try OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path))
                     guard !Task.isCancelled, reader.names()?[index]?.utf8.elementsEqual(name.utf8) == true,
-                          selected() == [index],
                           try OfflineProjectEditor.itemID(URL(fileURLWithPath: path), directory: true) == before.bundleID,
                           try Stamp(file) == before.stamp,
                           try OfflineOrganize.sha256(Array(Data(contentsOf: file))) == before.sha,
-                          try Stamp(file) == before.stamp else { throw Failure("selection_or_file_changed") }
+                          try Stamp(file) == before.stamp, selected() == [index] else { throw Failure("selection_or_file_changed") }
                 }
                 try unchanged()
                 try reader.check(path)
-                try press(color) {
+                try press(color, {
                     try reader.check(path)
                     try unchanged()
+                }, {
                     attempted = true
                     observed = nil
-                }
+                })
                 try unchanged()
                 try reader.check(path, dirty: true)
                 guard await save(path) else { throw Failure("save_unconfirmed") }
@@ -261,7 +261,18 @@ extension SavedTrackColor {
         return CGRect(origin: origin, size: size)
     }
 
-    static func pressSwatch(_ index: Int, authorize: () throws -> Void) throws {
+    // Logic 13.0 (7801), in global AX points. The reset at (39, 48)
+    // is outside all four rows of indexed centres.
+    static func swatchPoint(_ index: Int, title: String?, frame: CGRect, displays: [CGRect]) -> CGPoint? {
+        guard title == AXLocalePolicy.trackColorWindow.canonical, (0..<96).contains(index),
+              frame.size == CGSize(width: 733, height: 130),
+              displays.contains(where: { $0.contains(frame) }) else { return nil }
+        let x = frame.minX + 57.5 + CGFloat(index % 24) * 28
+        let y = frame.minY + 48 + CGFloat(index / 24) * 20
+        return CGPoint(x: x, y: y)
+    }
+
+    static func pressSwatch(_ index: Int, authorize: () throws -> Void, willClick: () -> Void) throws {
         guard let pid = ProcessUtils.logicProPID(), ProcessUtils.logicOwnsTheKeyboard() else { throw Failure("not_frontmost") }
         let app = AXHelpers.axApp(pid: pid)
         func palette() throws -> AXUIElement? {
@@ -299,64 +310,26 @@ extension SavedTrackColor {
             _ = try waitForPalette(open: false)
         }
         do {
-            var groups: [(AXUIElement, [AXUIElement])] = []
-            func visit(_ node: AXUIElement, _ depth: Int) {
-                let children = AXHelpers.getChildren(node)
-                if children.count >= 90 { groups.append((node, children)); return }
-                if depth < 5 {
-                    for child in children where AXHelpers.getRole(child) == kAXGroupRole as String {
-                        visit(child, depth + 1)
-                    }
-                }
-            }
-            visit(window, 0)
-            guard let (group, children) = groups.max(by: { $0.1.count < $1.1.count }),
-                  groups.filter({ $0.1.count == children.count }).count == 1,
-                  let bounds = paletteFrame(group), !bounds.isEmpty, !bounds.isInfinite,
-                  let hitTest = AXHelpers.Runtime.production.elementAtPosition
+            guard let frame = paletteFrame(window), let hitTest = AXHelpers.Runtime.production.elementAtPosition
             else { throw Failure("palette_layout_unknown") }
-            var cells: [(AXUIElement, CGRect)] = []
-            func collect(_ child: AXUIElement) {
-                guard let frame = paletteFrame(child), bounds.contains(frame),
-                      !cells.contains(where: { CFEqual($0.0, child) }) else { return }
-                cells.append((child, frame))
-            }
-            for child in children { collect(child) }
-            if paletteOrder(cells.map({ $0.1 })) == nil {
-                // Sample inside the group only to materialize lazy AX children.
-                // No sample point is itself a click target.
-                for y in 0..<10 {
-                    for x in 0..<50 {
-                        let point = CGPoint(x: bounds.minX + (CGFloat(x) + 0.5) * bounds.width / 50,
-                                            y: bounds.minY + (CGFloat(y) + 0.5) * bounds.height / 10)
-                        guard case .success(.some(let hit)) = hitTest(app, point) else { continue }
-                        if children.contains(where: { CFEqual($0, hit) }) {
-                            collect(hit)
-                        } else if let parent: AXUIElement = AXHelpers.getAttribute(hit, kAXParentAttribute as String),
-                                  CFEqual(parent, group) {
-                            collect(hit)
-                        }
-                    }
-                }
-            }
-            guard let order = paletteOrder(cells.map({ $0.1 })), order.indices.contains(index)
-            else { throw Failure("palette_layout_unknown") }
-            // probe_970 verifies the row boundary (71 -> 72) against
-            // two independent ProjectData saves before exercising this path.
-            let (cell, frame) = cells[order[index]]
-            guard case .success(let actions) = AXHelpers.getActionNamesResult(cell),
-                  let current = try palette(), CFEqual(current, window) else { throw Failure("swatch_unreadable") }
-            let point = CGPoint(x: frame.midX, y: frame.midY)
-            guard actions.isEmpty || actions.contains(kAXPressAction as String) else { throw Failure("swatch_action_unavailable") }
             try authorize()
-            guard paletteFrame(cell) == frame, ProcessUtils.logicOwnsTheKeyboard(),
-                  case .success(.some(let hit)) = hitTest(app, point), CFEqual(hit, cell)
-            else { throw Failure("swatch_moved") }
-            if actions.isEmpty {
-                guard AXMouseHelper.click(at: point) else { throw Failure("swatch_click_failed") }
-            } else {
-                guard AXHelpers.performAction(cell, kAXPressAction as String) else { throw Failure("press_failed") }
-            }
+            var ids = [CGDirectDisplayID](repeating: 0, count: 32)
+            var count: UInt32 = 0
+            guard CGGetActiveDisplayList(32, &ids, &count) == .success,
+                  let current = try palette(), CFEqual(current, window),
+                  AXHelpers.getRole(window) == kAXWindowRole as String, paletteFrame(window) == frame,
+                  let point = swatchPoint(index, title: AXHelpers.getTitle(window), frame: frame,
+                                         displays: ids.prefix(Int(count)).map({ CGDisplayBounds($0) }))
+            else { throw Failure("palette_layout_unknown") }
+            // A Logic-scoped hit can see through another process's window.
+            guard case .success(.some(let hit)) = hitTest(AXUIElementCreateSystemWide(), point)
+            else { throw Failure("swatch_hit_unreadable") }
+            let owner: AXUIElement? = CFEqual(hit, window) ? window : AXHelpers.getAttribute(hit, kAXWindowAttribute as String)
+            guard let owner, CFEqual(owner, window), paletteFrame(window) == frame,
+                  ProcessUtils.logicOwnsTheKeyboard(), !Task.isCancelled
+            else { throw Failure("swatch_not_owned") }
+            willClick()
+            guard AXMouseHelper.click(at: point) else { throw Failure("swatch_click_failed") }
         } catch {
             try closeOwned()
             throw error
