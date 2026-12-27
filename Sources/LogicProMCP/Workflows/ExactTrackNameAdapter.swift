@@ -7,6 +7,7 @@ import MCP
 enum ExactTrackNameAdapter {
     private struct CoupledWriteBoundary: Sendable {
         let pair: AccessibilityChannel.HeldSelectionAssociation.Pair
+        let peers: [TrackState]
         let permits: @Sendable (Bool, AXUIElement?) -> Bool
     }
     @TaskLocal private static var coupledWriteBoundary: CoupledWriteBoundary?
@@ -504,6 +505,7 @@ enum ExactTrackNameAdapter {
     struct OrderedBatch: @unchecked Sendable {
         let rail: AXUIElement
         private let stripOffsets: [Int]
+        private let nameFields: [AXUIElement?]
         private let pid: pid_t
         let pairs: [AccessibilityChannel.HeldSelectionAssociation.Pair]
 
@@ -528,6 +530,9 @@ enum ExactTrackNameAdapter {
             self.pid = pid
             stripOffsets = offsets
             pairs = fresh.selectionAssociations
+            nameFields = fresh.selectionAssociations.map {
+                AXLogicProElements.trackNameField(in: $0.track.header, runtime: $0.track.runtime)
+            }
             guard heldHeaders(for: first.track) != nil else { return nil }
         }
 
@@ -541,6 +546,40 @@ enum ExactTrackNameAdapter {
                   case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
                   rows.elementsEqual(pairs, by: { CFEqual($0, $1.track.header) }) else { return nil }
             return railBelongs(to: track) ? rows : nil
+        }
+
+        // Earlier verified effects have already updated the authorized peer
+        // names on this boundary. Read each retained field and its parent in
+        // one AX batch, without rediscovering the rail for every peer.
+        func changedPeers(for target: AXTrackBinding.Binding) -> (before: [String], after: [String])? {
+            guard let boundary = coupledWriteBoundary, boundary.pair.track.matches(target),
+                  boundary.peers.count + 1 == pairs.count else { return nil }
+            var before: [String] = [], after: [String] = []
+            var peers = boundary.peers.makeIterator()
+            for (i, pair) in pairs.enumerated() where !pair.track.matches(target) {
+                guard operationPermitted(), let peer = peers.next(),
+                      peer.physicalBinding?.matches(pair.track) == true else { return nil }
+                let ax = pair.track.runtime.ax
+                let name: String
+                if let field = nameFields[i] {
+                    let values = AXHelpers.getNonHelpAttributes(field,
+                        [kAXParentAttribute, kAXDescriptionAttribute] as [String], runtime: ax)
+                    guard case .success(let parent?) = values[0], CFEqual(parent, pair.track.header),
+                          case .success(let raw?) = values[1], let text = raw as? String, !text.isEmpty
+                    else { return nil }
+                    name = text
+                } else {
+                    guard case .success(let text?) = AXValueExtractors.extractTrackNameResult(
+                        from: pair.track.header, runtime: ax) else { return nil }
+                    name = text
+                }
+                if !name.utf8.elementsEqual(peer.name.utf8) {
+                    before.append(peer.name)
+                    after.append(name)
+                }
+            }
+            guard heldHeaders(for: target) != nil else { return nil }
+            return (before, after)
         }
 
         func railBelongs(to track: AXTrackBinding.Binding) -> Bool {
@@ -663,11 +702,13 @@ enum ExactTrackNameAdapter {
         }
 
         func holds(_ pair: AccessibilityChannel.HeldSelectionAssociation.Pair) -> Bool {
-            guard let i = index(pair.track), pairs[i].strip.matches(pair.strip),
-                  let parent: AXUIElement = AXHelpers.getAttribute(pair.strip.strip, kAXParentAttribute as String, runtime: pair.track.runtime.ax),
-                  CFEqual(parent, pair.strip.mixer),
-                  case .success(let children) = AXHelpers.childrenResult(parent, runtime: pair.track.runtime.ax),
-                  AXHelpers.getRole(pair.strip.strip, runtime: pair.track.runtime.ax) == kAXLayoutItemRole as String,
+            guard let i = index(pair.track), pairs[i].strip.matches(pair.strip) else { return false }
+            let ax = pair.track.runtime.ax
+            let identity = AXHelpers.getNonHelpAttributes(pair.strip.strip,
+                [kAXParentAttribute, kAXRoleAttribute] as [String], runtime: ax)
+            guard case .success(let parent?) = identity[0], CFEqual(parent, pair.strip.mixer),
+                  case .success(let role?) = identity[1], role as? String == kAXLayoutItemRole as String,
+                  case .success(let children) = AXHelpers.childrenResult(pair.strip.mixer, runtime: ax),
                   children.indices.contains(stripOffsets[i]), CFEqual(children[stripOffsets[i]], pair.strip.strip),
                   children.filter({ CFEqual($0, pair.strip.strip) }).count == 1 else { return false }
             return true
@@ -1159,7 +1200,7 @@ enum ExactTrackNameAdapter {
         let holdsEditorCustody = preservingFootprint != nil || mirror?.renewal != nil
         let prewrite: CoupledWriteBoundary?
         if let mirror {
-            prewrite = CoupledWriteBoundary(pair: mirror.pair) { allowPreview, editor in
+            prewrite = CoupledWriteBoundary(pair: mirror.pair, peers: mirror.preservedTracks) { allowPreview, editor in
                 let activeEditor: AXUIElement?
                 if holdsEditorCustody, let editor,
                    let app = AXLogicProElements.appRoot(runtime: mirror.pair.track.runtime),

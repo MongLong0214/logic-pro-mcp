@@ -200,7 +200,7 @@ extension AccessibilityChannel {
 
         /// Every type must occur once. Modes come from the radios or a complete
         /// marked mode group. If both are present they must agree.
-        private func read(_ menu: AXUIElement, visibleMode: String?) -> (state: State, items: [String: AXUIElement])? {
+        private static func read(_ menu: AXUIElement, visibleMode: String?, ax: AXHelpers.Runtime) -> (state: State, items: [String: AXUIElement])? {
             guard let children = AXLogicProElements.childrenIfRead(menu, runtime: ax) else { return nil }
             var items: [String: AXUIElement] = [:], on: Set<String> = []
             for item in children where !(AXHelpers.getTitle(item, runtime: ax) ?? "").isEmpty {
@@ -231,6 +231,52 @@ extension AccessibilityChannel {
             return (State(mode: mode, types: Dictionary(uniqueKeysWithValues: MixerView.types.map { ($0.key, on.contains($0.key)) })), items)
         }
 
+        // The selection ladder is synchronous. A failed AX read never proves
+        // absence, including during dismissal of an already owned menu.
+        static func selectionState(button: AXUIElement, hosts: [AXUIElement], visibleMode: String?,
+                                   ax: AXHelpers.Runtime) -> State? {
+            func menus() -> [AXUIElement]? {
+                var found: [AXUIElement] = []
+                for host in hosts {
+                    guard case .success(let children) = AXHelpers.childrenResult(host, runtime: ax) else { return nil }
+                    for child in children {
+                        guard case .success(let role?) = AXHelpers.getAttributeResult(child, kAXRoleAttribute,
+                            runtime: ax) as Result<String?, AXHelpers.AXStatusError> else { return nil }
+                        if role == kAXMenuRole as String && !found.contains(where: { CFEqual($0, child) }) {
+                            found.append(child)
+                        }
+                    }
+                }
+                return found
+            }
+            guard menus()?.isEmpty == true, !AXHelpers.controlLookupStopped,
+                  OperationTraceContext.canPrepareMenu, OperationTraceContext.admitPhysicalEffect() else { return nil }
+            OperationTraceContext.current?.reserveMenuCleanup?()
+            _ = ax.performAction(button, kAXPressAction as String)
+            let observed: State? = OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                var owned: AXUIElement?
+                func arrived() -> Bool {
+                    guard let found = menus(), found.count == 1 else { return false }
+                    owned = found[0]
+                    return true
+                }
+                let timely = ReadbackPoll.until(bound: 800_000, step: 20_000, confirm: false, check: arrived)
+                // A late popup still belongs to this press. Only dismiss it.
+                guard timely || ReadbackPoll.until(bound: 2_200_000, step: 20_000, confirm: false, check: arrived),
+                      let menu = owned else { return nil }
+                let state = timely ? read(menu, visibleMode: visibleMode, ax: ax)?.state : nil
+                // No new forward effect is admitted here. Cancel only the exact
+                // menu acquired above, even after the mutation deadline.
+                guard OperationTraceContext.current?.ownsGate() != false else { return nil }
+                _ = ax.performAction(menu, kAXCancelAction as String)
+                guard ReadbackPoll.until(bound: 800_000, step: 20_000, check: { menus()?.isEmpty == true })
+                else { return nil }
+                return state
+            }
+            guard OperationTraceContext.canPrepareMenu, !AXHelpers.controlLookupStopped else { return nil }
+            return observed
+        }
+
         func state() async -> State? {
             guard let binding = binding() else { return nil }
             let visible = buttons(binding)
@@ -240,7 +286,7 @@ extension AccessibilityChannel {
                 Log.info("Mixer view unavailable: mode=\(visible?.mode ?? "unread") filter menu unavailable", subsystem: "ax")
                 return nil
             }
-            let state = read(popup.menu, visibleMode: visible?.mode)?.state
+            let state = Self.read(popup.menu, visibleMode: visible?.mode, ax: ax)?.state
             if state == nil {
                 let rows = AXHelpers.getChildren(popup.menu, runtime: ax).map { item in
                     let title = AXHelpers.getTitle(item, runtime: ax)
@@ -281,7 +327,7 @@ extension AccessibilityChannel {
             }
             guard let folded = foldedButton(binding),
                   let popup = await MixerPopup.open(folded.button, in: folded.hosts, timing: timing, runtime: ax) else { return nil }
-            guard let (old, items) = read(popup.menu, visibleMode: visible?.mode), let item = items[key],
+            guard let (old, items) = Self.read(popup.menu, visibleMode: visible?.mode, ax: ax), let item = items[key],
                   restoring || OperationTraceContext.canPrepareMenu else {
                 _ = await popup.close(timing: timing, runtime: ax)
                 return nil

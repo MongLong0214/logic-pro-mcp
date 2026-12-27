@@ -1294,6 +1294,7 @@ extension AXLogicProElements {
         // Logic can fold just the filters beside the Inspector, or both groups beside
         // the Browser. Check every visible group and require unique names if either folds.
         var explicitAll = false
+        var visibleMode: String?
         let folded = modeGroups.isEmpty || filterGroups.isEmpty
         if modeGroups.isEmpty {
             // LB-162: one unnamed width pair can remain beside the folded
@@ -1305,6 +1306,7 @@ extension AXLogicProElements {
             guard selected.allSatisfy({ $0 != nil }), selected.filter({ $0 == true }).count == 1,
                   zip(modes, modeLabels).allSatisfy({ $1.containsNormalized(string($0, kAXDescriptionAttribute as String)) })
             else { return "mixer_view_unread" }
+            visibleMode = selected[1] == true ? "tracks" : (selected[2] == true ? "all" : "single")
             explicitAll = selected[2] == true && associate != nil
             guard explicitAll || selected[1] == true || (allowAll && requireUniqueMapping && selected[2] == true)
             else { return "mixer_not_in_tracks_view" }
@@ -1316,6 +1318,24 @@ extension AXLogicProElements {
             let filterValues = filters.map(flag)
             guard filterValues.allSatisfy({ $0 != nil }) else { return "mixer_type_filters_unread" }
             guard filterValues.allSatisfy({ $0 == true }) else { return "mixer_type_filter_off" }
+        }
+        if folded {
+            // An unused type can be off without changing a single visible strip.
+            // Read the marks before the deciding header/strip association.
+            let bars = siblings.filter { role($0) == kAXGroupRole as String &&
+                AXLocalePolicy.mixerNamedElement.containsNormalized(string($0, kAXDescriptionAttribute as String)) }
+            guard bars.count == 1, let bar = bars.first, let buttons = children(bar)?.filter({
+                role($0) == kAXMenuButtonRole as String && (string($0, kAXTitleAttribute as String) ?? "").isEmpty
+                    && (string($0, kAXDescriptionAttribute as String) ?? "").isEmpty
+            }), buttons.count == 1, let button = buttons.first else { return "mixer_view_unread" }
+            let hosts = [button, bar, owner, mixer]
+            guard let state = AccessibilityChannel.MixerView.selectionState(
+                button: button, hosts: hosts, visibleMode: visibleMode, ax: ax
+            ) else { return "mixer_type_filters_unread" }
+            explicitAll = state.mode == "all" && associate != nil
+            guard state.mode == "tracks" || (state.mode == "all" && (explicitAll || (allowAll && requireUniqueMapping)))
+            else { return "mixer_not_in_tracks_view" }
+            guard state.types.values.allSatisfy({ $0 }) else { return "mixer_type_filter_off" }
         }
         // Every header's strip: the strip at its row carries its name in its own name field.
         let headers = allTrackHeaders(runtime: runtime)

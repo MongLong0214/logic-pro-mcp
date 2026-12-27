@@ -31,6 +31,7 @@ private final class ExactNameFixture: @unchecked Sendable {
     var useBulkReads = false
     var measuredReads = (attributes: 0, children: 0, walks: 0)
     var countingRename = false
+    var peerNameBatches: [AXUIElement] = []
     var redrawAtMenu: String?
     var orderedMixer: AXUIElement?
     func countChildren(_ node: AXUIElement) {
@@ -2225,9 +2226,23 @@ struct Issue968ExactTrackNameAdapterTests {
     @Test func orderedRenameReadsStayBoundedAcrossRailSizes() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             var baseline: (attributes: Int, children: Int, walks: Int)?
-            let cases: [(Int, String?)] = [(4, nil), (30, nil), (60, nil), (4, "same"), (4, "foreign"), (4, "neighbour")]
+            let cases: [(Int, String?)] = [(4, nil), (30, nil), (60, nil), (4, "peerRename"), (4, "scalarPeerRename"), (4, "same"), (4, "foreign"), (4, "neighbour")]
             for (count, redraw) in cases {
                 let f = ExactNameFixture()
+                // Model the native multiple-attribute call. Observe every batch:
+                // exactly one parent/name read per peer, all other attribute
+                // requests stay under the same four-row budget as scalar reads.
+                let peerRename = redraw == "peerRename" || redraw == "scalarPeerRename"
+                f.builder.controlBatchReadsEnabled = redraw == nil || redraw == "peerRename"
+                f.builder.beforeBatchRead = { [weak f] element, keys in
+                    guard let f, f.countingRename else { return }
+                    if keys == [kAXParentAttribute, kAXDescriptionAttribute] as [String] {
+                        f.peerNameBatches.append(element)
+                    } else if !keys.contains(kAXChildrenAttribute as String) {
+                        // AXChildren batches already enter countChildren.
+                        f.measuredReads.attributes += 1
+                    }
+                }
                 let peers = (1..<count).map { "Peer \($0)" }
                 for name in peers { _ = f.appendTrack(name: name, selected: false) }
                 f.passiveHeaderNameLabel = true
@@ -2259,13 +2274,28 @@ struct Issue968ExactTrackNameAdapterTests {
                 f.builder.setAttribute(origin.header, kAXSelectedAttribute as String, true)
                 f.builder.setAttribute(f.rail, kAXSelectedChildrenAttribute as String, [origin.header])
                 f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
-                f.redrawAtMenu = redraw
-                f.onReturn = { f.onConfirm?() }
+                f.redrawAtMenu = peerRename ? nil : redraw
+                f.onReturn = {
+                    f.onConfirm?()
+                    if peerRename {
+                        f.builder.setAttribute(f.additionalNameFields[0], kAXDescriptionAttribute as String, "User")
+                    }
+                }
                 f.countingRename = true
                 let result = await ExactTrackNameAdapter.$orderedBatch.withValue(batch) {
                     await f.applyCoupled(capture, project: project, target: target, origin: origin)
                 }
                 f.countingRename = false
+                if f.builder.controlBatchReadsEnabled {
+                    let verifiedPeers = f.peerNameBatches.elementsEqual(f.additionalNameFields, by: { CFEqual($0, $1) })
+                    #expect(verifiedPeers)
+                }
+                if peerRename {
+                    #expect(f.writes == ["C"])
+                    #expect(result.status == .attemptedUnverified)
+                    #expect(result.inverse == nil)
+                    continue
+                }
                 if redraw == "foreign" || redraw == "neighbour" {
                     #expect(f.events.contains("rename_menu"))
                     #expect(f.menuEditorValueWrites.isEmpty && f.writes.isEmpty)
@@ -2279,9 +2309,11 @@ struct Issue968ExactTrackNameAdapterTests {
                 #expect(result.inverse != nil)
                 if redraw != nil { continue }
                 let reads = f.measuredReads
-                print("rename tracks=\(count) attributes=\(reads.attributes) children=\(reads.children) window_walks=\(reads.walks)")
-                // Include selection and restoration. No larger session may
-                // spend more reads than the four-row control.
+                print("rename tracks=\(count) attributes=\(reads.attributes) children=\(reads.children) window_walks=\(reads.walks) peer_name_batches=\(f.peerNameBatches.count)")
+                // The joined four-row control (f3dae20ee) spent 1,023 attribute
+                // calls. Include every peer batch in this original total ceiling.
+                #expect(reads.attributes + f.peerNameBatches.count <= 1_023)
+                // Selection, restoration and all rail reads remain independent of size.
                 let limit = baseline ?? reads
                 #expect(reads.attributes > 0 && reads.attributes <= limit.attributes)
                 #expect(reads.children > 0 && reads.children <= limit.children)
