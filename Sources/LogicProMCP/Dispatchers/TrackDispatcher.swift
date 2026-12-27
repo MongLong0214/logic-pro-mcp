@@ -83,16 +83,11 @@ struct TrackDispatcher: OperationTraceDispatching {
     }
 
     static func mixerReturnFailed(_ result: CallTool.Result) -> CallTool.Result {
-        var extras: [String: Any] = ["mixer_restoration": "not_restored", "safe_to_retry": false]
-        if case .text(let raw, _, _) = result.content.first, let prior = decodedJSONObject(raw) {
-            if prior["state"] as? String == "C" {
-                return toolTextResult(HonestContract.jsonString(prior.merging(extras) { _, new in new }), isError: true)
-            }
-            extras["operation_result"] = prior
-            extras["write_attempted"] = prior["write_attempted"]
-            extras["inverse"] = prior["inverse"]
-        }
-        return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras), isError: true)
+        let message: String
+        if case .text(let raw, _, _) = result.content.first { message = raw }
+        else { message = "" }
+        let failure = ControlSelection.mixerReturnFailed(.success(message))
+        return toolTextResult(failure.message, isError: true)
     }
 
     static func handle(
@@ -1031,7 +1026,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                 observations["target_attempted"] = armSequence.targetAttempted
                 if !disarmed.isEmpty || !unverifiedDisarm.isEmpty { observations["write_attempted"] = true }
                 if let pair = TrackRailSession.selection?.pairing,
-                   regions["selection_restored"] == false || pair.sample()?.0 != pair.restorationTarget {
+                   regions["selection_restored"] == false || !pair.atHome {
                     let failure = pair.changed(true, restoring: true)
                     await router.invalidateSelection(reason: decodedJSONObject(failure.message)?["reason"] as? String ?? "readback_unavailable")
                     armResult = AccessibilityChannel.mergingInventoryExtras(["edit_response": armResult.message], into: failure)

@@ -23,17 +23,17 @@ Found a bug? [Open an issue](https://github.com/MongLong0214/logic-pro-mcp/issue
 
 | Item | Value |
 |------|-------|
-| Server version | 3.23.1 (`ServerConfig.serverVersion`) |
+| Server version | 3.23.2 (`ServerConfig.serverVersion`), not yet published |
 | Release state | **Current published stable**: [`v3.23.1`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.23.1) (Homebrew, MCP registry, GitHub) |
 | Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Logic Pro Creator Studio (`com.apple.mobilelogic`) is supported; not yet qualified on a Creator Studio host (verification pending) |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
 | Architecture | Release package is universal (`arm64` and `x86_64`, `LogicProMCP-macOS-universal.tar.gz`) |
 | Source build | Swift 6 toolchain (`swift-tools-version: 6.0`) |
-| Surface | All 10 tools, 19 resources, 12 templates; 163 registered operations |
+| Surface | All 10 tools, 19 resources, 12 templates; 164 registered operations |
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.23.1` is the current published stable on Homebrew, the MCP registry and GitHub. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.23.1 installer line is also in [docs/SETUP.md](docs/SETUP.md).
+`v3.23.1` is the current published stable on Homebrew, the MCP registry and GitHub. The source is at 3.23.2, which is not published yet. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.23.1 installer line is also in [docs/SETUP.md](docs/SETUP.md).
 
 ## Install
 
@@ -211,23 +211,23 @@ Ten tools, each taking `{command, params}`. The operation names come from `Opera
 | Tool | Operations | Area |
 |------|-----------:|------|
 | `logic_transport` | 15 | play, stop, record, pause, rewind, fast forward, continuous wind, cycle, metronome, count-in, autopunch, tempo, locate |
-| `logic_tracks` | 22 | create (audio, instrument, drummer, external MIDI), select, rename, delete, duplicate, mute, solo, arm, input monitoring, track stacks, sort, automation, instrument, `record_sequence`, library scan and path resolution |
-| `logic_mixer` | 17 | volume, pan, master volume, plug-in insert/remove/parameter, verified output, input-bus and Send routing |
-| `logic_plugins` | 9 | verified inventory, host parameter manifest, verified parameter read/write, insert bypass, Channel EQ, parameter-change planning |
-| `logic_midi` | 19 | notes, chords, CC, program change, pitch bend, aftertouch, SysEx, MMC, sequence playback, file import, track export, note reads, virtual ports |
-| `logic_edit` | 16 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, bounce in place, normalize, duplicate, region rename |
+| `logic_tracks` | 23 | create (audio, instrument, drummer, external MIDI), select, rename, delete, duplicate, mute, solo, arm, input monitoring, track stacks, sort, automation, instrument, `record_sequence`, library scan and path resolution |
+| `logic_mixer` | 20 | volume, pan, master volume, plug-in insert/remove/parameter, verified output, input-bus and Send routing |
+| `logic_plugins` | 12 | verified inventory, host parameter manifest, verified parameter read/write, insert bypass, Channel EQ, parameter-change planning |
+| `logic_midi` | 21 | notes, chords, CC, program change, pitch bend, aftertouch, SysEx, MMC, sequence playback, file import, track export, note reads, virtual ports |
+| `logic_edit` | 19 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, bounce in place, normalize, duplicate, region rename |
 | `logic_navigate` | 9 | go to bar or marker, marker capture/create/rename/delete, zoom, view toggle |
-| `logic_project` | 19 | new, open, save, save as, close, launch, quit, regions, session inspection and repair, audit, cleanup, guarded export plan/run/resume |
-| `logic_audio` | 4 | read-only audio-file analysis, spectrum, EQ recommendation, spectrum comparison |
+| `logic_project` | 23 | new, open, save, save as, close, launch, quit, regions, session inspection and repair, audit, cleanup, guarded export plan/run/resume |
+| `logic_audio` | 5 | read-only audio-file analysis, spectrum, EQ recommendation, spectrum comparison |
 | `logic_system` | 17 | health, permissions, cache refresh, traces, support bundle, help, open-dialog read and answer, Saga preflight/execute/status/cancel, key-command and control-surface setup |
 
 Resources and templates are listed in [docs/API.md](docs/API.md) (all 10 tools, 19 resources, 12 templates, the Honest Contract and verified apply-back).
 
-### What is live-qualified on Logic Pro 13.0
+### Live qualification on Logic Pro 13.0.1
 
-The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0 (build 7801), 123 of the 163 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
+The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0.1 (build 7801.111.1), 123 of the 164 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
 
-The native gate checks the 40 operations off the list. New recipe promotions require matching evidence from all ten languages on the same binary and fixture. A parser refusal alone earns no credit. Evidence from earlier Logic versions does not carry over to 13.0.
+The native gate and recipe runner check the 41 operations outside the list. Qualification requires passing evidence for the binary under test. New recipe promotions require matching evidence from all ten languages on the same binary and fixture. A parser refusal alone earns no credit. Evidence from earlier Logic versions does not carry over to 13.0.1.
 
 ## Safety model
 
@@ -245,7 +245,7 @@ Contract detail: [docs/API.md](docs/API.md) and [docs/COMMAND-PARAMETERS.md](doc
 
 The server tracks ten Logic UI languages: `en-US`, `ko-KR`, `ja-JP`, `de-DE`, `es-ES`, `fr-FR`, `it-IT`, `pt-BR`, `zh-CN`, `zh-TW`. UI-string matching lives in [docs/locale/ui-labels.json](docs/locale/ui-labels.json), the canon every locale-sensitive locator derives from. Each label records, per locale, whether it was `measured` from a live Logic window or `derived` from Apple's own string tables.
 
-On Logic Pro 13.0, between 130 (`pt-BR`) and 178 (`ko-KR`) of the 284 labels are measured live in each locale; the rest are canon-derived labels: Apple's own string for that key, a strong signal but not a live observation. Track rename limits were measured in all ten locales (#1831). The roadmap ([docs/roadmap/README.md](docs/roadmap/README.md)) tracks per-feature locale campaigns.
+Of the 378 labels, one has a measurement on the declared build in each of English, Korean and German. Earlier observations remain tied to their recorded builds. Track rename limits were measured in all ten locales (#1831). The roadmap ([docs/roadmap/README.md](docs/roadmap/README.md)) tracks per-feature locale campaigns.
 
 ## Troubleshooting
 

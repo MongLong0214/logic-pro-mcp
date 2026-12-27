@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "platform": "Logic Pro 13.0 (7801)",
+  "platform": "Logic Pro 13.0.1 (7801.111.1)",
   "entries": [
     {
       "operation": "audio.analyze_spectrum",

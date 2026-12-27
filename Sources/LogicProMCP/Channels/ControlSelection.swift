@@ -553,7 +553,7 @@ enum ControlSelection {
             let answer = extras.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(extras, into: result)
             if field?.toggle == true, decodedJSONObject(result.message)?["reason"] as? String != "selection_changed",
                let pair = TrackRailSession.selection?.pairing,
-               extras["selection_restored"] == false || pair.sample()?.0 != pair.restorationTarget {
+               extras["selection_restored"] == false || !pair.atHome {
                 return AccessibilityChannel.mergingInventoryExtras(honestContractExtras(from: answer.message).merging(
                     ["edit_response": answer.message, "selection_restored": false]) { _, new in new }, into: pair.changed(true, restoring: true))
             }
@@ -949,6 +949,17 @@ extension ControlSelection {
         struct State: Equatable { let rows, strips: [Int] }
         let start: State
         var expected: State
+        // What is selected again afterwards. LB-200: after an Undo a track can be
+        // selected while the Mixer shows none. Its strip is then found by its name;
+        // nil when there was no selection, or when two strips carry the name.
+        private let initialHome: State?
+        var home: State? {
+            // Undo may leave a stale Mixer group behind a sole Arrange selection.
+            // Reapplying it would extend the selection to unrelated headers.
+            if start.rows == [index], start.strips.count > 1, expected.rows == [index],
+               expected.strips.count == 1 { return expected }
+            return initialHome
+        }
 
         static func labels(_ mixer: Mixer, _ runtime: AXLogicProElements.Runtime) -> [String] {
             mixer.strips.compactMap {
@@ -991,9 +1002,7 @@ extension ControlSelection {
 
         init?(_ runtime: AXLogicProElements.Runtime, _ index: Int) {
             guard let rail = Self.read({ () -> Snapshot.Rail? in
-                guard let owner = AXLogicProElements.getTrackHeaders(runtime: runtime),
-                      let rail = Snapshot.Rail(on: owner, runtime: runtime), rail.headers.indices.contains(index),
-                      rail.selected.contains(true) else { return nil }
+                guard let rail = Snapshot.Rail(runtime: runtime), rail.headers.indices.contains(index) else { return nil }
                 return rail
             }) else {
                 let rail = Snapshot.Rail(runtime: runtime)
@@ -1001,7 +1010,7 @@ extension ControlSelection {
                 return nil
             }
             guard let (mixer, labels) = Self.read({ () -> (Mixer, [String])? in
-                guard let mixer = Mixer.read(runtime), !mixer.selected.isEmpty, mixer.document?.isEmpty == false else { return nil }
+                guard let mixer = Mixer.read(runtime), mixer.document?.isEmpty == false else { return nil }
                 let labels = Self.labels(mixer, runtime)
                 return labels.count == mixer.strips.count ? (mixer, labels) : nil
             }) else {
@@ -1023,6 +1032,12 @@ extension ControlSelection {
             self.labels = labels
             start = State(rows: rail.selected.indices.filter { rail.selected[$0] }, strips: mixer.selected)
             expected = start
+            let named = start.rows.compactMap { row -> Int? in
+                let strips = labels.indices.filter { labels[$0] == names[row] }
+                return strips.count == 1 && names.filter { $0 == names[row] }.count == 1 ? strips[0] : nil
+            }
+            initialHome = start.rows.isEmpty ? nil : !start.strips.isEmpty ? start
+                : named.count == start.rows.count ? State(rows: start.rows, strips: named.sorted()) : nil
         }
 
         func sample(renamed: Bool = false) -> (State, Mixer)? {
@@ -1069,7 +1084,7 @@ extension ControlSelection {
 
         func changed(_ attempted: Bool, restoring: Bool = false) -> ChannelResult {
             let live = AXHelpers.controlLookupStopped ? nil : sampleOnce(renamed: true)?.0
-            let different = live.map { $0 != (restoring ? restorationTarget : expected) } ?? false
+            let different = live.map { $0 != (restoring ? home ?? start : expected) } ?? false
             let reason: HonestContract.UncertainReason = different ? .selectionChanged : .readbackUnavailable
             let sole = live?.rows.count == 1 ? live?.rows.first : nil
             return .success(HonestContract.encodeStateB(reason: reason, extras: [
@@ -1085,23 +1100,24 @@ extension ControlSelection {
             return live
         }
 
-        // Undo can leave the Mixer grouped while Arrange already holds the target alone.
-        // Reapplying that group would extend the selection to unrelated headers.
-        var restorationTarget: State {
-            if start.rows == [index], start.strips.count > 1, expected.rows == [index],
-               expected.strips.count == 1 { return expected }
-            return start
+        // The selection that was there before the command, or as near as Logic can show it.
+        var atHome: Bool {
+            guard let home, let now = sample()?.0 else { return home == nil }
+            // An empty Mixer may remain empty. A stale group must not come back.
+            return now == home || (start.strips.isEmpty && now == start)
         }
 
         func restore(renamed: Bool = false) -> Bool {
-            if expected == restorationTarget { return sample(renamed: renamed)?.0 == expected }
+            if expected == start { return sample(renamed: renamed)?.0 == start }
+            guard let home else { return true }
+            if home != initialHome { return sample(renamed: renamed)?.0 == home }
             guard let live = safe(renamed) else { return false }
             _ = AXHelpers.setAttribute(live.owner, kAXSelectedChildrenAttribute,
-                start.strips.map { live.strips[$0] } as CFArray, runtime: runtime.ax)
+                home.strips.map { live.strips[$0] } as CFArray, runtime: runtime.ax)
             var restored = false
             _ = ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
                 if AXHelpers.controlLookupStopped { return true }
-                restored = sampleOnce(renamed: renamed)?.0 == start
+                restored = sampleOnce(renamed: renamed)?.0 == home
                 return restored
             }
             return restored
@@ -1434,6 +1450,6 @@ extension ControlSelection.Pairing {
             }
             return AccessibilityChannel.mergingInventoryExtras(evidence, into: pair.changed(true, restoring: true))
         }
-        return AccessibilityChannel.mergingInventoryExtras(["selection_restored": true], into: result)
+        return AccessibilityChannel.mergingInventoryExtras(["selection_restored": pair.home != nil || pair.expected == pair.start], into: result)
     }
 }

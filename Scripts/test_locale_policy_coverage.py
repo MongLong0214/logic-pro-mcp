@@ -14,6 +14,18 @@ proposer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(proposer)
 
 
+def expected_currency(entry, locale):
+    """A reading is current while its record was taken on the declared Logic. A version step makes
+    it superseded without making it wrong, so the record decides and not the day of this test."""
+    docs = pathlib.Path(guard.REPO) / "docs"
+    declared = json.loads((docs / "locale/ui-labels.json").read_text())["logic"]
+    record = (entry.get("coverage_records", {}).get(locale)
+              or next(v["record"] for v in entry["provenance"].values() if v["locale"] == locale))
+    host = json.loads((docs / "observations" / f"{record}.json").read_text())["host"]
+    same = (host["version"], host["build"]) == (declared["version"], declared["build"])
+    return "current" if same else "superseded"
+
+
 class PolicyCoverage(unittest.TestCase):
     def test_scoped_menu_reads_in_compressor_and_mixer(self):
         root = pathlib.Path(guard.REPO) / "docs"
@@ -69,9 +81,13 @@ class PolicyCoverage(unittest.TestCase):
         button, = [r for r in rows if r["role"] == "AXMenuButton"]
         titles = [r["title"] for r in rows if r["role"] == "AXMenuItem"]
         observation = pathlib.Path(guard.REPO) / "docs/observations" / f"{record}.json"
-        canon = json.loads(observation.read_text())["canon"]
-        self.assertEqual([s.casefold() for s in [button["description"], *titles]],
-                         [c["value"].casefold() for c in canon])
+        document = json.loads(observation.read_text())
+        # Logic 13.0.1 ships another value for this one row, so the 13.0 record says so in place of citing it.
+        changed = {"2026-12-16-zh-TW-compressor-view": {"控制"}}.get(record, set())
+        for text in changed:
+            self.assertTrue(any(text in limit for limit in document["limits"]), text)
+        self.assertEqual([s.casefold() for s in [button["description"], *titles] if s not in changed],
+                         [c["value"].casefold() for c in document["canon"]])
         for item in rows:
             if item["role"] == "AXMenuItem":
                 self.assertEqual(item["path"], button["path"] + "/AXMenu/AXMenuItem")
@@ -91,7 +107,7 @@ class PolicyCoverage(unittest.TestCase):
             hit = hits[name][0]
             self.assertEqual(hit["surface"], "plugin.window")
             entry = policy[name]
-            self.assertEqual(entry.get("coverage_currency", {}).get(locale), "current", name)
+            self.assertEqual(entry.get("coverage_currency", {}).get(locale), expected_currency(entry, locale), name)
             cited = (entry.get("coverage_records", {}).get(locale)
                      or entry["provenance"][hit["string"]]["record"])
             self.assertEqual(cited, record)
@@ -129,7 +145,7 @@ class PolicyCoverage(unittest.TestCase):
                     self.assertIn(entry["provenance"][text]["path_contains"], owner_path)
                 record = entry["coverage_records"].get(locale) or entry["provenance"][text]["record"]
                 self.assertEqual(record, f"2026-12-12-{locale}-mixer-channel_strips-census")
-                self.assertEqual(entry["coverage_currency"][locale], "current")
+                self.assertEqual(entry["coverage_currency"][locale], expected_currency(entry, locale))
 
     def test_mixer_presentation_uses_radio_and_filter_descriptions(self):
         root = pathlib.Path(guard.REPO) / "docs"
@@ -177,7 +193,7 @@ class PolicyCoverage(unittest.TestCase):
                         records.append(entry["coverage_records"][locale])
                     self.assertEqual(records, [original if mode else filters])
                     self.assertEqual(entry["coverage"][locale], "measured")
-                    self.assertEqual(entry["coverage_currency"][locale], "current")
+                    self.assertEqual(entry["coverage_currency"][locale], expected_currency(entry, locale))
 
     def test_control_bar_evidence_comes_from_the_mixer_toggle_containers(self):
         root = pathlib.Path(guard.REPO) / "docs"
@@ -213,7 +229,7 @@ class PolicyCoverage(unittest.TestCase):
                     if locale in entry["coverage_records"]:
                         records.append(entry["coverage_records"][locale])
                     self.assertEqual(records, [f"2026-12-12-{locale}-arrange-transport-census"])
-                    self.assertEqual(entry["coverage_currency"][locale], "current")
+                    self.assertEqual(entry["coverage_currency"][locale], expected_currency(entry, locale))
 
     def test_mixer_toggle_uses_the_toolbar_checkbox_in_each_locale(self):
         root = pathlib.Path(guard.REPO) / "docs"
@@ -238,7 +254,7 @@ class PolicyCoverage(unittest.TestCase):
                                  [("arrange.transport", "AXCheckBox", "description", text)])
                 record = entry["coverage_records"].get(locale) or entry["provenance"][text]["record"]
                 self.assertEqual(record, f"2026-12-12-{locale}-arrange-transport-census")
-                self.assertEqual(entry["coverage_currency"][locale], "current")
+                self.assertEqual(entry["coverage_currency"][locale], expected_currency(entry, locale))
 
     def test_plugin_switcher_requires_its_own_button_description(self):
         root = pathlib.Path(guard.REPO) / "docs"
@@ -370,7 +386,8 @@ class PolicyCoverage(unittest.TestCase):
                         self.assertEqual(len(hits), 1, key)
                         if key in ("sortTracksByInstrumentNameMenuItem", "sortTracksByMIDIChannelMenuItem",
                                    "newProjectMenuItem"):
-                            self.assertEqual(policy["labels"][key]["coverage_currency"][locale], "current")
+                            self.assertEqual(policy["labels"][key]["coverage_currency"][locale],
+                                             expected_currency(policy["labels"][key], locale))
                         parent = hits[0]["path"] + "/AXMenu"
 
     def test_save_commit_titles_match_each_recorded_panel(self):

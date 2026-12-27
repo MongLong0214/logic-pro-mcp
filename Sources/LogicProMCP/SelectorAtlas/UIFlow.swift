@@ -31,7 +31,7 @@ enum UIFlow {
         guard let url else { return shipped }
         guard let bytes = try? Data(contentsOf: url),
               let registry = try? decoder.decode(Registry.self, from: bytes),
-              registry.logic["measured_host"] == "Logic Pro \(AXLocalePolicy.currentLogicVersion) (\(AXLocalePolicy.currentLogicBuild))",
+              registry.logic["measured_host"] == censusHost,
               registry.server == shipped else { return nil }
         return registry.server
     }()

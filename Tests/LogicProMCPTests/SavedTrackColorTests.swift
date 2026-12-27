@@ -27,6 +27,8 @@ struct SavedTrackColorTests {
         #expect(body["state"] as? String == "B")
         let verified = try #require(body["verified"] as? Bool)
         #expect(!verified)
+        let success = try #require(body["success"] as? Bool)
+        #expect(!success)
         #expect(body["mixer_restoration"] as? String == "not_restored")
     }
 
