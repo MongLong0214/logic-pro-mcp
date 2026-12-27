@@ -672,7 +672,7 @@ actor MCUChannel: Channel {
             else if let runtime = ControlSelection.selectRuntime { ControlSelection.regions?.capture(runtime) }
         }
         #if FAULT_TEST_SEAM
-        if captureLCD, function == .bankRight || function == .assignPan || function == .assignPlugin {
+        if captureLCD, function == .bankRight || function == .assignPan || function == .assignPlugin || function == .select {
             FileHandle.standardError.write(Data("TX862 \(function.rawValue)\n".utf8))
         }
         #endif
@@ -1085,8 +1085,15 @@ actor MCUChannel: Channel {
     // A delta in another cell cannot refresh the requested name or the insert underneath it.
     private struct PluginRedraw {
         var bytes = [UInt8?](repeating: nil, count: 112)
+        var selection: SelectionRedraw?
+        var fullRow: String?
+
         mutating func apply(_ bytes: [UInt8]) {
             guard let lcd = MCUProtocol.decodeLCDSysEx(bytes) else { return }
+            if lcd.offset == 0, lcd.text.utf8.count >= 56 { fullRow = String(lcd.text.prefix(56)) }
+            if lcd.offset < 56 {
+                selection?.apply(offset: Int(lcd.offset), payload: bytes.dropFirst(7).dropLast())
+            }
             for (i, byte) in bytes.dropFirst(7).dropLast().enumerated() {
                 let index = Int(lcd.offset) + i
                 if index < self.bytes.count { self.bytes[index] = byte }
@@ -1096,6 +1103,33 @@ actor MCUChannel: Channel {
             let values = bytes[range].compactMap { $0 }
             guard values.count == range.count else { return nil }
             return String(bytes: values, encoding: .ascii)
+        }
+    }
+
+    // Compare every delta, including changes undone between two polls.
+    private struct SelectionRedraw {
+        let original: [UInt8]
+        let cell: Range<Int>
+        var row: [UInt8]
+        var writes: UInt64 = 0
+        var valid = true
+        var overlay: ArraySlice<UInt8>?
+
+        mutating func apply(offset: Int, payload: ArraySlice<UInt8>) {
+            writes += 1
+            for (i, byte) in payload.prefix(56 - offset).enumerated() {
+                let position = offset + i
+                if !cell.contains(position), byte != original[position] { valid = false }
+                row[position] = byte
+            }
+            if row[cell] == original[cell] {
+                overlay = nil
+            } else if let overlay, overlay != row[cell] {
+                // A replacement after the overlay must be the bound name.
+                valid = false
+            } else {
+                overlay = row[cell]
+            }
         }
     }
 
@@ -1203,9 +1237,17 @@ actor MCUChannel: Channel {
               await target.front(), ChannelRouter.mcuUsePermitted, await pressButton(.assignPan) else {
             return Self.pluginRefusal("Could not select the first bank and enter Pan view")
         }
-        await sleep(.milliseconds(250))
+        await sleep(.milliseconds(50))
+        redraw?.fullRow = nil
         guard await target.front(), ChannelRouter.mcuUsePermitted, await pressButton(.assignTrack) else { return Self.pluginRefusal("Track assignment refused") }
-        await sleep(.milliseconds(250))
+        // Logic 13 overlays the right side with the Track assignment description.
+        // Let it clear before taking the baseline for differential bank redraws.
+        await sleep(.milliseconds(50))
+        for _ in 0..<30 {
+            guard let full = redraw?.fullRow, redraw?.text(0..<56) != full,
+                  ChannelRouter.mcuUsePermitted else { break }
+            await sleep(.milliseconds(50))
+        }
         let strip = track % 8
         let start = await cache.mcuUpperRowSnapshot()
         guard Self.pluginWindow(start.row), start.sequence > 0 else { return Self.pluginRefusal("Missing starting window") }
@@ -1233,15 +1275,30 @@ actor MCUChannel: Channel {
             let matches = Self.bankWindowStrips(previous.row)[strip] == String(target.name.prefix(6))
             return Self.pluginRefusal(matches ? "ambiguous_strip_name" : "strip_name_mismatch")
         }
+        let row = Array(previous.row.utf8)
+        redraw = PluginRedraw(selection: SelectionRedraw(original: row, cell: cell, row: row))
         guard await target.front(), await axReadback?.readSelectedTrack() == anchor,
               await cache.mcuUpperRowSnapshot() == previous,
-              ChannelRouter.mcuUsePermitted, await pressButton(.select, strip: strip), await pollSelectedTrack(track),
-              await target.selected(), await cache.mcuUpperRowSnapshot() == previous else {
-            return Self.pluginRefusal("Missing fresh unique strip or Select changed the bank or selected another channel")
+              ChannelRouter.mcuUsePermitted, await pressButton(.select, strip: strip) else {
+            return Self.pluginRefusal("Select precondition changed")
+        }
+        for _ in 0..<60 {
+            guard ChannelRouter.mcuUsePermitted, redraw?.selection?.valid == true else { break }
+            await sleep(.milliseconds(50))
+            if redraw?.selection?.overlay == nil { break }
+        }
+        guard let proof = redraw?.selection, proof.valid, proof.overlay == nil,
+              ChannelRouter.mcuUsePermitted, await pollSelectedTrack(track), await target.selected() else {
+            return Self.pluginRefusal("Select did not restore the strip name and confirm the requested channel")
+        }
+        let selected = await cache.mcuUpperRowSnapshot()
+        guard let settled = redraw?.selection, settled.valid, settled.overlay == nil,
+              selected.row == previous.row, selected.sequence == previous.sequence + settled.writes else {
+            return Self.pluginRefusal("Select changed the verified bank window")
         }
         // Select can put a toast over the insert. Read only bytes sent after the assignment.
         redraw = PluginRedraw()
-        guard await target.front(), ChannelRouter.mcuUsePermitted, await pressButton(.assignPlugin) else { return Self.pluginRefusal("Assignment refused") }
+        guard await target.front(), await cache.mcuUpperRowSnapshot() == selected, ChannelRouter.mcuUsePermitted, await pressButton(.assignPlugin) else { return Self.pluginRefusal("Assignment refused") }
         await sleep(.milliseconds(250))
         let final = await cache.mcuUpperRowSnapshot()
         guard final.row == previous.row, await target.front(), await target.selected(), await cache.mcuUpperRowSnapshot() == final,
