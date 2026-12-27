@@ -1898,7 +1898,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                             } else {
                                 availability = await executor.captureBeforeStateAvailability(plan: plan)
                             }
-                            let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan)
+                            let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan).map { issue in
+                                approvedSessionRepair?.beforeStateIssue(issue) ?? issue
+                            }
                             let expired = deadlineReached()
                             if expired || !preflight.issues.isEmpty || !availabilityIssues.isEmpty {
                                 let result = SagaWire.scopedStateC(

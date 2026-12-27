@@ -12,6 +12,29 @@ import session_fixture as fixture
 
 
 class SessionFixtureTests(unittest.TestCase):
+    def test_redraw_reads_real_peer_output_after_placeholder(self):
+        import probe_967 as probe
+        live = Mock()
+        live.project_mixers.return_value = ["area"]
+        clipped = {"strips": [{"output": {"text": "output"}}]}
+        changed = {"strips": [{"output": {"kind": "bus", "number": 8}}]}
+        with patch.object(probe, "owned", return_value="window"), patch.object(fixture, "_scroll_outputs") as scroll, \
+                patch.object(probe, "observe", side_effect=[clipped, changed]):
+            self.assertEqual(probe.observe_redraw(live), changed)
+        self.assertEqual([call.args[-1] for call in scroll.call_args_list],
+                         ["mixerTypeFilterAudio", "mixerScrollToOutputsMenuItem"])
+
+    def test_early_preflight_reply_stops_cancellation_without_claiming_a_forward_effect(self):
+        import probe_971 as probe
+        live, check = Mock(), Mock()
+        live.receive.return_value = {"result": {}}
+        live.record_reply.return_value = ({"state": "C", "issues": [
+            {"stage": "native_proof", "reason": "mixer_source_mismatch"}]}, True)
+        with patch.object(probe, "owned"), self.assertRaisesRegex(RuntimeError, "native_proof.*mixer_source_mismatch"):
+            probe.cancel_after(live, check, {}, {}, lambda: False)
+        live.call.assert_not_called()
+        check.assert_not_called()
+
     def cache_stage(self, folder, stage, **extra):
         project = folder / (stage + ".logicx")
         data = project / "Alternatives/000/ProjectData"
