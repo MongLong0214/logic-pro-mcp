@@ -2235,6 +2235,12 @@ struct Issue965HeldSelectionAssociationTests {
             return nil
         }
         f.routingRead = { element, attribute in
+            if fault == "output_end_late", probe.leafPresses == 1, !probe.injected,
+               CFEqual(element, f.strips[0]), attribute == kAXSizeAttribute as String {
+                // The first position read was still stale. The next census sees the redraw.
+                probe.injected = true
+                f.builder.setFrame(element, x: 0, y: 100, width: 100, height: 300)
+            }
             if CFEqual(element, view), attribute == kAXParentAttribute as String {
                 probe.viewParentReads += 1
                 if probe.viewParentReads == parentFault {
@@ -2282,9 +2288,10 @@ struct Issue965HeldSelectionAssociationTests {
             }
             if CFEqual(element, output) || CFEqual(element, audio), action == kAXPressAction as String {
                 probe.leafPresses += 1
-                if fault == "output_end" {
+                if fault.hasPrefix("output_end") {
                     for (index, strip) in f.strips.enumerated() {
-                        let shift: CGFloat = CFEqual(element, output) ? 0 : 800
+                        let late = fault == "output_end_late" && index == 0
+                        let shift: CGFloat = CFEqual(element, output) ? (late ? 400 : 0) : 800
                         f.builder.setFrame(strip, x: CGFloat(index) * 100 + shift, y: 100, width: 100, height: 300)
                     }
                 }
@@ -2335,7 +2342,7 @@ struct Issue965HeldSelectionAssociationTests {
             }
             return probe.referenceCurrent
         }
-        if fault == "output_end" {
+        if fault.hasPrefix("output_end") {
             for (index, strip) in f.strips.enumerated() {
                 f.builder.setFrame(strip, x: CGFloat(index) * 100 + 400, y: 100, width: 100, height: 300)
             }
@@ -2433,8 +2440,10 @@ struct Issue965HeldSelectionAssociationTests {
         }
     }
 
-    @Test func outputEndRestorationDoesNotScrollBackToAudio() async throws {
-        let probe = try await Self.runMixerViewportRecovery("output_end")
+    @Test(arguments: ["output_end", "output_end_late"])
+    func outputEndRestorationDoesNotScrollBackToAudio(_ profile: String) async throws {
+        let probe = try await Self.runMixerViewportRecovery(profile)
+        if profile == "output_end_late" { #expect(probe.injected) }
         #expect(probe.leafPresses == 1)
     }
 

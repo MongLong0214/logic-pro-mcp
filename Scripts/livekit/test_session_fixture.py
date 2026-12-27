@@ -455,6 +455,17 @@ class SessionFixtureTests(unittest.TestCase):
                 self.assertRaisesRegex(AssertionError, "occupied_refusal"):
             probe.collision(live, check, dict(peer="Peer", missing_bus=7))
 
+    def test_inspection_requires_nested_issued_reference_and_reports_failed_inverse(self):
+        import probe_967 as probe
+        report = dict(project_ref="wrong", project=dict(status="unobserved"),
+                      ui_effects=dict(reason="association_mixer_viewport_restoration_unverified"),
+                      tracks=dict(rows=[dict(is_selected=True, track_ref="t")]))
+        with patch.object(probe, "call", return_value=report):
+            with self.assertRaisesRegex(RuntimeError, "project.inspect_session.*unobserved.*viewport_restoration"):
+                probe.inspect(Mock())
+            report["project"]["project_ref"] = "issued"
+            self.assertEqual(probe.inspect(Mock())[1]["project_ref"], "issued")
+
     def test_sort_focus_must_leave_the_mixer_without_changing_selection(self):
         import probe_971 as probe
         live = Mock()

@@ -1101,7 +1101,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                association.effects.reason == nil {
                 let associationStart = ContinuousClock.now
                 if request.scope == .wholeProject, !stackNavigationPerformed, !mixerNavigationPerformed,
-                   request.nameAssociationsOnly || Set(request.domains) == Set([.tracks, .strips, .associations]),
+                   request.nameAssociationsOnly || Set(request.domains).subtracting([.routing]) == Set([.tracks, .strips, .associations]),
                    !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population),
                    await navigationReferenceIsCurrent(), !stop() {
                     orderedCount = pairs.count
@@ -1306,7 +1306,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     population.ownedMixerSelectedPopulation = selected
                 } else { population.stable = false }
             }
+            let routingStart = ContinuousClock.now
             if !independentStripReadback { population = try await collectRouting(population) }
+            let routingDuration = routingStart.duration(to: .now)
             let disclosureExposures = request.domains.contains(.hierarchy) && population.stable
                 ? stackNavigation?.capturedDisclosureExposures(in: population.tracks) ?? [] : []
             let stackEffects = await stackNavigation?.restore(stoppingWhen: stop) ?? .init()
@@ -1451,7 +1453,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     + " ordered=\(orderedCount) selection_writes=\(association?.selectionWrites ?? 0)"
                     + " selected_regions_before=\(selectedBefore ?? -1) setup_ms=\(ms(setup))"
                     + " population_ms=\(ms(populationReadDuration)) association_ms=\(ms(associationDuration))"
-                    + " readback_restore_ms=\(ms(readback)) region_ms=\(ms(cleanupStart.duration(to: .now)))", subsystem: "ax")
+                    + " routing_ms=\(ms(routingDuration)) readback_restore_ms=\(ms(readback - routingDuration)) region_ms=\(ms(cleanupStart.duration(to: .now)))", subsystem: "ax")
             }
             try SessionPopulationObservation.requireOwnedAcquisition()
             return population
@@ -1845,7 +1847,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             // Default and explicit strip requests retain the full chain.
                             readingPlugins: request.domains.contains(.strips),
                             readingRouting: request.domains.contains(.strips) || request.domains.contains(.routing),
-                            readingScalarHelp: false, namesOnly: request.nameAssociationsOnly, stoppingWhen: stop)
+                            readingScalarHelp: false, namesOnly: request.nameAssociationsOnly,
+                            batchingRouting: request.domains.contains(.routing), stoppingWhen: stop)
                     }
                 }
             }

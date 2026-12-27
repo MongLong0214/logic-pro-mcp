@@ -2175,6 +2175,10 @@ extension AccessibilityChannel {
             }
             let displaced = original.horizontal == nil
                 && observedMixerViewportGeometry().map({ !$0.hasSameViewportPosition(as: original) }) == true
+            let clippedStart = original.frames.first.flatMap { first in
+                AXHelpers.getPosition(mixer, runtime: logic.ax).map { first.minX < $0.x }
+            } == true
+            var outputPosition: CGFloat?
             for (name, labels) in [("output", AXLocalePolicy.mixerScrollToOutputsMenuItem), ("audio", AXLocalePolicy.mixerTypeFilterAudio)] {
                 recoveryStage = name + "_view_action"
                 guard childMenus(view)?.isEmpty == true,
@@ -2228,8 +2232,25 @@ extension AccessibilityChannel {
                 effects.changed.append("mixer_scroll_to_" + name)
                 // A wide All view may have started at Outputs with no exposed
                 // scrollbar. Audio would undo this exact return to the saved bank.
-                if name == "output", displaced,
-                   observedMixerViewportGeometry()?.hasSameViewportPosition(as: original) == true { break }
+                if name == "output", original.horizontal == nil,
+                   displaced || clippedStart {
+                    // Menu dismissal can precede the strip redraw. Do not issue
+                    // another scroll until the saved geometry has had time to land.
+                    let end = ContinuousClock.now.advanced(by: .milliseconds(250))
+                    var returned = false
+                    repeat {
+                        guard !stop(), scopeHeld(), await referenceIsCurrent() else { return false }
+                        let observed = observedMixerViewportGeometry()
+                        outputPosition = observed?.frames.first?.minX
+                        if observed?.hasSameViewportPosition(as: original) == true {
+                            returned = true
+                            break
+                        }
+                        if ContinuousClock.now >= end { break }
+                        do { try await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) } catch { return false }
+                    } while true
+                    if returned { break }
+                }
             }
             recoveryStage = "final_geometry_read"
             guard var final = observedMixerViewportGeometry() else { return false }
@@ -2281,7 +2302,7 @@ extension AccessibilityChannel {
                 let changed = zip(original.frames, final.frames).enumerated().compactMap { index, pair in
                     pair.0 == pair.1 ? nil : "\(index):\(pair.0)->\(pair.1)"
                 }.joined(separator: ";")
-                Log.info("Owned Mixer recovery layout differs: \(changed)", subsystem: "ax")
+                Log.info("Owned Mixer recovery layout differs: output_x=\(String(describing: outputPosition)) \(changed)", subsystem: "ax")
                 return false
             }
             recoveryStage = "final_viewport_read"

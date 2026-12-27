@@ -117,11 +117,20 @@ def call(it, operation, params):
     return reply
 
 
+def project_reference(report):
+    project = report.get("project") or {}
+    if not project.get("project_ref"):
+        raise RuntimeError(f"project.inspect_session project={project.get('status')} "
+                           f"ui_effects={report.get('ui_effects')} tracks={report.get('tracks', {}).get('reasons')}")
+    return project["project_ref"]
+
+
 def inspect(it, scope="selection"):
     report = call(it, "project.inspect_session", dict(allow_ui_navigation=True, scope=scope,
                   domains=["tracks", "strips", "associations", "routing"]))
+    reference = project_reference(report)
     row, = [r for r in report["tracks"]["rows"] if r["is_selected"]]
-    return report, dict(schema="logic_pro_mcp_repair_policy.v1", project_ref=report["project"]["project_ref"],
+    return report, dict(schema="logic_pro_mcp_repair_policy.v1", project_ref=reference,
                         targets=[dict(handle="source", track_ref=row["track_ref"])])
 
 
