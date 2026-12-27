@@ -119,6 +119,9 @@ extension AccessibilityChannel {
             return .success(HonestContract.encodeStateA(extras: extras))
         }
         func cleanup() -> Bool {
+            OperationTraceContext.$dismissingOwnedMenu.withValue(true) { closeOwnedPopup() }
+        }
+        func closeOwnedPopup() -> Bool {
             cleanupNeeded = false
             // A global Logic-menu cleaner could cancel a menu the user opened after our baseline.
             // Retain the unique newly observed menu; never guess a target or post global Escape.
@@ -176,10 +179,13 @@ extension AccessibilityChannel {
             guard initial.scope.selected.count == 1 else {
                 return await refusal(.readbackUnavailable, "single_region_required")
             }
+            // AXPress can return after the deadline with the popup already visible.
+            // Reserve dismissal before borrowing UI, never extend choice admission.
+            OperationTraceContext.current?.reserveMenuCleanup?()
             var section = try regionSection(initial.nodes, runtime.ax)
             for level in [InspectorLevel.region, .quantize] {
                 guard let control = section.closedButton(level) else { continue }
-                guard noLogicPopup(runtime), try canPressRegionButton(control, runtime.ax), !Task.isCancelled else {
+                guard noLogicPopup(runtime), try canPressRegionButton(control, runtime.ax), OperationTraceContext.canPrepareMenu else {
                     return await refusal(.readbackUnavailable, "region_inspector_unavailable")
                 }
                 opened.append((initial.scope.window, level))
@@ -237,6 +243,10 @@ extension AccessibilityChannel {
             guard watch != nil, quantizePopupAbsenceCertified(target, runtime) else {
                 return await refusal(.readbackUnavailable, "preexisting_or_unread_popup")
             }
+            guard OperationTraceContext.canPrepareMenu else {
+                let error = OperationTraceContext.menuChoiceError
+                return await refusal(error, error.rawValue)
+            }
             written = true; cleanupNeeded = true
             ownedPopup = target
             // Logic can answer AXPress with cannotComplete even when the menu opens. Observe the
@@ -251,17 +261,21 @@ extension AccessibilityChannel {
                         extras["quantize_popup_window"] = number
                     }
                     guard number == popupNumber else { break }
-                    menus = try quantizeMenus(target, runtime)
+                    menus = try OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                        try quantizeMenus(target, runtime)
+                    }
                     if !menus.isEmpty { break }
                 }
                 if Task.isCancelled { break }
                 await quantizePause(timing)
             } while Date() < openDeadline
             extras["menus_opened"] = menus.count
-            if Task.isCancelled {
+            guard OperationTraceContext.canPrepareMenu else {
                 if menus.count == 1 { ownedMenu = menus[0] }
                 _ = cleanup()
-                return await refusal(.readbackUnavailable, "cancelled")
+                written = false
+                let error = OperationTraceContext.menuChoiceError
+                return await refusal(error, error.rawValue)
             }
             guard menus.count == 1, let menu = menus.first else {
                 _ = cleanup(); return await refusal(.elementNotFound, "menu_unavailable")
@@ -743,12 +757,15 @@ extension AccessibilityChannel {
         for item in try quantizeChildren(menu, ax) {
             if seen.contains(where: { CFEqual($0, item) }) { continue }
             seen.append(item)
-            guard try quantizeString(item, "AXRole", ax, stage: "item_role") == "AXMenuItem",
-                  let title = try quantizeString(item, "AXTitle", ax, stage: "item_title"),
-                  // French Logic draws `Swing A 1/16` and keeps a no-break space in the identifier (13.0, 2026-12-25).
-                  let identifier = try quantizeString(item, "AXIdentifier", ax, stage: "item_identifier"),
+            let role = try quantizeString(item, "AXRole", ax, stage: "item_role")
+            let name = try quantizeString(item, "AXTitle", ax, stage: "item_title")
+            let id = try quantizeString(item, "AXIdentifier", ax, stage: "item_identifier")
+            // French Logic draws Swing titles with a normal space but uses NBSP in the identifier.
+            guard role == "AXMenuItem", let title = name, let identifier = id,
                   AXLocalePolicy.plain(identifier) == AXLocalePolicy.plain(title) else {
-                throw quantizeFailure("grid_item_identity")
+                throw quantizeFailure("grid_item_identity", status:
+                    "index=\(seen.count - 1) role=\(role ?? "nil") title=\(String(reflecting: name))"
+                    + " identifier=\(String(reflecting: id))")
             }
             if let mark = try quantizeString(item, "AXMenuItemMarkChar", ax, stage: "item_mark"), !mark.isEmpty {
                 marked.append(title)
