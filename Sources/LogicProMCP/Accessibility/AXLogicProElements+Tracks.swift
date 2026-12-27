@@ -719,7 +719,7 @@ extension AXLogicProElements {
             var mixerUnchanged = false
             if railIsInert {
                 if let row = exclusivelySelectedRow(runtime: runtime), row.index == index,
-                   CFEqual(row.header, header), ControlSelection.mixerTargets(index, runtime: runtime) {
+                   CFEqual(row.header, header), ControlSelection.mixerTargets(index, runtime: runtime, allowAbsent: !requireMixer) {
                     // No write is needed, but the caller's custody is asked as the write would
                     // have asked it: a caller that lost permission is never told `.selected`.
                     return permitted() ? .selected : .failed
@@ -1392,7 +1392,13 @@ extension AXLogicProElements {
             guard filterValues.allSatisfy({ $0 != nil }) else { return "mixer_type_filters_unread" }
             guard filterValues.allSatisfy({ $0 == true }) else { return "mixer_type_filter_off" }
         }
-        if folded {
+        // The legacy ID-bound Mixer is a direct window child. Its unnamed sibling
+        // menu is not a folded Logic 13 toolbar. Require a complete name bijection.
+        let legacy = modeGroups.isEmpty && filterGroups.isEmpty && otherRadioGroups == 0
+            && role(owner) == kAXWindowRole as String && role(mixer) == kAXGroupRole as String
+            && string(mixer, kAXIdentifierAttribute as String) == AXLocalePolicy.controlBarMixerToggle.canonical
+            && !siblings.contains(where: { AXLocalePolicy.mixerNamedElement.containsNormalized(string($0, kAXDescriptionAttribute as String)) })
+        if folded && !legacy {
             // An unused type can be off without changing a single visible strip.
             // Read the marks before the deciding header/strip association.
             let bars = siblings.filter { role($0) == kAXGroupRole as String &&
@@ -1415,6 +1421,11 @@ extension AXLogicProElements {
         guard !headers.isEmpty, explicitAll || filtered || census.count >= headers.count else { return "mixer_strips_differ_from_track_headers" }
         func firstTextField(_ element: AXUIElement) -> AXUIElement? {
             children(element)?.first { role($0) == kAXTextFieldRole as String }
+        }
+        if legacy {
+            guard !filtered, census.count == headers.count,
+                  let rail = getTrackHeaders(runtime: runtime), let raw = children(rail),
+                  raw.elementsEqual(headers, by: { CFEqual($0, $1) }) else { return "mixer_strips_differ_from_track_headers" }
         }
         if explicitAll || filtered, let associate {
             guard let rail = getTrackHeaders(runtime: runtime), let raw = children(rail),
@@ -1464,6 +1475,7 @@ extension AXLogicProElements {
             }
             guard headerName.utf8.elementsEqual(stripName.utf8) else { return "mixer_strips_differ_from_track_headers" }
             let unique = names.insert(headerName).inserted
+            if legacy && headerName.isEmpty { return "mixer_names_not_unique" }
             guard unique || !folded else { return "mixer_view_folded_and_names_not_unique" }
             if scoped {
                 if unique && !headerName.isEmpty { uniqueRows[headerName] = row }

@@ -109,6 +109,7 @@ extension AccessibilityChannel {
         private var railSelectionProvenNoEffect = false
         private(set) var selectionWrites = 0
         private(set) var unresolvedSharedHeaders = Set<Int>()
+        private(set) var unchangedSelectionHeaders = Set<Int>()
         private var mixerFirst = false
         var permitsForwardProof: (@Sendable () -> Bool)?
         private let originalRailFocus: AXUIElement?
@@ -3588,7 +3589,9 @@ extension AccessibilityChannel {
                         selectionsVerified = false
                         break
                     }
-                    if !CFEqual(challengeStrip, renewed(precedingStrip)) {
+                    let unchangedStrip = CFEqual(challengeStrip, renewed(precedingStrip))
+                    if unchangedStrip { unchangedSelectionHeaders.insert(challenge) }
+                    if !unchangedStrip {
                         // The exclusive header and a changed Mixer relationship
                         // are renewed together under full held census
                         // custody. Intermediate proofs need no inverse action.
