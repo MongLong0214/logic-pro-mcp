@@ -254,10 +254,7 @@ private final class ChordFake: @unchecked Sendable {
             b.setAttribute(el, kAXRoleAttribute as String, kAXButtonRole as String)
             b.setAttribute(el, kAXDescriptionAttribute as String, d)
         }
-        if noteFault == "labelOnly" || noteFault == "splitValue" {
-            b.setAttribute(rootBtn, "AXDescription", "근음")
-            if noteFault == "splitValue" { b.setAttribute(rootBtn, "AXValue", notes[root]) }
-        }
+        if noteFault == "initialRoot" { b.setAttribute(rootBtn, kAXDescriptionAttribute as String, "근음, D") }
         for group in [content, types, extGrid] {
             b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
         }
@@ -396,7 +393,21 @@ private final class ChordFake: @unchecked Sendable {
                 if isRoot {
                     root = idx
                     if let rootButton, noteFault != "stale" {
-                        b.setAttribute(rootButton, kAXDescriptionAttribute as String, "근음, \(idx == 3 ? dTitle : notes[idx])")
+                        let title = idx == 3 ? dTitle : notes[idx]
+                        if ["value", "title", "valueDescription", "empty", "conflict", "No Chord", "Kein Akkord"].contains(noteFault ?? "") {
+                            b.setAttribute(rootButton, kAXDescriptionAttribute as String, "근음")
+                            if let noteFault, ["No Chord", "Kein Akkord"].contains(noteFault) {
+                                b.setAttribute(rootButton, kAXTitleAttribute as String, title)
+                                b.setAttribute(rootButton, kAXValueAttribute as String, noteFault)
+                            } else if noteFault == "valueDescription" {
+                                b.setAttribute(rootButton, kAXValueDescriptionAttribute as String, title)
+                            } else if noteFault != "empty" {
+                                b.setAttribute(rootButton, noteFault == "title" ? kAXTitleAttribute as String : kAXValueAttribute as String, title)
+                            }
+                            if noteFault == "conflict" { b.setAttribute(rootButton, kAXTitleAttribute as String, "G") }
+                        } else {
+                            b.setAttribute(rootButton, kAXDescriptionAttribute as String, "근음, \(title)")
+                        }
                     }
                 } else { bass = idx == 0 ? nil : idx - 1 }
                 menu = nil; relayout(); return notePressAnswered
@@ -744,12 +755,13 @@ struct Issue1588ChordTrackTests {
     }
 
     @Test(arguments: ["reordered", "disabled", "unreadable", "stale"])
-    func unverifiedRootStopsBeforeQuality(fault: String) async {
+    func unverifiedRootStopsBeforeQuality(fault: String) async throws {
         let fake = ChordFake()
         fake.noteFault = fault
         let body = decode(await write(fake, ["bar": "5", "root": "D", "quality": "minor"]).message)
         #expect(body["state"] as? String == "B")
         #expect(body["steps_confirmed"] as? [String] == [])
+        #expect(!(try #require(body["success"] as? Bool)))
         #expect(fake.itemPresses == (fault == "stale" ? 1 : 0))
         #expect(fake.quality == "major")
     }
@@ -768,7 +780,66 @@ struct Issue1588ChordTrackTests {
         let body = decode(await write(fake, ["bar": "3", "root": "C", "quality": "major"]).message)
         #expect(body["state"] as? String == "A")
         #expect(body["observed"] as? String == "c major")
-        #expect(fake.itemPresses == 1) // Bass only.
+        #expect(fake.itemPresses == 0)
+        #expect(body["steps_confirmed"] as? [String] == [])
+    }
+
+    @Test(arguments: ["anchor", "field", "root"])
+    func matchingCreationRequiresItsOwnEditor(fault: String) async throws {
+        let fake = ChordFake()
+        fake.wrongAnchor = fault == "anchor"
+        fake.wrongField = fault == "field"
+        if fault == "root" { fake.noteFault = "initialRoot" }
+        let body = decode(await write(fake, ["bar": "3", "root": "C", "quality": "major"]).message)
+        #expect(body["state"] as? String == "B")
+        #expect(fake.itemPresses == 0 && fake.keys.isEmpty)
+        #expect(fake.popover != nil)
+    }
+
+    @Test func matchingExistingChordNeedsNoEditor() async throws {
+        let fake = ChordFake(existingAt: [5])
+        let body = decode(await write(fake, ["bar": "5", "root": "C", "quality": "major", "replace_existing": "true"]).message)
+        #expect(body["state"] as? String == "A")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(fake.clicks.isEmpty && fake.itemPresses == 0 && fake.moves.isEmpty)
+    }
+
+    @Test(arguments: ["value", "title", "valueDescription", "empty", "conflict", "No Chord", "Kein Akkord"])
+    func labelOnlyRootButton(source: String) async throws {
+        let fake = ChordFake()
+        fake.noteFault = source
+        let body = decode(await write(fake, ["bar": "5", "root": "D", "quality": "minor"]).message)
+        let proven = ["value", "title", "valueDescription"].contains(source)
+        #expect(body["state"] as? String == (proven ? "A" : "B"))
+        let success = try #require(body["success"] as? Bool)
+        if proven { #expect(success) } else { #expect(!success) }
+        #expect(fake.itemPresses == (proven ? 2 : 1))
+    }
+
+    @Test func unverifiedChordTrackReadIsNotSuccess() async throws {
+        let fake = ChordFake(existingAt: [5])
+        fake.fault = .hide
+        let result = await AccessibilityChannel.defaultReadChords(runtime: fake.runtime(), sleep: { _ in })
+        let body = decode(result.message)
+        #expect(body["state"] as? String == "B")
+        #expect(!(try #require(body["success"] as? Bool)))
+        let router = ChannelRouter()
+        await router.register(MockChannel(id: .accessibility, successEnvelope: result.message))
+        let dispatched = await EditDispatcher.handle(command: "read_chords", params: [:], router: router, cache: StateCache())
+        #expect(try #require(dispatched.isError))
+    }
+
+    @Test func unverifiedEditSurvivesTracingAndInputCutOff() throws {
+        let raw = AccessibilityChannel.unverifiedEdit1588(reason: .readbackUnavailable, extras: ["write_attempted": true])
+        let traced = HonestContract.addExtras(["trace_id": "trace"], into: raw)
+        #expect(decode(traced)["trace_id"] as? String == "trace")
+        let answer = try #require(InputCutOff.answer(traced, for: .init(sent: 1, cause: "covered")))
+        let body = decode(answer.text)
+        #expect(body["state"] as? String == "B")
+        #expect(!(try #require(body["success"] as? Bool)))
+        #expect(answer.isError)
+        let refused = HonestContract.encodeStateC(error: .axWriteFailed)
+        #expect(HonestContract.addExtras(["trace_id": "trace"], into: refused) == refused)
     }
 
     @Test func delayedRootPublicationDoesNotRepeatPress() async {

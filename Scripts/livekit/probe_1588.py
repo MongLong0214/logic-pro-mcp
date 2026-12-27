@@ -5,10 +5,60 @@ import re
 import shutil
 import signal
 import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from probe_1723 import close_pinned, failure, snapshot, windows
 from recipe_runner import FIXTURE, Live, read_table, unmet
+
+
+def editor_buttons(it, window):
+    rows = []
+    pending = [(window, None, 0)]
+    while pending:
+        element, popover, depth = pending.pop()
+        role = it.get(element, "AXRole")
+        if role == "AXPopover":
+            popover = element
+        if popover is not None and role in ("AXButton", "AXMenuButton", "AXPopUpButton", "AXRadioButton", "AXCheckBox"):
+            rows.append(dict(role=role, description=it.get(element, "AXDescription"),
+                             title=it.get(element, "AXTitle"), value=it.get(element, "AXValue"),
+                             value_description=it.get(element, "AXValueDescription"),
+                             frame=it.ax.frame(element), popover=it.ax.frame(popover)))
+        if depth < 24 and role not in ("AXTable", "AXCell", "AXHelpTag", "AXMenu"):
+            pending.extend((c, popover, depth+1) for c in reversed(it.ax.children(element)))
+    return rows
+
+
+def write_with_observation(it, params):
+    window = it.window()
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        pending = pool.submit(it.call, "edit.write_chord", params)
+        last = None
+        while not pending.done():
+            rows = editor_buttons(it, window)
+            if rows and rows != last:
+                it.note(chord_target=params, editor_buttons=rows)
+                last = rows
+            time.sleep(.05)
+        result = pending.result()
+    if last is None:
+        it.note(chord_target=params, editor_buttons=[])
+    return result
+
+
+def chord_context(it):
+    return it.read_stopped_position(), it.chord_track() is not None
+
+
+def chord_receipt(params, reply, rows):
+    bar, beat = params["bar"], params.get("beat", 1)
+    names = [name for b, t, name in rows if (b, t) == (bar, beat)]
+    return (reply.get("success") is True and reply.get("verified") is True
+            and type(reply.get("bar")) is int and type(reply.get("beat")) is int
+            and (reply["bar"], reply["beat"]) == (bar, beat)
+            and len(names) == 1 and names[0] == reply.get("observed"))
 
 
 def rename_matches(target, reply, observed):
@@ -45,20 +95,15 @@ def measure(it, passed):
     second = dict(bar=3, beat=3, root="D", quality="major", bass="F#")
     change = dict(bar=3, beat=3, root="E", quality="minor")
 
-    def context():
-        group, = [e for e, _ in it.ax.walk(it.window(), 8) if it.get(e, "AXRole") == "AXGroup"
-                  and it.L.matches(it.get(e, "AXDescription"), "playheadPositionGroupLabel")]
-        values = [it.get(e, "AXValue") for e, _ in it.ax.walk(group, 8) if it.get(e, "AXRole") == "AXSlider"]
-        if len(values) < 2 or None in values:
-            raise RuntimeError("unreadable playhead")
-        return values, it.chord_track() is not None
-
     def check(op, params, what, expected, refuse=False):
         it.window()
-        prior = context() if what == "chords" else None
-        reply, refused = it.call(op, params)
+        prior = chord_context(it) if what == "chords" else None
+        if op == "edit.write_chord" and not refuse:
+            reply, refused = write_with_observation(it, params)
+        else:
+            reply, refused = it.call(op, params)
         if prior is not None:
-            after = context()
+            after = chord_context(it)
             it.note(prior=prior, after=after)
             if prior != after:
                 raise RuntimeError(f"playhead or visibility changed {prior} -> {after}")
@@ -68,6 +113,8 @@ def measure(it, passed):
                 or (refuse and reply.get("error") != "slot_occupied")):
             raise RuntimeError(f"{op} saw {actual}, refusal={refused}, state={reply.get('state')} "
                                f"{reply.get('hint')} {reply.get('editor_observation')}")
+        if op == "edit.write_chord" and not refuse and not chord_receipt(params, reply, actual):
+            raise RuntimeError(f"write_chord receipt {reply} disagrees with AX {actual}")
         return reply
 
     check("edit.rename_region", region, "region_names", names, True)
@@ -136,7 +183,7 @@ def main():
             subprocess.run(["open", "-b", "com.apple.logic10", str(it.copy)], check=True, timeout=30)
             it.bring("com.apple.logic10")
             it.ready()
-            it.note(locale=it.locale())
+            it.note(locale=it.locale(), version=it.read_logic_version())
             it.start()
             original = it.overlays()
             try:

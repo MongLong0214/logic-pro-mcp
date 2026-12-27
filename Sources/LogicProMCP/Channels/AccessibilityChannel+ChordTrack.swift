@@ -446,6 +446,10 @@ extension AccessibilityChannel {
         return CGRect(origin: p, size: s)
     }
 
+    static func unverifiedEdit1588(reason: HonestContract.UncertainReason, extras: [String: Any]) -> String {
+        HonestContract.encodeStateB(reason: reason, extras: extras.merging(["success": false]) { _, new in new })
+    }
+
     // MARK: read
 
     static func defaultReadChords(runtime: AXLogicProElements.Runtime = .production,
@@ -461,7 +465,7 @@ extension AccessibilityChannel {
             if attempted {
                 let restored = await restoreChordTrack(owner: owner, wasShown: false, runtime: runtime, sleep: sleep)
                 details["chord_track_restored"] = restored
-                if !restored { return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: details)) }
+                if !restored { return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: details)) }
             }
             return .error(HonestContract.encodeStateC(error: .elementNotFound,
                 hint: "The Chord Track could not be shown.", extras: details))
@@ -482,7 +486,7 @@ extension AccessibilityChannel {
             "chord_track_was_shown": shown.wasShown, "chord_track_restored": restored,
         ]) { _, new in new }
         if !restored || groups.contains(where: { $0.name == nil || $0.start == nil }) {
-            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: extras))
         }
         return .success(HonestContract.encodeStateA(extras: extras))
     }
@@ -570,6 +574,7 @@ extension AccessibilityChannel {
         var displayUnsettled = false
         var editor: AXUIElement?
         var clicked = false
+        var matchingCreation = false
         guard let mouse, canPostEvents(), let owner = ChordWindow(runtime) else {
             return .error(HonestContract.encodeStateC(error: .permissionDenied,
                 hint: "The project window and mouse access are required.", extras: extras))
@@ -664,8 +669,9 @@ extension AccessibilityChannel {
         func finish(_ result: (inout [String: Any], [ChordGroupReading]?) -> ChannelResult) async -> ChannelResult {
             // The editor this write opened is closed by its own AXCancel, which also works once the input
             // was cut off because something came between (a notification over the point to click).
-            var owned = clicked ? ownEditor() : nil
-            if clicked, owned == nil {
+            let mayDismiss = clicked && (!matchingCreation || extras["already_matching"] as? Bool == true)
+            var owned = mayDismiss ? ownEditor() : nil
+            if mayDismiss, owned == nil {
                 // The chord and editor can finish drawing separately.
                 for _ in 0..<5 {
                     await sleep(100_000_000)
@@ -684,7 +690,7 @@ extension AccessibilityChannel {
             let closed = !clicked || popovers(in: window, runtime: runtime)?.isEmpty == true
             extras["editor_closed"] = closed
             var latest: [ChordGroupReading]?
-            if extras["write_attempted"] as? Bool == true {
+            if extras["write_attempted"] as? Bool == true || extras["already_matching"] as? Bool == true {
                 latest = heldGroups()
                 // What the lane holds there now, whatever step the write ended at.
                 extras["observed_at_bar"] = latest.map { $0.filter(startsThere).map { $0.name ?? $0.description } } as Any? ?? NSNull()
@@ -729,7 +735,7 @@ extension AccessibilityChannel {
             }
             if !closed || !restored || !returned || !displayRestored {
                 extras["safe_to_retry"] = false
-                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+                return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: extras))
             }
             return result(&extras, latest)
         }
@@ -738,7 +744,7 @@ extension AccessibilityChannel {
                 if extras["write_attempted"] as? Bool == true {
                     extras["safe_to_retry"] = false
                     extras["hint"] = hint
-                    return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+                    return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: extras))
                 }
                 return .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras))
             }
@@ -902,8 +908,44 @@ extension AccessibilityChannel {
             return CGRect(x: group.minX + from, y: group.minY, width: to - from, height: group.height)
         }
 
+        func verify(_ target: AXUIElement) async -> ChannelResult {
+            guard let after = heldGroups() else {
+                return await refuse(.readbackUnavailable, "The final chord lane was unreadable.")
+            }
+            return await finish { extras, latest in
+                guard let latest else {
+                    extras["safe_to_retry"] = false
+                    extras["observed"] = NSNull()
+                    return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: extras))
+                }
+                let landed = latest.filter(startsThere)
+                let observed = landed.count == 1 ? landed[0].name : nil
+                let prior = after.filter(startsThere)
+                let same = landed.count == 1 && CFEqual(landed[0].element, target)
+                extras["same_element"] = same
+                extras["observed"] = observed as Any? ?? NSNull()
+                // The other chords of the group are what an edit of the wrong one would change.
+                let others = { (all: [ChordGroupReading]) in
+                    all.filter { !startsThere($0) }.map { "\($0.start.map { "\($0.bar).\($0.beat).\($0.remainder)" } ?? "?") \($0.name ?? "?")" }
+                }
+                let changed = others(before) != others(after) || others(before) != others(latest)
+                if changed { extras["other_chords_changed"] = ["before": others(before), "after": others(latest)] }
+                if let observed, observed == request.expectedName, !changed, same, !Task.isCancelled,
+                   prior.count == 1, prior[0].name == observed, CFEqual(prior[0].element, target) {
+                    return .success(HonestContract.encodeStateA(extras: extras))
+                }
+                extras["safe_to_retry"] = false
+                return .success(unverifiedEdit1588(reason: observed == nil ? .readbackUnavailable : .readbackMismatch,
+                                                            extras: extras))
+            }
+        }
+
         var target: AXUIElement
         if let existing = occupants.first {
+            if existing.name == request.expectedName {
+                extras["already_matching"] = true
+                return await verify(existing.element)
+            }
             // Outside the visible part of the lane there is nothing to click, and a later chord of three or
             // more starts where the playhead stands on it.
             func inView(_ place: CGRect?) -> Bool {
@@ -981,9 +1023,10 @@ extension AccessibilityChannel {
                     extras["observed"] = created.name as Any? ?? NSNull()
                     extras["hint"] = "Logic created the chord at \(created.start.map { "bar \($0.bar) beat \($0.beat)" } ?? "an unread position"), not \(place); "
                         + "the playhead was not where the request needs it. The new chord was left in place."
-                    return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+                    return .success(unverifiedEdit1588(reason: .readbackMismatch, extras: extras))
                 }
             }
+            matchingCreation = created.name == request.expectedName
             target = created.element
         }
         editorTarget = target
@@ -1130,6 +1173,15 @@ extension AccessibilityChannel {
             }
         }
 
+        if matchingCreation {
+            guard OperationTraceContext.canPrepareMenu, shownRoot() == request.root,
+                  observation["expected"] as? String == request.expectedName else {
+                extras["editor_observation"] = observation
+                return await refuse(.readbackUnavailable, "The created chord and its editor could not be verified together.")
+            }
+            extras["already_matching"] = true
+            return await verify(target)
+        }
         // Of three or more chords in a group the editor's place says less, so it has to show this chord's root.
         if let existing = occupants.first, existing.place == nil {
             guard let shown = shownRoot(), existing.name?.hasPrefix(chordReadbackNote(shown) + " ") == true else {
@@ -1137,11 +1189,7 @@ extension AccessibilityChannel {
             }
         }
         var steps: [String] = [] { didSet { extras["steps_confirmed"] = steps } }
-        // Creation can already have produced exactly the requested chord.
-        // Require both the lane and its anchored editor before omitting a redundant press.
-        let alreadyShown = occupants.isEmpty && observation["expected"] as? String == request.expectedName
-            && shownRoot() == request.root && OperationTraceContext.canPrepareMenu
-        let picked = alreadyShown ? false : await pickNote(
+        let picked = await pickNote(
             AXLocalePolicy.chordEditorRootNote, witness: AXLocalePolicy.chordTrackNoChordMenuItem,
             witnessIndex: 17, note: request.root)
         var root = shownRoot()
@@ -1152,7 +1200,7 @@ extension AccessibilityChannel {
             await sleep(100_000_000)
             root = shownRoot()
         }
-        guard alreadyShown || picked, root == request.root else {
+        guard picked, root == request.root else {
             extras["root_press_attempted"] = picked
             extras["editor_observation"] = observation
             extras["root_button_descriptions"] = controls(role: kAXButtonRole as String).compactMap {
@@ -1186,34 +1234,6 @@ extension AccessibilityChannel {
             return await refuse(.axWriteFailed, "Editor dismissal failed.")
         }
         await sleep(500_000_000)
-        guard let after = heldGroups() else {
-            return await refuse(.readbackUnavailable, "The final chord lane was unreadable.")
-        }
-        return await finish { extras, latest in
-            guard let latest else {
-                extras["safe_to_retry"] = false
-                extras["observed"] = NSNull()
-                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
-            }
-            let landed = latest.filter(startsThere)
-            let observed = landed.count == 1 ? landed[0].name : nil
-            let prior = after.filter(startsThere)
-            let same = landed.count == 1 && CFEqual(landed[0].element, target)
-            extras["same_element"] = same
-            extras["observed"] = observed as Any? ?? NSNull()
-            // The other chords of the group are what an edit of the wrong one would change.
-            let others = { (all: [ChordGroupReading]) in
-                all.filter { !startsThere($0) }.map { "\($0.start.map { "\($0.bar).\($0.beat).\($0.remainder)" } ?? "?") \($0.name ?? "?")" }
-            }
-            let changed = others(before) != others(after) || others(before) != others(latest)
-            if changed { extras["other_chords_changed"] = ["before": others(before), "after": others(latest)] }
-            if let observed, observed == request.expectedName, !changed, same, !Task.isCancelled,
-               prior.count == 1, prior[0].name == observed, CFEqual(prior[0].element, target) {
-                return .success(HonestContract.encodeStateA(extras: extras))
-            }
-            extras["safe_to_retry"] = false
-            return .success(HonestContract.encodeStateB(reason: observed == nil ? .readbackUnavailable : .readbackMismatch,
-                                                        extras: extras))
-        }
+        return await verify(target)
     }
 }
