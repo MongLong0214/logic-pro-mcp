@@ -1,13 +1,8 @@
 import Foundation
 import MCP
 
-/// #1688: the dry run of a one-call session organize (sort, name, color).
-///
-/// It reads a retained `inspect_session` capture and returns the exact plan: each rename, color
-/// and move with the `target_ref` it would act on. It writes nothing. Steps carry `executable`:
-/// rename runs through `logic_tracks rename` with that `target_ref`; an open Logic offers no
-/// verified write for color and move, so they are planned but marked not executable with the
-/// reason. `OfflineOrganize` writes all of them into a copy of the closed project.
+/// #1688 previews live renames and the edits that require a closed copy.
+/// The dispatcher retains the executable names as one approved repair plan.
 ///
 /// Classification uses the track type first (locale-independent), then name keywords in the ten
 /// UI languages, then explicit overrides bound by `target_ref`. A default name such as "Audio 14"
@@ -19,10 +14,7 @@ enum SessionOrganizePlanner {
         case vocals, drums, bass, guitars, keys, orchestral, synths, fx, other
     }
 
-    /// Group color as a semantic name. Not a Logic palette index: no track color can be written
-    /// or read back on Logic 13 (#1686). Logic's own color command, which this plan does not drive:
-    /// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value
-    /// canonical: "Assign Track Color…"
+    /// OfflineOrganize resolves these names to saved palette indices.
     static let groupColor: [Group: String] = [
         .vocals: "red", .drums: "yellow", .bass: "purple", .guitars: "orange",
         .keys: "green", .orchestral: "cyan", .synths: "blue", .fx: "pink",
@@ -294,7 +286,7 @@ enum SessionOrganizePlanner {
                 steps.append([
                     "kind": "color", "target_ref": ref, "group": classification.group.rawValue,
                     "color": color, "executable": false,
-                    "reason": "an open Logic 13 offers no verifiable color write or readback (#1686); on the saved, closed project use organize_plan with path",
+                    "reason": "set_color_verified requires separate save consent and clean color evidence. Batch colors are only in a copy.",
                 ])
             }
         }
@@ -371,6 +363,50 @@ enum SessionOrganizePlanner {
             "unmatched_overrides": overrides.map(\.targetRef)
                 .filter { ref in !organizable.contains { $0.input.targetRef == ref } },
         ]
+    }
+
+    /// Reproduce the entire preview in a new bundle from the inspected saved
+    /// version. A later save invalidates this request through the offline digest.
+    static func copyCall(plan: [String: Any], path: String, digest: String) throws -> [String: Any] {
+        let bundle = URL(fileURLWithPath: path)
+        let data = try OfflineProjectEditor.load(bundle)
+        let rows = try OfflineOrganize.rows(data)
+        guard OfflineOrganize.sha256(data.bytes) == digest,
+              let tracks = plan["tracks"] as? [[String: Any]], tracks.count == rows.count,
+              let steps = plan["steps"] as? [[String: Any]], let order = plan["planned_order"] as? [String]
+        else { throw OfflineOrganize.failure("The saved rail changed. Inspect again.") }
+        var channels: [String: String] = [:], overrides: [Value] = []
+        for (row, track) in zip(rows, tracks) {
+            guard let name = track["name"] as? String, row.name.utf8.elementsEqual(name.utf8),
+                  let ref = track["track_ref"] as? String, channels[ref] == nil,
+                  let group = track["group"] as? String, let channel = row.channel else {
+                throw OfflineOrganize.failure("A saved channel is unbound.")
+            }
+            channels[ref] = channel
+            var fields: [String: Value] = ["channel": .string(channel), "group": .string(group), "name": .string(name)]
+            for step in steps where step["target_ref"] as? String == ref {
+                if let color = step["color"] as? String { fields["color"] = .string(color) }
+                if let to = step["to"] as? String { fields["name"] = .string(to) }
+            }
+            overrides.append(.object(fields))
+        }
+        let ordered = order.compactMap { channels[$0] }
+        guard ordered.count == rows.count else { throw OfflineOrganize.failure("Incomplete saved order.") }
+        let preview = try OfflineOrganize.dryRun(path: path, params: [
+            "order": .array(ordered.map(Value.string)), "overrides": .array(overrides)])
+        guard preview["source_sha256"]?.stringValue == digest, var args = preview["apply"]?.objectValue else {
+            throw OfflineOrganize.failure("The saved project changed during preview.")
+        }
+        let destination = bundle.deletingLastPathComponent()
+            .appendingPathComponent(bundle.deletingPathExtension().lastPathComponent + "-Organized-" + UUID().uuidString + ".logicx")
+        args["destination"] = .string(destination.path)
+        args["confirmed"] = .bool(true)
+        args["command"] = .string("offline_edit")
+        let json = try encodeJSONStrict(Value.object(args), compact: true)
+        guard let call = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+            throw OfflineOrganize.failure("Could not encode the copy request.")
+        }
+        return call
     }
 
     static func namingFailure(_ plan: [String: Any]) -> String? {

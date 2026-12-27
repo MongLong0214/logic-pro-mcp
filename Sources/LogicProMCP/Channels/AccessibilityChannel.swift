@@ -2141,7 +2141,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             mixerOwners: before.mixerOwners) : nil,
                     hiddenTracksShown: stable ? before.hiddenView?.shown : nil,
                     populationEndSource: stable ? endSource : nil,
-                    savedArrangeTypes: stable && savedOrderMatches ? saved?.types : nil, trackGap: trackGap,
+                    savedArrangeTypes: stable && savedOrderMatches ? saved?.types : nil,
+                    savedArrangeDigest: stable && savedOrderMatches ? saved?.sourceDigest : nil, trackGap: trackGap,
                     selectedTrackMembershipObserved: stable && before.selectedTracks != nil
                 )
                 return candidate

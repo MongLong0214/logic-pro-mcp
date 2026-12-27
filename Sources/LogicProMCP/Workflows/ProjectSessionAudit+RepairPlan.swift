@@ -464,6 +464,8 @@ extension ProjectSessionAudit {
         }
         // Standalone approved receiver creation is topology work too, even with no source assignment.
         let topologyIDs = (Array(auxStepForBus.values) + routingIDs).sorted()
+        let canVerifyGoals = ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
+            names: names, source: capture, request: request)
         // Matching names still require the same opted-in execution lifecycle for fresh verification.
         if !names.isEmpty, !FeatureFlags.adr004MutationSaga { reasons.insert("mutation_saga_unavailable") }
         for desired in names {
@@ -492,8 +494,7 @@ extension ProjectSessionAudit {
             } else { blocked.insert("target_not_in_snapshot") }
             // A registered rename alone cannot prove this richer footprint.
             // Only the finite retained producer-bound adapter can qualify it.
-            if !ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
-                names: names, source: capture, request: request) {
+            if !canVerifyGoals {
                 blocked.insert("naming_preservation_adapter_unavailable")
             }
             if OperationRegistry.spec(tool: "logic_tracks", command: "rename") == nil {
@@ -550,8 +551,7 @@ extension ProjectSessionAudit {
             // A readable rail is not proof of the whole project. Preserve that scope in the
             // proposed inverse; no live locale/footprint/adapter is invented by this draft.
             var blocked = Set<String>()
-            if !ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
-                names: names, source: capture, request: request) {
+            if !canVerifyGoals {
                 blocked.formUnion(["sort_coupled_footprint_unavailable", "sort_preservation_adapter_unavailable"])
             }
             let locale = capture.freshPopulation?.presentationObservation?.uiLocale
@@ -648,8 +648,7 @@ extension ProjectSessionAudit {
         }
         // Sampled compliance is not a provider. The retained adapter owns its finite scope
         // and required captured footprint; execution repeats freshness/registry/AX checks.
-        if reasons.isEmpty, !ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
-            names: names, source: capture, request: request) {
+        if reasons.isEmpty, !canVerifyGoals {
             reasons.insert("retained_goal_verification_unavailable")
         }
         // Preview is this canonical step array; no independently generated preview can drift.
@@ -696,7 +695,7 @@ extension ProjectSessionAudit {
                   request.domains.contains(.associations),
               capture.referencesEnabled, !capture.referencesStale, capture.before == capture.after,
               !capture.before.axOccluded, capture.requestedProjectMatches != false,
-              let fresh = capture.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",
+              let fresh = capture.freshPopulation, fresh.stable, fresh.namingSelectionPreserved,
               case .issued(let project)? = capture.projectIssuance, policy.projectRef == project,
               let issued = capture.issued, case .located(let index) = locate(target, in: issued),
               let path = capture.project.filePath else { return .null }
