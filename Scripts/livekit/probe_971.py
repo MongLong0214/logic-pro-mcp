@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Run under LIVE.lock with Logic stopped and no documents open."""
+import queue
 import time
 import uuid
 
 from session_fixture import rail_access, select_track, wait_for
 
-from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, run
+from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, reply_summary, run
 
 
 def repair(it, check, info):
@@ -175,13 +176,23 @@ def cancel_after(it, check, params, before, landed, prefix=""):
     start, front = time.monotonic(), it.front()
     request = it.submit("tools/call", {"name": "logic_project", "arguments": {
         "command": "apply_session_repair", "params": params}})
-    while not landed() and time.monotonic()-start < 140:
-        time.sleep(.04)
-    check(prefix + "forward_seen", landed(), "no observed forward change")
+    while not (seen := landed()):
+        # A preflight refusal cannot produce a forward effect. Drain the
+        # asynchronous reply immediately so later scenarios keep their time.
+        try:
+            response = it.receive(request, limit=.1)
+        except queue.Empty:
+            if time.monotonic() - start >= 140:
+                raise TimeoutError("apply_session_repair still pending without an observed forward change")
+            continue
+        reply, _ = it.record_reply("project.apply_session_repair", params, front, start, response["result"])
+        raise RuntimeError("apply ended before cancellation: " + reply_summary("project.apply_session_repair", reply))
+    check(prefix + "forward_seen", seen, "no observed forward change")
     _, refused = it.call("system.saga_cancel", dict(idempotency_key=params["idempotency_key"]))
     reply = it.receive(request, limit=180)["result"]
-    it.record_reply("project.apply_session_repair", params, front, start, reply)
-    check(prefix + "cancel_restores", not refused and observe(it) == before, "cancellation missed or AX changed")
+    outcome, _ = it.record_reply("project.apply_session_repair", params, front, start, reply)
+    check(prefix + "cancel_restores", not refused and observe(it) == before,
+          "cancellation missed or AX changed " + reply_summary("project.apply_session_repair", outcome))
     owned(it)
     replay(it, params, "cancelled", aux=prefix == "aux_")
     check(prefix + "cancel_replay", observe(it) == before, "cancelled key changed project")

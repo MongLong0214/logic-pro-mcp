@@ -153,7 +153,7 @@ actor StateCache {
         return RetainedInspection(capture: capture, request: request, expiresAt: report.expiresAt)
     }
 
-    /// Recover an actual prior own-gesture pair for this exact issued physical
+    /// Recover a unique held or restored pair for this exact issued physical
     /// source. This is a historical tether, never current membership or write
     /// permission; the scalar operation must independently renew both ends.
     func retainedMixerAssociation(reference: TargetReference, source: AXMixerStripBinding.Binding,
@@ -165,7 +165,7 @@ actor StateCache {
             guard let capture = report.capture, capture.targetSnapshot == snapshot,
                   capture.before == capture.after, capture.referencesEnabled, !capture.referencesStale,
                   let population = capture.freshPopulation, population.stable,
-                  population.uiEffects.restoration == "restored" else { continue }
+                  population.namingSelectionPreserved else { continue }
             let rows = capture.channelStrips.indices.filter {
                 capture.mixerReference(at: $0) == reference && capture.channelStrips[$0].physicalBinding?.matches(source) == true
             }
@@ -180,7 +180,7 @@ actor StateCache {
     }
 
     /// An Arrange reference cannot address a Mixer ordinal. Retain only the
-    /// actual issued header's unique own-gesture physical pair; the writer
+    /// actual issued header's unique physical pair; the writer
     /// still revalidates current CF membership before every action.
     func retainedTrackMixerAssociation(reference: TargetReference, track: AXTrackBinding.Binding,
                                        snapshot: TargetRegistrySnapshot) -> AccessibilityChannel.HeldSelectionAssociation.Pair? {
@@ -191,7 +191,7 @@ actor StateCache {
             guard let capture = report.capture, capture.targetSnapshot == snapshot,
                   capture.before == capture.after, capture.referencesEnabled, !capture.referencesStale,
                   let issued = capture.issued, let population = capture.freshPopulation, population.stable,
-                  population.uiEffects.restoration == "restored" else { continue }
+                  population.namingSelectionPreserved else { continue }
             let tracks = TrackReferenceIssuance.liveInventory(capture.tracks)
             let rows = tracks.indices.filter {
                 $0 < issued.byRow.count && issued.byRow[$0] == reference && tracks[$0].physicalBinding?.matches(track) == true

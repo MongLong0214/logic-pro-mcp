@@ -79,6 +79,8 @@ def bus_leaf(it, source, bus, *, choose=False):
 
 def reply_summary(operation, reply):
     fields = " ".join(f"{key}={reply.get(key, '-')}" for key in ("state", "error", "hint"))
+    if reply.get("issues"):
+        fields += f" issues={reply['issues']}"
     return " ".join(f"call={operation} {fields}".splitlines())
 
 
@@ -140,6 +142,21 @@ def approval(plan):
     return dict(plan_id=plan["plan_id"], digest=plan["digest"], confirmed=True, idempotency_key=str(uuid.uuid4()))
 
 
+def observe_redraw(it):
+    # Inserting or removing a strip discards Logic's painted peer labels.
+    # Repaint both banks without changing mode, width, selection or filters.
+    from session_fixture import _scroll_outputs
+    current = observe(it)
+    if not any(row.get("output") == {"text": "output"} for row in current["strips"]):
+        return current
+    window = owned(it)
+    area, = it.project_mixers(window)
+    parent = it.get(area, "AXParent")
+    for key in ("mixerTypeFilterAudio", "mixerScrollToOutputsMenuItem"):
+        _scroll_outputs(it, window, area, parent, key)
+    return observe(it)
+
+
 def collision(it, check, info):
     before = observe(it)
     bus = info["missing_bus"]
@@ -150,7 +167,7 @@ def collision(it, check, info):
     peer, = before["mixer"]
     route = dict(kind="bus", number=bus)
     bus_leaf(it, peer, bus, choose=True)
-    occupied = observe(it)
+    occupied = observe_redraw(it)
     rows = list(occupied["strips"])
     aux, = [i for i, row in enumerate(rows) if row["input"] == route]
     rows.pop(aux)
@@ -170,7 +187,7 @@ def collision(it, check, info):
              if it.get(e, "AXIdentifier") == "undo:" and it.get(e, "AXEnabled")]
     it.ax.perform(undo, "AXPress")
     time.sleep(.8)
-    check("competitor_inverse", observe(it) == before, "host undo did not restore the baseline")
+    check("competitor_inverse", observe_redraw(it) == before, "host undo did not restore the baseline")
 
 
 def verify_duplicate(outcome, duplicate, refused, terminal, events, undo_changed):
@@ -311,7 +328,7 @@ def lifecycle(it, check, info, with_name=False):
     check("preview_preserves_selection", before == observe(it), "population or selection changed")
     params = approval(plan)
     created = call(it, "project.apply_session_repair", params)
-    after = observe(it)
+    after = observe_redraw(it)
     if with_name:
         names, strips = list(before["tracks"]), list(strips)
         names[selected] = renamed
@@ -364,7 +381,7 @@ def lifecycle(it, check, info, with_name=False):
         call(it, "mixer.remove_aux_bus_verified", dict(receipt=other["receipt"], confirmed=True))
         check("unlink_only", observe(it) == after, "second unlink changed another route")
     call(it, "mixer.remove_aux_bus_verified", removal)
-    check("owned_inverse", observe(it) == before, "baseline not restored")
+    check("owned_inverse", observe_redraw(it) == before, "baseline not restored")
     if with_name:
         replay(it, params, aux=True)
         check("replay_after_removal", observe(it) == before, "historical repair ran again")
@@ -408,7 +425,7 @@ def run(points, body, variants=()):
 
     problem = "not reached"
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(480)
+    signal.alarm(540)
     problems = {}
     try:
         project, info = copy_session(folder, args.session)

@@ -1559,7 +1559,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let runtime = original.track.runtime
         guard let proof = AccessibilityChannel.HeldSelectionAssociation(window: original.track.window,
             logic: runtime, expectedProject: nil, requiresProjectReference: false,
-            allowsSelectedChildRailEntry: true, retainedMixerSource: original.strip), proof.permitsRead() else { return true }
+            allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true, retainedMixerSource: original.strip), proof.permitsRead() else { return true }
         var receiverCandidates: [AXMixerStripBinding.Binding] = []
         var candidateBuses = Set<Int>()
         for row in task.capture.channelStrips {
@@ -1657,7 +1657,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               }), let own = capturedSource.inputObservation,
               let proof = AccessibilityChannel.HeldSelectionAssociation(window: originalPair.track.window,
                 logic: originalPair.track.runtime, expectedProject: nil, requiresProjectReference: false,
-                allowsSelectedChildRailEntry: true),
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true, retainedMixerSource: originalPair.strip),
+              proof.hasOriginalSourceFocus(originalPair.strip),
               CFEqual(proof.headers[proof.originalIndex], originalPair.track.header),
               CFEqual(proof.mixer, originalPair.strip.mixer), proof.document.utf8.elementsEqual(document.utf8),
               proof.permitsRead() else { return nil }
@@ -1724,8 +1725,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                       let original = capturedSource.inputSlotBinding else { return nil }
                 let slot = AXLogicProElements.inputSlotRead(in: pair.strip.strip, runtime: runtime.ax)
                 guard case .source(let label) = slot.reading, let nativeControl = slot.control,
-                      label.utf8.elementsEqual(original.source.utf8),
-                      !pair.strip.matches(task.pair.strip) || CFEqual(nativeControl, original.control) else { return nil }
+                      label.utf8.elementsEqual(original.source.utf8) else { return nil }
                 let prior = pair
                 let current = AXMixerInputSlotBinding(owner: pair.strip, control: nativeControl, source: label)
                 let inputReadScope = roster?.observation ?? proof
@@ -1752,7 +1752,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                           read.inputSlot?.source.utf8.elementsEqual(original.source.utf8) == true else { return nil }
                 } else {
                     stage = "source_input_control"
-                    guard read.inputSlot?.matches(current) == true else { return nil }
+                    guard Self.checkedInputAgrees(read.inputSlot, with: current) else { return nil }
                 }
                 stage = "source_input_bookend"
                 guard sourceCurrent() else { return nil }
@@ -1779,8 +1779,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     stage = "receiver_\(bus)_captured_control"
                     let native = AXLogicProElements.inputSlotRead(in: slot.owner.strip, runtime: runtime.ax)
                     guard case .source(let label) = native.reading, label.utf8.elementsEqual(slot.source.utf8),
-                          let nativeControl = native.control, CFEqual(nativeControl, slot.control) else { return nil }
-                    candidates.append((prior, slot))
+                          let nativeControl = native.control else { return nil }
+                    candidates.append((prior, .init(owner: slot.owner, control: nativeControl, source: label)))
                 }
                 var inputPeerHeaders = candidates.compactMap { $0.0?.track }
                 if let roster {
@@ -1839,7 +1839,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                               read.inputSlot?.owner.matches(observed.pair.strip) == true else { return nil }
                     } else {
                         stage = "receiver_\(bus)_control"
-                        guard read.inputSlot?.matches(currentSlot) == true else { return nil }
+                        guard Self.checkedInputAgrees(read.inputSlot, with: currentSlot) else { return nil }
                     }
                     stage = "receiver_\(bus)_source_bookend"
                     guard sourceCurrent() else { return nil }
@@ -2435,19 +2435,50 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return .init(value: .bool(value), evidence: evidence.summary, read: evidence)
     }
 
+    private var outputReadFailure: (stage: String, reason: String)?
+
+    func beforeStateIssue(_ issue: [String: Any]) -> [String: Any] {
+        guard issue["operation_id"] as? String == "mixer.set_output_verified" else { return issue }
+        let failure = outputReadFailure ?? (stage: "output_before_state", reason: "no_output_evidence")
+        return issue.merging(["stage": failure.stage, "reason": failure.reason]) { _, new in new }
+    }
+
+    // The routing reader resolves the unique slot again after menu dismissal.
+    // Its returned control can be new, but the owner and endpoint must survive.
+    static func checkedInputAgrees(_ returned: AXMixerInputSlotBinding?, with original: AXMixerInputSlotBinding) -> Bool {
+        guard let returned else { return false }
+        return returned.owner.matches(original.owner) && returned.source.utf8.elementsEqual(original.source.utf8)
+    }
+
+    static func routingProof(_ pair: AccessibilityChannel.HeldSelectionAssociation.Pair,
+        restorationBaseline: AccessibilityChannel.HeldSelectionAssociation? = nil,
+        refused: (String) -> Void) -> AccessibilityChannel.HeldSelectionAssociation? {
+        guard let proof = AccessibilityChannel.HeldSelectionAssociation(window: pair.track.window,
+            logic: pair.track.runtime, expectedProject: nil, requiresProjectReference: false,
+            allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
+            restorationBaseline: restorationBaseline, retainedMixerSource: pair.strip)
+        else { refused("selection_association_unavailable"); return nil }
+        guard CFEqual(proof.headers[proof.originalIndex], pair.track.header)
+        else { refused("selected_header_mismatch"); return nil }
+        // A verified name write can intentionally leave focus on the rail.
+        // Its original baseline remains held until the caller restores it.
+        guard CFEqual(proof.mixer, pair.strip.mixer),
+              proof.document.utf8.elementsEqual(pair.strip.document.utf8),
+              proof.strips.filter({ CFEqual($0, pair.strip.strip) }).count == 1,
+              restorationBaseline != nil || proof.hasOriginalSourceFocus(pair.strip)
+        else { refused("mixer_source_mismatch"); return nil }
+        guard proof.permitsRead() else { refused("association_custody_lost"); return nil }
+        return proof
+    }
+
     private func heldOutputProof(_ pair: AccessibilityChannel.HeldSelectionAssociation.Pair,
                                  restorationBaseline: AccessibilityChannel.HeldSelectionAssociation? = nil) -> AccessibilityChannel.HeldSelectionAssociation? {
-        guard let task = nameFootprintTask,
-              pair.track.matches(task.pair.track), pair.track.currentIndex() != nil,
-              let proof = AccessibilityChannel.HeldSelectionAssociation(window: pair.track.window,
-                logic: pair.track.runtime, expectedProject: nil, requiresProjectReference: false,
-                allowsSelectedChildRailEntry: true, restorationBaseline: restorationBaseline),
-              CFEqual(proof.headers[proof.originalIndex], pair.track.header),
-              CFEqual(proof.mixer, pair.strip.mixer),
-              proof.document.utf8.elementsEqual(document.utf8),
-              proof.strips.filter({ CFEqual($0, pair.strip.strip) }).count == 1,
-              proof.permitsRead() else { return nil }
-        return proof
+        guard let task = nameFootprintTask, pair.track.matches(task.pair.track),
+              pair.track.currentIndex() != nil, pair.strip.document.utf8.elementsEqual(document.utf8)
+        else { outputReadFailure = ("native_proof", "original_track_or_document_changed"); return nil }
+        return Self.routingProof(pair, restorationBaseline: restorationBaseline) {
+            outputReadFailure = ("native_proof", $0)
+        }
     }
 
     /// Preserve every captured field and peer owner. Only this task's independently checked
@@ -2464,6 +2495,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         outputPeerReadbackUnavailable = false
         var stage = "retained_task", accepted = false
         defer {
+            if !accepted { outputReadFailure = ("output_footprint", stage) }
             if !accepted, popup != nil || taskOverride != nil {
                 Log.info("Canonical output footprint refused at \(stage)", subsystem: "saga")
             }
@@ -2510,10 +2542,16 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }
         }
         let fields = sampleFields()
-        stage = "sampled_owners_counts_output"
-        guard let tracks = fields.0, let strips = fields.1, permitted(),
-              tracks.count == task.capture.tracks.count,
-              zip(tracks, task.capture.tracks).allSatisfy({ current, original in
+        stage = "track_sample_unavailable"
+        guard let tracks = fields.0 else { return false }
+        stage = "strip_sample_unavailable"
+        guard let strips = fields.1 else { return false }
+        stage = "sample_custody_lost"
+        guard permitted() else { return false }
+        stage = "track_count_changed"
+        guard tracks.count == task.capture.tracks.count else { return false }
+        stage = "track_owner_changed"
+        guard zip(tracks, task.capture.tracks).allSatisfy({ current, original in
                   // JSON intentionally omits native custody. A later restored
                   // scope cannot authenticate an earlier foreign/unknown sample.
                   // This non-navigating reader does not create a new exposure;
@@ -2522,11 +2560,16 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                         owner.exposure?.isCurrent ?? true else { return false }
                   return CFEqual(observed.window, owner.window) && CFEqual(observed.header, owner.header)
                       && observed.document.utf8.elementsEqual(owner.document.utf8)
-              }),
-              strips.count == task.capture.channelStrips.count,
-              let index = task.capture.channelStrips.firstIndex(where: { $0.physicalBinding?.matches(task.pair.strip) == true }),
-              strips[index].physicalBinding?.matches(pair.strip) == true,
-              strips[index].output.flatMap(OutputAssignment.observed(slotLabel:)) == assignment else { return false }
+              }) else { return false }
+        stage = "strip_count_changed"
+        guard strips.count == task.capture.channelStrips.count else { return false }
+        stage = "source_strip_owner_changed"
+        guard let index = task.capture.channelStrips.firstIndex(where: { $0.physicalBinding?.matches(task.pair.strip) == true }),
+              strips[index].physicalBinding?.matches(pair.strip) == true else { return false }
+        stage = "source_output_label_unavailable"
+        guard let label = strips[index].output.flatMap(OutputAssignment.observed(slotLabel:)) else { return false }
+        stage = "source_output_disagrees_with_assignment"
+        guard label == assignment else { return false }
         if let renewal = outputRenewal {
             stage = "renewed_census"
             // This owned original-header receipt holds the entire new census.
@@ -2539,13 +2582,15 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   }) else { return false }
         }
         for row in strips.indices {
-            stage = "protected_scalars_plugins_\(row)"
+            stage = "peer_owner_\(row)"
             if outputRenewal == nil, row != index,
                strips[row].physicalBinding?.matches(task.capture.channelStrips[row].physicalBinding ?? pair.strip) != true { return false }
-            guard strips[row].volumeReadback == task.capture.channelStrips[row].volumeReadback,
-                  strips[row].panReadback == task.capture.channelStrips[row].panReadback,
-                  strips[row].volumeReadback != nil, strips[row].panReadback != nil,
-                  strips[row].pluginsFullyObserved == true else {
+            stage = "volume_unread_or_changed_\(row)"
+            guard let volume = strips[row].volumeReadback, volume == task.capture.channelStrips[row].volumeReadback else { return false }
+            stage = "pan_unread_or_changed_\(row)"
+            guard let pan = strips[row].panReadback, pan == task.capture.channelStrips[row].panReadback else { return false }
+            stage = "plugins_unread_\(row)"
+            guard strips[row].pluginsFullyObserved == true else {
                 if taskOverride != nil {
                     Log.info("Canonical Send protected row \(row): volume_read=\(strips[row].volumeReadback != nil),volume_held=\(task.capture.channelStrips[row].volumeReadback != nil),volume_equal=\(strips[row].volumeReadback == task.capture.channelStrips[row].volumeReadback),pan_read=\(strips[row].panReadback != nil),pan_held=\(task.capture.channelStrips[row].panReadback != nil),pan_equal=\(strips[row].panReadback == task.capture.channelStrips[row].panReadback),plugins_read=\(strips[row].pluginsFullyObserved == true)", subsystem: "saga")
                 }
@@ -2837,17 +2882,21 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard let task = outputTask, !task.prerequisiteBuses.isEmpty else { return true }
         var stage = "captured_source", accepted = false
         defer {
+            if !accepted, outputReadFailure == nil { outputReadFailure = ("bus_prerequisites", stage) }
             if !accepted { Log.info("Canonical Bus prerequisite refused at \(stage)", subsystem: "saga") }
         }
         let pair = outputPair ?? task.pair, runtime = pair.track.runtime
-        stage = "entry_footprint"
+        stage = "entry_output_label_unavailable"
         guard let label = AXLogicProElements.outputSlotDestination(in: pair.strip.strip, runtime: runtime.ax),
-              let assignment = OutputAssignment.observed(slotLabel: label),
-              assignment == task.before || (outputAttempted && assignment == task.desired) else { return false }
+              let assignment = OutputAssignment.observed(slotLabel: label) else { return false }
+        stage = "entry_output_changed"
+        guard assignment == task.before || (outputAttempted && assignment == task.desired) else { return false }
         if !outputFootprintHeld(pair: pair, assignment: assignment) {
             stage = "entry_peer_recovery"
             guard await recoverOutputPeerReadability(pair: pair, assignment: assignment) else { return false }
+            outputReadFailure = nil
         }
+        stage = "captured_source_input"
         guard let source = task.capture.channelStrips.first(where: {
             $0.physicalBinding?.matches(task.pair.strip) == true
         }), let own = source.inputObservation else { return false }
@@ -2892,8 +2941,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             stage = "source_native_slot"
             let slot = AXLogicProElements.inputSlotRead(in: pair.strip.strip, runtime: runtime.ax)
             guard let control = slot.control, case .source(let label) = slot.reading,
-                  label.utf8.elementsEqual(original.source.utf8),
-                  !pair.strip.matches(task.pair.strip) || CFEqual(control, original.control) else { return false }
+                  label.utf8.elementsEqual(original.source.utf8) else { return false }
             let current = AXMixerInputSlotBinding(owner: pair.strip, control: control, source: label)
             let peerHeaders = outputRenewal.flatMap { renewal in
                 renewal.observedPairs.isEmpty ? nil : renewal.observedPairs.map(\.track)
@@ -2921,7 +2969,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 outputPair = renewal.pair; outputRenewal = renewal; outputProof = renewal.observation
             } else {
                 stage = "source_input_control"
-                guard read.inputSlot?.matches(current) == true else { return false }
+                guard Self.checkedInputAgrees(read.inputSlot, with: current) else { return false }
             }
         }
         for bus in task.prerequisiteBuses {
@@ -2970,7 +3018,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                         }
                         outputPair = primary.pair; outputRenewal = primary; outputProof = primary.observation
                     } else {
-                        guard read.inputSlot?.matches(slot) == true,
+                        guard Self.checkedInputAgrees(read.inputSlot, with: slot),
                               owner.currentIndex(runtime: runtime) != nil else { return false }
                     }
                     stage = "final_project"
@@ -3083,15 +3131,19 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 else { stage = "no_retained_receiver"; return false }
                 stage = "mixer_only_receiver_checked_read"
                 let scope = roster.observation
+                let live = AXLogicProElements.inputSlotRead(in: slot.owner.strip, runtime: runtime.ax)
+                guard case .source(let source) = live.reading, source.utf8.elementsEqual(slot.source.utf8),
+                      let control = live.control else { return false }
+                let current = AXMixerInputSlotBinding(owner: slot.owner, control: control, source: source)
                 let read = await AXMixerStripBinding.$current.withValue(slot.owner) {
                     await AXMixerStripBinding.$outputAssociation.withValue(nil) {
                         await AccessibilityChannel.getInputBusObservation(runtime: runtime,
-                            requiringOriginalInputControl: slot, restoringMixerGeometry: outputOriginalMixerGeometry,
+                            requiringOriginalInputControl: current, restoringMixerGeometry: outputOriginalMixerGeometry,
                             observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) },
                             readingOriginalScope: scope)
                     }
                 }
-                guard read.assignment == .bus(bus), read.inputSlot?.matches(slot) == true,
+                guard read.assignment == .bus(bus), Self.checkedInputAgrees(read.inputSlot, with: slot),
                       slot.owner.currentIndex(runtime: runtime) != nil, roster.permits(runtime: runtime),
                       await projectIsCurrent(allowPendingCancellation: true) else { return false }
             }
@@ -3135,14 +3187,18 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
 
     private func outputReading() async -> OutputAssignment? {
-        var stage = "initial_context", accepted = false
+        var stage = "project_custody", accepted = false
+        outputReadFailure = nil
         defer {
-            if !accepted, let task = outputTask, case .bus = task.before {
+            if accepted { outputReadFailure = nil }
+            else if outputReadFailure == nil { outputReadFailure = ("output_before_state", stage) }
+            if !accepted, outputTask != nil {
                 Log.info("Canonical Bus output reading refused at \(stage)", subsystem: "saga")
             }
         }
-        guard let task = nameFootprintTask, await projectIsCurrent(allowPendingCancellation: true),
-              let target = await registry.resolve(task.reference), target.kind == .track,
+        guard let task = nameFootprintTask, await projectIsCurrent(allowPendingCancellation: true) else { return nil }
+        stage = "track_reference_mismatch"
+        guard let target = await registry.resolve(task.reference), target.kind == .track,
               target.physicalTrack?.matches(task.pair.track) == true else { return nil }
         var pair = outputPair ?? task.pair
         let runtime = pair.track.runtime
@@ -3181,8 +3237,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let reading = await AXMixerStripBinding.$current.withValue(pair.strip) {
             await AccessibilityChannel.getOutputObservation(runtime: runtime)
         }
-        guard let assignment = reading.assignment,
-              assignment == task.before || (outputAttempted && assignment == task.desired) else { return nil }
+        guard let assignment = reading.assignment else {
+            let details = decodedJSONObject(reading.result.message)
+            outputReadFailure = ("checked_output_menu", details?["hint"] as? String ?? "checkmark_unavailable")
+            return nil
+        }
+        stage = "checked_output_endpoint_mismatch"
+        guard assignment == task.before || (outputAttempted && assignment == task.desired) else { return nil }
         if !outputFootprintHeld(pair: pair, assignment: assignment,
             taskOverride: allocationSend == nil ? nil : task, ownedSendChange: allocationSend) {
             stage = "unavailable_peer_recovery"
@@ -3199,6 +3260,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     }) else { return nil }
             // Recovery is another causal UI excursion. Its refreshed captions
             // cannot authenticate the checkmark sampled before that excursion.
+            outputReadFailure = nil
             stage = "checked_output_after_recovery"
             let recoveredReading = await AXMixerStripBinding.$current.withValue(pair.strip) {
                 await AccessibilityChannel.getOutputObservation(runtime: runtime)
@@ -3206,8 +3268,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard recoveredReading.assignment == assignment,
                   outputFootprintHeld(pair: pair, assignment: assignment) else { return nil }
         }
-        guard
-              await projectIsCurrent(allowPendingCancellation: true) else { return nil }
+        stage = "final_project_custody"
+        guard await projectIsCurrent(allowPendingCancellation: true) else { return nil }
         accepted = true
         return assignment
     }
@@ -3372,7 +3434,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         _ step: SagaStep,
         allowingRetainedEffect: Bool = true
     ) async -> ObservedState? {
-        guard supports(step), let task = outputTask else { return nil }
+        guard supports(step), let task = outputTask else {
+            outputReadFailure = ("output_before_state", "unsupported_step")
+            return nil
+        }
         let assignment: OutputAssignment
         let sampledAt: String
         let retained = allowingRetainedEffect
