@@ -467,6 +467,22 @@ private func write(_ fake: ChordFake, _ params: [String: String]) async -> Chann
 
 @Suite("Issue1588 chord track")
 struct Issue1588ChordTrackTests {
+    @Test func interruptedAfterChordCreationReportsOnlyCreation() async {
+        let admitted = SagaAbandonFlag()
+        let context = OperationTraceContext(mutationGateAcquired: true, menuChoiceRefusal: { _, committing in
+            if admitted.value { return .cancelled }
+            if committing { admitted.set(true) }
+            return nil
+        })
+        let reply = await OperationTraceContext.$current.withValue(context) {
+            await write(ChordFake(), ["bar": "5", "root": "D", "quality": "major", "bass": "F#"])
+        }
+        let body = decode(reply.message)
+        #expect(body["created_at_bar"] as? Int == 5)
+        #expect(body["steps_confirmed"] as? [String] == ["create"])
+        #expect(body["state"] as? String == "B")
+    }
+
     /// Another app's window lies over the Create button: from the start, or once the playhead has moved.
     @Test(arguments: [false, true])
     func aCoveredButtonIsNotClicked(afterTheMove: Bool) async throws {

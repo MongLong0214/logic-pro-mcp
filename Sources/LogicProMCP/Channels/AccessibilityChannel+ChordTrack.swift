@@ -722,6 +722,11 @@ extension AccessibilityChannel {
                 displayRestored = sameWindow() && closed && drive.restoreDisplay(displayLease) == .restored
             }
             extras["display_mode_restored"] = displayRestored
+            if !OperationTraceContext.canPrepareMenu, extras["created_at_bar"] as? Int == request.bar,
+               extras["created_at_beat"] as? Int == request.beat,
+               let steps = extras["steps_confirmed"] as? [String] {
+                extras["steps_confirmed"] = ["create"] + steps
+            }
             if !closed || !restored || !returned || !displayRestored {
                 extras["safe_to_retry"] = false
                 return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
@@ -818,6 +823,9 @@ extension AccessibilityChannel {
             else { return refused(OperationTraceContext.menuChoiceError.rawValue) }
             extras["write_attempted"] = true
             guard AXMouseHelper.click(at: point, runtime: mouse) else { return refused("click_not_sent") }
+            #if FAULT_TEST_SEAM
+            if count == 1 { OperationTraceContext.menuPressReturned() }
+            #endif
             clicked = true
             if count == 1 { return nil }
             mouse.sleepMicros(40_000)

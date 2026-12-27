@@ -827,6 +827,76 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test("Registered All inspection distinguishes a track from a return with the same label",
+          arguments: [0, 1], [false, true])
+    func registeredAllDuplicate(selected: Int, hierarchy: Bool) async throws {
+        let f = try Fixture(withViewport: true, trackCount: 6, extraMixerStrips: 24)
+        defer { f.removeBundle() }
+        let b = f.builder
+        let host = b.element(2_012_001), bar = b.element(2_012_002), modes = b.element(2_012_003)
+        let filters = b.element(2_012_004)
+        for group in [host, bar, filters] { b.setRole(group, kAXGroupRole as String) }
+        b.setRole(f.mixer, "AXLayoutArea")
+        for node in [host, bar, f.mixer] {
+            b.setAttribute(node, kAXDescriptionAttribute as String, AXLocalePolicy.mixerNamedElement.canonical)
+        }
+        b.setRole(modes, kAXRadioGroupRole as String)
+        func control(_ id: Int, _ label: String, radio: Bool, on: Bool) -> AXUIElement {
+            let node = b.element(id)
+            b.setRole(node, radio ? kAXRadioButtonRole as String : kAXCheckBoxRole as String)
+            b.setAttribute(node, kAXDescriptionAttribute as String, label)
+            b.setAttribute(node, kAXValueAttribute as String, on ? 1 : 0)
+            b.setChildren(node, [])
+            return node
+        }
+        b.setChildren(modes, AccessibilityChannel.MixerView.modes.enumerated().map {
+            control(2_012_010 + $0.offset, $0.element.label.canonical, radio: true, on: $0.element.key == "all")
+        })
+        b.setChildren(filters, AccessibilityChannel.MixerView.types.enumerated().map {
+            control(2_012_020 + $0.offset, $0.element.label.canonical, radio: false, on: true)
+        })
+        b.setChildren(bar, [modes, filters])
+        b.setChildren(host, [f.mixer, bar])
+        b.setChildren(f.window, b.makeAXRuntime().children(f.window).map { CFEqual($0, f.mixer) ? host : $0 })
+        // On the peer start the return comes first. Ordinal matching must fail.
+        let owner = selected == 0 ? 0 : 10
+        configureTracksViewMixerOrder(f) { index in
+            if index == owner { return 0 }
+            return (1..<6).contains(index) ? index : nil
+        }
+        let select = f.mixerSelection
+        f.mixerSelection = { strip in
+            if CFEqual(strip, f.strips[owner == 0 ? 10 : 0]) {
+                f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [strip])
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, strip)
+                return true // The return moves the Mixer alone.
+            }
+            return select?(strip) ?? false
+        }
+        for i in f.headers.indices {
+            b.setAttribute(f.headers[i], kAXTitleAttribute as String, "Track \(i)")
+            b.setAttribute(f.headers[i], kAXSelectedAttribute as String, i == selected)
+        }
+        for i in f.strips.indices {
+            b.setAttribute(b.element(f.nameFieldID(i)), kAXValueAttribute as String, "Track \(i == 10 ? 0 : i)")
+        }
+        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[selected]])
+        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[selected])
+        let cache = StateCache()
+        let domains = ["tracks", "strips", "associations"] + (hierarchy ? ["hierarchy"] : [])
+        let body = try await inspect(f, cache: cache, domains: domains)
+        let id = try #require(body["snapshot_id"] as? String)
+        let retained = try #require(await cache.retainedInspection(id: id))
+        #expect(retained.capture.freshPopulation?.mixerPresentation?.mode == "all")
+        let rows = try #require((body["associations"] as? [String: Any])?["rows"] as? [[String: Any]])
+        let strips = try #require((body["strips"] as? [String: Any])?["rows"] as? [[String: Any]])
+        try #require(rows.count == 6 && strips.count == 30)
+        let ref = try #require(strips[owner]["mixer_strip_ref"] as? String)
+        #expect(rows.first(where: { $0["track_index"] as? Int == 0 })?["mixer_strip_ref"] as? String == ref)
+        #expect(!f.mixerSelectionWrites.isEmpty && f.selections.isEmpty)
+        #expect(mixerSelectedChildIndex(f) == selected)
+    }
+
     @Test("A partial inspection uses the Mixer, never twin order or an acknowledged rail write",
           arguments: ["twins", "shared", "output", "hidden", "ignored", "user", "inert", "inverse",
                       "write", "write_ignored", "write_selected", "write_cancel", "write_unread", "write_lost_regions",

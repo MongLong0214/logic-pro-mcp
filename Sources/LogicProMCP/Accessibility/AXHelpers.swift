@@ -178,7 +178,13 @@ enum AXHelpers {
                 return AXHelpers.decodeChildrenArray(value)
             },
             performAction: { element, action in
-                AXUIElementPerformAction(element, action as CFString) == .success
+                let status = AXUIElementPerformAction(element, action as CFString)
+                #if FAULT_TEST_SEAM
+                if action == kAXPressAction as String || action == kAXPickAction as String {
+                    OperationTraceContext.menuPressReturned()
+                }
+                #endif
+                return status == .success
             },
             childCount: { element in
                 var count: CFIndex = 0
@@ -216,6 +222,11 @@ enum AXHelpers {
             },
             performActionResult: { element, action in
                 let status = AXUIElementPerformAction(element, action as CFString)
+                #if FAULT_TEST_SEAM
+                if action == kAXPressAction as String || action == kAXPickAction as String {
+                    OperationTraceContext.menuPressReturned()
+                }
+                #endif
                 guard status == .success else {
                     return .failure(AXStatusError(raw: status.rawValue))
                 }
