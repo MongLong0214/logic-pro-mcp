@@ -544,34 +544,56 @@ class LiveMenu(Probe):
 
         self.set_pane("library", True)
         try:
-            toggle, = [e for e in controls(self.window()) if self.get(e, "AXIdentifier") == "replaceOnSelectionButton"]
-            table, = [e for e in controls(self.get(toggle, "AXParent")) if self.get(e, "AXRole") == "AXTable"]
-            previous = 0
-            for attempt in range(8):
-                rows = self.get(table, "AXRows") or []
-                if rows and len(rows) == previous:
+            previous = None
+            samples = []
+            began = time.monotonic()
+            for attempt in range(12):
+                # Reacquire the Browser, including its parent. A redraw can
+                # retire the AXTable while the Library remains visible.
+                toggles = [e for e in controls(self.window()) if self.get(e, "AXIdentifier") == "replaceOnSelectionButton"]
+                parent = self.get(toggles[0], "AXParent") if len(toggles) == 1 else None
+                tables = [] if parent is None else [e for e in controls(parent) if self.get(e, "AXRole") == "AXTable"]
+                table = tables[0] if len(tables) == 1 else None
+                status, rows = None, None
+                if table is not None:
+                    status, rows = self.ax.f["AXUIElementCopyAttributeValue"](table, "AXRows", None)
+                    if status != 0:
+                        rows = None
+                same = previous is not None and previous[0] == table
+                sample = dict(ms=round((time.monotonic()-began)*1000), toggles=len(toggles), tables=len(tables),
+                              ax_status=status, rows=None if rows is None else len(rows), same_table=same)
+                samples.append(sample)
+                self.note(browser_sample=sample)
+                if rows and same and previous[1] == len(rows):
                     def read(i):
                         cells = list(self.ax.walk(rows[i], 2))
-                        name = next((self.get(e, "AXValue") for e, _ in cells
-                                     if self.get(e, "AXRole") == "AXStaticText" and self.get(e, "AXValue")), None)
-                        if not name:
+                        for e, _ in cells:
+                            if self.get(e, "AXRole") == "AXStaticText":
+                                name = self.get(e, "AXValue")
+                                if name:
+                                    return name
+                        if i not in (0, len(rows)-1):
                             self.note(browser_row=i, count=len(rows), cells=[
                                 [level, self.get(e, "AXRole"), self.get(e, "AXDescription"),
                                  self.get(e, "AXValue")] for e, level in cells])
-                        return name
+                        return None
                     try:
                         return patch_prefix(len(rows), read)
-                    except RuntimeError:
-                        # Logic can retire every row while keeping the same count.
-                        # Reacquire the entire prefix, never splice generations.
-                        if attempt == 7:
-                            raise
-                        previous = 0
-                        time.sleep(.35)
-                        continue
-                previous = len(rows)
-                time.sleep(.7)
-            raise RuntimeError("patch table did not settle")
+                    except RuntimeError as exc:
+                        sample["error"] = failure(exc)
+                        previous = None
+                else:
+                    previous = (table, len(rows)) if rows else None
+                if attempt >= 7 and time.monotonic() - began >= 5.6:
+                    break
+                if attempt < 11:
+                    time.sleep(.7 if previous is None else .25)
+            raise RuntimeError(f"patch table did not settle: {samples}")
+        except Exception:
+            if getattr(self, "record_probe", False):
+                self.browser_failure_window = window_reading(self)
+                self.note(browser_failure_window=self.browser_failure_window)
+            raise
         finally:
             self.set_pane("library", False)
 
@@ -1043,6 +1065,7 @@ class MenuRun(LiveMenu):
                 return dict(events=[], fired=False, error=failure(exc), window=window_reading(self),
                             foreign_document=isinstance(exc, ForeignDocument))
         self.seek_popup, self.side = seek_popup, side
+        self.browser_failure_window = None
         timer = "logic_" + op if side.startswith("deadline") else None
         # A debug timer applies to exactly one command, including setup calls.
         # Normally the preceding EOF has already stopped the child. A subset
@@ -1061,6 +1084,8 @@ class MenuRun(LiveMenu):
             self.ax = ProjectAX(original_ax)
         try:
             result = measure(self, op, side)
+            if self.browser_failure_window is not None:
+                result["browser_failure_window"] = self.browser_failure_window
             if result["error"] and "before" not in result:
                 report = self.last.get("project.inspect_session", {})
                 result["setup_track_reasons"] = (report.get("tracks") or {}).get("reasons")
@@ -1256,12 +1281,19 @@ def case_identity(identity, op):
     return result
 
 
-def save_cases(path, identity, passed):
+def save_cases(path, identity, passed, failures=None):
+    # The live queue carries only this file into the next run. Keep the
+    # last completed run's failures through partial runs, outside pass_records.
+    if failures is None:
+        try:
+            failures = json.loads(path.read_text()).get("last_failures", [])
+        except (OSError, ValueError, AttributeError):
+            failures = []
     records = pass_records(path)
     records.update({case: case_identity(identity, case[0]) for case in passed})
     rows = [dict(op=op, side=side, identity=value) for (op, side), value in sorted(records.items())]
     temp = path.with_name(path.name + ".tmp")
-    temp.write_text(json.dumps(dict(passes=rows)) + "\n")
+    temp.write_text(json.dumps(dict(passes=rows, last_failures=failures), ensure_ascii=False, default=str) + "\n")
     temp.replace(path)
 
 
@@ -1579,6 +1611,7 @@ def check_edges():
     toggle.update(AXIdentifier="replaceOnSelectionButton", AXParent=node("Group", "", table))
     reader.window = lambda: node("Window", "", toggle)
     reader.set_pane = lambda *_: None
+    reader.f = {"AXUIElementCopyAttributeValue": lambda e, key, _: (0, reader.get(e, key))}
     stale_rows = [node("Row"), node("Row", "", node("StaticText", value="old")), node("Row"), node("Row")]
     new_rows = [node("Row"), node("Row", "", node("StaticText", value="new")),
                 node("Row", "", node("StaticText", value="two")), node("Row")]
@@ -1586,6 +1619,24 @@ def check_edges():
     reader.get = lambda e, key: next(generations) if key == "AXRows" else e.get(key)
     with patch.object(time, "sleep"):
         assert LiveMenu.patches(reader) == ["new", "two"]
+
+    # Logic can replace the table itself after opening the Library.
+    retired = node("Table")
+    retired["AXRows"] = []
+    table["AXRows"] = new_rows
+    parents = iter([node("Group", "", retired), node("Group", "", table)])
+    reader.get = lambda e, key: next(parents, toggle["AXParent"]) if key == "AXParent" else e.get(key)
+    with patch.object(time, "sleep"):
+        assert LiveMenu.patches(reader) == ["new", "two"]
+
+    table["AXRows"] = []
+    with patch.object(time, "sleep"):
+        try:
+            LiveMenu.patches(reader)
+        except RuntimeError as exc:
+            assert "patch table did not settle" in str(exc) and "'rows': 0" in str(exc)
+        else:
+            raise AssertionError("accepted an empty patch table")
 
     class AuxSetup:
         prepared = None
@@ -1822,6 +1873,11 @@ def check_edges():
         passed = {(op, "before"), (op, "eof")}
         save_cases(cache, identity, passed)
         assert resumed_cases(cache, identity) == passed
+        failed = [dict(op=op, case="deadline", reply={"error": "operation_timeout"})]
+        save_cases(cache, identity, set(), failed)
+        save_cases(cache, identity, passed)
+        assert json.loads(cache.read_text())["last_failures"] == failed
+        assert resumed_cases(cache, identity) == passed
         signatures = probe_signatures()
         assert len(signatures) == 16
         from unittest.mock import patch
@@ -1936,6 +1992,7 @@ def main():
         except (Exception, BudgetExpired) as exc:
             blocked = failure(exc)
     passed = 0
+    failures = []
     try:
         for op, side in cases:
             start = time.monotonic()
@@ -1957,6 +2014,7 @@ def main():
                         print("PASS", op, side, f"{result['seconds']:.3f}s", flush=True)
                         passed += 1
                         continue
+                    failures.append(dict(result, identity=case_identity(identity, op)) if cache else result)
                     reason = result.get("error") or "not placed: " + result["reason"]
                     for field in ("event_ms", "deadline_timing", "popup_samples", "popup_windows_after", "window", "cleanup_window", "ui_after", "after"):
                         if field in result:
@@ -1994,6 +2052,11 @@ def main():
             blocked = "fixture cleanup failed"
         finally:
             signal.alarm(0)
+    if cache and failures:
+        try:
+            save_cases(cache, identity, set(), failures)
+        except OSError as exc:
+            print("Cannot retain failed observations", failure(exc), file=sys.stderr)
     print(f"RESULT {passed}/{len(cases)}")
     return int(passed != len(cases) or bool(blocked))
 
