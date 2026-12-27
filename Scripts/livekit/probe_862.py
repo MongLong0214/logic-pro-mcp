@@ -3,6 +3,7 @@
 import argparse
 import base64
 import os
+import re
 import tempfile
 import shutil
 import signal
@@ -16,7 +17,7 @@ from recipe_runner import FIXTURE, Live
 from probe_2012_all_view import layout
 from probe_slot_kinds import mixer_evidence, owned, select_mode
 
-POINTS = ("manual-selection", "repeat-selection", "automatic-rebank", "ambiguous-prefix", "wrong-cell", "undo-stale")
+POINTS = ("manual-selection", "repeat-selection", "automatic-rebank", "ambiguous-prefix", "wrong-cell", "undo-stale", "twin-left", "twin-right")
 TARGET = 18
 NEAR = (2, 10, 17, 18, 19)
 
@@ -70,9 +71,14 @@ def strip(it, name):
     return row
 
 
-def gain(it, name):
+def gain(it, index, desired=None):
+    headers = it.read_tracks()
+    rows = list(it.named_strips(it.mixer_area()))
+    if [name for name, _ in rows[:len(headers)]] != headers:
+        raise RuntimeError(f"Mixer order changed at {index}")
+    name, row = rows[index]
     # Open this physical strip's EQ, independently of the server's insert inventory.
-    buttons = [b for group in it.ax.children(strip(it, name)) if it.get(group, "AXRole") == "AXGroup"
+    buttons = [b for group in it.ax.children(row) if it.get(group, "AXRole") == "AXGroup"
                and it.get(group, "AXDescription") == "Channel EQ" for b in it.ax.children(group)
                if it.get(b, "AXRole") == "AXButton" and it.L.matches(it.get(b, "AXDescription"), "pluginSlotOpenControl")]
     button, = buttons
@@ -88,6 +94,11 @@ def gain(it, name):
     try:
         slider, = wait_for(f"{name} Peak 1 Gain slider", lambda: [e for e, _ in it.ax.walk(editor, 12) if it.get(e, "AXRole") == "AXSlider"
                                     and it.get(e, "AXDescription") == "Peak 1 Gain"])
+        if desired is not None and float(it.get(slider, "AXValue")) != desired:
+            owned(it)
+            if it.ax.set(slider, "AXValue", float(desired)):
+                raise RuntimeError(f"AX gain setup refused at {index}")
+            wait_for(f"track {index} gain {desired}", lambda: it.get(slider, "AXValue"), lambda v: v == desired)
         value = float(it.get(slider, "AXValue"))
         if not value.is_integer() or not 0 <= value <= 480:
             raise RuntimeError(f"unexpected raw gain {value}")
@@ -125,7 +136,7 @@ def prepare(it):
         raise RuntimeError("fixture names changed")
 
 
-def bank_cells(data):
+def bank_cells(data, target=TARGET):
     # Logic sends deltas. Carry unchanged characters across presses, but
     # require all six target bytes anew and freeze each bank before Select.
     display = [None] * 56
@@ -136,8 +147,9 @@ def bank_cells(data):
         if line.startswith(b"TX862 "):
             if banking:
                 row = display.copy()
-                if not fresh.issuperset(range(14, 20)):
-                    row[14:20] = [None] * 6
+                offset = target % 8 * 7
+                if not fresh.issuperset(range(offset, offset+6)):
+                    row[offset:offset+6] = [None] * 6
                 banks.append(row)
             banking = line == b"TX862 47"
             fresh.clear()
@@ -162,45 +174,103 @@ def selection(it):
             [next((label for label, row in rows if row == child), None) for child in children])
 
 
-def measure(it, point):
+def controller(data):
+    page = None
+    display = []
+    turned = False
+    for line in data.splitlines():
+        if line.startswith(b"DISPLAY862 "):
+            display.append(line.decode())
+        if line in (b"PUSH862", b"TX862 44"):
+            page = bytearray(b"?" * 112)
+        if line == b"TURN862":
+            turned = True
+            break
+        if page is not None and line.startswith(b"LCD862 "):
+            packet = base64.b64decode(line[7:], validate=True)
+            page[packet[6]:packet[6]+len(packet)-8] = packet[7:-1]
+    if page is None:
+        return None, None, display
+    text = page.decode("ascii")
+    cell = text[70:76].strip().replace(",", ".")
+    if turned and text[14:20] == "Pea1Ga" and re.fullmatch(r"[+-]?[0-9]{1,2}\.[0-9] *dB", cell):
+        return 240 + round(float(cell[:-2]) * 10), text, display
+    return None, text, display
+
+
+def measure(it, point, originals):
+    twin = point.startswith("twin-")
+    target = 17 if point == "twin-left" else TARGET
     # Re-establish both names even if the preceding point failed halfway.
-    rename(it, 17, "T00018X" if point == "ambiguous-prefix" else "T00017")
+    if twin:
+        rename(it, TARGET, "T00018")
+    rename(it, 17, "T00018" if twin else ("T00018X" if point == "ambiguous-prefix" else "T00017"))
     if point == "wrong-cell":
         # Keep Studio Grand unique in AX even when R11 names the instrument after its patch.
         for index, name in enumerate(it.read_tracks()):
             if name == "Studio Grand" and index != TARGET:
                 rename(it, index, f"I{index:05}")
-    rename(it, TARGET, "Studio Grand" if point == "wrong-cell" else "T00018")
+    rename(it, TARGET, {"wrong-cell": "Studio Grand", "undo-stale": "A00018"}.get(point, "T00018"))
+    original_order = it.read_tracks()
+    changed = {}
+    try:
+        if point not in ("ambiguous-prefix", "wrong-cell"):
+            if twin:
+                changed[17] = originals[17]
+                gain(it, 17, 230)
+            changed[18] = originals[18]
+            gain(it, 18, 250)
+        return exercise(it, point, target)
+    finally:
+        if changed and it.read_tracks() != original_order:
+            raise RuntimeError("Track order changed; cannot restore gains by index")
+        for index, value in changed.items():
+            gain(it, index, value)
+            if gain(it, index) != value:
+                raise RuntimeError(f"gain restoration failed at {index}")
+
+
+def exercise(it, point, target):
     if point == "undo-stale":
         expected = it.read_tracks()
-        rename(it, TARGET, "OLD862")
+        owned(it)
+        it.press_menu(["trackMenuBar", "sortTracksByMenuItem", "sortTracksByTrackNameMenuItem"])
+        moved = wait_for("sort moved the target in the same population", it.read_tracks,
+                         lambda rows: sorted(rows) == sorted(expected) and rows[target] != expected[target])
+        wait_names(it, "sorted order", moved)
+        it.note(before_sort=expected, sorted_order=moved, window=it.window_evidence())
         setup_call(it, "edit.undo")
-        wait_names(it, "Undo restored track 18 to T00018", expected)
+        wait_names(it, "Undo restored the original track order", expected)
     names = it.read_tracks()
-    before = {i: gain(it, names[i]) for i in NEAR}
+    before = {i: gain(it, i) for i in NEAR}
+    if point.startswith("twin-") and (before[17], before[18]) != (230, 250):
+        raise RuntimeError(f"Distinct EQ settings did not persist: {before}")
     start = {"manual-selection": 1, "repeat-selection": TARGET, "automatic-rebank": 11,
-             "ambiguous-prefix": 0, "wrong-cell": 0, "undo-stale": 0}[point]
+             "ambiguous-prefix": 0, "wrong-cell": 0, "undo-stale": 0, "twin-left": 0, "twin-right": 0}[point]
     for i in (22, start):
         if it.ax.set(it.mixer_area(), "AXSelectedChildren", [strip(it, names[i])]):
             raise RuntimeError(f"cannot select strip {i}")
         wait_for(f"Arrange [{i}] and Mixer [{names[i]}]", lambda: selection(it),
                  lambda observed: observed == ([i], [names[i]]))
     time.sleep(.4)
-    wanted = before[TARGET] + (1 if before[TARGET] < 480 else -1)
+    wanted = before[target] + (1 if before[target] < 480 else -1)
     mark = len(it.read_midi_in(surface=True))
     incoming = it.out / "server.stderr"
     lcd_mark = incoming.stat().st_size
     old = list(it.get(it.app(), "AXWindows") or [])
     reply, refused = it.call("plugins.set_param_verified", dict(
-        track=TARGET, insert=0, plugin="Channel EQ", param="peak_1_gain",
+        track=target, insert=0, plugin="Channel EQ", param="peak_1_gain",
         unit="mcu_raw_ax_value", value=wanted, mode="duplicate_applyback", project_expected_path=str(it.copy)))
     time.sleep(.5)
     wire = [line[4:] for line in it.read_midi_in(surface=True)[mark:]]
     pots = [m for m in wire if m.startswith("B01")]
     restored = selection(it) == ([start], [names[start]])
-    banks = bank_cells(incoming.read_bytes()[lcd_mark:])
+    data = incoming.read_bytes()[lcd_mark:]
+    banks = bank_cells(data, target)
+    raw, page, display = controller(data)
+    cell = target % 8
     progressed = (wire.count("902F7F") == 2 and len(banks) == 2 and
-                  banks[0][2] == names[10] and banks[1][2] and banks[1][2] != banks[0][2] and
+                  banks[0][cell] == names[8+cell] and banks[1][cell] and banks[1][cell] != banks[0][cell] and
                   all(row[0] == names[index] for row, index in zip(banks, (8, 16))))
 
     for editor in it.get(it.app(), "AXWindows") or []:
@@ -209,29 +279,33 @@ def measure(it, point):
                 it.ax.perform(it.get(editor, "AXCloseButton"), "AXPress")
                 wait_for("server EQ editor closed", lambda: it.get(it.app(), "AXWindows"),
                          lambda rows: rows and editor not in rows)
-    after = {i: gain(it, names[i]) for i in NEAR}
+    after = {i: gain(it, i) for i in NEAR}
     expected = dict(before)
-    if point in ("ambiguous-prefix", "wrong-cell", "undo-stale"):
-        reason = "ambiguous_strip_name" if point == "ambiguous-prefix" else "strip_name_mismatch"
+    select = f"90{24+cell:02X}7F"
+    push = f"90{32+cell:02X}7F"
+    presses = [m for m in wire if m in pots or (m.startswith("90") and m.endswith("7F")
+               and (24 <= int(m[2:4], 16) < 40 or m[2:4] in ("2F", "2B", "2C")))]
+    walk = ["902F7F", "902F7F", select]
+    if point in ("ambiguous-prefix", "wrong-cell"):
         ok = (bool(progressed) and refused and reply.get("error") == "target_identity_mismatch"
-              and reply.get("hint") == reason and reply.get("write_attempted") is False
-              and not pots and not any(m.startswith("902") and m[3] in "01234567" and m.endswith("7F") for m in wire))
+              and reply.get("hint") == "Peak 1 Gain is not unique across Channel EQ strips"
+              and reply.get("write_attempted") is False and presses == walk
+              and before[17] == before[18])
         if ok:
-            cell = banks[1][2]
-            if point == "ambiguous-prefix":
-                ok = cell == names[TARGET] == names[17][:6]
-            elif point == "wrong-cell":
-                ok = cell != names[TARGET][:6] and cell == "StdGrn"
-            else:
-                ok = cell == "OLD862" and names[TARGET] == "T00018"
+            ok = (banks[1][1] == banks[1][2] == names[18] if point == "ambiguous-prefix"
+                  else banks[1][2] == "StdGrn" != names[18][:6])
     else:
-        expected[TARGET] = wanted
-        presses = [m for m in wire if m in ("902F7F", "901A7F", "90227F") or m in pots]
-        ok = (bool(progressed) and banks[1][2] == names[TARGET] and not refused and reply.get("state") == "A" and
-              presses == ["902F7F", "902F7F", "901A7F", "90227F", "B01201" if wanted > before[TARGET] else "B01241"])
-    seen = dict(before=before, after=after, selection_restored=restored, midi=wire, lcd=banks, refused=refused, hint=reply.get("hint"))
-    if point == "undo-stale" and len(banks) == 2 and banks[1][2] == names[TARGET]:
-        seen["setup"] = "Logic refreshed the target name after Undo; stale LCD not reproduced"
+        expected[target] = wanted
+        turn = "B01201" if wanted > before[target] else "B01241"
+        ok = (bool(progressed) and not refused and reply.get("state") == "A"
+              and raw == before[target] and list(before.values()).count(raw) == 1
+              and presses in (walk + ["902B7F", push, turn], walk + ["902B7F", "902C7F", turn]))
+        if point.startswith("twin-"):
+            ok = ok and names[17] == names[18] and before[17] != before[18]
+    seen = dict(before=before, after=after, selection_restored=restored, midi=wire, lcd=banks,
+                controller_raw=raw, page=page, assignment=display, refused=refused, hint=reply.get("hint"))
+    if point == "undo-stale":
+        seen["stale_reproduced"] = len(banks) == 2 and banks[1][2] == moved[target][:6] != names[target][:6]
     it.note(point=point, **seen)
     return ok and expected == after and restored and it.read_tracks() == names and it.listener.poll() is None, seen
 
@@ -259,7 +333,7 @@ def main():
 
     for sig in (signal.SIGALRM, signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, stop)
-    signal.alarm(460)
+    signal.alarm(530)
     try:
         count = subprocess.run(["osascript", "-e", 'if application "Logic Pro" is running then tell application "Logic Pro" to get count of documents'],
                                check=True, capture_output=True, text=True, timeout=15)
@@ -300,9 +374,10 @@ def main():
                  lambda: [line for line in (out / "server.stderr").read_text().splitlines()
                           if line.startswith("LCD862 ")])
         prepare(it)
+        originals = {i: gain(it, i) for i in (17, 18)}
         for point in POINTS:
             try:
-                results[point] = measure(it, point)
+                results[point] = measure(it, point, originals)
             except StopProbe:
                 raise
             except Exception as exc:
@@ -344,6 +419,8 @@ def main():
             results[POINTS[-1]] = False, f"{results.get(POINTS[-1])}, cleanup failed {failure(it, exc)}"
         it.record.close()
     for point, (ok, seen) in results.items():
+        if point == "undo-stale" and ok and not seen["stale_reproduced"]:
+            point = "undo-refreshed"
         print(f"PASS {point}" if ok else f"FAIL {point} {str(seen).replace(chr(10), ' ')}")
     passed = sum(bool(ok) for ok, _ in results.values())
     print(f"RESULT {passed}/{len(POINTS)}")

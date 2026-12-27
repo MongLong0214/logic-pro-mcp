@@ -336,7 +336,15 @@ enum OracleConstraint: Codable, Sendable, Equatable {
                   let before = integer("before_raw"), (0...480).contains(before),
                   let requested = integer("requested_raw"), (0...480).contains(requested),
                   abs(before - requested) == 1, integer("observed_raw") == requested,
-                  MCUChannel.uniquePluginCell(end, strip: strip, name: name, others: []) else { return false }
+                  let cell = JSONPath.resolve(root, keyPath: "controller_gain_cell") as? String,
+                  MCUChannel.gainRaw(cell) == before,
+                  let peers = JSONPath.resolve(root, keyPath: "peer_gains_raw") as? [Any],
+                  peers.allSatisfy({ value in
+                      guard let raw = JSONInspector.integer(of: value) else { return false }
+                      return (0...480).contains(raw) && raw != before
+                  }),
+                  let matches = JSONPath.resolve(root, keyPath: "lcd_name_matches") as? Bool,
+                  !matches || MCUChannel.uniquePluginCell(end, strip: strip, name: name, others: []) else { return false }
             var previous = start
             for step in steps {
                 guard MCUChannel.pluginWindow(step), step != previous,

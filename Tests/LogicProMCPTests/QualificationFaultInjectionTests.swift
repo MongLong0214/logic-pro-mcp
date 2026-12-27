@@ -128,7 +128,7 @@ struct QualificationFaultInjectionTests {
         }
         for data in images {
             for key in ["LOGIC_PRO_MCP_FAULT_INJECT", "LOGIC_MCP_MENU_PROBE", "LOGIC_MCP_MENU_PROBE_DEADLINE", "menu-probe ",
-                        "LOGIC_MCP_PROBE_862_LCD", "LCD862 ", "TX862 "] {
+                        "LOGIC_MCP_PROBE_862_LCD", "LCD862 ", "TX862 ", "PUSH862", "TURN862", "DISPLAY862 "] {
                 #expect(data.range(of: Data(key.utf8)) == nil, "Unexpected release seam: \(key)")
             }
         }
