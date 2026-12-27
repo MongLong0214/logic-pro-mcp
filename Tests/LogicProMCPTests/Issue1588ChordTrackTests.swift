@@ -254,6 +254,10 @@ private final class ChordFake: @unchecked Sendable {
             b.setAttribute(el, kAXRoleAttribute as String, kAXButtonRole as String)
             b.setAttribute(el, kAXDescriptionAttribute as String, d)
         }
+        if noteFault == "labelOnly" || noteFault == "splitValue" {
+            b.setAttribute(rootBtn, "AXDescription", "근음")
+            if noteFault == "splitValue" { b.setAttribute(rootBtn, "AXValue", notes[root]) }
+        }
         for group in [content, types, extGrid] {
             b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
         }
@@ -748,6 +752,15 @@ struct Issue1588ChordTrackTests {
         #expect(body["steps_confirmed"] as? [String] == [])
         #expect(fake.itemPresses == (fault == "stale" ? 1 : 0))
         #expect(fake.quality == "major")
+    }
+
+    @Test(arguments: ["labelOnly", "splitValue"])
+    func rootLabelWithoutInlineNote(fault: String) async {
+        let fake = ChordFake()
+        fake.noteFault = fault
+        let body = decode(await write(fake, ["bar": "3", "root": "C", "quality": "major"]).message)
+        #expect(body["state"] as? String == "A")
+        #expect(fake.itemPresses == 1)
     }
 
     @Test func creationAlreadyShowingRequestedChordDoesNotRepressRoot() async {

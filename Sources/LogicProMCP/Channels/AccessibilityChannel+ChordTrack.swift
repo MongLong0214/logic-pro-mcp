@@ -1019,8 +1019,39 @@ extension AccessibilityChannel {
             guard let button = menuButton(label),
                   let description = AXHelpers.getDescription(button, runtime: runtime.ax) else { return nil }
             let parts = chordListParts(description)
-            guard parts.count == 2, label.matches(parts[0]) else { return nil }
-            return chordNoteIndex(AXLocalePolicy.chordNoteSymbol(parts[1]))
+            guard let head = parts.first, label.matches(head) else { return nil }
+            if parts.count == 2 { return chordNoteIndex(AXLocalePolicy.chordNoteSymbol(parts[1])) }
+            guard parts.count == 1 else { return nil }
+            // Logic 13 can expose only "Root Note" in AXDescription.
+            // Never substitute the requested note for a missing reading.
+            let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                button, kAXValueAttribute, runtime: runtime.ax)
+            switch read {
+            case .failure(let error):
+                guard error.isDefinitiveAbsence else { return nil }
+            case .success(let raw):
+                if let raw {
+                    guard let value = raw as? String else { return nil }
+                    observation["root_value"] = value
+                    if !value.isEmpty { return chordNoteIndex(AXLocalePolicy.chordNoteSymbol(value)) }
+                }
+            }
+            // The same anchored editor and the exact lane member must agree.
+            let fields = controls(role: kAXTextFieldRole as String)
+            guard fields.count == 1, let name = observation["expected"] as? String,
+                  let field: String = AXHelpers.getAttribute(fields[0], kAXValueAttribute, runtime: runtime.ax)
+            else { return nil }
+            observation["root_field"] = field
+            let text = field.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let note = chordNoteIndex(AXLocalePolicy.chordNoteSymbol(text)),
+               name == chordReadbackNote(note) + " major" { return note }
+            guard text.lowercased() == name.lowercased() else { return nil }
+            return chordNoteSpellings.indices.first { index in
+                ChordQuality.allCases.contains { quality in
+                    let base = chordReadbackNote(index) + " " + quality.readbackWord
+                    return name == base || name.hasPrefix(base + " ") || name.hasPrefix(base + "/")
+                }
+            }
         }
         /// The bass menu starts with None, whereas the root menu ends with No Chord.
         func pickNote(_ label: AXLocalePolicy.LabelSet, witness: AXLocalePolicy.LabelSet, witnessIndex: Int, note: Int?) async -> Bool {
@@ -1123,10 +1154,10 @@ extension AccessibilityChannel {
         }
         guard alreadyShown || picked, root == request.root else {
             extras["root_press_attempted"] = picked
+            extras["editor_observation"] = observation
             extras["root_button_descriptions"] = controls(role: kAXButtonRole as String).compactMap {
                 AXHelpers.getDescription($0, runtime: runtime.ax)
             }
-            extras["editor_observation"] = observation
             return await refuse(.axWriteFailed, "Root selection was not verified.")
         }
         steps.append("root")

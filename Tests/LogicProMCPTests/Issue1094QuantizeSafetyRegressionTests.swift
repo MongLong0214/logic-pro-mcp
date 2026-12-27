@@ -14,6 +14,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var leafPresses = 0
     var cleanups = 0
     var popupValueReads = 0
+    var buttonTitle = false
     var regionOpen = true
     var quantizeOpen = true
     var stuck = false
@@ -180,6 +181,14 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     }
     func drawSection() {
         var children = [b.element(109_462), b.element(109_463), b.element(109_464)]
+        if buttonTitle {
+            let title = b.element(109_462)
+            b.setRole(title, "AXButton")
+            b.setAttribute(title, "AXDescription", "Region, MIDI 리전")
+            b.setAttribute(title, "AXValue", regionOpen ? "Expanded" : "Collapsed")
+            b.setAttribute(b.element(109_464), "AXDescription", "Region")
+            children = [title, b.element(109_464)]
+        }
         b.setAttribute(b.element(109_464), "AXValue", regionOpen ? "확장됨" : "축소됨")
         b.setAttribute(b.element(109_481), "AXValue", quantizeOpen ? "확장됨" : "축소됨")
         if regionOpen {
@@ -214,6 +223,17 @@ private func expectQuantizeRefusal(_ result: ChannelResult, written: Bool, reaso
 
 @Suite("#1094 retained quantize target and fail-closed census")
 struct Issue1094QuantizeSafetyRegressionTests {
+    @Test func regionTitleButtonIsNotTheDisclosure() async {
+        let f = QuantizeSafetyFixture()
+        f.buttonTitle = true
+        f.regionOpen = false
+        f.drawSection()
+        let result = await f.run()
+        #expect(result.isSuccess)
+        #expect(f.sectionPresses == ["region", "region"])
+        #expect(f.leafPresses == 1)
+    }
+
     @Test(arguments: ["both", "region", "quantize", "malformed", "changed", "disabled", "stuck"])
     func foldedInspectorRestoresOnlyOpenedSectionsInReverseOrder(_ fault: String) async throws {
         let f = QuantizeSafetyFixture()
