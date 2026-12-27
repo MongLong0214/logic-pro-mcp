@@ -31,7 +31,13 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     func changeProjectOnWrite() { switchProject = true }
     private var movePageOnFocus: Bool?
     func driftAfterSlotRead(movePage: Bool) { movePageOnFocus = movePage }
+    private var editAfterWalk = false
+    func editBeforeRecovery() { editAfterWalk = true }
     func project() -> String {
+        if editAfterWalk && writes.count == 1 && page == 2 {
+            editAfterWalk = false
+            turn("P7", to: 3)
+        }
         if let movePage = movePageOnFocus, moves.last == "/3/page-", page == 1 {
             movePageOnFocus = nil
             if movePage { page = 2; push() } else { turn("P3", to: 8) }
@@ -530,7 +536,7 @@ struct Issue955ParameterListTests {
         await fake.editOverlap(at: index)
         let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
             params: request("Compressor", key: "moving", changes: [["param": "attack", "value": 5]])))
-        #expect(result["state"] as? String == "A")
+        #expect(result["state"] as? String == "B")
         let unread = try #require(result["unread_peers"] as? [[String: Any]])
         #expect(unread.compactMap { $0["param"] as? String } == ["Knee"])
         #expect(await fake.writes == ["Attack"])
@@ -542,7 +548,7 @@ struct Issue955ParameterListTests {
         await fake.editOverlap()
         let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
             params: request("Phat FX", key: "page", changes: [["param": "P3", "value": 0.5]])))
-        #expect(result["state"] as? String == "A")
+        #expect(result["state"] as? String == "B")
         let unread = try #require(result["unread_peers"] as? [[String: Any]])
         #expect(unread.compactMap { $0["param"] as? String } == ["P6"])
         #expect(await fake.writes.isEmpty)
@@ -665,13 +671,14 @@ struct Issue955ParameterListTests {
         #expect(await fake.writes.isEmpty)
         let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
             params: request("Phat FX", key: "peer", changes: [two[0]])))
-        #expect(result["state"] as? String == "A")
+        #expect(result["state"] as? String == "B")
         let unread = try #require(result["unread_peers"] as? [[String: Any]])
         #expect(unread.first?["param"] as? String == "P7")
         let undo = body(await channel.execute(operation: "plugin.undo_parameters_verified",
             params: request("Phat FX", key: "peer")))
-        #expect(undo["state"] as? String == "A")
+        #expect(undo["state"] as? String == "B")
         let restoration = try #require(undo["restoration"] as? [String: Any])
+        #expect(restoration["outcome"] as? String == "outcome_unknown")
         #expect(statuses(restoration)["P7"] == "unread")
         #expect(await fake.writes == ["P3", "P3"])
     }
@@ -880,6 +887,53 @@ struct Issue955ParameterListTests {
         #expect(statuses(object)["P19"] == "rejected", "\(object)")
         #expect(await fake.text("P19") == "8.0 dB")
         #expect(await fake.text("P3") == "5.0 dB")
+    }
+
+    @Test("Cancellation restores the owned row but cannot certify a changed or unread peer", arguments: [true, false])
+    func cancelledWithPeer(_ unread: Bool) async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        if unread { await fake.dropDisplayOnSecondPage("P7") }
+        else { await fake.intrude(after: 1, "P7", 3) }
+        await fake.cancelAfterWrite(channel)
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "cancel-peer", changes: two)))
+        #expect(result["state"] as? String == "C")
+        let restoration = try #require(result["restoration"] as? [String: Any])
+        #expect(restoration["outcome"] as? String == (unread ? "outcome_unknown" : "partially_restored"))
+        #expect(statuses(restoration)["P3"] == "restored")
+        #expect(await fake.writes == ["P3", "P3"])
+        #expect(await fake.text("P7") == (unread ? "5.0 dB" : "3.0 dB"))
+    }
+
+    @Test("Unwritten requests and edits between walks survive cancellation and repeated undo",
+          arguments: ["unattempted", "between", "peer"])
+    func reconcileCancelledList(_ timing: String) async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        let peer = timing == "unattempted" ? "P19" : "P7"
+        if timing == "between" { await fake.editBeforeRecovery() }
+        else { await fake.intrude(after: 1, peer, 3) }
+        await fake.cancelAfterWrite(channel)
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "recover", changes: two)))
+        #expect(statuses(result)["P19"] == "not_attempted")
+        if timing == "unattempted" {
+            #expect((result["also_changed"] as? [[String: Any]])?.first?["param"] as? String == peer)
+        }
+        let params = request("Phat FX", key: "recover")
+        let retry = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: params))
+        for receipt in [result, retry] {
+            #expect(receipt["state"] as? String == "C")
+            let restoration = try #require(receipt["restoration"] as? [String: Any])
+            #expect(restoration["outcome"] as? String == "partially_restored")
+            #expect(statuses(restoration)[peer] == "also_changed")
+        }
+        #expect(await fake.text(peer) == "3.0 dB")
+        await fake.turn(peer, to: 5)
+        let reconciled = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: params))
+        #expect((reconciled["restoration"] as? [String: Any])?["outcome"] as? String == "fully_restored")
+        #expect(await fake.writes == ["P3", "P3"])
     }
 
     @Test("a parameter that moved along is named, and undo refuses another insert and an unknown key")

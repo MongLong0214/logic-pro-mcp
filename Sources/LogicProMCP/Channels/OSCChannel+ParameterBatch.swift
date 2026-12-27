@@ -55,6 +55,7 @@ extension OSCChannel {
         var response: String
         var succeeded: Bool
         var raumMix = false
+        var before: [SurfaceValue] = []
 
         // A partial undo may leave work for a later call. It may never reacquire
         // a row already restored or observed in somebody else's hands.
@@ -681,7 +682,7 @@ extension OSCChannel {
         guard !compressor || original != nil else {
             return refuse(operation, "the Compressor circuit could not be identified")
         }
-        var record = AppliedParameters(digest: digest, target: target, originalCircuit: original, written: [], response: "{}", succeeded: false)
+        var record = AppliedParameters(digest: digest, target: target, originalCircuit: original, written: [], response: "{}", succeeded: false, before: before)
         applied[key] = record
         var now = before
         var failure: String?
@@ -767,7 +768,7 @@ extension OSCChannel {
             }
         }
         base["entries"] = rows
-        let requested = Set(checked.compactMap { $0.value?.position })
+        let requested = failure == nil ? Set(checked.compactMap { $0.value?.position }) : Set(record.written.map(\.position))
         if let after {
             let collateral = Self.alsoChanged(before, after, except: requested)
             let unread = Self.unreadPeers(before, after, except: requested)
@@ -781,12 +782,19 @@ extension OSCChannel {
             var extras = stateAExtras(operation, identity: plugin.identity, extras: base)
             extras["write_attempted"] = !record.written.isEmpty
             extras["undo"] = record.written.isEmpty ? NSNull() : ["command": "undo_parameters_verified", "idempotency_key": key] as Any
-            let message = HonestContract.encodeV2StateA(extras: extras)
+            let message = base["unread_peers"] == nil ? HonestContract.encodeV2StateA(extras: extras)
+                : HonestContract.encodeV2StateB(reason: .readbackUnavailable, extras: extras)
             record.response = message; record.succeeded = true; applied[key] = record
             return .success(message)
         }
         // Only what this call wrote goes back, and only where it is still there.
-        let restoration = record.written.isEmpty ? (outcome: "nothing_written", rows: [[String: Any]]()) : await restore(record.written, plugin, original: record.originalCircuit)
+        var restoration = record.written.isEmpty ? (outcome: "nothing_written", rows: [[String: Any]]()) : await restore(record.written, plugin, original: record.originalCircuit, before: record.before)
+        if restoration.outcome == "fully_restored" {
+            if after == nil || base["unread_peers"] != nil { restoration.outcome = "outcome_unknown" }
+            else if let changed = base["also_changed"] as? [[String: Any]], !changed.isEmpty {
+                restoration.outcome = "partially_restored"
+            }
+        }
         base["restoration"] = ["outcome": restoration.outcome, "entries": restoration.rows]
         let settled = ["nothing_written", "fully_restored"].contains(restoration.outcome)
         if settled { record.written = [] } else { record.releaseSettledRows(restoration.rows) }
@@ -888,7 +896,7 @@ extension OSCChannel {
 
     /// Puts written parameters back to their values before, the type first. A value that is neither what was
     /// written nor what was there before belongs to somebody else and stays.
-    func restore(_ written: [WrittenParameter], _ plugin: FocusedPlugin, original: SurfaceValue?, explicit: Bool = false) async -> (outcome: String, rows: [[String: Any]]) {
+    func restore(_ written: [WrittenParameter], _ plugin: FocusedPlugin, original: SurfaceValue?, before: [SurfaceValue], explicit: Bool = false) async -> (outcome: String, rows: [[String: Any]]) {
         var rows: [[String: Any]] = [], undone = 0, unknown = 0
         let isType: (WrittenParameter) -> Bool = {
             OSCParameterTable.entry(plugin: plugin.target.identity, surfaceName: $0.name)?.key == OSCParameterTable.typeKey
@@ -897,6 +905,7 @@ extension OSCChannel {
             return ("outcome_unknown", written.map { ["param": $0.param, "status": "unknown"] })
         }
         let baseline = values
+        var changedPeers = false
         for item in written.filter(isType) + written.filter({ !isType($0) }) {
             var row: [String: Any] = ["param": item.param, "position": item.position, "before": item.before.display ?? NSNull(), "written": item.after.display ?? NSNull()]
             defer {
@@ -942,8 +951,18 @@ extension OSCChannel {
             let attempted = rows.compactMap { row -> Int? in
                 row["write_attempted"] as? Bool == true ? row["position"] as? Int : nil
             }
-            rows += Self.unreadPeers(baseline, last, except: Set(written.map(\.position)))
-            let collateral = Self.alsoChanged(baseline, last, except: Set(attempted))
+            // A later undo cannot adopt an intervening edit as its starting value.
+            let owned = Set(written.map(\.position))
+            let unread = Self.unreadPeers(before, last, except: owned)
+            let unreadPositions = Set(unread.compactMap { $0["position"] as? Int })
+            let missing = unread + Self.unreadPeers(baseline, last, except: owned.union(unreadPositions))
+            rows += missing
+            unknown += missing.count
+            let peers = Self.alsoChanged(before, last, except: owned)
+            changedPeers = !peers.isEmpty
+            rows += peers.map { $0.merging(["status": "also_changed"]) { _, value in value } }
+            let reported = Set(peers.compactMap { $0["position"] as? Int })
+            let collateral = Self.alsoChanged(baseline, last, except: Set(attempted).union(reported))
             if !collateral.isEmpty {
                 rows += collateral.map { $0.merging(["status": "also_changed"]) { _, value in value } }
                 unknown += 1
@@ -959,7 +978,7 @@ extension OSCChannel {
             return ("outcome_unknown", rows)
         }
         if unknown > 0 { return ("outcome_unknown", rows) }
-        if undone == written.count { return ("fully_restored", rows) }
+        if undone == written.count && !changedPeers { return ("fully_restored", rows) }
         return (undone > 0 ? "partially_restored" : "restoration_failed", rows)
     }
 
@@ -1009,12 +1028,19 @@ extension OSCChannel {
                 "idempotency_key": key, "restoration": ["outcome": "nothing_to_undo", "entries": []] as [String: Any],
                 "no_op": true, "write_attempted": false])))
         }
-        let restoration = await restore(record.written, plugin, original: record.originalCircuit, explicit: true)
+        let restoration = await restore(record.written, plugin, original: record.originalCircuit, before: record.before, explicit: true)
         let extras: [String: Any] = ["idempotency_key": key, "restoration": ["outcome": restoration.outcome, "entries": restoration.rows]]
         let attempted = restoration.rows.contains { $0["write_attempted"] as? Bool == true }
         guard restoration.outcome == "fully_restored" else {
             record.releaseSettledRows(restoration.rows)
             applied[key] = record
+            let unread = restoration.rows.filter { $0["status"] as? String == "unread" }
+            if !unread.isEmpty, restoration.rows.allSatisfy({ ["restored", "unread"].contains($0["status"] as? String ?? "") }) {
+                var partial = stateAExtras(operation, identity: plugin.identity, extras: extras)
+                partial["write_attempted"] = attempted
+                partial["unread_peers"] = unread
+                return .success(HonestContract.encodeV2StateB(reason: .readbackUnavailable, extras: partial))
+            }
             return batchFailure(operation, restoration.outcome == "outcome_unknown" ? .readbackUnavailable : .readbackMismatch,
                                 "not every parameter shows its value from before; see restoration", written: attempted,
                                 extras: extras.merging(["target_identity": plugin.identity]) { a, _ in a })

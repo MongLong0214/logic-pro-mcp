@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run under LIVE.lock as for probe_299, on the fixture's first Channel EQ."""
+"""Run under LIVE.lock on the fixture’s first Channel EQ and a fresh Compressor."""
 import hashlib
 import json
 import re
@@ -11,53 +11,129 @@ from recipe_runner import tone
 
 
 points = ["snapshot", "invalid-later-row", "all-bands", "diff", "reset", "undo-reset",
-          "undo-plan", "external-edit", "advice", "key-conflict", "undo-advice", "cancel-after-write", "restart"]
+          "undo-plan", "external-edit", "advice", "key-conflict", "undo-advice", "cancel-after-write", "restart", "cancel-with-edit"]
 
 
-def cancel_partial(it, ref, changes, before, after):
+def cancellation_rows(result, changes, before, after, edited):
+    name = changes[0]["param"]
+    require(result.get("state") == "C" and result.get("success") is False
+            and "cancel" in result.get("hint", "").lower() and result.get("written_count") == 1, result)
+    rows = result["entries"]
+    require(len(rows) == len(changes) and all(
+        row["request_index"] == i and row["param"] == change["param"]
+        and row["status"] == ("applied" if i == 0 else "not_attempted")
+        and row["write_attempted"] is (i == 0) for i, (row, change) in enumerate(zip(rows, changes))), rows)
+    require((rows[0]["control_before"], rows[0]["observed_before"]) == before[name]
+            and (rows[0]["control_after"], rows[0]["observed_after"]) == after[name], rows[0])
+    restoration = result["restoration"]
+    inverse, = [row for row in restoration["entries"] if row["param"] == name]
+    require([(row["param"], row["status"]) for row in restoration["entries"] if row["param"] != name]
+            == ([("Thrs", "also_changed")] if edited else []), restoration)
+    require(restoration["outcome"] == ("partially_restored" if edited else "fully_restored")
+            and inverse["param"] == name and inverse["status"] == "restored" and inverse["write_attempted"] is True
+            and inverse["observed"] == inverse["before"] == before[name][1] and inverse["written"] == after[name][1],
+            restoration)
+    require([row["param"] for row in result["also_changed"]] == (["Thrs"] if edited else []), result["also_changed"])
+
+
+def cancel_partial(it, ref, changes, before, after, slider=None):
+    name = changes[0]["param"]
+    slot = 4 if slider is not None else 9
+    address = f"/3/par{slot}"
+    echo = f" R /3/value{slot} "
     mark = len(trace(it))
+    key = "interrupt-edit" if slider is not None else "interrupt"
     request = it.submit("tools/call", {"name": "logic_plugins", "arguments": {
         "command": "apply_parameters_verified", "params": dict(target_ref=ref, changes=changes,
-                                                              confirmed=True, idempotency_key="interrupt")}})
+                                                              confirmed=True, idempotency_key=key)}})
     end = time.monotonic() + 30
     while time.monotonic() < end:
         events = trace(it)[mark:]
-        first = next((i for i, line in enumerate(events) if " T /3/par9 " in line), None)
-        if first is not None and any(" R /3/value9 " in line and line.split(" R /3/value9 ")[1].strip().startswith("40")
+        first = next((i for i, line in enumerate(events) if f" T {address} " in line), None)
+        if first is not None and any(echo in line and line.split(echo)[1].strip() == after[name][1]
                                      for line in events[first+1:]):
             it.server.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
                                               "params": {"requestId": request, "reason": "probe"}}) + "\n")
             it.server.stdin.flush()
+            if slider is not None:
+                it.ax.perform(slider, "AXIncrement")
             it.note(cancel_sent=request, monotonic_ns=time.monotonic_ns(), trigger=events[first:])
             reply = it.receive(request)
             sent = [line for line in trace(it)[mark:] if re.search(r" T /3/par\d+ ", line)]
             it.note(cancelled=reply, writes_at_reply=sent)
             text = (reply.get("result", {}).get("content") or [{}])[0].get("text", "{}")
             result = json.loads(text)
-            entries = result.get("entries", [])
-            cancelled = reply.get("id") == request and (
-                reply.get("error", {}).get("code") == -32800
-                or (result.get("state") == "C" and result.get("idempotency_key") == "interrupt"
-                    and result.get("write_attempted") is True and result.get("written_count") == 1
-                    and len(entries) == len(changes) > 1 and entries[0].get("param") == "LoCutFrq"
-                    and entries[0].get("write_attempted") is True
-                    and all(e.get("write_attempted") is False for e in entries[1:])
-                    and result.get("restoration", {}).get("outcome") == "fully_restored"))
-            require(cancelled, ("missing cancellation result", request, result.get("state"),
-                                result.get("hint"), "writes", len(sent), sent[:2]))
+            cancellation_rows(result, changes, before, after, slider is not None)
             # A reply can precede shielded cleanup. Wait for the inverse, then verify by a fresh page walk.
             while time.monotonic() < end:
                 writes = [line for line in trace(it)[mark:] if re.search(r" T /3/par\d+ ", line)]
                 if len(writes) >= 2:
                     time.sleep(4)
                     writes = [line.split()[2:] for line in trace(it)[mark:] if re.search(r" T /3/par\d+ ", line)]
-                    require(len(writes) == 2 and all(addr == "/3/par9" and abs(float(raw) - value) < 1e-6
-                            for (addr, raw), value in zip(writes, (after["LoCutFrq"][0], before["LoCutFrq"][0]))), writes)
-                    return mark
+                    require(len(writes) == 2 and all(addr == address and abs(float(raw) - value) < 1e-6
+                            for (addr, raw), value in zip(writes, (after[name][0], before[name][0]))), writes)
+                    return mark, result
                 time.sleep(.05)
             break
         time.sleep(.005)
     raise RuntimeError("no forward write and inverse observed")
+
+
+def cancel_with_edit(it, check):
+    call(it, "plugins.insert_verified", track=0, insert=1, plugin="Compressor", expected_name=it.names["track0"],
+         mode="duplicate_applyback", project_expected_path=str(it.copy))
+    ref = insert_ref(it, 1)
+    before = snapshot(it, ref, 20)
+    changes = [dict(param="Attack", value=5), dict(param="Release", value=160)]
+    apply(it, ref, "edit-reference", changes=changes)
+    after = snapshot(it, ref, 20)
+    require(holds(before, after, {"Attack": 5, "Release": 160}) and after["Attack"] != before["Attack"], after)
+    undo(it, ref, "edit-reference")
+    require(snapshot(it, ref, 20) == before, "Compressor baseline not restored")
+
+    def editors():
+        return [w for w in it.get(it.app(), "AXWindows") if it.get(w, "AXSubrole") == "AXDialog"
+                and it.get(w, "AXTitle") == it.names["track0"] and not it.get(w, "AXModal")
+                and any(it.get(e, "AXRole") == "AXStaticText" and it.get(e, "AXValue") == "Compressor"
+                        for e, _ in it.ax.walk(w, 6))]
+
+    if not editors():
+        strip, = [e for e in it.ax.children(it.mixer_area()) if it.get(e, "AXRole") == "AXLayoutItem"
+                  and it.strip(e)["name"] == it.names["track0"]]
+        button, = [b for g in it.ax.children(strip) if it.get(g, "AXDescription") == "Compressor"
+                   for b in it.ax.children(g) if it.get(b, "AXRole") == "AXButton"
+                   and it.L.matches(it.get(b, "AXDescription"), "pluginSlotOpenControl")]
+        it.ax.perform(button, "AXPress")
+    end = time.monotonic() + 5
+    while not editors() and time.monotonic() < end:
+        time.sleep(.1)
+    editor, = editors()
+    try:
+        slider, = [e for e, _ in it.ax.walk(editor, 12) if it.get(e, "AXRole") == "AXSlider"
+                   and it.get(e, "AXDescription") == "Threshold"]
+        initial = it.get(slider, "AXValue")
+        require(initial is not None, "Threshold unreadable")
+        mark, receipt = cancel_partial(it, ref, changes, before, after, slider)
+        traffic = trace(it)[mark:]
+        first = next(i for i, line in enumerate(traffic) if " T /3/par4 " in line)
+        inverse = next(i for i in range(first + 1, len(traffic)) if " T /3/par4 " in traffic[i])
+        edit = next(line.split(" R /3/value2 ")[1].strip() for line in traffic[first+1:inverse]
+                    if " R /3/value2 " in line and line.split(" R /3/value2 ")[1].strip())
+        control = next(float(line.split(" R /3/par2 ")[1]) for line in traffic[first+1:inverse]
+                       if " R /3/par2 " in line and float(line.split(" R /3/par2 ")[1]) > 0)
+        restored = snapshot(it, ref, 20)
+        require(restored["Thrs"] == (control, edit), ("Threshold edit changed during rollback", control, edit, restored))
+        for row in receipt["also_changed"] + receipt["restoration"]["entries"]:
+            if row["param"] == "Thrs":
+                require((row["control_before"], row["before"]) == before["Thrs"]
+                        and (row["control_after"], row["after"]) == restored["Thrs"], (row, before["Thrs"], restored["Thrs"]))
+        final = it.get(slider, "AXValue")
+        check("cancel-with-edit", final is not None and float(final) > float(initial)
+              and edit != before["Thrs"][1]
+              and restored == dict(before, Thrs=restored["Thrs"]), (edit, restored))
+    finally:
+        if editor in editors():
+            it.ax.perform(it.get(editor, "AXCloseButton"), "AXPress")
 
 
 def reset_reference(it):
@@ -217,7 +293,7 @@ def measure(it, check):
         if "undo-advice" in it.failures:
             require(snapshot(it, ref, 41) == before, "cancellation requires the original EQ")
         require(before["LoCutFrq"] != after["LoCutFrq"], "first cancellation row would be a no-op")
-        mark = cancel_partial(it, ref, changes, before, after)
+        mark, _ = cancel_partial(it, ref, changes, before, after)
         restored = snapshot(it, ref, 41)
         writes = [line for line in trace(it)[mark:] if re.search(r" T /3/par\d+ ", line)]
         check("cancel-after-write", restored == before and len(writes) == 2, writes)
@@ -243,6 +319,9 @@ def measure(it, check):
           and result.get("state") == "C" and result.get("operation") == "logic_plugins.undo_parameters_verified"
           and not writes and held == expected,
           (result, writes))
+
+    with independent(it, "cancel-with-edit"):
+        cancel_with_edit(it, check)
 
 
 if __name__ == "__main__":
