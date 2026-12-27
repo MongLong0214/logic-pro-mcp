@@ -1240,13 +1240,15 @@ actor MCUChannel: Channel {
         await sleep(.milliseconds(50))
         redraw?.fullRow = nil
         guard await target.front(), ChannelRouter.mcuUsePermitted, await pressButton(.assignTrack) else { return Self.pluginRefusal("Track assignment refused") }
-        // Logic 13 overlays the right side with the Track assignment description.
-        // Let it clear before taking the baseline for differential bank redraws.
-        await sleep(.milliseconds(50))
-        for _ in 0..<30 {
+        // The Track assignment overlay can outlive the first two bank presses.
+        // Its eventual removal would invalidate the window between Bank and Select.
+        for _ in 0..<60 {
+            await sleep(.milliseconds(50))
             guard let full = redraw?.fullRow, redraw?.text(0..<56) != full,
                   ChannelRouter.mcuUsePermitted else { break }
-            await sleep(.milliseconds(50))
+        }
+        if let full = redraw?.fullRow, redraw?.text(0..<56) != full {
+            return Self.pluginRefusal("Track assignment did not restore the starting LCD window")
         }
         let strip = track % 8
         let start = await cache.mcuUpperRowSnapshot()
@@ -1277,10 +1279,17 @@ actor MCUChannel: Channel {
         }
         let row = Array(previous.row.utf8)
         redraw = PluginRedraw(selection: SelectionRedraw(original: row, cell: cell, row: row))
-        guard await target.front(), await axReadback?.readSelectedTrack() == anchor,
-              await cache.mcuUpperRowSnapshot() == previous,
-              ChannelRouter.mcuUsePermitted, await pressButton(.select, strip: strip) else {
-            return Self.pluginRefusal("Select precondition changed")
+        guard await target.front() else { return Self.pluginRefusal("Front document changed before Select") }
+        let observedAnchor = await axReadback?.readSelectedTrack()
+        guard observedAnchor == anchor else {
+            return Self.pluginRefusal("Before Select expected AX track \(anchor), observed \(String(describing: observedAnchor))")
+        }
+        let atSelect = await cache.mcuUpperRowSnapshot()
+        guard atSelect == previous else {
+            return Self.pluginRefusal("LCD changed before Select: \(previous) -> \(atSelect)")
+        }
+        guard ChannelRouter.mcuUsePermitted, await pressButton(.select, strip: strip) else {
+            return Self.pluginRefusal("Select press not admitted")
         }
         for _ in 0..<60 {
             guard ChannelRouter.mcuUsePermitted, redraw?.selection?.valid == true else { break }

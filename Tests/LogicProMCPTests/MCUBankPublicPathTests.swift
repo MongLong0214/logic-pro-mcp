@@ -212,6 +212,7 @@ struct MCUBankPublicPathTests {
 private actor PluginSurface862: MCUTransportProtocol {
     enum Fault: CaseIterable, Sendable {
         case changedValue, wrongDocument, switched, split, replacedSlot, lostSlotAfterWrite, restoreFailed
+        case lateTrackOverlay, stuckTrackOverlay
         case nonadjacent, cancelAfterPan, reordered, emptyStart, selectToast, translatedToast, stuckToast, wrongReturn, transientRebank
         case none, duplicate, offscreen, wrongCell, missing, partial, staleInsert, rebank, wrongTrack
         case wrongMixer, stalePage, lostAfterPush, ignoredWrite, assignmentRebank, partialPage
@@ -220,9 +221,17 @@ private actor PluginSurface862: MCUTransportProtocol {
     var recorded: Bool {
         [Fault.selectToast, .translatedToast, .stuckToast, .wrongReturn, .transientRebank].contains(fault)
     }
+    var trackTicks: Int?
     var waitingForName = false
     var ticks = 0
     func tick(_ duration: Duration) async {
+        if let elapsed = trackTicks, duration == .milliseconds(50) {
+            trackTicks = elapsed + 1
+            if elapsed == 39 && fault == .lateTrackOverlay {
+                await draw(String(bank0Row.dropFirst(21).prefix(34)), offset: 21)
+                trackTicks = nil
+            }
+        }
         guard waitingForName, duration == .milliseconds(50) else { return }
         ticks += 1
         guard ticks == 2, fault != .stuckToast else { return }
@@ -279,6 +288,11 @@ private actor PluginSurface862: MCUTransportProtocol {
         if bytes.first == 0xB0 {
             parameterMessages.append(bytes)
             if fault != .ignoredWrite { raw += 1 }
+        } else if bytes == MCUProtocol.encodeButton(.assignTrack, on: true),
+                  fault == .lateTrackOverlay || fault == .stuckTrackOverlay {
+            await draw(bank0Row)
+            await draw("   Channel Strip parameter: Volume", offset: 21)
+            trackTicks = 0
         } else if bytes == bankRightPress {
             bank += 1
             if fault == .changedValue { raw = 241 }
@@ -413,7 +427,9 @@ extension MCUBankPublicPathTests {
             }
             if fault == .stuckToast { #expect(await surface.ticks == 60) }
             if fault == .wrongReturn { #expect(await surface.ticks == 2) }
-            let verified = fault == .none || fault == .selectToast || fault == .translatedToast
+            if fault == .lateTrackOverlay { #expect(body["window_before"] as? String == bank0Row) }
+            if fault == .stuckTrackOverlay { #expect(!(await surface.commands.contains(bankRightPress))) }
+            let verified = fault == .none || fault == .selectToast || fault == .translatedToast || fault == .lateTrackOverlay
             if verified || fault == .ignoredWrite || fault == .restoreFailed || fault == .lostSlotAfterWrite {
                 #expect(sent == [[0xB0, 0x12, 1]], "\(body)")
                 let last = recorded ? "T00016 T00017 T00018 T00019 T00020 T00021 T00022 T00023 "
