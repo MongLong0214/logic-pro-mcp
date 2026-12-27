@@ -395,9 +395,26 @@ enum ControlSelection {
             // known probe state, never an unrelated selection made during the operation.
             let atTarget = now.rail == [index] && now.mixer == [index]
             let partial = probed && now.rail == tracks && now.mixer == tracks && tracks.count == 1
-            guard atTarget || partial, !mixer.selected.isEmpty,
-                  mixer.selected.count > 1 || mixer.selected == tracks else { return false }
+            guard atTarget || partial, !mixer.selected.isEmpty else { return false }
+            // Keep the aligned fast path. An offset singleton must be
+            // the original shared strip before it may be written back.
+            func sharedInverse() -> Pairing? {
+                guard tracks.count == 1, let row = tracks.first, mixer.selected.count == 1,
+                      let pair = Pairing(runtime, row), pair.sharedPeers(row) != nil,
+                      pair.labels.indices.filter({ pair.labels[$0] == pair.names[row] }) == mixer.selected,
+                      pair.safe() != nil, let current = live(),
+                      pair.start.rows == current.rail, pair.start.strips == current.mixer else { return nil }
+                return pair
+            }
+            let offset = mixer.selected.count == 1 && mixer.selected != tracks
+            if offset {
+                guard let pair = sharedInverse(), pair.start.rows == now.rail, pair.start.strips == now.mixer else { return false }
+            }
             if set(mixer.selected, expectingRail: tracks) { return true }
+            if let inverse = sharedInverse(), inverse.start.strips == mixer.selected {
+                return inverse.restoreSharedHeader(inverse.index)
+            }
+            if offset { return false }
             if let after = live(), after.rail != [index] || after.mixer != [index] { _ = set([index]) }
             return false
         }
@@ -1117,20 +1134,57 @@ extension ControlSelection {
             return now == home || (start.strips.isEmpty && now == start)
         }
 
+        // The caller has checked safe() on the sole candidate strip. A
+        // different strip or a third header ends custody immediately.
+        private func directHeader(_ row: Int, renamed: Bool = false) -> State? {
+            let header = rail.headers[row]
+            if !AXHelpers.performAction(header, kAXPressAction, runtime: runtime.ax),
+               sample(renamed: renamed)?.0 == expected {
+                guard safe(renamed) != nil else { return nil }
+                _ = AXHelpers.setAttribute(rail.rail, kAXSelectedChildrenAttribute, [header] as CFArray, runtime: runtime.ax)
+            }
+            var reading: State?
+            let confirmed = ReadbackPoll.until(bound: 400_000, step: 10_000, confirm: false) {
+                let previous = reading
+                if AXHelpers.controlLookupStopped { reading = nil; return true }
+                reading = sampleOnce(renamed: renamed, polling: true)?.0
+                guard let state = reading else { return false }
+                if state.strips != expected.strips || (state.rows != [row] && state.rows != expected.rows) { return true }
+                return state.rows == [row] && previous == state
+            }
+            if reading == expected { return expected }
+            guard confirmed, reading == State(rows: [row], strips: expected.strips) else { return nil }
+            return reading
+        }
+
+        func restoreSharedHeader(_ row: Int, renamed: Bool = false) -> Bool {
+            guard expected.rows.count == 1, let peer = expected.rows.first,
+                  sharedPeers(row)?.contains(peer) == true,
+                  expected.strips.count == 1, labels.indices.filter({ labels[$0] == names[row] }) == expected.strips,
+                  safe(renamed) != nil, let end = directHeader(row, renamed: renamed),
+                  end.rows == [row] else { return false }
+            return sample(renamed: renamed)?.0 == end
+        }
+
         func restore(renamed: Bool = false) -> Bool {
             if expected == start { return sample(renamed: renamed)?.0 == start }
             guard let home else { return true }
             if home != initialHome { return sample(renamed: renamed)?.0 == home }
             guard let live = safe(renamed) else { return false }
-            _ = AXHelpers.setAttribute(live.owner, kAXSelectedChildrenAttribute,
+            let accepted = AXHelpers.setAttribute(live.owner, kAXSelectedChildrenAttribute,
                 home.strips.map { live.strips[$0] } as CFArray, runtime: runtime.ax)
-            var restored = false
+            var landed: State?
             _ = ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
                 if AXHelpers.controlLookupStopped { return true }
-                restored = sampleOnce(renamed: renamed)?.0 == home
-                return restored
+                landed = sampleOnce(renamed: renamed)?.0
+                return landed == home
             }
-            return restored
+            if landed == home { return true }
+            guard accepted, let landed, landed.strips == home.strips, home.rows.count == 1,
+                  let row = home.rows.first else { return false }
+            var inverse = self
+            inverse.expected = landed
+            return inverse.restoreSharedHeader(row, renamed: renamed)
         }
 
         func select() -> ChannelResult {
@@ -1221,26 +1275,11 @@ extension ControlSelection {
                 ControlSelection.regions?.capture(runtime)
                 guard pair.safe(entering: !attempted) != nil else { return changed(attempted) }
                 attempted = true
-                let header = rail.headers[index]
-                if !AXHelpers.performAction(header, kAXPressAction, runtime: runtime.ax), sample()?.0 == pair.expected {
-                    guard pair.safe() != nil else { return changed(true) }
-                    _ = AXHelpers.setAttribute(rail.rail, kAXSelectedChildrenAttribute, [header] as CFArray, runtime: runtime.ax)
-                }
-                var reading: State?
-                let confirmed = ReadbackPoll.until(bound: 400_000, step: 10_000, confirm: false) {
-                    let previous = reading
-                    if AXHelpers.controlLookupStopped { reading = nil; return true }
-                    reading = sampleOnce(renamed: false, polling: true)?.0
-                    guard let state = reading else { return false }
-                    if state.strips != pair.expected.strips || (state.rows != [index] && state.rows != pair.expected.rows) { return true }
-                    return state.rows == [index] && previous == state
-                }
-                guard let state = reading else { return changed(true) }
-                if confirmed, state.rows == [index], state.strips == pair.expected.strips {
+                guard let state = pair.directHeader(index) else { return pair.changed(true) }
+                if state.rows == [index] {
                     pair.expected = state
                     return success()
                 }
-                guard state == pair.expected else { return changed(true) }
             }
             guard pair.restore() else { return changed(true) }
             if candidates.count == 1, pair.expected == start, !shared {

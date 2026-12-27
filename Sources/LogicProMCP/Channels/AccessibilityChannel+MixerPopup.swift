@@ -403,6 +403,7 @@ extension AccessibilityChannel {
                 return refusing("The Mixer's original view did not read.", false)
             }
             let rail = ToggleSelection(runtime: runtime)
+            let document = try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get()
             let selected: [AXUIElement]? = AXHelpers.getAttribute(binding.mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax)
             let saved = selected?.compactMap { SelectedStrip($0, runtime: runtime.ax) }
             // Replaying a divergent Undo group would add tracks to the rail.
@@ -432,7 +433,8 @@ extension AccessibilityChannel {
             let restored = await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
                 await Task {
                     if !(await view.reach(before, restoring: true)) { _ = await view.reach(before, restoring: true) }
-                    let selected = await whole.restoreSelection(deletedBus: deletedBus, allowWrite: !preview && !divergent)
+                    let selected = await whole.restoreSelection(deletedBus: deletedBus, allowWrite: !preview && !divergent,
+                                                                rail: rail, document: document)
                     let both = selected && (rail.map { original in
                         ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
                             original.current(on: original.rail, runtime: runtime) == original.selected
@@ -451,10 +453,12 @@ extension AccessibilityChannel {
         }
 
         // Never turn an expired AX handle into an instruction to clear the selection.
-        private func restoreSelection(deletedBus: Int?, allowWrite: Bool) async -> Bool {
+        private func restoreSelection(deletedBus: Int?, allowWrite: Bool, rail: ToggleSelection?,
+                                      document: String?) async -> Bool {
             guard let selection else { return false }
             let ax = view.runtime.ax
             var attempted = false
+            var acknowledged = false
             return await poll(view.timing.popup, every: view.timing.poll) { () -> Bool? in
                 guard let current = rebound(), let live = current.strips(runtime: ax),
                       let now: [AXUIElement] = AXHelpers.getAttribute(current.mixer, kAXSelectedChildrenAttribute as String, runtime: ax) else { return nil }
@@ -468,11 +472,27 @@ extension AccessibilityChannel {
                     guard matches.count == 1, !wanted.contains(where: { CFEqual($0, matches[0]) }) else { return nil }
                     wanted.append(matches[0])
                 }
-                if now.count == wanted.count && wanted.allSatisfy({ item in now.contains { CFEqual(item, $0) } }) { return true }
+                if now.count == wanted.count && wanted.allSatisfy({ item in now.contains { CFEqual(item, $0) } }) {
+                    // Only our own inverse can authorize a second step. The
+                    // caller verifies the original rail independently as well.
+                    if acknowledged, wanted.count == 1, let rail, let document,
+                       let row = rail.selected.firstIndex(of: true), rail.selected.lastIndex(of: true) == row,
+                       let states = rail.current(runtime: view.runtime), states != rail.selected,
+                       let pair = ControlSelection.Pairing(view.runtime, row),
+                       pair.mixer.document == document, CFEqual(pair.mixer.window, window), CFEqual(pair.mixer.owner, current.mixer),
+                       CFEqual(pair.rail.rail, rail.rail), pair.rail.selected == states,
+                       rail.headers.elementsEqual(pair.rail.headers, by: { CFEqual($0, $1) }),
+                       pair.start.strips.count == 1, CFEqual(pair.mixer.strips[pair.start.strips[0]], wanted[0]) {
+                        _ = pair.restoreSharedHeader(row)
+                        guard let end = pair.sample() else { return false }
+                        return end.0.strips == pair.start.strips
+                    }
+                    return true
+                }
                 guard allowWrite else { return false }
                 if !attempted {
                     attempted = true
-                    _ = AXHelpers.setAttribute(current.mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: ax)
+                    acknowledged = AXHelpers.setAttribute(current.mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: ax)
                 }
                 return nil
             } == true

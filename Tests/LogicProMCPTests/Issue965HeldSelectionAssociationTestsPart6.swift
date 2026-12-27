@@ -899,10 +899,10 @@ extension Issue965HeldSelectionAssociationTests {
     @Test("A partial inspection uses the Mixer, never twin order or an acknowledged rail write",
           arguments: ["twins", "shared", "shared_header", "three", "rail_only", "reserve", "output", "hidden", "ignored", "user", "inert", "inverse",
                       "write", "write_ignored", "write_selected", "write_cancel", "write_unread", "write_lost_regions",
-                      "write_shared", "write_retry", "selected_duplicate", "header_first"])
+                      "write_shared", "write_retry", "selected_duplicate", "header_first", "return_shared", "return_ignored"])
     func mixerReportChallenge(scenario: String) async throws {
         let names = scenario == "three" ? ["Anchor", "Twin", "Shared", "Shared", "Twin", "End", "Shared"] : scenario == "selected_duplicate" ? ["Anchor", "B", "C", "D", "E", "End"]
-            : ["Anchor", "Twin", "Shared", scenario == "write_shared" ? "Anchor" : "Shared", "Twin", "End"]
+            : ["Anchor", "Twin", "Shared", (scenario == "write_shared" || scenario.hasPrefix("return_")) ? "Anchor" : "Shared", "Twin", "End"]
         let labels = scenario == "three" ? ["Anchor", "End", "Twin", "Shared", "Twin", "Master", "Out"] : scenario == "selected_duplicate" ? names + ["Anchor"] : ["Anchor", "End", "Twin", scenario == "inert" ? "Twin" : (scenario == "output" ? "Output" : "Shared"),
                       "Twin", ["output", "inert"].contains(scenario) ? "Shared" : (scenario == "hidden" ? "Hidden" : "Master")]
         let f = try Fixture(withViewport: true, trackCount: names.count, extraMixerStrips: labels.count - names.count)
@@ -918,7 +918,7 @@ extension Issue965HeldSelectionAssociationTests {
         configureTracksViewMixerOrder(f) { index in
             if scenario == "selected_duplicate" { return index < names.count ? index : nil }
             switch index {
-            case 0: return 0
+            case 0: return scenario.hasPrefix("return_") ? 3 : 0
             case 1: return 5
             case 2: return 4
             case 4: return 1
@@ -936,6 +936,14 @@ extension Issue965HeldSelectionAssociationTests {
                 if scenario == "rail_only" { return }
                 f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[3]])
                 f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[3])
+            }
+        }
+        if scenario == "return_shared" {
+            f.routingSelection = { index in
+                guard index == 0 else { return }
+                for (i, header) in f.headers.enumerated() {
+                    f.builder.setAttribute(header, kAXSelectedAttribute as String, i == 0)
+                }
             }
         }
         let ordinary = f.mixerSelection
@@ -995,6 +1003,19 @@ extension Issue965HeldSelectionAssociationTests {
             let population = SessionPopulationObservation.FreshPopulation(project: nil, tracks: tracks, strips: rows,
                 fileTrackCount: names.count, beganAt: Date(), endedAt: Date(), stable: true,
                 mixerPresentation: .init(mode: scenario == "shared" ? "tracks" : "all"))
+            if scenario.hasPrefix("return_") {
+                let found = await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                    allHeldHeaders: true, challengePopulation: population, reportCandidates: [1: [5]])
+                #expect(mixerSelectedChildIndex(f) == 0)
+                if scenario == "return_shared" {
+                    #expect(held.effects.restoration == "restored")
+                    #expect(selectedHeaders(f) == [true, false, false, false, false, false])
+                } else {
+                    #expect(found.isEmpty && held.effects.restoration != "restored")
+                    #expect(selectedHeaders(f) == [false, false, false, true, false, false])
+                }
+                return
+            }
             let passive = try #require(held.reportPairs(population, navigating: true, anchorsOnly: true))
             if scenario == "selected_duplicate" {
                 #expect(passive.count == 5)

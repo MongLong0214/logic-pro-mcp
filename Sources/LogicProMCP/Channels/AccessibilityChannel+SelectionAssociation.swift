@@ -2774,6 +2774,30 @@ extension AccessibilityChannel {
                     if !effects.changed.contains("mixer_selection") { effects.changed.append("mixer_selection") }
                     guard retainMixerViewportAfterOwnedAction() else { return false }
                     let current = permitsRead() && !stop()
+                    // The original strip may return its primary owner. Only
+                    // the exact retained child and a matching sibling permit
+                    // the header inverse. Keep the full held-selection guard.
+                    if index == originalIndex, selectedIndex != index, accepted, current,
+                       let originalSelectedChild, CFEqual(candidate, originalSelectedChild),
+                       case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: headers[index], runtime: logic.ax),
+                       !name.isEmpty,
+                       case .success(let peer?) = AXValueExtractors.extractTrackNameResult(from: headers[selectedIndex], runtime: logic.ax),
+                       peer == name, AXPluginInstanceIdentity.stripName(candidate, runtime: logic.ax) == name,
+                       strips.allSatisfy({ strip in
+                           if CFEqual(strip, candidate) { return true }
+                           guard case .success(let label) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: logic.ax)
+                           else { return false }
+                           return label != name
+                       }), logic.modifiersDown().isEmpty {
+                        settlingSelection = false
+                        let press = AccessibilityChannel.canPressTrackHeader(headers[index], at: index, runtime: logic, sharedChallenge: true)
+                        guard await select(index, referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop,
+                                           headerOnly: true, pressHeader: press),
+                              expectedIndex == index, expectedSelectedChild.map({ CFEqual($0, candidate) }) == true,
+                              selectedChildCustodyMatches(), permitsRead() else { return false }
+                        verified = true
+                        return true
+                    }
                     if owners != nil && !changed { return false }
                     if owners?.contains(selectedIndex) ?? (selectedIndex == index), accepted, current {
                         verified = true
