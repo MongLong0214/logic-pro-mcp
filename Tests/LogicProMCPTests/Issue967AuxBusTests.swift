@@ -81,6 +81,7 @@ private final class FakeMixer: @unchecked Sendable {
     var noSideChainPlugin: String?
     var firstOpenDoesNothing = false
     var redrawOpenButton = false
+    var redrawSideSelector = false
     var replaceInsertOnOpen = false
     var insertPresses = 0
     private var clipped: [(item: AXUIElement, input: AXUIElement, output: AXUIElement)] = []
@@ -540,13 +541,23 @@ private final class FakeMixer: @unchecked Sendable {
         b.setAttribute(popup, kAXHelpAttribute as String, "사이드 체인 팝업 메뉴. 사이드 체인 소스를 선택합니다.")
         b.setAttribute(popup, kAXValueAttribute as String, "내부")   // stays, as Logic's does
         let names = [plugin, track].map { name in let text = make(kAXStaticTextRole as String); b.setAttribute(text, kAXValueAttribute as String, name); return text }
-        on(popup) { [unowned self] _ in
-            let echo = sideChain == "내부" ? [] : [(sideChain, [String]())]
-            openMenu(under: popup, echo + [("내부", [])] + sideChainEntries, mark: sideChain) { title in
-                if !self.deaf { self.sideChain = title }
-                if self.loseOriginalAfterSelection { self.sideChainEntries.removeAll { $0.0 == "버스" } }
+        func bindSelector(_ popup: AXUIElement) {
+            on(popup) { [unowned self] _ in
+                let echo = sideChain == "내부" ? [] : [(sideChain, [String]())]
+                openMenu(under: popup, echo + [("내부", [])] + sideChainEntries, mark: sideChain) { title in
+                    if !self.deaf { self.sideChain = title }
+                    if self.redrawSideSelector {
+                        let next = self.make(kAXPopUpButtonRole as String)
+                        self.b.setAttribute(next, kAXHelpAttribute as String, "사이드 체인 팝업 메뉴. 사이드 체인 소스를 선택합니다.")
+                        self.b.setAttribute(next, kAXValueAttribute as String, "내부")
+                        bindSelector(next)
+                        self.b.setChildren(editor, self.b.makeAXRuntime().children(editor).map { CFEqual($0, popup) ? next : $0 })
+                    }
+                    if self.loseOriginalAfterSelection { self.sideChainEntries.removeAll { $0.0 == "버스" } }
+                }
             }
         }
+        bindSelector(popup)
         b.setAttribute(editor, kAXCloseButtonAttribute as String, close)
         on(close) { [unowned self] _ in b.setAttribute(app, kAXWindowsAttribute as String, [window]) }
         b.setChildren(editor, [close, make(kAXCheckBoxRole as String, "바이패스")] + (hasSideChain && plugin != noSideChainPlugin ? [popup] : []) + names)
@@ -2201,6 +2212,15 @@ struct Issue291SideChainTests {
         #expect(result["state"] as? String == "A")
         let source = try #require(result[writing ? "after" : "source"] as? [String: Any])
         #expect(source["kind"] as? String == (writing ? "input" : "none"))
+        #expect(!f.editorIsOpen)
+    }
+
+    @Test func sideChainReopensTheRedrawnSelectorOnTheSameInsert() async throws {
+        let f = FakeMixer()
+        f.redrawSideSelector = true
+        let result = try await run(f, ["source": "input:1", "expected_current": "none"])
+        #expect(result["state"] as? String == "A")
+        #expect((result["after"] as? [String: Any])?["kind"] as? String == "input")
         #expect(!f.editorIsOpen)
     }
 

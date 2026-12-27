@@ -246,7 +246,7 @@ extension Issue965HeldSelectionAssociationTests {
             b.setChildren(f.strips[1], originalChildren + (freshEmpty == nil ? originalSend : [originalSend[0]]))
             if freshEmpty != nil { b.setActionNames(originalSend[0], [kAXPressAction as String]) }
             // #1618: a padded all-empty source; Logic fills the last empty row.
-            if freshEmpty == "padded_source" { b.setChildren(f.strips[1], originalChildren + [extraSend[0], originalSend[0]]) }
+            if freshEmpty == "padded_source" || freshEmpty == "wrong_empty_ordinal" { b.setChildren(f.strips[1], originalChildren + [extraSend[0], originalSend[0]]) }
             if freshEmpty == "occupied" { b.setChildren(f.strips[1], originalChildren + originalSend) }
             let peerChildren = b.makeAXRuntime().children(f.strips[0])
             if modePeerBoundary != nil || freshEmpty?.hasPrefix("peer_") == true || ["calibrate_late_target", "late_target"].contains(freshEmpty ?? "") {
@@ -2853,6 +2853,7 @@ extension Issue965HeldSelectionAssociationTests {
                     var prepared: [String: Value] = ["target_ref": .string(reference.rawValue), "ordinal": .int(0),
                         "destination": .object(["kind": .string("stereo_output")]),
                         "expected_current": .object(["kind": .string("no_send")]), "replace_existing": .bool(false)]
+                    if freshEmpty == "padded_source" { prepared["ordinal"] = .int(1) }
                     if freshEmpty == "wrong_target" { prepared["target_ref"] = .string(try #require(capture.mixerReference(at: 0)).rawValue) }
                     if freshEmpty == "wrong_project" { prepared["project_ref"] = .string("prj_foreign") }
                     if freshEmpty == "expired_pair" { f.expireRetainedCapture = true }
@@ -2892,7 +2893,7 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     let params = prepared
                     let slots = try #require(AXLogicProElements.sendSlotObservations(in: f.strips[1], runtime: f.logic().ax))
-                    if freshEmpty != "padded_source" && freshEmpty != "occupied" { #expect(slots.count == 1 && slots[0].state == .observedEmpty) }
+                    if freshEmpty != "padded_source" && freshEmpty != "wrong_empty_ordinal" && freshEmpty != "occupied" { #expect(slots.count == 1 && slots[0].state == .observedEmpty) }
                     #expect(f.routingRemovedSend == nil && f.routingDestinationPresses == 0)
                     if let creationSaga {
                         try await assertFreshCreationSaga(creationSaga, fixture: f, cache: cache, registry: registry,
@@ -2923,6 +2924,24 @@ extension Issue965HeldSelectionAssociationTests {
                     #expect(body["state"] as? String == "A", "Actual registered fresh-empty creation: \(sharedToolText(result))")
                     #expect(f.routingDestinationPresses == 1)
                     #expect(f.routingRemovedSend == nil, "Fresh creation never forges a removed-send capsule")
+                    if freshEmpty == "observed" {
+                        let inverse = try #require(body["inverse"] as? [String: Any])
+                        let args = try #require(inverse["params"] as? [String: Any])
+                        let id = try #require(args["inverse_id"] as? String)
+                        let ordinal = try #require(args["ordinal"] as? Int)
+                        let doc = try #require(b.attributeValue(f.window, kAXDocumentAttribute as String) as? String)
+                        let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer, strip: replacement, document: doc)
+                        let ax = f.logic().ax
+                        var retained: SendRemovalSagaAdapter.RequiredBeforeState?
+                        let allowed = AccessibilityChannel.RoutingInverse.permits(
+                            ["inverse_id": id, "send_ordinal": String(ordinal), "expected_current": "stereo_output",
+                             "destination": "no_send"], command: "set_send_output_verified", owner: owner,
+                            runtime: ax, retain: { retained = $0 })
+                        #expect(allowed)
+                        let state = try #require(retained)
+                        #expect(!state.nonRoutingChecks.isEmpty)
+                        #expect(state.footprint == AXLogicProElements.sendSlotObservations(in: replacement, runtime: ax))
+                    }
                     return
                 }
                 try await runFreshEmptyPhase()

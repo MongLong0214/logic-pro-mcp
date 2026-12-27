@@ -210,14 +210,14 @@ extension AccessibilityChannel {
             extras["reference_reread_required"] = true
             extras["source_renewal"] = before.inputRenewal?.pair.source
         }
-        guard let heldInput = before.inputSlot, heldInput.owner.matches(owner),
+        guard let checkedInput = before.inputSlot, checkedInput.owner.matches(owner),
               let population = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: owner.mixer, runtime: runtime.ax) else {
             return refuseAfterRead(.staleTargetReference, "The checked input has no current physical source/control binding.")
         }
         extras["strip_count_before"] = population.strips.count
         let inverseProtection: ChangedInputObservation?
         if let ownedInverse {
-            guard ownedInverse.current.strip.matches(owner), ownedInverse.control.matches(heldInput),
+            guard ownedInverse.current.strip.matches(owner), ownedInverse.control.matches(checkedInput),
                   ownedInverse.sink == sink, ownedInverse.permits() else {
                 return refuseAfterRead(.staleTargetReference, "The original changed input control is no longer current.")
             }
@@ -241,6 +241,20 @@ extension AccessibilityChannel {
         guard renewedOutput.assignment == sink else {
             return refuseAfterRead(.routingDependencyUnknown, "The current receiver's checked physical output changed during input acquisition.")
         }
+        // The intervening output popup can redraw the input as well.
+        guard let returned = routingControlAfterMenu(ownerCurrent: {
+            owner.currentIndex(runtime: runtime) != nil
+        }, resolve: {
+            let slot = AXLogicProElements.inputSlotRead(in: owner.strip, runtime: runtime.ax)
+            guard case .source(let label) = slot.reading,
+                  label.utf8.elementsEqual(checkedInput.source.utf8) else { return nil }
+            return slot.control
+        }, endpointMatches: { control in
+            AXHelpers.getDescription(control, runtime: runtime.ax)?.utf8.elementsEqual(checkedInput.source.utf8) == true
+        }) else {
+            return refuseAfterRead(.staleTargetReference, "The checked input changed during output inspection.")
+        }
+        let heldInput = AXMixerInputSlotBinding(owner: owner, control: returned, source: checkedInput.source)
         @Sendable func sinkStillCurrent(_ source: AXMixerStripBinding.Binding) -> Bool {
             guard let label = AXLogicProElements.outputSlotDestination(in: source.strip, runtime: runtime.ax),
                   OutputAssignment.observed(slotLabel: label) == sink,
@@ -301,6 +315,14 @@ extension AccessibilityChannel {
             return refuseAfterRead(.routingDependencyUnknown, "The source must remain a stopped physical-output sink with every send observed empty.")
         }
         if observed == .bus(destination) {
+            let deciding = await AXMixerStripBinding.$current.withValue(owner) {
+                await getInputBusObservation(runtime: runtime, timing: timing,
+                    requiringOriginalInputControl: heldInput, observingPeerHeaders: [])
+            }
+            guard deciding.assignment == .bus(destination), let current = deciding.inputSlot,
+                  current.owner.matches(owner), sinkStillCurrent(owner), owner.currentIndex(runtime: runtime) != nil else {
+                return refuseAfterRead(.staleSnapshot, "The deciding input menu did not confirm the requested bus.")
+            }
             extras["after"] = OutputAssignment.bus(destination).json; extras["changed"] = false
             extras["verify_source"] = "ax_input_menu_checkmark"
             return finishVerifiedInput(extras, restoring: restoreInputSelection)

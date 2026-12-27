@@ -34,6 +34,41 @@ struct Issue291OwnedInputBusMenuTests {
         f.b.setChildren(f.root,[echo,noInput,input,bus])
         return Prepared(f:f,echo:echo,leaf:leaf,inputLeaf:inputLeaf)
     }
+    @Test(arguments: ["input", "output"], ["once", "twice", "changed", "duplicate", "strip"])
+    func routingViewRedrawnAfterCancel(kind: String, fault: String) async throws {
+        let f = try kind == "input" ? prepare(256).f : Issue291PhysicalStripReferenceTests.Fixture()
+        defer { f.afterCancel = nil; f.removeBundle() }
+        let input = kind == "input"
+        let label = input ? "Bus 256" : "Stereo Output"
+        let help = input ? "Input slot. Choose the channel strip input source." : "Output slot. Choose the channel strip output."
+        let children = f.logic.ax.children(f.strips[0])
+        f.afterCancel = {
+            for n in 0..<(fault == "twice" ? 2 : 1) {
+                let view = f.b.element(291_960 + n)
+                f.b.setButton(view, description: fault == "changed" ? "Bus 9" : label, help: help,
+                    x: 0, y: 150, width: 60, height: 20)
+                f.b.setChildren(view, [])
+                let rows = children.map { CFEqual($0, f.outputs[0]) ? view : $0 }
+                f.b.setChildren(f.strips[0], rows + (fault == "duplicate" ? [f.outputs[0]] : []))
+                if fault == "strip" {
+                    let other = f.b.element(291_967)
+                    f.b.setRole(other, kAXLayoutItemRole as String)
+                    f.b.setChildren(other, rows)
+                    f.b.setChildren(f.mixer, [other, f.strips[1]])
+                }
+            }
+        }
+        let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
+            strip: f.strips[0], document: f.bundle.absoluteString)
+        let result = await AXMixerStripBinding.$current.withValue(owner) {
+            if input { return await AccessibilityChannel.getInputBusObservation(runtime: f.logic, timing: .immediate).result }
+            return await AccessibilityChannel.getOutputVerified(params: [:], runtime: f.logic, timing: .immediate)
+        }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(f.mutations.contains { $0.1 == kAXCancelAction as String })
+        #expect(body["state"] as? String == (["once", "twice"].contains(fault) ? "A" : "C"))
+    }
+
     private func read(_ p: Prepared, document: String? = nil) async -> ChannelResult {
         let f=p.f
         let binding=AXMixerStripBinding.Binding(window:f.window,mixer:f.mixer,strip:f.strips[0],document:document ?? f.bundle.absoluteString)
@@ -1128,6 +1163,29 @@ struct Issue291OwnedInputBusMenuTests {
         #expect(body["popup_menu_state"] as? String == "closed")
         let write: Bool = try #require(body["write_attempted"] as? Bool)
         #expect(!write)
+    }
+
+    @Test func inspectRetainsRedrawnInputSlot() async throws {
+        let f = try prepare(256).f
+        defer { f.afterCancel = nil; f.removeBundle() }
+        let view = f.b.element(291_960)
+        f.b.setButton(view, description: "Bus 256", help: "Input slot. Choose the channel strip input source.",
+            x: 0, y: 150, width: 60, height: 20)
+        f.b.setChildren(view, [])
+        let rows = f.logic.ax.children(f.strips[0]).map { CFEqual($0, f.outputs[0]) ? view : $0 }
+        f.afterCancel = { f.b.setChildren(f.strips[0], rows) }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        let fresh = try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            try await f.channel().readFreshSessionPopulation(request: .init(domains: [.routing],
+                allowUINavigation: true), fileReader: .unavailable, stoppingWhen: { false })
+        }
+        #expect(fresh.stable)
+        #expect(fresh.checkedInputs.count == 1)
+        let slot = try #require(fresh.strips?.first?.inputSlotBinding)
+        #expect(CFEqual(slot.control, view))
     }
 
     @Test("Routing inspection publishes only its owned checked bus input", arguments: [1, 256], [false, true])

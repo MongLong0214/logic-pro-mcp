@@ -113,10 +113,18 @@ class Probe291Tests(unittest.TestCase):
             probe.prepare_peer_input(it, 2)
             self.assertEqual(presses, ["input", "item"])
 
+    def test_hidden_receiver_cannot_be_dropped_or_duplicated(self):
+        names = ["peer", "hidden"]
+        rows = [dict(name=n, mixer_strip_ref="mix_" + n) for n in names]
+        matches = lambda observed: probe.matches_receivers(rows, names, names, observed)
+        self.assertTrue(matches(["mix_hidden", "mix_peer"]))
+        self.assertFalse(matches(["mix_peer"]))
+        self.assertFalse(matches(["mix_peer", "mix_peer"]))
+
     def test_live_census_moves_occupied_row_and_rejects_stale_ordinals(self):
         empty = dict(AXRole="AXButton", kind="send")
         group = dict(AXRole="AXGroup", kind="other", children=[
-            dict(AXRole="AXCheckBox", AXDescription="pluginBypassControl")])
+            dict(AXRole="AXCheckBox", AXDescription="pluginBypassControl", AXValue=0)])
         it = SimpleNamespace(ax=SimpleNamespace(children=lambda node: node["children"]),
                              L=SimpleNamespace(matches=lambda a, b: a == b),
                              get=lambda node, key: node.get(key),
@@ -124,8 +132,12 @@ class Probe291Tests(unittest.TestCase):
         slots = [dict(ordinal=i, state="observed_empty") for i in range(3)]
         with patch.object(probe, "strip", return_value=dict(children=[empty] * 3)):
             self.assertEqual(probe.send_ordinal(it, slots, True), 2)
+        unread = dict(AXRole="AXGroup", kind="other", children=[dict(AXRole="AXButton")])
+        with patch.object(probe, "strip", return_value=dict(children=[empty, unread])):
+            with self.assertRaisesRegex(RuntimeError, "unread Send group"):
+                probe.empty_sends(it)
         for count in (1, 2):
-            with patch.object(probe, "strip", return_value=dict(children=[empty] * count + [group])):
+            with patch.object(probe, "strip", return_value=dict(children=[empty] * count + [group, dict(AXRole="AXSlider", kind="sendLevel")])):
                 live = slots[:count] + [dict(ordinal=count, state="occupied_known_destination")]
                 self.assertEqual(probe.send_ordinal(it, live), count)
                 with self.assertRaises(RuntimeError):

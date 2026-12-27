@@ -1777,10 +1777,8 @@ extension AccessibilityChannel {
                 : "This strip reads a bus as its input, and the strip at index \(ordinal), which the "
                     + "check had to follow from Bus \(number), did not say where its signal goes (\(part))"
             let facts: [String: Any] = ["dependency_strip": ordinal, "dependency_unread": part]
-            // A reachable receiver with an unresolved output or Send could return to the source.
-            guard ordinal != index, part == "input", report != nil else { return .refused(.routingDependencyUnknown, unread, facts) }
-            diagnostics.merge(facts) { _, new in new }
-            unverified(unread, &diagnostics)
+            // A bus-fed source needs the complete reachable return path.
+            return .refused(.routingDependencyUnknown, unread, facts)
         }
         // A bus needs a receiver that already exists: Logic creates an aux for an unused bus, and
         // this operation has no creation authority (#967). An input that did not read is listed,

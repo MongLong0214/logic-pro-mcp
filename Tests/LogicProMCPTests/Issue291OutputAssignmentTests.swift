@@ -146,6 +146,7 @@ private final class R2Fixture: @unchecked Sendable {
         /// Strip 0's input. A bus here is what lets an output assignment close a loop.
         var sourceInput = "Input 1"
         var thirdInput: String?
+        var thirdOutput: String?
         var auxInput: String?
         var auxOutput: String?
         var auxSend = AuxSend.none
@@ -242,7 +243,7 @@ private final class R2Fixture: @unchecked Sendable {
         outputButton = audioOutput
         let (aux, _) = strip(name: "Aux 1", output: options.auxOutput ?? language.stereoOutput,
                              input: options.auxInput ?? language.bus(1), send: options.auxSend)
-        let (stereoOut, _) = strip(name: "Stereo Out", output: nil, input: options.thirdInput)
+        let (stereoOut, _) = strip(name: "Stereo Out", output: options.thirdOutput, input: options.thirdInput)
         strips = [audio, aux, stereoOut]
         b.setChildren(mixer, strips)
         let rail = make(role: kAXGroupRole as String, description: "트랙 헤더")
@@ -1153,6 +1154,18 @@ func unreadPeerAllowsPhysicalOutputReadback() async throws {
     #expect(fixture.presses == [fixture.id(fixture.outputButton), fixture.id(fixture.busOne)])
 }
 
+@Test func unreadReceiverMayReturnToInputBus() async throws {
+    var options = R2Fixture.Options()
+    options.sourceInput = "Bus 1"
+    options.auxInput = "Bus 2"
+    options.thirdInput = ""
+    options.thirdOutput = "Bus 1"
+    let f = R2Fixture(options)
+    let body = try await runChannel(f, destination: .bus(2), byStripReference: true)
+    #expect(body["error"] as? String == "routing_dependency_unknown")
+    #expect(f.presses.isEmpty)
+}
+
 @Test("One receiver cannot establish fanout when a peer input is unreadable")
 func outputAssignmentReportsIncompleteFanout() async throws {
     let fixture = R2Fixture(.init(failingRead: .thirdStripChildren))
@@ -1315,19 +1328,14 @@ func outputAssignmentReportsAnUnfollowableDependency(_ dependency: R2Dependency)
         #expect(envelope["error"] as? String == "readback_unavailable")
         #expect(envelope["dependency_strip"] == nil)
         #expect(envelope["dependency_unread"] == nil)
-    } else if dependency == .receiverOutput || dependency == .occupiedSend {
+    } else {
         // A2: “refuse where v3.23.0 refused (a reachable return path that cannot be excluded)”
         #expect(envelope["state"] as? String == "C")
         #expect(envelope["error"] as? String == "routing_dependency_unknown")
         #expect(envelope["dependency_strip"] as? Int == strip)
         #expect(envelope["dependency_unread"] as? String == part)
         #expect(fixture.presses.isEmpty)
-    } else {
-        #expect(envelope["state"] as? String == "A")
-        #expect(envelope["dependency_check"] as? String == "unverified")
-        #expect(fixture.presses.count == 2)
-        #expect(envelope["dependency_strip"] as? Int == strip)
-        #expect(envelope["dependency_unread"] as? String == part)
+
     }
 }
 
