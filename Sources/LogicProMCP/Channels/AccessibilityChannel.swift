@@ -505,11 +505,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             readFocusScope?.retainPassiveRouting(in: window, logic: runtime.logicRuntime,
                 includingHeader: request.domains == [.routing])
         }
-        if request.allowUINavigation, request.domains.contains(.associations),
+        if request.allowUINavigation || request.inspectionReport, request.domains.contains(.associations),
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
            let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
                 expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject || request.inspectionReport) {
             association = candidate
             readFocusScope?.retainAssociation(candidate)
         }
@@ -547,7 +547,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                    request.domains.contains(.associations), !stop(), await navigationReferenceIsCurrent(),
                    let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
                        expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                       allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
+                       allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject || request.inspectionReport) {
                     association = candidate
                     readFocusScope?.retainAssociation(candidate)
                 }
@@ -570,7 +570,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     originalPresentation = try readPresentationBaseline(stoppingWhen: stopBeforeAXRead ?? stop)
                 }
                 stackNavigation = candidate
-                if candidate.hasPendingHiddenTrackViewExposure,
+                if !request.inspectionReport, candidate.hasPendingHiddenTrackViewExposure,
                    request.scope == .wholeProject,
                    Set(request.domains) == Set([.tracks, .hierarchy, .strips, .associations]),
                    let association, association.permitsRead(), await navigationReferenceIsCurrent(), !stop() {
@@ -629,7 +629,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             return effects
         }
         do {
-            if request.scope == .selection, let association {
+            if !request.inspectionReport, request.scope == .selection, let association {
                 associationFocusPreparation = await association.prepareSelectedChildFocusForPopulation(
                     mouse: runtime.observationMouseRuntime,
                     canPostEvents: runtime.canPostEvents,
@@ -646,7 +646,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             let prepare: (Duration, @escaping (Bool) throws -> SessionPopulationObservation.FreshPopulation) -> Void = { duration, finish in
                 firstReadDuration = duration; finishBookend = finish
             }
-            let canPrepare = request.allowUINavigation && request.scope == .wholeProject
+            let canPrepare = !request.inspectionReport && request.allowUINavigation && request.scope == .wholeProject
                 && Set(request.domains) == Set([.tracks, .hierarchy, .strips, .associations])
                 && association != nil && navigation != nil
                 && stackNavigation?.effects.navigationPerformed != true && navigation?.effects.navigationPerformed != true
@@ -1106,7 +1106,13 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                    await navigationReferenceIsCurrent(), !stop() {
                     orderedCount = pairs.count
                     population.selectionAssociations = pairs
-                } else {
+                } else if request.inspectionReport, !stop(), await navigationReferenceIsCurrent(),
+                          let pairs = association.reportPairs(population), await navigationReferenceIsCurrent(), !stop() {
+                    // Scope filters the wire rows. Keep both owners of a shared
+                    // strip in the capture even when only one is selected.
+                    orderedCount = pairs.count
+                    population.selectionAssociations = pairs
+                } else if request.allowUINavigation && (!request.inspectionReport || request.scope == .selection) {
                     population.selectionAssociations = await association.observe(
                         referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop,
                         allHeldHeaders: request.scope == .wholeProject,
@@ -1250,7 +1256,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // Compose only after the original selection observation has restored
             // and reconciled its rows. No pair is inferred for an unobserved strip.
             var selectedMixerPopulation: [AXMixerStripBinding.Binding]?
-            if !sharedAcquisitionPerformed, !independentStripReadback, request.allowUINavigation, request.scope == .wholeProject,
+            if !request.inspectionReport, !sharedAcquisitionPerformed, !independentStripReadback, request.allowUINavigation, request.scope == .wholeProject,
                request.needsTracks, request.domains.contains(.strips), population.stable {
                 if associationCapturedAfterStackExposure, let heldFocus = exposedHeaderFocus, let association,
                    association.effects.restoration == "restored", association.effects.reason == nil,
@@ -1307,7 +1313,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 } else { population.stable = false }
             }
             let routingStart = ContinuousClock.now
-            if !independentStripReadback { population = try await collectRouting(population) }
+            if !request.inspectionReport, !independentStripReadback { population = try await collectRouting(population) }
             let routingDuration = routingStart.duration(to: .now)
             let disclosureExposures = request.domains.contains(.hierarchy) && population.stable
                 ? stackNavigation?.capturedDisclosureExposures(in: population.tracks) ?? [] : []
@@ -1847,8 +1853,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             // Default and explicit strip requests retain the full chain.
                             readingPlugins: request.domains.contains(.strips),
                             readingRouting: request.domains.contains(.strips) || request.domains.contains(.routing),
-                            readingScalarHelp: false, namesOnly: request.nameAssociationsOnly,
-                            batchingRouting: request.domains.contains(.routing), stoppingWhen: stop)
+                            readingScalarHelp: false, namesOnly: request.nameAssociationsOnly
+                                || (request.inspectionReport && !request.domains.contains(.strips) && !request.domains.contains(.routing)),
+                            batchingRouting: request.inspectionReport || request.domains.contains(.routing), stoppingWhen: stop)
                     }
                 }
             }

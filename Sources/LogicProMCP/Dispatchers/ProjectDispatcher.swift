@@ -491,7 +491,8 @@ struct ProjectDispatcher: OperationTraceDispatching {
             // view; neither route claims hidden population completeness.
             let request: SessionPopulationObservation.Request
             switch inspectSessionRequest(params) {
-            case .request(let parsed):
+            case .request(var parsed):
+                parsed.inspectionReport = true
                 request = parsed
             case .rejected(let failure):
                 return failure

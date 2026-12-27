@@ -58,14 +58,53 @@ def repair(it, check, info):
     lifecycle(it, check, info, with_name=True)
 
 
+def press_header(it, window, index):
+    import objc
+    import Quartz as Q
+    from Foundation import NSBundle
+    api = {}
+    objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
+                             [("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
+    hit_test = api["AXUIElementCopyElementAtPosition"]
+    header = it.headers(window)[index]
+    x, y, w, h = it.ax.frame(header)
+    label = it.get(header, "AXDescription") or ""
+    fields = [e for e in it.ax.children(header) if it.get(e, "AXRole") == "AXTextField"
+              and it.get(e, "AXDescription") and it.get(e, "AXDescription") in label]
+    points = [(x + w*u, y + h*v) for v in (.25, .5, .75) for u in (.65, .45, .8, .3)]
+    if len(fields) == 1 and it.ax.frame(fields[0]):
+        a, b, c, d = it.ax.frame(fields[0])
+        points.append((a + c/2, b + d/2))
+    for point in points:
+        status, hit = hit_test(it.app(), *point, None)
+        if status or hit is None or (hit != header and fields != [hit]):
+            continue
+        if (owned(it) != window or it.get(it.app(), "AXMainWindow") != window
+                or it.headers(window)[index] != header or it.read_tracks_selected() != [index]
+                or hit_test(it.app(), *point, None) != (0, hit)):
+            raise RuntimeError("lost selected header before click")
+        for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
+            Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft))
+        return
+    raise RuntimeError(f"no verified hit on selected header {index} {label}")
+
+
 def focus_rail(it):
     window = owned(it)
-    rail, = [e for e, _ in it.ax.walk(window, 12)
-             if it.L.matches(it.get(e, "AXDescription"), "trackHeadersDescription")]
-    selected = it.read_tracks_selected()
-    it.ax.set(rail, "AXFocused", True)
-    wait_for(lambda: it.get(it.app(), "AXFocusedUIElement") == rail, "Tracks rail focus")
-    if owned(it) != window or it.read_tracks_selected() != selected:
+    index, = it.read_tracks_selected()
+    with rail_access(it, index):
+        press_header(it, window, index)
+        header = it.headers(window)[index]
+        rail = it.get(header, "AXParent")
+
+        def landed():
+            focus = it.get(it.app(), "AXFocusedUIElement")
+            return (focus is not None and rail is not None
+                    and (focus in (rail, header) or it.get(focus, "AXParent") == header)
+                    and list(it.get(rail, "AXSelectedChildren") or []) == [header])
+
+        wait_for(landed, "focus on the selected track header")
+    if owned(it) != window or it.read_tracks_selected() != [index]:
         raise RuntimeError("window or selection changed while focusing the rail")
 
 

@@ -754,6 +754,79 @@ extension Issue965HeldSelectionAssociationTests {
     /// and inert, and writing strip N as the Mixer's selected child selects
     /// header N. Before this ordering the third challenge re-tried strip 0, which
     /// was already header 0's strip, and the whole collection was refused.
+    @Test("A held session pairs stacks, sharing and bracketed twins without changing selection",
+          arguments: ["tracks", "all", "all_reversed"])
+    func passiveSessionPairs(profile: String) throws {
+        let f = try Fixture(withViewport: true, trackCount: 32, extraMixerStrips: 1)
+        configureTracksViewMixerOrder(f) { $0 }
+        let names = f.headers.indices.map { i -> String in
+            switch i {
+            case 5, 6: return "Session 005"
+            case 9: return "Session Outer"
+            case 10: return "Session Inner"
+            case 14, 15: return "Session Twin"
+            default: return "Track \(i)"
+            }
+        }
+        var labels = names
+        labels.remove(at: 6)
+        if profile == "all_reversed" { labels = [names[0]] + Array(labels.dropFirst().reversed()) }
+        labels.insert("Session Room", at: 2)
+        labels.append("Session Delay")
+        for (i, name) in names.enumerated() {
+            f.builder.setAttribute(f.headers[i], kAXTitleAttribute as String, name)
+        }
+        for (i, name) in labels.enumerated() {
+            f.builder.setAttribute(f.builder.element(f.nameFieldID(i)), kAXValueAttribute as String, name)
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            typealias Held = AccessibilityChannel.HeldSelectionAssociation
+            let held = try #require(Held(window: f.window, logic: f.logic(),
+                expectedProject: nil, requiresProjectReference: false))
+            let tracks = f.headers.indices.map { i -> TrackState in
+                let stack = i == 9 || i == 10
+                var row = TrackState(id: i, name: names[i], type: .audio, isSelected: i == 0, isStackHeader: stack)
+                row.selectionReadback = i == 0
+                row.physicalBinding = .init(window: f.window, header: f.headers[i], document: held.document,
+                    runtime: f.logic(), observedStackHeader: stack, observedHeaders: f.headers)
+                return row
+            }
+            let rows = f.strips.indices.map { i -> ChannelStripState in
+                var row = ChannelStripState(trackIndex: i)
+                row.name = labels[i]
+                row.physicalBinding = .init(window: f.window, mixer: f.mixer, strip: f.strips[i], document: held.document)
+                return row
+            }
+            var population = SessionPopulationObservation.FreshPopulation(project: nil, tracks: tracks,
+                strips: rows, fileTrackCount: 32, beganAt: Date(), endedAt: Date(), stable: true)
+            let mode = profile == "tracks" ? "tracks" : "all"
+            population.mixerPresentation = .init(mode: mode)
+            let pairs = try #require(held.reportPairs(population))
+            try #require(pairs.count == (profile == "all_reversed" ? 30 : 32))
+            #expect(pairs[5].strip.matches(pairs[6].strip))
+            #expect(pairs[6].source == "held_shared_channel")
+            for i in [9, 10] {
+                let index = try #require(labels.firstIndex(of: names[i]))
+                #expect(CFEqual(pairs[i].strip.strip, f.strips[index]))
+            }
+            let twins = pairs.filter { CFEqual($0.track.header, f.headers[14]) || CFEqual($0.track.header, f.headers[15]) }
+            if profile == "all_reversed" {
+                #expect(twins.isEmpty)
+            } else {
+                let indices = labels.indices.filter { labels[$0] == "Session Twin" }
+                #expect(twins.map { $0.strip.strip }.elementsEqual(indices.map { f.strips[$0] }, by: { CFEqual($0, $1) }))
+            }
+            #expect(Held.reportMatches(headers: names, strips: labels, mode: mode, selected: 0, child: 1) == nil)
+            population.stable = false
+            #expect(held.reportPairs(population) == nil)
+            #expect(f.selections.isEmpty && f.mixerSelectionWrites.isEmpty && f.scrollWrites.isEmpty)
+        }
+    }
+
     func configureTracksViewMixerOrder(_ f: Fixture, headerForStrip: @escaping @Sendable (Int) -> Int?) {
         f.fault = "no_op"
         f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)

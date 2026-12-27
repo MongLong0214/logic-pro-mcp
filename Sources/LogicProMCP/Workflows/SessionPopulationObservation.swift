@@ -42,17 +42,19 @@ enum SessionPopulationObservation {
         /// Strict selected-child membership corroborated against physical headers
         /// throughout the fresh read. Never an end witness for the whole project.
         var selectedTrackMembershipObserved = false
-        /// Request-local physical witnesses from explicit selection and verified restoration.
-        /// Never decoded or reconstructed from a wire reference, name or ordinal.
+        /// Request-local physical witnesses from a held population with selected-child
+        /// agreement or from a verified selection excursion. Never decoded from wire rows.
         var selectionAssociations: [AccessibilityChannel.HeldSelectionAssociation.Pair] = []
 
-        // A complete ordered observation made no selection excursion to undo.
+        // Passive association has no selection excursion to undo.
         var namingSelectionPreserved: Bool {
             if uiEffects.restoration == "restored" { return true }
             return uiEffects.restoration == "not_applicable" && !uiEffects.navigationPerformed
                 && uiEffects.attempted.isEmpty && uiEffects.changed.isEmpty && uiEffects.reason == nil
-                && !selectionAssociations.isEmpty && selectionAssociations.count == tracks?.count
-                && selectionAssociations.allSatisfy { $0.source == "held_unique_order_selected_child" }
+                && !selectionAssociations.isEmpty
+                && ((selectionAssociations.count == tracks?.count
+                    && selectionAssociations.allSatisfy { $0.source == "held_unique_order_selected_child" })
+                    || selectionAssociations.allSatisfy { ["held_name_order", "held_shared_channel"].contains($0.source) })
         }
         /// Native global membership after an owned Edit Select All and verified original selection/view inverse.
         /// Never reconstructed from the currently exposed strip count or a wire reference.
@@ -296,6 +298,7 @@ enum SessionPopulationObservation {
 
     enum ProjectStatus: String, Sendable, Encodable {
         case issued
+        case observed
         case unobserved
         case stale
         case referencesDisabled = "references_disabled"
@@ -330,6 +333,7 @@ enum SessionPopulationObservation {
         case routingGraphUnavailable = "routing_graph_unavailable"
         case savedColorUnknown = "saved_color_unknown"
         case colorDeferredToIssue970 = "color_deferred_to_issue_970"
+        case viewportNotRestored = "viewport_not_restored"
         case livePopulationMoved = "live_population_moved"
         case freshTrackReadUnavailable = "fresh_track_read_unavailable"
         case freshStripReadUnavailable = "fresh_strip_read_unavailable"
@@ -343,6 +347,10 @@ enum SessionPopulationObservation {
         var domains: [Domain]
         var allowUINavigation: Bool
         var projectRef: String?
+
+        // A report describes the visible routes. Internal acquisition for a
+        // specific operation has its own requirements for control custody.
+        var inspectionReport = false
 
         var nameAssociationsOnly: Bool {
             scope == .wholeProject && allowUINavigation && domains.count == 2
@@ -1273,6 +1281,11 @@ enum SessionPopulationObservation {
     static func build(request: Request, capture: Capture, colorReader: SavedTrackColor.Reader? = nil) -> Report {
         let movementReason = captureMovementReason(capture: capture)
         let moved = movementReason != nil
+        // Keep the observed rows separate from authority to act on them.
+        let viewportFailed = capture.before == capture.after
+            && capture.freshPopulation?.uiEffects.restoration == "not_restored"
+            && capture.freshPopulation?.uiEffects.reason == "association_mixer_viewport_restoration_unverified"
+            && capture.freshPopulation?.project != nil
 
         // The rail as `logic://tracks` sees it: an Inspector-contaminated walk is dropped whole.
         let live = TrackReferenceIssuance.liveInventory(capture.tracks)
@@ -1313,6 +1326,9 @@ enum SessionPopulationObservation {
         if capture.freshPopulation != nil && !request.needsTracks {
             tracksCoverage = .unavailable
             tracksReasons = [.domainNotRequested]
+        } else if viewportFailed, capture.freshPopulation?.tracks != nil {
+            tracksCoverage = .partial
+            tracksReasons = [.viewportNotRestored]
         } else if let movementReason {
             tracksCoverage = .unstable
             tracksReasons = [movementReason]
@@ -1414,6 +1430,9 @@ enum SessionPopulationObservation {
         if capture.freshPopulation != nil && !request.needsStrips {
             stripsCoverage = .unavailable
             stripsReasons = [.domainNotRequested]
+        } else if viewportFailed, capture.freshPopulation?.strips != nil {
+            stripsCoverage = .partial
+            stripsReasons = [.viewportNotRestored]
         } else if let movementReason {
             stripsCoverage = .unstable
             stripsReasons = [movementReason]
@@ -1498,9 +1517,9 @@ enum SessionPopulationObservation {
             }
             return DomainSection(coverage: .unavailable, reasons: [reason])
         }
-        // An ordinal or name join between a strip and a track is not evidence of association.
+        // Only publish pairs from the physically bound observation.
         var associations = deferred(.noObservedAssociationEvidence)
-        if movementReason == nil, request.allowUINavigation, request.domains.contains(.associations) {
+        if movementReason == nil, request.allowUINavigation || request.inspectionReport, request.domains.contains(.associations) {
             let pairs = capture.freshPopulation?.selectionAssociations ?? []
             var proven: [AssociationRow] = []
             var gaps: [AssociationGap] = []
@@ -1515,7 +1534,11 @@ enum SessionPopulationObservation {
                 }
                 let candidates = pairs.filter { CFEqual(binding.header, $0.track.header) }
                 guard let pair = candidates.first else {
-                    missing("selection_transition_not_observed"); continue
+                    if request.inspectionReport && request.scope == .wholeProject {
+                        let anchored = pairs.contains { $0.source == "held_name_order" }
+                        missing(anchored ? "no_unique_or_ordered_strip_match" : "name_order_or_selected_pair_unverified")
+                    } else { missing("selection_transition_not_observed") }
+                    continue
                 }
                 guard candidates.count == 1 else {
                     missing("competing_selection_proofs"); continue
@@ -1679,7 +1702,7 @@ enum SessionPopulationObservation {
                 projectStatus = .issued
                 projectRef = reference.rawValue
             case .unobserved?, nil:
-                projectStatus = .unobserved
+                projectStatus = viewportFailed ? .observed : .unobserved
             case .stale?:
                 projectStatus = .stale
             }
