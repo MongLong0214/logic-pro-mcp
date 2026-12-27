@@ -3270,9 +3270,17 @@ extension AccessibilityChannel {
             // Cancel may retire the physical source. Only the previously captured
             // original-header pair can renew it, after observed popup absence;
             // display text is a stability fact, never the checked bus authority.
-            if popupAbsenceObserved(),
+            // The held Mixer survives a strip redraw. Rediscovering it through
+            // the whole window here can ask for Help under the retired census
+            // and latch a custody failure before the original header can renew.
+            if popupAbsent(),
                let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax),
                refreshingOriginalSourceAfterCleanup || !census.strips.contains(where: { CFEqual($0, physical.strip) }),
+               runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid,
+               case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+               CFEqual(window, physical.window),
+               case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+               document.utf8.elementsEqual(physical.document.utf8),
                (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil {
                 // This reader need not select its target before opening the popup.
                 // Only an actually re-observed original-header pair can renew it;
@@ -3308,8 +3316,10 @@ extension AccessibilityChannel {
                               label.utf8.elementsEqual(originalLabel.utf8) else { return nil }
                         return input.control
                     }, endpointMatches: { control in
-                        AXHelpers.getDescription(control, runtime: runtime.ax)?.utf8.elementsEqual(originalLabel.utf8) == true
-                            && popupAbsent()
+                        guard case .success(.some(let label)) = AXHelpers.getAttributeResult(control,
+                            kAXDescriptionAttribute as String, runtime: runtime.ax) as Result<String?, AXHelpers.AXStatusError>,
+                              label.utf8.elementsEqual(originalLabel.utf8) else { return false }
+                        return popupAbsent()
                     }) {
                         sourceAfter = true
                         extras["popup_menu_state"] = "closed"
