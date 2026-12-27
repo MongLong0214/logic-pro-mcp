@@ -22,7 +22,15 @@ struct LocaleReplayTests {
             #expect(host["build"] as? String == AXLocalePolicy.currentLogicBuild)
         }
         if external != nil {
-            try checkRelease(#require(dump["logic"] as? Node))
+            let host = try #require(dump["logic"] as? Node)
+            let env = ProcessInfo.processInfo.environment
+            let version = try #require(env["LOCALE_LOGIC_VERSION"])
+            let build = try #require(env["LOCALE_LOGIC_BUILD"])
+            #expect(LogicProSupport.usesLogic13Behavior(version))
+            #expect(!build.isEmpty)
+            #expect(host["app"] as? String == "Logic Pro")
+            #expect(host["version"] as? String == version)
+            #expect(host["build"] as? String == build)
         } else {
             for surface in ["arrange-menus", "arrange-track_creation-navigated"] {
                 let record = root.appendingPathComponent("docs/observations/2026-12-12-\(locale)-\(surface)-census.json")

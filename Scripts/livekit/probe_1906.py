@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 
 from probe_1516 import bring_typist, pump_events, typist_state
-from recipe_runner import HERE, TABLE, LEDGER, fixture_files, sha256, FIXTURE, Live, RowTiming, TYPIST, read_table, smf, tone
+from recipe_runner import logic_major, HERE, TABLE, LEDGER, fixture_files, sha256, FIXTURE, Live, RowTiming, TYPIST, read_table, smf, tone
 
 POINTS = """
 transport.play transport.stop transport.toggle_cycle transport.toggle_metronome
@@ -1340,7 +1340,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         subprocess.run(["open", "-b", self.L.LOGIC_BUNDLE, str(self.copy)], check=True, timeout=15)
         self.bring(self.L.LOGIC_BUNDLE)
         self.ready()
-        if self.osa("get path of front document") != str(self.copy) or not self.read_logic_version().startswith("13."):
+        if self.osa("get path of front document") != str(self.copy) or logic_major(self.read_logic_version()) != 13:
             raise RuntimeError("expected owned copy in Logic 13")
 
 

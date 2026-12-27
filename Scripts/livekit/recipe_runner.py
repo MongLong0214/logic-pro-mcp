@@ -59,6 +59,15 @@ def read_table():
     return json.loads(text.split('#"""')[1].split('"""#')[0])
 
 
+def logic_major(version):
+    if isinstance(version, str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', version):
+        return int(version.split('.')[0]) or None
+
+
+def uses_logic13_behavior(version):
+    return (logic_major(version) or 0) >= 13
+
+
 # ---- menu paths
 
 class Item:

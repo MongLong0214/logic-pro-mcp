@@ -204,8 +204,8 @@ extension AccessibilityChannel {
             if case .unmeasured(let build) = host {
                 return .error(HonestContract.encodeStateC(
                     error: .elementNotFound,
-                    hint: "refusing insert_plugin: the next slot is Logic 13's trailing row, measured only on "
-                        + "build \(trailingRowMeasuredBuild); this Logic is build \(build), where it is unmeasured.",
+                    hint: "The trailing insert row is unmeasured on build \(build). A press could replace "
+                        + "an existing insert. Run Scripts/livekit/measure_trailing_row.py on a disposable fixture.",
                     extras: ["track": track, "slot": requestedSlot ?? NSNull(),
                              "trailing_row_unmeasured_build": build, "write_attempted": false]
                 ))
@@ -754,21 +754,45 @@ extension AccessibilityChannel {
         return strips.map { AXPluginInstanceIdentity.nameForComparison($0, runtime: runtime.ax) } == names
     }
 
-    /// The build the trailing row was measured on (Logic Pro 13.0, ko). It is a measured fact, not
-    /// the declaration: a Logic update re-measures it and moves this constant.
-    static let trailingRowMeasuredBuild = "7801"
+    /// An append into the clipped row could replace an occupied insert. The original
+    /// live measurement stays pinned even when the locale reference build advances.
+    struct TrailingRowReceipt: Decodable {
+        let version, build, measurement, measuredAt: String
+        struct Slot: Decodable, Equatable {
+            let name: String
+            let x, y, width, height: Double
+            let bypassValue: Bool
+        }
+        let before, after: [Slot]
+
+        static var url: URL {
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/LogicProMCP/trailing-row.json")
+        }
+
+        func covers(version: String, build: String, now: Date = Date()) -> Bool {
+            guard self.version == version, self.build == build, !build.isEmpty, build != "unknown",
+                  measurement == "trailing-row-append", !before.isEmpty,
+                  before.allSatisfy({ !$0.name.isEmpty && $0.name != "ChromaVerb" }),
+                  after.dropLast().elementsEqual(before), after.last?.name == "ChromaVerb",
+                  zip(after, after.dropFirst()).allSatisfy({ $0.0.y < $0.1.y }),
+                  let date = ISO8601DateFormatter().date(from: measuredAt) else { return false }
+            return date <= now
+        }
+    }
 
     enum TrailingRowHost: Equatable { case measured, unmeasured(String), older }
 
-    /// `measured`: the build the row was measured on. `unmeasured`: another Logic 13 build, where the
-    /// write is refused visibly. `older` (or unreadable): older Logic's short button mounted into a
-    /// different slot, so the ordinary path.
     static func trailingRowHost(_ runtime: AXLogicProElements.Runtime) -> TrailingRowHost? {
         guard let pid = runtime.logicProPID(), let host = runtime.observeHost(pid),
-              let version = host.logicVersion, let build = host.logicBuild,
-              let major = version.split(separator: ".").first.flatMap({ Int($0) }) else { return nil }
-        if major < 13 { return .older }
-        return version == "13.0" && build == trailingRowMeasuredBuild ? .measured : .unmeasured(build)
+              let version = host.logicVersion, LogicProSupport.major(version) != nil else { return nil }
+        guard LogicProSupport.usesLogic13Behavior(version) else { return .older }
+        let build = host.logicBuild ?? "unknown"
+        if (version, build) == ("13.0", "7801") { return .measured }
+        if let data = try? Data(contentsOf: TrailingRowReceipt.url),
+           let receipt = try? JSONDecoder().decode(TrailingRowReceipt.self, from: data),
+           receipt.covers(version: version, build: build) { return .measured }
+        return .unmeasured(build)
     }
 
     /// The configuration actually pressed, or "" when nothing was.

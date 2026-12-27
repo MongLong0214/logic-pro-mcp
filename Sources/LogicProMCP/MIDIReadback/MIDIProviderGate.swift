@@ -1,3 +1,5 @@
+import Foundation
+
 struct MIDIProviderQualification: Codable, Equatable, Sendable {
     let provenance: MIDIReadbackProvenance
     let qualified: Bool
@@ -5,11 +7,39 @@ struct MIDIProviderQualification: Codable, Equatable, Sendable {
 }
 
 struct QualifiedProviderRegistry: Sendable {
-    // Release support is scoped to exact Desktop version/build pairs. Locale
-    // tables and the live read still have to prove the observed event fields.
-    private static let eventListReceipts: Set<[String]> = [
-        ["13.0", "7801"],
-    ]
+    struct Receipt: Decodable {
+        struct Run: Decodable {
+            let measuredAt: String
+            let proofs: Set<String>
+        }
+        let version, build, measurement: String
+        let runs: [String: Run]
+
+        static let required: Set<String> = [
+            "second-owner", "authored-match", "manual-velocity-mismatch", "unknown-sequence",
+            "wrong-owner", "wrong-sequence", "selected-owner", "relative-ticks", "1000-overlapping-duplicates",
+            "ordinary-read", "exact-reference", "ui-restored", "privacy", "build-locale", "empty-selection",
+            "cleanup", "candidate-authored-match", "candidate-manual-velocity-mismatch", "candidate-1000"
+        ]
+
+        func covers(version: String, build: String) -> Bool {
+            guard self.version == version, self.build == build, measurement == "desktop-event-list" else { return false }
+            return ["en-US", "ko-KR"].allSatisfy { locale in
+                guard let run = runs[locale], Self.required.isSubset(of: run.proofs),
+                      let date = ISO8601DateFormatter().date(from: run.measuredAt) else { return false }
+                return date <= Date()
+            }
+        }
+
+        static func installed() -> Receipt? {
+            let url = FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/LogicProMCP/event-list.json")
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return try? JSONDecoder().decode(Self.self, from: data)
+        }
+    }
+
+    var receipt: Receipt? = Receipt.installed()
 
     func publicProvider(version: String = "", build: String = "") -> MIDIReadbackProvenance? {
         qualificationStatuses(version: version, build: build).first { $0.qualified }?.provenance
@@ -24,7 +54,10 @@ struct QualifiedProviderRegistry: Sendable {
     }
 
     func qualificationStatuses(version: String = "", build: String = "") -> [MIDIProviderQualification] {
-        guard Self.eventListReceipts.contains([version, build]) else { return Self.unqualifiedCandidates }
+        guard LogicProSupport.usesLogic13Behavior(version), !build.isEmpty, build != "unknown",
+              (version, build) == ("13.0", "7801") || receipt?.covers(version: version, build: build) == true else {
+            return Self.unqualifiedCandidates
+        }
         return Self.unqualifiedCandidates.map { candidate in
             guard candidate.provenance == .eventListAX else { return candidate }
             return MIDIProviderQualification(provenance: .eventListAX, qualified: true,

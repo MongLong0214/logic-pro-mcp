@@ -189,9 +189,10 @@ def compare(dumps, narrow=None, history=False):
     trees = {d['lang']: flatten(d) for d in dumps}
     if len(trees) != len(dumps) or 'en-US' not in trees or len(trees) < 2:
         raise ValueError('need English and distinct peers')
-    version = declared_logic(locale_labels.SWIFT)
+    reference = declared_logic(locale_labels.SWIFT)
+    version = dumps[0].get('logic', reference)
     for d in dumps + ([narrow] if narrow else []):
-        if d.get('logic', version) != version:
+        if d.get('logic', reference) != version:
             raise ValueError(f"{d['lang']} release differs from {version}")
     # Compare measured control widths only at places shared by all languages.
     common = set.intersection(*(set(tree) for tree in trees.values()))

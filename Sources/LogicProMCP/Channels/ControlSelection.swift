@@ -177,7 +177,7 @@ enum ControlSelection {
 
     static func backgroundTrackWrite(_ runtime: AXLogicProElements.Runtime) -> Bool {
         guard let pid = runtime.logicProPID(), let front = runtime.focusedApplicationPID(), front != pid else { return false }
-        return runtime.observeHost(pid)?.logicVersion?.hasPrefix("13.") == true
+        return LogicProSupport.usesLogic13Behavior(runtime.observeHost(pid)?.logicVersion)
     }
 
     // A key cannot address a track outside the selection. Use its own native button

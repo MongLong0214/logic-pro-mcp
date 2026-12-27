@@ -21,7 +21,7 @@ import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from Scripts import ui_flows as ui
-from Scripts.livekit.recipe_runner import FIXTURE, Live, RowTiming, fill, read_table, unmet
+from Scripts.livekit.recipe_runner import FIXTURE, Live, RowTiming, fill, read_table, unmet, uses_logic13_behavior
 
 
 def require(condition, message):
@@ -183,7 +183,8 @@ def related_folds(forms, identifiers):
                    for _, identifier, _ in form[side] if identifier)]
 
 
-def crawl(it, locale):
+def crawl(it, locale, describe=None):
+    describe = describe or capabilities
     app = it.app()
     menu = it.get(app, "AXMenuBar")
     windows = it.get(app, "AXWindows")
@@ -255,7 +256,7 @@ def crawl(it, locale):
                         k: fields.get(k) for k in ("identifier", "title", "description", "help", "value")
                         if hits and (k in ("identifier", "title", "description")
                                      or any(k in atlas.get(h, {}).get("reads", ()) for h in hits))}),
-                    **capabilities(it, e))
+                    **describe(it, e))
         here = len(nodes)
         nodes.append(dict(info, parent=parent))
         for key in hits:
@@ -352,10 +353,14 @@ def fingerprint(value):
 def pending(previous, current, rows):
     changed = set(worklist(previous, current))
     outcomes = (previous or {}).get("outcomes", {})
+    supported = {(s["control"], s["path"]) for s in (previous or {}).get("evidence", [])
+                 if s.get("verified") is True and s.get("date") and s.get("logic") == current.get("logic")
+                 and s.get("locale") == current["locale"]}
     todo = {}
     for key, row in rows.items():
         plans = row["preferred"] + ([row["fallback"]] if row["fallback"] else [])
-        missing = [p["path"] for p in plans if key in changed or outcomes.get(key, {}).get(p["path"]) is not True]
+        missing = [p["path"] for p in plans if key in changed or outcomes.get(key, {}).get(p["path"]) is not True
+                   or ("logic" in current and (key, p["path"]) not in supported)]
         if missing:
             todo[key] = missing
     return todo
@@ -1161,7 +1166,7 @@ def measure(it, previous, report, deadline, part):
     logic = dict(app="Logic Pro", version=it.read_logic_version(), build=str(build))
     registry = ui.registry()
     require(locale in registry["resources"]["locales"], f"unknown locale {locale}")
-    require(logic == ui.LOGIC, f"wrong host {logic}")
+    require(uses_logic13_behavior(logic["version"]) and build, f"unsupported host {logic}")
     prediction = predict(registry["commands"], locale)
     it.note(prediction=prediction)
     wide, folds = {}, {}
@@ -1192,6 +1197,9 @@ def measure(it, previous, report, deadline, part):
                 for action in actions:
                     definitions[action] = fingerprint([definitions[action], site])
     current = dict(stamp, folds=folds, nodes=nodes, controls=controls, definitions=definitions, dependencies=deps)
+    # Structural diffs may cross builds. Successful live outcomes cannot.
+    if previous and previous.get("logic") != logic:
+        previous = None
     todo = pending(previous, current, rows)
     outcomes = {k: {p: True for p, ok in group.items() if ok is True and p not in todo.get(k, [])}
                 for k, group in (previous or {}).get("outcomes", {}).items() if k in rows}
@@ -1270,7 +1278,8 @@ def finish(it, results, report):
             sample["verified"] = False
     measured = json.loads(ui.FILE.read_text())
     retained = snapshot.get("evidence", [])
-    ui.apply_evidence(measured, retained + samples)
+    if retained or samples:
+        ui.apply_evidence(measured, retained + samples, host=snapshot["logic"])
     snapshot["evidence"] = retained + [s for s in samples if s.get("verified") is True]
     forms = snapshot.get("folds", {})
     for action in measured["actions"].values():

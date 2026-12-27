@@ -82,7 +82,7 @@ actor OSCChannel: Channel {
         /// Catalog facts for a plug-in parameter OSC can read back: display unit and tolerance.
         var parameterSpec: @Sendable (_ pluginID: String, _ paramKey: String) -> ParameterSpec? = OSCChannel.catalogParameterSpec
         /// How many Logic Pro processes run, and the version of the one when there is exactly one.
-        var logicInstances: @Sendable () -> (count: Int, version: String?) = { (1, "13.0") }
+        var logicInstances: @Sendable () -> (count: Int, version: String?) = { (1, LogicProSupport.latestValidatedLogicVersion) }
         /// A cached echo older than this is not evidence for a read unless Logic sent it during the
         /// read or de-duplicated it on a page it just pushed.
         var echoMaxAgeMs: Int = 5_000
@@ -1558,7 +1558,7 @@ actor OSCChannel: Channel {
             return refuse(operation, "\(logic.count) Logic Pro processes are running; the surface cannot prove which one it drives")
         }
         guard Self.supportsLogicVersion(logic.version) else {
-            return refuse(operation, "Logic Pro \(logic.version ?? "of unknown version") is not 13.x; the surface address map is for Logic 13")
+            return refuse(operation, "The OSC address map is verified only on Logic Pro 13. Sending to an unverified address could toggle another control. Detected version is \(logic.version ?? "unknown").")
         }
         // The Accessibility channel reports these refusals in their canonical form.
         if write, params["mode"] != "duplicate_applyback" { return refuse(operation, "mode not proved for OSC") }
@@ -1576,7 +1576,7 @@ actor OSCChannel: Channel {
     }
 
     static func supportsLogicVersion(_ version: String?) -> Bool {
-        version?.split(separator: ".").first == "13"
+        LogicProSupport.major(version) == 13
     }
 
     /// Logic Pro processes alive in the kernel table, by every known bundle ID.

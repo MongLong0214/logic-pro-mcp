@@ -449,9 +449,7 @@ extension AccessibilityChannel {
     ) -> (mixer: AXUIElement?, result: MixerRevealResult)? {
         guard !revealRequested,
               let pid = runtime.logicProPID(),
-              let version = runtime.observeHost(pid)?.logicVersion,
-              let major = Int(version.prefix(while: { $0.isNumber })),
-              major == 13,
+              LogicProSupport.major(runtime.observeHost(pid)?.logicVersion) == 13,
               let window = AXLogicProElements.mainWindow(runtime: runtime)
         else { return mixerWithoutReveal(runtime: runtime) }
         return mixerWithoutReveal(

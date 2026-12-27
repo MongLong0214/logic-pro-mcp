@@ -2821,7 +2821,7 @@ enum AXLocalePolicy {
         canonical: "write",
         variants: ["쓰기"],
         rationale: "Classifies the track-header automation mode as Write; read-only classifier."
-            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Write` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 32.title` also reads Write in English and differs in French and Traditional Chinese; it is a choice in the All Tracks To Write Mode dialog, a different control, so its values are not carried. Checked offline by Scripts/check-labelsets-are-derived.py.",
+            + " Traditional Chinese also accepts the installed MAToolKit translation in the newer release. Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Write` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 32.title` also reads Write in English and differs in French and Traditional Chinese; it is a choice in the All Tracks To Write Mode dialog, a different control, so its values are not carried. Checked offline by Scripts/check-labelsets-are-derived.py.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Write#value"
     )
     static let automationModeTrim = LabelSet(
@@ -3578,7 +3578,7 @@ enum AXLocalePolicy {
     /// never used as a title readback.
     static let pluginWindowControlsViewMenuItem = LabelSet(
         canonical: "Controls",
-        variants: ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制"],
+        variants: ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制", "控制項目"],
         rationale: "Measured live on 2026-09-02 in Compressor's scoped View menu; use to select Controls only."
             + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `PluginWindow_Controls` in MAToolKit.framework's Localizable.strings, the plug-in window's own namespace; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. The plug-in window header this menu belongs to is MAToolKit's (see pluginEditorBypassControl), and MAToolKitHighLevel carries the same ten values; Logic.framework's plain `Controls` row differs in Japanese, German and Traditional Chinese and is not keyed to the plug-in window. Checked offline by Scripts/check-labelsets-are-derived.py.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/PluginWindow_Controls#value"

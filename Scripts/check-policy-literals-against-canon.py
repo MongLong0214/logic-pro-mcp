@@ -333,6 +333,34 @@ def _composed_by(literal, templates, values_by_locale, canon):
     return None
 
 
+def later_strings(literals, app=None):
+    """A later resource reading cannot establish presence in the older pinned corpus."""
+    path = os.path.join(REPO, "docs", "canon", "later-strings.json")
+    if not os.path.exists(path):
+        return set()
+    with open(path, encoding="utf-8") as handle:
+        records = json.load(handle)
+    pinned = canon.load_manifest()["logic"]
+    index = canon.load_index("strings")
+    digests = {canon.digest(text): text for text in literals}
+    found = set()
+    for row in records:
+        unit, locale, key = row["unit"], row["locale"], row["key"]
+        host, prior = row["host"], row["prior"]
+        value = digests.get(row["sha256"])
+        if (not value or value == prior or prior not in literals or host["app"] != pinned["app"]
+                or not host["build"] or tuple(map(int, host["version"].split("."))) <= tuple(map(int, pinned["version"].split(".")))
+                or index.get((unit, locale, key, "value")) != canon.short_digest(prior)):
+            continue
+        if app and canon.app_build(app) != pinned:
+            file = os.path.join(app, os.path.dirname(unit), locale + ".lproj", os.path.basename(unit))
+            with open(file, "rb") as handle:
+                if canon.parse_strings(handle.read(), path=file).get(key) != value:
+                    continue
+        found.add(value)
+    return found
+
+
 def classify(app: str, literals: set) -> dict:
     """Where each literal is answered. Needs Logic; the committed map is what CI reads.
 
@@ -371,8 +399,11 @@ def classify(app: str, literals: set) -> dict:
     templates = _template_rows(app, canon)
 
     out, used = {}, {}
+    later = later_strings(literals, app)
     for literal in sorted(literals):
-        if literal in titles:
+        if literal in later:
+            out[literal] = "later_strings_value"
+        elif literal in titles:
             out[literal] = "quickhelp_title"
         elif literal in values:
             out[literal] = "strings_value"
@@ -403,6 +434,7 @@ def verify_buckets_offline(committed: dict) -> list:
     pinned string comparison (#992), and a prefix match nobody compared refuses both ways with the
     command that settles it.
     """
+    later = later_strings(committed)
     manifest = canon.load_manifest()
     corpora = [(source, locale)
                for source, block in (manifest.get("sources") or {}).items()
@@ -436,7 +468,9 @@ def verify_buckets_offline(committed: dict) -> list:
         settle = (f" Its 32-bit prefix is in {sorted(unconfirmed)} and nobody compared the "
                   f"string: run `Scripts/logic_canon.py confirm {literal!r}` on a machine with "
                   f"Logic." if unconfirmed else "")
-        if where == "nowhere" and present:
+        if where == "later_strings_value" and literal not in later:
+            problems.append(f"{literal!r} has no verified later reading for a pinned key")
+        elif where == "nowhere" and present:
             problems.append(f"{literal!r} is classified `nowhere` and the pinned corpus holds it "
                             f"in {sorted(present)}. The classification is false.")
         elif where == "nowhere" and unconfirmed:

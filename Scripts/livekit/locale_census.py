@@ -14,8 +14,7 @@ import time
 from recipe_runner import Live, LOCALES, REPO, wait_for
 from probe_1921 import view_kind
 sys.path.insert(0, str(REPO / 'Scripts'))
-import locale_labels
-from locale_release import declared_logic
+from logic_build_diff import compare_files
 from release_pipeline import driving_logic, prepare_logic, close_fixture
 
 
@@ -38,7 +37,7 @@ class Census(Live):
         for field in ('Title', 'Description', 'Value', 'ValueDescription', 'Help'):
             if isinstance(data.get(field), str):
                 data[field] = data[field].replace(self.project, '<project>')
-        if data.get('Identifier') == '_openRecentDocument:':
+        if data.get('Identifier') in ('_openRecentDocument:', '_recentItemRequested:'):
             data['Title'] = '<project>'
         frame = self.ax.frame(root)
         data['w'] = round(frame[2]) if frame else None
@@ -229,22 +228,27 @@ class Census(Live):
         with (nullcontext(colors[0]) if colors else self.opened(lambda: self.menu('colorsWindowMenuItem', ('viewMenuBar', 'windowMenuBar')))) as window:
             output['color'] = self.snapshot(window)
 
-    def collect(self, lang):
+    def host_release(self):
+        app = self.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.L.logic_pid())
+        self.bundle = Path(app.bundleURL().path())
+        info = self.AppKit.NSBundle.bundleWithURL_(app.bundleURL()).infoDictionary()
+        return dict(app='Logic Pro', version=info['CFBundleShortVersionString'], build=info['CFBundleVersion'])
+
+    def collect(self, lang, passive=False):
         self.owner = self.app()
-        require(self.front() == self.L.LOGIC_BUNDLE, 'Logic must be frontmost')
+        require(passive or self.front() == self.L.LOGIC_BUNDLE, 'Logic must be frontmost')
         self.lang = self.locale()
         require(self.lang == lang and not self.overlays(), 'wrong locale or blocking UI')
         self.plan = json.loads((REPO/'Scripts/observations/nav-plan.json').read_text())
-        logic = declared_logic(locale_labels.SWIFT)
-        app = self.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.L.logic_pid())
-        info = self.AppKit.NSBundle.bundleWithURL_(app.bundleURL()).infoDictionary()
-        require((info['CFBundleShortVersionString'], info['CFBundleVersion']) ==
-                (logic['version'], logic['build']), 'unexpected Logic version')
+        logic = self.host_release()
         window = self.window()
         title = require(self.get(window, 'AXTitle'), 'missing project title')
         project = require(title.rpartition(' - ')[0], 'unknown project title format')
         self.project = require(project.removesuffix('.logicx'), 'empty project name')
         output = dict(lang=lang, logic=logic, menus=self.snapshot(self.get(self.owner, 'AXMenuBar')))
+        if passive:
+            output['window'] = self.snapshot(window)
+            return json.dumps(output, ensure_ascii=False)
         with self.visible(self.pane('inspector')), self.visible(self.pane('mixer')):
             output['window'] = self.snapshot(window)
             self.mixer(output)
@@ -286,8 +290,14 @@ def main():
     parser.add_argument('--binary', required=True)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--locale', choices=LOCALES, required=True)
-    parser.add_argument('--prepare', action='store_true', help='Open and close an owned release fixture copy')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--prepare', action='store_true', help='Open and close an owned release fixture copy')
+    parser.add_argument('--compare-build', type=Path, help='Compare with this earlier JSON after capture')
+    mode.add_argument('--passive', action='store_true', help='Only read the existing window and menus')
     args = parser.parse_args()
+    dest = args.out / (args.locale+'.json')
+    if args.compare_build and (not args.compare_build.is_file() or args.compare_build.resolve() == dest.resolve()):
+        parser.error('provide a separate existing baseline')
     with driving_logic('locale census'), tempfile.TemporaryDirectory() as scratch:
         start = time.monotonic()
         it = Census(args.binary, Path(scratch), False)
@@ -295,13 +305,15 @@ def main():
             if args.prepare:
                 prepare_logic()
             try:
-                data = it.collect(args.locale)
+                data = it.collect(args.locale, args.passive)
             finally:
                 if args.prepare:
                     close_fixture()
         args.out.mkdir(parents=True, exist_ok=True)
-        (args.out / (args.locale+'.json')).write_text(data+'\n')
+        dest.write_text(data+'\n')
         print(args.locale, round(time.monotonic()-start, 1), 'seconds')
+    if args.compare_build:
+        compare_files(args.compare_build, dest, it.bundle)
 
 
 if __name__ == '__main__':

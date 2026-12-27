@@ -139,8 +139,8 @@ import Testing
         #expect(SelectedMIDIRegion.barAlignmentChanged(true, false))
     }
 
-    @Test func eventListSupportsOnlyReleaseBuildAcrossDeclaredLocales() {
-        let registry = QualifiedProviderRegistry()
+    @Test func eventListRequiresAnExactReceiptAcrossDeclaredLocales() {
+        let registry = QualifiedProviderRegistry(receipt: nil)
         let locales = AXLocalePolicy.topLevelMenuTitlesByLocale.map { $0.locale }
         #expect(Set(locales).count == 10)
         for locale in locales {
