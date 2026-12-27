@@ -835,6 +835,14 @@ enum SagaWire {
         return .invalidParams
     }
 
+    static func interruptedPrefix(plan: SagaPlan, prefix: SagaOutcome) -> SagaJournal.StoredOutcome {
+        var prior = prefix
+        prior.state = .partiallyApplied
+        prior.complete = false
+        prior.stateHistory.append(.partiallyApplied)
+        return storedOutcome(plan: plan, outcome: prior)
+    }
+
     static func storedOutcome(
         plan: SagaPlan,
         outcome: SagaOutcome,
@@ -899,7 +907,7 @@ enum SagaWire {
         // The worker may unwind before the timer runs. Keep its actual evidence
         // without claiming it was abandoned or that a user requested cancellation.
         if outcome.state == .running, plan.canonicalStepIDs != nil, !outcome.journal.isEmpty,
-           outcome.journal.count < plan.steps.count, plan.steps.allSatisfy({ $0.operationID == .tracksRename }),
+           outcome.journal.count < plan.steps.count, plan.steps.allSatisfy({ [.tracksRename, .tracksSetColorVerified, .tracksStack, .tracksSortVerified].contains($0.operationID) }),
            outcome.journal.allSatisfy({ $0.verificationEvidence?.disposition == .applied }) {
             extras["safe_to_retry"] = true
             extras["write_attempted"] = true

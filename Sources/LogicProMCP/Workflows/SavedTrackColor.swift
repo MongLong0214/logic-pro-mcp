@@ -180,13 +180,15 @@ extension SavedTrackColor {
             let attempted: Bool
             let reason: String
             let observed: Int?
+            var digest: String? = nil
         }
 
-        func apply(path: String, index: Int, name: String, binding: Reading, expected: Int, color: Int) async -> Outcome {
+        func apply(path: String, index: Int, name: String, binding: Reading, expected: Int, color: Int, expectedDigest: String? = nil) async -> Outcome {
             var attempted = false
             var observed: Int?
             do {
                 let before = try reader.read(path)
+                guard expectedDigest == nil || expectedDigest == before.sha else { throw Failure("project_moved") }
                 let target = before.reading(index)
                 guard binding.known, target.known, target.object_uuid == binding.object_uuid,
                       target.row_uuid == binding.row_uuid, target.strip == binding.strip,
@@ -221,7 +223,7 @@ extension SavedTrackColor {
                 let after = try reader.read(path)
                 observed = after.reading(index).palette_index
                 guard try verifies(before, after, index: index, color: color) else { throw Failure("saved_inventory_mismatch") }
-                return Outcome(verified: true, attempted: true, reason: "saved_project", observed: observed)
+                return Outcome(verified: true, attempted: true, reason: "saved_project", observed: observed, digest: after.sha)
             } catch {
                 return Outcome(verified: false, attempted: attempted, reason: String(describing: error), observed: observed)
             }

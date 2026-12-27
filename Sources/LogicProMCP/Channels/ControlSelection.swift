@@ -91,20 +91,22 @@ enum ControlSelection {
     actor SelectionLoan {
         private var close: (@Sendable () async -> Bool)?
         func retain(_ inverse: @escaping @Sendable () async -> Bool) { close = inverse }
-        func finish() async {
-            guard let close else { return }
+        @discardableResult func finish() async -> Bool {
+            guard let close else { return true }
             self.close = nil
-            if !(await close()) { Log.info("Could not hide the borrowed track Mixer", subsystem: "ax") }
+            let restored = await close()
+            if !restored { Log.info("Could not hide the borrowed track Mixer", subsystem: "ax") }
+            return restored
         }
     }
     @TaskLocal static var selectionLoan: SelectionLoan?
 
-    static func withSelectionLoan<T: Sendable>(enabled: Bool = true, isolation: isolated (any Actor)? = #isolation,
+    static func withSelectionLoan<T: Sendable>(enabled: Bool = true, onFailure: ((T) -> T)? = nil, isolation: isolated (any Actor)? = #isolation,
                                      _ body: () async -> T) async -> T {
         if !enabled || selectionLoan != nil { return await body() }
         let loan = SelectionLoan()
         let result = await $selectionLoan.withValue(loan, operation: body)
-        await loan.finish()
+        guard await loan.finish() else { return onFailure?(result) ?? result }
         return result
     }
 

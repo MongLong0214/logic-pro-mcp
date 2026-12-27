@@ -28,7 +28,7 @@ def data(bundle):
     return path.read_bytes()
 
 
-def saved_rows(blob, *, inventory=None):
+def saved_rows(blob, *, inventory=None, routes=None):
     def word(b, offset, size=4):
         return int.from_bytes(b[offset:offset+size], "little")
 
@@ -85,6 +85,8 @@ def saved_rows(blob, *, inventory=None):
         uid = p[-48:-32]
         if p[24:26] == b"\x01\x01" and any(uid):
             require(uid not in strips, "shared strip UUID")
+            if routes is not None:
+                routes[uid.hex()] = (p[-32:-16].hex(), p[-16:].hex())
             strips[uid] = p[60:92].split(b"\0")[0].decode().strip()
     rails = [rail for rail in rails if len(rail) > 1]
     sets = [set(key for key, _, _ in rail) for rail in rails]
@@ -392,7 +394,6 @@ def inspect_target(it, index, *, require_ref=True):
 
 
 def check_writes(it, target, rows, results, foreign_edit):
-    ref = inspect_target(it, target)["track_ref"]
 
     def invoke(old, new):
         stopped(it)
@@ -422,10 +423,19 @@ def check_writes(it, target, rows, results, foreign_edit):
                 and reply.get("reason") == "expected_before_mismatch" and not document(it)
                 and snapshot(it.copy)[0] == stamp, f"unexpected replay {reply}")
 
+    control, = [i for i, row in enumerate(rows) if row["name"] == "Control"]
+    report, refused = it.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks", "color"]})
+    require(not refused, "control could not be inspected")
+    ref, = [r["track_ref"] for r in report["tracks"]["rows"] if r["track_index"] == target and r["name"] == "Target"]
+    other, = [r for r in report["tracks"]["rows"] if r["name"] == "Control" and r["track_index"] == control]
+    response, refused = it.call("tracks.select", {"target_ref": other["track_ref"]})
+    require(not refused and response.get("verified") is True and it.read_tracks_selected() == [control],
+            "selection did not leave Target")
     prior = rows[target]["color"]
     new = 81 if prior != 81 else 73
     written = change(rows, new)
     results["write"] = results["others-unchanged"] = True
+    results["selection-change"] = written[control] == rows[control]
     blocked(prior, new)
     results["retry"] = True
     require(palette(it) is None, "unexpected Color window before inverse")
@@ -599,6 +609,47 @@ def controls(it, shape, base, results):
         require(mapping == {71: 48, 72: 49, 8: 81, 32: 9},
                 f"unexpected saved palette mapping {mapping}, stopping before product edits")
         check_writes(it, target, after, results, palette_edit)
+        saved = saved_rows(data(it.copy))
+        reopened = it.work / (shape + "-reopen.logicx")
+        shutil.copytree(it.copy, reopened)
+    with project(it, reopened, shape):
+        it.call("system.refresh_cache")
+        target_row = inspect_target(it, target)
+        color = target_row.get("color", {})
+        require(saved_rows(data(it.copy)) == saved and color.get("known") is True
+                and color.get("palette_index") == saved[target]["color"]
+                and color.get("strip") == saved[target]["channel"], "reopened target not rebound")
+        results["reopen"] = True
+        from session_fixture import SHARE
+        selected, failed = it.call("tracks.select", {"target_ref": target_row["track_ref"]})
+        require(not failed and selected.get("verified") and it.read_tracks_selected() == [target],
+                "linked fixture needs exactly Target selected")
+        bar = it.get(it.app(), "AXMenuBar")
+        menu, = [m for m in it.ax.children(bar) if it.L.matches(it.get(m, "AXTitle"), "trackMenuBar")]
+        item, = [e for e, _ in it.ax.walk(menu, 6) if it.get(e, "AXRole") == "AXMenuItem"
+                 and it.get(e, "AXTitle") in SHARE and it.get(e, "AXEnabled")]
+        stopped(it)
+        require(it.read_tracks_selected() == [target] and it.ax.perform(item, "AXPress") == 0, "share failed")
+        it.settle("tracks", lambda names: len(names) == len(saved) + 1)
+        stopped(it)
+        require(Path(it.osa("get path of front document")).resolve() == it.copy, "foreign project")
+        it.save_rail(force=True)
+        stamp, contents = snapshot(it.copy)
+        linked = [i for i, r in enumerate(saved_rows(contents)) if r["uuid"] == saved[target]["uuid"]]
+        require(len(linked) == 2 and not document(it), "shared object missing")
+        it.call("system.refresh_cache")
+        for index in linked:
+            report, refused = it.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks", "color"]})
+            require(not refused, "linked inspection unavailable")
+            row, = [r for r in report["tracks"]["rows"] if r["track_index"] == index]
+            reading = row["color"]
+            require(reading.get("known") is False and reading.get("reason") == "ambiguous_track_object",
+                    f"shared object read as writable {reading}")
+            reply, refused = it.call("tracks.set_color_verified", dict(target_ref=row["track_ref"],
+                expected_before=saved[target]["color"], color=73, confirmed=True, save=True))
+            require(refused and reply.get("state") == "C" and reply.get("write_attempted") is False,
+                    f"linked write not refused before mutation {reply}")
+        results["linked"] = not document(it) and snapshot(it.copy)[0] == stamp
 
 
 def measure(it, results):
@@ -637,6 +688,18 @@ def measure(it, results):
                 edits.append(dict(field="track_stack", value="Colour Pair", members=members, stack="folder"))
             base = edit(it, source, shape + "-base", edits)
             controls(it, shape, base, local)
+            duplicate = edit(it, base, shape + "-duplicate", [
+                dict(field="track_name", channel=members[1], value="Target")])
+            with project(it, duplicate, shape + "-duplicate"):
+                it.call("system.refresh_cache")
+                stamp, contents = snapshot(it.copy)
+                twins = [i for i, r in enumerate(saved_rows(contents)) if r["name"] == "Target"]
+                require(len(twins) == 2 and not document(it), "duplicate targets missing")
+                for index in twins:
+                    reading = inspect_target(it, index, require_ref=False)["color"]
+                    require(reading.get("known") is False and reading.get("reason") == "ambiguous_track_object",
+                            f"duplicate name not exposed as ambiguous {reading}")
+                local["duplicate"] = not document(it) and snapshot(it.copy)[0] == stamp
         except TimeoutError:
             raise
         except Exception as exc:
@@ -652,7 +715,7 @@ def measure(it, results):
 
 SHAPES = ("flat", "stacked")
 POINTS = ("modified-turns-true", "read-clean", "read-dirty-is-unknown", "write", "others-unchanged",
-          "inverse", "foreign-change-blocks-inverse", "retry")
+          "inverse", "foreign-change-blocks-inverse", "retry", "selection-change", "reopen", "linked", "duplicate")
 
 if __name__ == "__main__":
     raise SystemExit(run([shape + "-" + p for shape in SHAPES for p in POINTS], measure, timeout_seconds=370))

@@ -6,6 +6,30 @@ import MCP
 @testable import LogicProMCP
 
 struct SavedTrackColorTests {
+    @Test func mixerReturnDoesNotTurnRefusalIntoSuccess() throws {
+        let prior = toolStateCResult(.staleSnapshot, hint: "changed", extras: ["write_attempted": false])
+        let result = TrackDispatcher.mixerReturnFailed(prior)
+        guard case .text(let raw, _, _) = result.content.first else { Issue.record("Missing refusal"); return }
+        let body = try #require(decodedJSONObject(raw))
+        #expect(body["state"] as? String == "C")
+        #expect(body["mixer_restoration"] as? String == "not_restored")
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!attempted)
+    }
+
+    @Test func failedMixerReturnCannotReportVerifiedColor() async throws {
+        let result = await ControlSelection.withSelectionLoan(onFailure: TrackDispatcher.mixerReturnFailed) {
+            await ControlSelection.selectionLoan?.retain { false }
+            return toolTextResult(HonestContract.encodeStateA(extras: ["saved": true, "write_attempted": true]))
+        }
+        guard case .text(let raw, _, _) = result.content.first else { Issue.record("No receipt"); return }
+        let body = try #require(decodedJSONObject(raw))
+        #expect(body["state"] as? String == "B")
+        let verified = try #require(body["verified"] as? Bool)
+        #expect(!verified)
+        #expect(body["mixer_restoration"] as? String == "not_restored")
+    }
+
     // Only this test's sequential calls mutate the disposable document.
     private final class Document: @unchecked Sendable {
         let url: URL
@@ -37,7 +61,7 @@ struct SavedTrackColorTests {
             })
         }
 
-        func write(_ binding: SavedTrackColor.Reading, _ old: Int, _ new: Int) async -> SavedTrackColor.Writer.Outcome {
+        func write(_ binding: SavedTrackColor.Reading, _ old: Int, _ new: Int, digest: String? = nil) async -> SavedTrackColor.Writer.Outcome {
             let writer = SavedTrackColor.Writer(reader: reader, select: {
                 self.selections += 1
                 return true
@@ -72,8 +96,35 @@ struct SavedTrackColorTests {
                     return true
                 } catch { return false }
             })
-            return await writer.apply(path: url.path, index: 0, name: "Target", binding: binding, expected: old, color: new)
+            return await writer.apply(path: url.path, index: 0, name: "Target", binding: binding, expected: old, color: new, expectedDigest: digest)
         }
+    }
+
+    @Test func linkedRowsWithDistinctNamesCannotAuthorizeAColorWrite() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try Document(dir)
+        let saved = try doc.reader.read(doc.url.path)
+        var rows = saved.rows
+        rows[1].uuid = rows[0].uuid
+        let linked = SavedTrackColor.Snapshot(data: saved.data, bundleID: saved.bundleID,
+            stamp: saved.stamp, sha: saved.sha, rows: rows)
+        #expect(saved.reading(0).known)
+        #expect(linked.reading(0).reason == "ambiguous_track_object")
+        var bytes = saved.data.bytes
+        let second = try saved.data.trackObject(forChannel: "Audio 2")
+        let end = second.record.end
+        let first = try saved.data.trackObject(forChannel: "Audio 1")
+        bytes.replaceSubrange((end - 16)..<end, with: first.uuid)
+        let file = try OfflineProjectEditor.projectDataURL(doc.url)
+        try Data(bytes).write(to: file)
+        let actual = try doc.reader.read(doc.url.path)
+        #expect(actual.rows.map(\.name) == ["Target", "Control"])
+        #expect(actual.rows[0].uuid == actual.rows[1].uuid)
+        let refused = await doc.write(saved.reading(0), 81, 73)
+        #expect(!refused.attempted)
+        #expect(doc.selections == 0)
+        #expect(doc.saves == 0)
     }
 
     @Test func sessionColorFollowsDocument() throws {
@@ -154,6 +205,21 @@ struct SavedTrackColorTests {
         } catch let error as SavedTrackColor.Failure {
             #expect(error.description == "project_moved")
         }
+    }
+
+    @Test func changedGenerationRefusesBeforeSelecting() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try Document(dir)
+        let original = try doc.reader.read(doc.url.path)
+        let written = await doc.write(original.reading(0), 81, 73, digest: original.sha)
+        let digest = try #require(written.digest)
+        #expect(digest != original.sha)
+        let refused = await doc.write(original.reading(0), 73, 81, digest: original.sha)
+        #expect(refused.reason == "project_moved")
+        #expect(doc.selections == 1 && doc.saves == 1)
+        let restored = await doc.write(original.reading(0), 73, 81, digest: digest)
+        #expect(restored.verified)
     }
 
     @Test func savedInverseAndRetry() async throws {

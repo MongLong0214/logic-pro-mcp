@@ -91,10 +91,11 @@ actor StateCache {
         case captureIDMismatch, captureEpochMismatch, capturePathMismatch, contentEncodingFailed, combinedSizeExceeded
     }
 
-    func savedColorBinding(_ ref: String) -> SavedTrackColor.Reading? {
+    func savedColorBinding(_ ref: String, snapshotID: String? = nil) -> SavedTrackColor.Reading? {
         let now = sessionCaptureNow()
         for report in sessionReports.reversed() where report.expiresAt > now && report.projectEpoch == projectEpoch
             && report.projectPath == project.filePath && report.hasDocument == hasDocument {
+            if let snapshotID, report.id != snapshotID { continue }
             let matches = report.colors.filter { $0.0 == ref }
             if !matches.isEmpty { return matches.count == 1 ? matches[0].1 : nil }
         }

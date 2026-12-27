@@ -2162,7 +2162,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     hiddenTracksShown: stable ? before.hiddenView?.shown : nil,
                     populationEndSource: stable ? endSource : nil,
                     savedArrangeTypes: stable && savedOrderMatches ? saved?.types : nil,
-                    savedArrangeDigest: stable && savedOrderMatches ? saved?.sourceDigest : nil, trackGap: trackGap,
+                    savedArrangeDigest: stable && savedOrderMatches ? saved?.sourceDigest : nil,
+                    audioOrder: stable && savedOrderMatches && saved?.audioOrder == true,
+                    organizeEvidence: stable && savedOrderMatches ? saved?.evidence : nil, trackGap: trackGap,
                     selectedTrackMembershipObserved: stable && before.selectedTracks != nil
                 )
                 return candidate
