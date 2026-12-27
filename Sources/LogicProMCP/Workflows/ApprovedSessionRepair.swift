@@ -16,9 +16,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
 
         static func parse(_ params: [String: Value]) -> ApplyRequest? {
-            let saving = params["plan_id"]?.stringValue?.hasPrefix("plan_save_") == true
-            guard Set(params.keys).subtracting(["save"]) == ["plan_id", "digest", "confirmed", "idempotency_key"],
-                  saving ? params["save"] == .bool(true) : params["save"] == nil,
+            guard Set(params.keys) == ["plan_id", "digest", "confirmed", "idempotency_key"],
                   case .bool(true)? = params["confirmed"],
                   let id = params["plan_id"]?.stringValue, !id.isEmpty,
                   let digest = params["digest"]?.stringValue, digest.utf8.count == 64,
