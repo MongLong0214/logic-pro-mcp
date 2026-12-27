@@ -478,7 +478,13 @@ extension AccessibilityChannel {
             let scroll: AXUIElement? = AXHelpers.getAttribute(table, "AXParent", runtime: ax)
             let bar: AXUIElement? = scroll.flatMap { AXHelpers.getAttribute($0, "AXVerticalScrollBar", runtime: ax) }
             func position() -> NSNumber? { bar.flatMap { AXHelpers.getAttribute($0, "AXValue", runtime: ax) } }
-            let offset = position()
+            var offset = position()
+            if bar != nil, offset == nil {
+                _ = await waitForEffect(0.5, {
+                    offset = position()
+                    return offset != nil
+                })
+            }
             // A direct child of the panel may have no scrollbar at all.
             let scrollUnreadable = bar != nil && offset == nil
             if scrollUnreadable { extras["scroll_unreadable"] = true }

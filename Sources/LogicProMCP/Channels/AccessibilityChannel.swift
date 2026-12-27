@@ -296,7 +296,18 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     }
                 },
                 setCycleRange: {
-                    AccessibilityChannel.defaultSetCycleRange(
+                    // Keep the old wire name for a typed refusal. An unsupported
+                    // operation must never drive the Set Locators dialog.
+                    guard let spec = OperationRegistry.spec(tool: "logic_transport", command: "set_cycle_range"),
+                          spec.availability != .unsupported else {
+                        return .error(HonestContract.encodeStateC(
+                            error: .notImplemented,
+                            hint: "Logic 13 exposes no verified numeric locator pair. No locator was changed.",
+                            extras: ["operation": "transport.set_cycle_range", "write_attempted": false,
+                                     "safe_to_retry": false, "terminal": true]
+                        ))
+                    }
+                    return AccessibilityChannel.defaultSetCycleRange(
                         params: $0, runtime: logicRuntime, runFallback: runCycleRangeFallback)
                 },
                 tracks: { AccessibilityChannel.defaultGetTracks(runtime: logicRuntime) },

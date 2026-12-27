@@ -2908,7 +2908,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                   toggle_autopunch  -> {} — Toggle Autopunch
                   set_tempo         -> { tempo: Float } — Set BPM (5-990)
                   goto_position     -> { bar: Int (1..43201) } or { position: String } — bar.beat.sub.tick or HH:MM:SS:FF SMPTE
-                  set_cycle_range   -> { start: Int, end: Int } — Bar numbers (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields; fails closed with State C not_implemented, cannot verify a write)
+
+                Legacy set_cycle_range is unsupported on Logic 13 and returns State C not_implemented without writing.
 
                 Read state via resource: logic://transport/state
                 """

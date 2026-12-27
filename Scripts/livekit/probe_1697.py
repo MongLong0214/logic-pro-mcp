@@ -49,8 +49,14 @@ def run(args, operations):
     return int(passed != len(operations))
 
 
+def outstanding():
+    commands, _ = runner.declared_commands()
+    listed = {e["operation"] for e in json.loads(runner.LIST.read_text())["entries"]}
+    return sorted((set(commands) & listed) - {op for batch in batches() for op in batch})
+
+
 def batches():
-    return [
+    groups = [
         ["project.inspect_session", "mixer.get_output_verified", "mixer.set_output_verified",
          "mixer.get_input_bus_verified", "mixer.set_send_output_verified", "mixer.get_send_destination_verified"],
         ["mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified",
@@ -64,13 +70,22 @@ def batches():
         ["transport.record", "transport.rewind_continuous", "transport.fast_forward_continuous"],
         ["plugins.plan_parameter_changes"],
         ["project.cleanup_apply"],
+        ["tracks.set_color_verified", "project.set_tempo_event"],
+        ["edit.select_all", "edit.paste", "edit.undo", "edit.redo"],
+        ["plugins.get_host_parameter_manifest", "plugins.get_channel_eq_state_verified", "plugins.set_eq_band_verified"],
+        ["plugins.get_parameters_verified", "plugins.apply_parameters_verified", "plugins.undo_parameters_verified"],
     ]
+    covered = {op for group in groups for op in group}
+    others = [row["op"] for row in runner.read_table()["recipes"] if row["op"] not in covered]
+    return groups + [others[i:i+3] for i in range(0,len(others),3)]
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--batch", type=int, choices=range(1, 12), default=1)
+    parser.add_argument("--batch", type=int, choices=range(1, len(batches()) + 1), default=1)
     args = parser.parse_args()
+    for op in outstanding():
+        print(f"OUTSTANDING {op} missing live recipe")
     raise SystemExit(run(args, batches()[args.batch - 1]))

@@ -25,6 +25,7 @@ struct PatchBrowserTests {
         var settingReads = 0
         var settingReady: ContinuousClock.Instant?
         var sortedMode: String?
+        var scrollReads = 0
         var chipRedrawPending = false
         var sortWrites: [String] = []
         var priorChip = false

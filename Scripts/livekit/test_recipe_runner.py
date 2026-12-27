@@ -12,6 +12,202 @@ DUMPS = R.REPO / "docs/observations/evidence/2026-09-27-send-slot-strip-dumps-ko
 
 
 class FastRunTests(unittest.TestCase):
+    def test_owned_color_and_tempo_write_require_exact_delta_and_inverse(self):
+        rows = {r["op"]:r for r in R.read_table()["recipes"]}
+        for op, field, old, new in (("tracks.set_color_verified","color",9,81),
+                                    ("project.set_tempo_event","tempo",120,120.1)):
+            before = [dict(identity=i, **{field:old}) for i in range(4 if field=="color" else 1)]
+            index = 2 if field=="color" else 0
+            expected = [dict(r) for r in before]
+            expected[index][field] = new
+            inverse = {"color":old} if field=="color" else {"bpm":old}
+            expect = R.fill(rows[op]["expect"], dict(expected_rows=expected, saved_inverse=inverse, new_bpm=new))
+            reply = dict(state="A", verified=True, saved=True, write_attempted=True, inverse=inverse,
+                         observed_color=new, observed=new)
+            self.assertFalse(R.unmet(expect,before,expected,reply))
+            for wrong in (before, expected[:-1], [dict(expected[0],identity=10)]+expected[1:]):
+                self.assertTrue(R.unmet(expect,before,wrong,reply))
+            self.assertTrue(R.unmet(expect,before,expected,dict(reply,inverse={})))
+
+    def test_manifest_matches_each_host_row(self):
+        sample = [dict(row_index=0,observed_label="Peak 1 Gain:",control_roles=["AXSlider"],control_values=[240])]
+        param = dict(index=0,page=0,name="Peak 1 Gain",control_role="AXSlider")
+        reply = dict(row_observation_count=1,row_observations=sample,parameters=[param],parameter_count=1)
+        self.assertFalse(R.manifest_matches(sample,dict(reply,parameters=[])))
+        for change in (dict(index=1),dict(name="wrong"),dict(control_role="AXCheckBox")):
+            self.assertFalse(R.manifest_matches(sample,dict(reply,parameters=[dict(param,**change)])))
+        self.assertTrue(R.manifest_matches(sample,reply))
+        for change in (dict(control_values=[241]),dict(row_index=1),dict(observed_label="Peak 2 Gain:")):
+            self.assertFalse(R.manifest_matches(sample,dict(reply,row_observations=[dict(sample[0],**change)])))
+        self.assertFalse(R.manifest_matches(sample,dict(reply,row_observations=[])))
+
+    def test_eq_rows_require_the_observed_band_and_matching_target(self):
+        rows = {r["op"]:r for r in R.read_table()["recipes"]}
+        for op, before, after in (("set_eq_band_verified",0,3),("apply_parameters_verified",0,-3),
+                                  ("undo_parameters_verified",-3,0)):
+            row = rows["plugins."+op]
+            reply = dict(state="A",verified=True,observed_display="+3.0 dB",write_attempted=True,
+                         target_identity=dict(plugin_id="logic.stock.effect.channel_eq",insert=0,track_index=0))
+            expect = row["expect"]
+            def snapshot(value):
+                return {"Peak 1 Gain":[240+10*value,f"{value} dB"]}
+            wrong = snapshot(after+1)
+            before,after = snapshot(before),snapshot(after)
+            self.assertFalse(R.unmet(expect,before,after,reply))
+            self.assertTrue(R.unmet(expect,before,wrong,reply))
+            self.assertTrue(R.unmet(expect,after,after,reply))
+            reply["target_identity"]["insert"]=1
+            self.assertTrue(R.unmet(expect,before,after,reply))
+        params = R.eq_reference()
+        self.assertEqual({p["position"] for p in params},set(range(1,43))-{39})
+        controls = {k:[v=="On",v] for k,v in R.eq_defaults(params).items()}
+        self.assertTrue(R.eq_parameters(params,controls))
+        for change in (dict(param="invented"),dict(position=39),dict(control=.1),dict(display="unknown"),dict(value=17),dict(unit="Hz"),dict(param_key="wrong")):
+            self.assertFalse(R.eq_parameters(params[:-1]+[dict(params[-1],**change)],controls))
+        self.assertFalse(R.eq_parameters(params[:-1],controls))
+        self.assertFalse(R.eq_parameters(params,dict(controls, **{"Peak 2 Gain":[270,"3 dB"]})))
+
+    def test_eq_ordinal_and_peers(self):
+        fields = {k:dict(read_status="read",display_read_status="read",observed_raw=1,observed_display="1")
+                  for k in ("gain","frequency","enabled","slope","q")}
+        bands = [dict(band=i,name=n,filter_role=r,**fields) for i,(n,r) in enumerate(R.EQ_BANDS,1)]
+        self.assertEqual(len(R.eq_bands(bands)),32)
+        for change in (dict(name="Peak 2"),dict(filter_role="parametric2")):
+            self.assertIsNone(R.eq_bands(bands[:2]+[dict(bands[2],**change)]+bands[3:]))
+        before = {"Peak 1 Gain":[240,"0 dB"],"Peak 2 Gain":[240,"0 dB"]}
+        after = dict(before, **{"Peak 1 Gain":[270,"3 dB"]})
+        self.assertTrue(R.eq_change(before,after,[0,3]))
+        self.assertFalse(R.eq_change(dict(before,other=[1]),dict(after,other=[2]),[0,3]))
+        self.assertFalse(R.eq_change(before,dict(after, **{"Peak 2 Gain":[270,"3 dB"]}),[0,3]))
+
+    def test_positives_require_direct_evidence(self):
+        rows = {r["op"]:r for r in R.read_table()["recipes"]}
+        def good(op,b,a,reply):
+            return not R.unmet(rows[op]["expect"],b,a,reply)
+        refresh = dict(operation="system.refresh_cache",source="ax_fallback_poller",changed_sections=["tracks"],refreshed=True)
+        prior = dict(epoch=1,observed=10,revision=2,mute=True,ax=True,fresh=True)
+        after = dict(prior,observed=11,revision=3)
+        self.assertTrue(good("system.refresh_cache",prior,after,refresh))
+        for bad in (prior,dict(after,observed=10),dict(after,ax=False),dict(after,fresh=False),dict(after,epoch=2)):
+            self.assertFalse(good("system.refresh_cache",prior,bad,refresh))
+        for change in (dict(refreshed=False),dict(changed_sections=[])):
+            self.assertFalse(good("system.refresh_cache",prior,after,dict(refresh,**change)))
+        self.assertTrue(good("project.audit",{}, {},dict(project={},findings=[])))
+        self.assertFalse(good("project.audit",{}, {},dict(project={},findings=[dict(id="export_blocked_by_modal_dialog")])))
+        def windows(*titles):
+            return [dict(id=i,title=t) for i,t in enumerate(titles)]
+        self.assertTrue(good("edit.toggle_step_input",windows("Tracks"),windows("Tracks","스텝 입력 키보드"),{}))
+        self.assertFalse(good("edit.toggle_step_input",windows("Tracks"),windows("Tracks","Mixer"),{}))
+        self.assertFalse(good("edit.toggle_step_input",windows("Tracks"),windows("Other","Step Input Keyboard"),{}))
+        source = [(3,"A","Region starts at 1 bar and ends at 2 bars , MIDI region")]
+        copied = (3,"A","Region starts at 5 bars and ends at 6 bars , MIDI region")
+        self.assertTrue(R.pasted(source,source+[copied]))
+        for bad in ((2,"A",copied[2]),(3,"B",copied[2]),(3,"A",copied[2].replace("5","4"))):
+            self.assertFalse(R.pasted(source,source+[bad]))
+
+    def test_same_title_does_not_restore_another_window(self):
+        it = R.Live.__new__(R.Live)
+        it.app = Mock(return_value="app")
+        windows = iter([["original"],["original","keyboard"],["replacement"]])
+        it.get = lambda w,k: next(windows) if k=="AXWindows" else ("Step Input Keyboard" if w=="keyboard" else "Tracks")
+        first = it.read_windows()
+        self.assertTrue(R.keyboard_opened(first,it.read_windows()))
+        self.assertNotEqual(first,it.read_windows())
+
+    def test_refresh_negative_compares_state_across_polls(self):
+        before = dict(revision=2,observed=10,epoch=1,ax=False,mute=False,fresh=True)
+        later = dict(before,revision=3,observed=11)
+        self.assertTrue(R.negative_unchanged("refresh",before,later))
+        for key in ("epoch","ax","mute"):
+            self.assertFalse(R.negative_unchanged("refresh",before,dict(later,**{key:2})))
+        self.assertFalse(R.negative_unchanged("refresh",before,dict(later,revision=1)))
+
+    def test_saved_color_keeps_inventory(self):
+        from unittest.mock import patch
+        it = R.Live.__new__(R.Live)
+        it.copy = Path("/fixture")
+        def rows(_,inventory):
+            inventory.append(next(routes))
+            return [{"name":"A","color":9}]
+        routes = iter(["bus1","bus2"])
+        with patch("probe_970.document",return_value=False),patch("probe_970.snapshot",return_value=(0,1)),patch("probe_970.saved_rows",rows):
+            self.assertNotEqual(it.read_saved_colors(),it.read_saved_colors())
+
+    def test_stopped_logic_is_an_observed_negative(self):
+        for op, reply, error in (
+                ("system.permissions",dict(automation_logic_pro="not_verifiable",all_granted=None,
+                    text="Automation (Logic Pro): NOT VERIFIABLE (Logic Pro not running)"),False),
+                ("system.health",dict(logic_pro_running=False,logic_pro_has_document=False),False),
+                ("project.is_running",dict(value=False),False),
+                ("edit.toggle_step_input",dict(state="C",error="channels_exhausted",operation="edit.toggle_step_input",
+                    last_error="Channel Accessibility: Logic Pro is not running",write_attempted=False),True)):
+            self.assertTrue(R.stopped_negative(op,reply,error))
+            self.assertFalse(R.stopped_negative(op,{},error))
+            self.assertFalse(R.stopped_negative(op,reply,not error))
+        self.assertFalse(R.stopped_negative("system.permissions",
+            dict(automation_logic_pro="denied",all_granted=False,text="denied"),False))
+
+    def test_cache_refuses_credit_when_a_modal_blocks_the_poll(self):
+        row = dict(op="system.refresh_cache")
+        reply = dict(operation=row["op"],refreshed=False,changed_sections=[],source="ax_fallback_poller")
+        self.assertTrue(R.modal_refusal(row,reply))
+        self.assertFalse(R.modal_refusal(row,dict(reply,refreshed=True)))
+        self.assertFalse(R.modal_refusal(row,dict(reply,changed_sections=["tracks"])))
+
+    def test_cleanup_plan_must_observe_and_then_lose_the_duplicate(self):
+        step = dict(id="rename_duplicate_recipepair_0_1",target_identifier="tracks:0,1",tool="logic_tracks",
+                    command="rename",supported_by_current_tools=True,mutates_project=True)
+        self.assertTrue(R.cleanup_pair([step], True))
+        self.assertFalse(R.cleanup_pair([step], False))
+        self.assertTrue(R.cleanup_pair([], False))
+        self.assertFalse(R.cleanup_pair([], True))
+        self.assertFalse(R.cleanup_pair([dict(step,target_identifier="tracks:0,2")], True))
+
+    def test_handler_negatives_are_bound_to_the_observed_state(self):
+        rows = {r["op"]:r for r in R.read_table()["recipes"]}
+        for op, reply, error in (
+                ("navigate.zoom_to_fit",dict(operation="nav.zoom_to_fit", state="C", error="element_not_found",write_attempted=False), True),
+                ("navigate.capture_markers",dict(operation="nav.capture_markers",state="C",error="readback_unavailable",write_attempted=False),True),
+                ("edit.read_chords",dict(operation="chord.read",state="C",error="element_not_found",hint="The project window could not be verified."),True),
+                ("project.get_regions",dict(state="C",operation="region.get_regions",error="channels_exhausted",last_error="Cannot locate Logic Pro main window"),True),
+                ("system.dialog_state",dict(operation="system.dialog_state",state="A",open=False,write_attempted=False),False),
+                ("project.launch",dict(text="Logic Pro is already running"),False)):
+            self.assertFalse(R.parser_only(rows[op]))
+            self.assertTrue(R.handler_negative(op,reply,error))
+            self.assertFalse(R.handler_negative(op,reply,not error))
+            self.assertFalse(R.handler_negative(op,dict(error="invalid_params"),error))
+            self.assertFalse(R.handler_negative(op,dict(reply,write_attempted=True),error))
+        finding = dict(id="export_blocked_by_modal_dialog",severity="blocker",provenance="ax_live",
+                       evidence=dict(values=["blocking_dialog_present=true"]))
+        self.assertTrue(R.modal_refusal(rows["project.audit"],dict(findings=[finding])))
+        self.assertFalse(R.modal_refusal(rows["project.audit"],dict(findings=[])))
+
+    def test_edit_modal_requires_the_handler_and_an_actual_blocker(self):
+        for op in ("edit.undo","edit.redo","edit.paste","edit.select_all"):
+            row = next(r for r in R.read_table()["recipes"] if r["op"]==op)
+            self.assertFalse(R.parser_only(row))
+            reply = dict(operation=op,error="unsupported_state",state="C",write_attempted=False,
+                         hint=op+" sent nothing: a dialog is open in Logic")
+            self.assertTrue(R.modal_refusal(row,reply))
+            for change in (dict(operation="edit.cut"),dict(hint=""),dict(write_attempted=True)):
+                self.assertFalse(R.modal_refusal(row,dict(reply,**change)))
+
+    def test_unreadable_session_baseline_never_opens_a_project(self):
+        args = SimpleNamespace(binary="test", behind=False, typing=False, limit=600, release=False)
+        it = Mock(server=None, listener=None, typist=None)
+        with patch.object(R, "Live", return_value=it), patch.object(R.signal, "alarm"), \
+                patch.object(R.signal, "signal"), patch.object(R.subprocess, "run", return_value=Mock(stdout="")), \
+                patch.object(R.shutil, "copytree", side_effect=AssertionError("unproved session")):
+            with self.assertRaises(SystemExit):
+                R.session(args, Path("/tmp/test"), [], {}, {})
+
+    def test_unreadable_document_count_is_not_empty(self):
+        it = R.Live.__new__(R.Live)
+        it.osa = Mock(side_effect=["0", ""])
+        self.assertEqual(it.read_document_count(), 0)
+        with self.assertRaises(RuntimeError):
+            it.read_document_count()
+
     def test_recovery_only_closes_individually_owned_paths(self):
         it = R.Live.__new__(R.Live)
         it.out, it.created_document = Path("/tmp/run"), None
@@ -800,6 +996,9 @@ class Recipes(unittest.TestCase):
         table = R.read_table()["recipes"]
         with patch.object(R, "select_rows", side_effect=AssertionError("probe must stay fixed after promotion")):
             batches = probe_1697.batches()
+        self.assertCountEqual([op for batch in batches for op in batch], [r["op"] for r in table])
+        self.assertEqual(set(probe_1697.outstanding()), {"transport.set_cycle_range","system.setup_arm_key",
+                                                     "system.setup_control_surface","system.setup_midi_key_commands"})
         for batch in batches:
             self.assertEqual(batch, [r["op"] for r in R.select_rows(table, ",".join(batch), False)])
         self.assertIn("project.apply_session_repair", batches[5])
@@ -1074,6 +1273,7 @@ class Recipes(unittest.TestCase):
         self.assertNotEqual(first["midi.send_note"], second["midi.send_note"])
         self.assertEqual(first["edit.copy"], second["edit.copy"])
 
+    @patch.object(R, "MODAL_PROBES", R.MODAL_PROBES - R.EDIT_DIALOG)  # simulate a table with only the original parser negatives
     def test_resume_selects_missing_and_changed_rows_in_one_session(self):
         table = R.read_table()
         ops = ["edit.split", "edit.copy", "edit.paste", "project.inspect_session"]
@@ -1320,6 +1520,7 @@ class Recipes(unittest.TestCase):
                         self.assertEqual(R.live(args), 1)
             session.assert_not_called()
 
+    @patch.object(R, "MODAL_PROBES", R.MODAL_PROBES - R.EDIT_DIALOG)  # simulate a table with only the original parser negatives
     def test_parser_refusal_does_not_pass_or_hide_an_operation_result(self):
         rows = {r["op"]: r for r in R.read_table()["recipes"]}
         it, results = Mock(), {}
@@ -1330,6 +1531,7 @@ class Recipes(unittest.TestCase):
         R.run_rows(it, [rows["edit.undo"]], {}, results)
         self.assertEqual(results["edit.undo"], "fail")
 
+    @patch.object(R, "MODAL_PROBES", R.MODAL_PROBES - R.EDIT_DIALOG)  # simulate a table with only the original parser negatives
     def test_broken_project_exception_and_timeout_leave_a_complete_accounting(self):
         for problem in (([], ["tracks"], [], []), RuntimeError("broken"), SystemExit("alarm")):
             with self.subTest(problem=problem), tempfile.TemporaryDirectory() as folder:
@@ -1599,6 +1801,7 @@ class Recipes(unittest.TestCase):
         for update in (dict(associations=dict(rows=[])), dict(sources={})):
             self.assertTrue(R.unmet(row["expect"], seen, seen, dict(reply, **update)))
 
+    @patch.object(R, "MODAL_PROBES", R.MODAL_PROBES - R.EDIT_DIALOG)  # simulate a table with only the original parser negatives
     def test_only_complete_same_binary_results_can_cut_the_list(self):
         unread = patch.object(R, "missing_reader", lambda row: row["op"] == "plugins.get_param_verified" and "threshold")
         with unread, tempfile.TemporaryDirectory() as folder:
