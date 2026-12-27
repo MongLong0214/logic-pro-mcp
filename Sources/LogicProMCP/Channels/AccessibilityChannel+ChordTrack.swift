@@ -661,7 +661,7 @@ extension AccessibilityChannel {
             guard expanded == name || field.lowercased() == name.lowercased() else { return nil }
             return pop
         }
-        func finish(_ result: (inout [String: Any]) -> ChannelResult) async -> ChannelResult {
+        func finish(_ result: (inout [String: Any], [ChordGroupReading]?) -> ChannelResult) async -> ChannelResult {
             // The editor this write opened is closed by its own AXCancel, which also works once the input
             // was cut off because something came between (a notification over the point to click).
             var owned = clicked ? ownEditor() : nil
@@ -683,9 +683,11 @@ extension AccessibilityChannel {
             }
             let closed = !clicked || popovers(in: window, runtime: runtime)?.isEmpty == true
             extras["editor_closed"] = closed
+            var latest: [ChordGroupReading]?
             if extras["write_attempted"] as? Bool == true {
+                latest = heldGroups()
                 // What the lane holds there now, whatever step the write ended at.
-                extras["observed_at_bar"] = heldGroups().map { $0.filter(startsThere).map { $0.name ?? $0.description } } as Any? ?? NSNull()
+                extras["observed_at_bar"] = latest.map { $0.filter(startsThere).map { $0.name ?? $0.description } } as Any? ?? NSNull()
             }
             var restored = false
             if sameWindow(), closed {
@@ -724,10 +726,10 @@ extension AccessibilityChannel {
                 extras["safe_to_retry"] = false
                 return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
             }
-            return result(&extras)
+            return result(&extras, latest)
         }
         func refuse(_ error: HonestContract.FailureError, _ hint: String) async -> ChannelResult {
-            await finish { extras in
+            await finish { extras, _ in
                 if extras["write_attempted"] as? Bool == true {
                     extras["safe_to_retry"] = false
                     extras["hint"] = hint
@@ -967,7 +969,7 @@ extension AccessibilityChannel {
             extras["created_at_bar"] = created.start?.bar as Any? ?? NSNull()
             extras["created_at_beat"] = created.start?.beat as Any? ?? NSNull()
             guard startsThere(created) else {
-                return await finish { extras in
+                return await finish { extras, _ in
                     extras["observed"] = created.name as Any? ?? NSNull()
                     extras["hint"] = "Logic created the chord at \(created.start.map { "bar \($0.bar) beat \($0.beat)" } ?? "an unread position"), not \(place); "
                         + "the playhead was not where the request needs it. The new chord was left in place."
@@ -1129,21 +1131,26 @@ extension AccessibilityChannel {
         guard let after = heldGroups() else {
             return await refuse(.readbackUnavailable, "The final chord lane was unreadable.")
         }
-        let landed = after.filter(startsThere)
-        // Before the write no other group started at this bar (or exactly the one being replaced),
-        // so the single group there now is the one this request wrote.
-        let observed = landed.count == 1 ? landed[0].name : nil
-        extras["same_element"] = landed.count == 1 && CFEqual(landed[0].element, target)
-        return await finish { extras in
+        return await finish { extras, latest in
+            guard let latest else {
+                extras["safe_to_retry"] = false
+                extras["observed"] = NSNull()
+                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            }
+            let landed = latest.filter(startsThere)
+            let observed = landed.count == 1 ? landed[0].name : nil
+            let prior = after.filter(startsThere)
+            let same = landed.count == 1 && CFEqual(landed[0].element, target)
+            extras["same_element"] = same
             extras["observed"] = observed as Any? ?? NSNull()
-            extras["observed_at_bar"] = landed.map { $0.name ?? $0.description }
             // The other chords of the group are what an edit of the wrong one would change.
             let others = { (all: [ChordGroupReading]) in
                 all.filter { !startsThere($0) }.map { "\($0.start.map { "\($0.bar).\($0.beat).\($0.remainder)" } ?? "?") \($0.name ?? "?")" }
             }
-            let changed = others(before) != others(after)
-            if changed { extras["other_chords_changed"] = ["before": others(before), "after": others(after)] }
-            if let observed, observed == request.expectedName, !changed, extras["same_element"] as? Bool == true {
+            let changed = others(before) != others(after) || others(before) != others(latest)
+            if changed { extras["other_chords_changed"] = ["before": others(before), "after": others(latest)] }
+            if let observed, observed == request.expectedName, !changed, same, !Task.isCancelled,
+               prior.count == 1, prior[0].name == observed, CFEqual(prior[0].element, target) {
                 return .success(HonestContract.encodeStateA(extras: extras))
             }
             extras["safe_to_retry"] = false

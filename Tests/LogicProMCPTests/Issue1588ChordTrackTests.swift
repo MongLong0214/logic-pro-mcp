@@ -65,6 +65,8 @@ private final class ChordFake: @unchecked Sendable {
     var displayRestores = 0
     var unreadableCell: AXUIElement?
     var editorHasLeafTextField = false
+    var finalFault: String?
+    var dismissedReads = 0
     var menuReads = 0
     var itemPresses = 0
     /// Presses on the menu item that only refresh it, because it was still disabled.
@@ -420,6 +422,16 @@ private final class ChordFake: @unchecked Sendable {
             }
             if noLaneValue && CFEqual(el, lane) {
                 return .failure(.init(raw: AXError.noValue.rawValue))
+            }
+            if let finalFault, keys.last == 53, popover == nil, CFEqual(el, lane) {
+                dismissedReads += 1
+                if dismissedReads >= 2, let chord = groups.first {
+                    if finalFault == "lost" {
+                        b.removeAttribute(chord, kAXHelpAttribute as String)
+                    } else {
+                        b.setAttribute(chord, kAXDescriptionAttribute as String, "코드 그룹 g major")
+                    }
+                }
             }
             if fault == .enumeration && CFEqual(el, lane) {
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
@@ -934,6 +946,22 @@ struct Issue1588ChordTrackTests {
         if fault == .restore { #expect(!(try #require(body["playhead_restored"] as? Bool))) }
         if fault == .dismissal { #expect(!(try #require(body["editor_closed"] as? Bool))) }
         if fault == .hide { #expect(!(try #require(body["chord_track_restored"] as? Bool))) }
+    }
+
+    @Test(arguments: ["lost", "changed"])
+    func cleanupCannotCertifyAnEarlierChord(fault: String) async throws {
+        let fake = ChordFake()
+        fake.finalFault = fault
+        let result = await write(fake, ["bar": "5", "root": "D", "quality": "minor"])
+        let body = decode(result.message)
+        #expect(fake.dismissedReads >= 2)
+        #expect(body["state"] as? String == "B")
+        #expect(!(try #require(body["safe_to_retry"] as? Bool)))
+        if fault == "lost" {
+            #expect(body["observed_at_bar"] is NSNull)
+        } else {
+            #expect(body["observed_at_bar"] as? [String] == ["g major"])
+        }
     }
 
     @Test("a readback that differs from the request is State B")

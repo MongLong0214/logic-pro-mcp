@@ -1848,6 +1848,32 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(result["flat_tail_pairs"], 199)
         self.assertIsNone(fade_reading([0] * 800, faded)["early_ratio"])
 
+    def test_donor_requires_output_folder_and_falling_audio(self):
+        from measure_884_two_points import donor_pair, falling
+        from probe_884 import VOLUME
+        events = [(38400, 0, 90, "50000000009600000000005a07000000"), (48000, 0, 0, "5000000080bb00000000000007000000")]
+        lane = {VOLUME: [(38400, 0, 90 << 24), (48000, 0, 0)]}
+        self.assertTrue(donor_pair({80: lane}, 80, events))
+        self.assertFalse(donor_pair({232: lane}, 80, events))
+        self.assertFalse(donor_pair({80: lane}, 80, events + [events[-1]]))
+        self.assertTrue(falling([1, .8, .5, .2, 0]))
+        self.assertFalse(falling([1]*5))
+        self.assertFalse(falling([1]*4 + [0]))
+
+    def test_native_donor_keeps_all_bytes_and_excludes_relative_volume(self):
+        from measure_884_two_points import volume_records
+        def block(tag, payload, kind=0):
+            return struct.pack("<4s10xII6xI4x", tag, kind, 7, len(payload)) + payload
+        first = bytes.fromhex("50000000009600000000005a07000001")
+        last = bytes.fromhex("50000000809d00000000003c07000081")
+        relative = bytes.fromhex("50800000009600000000004007000000")
+        metadata = block(b"vEuA", bytes(52), 80)
+        data = bytes(24) + block(b"qSvE", first + relative + last) + metadata
+        self.assertEqual(volume_records(data), ([(38400, 0, 90, first.hex()), (40320, 0, 60, last.hex())],
+                                                [metadata.hex()]))
+        with self.assertRaises(ValueError):
+            volume_records(data[:-1])
+
     def test_fade_copy_checks_one_edit_and_all_saved_lanes(self):
         import probe_884 as p
         before = {p.TRACK: {}, 99: {"pan": []}}
@@ -1870,15 +1896,30 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 p.fade_copy(it, "source", before)
 
-    def test_two_points_hold_until_the_drop(self):
+    def test_continuity_requires_both_bounces_of_the_verified_pair(self):
         import probe_884 as p
-        ref = [1000]*800
-        pair = ref[:-1]+[930]
-        inside = ref[:760]+[0]*40
-        self.assertTrue(p.holds(ref, pair, inside))
-        self.assertFalse(p.holds(ref, ref[:700]+[500]*100, inside))
-        self.assertFalse(p.holds(ref, pair, ref))
-        self.assertFalse(p.holds(ref, pair, ref[:720]+[0]*80))
+        ref = [20000]*800
+        held = ref[:-1] + [18600]
+        glide = ref[:600] + [20000*((200-i)/200)**2 for i in range(200)]
+        lane = [(p.ORIGIN, 0, 90 << 24), (p.START, 0, 90 << 24), (p.END, 0, 0)]
+        stepped = ref[:600] + [20000*((90-i*91//200)/90)**2 for i in range(200)]
+        for takes in ((held, glide), (glide, held), (stepped, stepped), (glide, glide)):
+            passed = []
+            with patch.object(p, "check_source"), patch.object(p, "saved", return_value={p.TRACK:{p.VOLUME:lane}}), \
+                    patch.object(p, "render", side_effect=[ref, *takes]) as render:
+                if held in takes or stepped in takes:
+                    with self.assertRaisesRegex(ValueError, "plateau"):
+                        p.score_pair(Mock(), "source", "pair", passed)
+                    self.assertNotIn("continuous-fade", passed)
+                else:
+                    p.score_pair(Mock(), "source", "pair", passed)
+                    self.assertIn("continuous-fade", passed)
+                self.assertEqual([call.args[1] for call in render.call_args_list], ["source", "pair", "pair"])
+                self.assertTrue(render.call_args.kwargs["rewind"])
+        with patch.object(p, "check_source"), patch.object(p, "saved", return_value={
+                p.TRACK:{p.VOLUME:lane[:2]+[(70000, 0, 50 << 24)]+lane[2:]}}):
+            with self.assertRaises(ValueError):
+                p.score_pair(Mock(), "source", "pair", [])
 
     def test_repeated_three_window_steps_are_not_continuous(self):
         from probe_884 import envelope
@@ -1951,6 +1992,22 @@ class ReviewTests(unittest.TestCase):
 
 
 class AutomationProbeTests(unittest.TestCase):
+    def test_offline_timeout_samples_only_the_waiting_probe_server(self):
+        import probe_884 as p
+        import queue
+        it = Mock(out=Path("/tmp/run"), copy=Path("/tmp/run/copies/Source.logicx"))
+        it.server.pid = 789
+        it.server.poll.return_value = None
+        with patch.object(p, "ThreadPoolExecutor") as pool, patch("subprocess.run") as sample, \
+                patch.object(p, "saved", return_value={p.TRACK: {}}):
+            pending = pool.return_value.__enter__.return_value.submit.return_value
+            pending.done.return_value = True
+            pending.result.side_effect = queue.Empty()
+            with self.assertRaisesRegex(RuntimeError, "Empty"):
+                p.monitored_edit(it, it.copy, "Tone", [])
+            sample.assert_called_once()
+            self.assertEqual(sample.call_args.args[0][1], "789")
+
     def test_failed_change_reports_last_window_and_saved_volume(self):
         import probe_884 as p
         it = Mock()
