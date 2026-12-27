@@ -848,6 +848,7 @@
       "en-US": [
         "arrangeWindowTitleSuffix",
         "assignControlHelpKeyword",
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -880,6 +881,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -1030,6 +1032,7 @@
         "tempoListColumnSMPTEPosition",
         "tempoListColumnTempo",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackOtherMenuItem",
@@ -1048,6 +1051,7 @@
       "ko-KR": [
         "applicationMenuBarItem",
         "assignControlHelpKeyword",
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -1077,6 +1081,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -1228,6 +1233,7 @@
         "tempoListColumnTempo",
         "tickSliderLabel",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackMuteButton",
@@ -1246,6 +1252,7 @@
       ],
       "ja-JP": [
         "assignControlHelpKeyword",
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -1277,6 +1284,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -1433,6 +1441,7 @@
         "tempoListColumnTempo",
         "tickSliderLabel",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackMuteButton",
@@ -1456,6 +1465,7 @@
         "allMIDITracksAsMIDIFileMenuItem",
         "arrangeWindowTitleSuffix",
         "assignControlHelpKeyword",
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -1488,6 +1498,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -1640,6 +1651,7 @@
         "tempoListColumnSMPTEPosition",
         "tempoListColumnTempo",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackOtherMenuItem",
@@ -1663,6 +1675,7 @@
         "applicationMenuBarItem",
         "arrangeWindowTitleSuffix",
         "assignControlHelpKeyword",
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -1694,6 +1707,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -1848,6 +1862,7 @@
         "tempoListColumnTempo",
         "tickSliderLabel",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackOtherMenuItem",
@@ -1869,6 +1884,7 @@
         "applicationMenuBarItem",
         "arrangeWindowTitleSuffix",
         "assignControlHelpKeyword",
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeOff",
         "automationModeRead",
@@ -1901,6 +1917,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -2054,6 +2071,7 @@
         "tempoListColumnTempo",
         "tickSliderLabel",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackOtherMenuItem",
@@ -2077,6 +2095,7 @@
       ],
       "it-IT": [
         "arrangeWindowTitleSuffix",
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeOff",
         "automationModeRead",
@@ -2112,6 +2131,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -2271,6 +2291,7 @@
         "tempoListColumnSMPTEPosition",
         "tempoListColumnTempo",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackMuteButton",
@@ -2291,6 +2312,7 @@
       ],
       "pt-BR": [
         "arrangeWindowTitleSuffix",
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -2322,6 +2344,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -2502,6 +2525,7 @@
         "tempoListColumnSMPTEPosition",
         "tempoListColumnTempo",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackMenuBar",
@@ -2526,6 +2550,7 @@
       ],
       "zh-CN": [
         "assignControlHelpKeyword",
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -2556,6 +2581,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -2717,6 +2743,7 @@
         "tempoSliderContainsLabel",
         "tempoSliderLabel",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackMuteButton",
@@ -2735,6 +2762,7 @@
         "undoPluginInsertMenuItem"
       ],
       "zh-TW": [
+        "assignTrackColor",
         "automationModeLatch",
         "automationModeRead",
         "automationModeTouch",
@@ -2765,6 +2793,7 @@
         "chordTrackLane",
         "chordTrackMenuItem",
         "chordTrackNoChordMenuItem",
+        "colorsWindowMenuItem",
         "controlSurfaceAddButton",
         "controlSurfaceInputPortLabel",
         "controlSurfaceInstallMenuItem",
@@ -2936,6 +2965,7 @@
         "tempoListColumnSMPTEPosition",
         "tempoListColumnTempo",
         "toFocusedTrackMenuItem",
+        "trackColorWindow",
         "trackHiddenViewControl",
         "trackHideControl",
         "trackOtherMenuItem",
@@ -2963,6 +2993,8 @@
     "cells_not_measured_on_current_version.de-DE": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -2981,13 +3013,16 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -3006,13 +3041,16 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "The 2026-12-26 English Tempo List reading confirms the header texts but omits child roles and combines AXTitle with AXDescription. Attribute-level coverage remains open. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "The 2026-12-26 English Tempo List reading confirms the header texts but omits child roles and combines AXTitle with AXDescription. Attribute-level coverage remains open. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -3031,13 +3069,16 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -3056,13 +3097,16 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -3081,13 +3125,16 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -3106,13 +3153,16 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -3131,13 +3181,16 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -3156,13 +3209,16 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -3181,13 +3237,16 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-27",
       "members": [
+        "assignTrackColor",
+        "colorsWindowMenuItem",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -3206,9 +3265,10 @@
         "patchBrowserSortBy",
         "patchBrowserSoundLibrary",
         "tempoListColumnSMPTEPosition",
-        "tempoListColumnTempo"
+        "tempoListColumnTempo",
+        "trackColorWindow"
       ],
-      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls."
+      "reason": "Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings."
     },
     "manual_reverify": {
       "date": "2026-12-26",

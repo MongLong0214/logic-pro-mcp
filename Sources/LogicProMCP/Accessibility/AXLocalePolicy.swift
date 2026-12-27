@@ -1075,15 +1075,24 @@ enum AXLocalePolicy {
     /// language can join them instead of becoming a fourth element in a literal array.
     static let assignTrackColor = LabelSet(
         canonical: "Assign Track Color…",
-        variants: ["트랙 색상 할당…"],
+        variants: ["Spurfarbe zuweisen\u{00A0}…", "トラックカラーを割り当て…", "分配轨道颜色…", "Asignar color de pista…", "Assegna colore traccia…", "트랙 색상 할당…", "指定音軌顏色⋯", "Attribuer une couleur de piste…", "Atribuir Cor à Pista…"],
         rationale: "Track menu item in the 2026-12-12 English and Korean navigation-free censuses.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value"
     )
 
+    static let colorsWindowMenuItem = LabelSet(
+        canonical: "Colors",
+        variants: ["색상", "カラー", "Farben", "Colores", "Couleurs", "Colori", "Cores", "颜色", "顏色"],
+        rationale: "Colors palette command under View in all ten Logic 13.0 menu censuses. The globalMenuItemCall: identifier is shared.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Colors#value"
+    )
+
     static let trackColorWindow = LabelSet(
         canonical: "Color",
-        variants: ["Colors", "색상"],
-        rationale: "Logic track colour palette window (#448), also identified by its 96 swatches."
+        variants: ["Farbe", "カラー", "颜色", "Colore", "색상", "顏色", "Couleur", "Cor", "Farben", "Colors", "Colores", "Colori", "Couleurs", "Cores"],
+        rationale: "Logic track colour palette window (#448), also identified by its 96 swatches.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Color#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Colors#value"]
     )
 
     static let trackMenuBar = LabelSet(
@@ -4808,7 +4817,7 @@ enum AXLocalePolicy {
         stemExportProgressWindowTitle,
         editMenuBar,
         navigateMenuBar,
-        assignTrackColor, trackColorWindow,
+        assignTrackColor, colorsWindowMenuItem, trackColorWindow,
         trackMenuBar,
         toggleHideViewMenuItem,
         trackHideControl,

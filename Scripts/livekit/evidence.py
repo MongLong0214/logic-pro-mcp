@@ -88,7 +88,7 @@ _SETTLE_GAP = 0.35
 # The Event tab of the List Editors pane. Measured 2026-08-29 on a Korean Logic, where the four
 # list tabs describe themselves `이벤트`, `마커`, `템포`, `조표 및 박자표` — and where the
 # collector's own literal `== "Event"` meant it could not find the tab at all.
-EVENT_LIST_TAB_NAMES = ["event", "Event", "이벤트", "イベント"]
+EVENT_LIST_TAB_NAMES = ["event", "Event", "이벤트", "イベント", "Evento", "Évènement", "事件"]
 # The Marker tab, needed only to point the pane somewhere else so a refusal can be observed.
 # Measured beside the others on 2026-08-29: `마커`.
 MARKER_LIST_TAB_NAMES = ["Marker", "마커", "マーカー"]
@@ -1017,7 +1017,7 @@ AX_REGION_LABELS = {
     # `no element with that exact AXDescription` on a Korean Logic and three harnesses failed a
     # precondition about a window frame. Every other region in this table already had its row —
     # this was one missing line, not a missing mechanism.
-    "Control Bar": ["컨트롤 막대", "コントロールバー", "Steuerungsleiste"],
+    "Control Bar": ["컨트롤 막대", "コントロールバー", "Steuerungsleiste", "Barra de controles", "Barre des commandes", "Barra di controllo", "Barra de Controle", "控制条", "控制列"],
     # The Japanese column below is measured, not translated: every string is a verbatim
     # AXDescription from the ja-JP arrange census of 2026-09-05 (Logic 12.3 build 6674), filed
     # under docs/observations/evidence/. Until then `Control Bar` was the only row with one, so on
@@ -1030,20 +1030,20 @@ AX_REGION_LABELS = {
     # renders, so a spelling the product would match must be one the locator can try.
     "Tracks contents": ["트랙 콘텐츠", "トラックコンテンツ",
                         "track content", "track contents", "tracks content",
-                        "Spuren enthält"],
+                        "Spuren enthält", "Contenido de Pistas", "Pistes contenus", "Contenuto di Tracce", "Conteúdos de Pistas", "“轨道”内容", "音軌 內容"],
     # Four ASCII spellings because the policy declares four and nothing here knows which one a
     # given Logic renders — measured `Tracks header` in English 12.x, `트랙 헤더` in Korean. The
     # alias guard found the other three unreachable: the policy claimed to know them and the
     # locator would never have tried them.
     "Tracks header": ["트랙 헤더", "track headers", "track header", "tracks headers", "トラックヘッダ",
-                      "Spuren Titel"],
+                      "Spuren Titel", "Cabecera de Pistas", "En-tête Pistes", "Intestazione di Tracce", "Cabeçalho de Pistas", "轨道 标头", "音軌 標題"],
     "Tracks": ["트랙", "トラック", "Spuren"],
-    "Library": ["라이브러리", "ライブラリ", "Bibliothek"],
+    "Library": ["라이브러리", "ライブラリ", "Bibliothek", "Biblioteca", "Bibliothèque", "libreria", "资源库", "資料庫"],
     # es, fr and zh measured 2026-09-25 as the docked Mixer's AXLayoutArea description (#977,
     # `evidence/2026-09-25-977-<locale>-locators.json`). Italian and Portuguese show `Mixer`, which
     # the key already is.
     "Mixer": ["믹서", "ミキサー", "Mezclador", "Table de mixage", "混音器"],
-    "Inspector": ["인스펙터", "インスペクタ", "Informationen"],
+    "Inspector": ["인스펙터", "インスペクタ", "Informationen", "Inspecteur", "Inspetor", "检查器", "檢閱器"],
     # German, measured 2026-09-12 off `evidence/2026-09-12-de-DE-navigation-free.census.json`
     # (#876). Each spelling was read from an element whose role can carry the band this locator
     # looks for — AXGroups, not the control-bar AXCheckBoxes that share three of the words and are
@@ -1053,7 +1053,7 @@ AX_REGION_LABELS = {
     # No row at all until now, and two harnesses ask for it by this name — so on any Logic that is
     # not English they were locating nothing. The Korean form is the policy's; the Japanese one is
     # measured, and it is `再生ヘッドの位置` rather than the `再生ヘッド位置` the policy carried.
-    "Playhead Position": ["재생헤드 위치", "再生ヘッドの位置", "Position der Abspielposition"],
+    "Playhead Position": ["재생헤드 위치", "再生ヘッドの位置", "Position der Abspielposition", "Posición del cursor de reproducción", "Position de la tête de lecture", "Posizione testina di riproduzione", "Posição do Cursor de Reprodução", "播放头位置", "播放磁頭位置"],
 }
 
 
