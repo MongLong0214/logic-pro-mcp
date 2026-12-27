@@ -13,6 +13,62 @@ from Scripts.livekit import probe_1921 as probe
 
 
 class UiFlowsTests(unittest.TestCase):
+    def test_offline_resource_replay_refuses_changed_labels_or_build(self):
+        snapshot = json.loads(ui_flows.FILE.read_text())
+        ui_flows.replay_resources(snapshot)
+        snapshot["commands"][0]["keys"] = []
+        with self.assertRaises(ValueError):
+            ui_flows.replay_resources(snapshot)
+        with self.assertRaises(ValueError):
+            ui_flows.replay_resources(dict(ui_flows.registry(), logic={"measured_host": "unqualified"}))
+
+    def test_resource_comparison_preserves_baseline_and_detects_alias_loss(self):
+        rows = {"commands": [dict(id="menu", keys=[["table", "a"], ["table", "b"]],
+                                  labels={"en": "Name", "ko": "이름"})],
+                "controls": {"button": {"labels": {"en": ["Name"], "ko": ["이름"]}}},
+                "resources": {"locales": ["en", "ko"]}}
+        delta = ui_flows.resource_changes(rows, {"button": {"en": ["Name"], "ko": ["변경"]}},
+                                          {("Name", "이름"): [["table", "a"]]})
+        self.assertEqual(set(delta), {"menu", "button"})
+        self.assertEqual(rows["controls"]["button"]["labels"]["ko"], ["이름"])
+
+    def test_unregistered_build_collects_census_without_resize_or_writes(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        host = dict(ui_flows.LOGIC, build="other")
+        it = Mock()
+        it.record.closed = False
+        it.window_evidence.return_value = {"title": "Atlas", "selected": [2]}
+        rows = ui_flows.flows("en-US")
+        hits = dict.fromkeys(set(rows) | set(ui_flows.registry()["controls"]), [])
+        old = dict(locale="en-US", logic=ui_flows.LOGIC, controls=hits,
+                   outcomes={"cycle": {"AXPress": True}}, evidence=[])
+        with TemporaryDirectory() as tmp, patch.object(probe, "owned"), \
+                patch.object(probe, "layout", return_value={}), patch.object(probe, "widths") as resize, \
+                patch.object(probe, "crawl", return_value=([], hits)) as crawl, \
+                patch.object(probe, "reversible") as write:
+            it.out = Path(tmp)
+            results = {"cleanup": True}
+            def report(point, ok, detail):
+                results[point] = ok
+            probe.inspect_fixture(it, old, report, 0, (1, 1), "en-US", host)
+            probe.finish(it, results, report)
+            self.assertFalse(results["host"])
+            crawl.assert_called_once()
+            resize.assert_not_called()
+            write.assert_not_called()
+            self.assertFalse((it.out / "ui-flows.json").exists())
+            snapshot = json.loads((it.out / "atlas.json").read_text())
+            self.assertEqual(snapshot["logic"], host)
+            self.assertFalse(snapshot["outcomes"]["cycle"]["AXPress"])
+            self.assertFalse(snapshot["evidence"])
+
+    def test_diagnostic_points_to_failing_guard_caller(self):
+        try:
+            probe.require(False, "refused")
+        except RuntimeError as exc:
+            self.assertRegex(probe.diagnostic(None, exc), r"test_ui_flows.py:\d+")
+
     def test_partial_census_reuses_only_unchanged_successes(self):
         prior = dict(locale="en-US", controls={"a": [], "b": [], "c": []},
                      readOutcomes={"a": True, "b": False, "c": True})
