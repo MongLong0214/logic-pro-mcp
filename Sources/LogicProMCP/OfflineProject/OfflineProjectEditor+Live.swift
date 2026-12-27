@@ -43,9 +43,10 @@ extension OfflineProjectEditor.Session {
                 // them, so the other's documents are unreadable rather than absent.
                 guard let logics = running(), logics.count <= 1 else { return nil }
                 guard let id = logics.first else { return [] }
+                let application = app(id)
                 guard let out = script("""
-                    if \(app(id)) is not running then return ""
-                    tell \(app(id))
+                    if \(application) is not running then error
+                    tell \(application)
                         set AppleScript's text item delimiters to linefeed
                         return (path of every document) as text
                     end tell
@@ -60,9 +61,10 @@ extension OfflineProjectEditor.Session {
             },
             frontDocument: {
                 guard let logics = running(), logics.count == 1, let id = logics.first else { return nil }
+                let application = app(id)
                 return script("""
-                    if \(app(id)) is not running then return ""
-                    tell \(app(id))
+                    if \(application) is not running then error
+                    tell \(application)
                         if (count of documents) is 0 then return ""
                         return path of front document as text
                     end tell
@@ -74,10 +76,12 @@ extension OfflineProjectEditor.Session {
                     Log.warn("offline save: running_count=\(logics.count)", subsystem: "project")
                     return false
                 }
+                let application = app(id)
                 let result = script("""
                     set saveStage to "lookup"
                     try
-                      tell \(app(id))
+                      if \(application) is not running then error
+                      tell \(application)
                         considering case
                             set wantedPath to "\(AppleScriptSafety.escapeForScript(path))"
                             set matchingDocs to every document whose path is wantedPath

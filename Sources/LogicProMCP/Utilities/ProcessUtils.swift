@@ -576,23 +576,15 @@ enum ProcessUtils {
     /// unrelated process (live: the poll kept asking a quit Logic for its document for ~50 s on a
     /// machine with heavy process churn), so liveness alone is not identity.
     static func pid(_ pid: pid_t, runsBundle bundleID: String) -> Bool {
-        bundleMatch(pid, bundleID) == true
-    }
-
-    // A live process without readable bundle metadata is neither a mismatch nor a quit.
-    private static func bundleMatch(_ pid: pid_t, _ bundleID: String) -> Bool? {
         guard pidIsAlive(pid) else { return false }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return pidIsAlive(pid) ? nil : false }
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
         var url = URL(fileURLWithPath: String(cString: buffer))
         while url.path != "/" {
-            if url.pathExtension == "app" {
-                guard let actual = Bundle(url: url)?.bundleIdentifier, !actual.isEmpty else { break }
-                return actual == bundleID
-            }
+            if url.pathExtension == "app" { return Bundle(url: url)?.bundleIdentifier == bundleID }
             url.deleteLastPathComponent()
         }
-        return pidIsAlive(pid) ? nil : false
+        return false
     }
 
     static func pidIsAlive(_ pid: pid_t) -> Bool {
@@ -603,10 +595,14 @@ enum ProcessUtils {
     /// processes, including two copies of one edition, by their live executable bundles.
     static func runningLogicBundleIDs(
         from processes: String = inProcessProcessList(includeUnresolvedLogic: true),
-        matches: (pid_t, String) -> Bool? = bundleMatch
+        registered: Set<pid_t> = Set(LogicProTarget.knownBundleIDs.flatMap { id in
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).map(\.processIdentifier).filter(pidIsAlive)
+        }),
+        bundleID: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
     ) -> [String]? {
         // Even an idle Mac has processes. A failed enumeration cannot prove Logic is closed.
         guard !processes.isEmpty else { return nil }
+        var unresolved = registered
         let known = LogicProTarget.knownBundleIDs
         var result: [String] = []
         for line in processes.split(whereSeparator: \.isNewline) {
@@ -614,15 +610,19 @@ enum ProcessUtils {
             guard fields.count == 2, let id = pid_t(fields[0]), id > 0,
                   let name = fields[1].split(separator: "/").last,
                   LogicProTarget.isLogicProcessName(String(name)) else { continue }
-            for bundleID in known {
-                guard let match = matches(id, bundleID) else { return nil }
-                if match {
-                    result.append(bundleID)
-                    break
-                }
+            // A fallback process name alone cannot establish the edition. A readable
+            // standalone path, on the other hand, positively excludes an app bundle.
+            guard fields[1].hasPrefix("/") else { return nil }
+            var app = URL(fileURLWithPath: String(fields[1])).deletingLastPathComponent()
+            while app.path != "/", app.pathExtension != "app" { app.deleteLastPathComponent() }
+            guard app.pathExtension == "app" else { continue }
+            guard let bundle = bundleID(app), !bundle.isEmpty else { return nil }
+            if known.contains(bundle) {
+                unresolved.remove(id)
+                result.append(bundle)
             }
         }
-        return result
+        return unresolved.isEmpty ? result : nil
     }
 
     /// `pid executable-path` lines for every process this user can read, like `ps -axo pid=,comm=`.
@@ -633,7 +633,7 @@ enum ProcessUtils {
         let count = pids.withUnsafeMutableBufferPointer {
             proc_listallpids($0.baseAddress, Int32($0.count * MemoryLayout<pid_t>.stride))
         }
-        guard count > 0 else { return "" }
+        guard count > 0, !includeUnresolvedLogic || Int(count) < pids.count else { return "" }
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         var lines: [String] = []
         for pid in pids.prefix(Int(count)) where pid > 0 {

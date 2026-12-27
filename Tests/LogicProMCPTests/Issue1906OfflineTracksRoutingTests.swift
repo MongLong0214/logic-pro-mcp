@@ -139,8 +139,8 @@ struct Issue1906OfflineTracksRoutingTests {
         #expect(logic.log.isEmpty)
     }
 
-    @Test("the backup beside an owned project cannot be written: nothing is edited")
-    func backupFailure() async throws {
+    @Test("the verification copy beside an owned project cannot be written: nothing is edited")
+    func copyFailure() async throws {
         let (dir, scratch) = try Base.tempDir()
         defer { scratch.remove() }
         let src = try Base.makeProject(in: dir)
