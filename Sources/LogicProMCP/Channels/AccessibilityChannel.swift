@@ -1476,6 +1476,14 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     + " population_ms=\(ms(populationReadDuration)) association_ms=\(ms(associationDuration))"
                     + " routing_ms=\(ms(routingDuration)) readback_restore_ms=\(ms(readback - routingDuration)) region_ms=\(ms(cleanupStart.duration(to: .now)))", subsystem: "ax")
             }
+            // Population renewal replaces the samples after selection and Select All.
+            // Carry the per-header refusal only onto the final held population.
+            if population.stable, let association, let tracks = population.tracks {
+                population.unresolvedSharedHeaders = association.unresolvedSharedHeaders.filter { i in
+                    tracks.indices.contains(i) && association.headers.indices.contains(i)
+                        && tracks[i].physicalBinding.map { CFEqual($0.header, association.headers[i]) } == true
+                }
+            }
             try SessionPopulationObservation.requireOwnedAcquisition()
             return population
         } catch {
@@ -2189,7 +2197,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 // A track and return can share a label. Finish both reads first so
                 // completeReport can challenge each matching strip from a stable baseline.
                 let labels = Dictionary(grouping: strips.compactMap(\.name), by: { $0 })
-                if !request.inspectionReport || tracks.allSatisfy({ (labels[$0.name]?.count ?? 0) < 2 }) {
+                let sharedCandidate = Dictionary(grouping: tracks, by: \.name).contains { name, owners in
+                    owners.count > 1 && labels[name]?.count == 1
+                }
+                if !request.inspectionReport || (!sharedCandidate && tracks.allSatisfy({ (labels[$0.name]?.count ?? 0) < 2 })) {
                     preparingBookend(firstReadStarted.duration(to: .now), finishBookend)
                     return first
                 }

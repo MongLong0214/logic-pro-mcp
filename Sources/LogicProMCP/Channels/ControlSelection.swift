@@ -163,6 +163,7 @@ enum ControlSelection {
             if beforeKey { Log.info("Toggle key refused: no readable Mixer selection", subsystem: "ax") }
             return false
         }
+        if AXLogicProElements.filteredMixerTargets(index, mixer: mixer, runtime: runtime) { return true }
         guard mixer.selected == [index] else {
             if beforeKey { Log.info("Toggle key refused: Mixer selected \(mixer.selected), expected [\(index)]", subsystem: "ax") }
             return false

@@ -754,7 +754,7 @@ extension Issue965HeldSelectionAssociationTests {
     /// and inert, and writing strip N as the Mixer's selected child selects
     /// header N. Before this ordering the third challenge re-tried strip 0, which
     /// was already header 0's strip, and the whole collection was refused.
-    @Test("A held session pairs stacks, sharing and bracketed twins without changing selection",
+    @Test("A held session pairs stacks and bracketed twins but cannot prove sharing without selection",
           arguments: ["tracks", "all", "all_reversed"])
     func passiveSessionPairs(profile: String) throws {
         let f = try Fixture(withViewport: true, trackCount: 32, extraMixerStrips: 1)
@@ -806,12 +806,11 @@ extension Issue965HeldSelectionAssociationTests {
             let mode = profile == "tracks" ? "tracks" : "all"
             population.mixerPresentation = .init(mode: mode)
             let pairs = try #require(held.reportPairs(population))
-            try #require(pairs.count == (profile == "all_reversed" ? 30 : 32))
-            #expect(pairs[5].strip.matches(pairs[6].strip))
-            #expect(pairs[6].source == "held_shared_channel")
+            try #require(pairs.count == (profile == "all_reversed" ? 28 : 30))
+            #expect(!pairs.contains { CFEqual($0.track.header, f.headers[5]) || CFEqual($0.track.header, f.headers[6]) })
             for i in [9, 10] {
                 let index = try #require(labels.firstIndex(of: names[i]))
-                #expect(CFEqual(pairs[i].strip.strip, f.strips[index]))
+                #expect(pairs.contains { CFEqual($0.track.header, f.headers[i]) && CFEqual($0.strip.strip, f.strips[index]) })
             }
             let twins = pairs.filter { CFEqual($0.track.header, f.headers[14]) || CFEqual($0.track.header, f.headers[15]) }
             if profile == "all_reversed" {
@@ -898,13 +897,13 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("A partial inspection uses the Mixer, never twin order or an acknowledged rail write",
-          arguments: ["twins", "shared", "output", "hidden", "ignored", "user", "inert", "inverse",
+          arguments: ["twins", "shared", "shared_header", "three", "rail_only", "reserve", "output", "hidden", "ignored", "user", "inert", "inverse",
                       "write", "write_ignored", "write_selected", "write_cancel", "write_unread", "write_lost_regions",
                       "write_shared", "write_retry", "selected_duplicate", "header_first"])
     func mixerReportChallenge(scenario: String) async throws {
-        let names = scenario == "selected_duplicate" ? ["Anchor", "B", "C", "D", "E", "End"]
+        let names = scenario == "three" ? ["Anchor", "Twin", "Shared", "Shared", "Twin", "End", "Shared"] : scenario == "selected_duplicate" ? ["Anchor", "B", "C", "D", "E", "End"]
             : ["Anchor", "Twin", "Shared", scenario == "write_shared" ? "Anchor" : "Shared", "Twin", "End"]
-        let labels = scenario == "selected_duplicate" ? names + ["Anchor"] : ["Anchor", "End", "Twin", scenario == "inert" ? "Twin" : (scenario == "output" ? "Output" : "Shared"),
+        let labels = scenario == "three" ? ["Anchor", "End", "Twin", "Shared", "Twin", "Master", "Out"] : scenario == "selected_duplicate" ? names + ["Anchor"] : ["Anchor", "End", "Twin", scenario == "inert" ? "Twin" : (scenario == "output" ? "Output" : "Shared"),
                       "Twin", ["output", "inert"].contains(scenario) ? "Shared" : (scenario == "hidden" ? "Hidden" : "Master")]
         let f = try Fixture(withViewport: true, trackCount: names.count, extraMixerStrips: labels.count - names.count)
         defer { f.removeBundle() }
@@ -926,6 +925,17 @@ extension Issue965HeldSelectionAssociationTests {
             case 3 where scenario != "output": return 2
             case 5 where scenario == "output" || scenario == "inert": return 2
             default: return nil
+            }
+        }
+        if ["shared_header", "three", "rail_only"].contains(scenario) {
+            f.routingSelection = { index in
+                guard index == 3 || index == 6 || (scenario == "rail_only" && index == 0) else { return }
+                for (i, h) in f.headers.enumerated() {
+                    f.builder.setAttribute(h, kAXSelectedAttribute as String, i == index)
+                }
+                if scenario == "rail_only" { return }
+                f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[3]])
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[3])
             }
         }
         let ordinary = f.mixerSelection
@@ -983,7 +993,7 @@ extension Issue965HeldSelectionAssociationTests {
                 return row
             }
             let population = SessionPopulationObservation.FreshPopulation(project: nil, tracks: tracks, strips: rows,
-                fileTrackCount: 6, beganAt: Date(), endedAt: Date(), stable: true,
+                fileTrackCount: names.count, beganAt: Date(), endedAt: Date(), stable: true,
                 mixerPresentation: .init(mode: scenario == "shared" ? "tracks" : "all"))
             let passive = try #require(held.reportPairs(population, navigating: true, anchorsOnly: true))
             if scenario == "selected_duplicate" {
@@ -1028,9 +1038,43 @@ extension Issue965HeldSelectionAssociationTests {
                 }
                 return
             }
+            if scenario == "reserve" {
+                let start = ContinuousClock.now
+                let context = OperationTraceContext(mutationGateAcquired: true, deadline: start.advanced(by: .seconds(30)))
+                let found = await OperationTraceContext.$current.withValue(context) {
+                    await held.observe(referenceIsCurrent: { true }, stoppingWhen: { false }, allHeldHeaders: true,
+                        challengePopulation: population, reportCandidates: [3: [2, 3]],
+                        collectionNow: { f.mixerSelectionWrites.isEmpty ? start : start.advanced(by: .seconds(10)) })
+                }
+                #expect(found.count == 2 && f.selections.isEmpty)
+                #expect(mixerSelectedChildIndex(f) == 0 && held.effects.restoration == "restored")
+                return
+            }
             let pairs = await held.completeReport(population, passive: passive,
                 referenceIsCurrent: { true }, stoppingWhen: { false })
-            #expect(f.selections.isEmpty)
+            if scenario == "rail_only" {
+                #expect(f.selections == [3, 0] && pairs.count == 5)
+                #expect(selectedHeaders(f) == [true, false, false, false, false, false])
+                #expect(mixerSelectedChildIndex(f) == 0 && held.effects.restoration == "restored")
+                return
+            }
+            if scenario == "three" {
+                #expect(f.selections == [3, 6] && pairs.count == 7)
+                #expect(pairs.filter { CFEqual($0.strip.strip, f.strips[3]) }.count == 3)
+                #expect(mixerSelectedChildIndex(f) == 0 && held.effects.restoration == "restored")
+                return
+            }
+            if scenario == "shared_header" {
+                #expect(f.selections == [3])
+                #expect(pairs.count == 6)
+                #expect(pairs.contains { CFEqual($0.track.header, f.headers[3]) && CFEqual($0.strip.strip, f.strips[3]) && $0.source == "held_shared_channel" })
+                #expect(mixerSelectedChildIndex(f) == 0 && held.effects.restoration == "restored")
+                #expect(selectedHeaders(f) == [true, false, false, false, false, false])
+                return
+            }
+            if pairs.contains(where: { CFEqual($0.track.header, f.headers[2]) }) {
+                #expect(f.selections == [3])
+            } else { #expect(f.selections.isEmpty) }
             if scenario == "inverse" {
                 #expect(pairs.isEmpty && held.effects.reason != nil)
                 #expect(mixerSelectedChildIndex(f) == 4)
