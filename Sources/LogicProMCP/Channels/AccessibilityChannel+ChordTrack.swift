@@ -1078,22 +1078,32 @@ extension AccessibilityChannel {
                   let description = AXHelpers.getDescription(button, runtime: runtime.ax) else { return nil }
             let parts = chordListParts(description)
             guard let head = parts.first, label.matches(head) else { return nil }
-            if parts.count == 2 { return chordNoteIndex(AXLocalePolicy.chordNoteSymbol(parts[1])) }
-            guard parts.count == 1 else { return nil }
-            // Logic 13 can expose only "Root Note" in AXDescription.
-            // Never substitute the requested note for a missing reading.
-            let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                button, kAXValueAttribute, runtime: runtime.ax)
-            switch read {
-            case .failure(let error):
-                guard error.isDefinitiveAbsence else { return nil }
-            case .success(let raw):
-                if let raw {
+            guard (1...2).contains(parts.count) else { return nil }
+            var notes = Set<Int>()
+            if parts.count == 2 {
+                guard let note = chordNoteIndex(AXLocalePolicy.chordNoteSymbol(parts[1])) else { return nil }
+                notes.insert(note)
+            }
+            // #1588: a label-only button may publish its note on any of these surfaces.
+            // Read all of them before trusting a note or falling back to the anchored field.
+            for attribute in [kAXValueAttribute, kAXTitleAttribute, kAXValueDescriptionAttribute] as [String] {
+                let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                    button, attribute, runtime: runtime.ax)
+                switch read {
+                case .failure(let error):
+                    guard error.isDefinitiveAbsence else { return nil }
+                case .success(nil): continue
+                case .success(let raw?):
                     guard let value = raw as? String else { return nil }
-                    observation["root_value"] = value
-                    if !value.isEmpty { return chordNoteIndex(AXLocalePolicy.chordNoteSymbol(value)) }
+                    let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if attribute == kAXValueAttribute as String { observation["root_value"] = value }
+                    if token.isEmpty || label.matches(token) { continue }
+                    if AXLocalePolicy.chordTrackNoChordMenuItem.matches(token) { return nil }
+                    guard let note = chordNoteIndex(AXLocalePolicy.chordNoteSymbol(token)) else { return nil }
+                    notes.insert(note)
                 }
             }
+            if !notes.isEmpty { return notes.count == 1 ? notes.first : nil }
             // The same anchored editor and the exact lane member must agree.
             let fields = controls(role: kAXTextFieldRole as String)
             guard fields.count == 1, let name = observation["expected"] as? String,

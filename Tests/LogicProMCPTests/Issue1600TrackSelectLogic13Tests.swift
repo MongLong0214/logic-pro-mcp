@@ -152,6 +152,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
             b.setChildren(toolbar, [modeGroup, filterGroup])
             b.setChildren(owner, [toolbar, mixer])
             b.setAttribute(mixer, kAXParentAttribute as String, owner)
+            mixerPane = [owner]
             windowChildren.append(owner)
         }
         if let walkProbe {
@@ -270,7 +271,6 @@ final class Logic13SelectFixture: @unchecked Sendable {
         b.setAttribute(region, kAXRoleAttribute as String, kAXLayoutItemRole as String)
         b.setAttribute(app, kAXFocusedUIElementAttribute as String, region)
         mixerButton = button
-        mixerPane = [b.element(1_600_005)]
         b.setChildren(window, [rail, bar])
     }
 
@@ -1304,7 +1304,8 @@ struct Issue1600TrackSelectLogic13Tests {
         if surface {
             let transport = MockMCUTransport()
             let seen = MutableBox(0), sleeps = MutableBox(0)
-            let channel = MCUChannel(transport: transport, cache: StateCache(),
+            // #862 requires matching strip names and LCD feedback before LB-181's detour.
+            let channel = await singleBankMCU(transport: transport, cache: StateCache(),
                 axReadback: .init(readSelectedTrack: {
                     let packets = await transport.sentBytes
                     while seen.value < packets.count {
@@ -1619,14 +1620,24 @@ struct Issue1600TrackSelectLogic13Tests {
     }
 
     /// Measured on Logic 13.0, standard fixture: in All view Logic put Preview between the audio and
-    /// instrument strips. Even where the strips happen to line up, All view is refused.
-    @Test func theMixerInAllViewRefusesBeforeAnyMixerWrite() async {
+    /// instrument strips. The legacy ordinal route refuses All even if the names line up.
+    /// 65bb559eb: a different selected track is a hard mismatch, blocking further fallback.
+    @Test func theMixerInAllViewRefusesBeforeAnyMixerWrite() async throws {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2, mode: 2)
         let result = await f.publicSelect(0)
         #expect(f.events == ["rail_write"])
         #expect(await f.verify(2) == .verified)
-        guard case .success(let text) = result else { Issue.record("expected State B, got \(result)"); return }
-        #expect(text.contains("mixer_not_in_tracks_view"))
+        guard case .error(let text) = result, let body = decodedJSONObject(text) else {
+            Issue.record("expected a hard selection mismatch, got \(result)")
+            return
+        }
+        #expect(body["state"] as? String == "C")
+        #expect(body["error"] as? String == "readback_mismatch")
+        #expect(body["observed"] as? Int == 2)
+        #expect(body["selected"] == nil)
+        #expect(body["mixer_refusal"] as? String == "mixer_not_in_tracks_view")
+        #expect(!(try #require(body["mixer_write_attempted"] as? Bool)))
+        #expect(try #require(body["fallback_unsafe"] as? Bool))
         #expect(!channelResultIsVerified(result))
     }
 

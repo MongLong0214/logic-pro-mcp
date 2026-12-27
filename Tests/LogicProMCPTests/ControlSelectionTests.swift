@@ -106,9 +106,9 @@ struct ControlSelectionTests {
         let body = try #require(decodedJSONObject(answer.message))
         if shape == .undo || shape == .both {
             #expect(f.events.first == "mixer_write:0")
-            #expect(f.events.dropFirst().first == "toggle_hidden")
+            #expect(f.events.dropFirst().first == "toggle_visible")
         } else {
-            #expect(f.events == ["toggle_hidden"])
+            #expect(f.events == ["toggle_visible"])
         }
         // Missing checkboxes matter only on peers exposed to this toggle.
         let expected = shape == .both || shape == .undo ? "B" : "A"
@@ -230,7 +230,7 @@ struct ControlSelectionTests {
             })
             let header = await direct.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
             #expect(channelResultIsVerified(header))
-            #expect(f.events == ["toggle_hidden"])
+            #expect(f.events == ["toggle_visible"])
         }
     }
 
@@ -271,7 +271,7 @@ struct ControlSelectionTests {
             let body = try #require(decodedJSONObject(answer.message))
             #expect(body["selection_restored"] == nil)
         }
-        #expect(f.events == ["toggle_hidden", "toggle_hidden"])
+        #expect(f.events == ["toggle_visible", "toggle_visible"])
         #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [0, 1, 2, 3])
     }
 
@@ -304,12 +304,12 @@ struct ControlSelectionTests {
             #expect(body["error"] as? String == "track_selection_failed")
             #expect(body["armed_now"] as? [Int] == [3])
             #expect(body["armed_track_names"] as? [String] == [labels[3]])
-            #expect(f.events == ["mixer_write:2", "toggle_hidden"])
+            #expect(f.events == ["mixer_write:2", "toggle_visible"])
             #expect(f.mixerSelectedStrip == 4)
         } else {
             #expect(body["state"] as? String == "A")
             #expect(armed.value == Set([0]))
-            #expect(f.events == ["mixer_write:2", "toggle_hidden", "mixer_write:0", "toggle_hidden",
+            #expect(f.events == ["mixer_write:2", "toggle_visible", "mixer_write:0", "toggle_visible",
                                  "mixer_write:\(group[0])"])
             #expect(ControlSelection.Mixer.read(f.runtime)?.selected == group)
             let selected = AccessibilityChannel.ToggleSelection(runtime: f.runtime)?.selected

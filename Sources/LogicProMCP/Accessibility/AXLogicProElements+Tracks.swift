@@ -525,28 +525,40 @@ extension AXLogicProElements {
         if let rail = session?.provenRail(runtime: runtime) { return rail }
         guard let window = mainWindow(runtime: runtime) else { return nil }
         if projectPickerPreventsTrackRead(window, runtime: runtime) { return nil }
-        // Contracted / test-path lookups first.
-        if let area = AXHelpers.findDescendant(
-            of: window, role: kAXListRole, identifier: "Track Headers", outsideContentTables: true, runtime: runtime.ax
-        ) {
-            return area
-        }
-        if let area = AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.mixerPresentationTracks.canonical, outsideContentTables: true, runtime: runtime.ax
-        ) {
-            return area
-        }
+        if TrackRailSession.selection != nil || TrackRailSession.rediscoveringSelection {
+            // #1600: one traversal per fresh selection read. A nested list still outranks
+            // a held group, including immediately before the write and at confirmation.
+            let candidates = trackHeaderCandidates(in: window, maxDepth: 10, runtime: runtime.ax, groupDepth: 8)
+            guard !AXHelpers.walkStopped else { return nil }
+            if let area = candidates.lists.first ?? candidates.scrollAreas.first { return area }
+            if let group = candidates.groups.first {
+                session?.hold(window: window, group: group, runtime: runtime)
+                return group
+            }
+        } else {
+            // Contracted / test-path lookups first.
+            if let area = AXHelpers.findDescendant(
+                of: window, role: kAXListRole, identifier: "Track Headers", outsideContentTables: true, runtime: runtime.ax
+            ) {
+                return area
+            }
+            if let area = AXHelpers.findDescendant(
+                of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.mixerPresentationTracks.canonical, outsideContentTables: true, runtime: runtime.ax
+            ) {
+                return area
+            }
 
-        // Live Logic 12 commonly exposes the track header rail as an AXGroup
-        // inside the left scroll area rather than as an AXList/AXOutline.
-        // Prefer the language-neutral selected-children structure, with
-        // known ko/en descriptions retained as an explicit compatibility path.
-        let groups = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax)
-        if let headerGroup = groups.first(where: {
-            isTrackHeadersGroup($0, runtime: runtime.ax)
-        }) {
-            session?.hold(window: window, group: headerGroup, runtime: runtime)
-            return headerGroup
+            // Live Logic 12 commonly exposes the track header rail as an AXGroup
+            // inside the left scroll area rather than as an AXList/AXOutline.
+            // Prefer the language-neutral selected-children structure, with
+            // known ko/en descriptions retained as an explicit compatibility path.
+            let groups = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax)
+            if let headerGroup = groups.first(where: {
+                isTrackHeadersGroup($0, runtime: runtime.ax)
+            }) {
+                session?.hold(window: window, group: headerGroup, runtime: runtime)
+                return headerGroup
+            }
         }
 
         // Hardened fallback: only accept outline / table whose direct

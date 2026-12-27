@@ -254,6 +254,10 @@ private final class ChordFake: @unchecked Sendable {
             b.setAttribute(el, kAXRoleAttribute as String, kAXButtonRole as String)
             b.setAttribute(el, kAXDescriptionAttribute as String, d)
         }
+        if noteFault == "labelOnly" || noteFault == "splitValue" {
+            b.setAttribute(rootBtn, kAXDescriptionAttribute, "근음")
+            if noteFault == "splitValue" { b.setAttribute(rootBtn, kAXValueAttribute, notes[root]) }
+        }
         if noteFault == "initialRoot" { b.setAttribute(rootBtn, kAXDescriptionAttribute as String, "근음, D") }
         for group in [content, types, extGrid] {
             b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
@@ -394,7 +398,9 @@ private final class ChordFake: @unchecked Sendable {
                     root = idx
                     if let rootButton, noteFault != "stale" {
                         let title = idx == 3 ? dTitle : notes[idx]
-                        if ["value", "title", "valueDescription", "empty", "conflict", "No Chord", "Kein Akkord"].contains(noteFault ?? "") {
+                        if noteFault == "splitValue" {
+                            b.setAttribute(rootButton, kAXValueAttribute, title)
+                        } else if ["value", "title", "valueDescription", "empty", "conflict", "No Chord", "Kein Akkord"].contains(noteFault ?? "") {
                             b.setAttribute(rootButton, kAXDescriptionAttribute as String, "근음")
                             if let noteFault, ["No Chord", "Kein Akkord"].contains(noteFault) {
                                 b.setAttribute(rootButton, kAXTitleAttribute as String, title)
@@ -782,13 +788,15 @@ struct Issue1588ChordTrackTests {
         #expect(fake.quality == "major")
     }
 
-    @Test(arguments: ["labelOnly", "splitValue"])
-    func rootLabelWithoutInlineNote(fault: String) async {
+    // #1588 (9f13e49ce): a matching creation must be verified without pressing the root again.
+    @Test(arguments: ["labelOnly", "splitValue"], ["C", "D"])
+    func rootLabelWithoutInlineNote(fault: String, root: String) async {
         let fake = ChordFake()
         fake.noteFault = fault
-        let body = decode(await write(fake, ["bar": "3", "root": "C", "quality": "major"]).message)
+        let body = decode(await write(fake, ["bar": "3", "root": root, "quality": "major"]).message)
         #expect(body["state"] as? String == "A")
-        #expect(fake.itemPresses == 1)
+        #expect(body["observed"] as? String == root.lowercased() + " major")
+        #expect(fake.itemPresses == (root == "C" ? 0 : 2))
     }
 
     @Test func creationAlreadyShowingRequestedChordDoesNotRepressRoot() async {

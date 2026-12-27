@@ -17,10 +17,6 @@ struct LocaleReplayTests {
         let data = try Data(contentsOf: directory.appendingPathComponent(locale + ".json"))
         let dump = try #require(try JSONSerialization.jsonObject(with: data) as? Node)
         #expect(dump["lang"] as? String == locale)
-        func checkRelease(_ host: Node) {
-            #expect(host["version"] as? String == AXLocalePolicy.currentLogicVersion)
-            #expect(host["build"] as? String == AXLocalePolicy.currentLogicBuild)
-        }
         if external != nil {
             let host = try #require(dump["logic"] as? Node)
             let env = ProcessInfo.processInfo.environment
@@ -35,7 +31,12 @@ struct LocaleReplayTests {
             for surface in ["arrange-menus", "arrange-track_creation-navigated"] {
                 let record = root.appendingPathComponent("docs/observations/2026-12-12-\(locale)-\(surface)-census.json")
                 let source = try JSONSerialization.jsonObject(with: Data(contentsOf: record)) as? Node
-                try checkRelease(#require(source?["host"] as? Node))
+                // ef95cc51d: this replay belongs to the retained census, even after a release bump.
+                let host = try #require(source?["host"] as? Node)
+                #expect(host["app"] as? String == "Logic Pro")
+                #expect(host["locale"] as? String == locale)
+                #expect(host["version"] as? String == "13.0")
+                #expect(host["build"] as? String == "7801")
             }
         }
         let fake = FakeAXRuntimeBuilder()

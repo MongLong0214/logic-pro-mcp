@@ -37,6 +37,7 @@ final class TrackRailSession: @unchecked Sendable {
     private var held: Held?
     // Keep owners across settlement polls, never child lists or selection bits.
     @TaskLocal static var selection: TrackRailSession?
+    @TaskLocal static var rediscoveringSelection = false
     private var mixer: Held?
     private var selected: ControlSelection.Pairing?
     var pairing: ControlSelection.Pairing? {
@@ -123,7 +124,9 @@ final class TrackRailSession: @unchecked Sendable {
 
     /// Deciding reads must discover a newly preferred rail even if the old group remains attached.
     static func fresh<T>(_ operation: () throws -> T) rethrows -> T {
-        try $current.withValue(nil) { try $selection.withValue(nil, operation: operation) }
+        try $rediscoveringSelection.withValue(selection != nil || rediscoveringSelection) {
+            try $current.withValue(nil) { try $selection.withValue(nil, operation: operation) }
+        }
     }
 
     /// The held rail when every condition above is read to hold now, else nil (and the hold is
