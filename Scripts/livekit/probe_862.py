@@ -71,6 +71,53 @@ def strip(it, name):
     return row
 
 
+def eq_editor(it, index, name, old):
+    last = []
+
+    def candidates():
+        last.clear()
+        matches = []
+        for w in it.get(it.app(), "AXWindows") or []:
+            if w in old:
+                continue
+            info = {key: it.get(w, key) for key in ("AXTitle", "AXRole", "AXSubrole", "AXDocument", "AXModal")}
+            last.append(info)
+            if info["AXDocument"] or info["AXModal"] or info["AXTitle"] != name:
+                continue
+            sliders = [e for e, _ in it.ax.walk(w, 12) if it.get(e, "AXRole") == "AXSlider"
+                       and it.get(e, "AXDescription") == "Peak 1 Gain"]
+            info["peak_1_gains"] = [it.get(e, "AXValue") for e in sliders]
+            matches.extend((w, slider) for slider in sliders)
+        if len(matches) > 1:
+            raise RuntimeError(f"ambiguous EQ editors for track {index}: {last}")
+        return matches
+
+    try:
+        return wait_for(f"track {index} {name!r} new EQ editor and Peak 1 Gain", candidates)[0]
+    except RuntimeError as exc:
+        raise RuntimeError(f"{exc}, new windows={last}") from exc
+    finally:
+        if len(last) != 1:
+            it.note(track=index, expected_editor=name, new_windows=last.copy())
+
+
+def set_gain(it, index, slider, desired):
+    # Logic 13 moves a single raw tick per AXValue write, even for a distant goal.
+    owned(it)
+    current = float(it.get(slider, "AXValue"))
+    if not current.is_integer() or not 0 <= current <= 480 or not 0 <= desired <= 480:
+        raise RuntimeError(f"track {index} invalid gain {current} -> {desired}")
+    for _ in range(abs(int(current) - desired)):
+        step = current + (1 if current < desired else -1)
+        if it.ax.set(slider, "AXValue", step):
+            raise RuntimeError(f"track {index} gain setter refused {current} -> {step}")
+        observed = wait_for(f"track {index} gain {current} -> {step} toward {desired}",
+                            lambda: it.get(slider, "AXValue"), lambda v: v is not None and v != current, limit=1)
+        if observed != step:
+            raise RuntimeError(f"track {index} expected gain {step}, read {observed} toward {desired}")
+        current = step
+
+
 def gain(it, index, desired=None):
     headers = it.read_tracks()
     rows = list(it.named_strips(it.mixer_area()))
@@ -89,18 +136,12 @@ def gain(it, index, desired=None):
     old = windows()
     if not old or it.ax.perform(button, "AXPress"):
         raise RuntimeError(f"cannot open EQ on {name}")
-    editor, = wait_for(f"{name} new EQ editor", lambda: [w for w in windows() if w not in old and not it.get(w, "AXDocument")
-                                and not it.get(w, "AXModal")])
+    editor, slider = eq_editor(it, index, name, old)
     try:
-        slider, = wait_for(f"{name} Peak 1 Gain slider", lambda: [e for e, _ in it.ax.walk(editor, 12) if it.get(e, "AXRole") == "AXSlider"
-                                    and it.get(e, "AXDescription") == "Peak 1 Gain"])
-        if desired is not None and float(it.get(slider, "AXValue")) != desired:
-            owned(it)
-            if it.ax.set(slider, "AXValue", float(desired)):
-                raise RuntimeError(f"AX gain setup refused at {index}")
-            wait_for(f"track {index} gain {desired}", lambda: it.get(slider, "AXValue"), lambda v: v == desired)
+        if desired is not None:
+            set_gain(it, index, slider, desired)
         value = float(it.get(slider, "AXValue"))
-        if not value.is_integer() or not 0 <= value <= 480:
+        if not value.is_integer() or not 0 <= value <= 480 or (desired is not None and value != desired):
             raise RuntimeError(f"unexpected raw gain {value}")
         return int(value)
     finally:
