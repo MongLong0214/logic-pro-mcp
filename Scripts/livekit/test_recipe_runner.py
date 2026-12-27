@@ -1854,6 +1854,37 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(p.holds(ref, pair, ref))
         self.assertFalse(p.holds(ref, pair, ref[:720]+[0]*80))
 
+    def test_repeated_three_window_steps_are_not_continuous(self):
+        from probe_884 import envelope
+        ref = [1000] * 800
+        steps = ref[:600] + [1000 * (1 - .015 * (i // 3)) for i in range(200)]
+        self.assertFalse(envelope(ref, steps))
+        self.assertFalse(envelope(ref, steps, dense=True))
+
+    def test_fader_step_plateaus_and_strict_neighbour_limits(self):
+        from probe_884 import envelope
+        ref = [1000] * 800
+        # Interpolate the 10:18 landmarks, retaining the first equal pair.
+        marks = [(600, 1), (601, 1), (602, .985009), (700, .251135),
+                 (780, .010248), (799, .000226)]
+        fade = ref[:600] + [1000 * (a + (b-a)*(i-start)/(end-start))
+                            for (start, a), (end, b) in zip(marks, marks[1:])
+                            for i in range(start, end)] + [.226]
+        self.assertFalse(envelope(ref, fade))
+        self.assertTrue(envelope(ref, fade, dense=True))
+        self.assertFalse(envelope(ref, ref[:-1] + [930]))
+        self.assertFalse(envelope(ref, ref[:-1] + [930], dense=True))
+        for length in (3, 4):
+            flat = fade.copy()
+            flat[750:750+length] = [fade[750]] * length
+            self.assertFalse(envelope(ref, flat))
+            self.assertEqual(envelope(ref, flat, dense=True), length == 3)
+        for i, delta in ((602, -.020265), (609, .0000005)):
+            changed = fade.copy()
+            changed[i] = fade[i-1] + 1000 * delta
+            self.assertFalse(envelope(ref, changed))
+            self.assertFalse(envelope(ref, changed, dense=True))
+
     def test_quarter_second_plateaus(self):
         from probe_884 import envelope
         ref = [1000]*800
