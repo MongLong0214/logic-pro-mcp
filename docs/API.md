@@ -507,7 +507,7 @@ Verified batches containing only `automation_change`, `automation_delete` and `a
 Limitations
 
 - Automation of a region (Region mode) is read, not edited.
-- Two points alone play as a step: Logic draws a line between them but holds the first value until the second. For a change that glides use `automation_fade`, which writes a point at every fader step (every 1/256 for a plug-in parameter). A trim with explicit range endpoints does the same on the slopes it touches.
+- `automation_set` writes only the supplied points within the fade interval, and a Logic 13.0 bounce holds each level until the next point, so use `automation_fade` for an even fade (one point per fader step or every 1/256 for a plug-in parameter). A trim with explicit range endpoints does the same on the slopes it touches.
 - Volume moves in Logic's own 128 fader steps, so a value is rounded to the nearest one.
 - A fade or trim needs a parameter that moves continuously. A switch or a choice such as mute takes single points.
 - `notes` edits one MIDI region. An alias, a region with a key signature event and one with polyphonic aftertouch are refused.
