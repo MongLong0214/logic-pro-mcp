@@ -42,7 +42,12 @@ def routing(it, report, state):
     require(len(bus) == 1 and bus[0][0].get("kind") == "bus", f"expected one return send: {bus}")
     other = it.read_strip(0, "sends")[0][0]
     require(other.get("kind") == "bus" and other != bus[0][0], "need distinct return buses")
+    def selected_routes():
+        return it.read_strip(0, "output"), it.read_strip(0, "sends")
+
     baseline = state()
+    untouched = selected_routes()
+    require(untouched[0] and untouched[1], f"unreadable selected strip: {untouched}")
     for field, op, start, end in [
             ("output", "set_output_verified", stereo, other),
             # Logic 13 switched Post Pan to Post Fader on Stereo Output.
@@ -66,10 +71,13 @@ def routing(it, report, state):
                 if field == "sends":
                     params.update(ordinal=it.send_ordinal(), replace_existing=True)
                 previous = slot()
+                require(selected_routes() == untouched, f"selected strip changed before {op} {direction}")
                 require(previous == old and state() == baseline, f"{op} expected={old} AX={previous} or UI drift")
                 body, refused = it.call("mixer." + op, params)
                 time.sleep(.4)
                 observed = slot()
+                peer = selected_routes()
+                require(peer == untouched, f"{op} {direction} changed selected strip: {untouched} -> {peer}")
                 require(observed == new and not refused and body.get("after") == new
                         and body.get("state") == "A" and body.get("verified") is True,
                         f"{op} {direction} AX={observed} checkpoint={body.get('verification_checkpoint')} "
@@ -344,10 +352,12 @@ def measure(it, view, report):
                 f"routing rail changed: {tracks}")
         choose = selection_reader(it, view, names, tracks)
         first, second = (names.index(n) for n in tracks[:2] if names.count(n) == 1)
-        require(choose(first) == [0] and choose(second) == [1], "routing selection failed")
+        require(choose(second) == [1] and choose(first) == [0], "routing selection failed")
         def state():
             owned(it)
-            return modes(it)[0], sample(bars(), True), it.get(pane, "AXValue")
+            reading = sample(bars(), True)
+            require(reading["headers"] == [0] and reading["child"] == [first], f"routing anchor moved: {reading}")
+            return modes(it)[0], reading, it.get(pane, "AXValue")
         routing(it, report, state)
 
 
@@ -586,7 +596,9 @@ def check(report):
             return 2
 
         def read_strip(self, index, field):
-            return getattr(self, field) if index else [[dict(kind="bus", number=1), False]]
+            if index:
+                return getattr(self, field)
+            return dict(kind="stereo_output") if field == "output" else [[dict(kind="bus", number=1), False]]
 
         def call(self, op, params):
             assert params["target_ref"] == str(self.count)
@@ -610,6 +622,16 @@ def check(report):
         assert "AX=" in str(exc)
     else:
         raise AssertionError("accepted unchanged slot")
+    class Spill(Fake):
+        selected_output = dict(kind="stereo_output")
+
+        def read_strip(self, index, field):
+            return self.selected_output if not index and field == "output" else super().read_strip(index, field)
+
+        def call(self, op, params):
+            self.selected_output = params["destination"]
+            return super().call(op, params)
+
     class Unverified(Fake):
         def call(self, op, params):
             body, _ = super().call(op, params)
@@ -618,6 +640,7 @@ def check(report):
     for invalid in (lambda: verify(reply, names, {0: 0, 1: 2}),
                     lambda: check_layout("Tracks", ["Probe return 3"]*2 + ["x"]*7, [1]*8),
                     lambda: check_layout("All", ["Probe return 3"]*2 + ["x"]*28, [1]*7+[0]),
+                    lambda: routing(Spill(), lambda *_: None, lambda: True),
                     lambda: routing(Unverified(), report, lambda: True)):
         try:
             invalid()

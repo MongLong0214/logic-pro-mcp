@@ -127,7 +127,10 @@ def agrees(op, old, new, body, deadline=False):
                 and body["observed_track"] == 2 and body["observed_start_bar"] == 7
                 and body["name_applied"] is (body["name"] == ROWS[op]["params"]["name"]))
     if op == "edit.quantize":
-        return body["after"] == new["grid"] and body["before"] == old["grid"]
+        target = LABELS["quantizeGridQuarterNote"]
+        return (ROWS[op]["params"]["value"] == "1/4" and bool(old["grid"].strip())
+                and not label_matches(old["grid"], target) and label_matches(new["grid"], target)
+                and body["after"] == new["grid"] and body["before"] == old["grid"])
     if op == "edit.write_chord":
         changes = added(old, new)
         if len(changes) != 1 or added(new, old):
@@ -1176,6 +1179,10 @@ def measure(host, op, side):
         params = host.prepare(op)
         prepared = time.monotonic()
         result["before"] = host.observe(op)
+        if op == "edit.quantize":
+            grid = result["before"]["grid"]
+            if params.get("value") != "1/4" or not grid.strip() or label_matches(grid, LABELS["quantizeGridQuarterNote"]):
+                raise RuntimeError(f"need a distinct initial grid for {params}: {grid!r}")
         result["ui_before"] = host.ui()
         if host.record_probe and result["ui_before"]["ax_windows"] > 1 and not host.apart:
             # Setup can leave a short-lived extra AX window. Require a
@@ -1253,7 +1260,7 @@ STEREO = {"kind": "stereo_output"}
 SAMPLES = {
     "edit.create_region": ([], [["untitled", 2, 7]], dict(name="untitled", name_applied=False,
                                                   observed_track=2, observed_start_bar=7)),
-    "edit.quantize": (dict(grid="off"), dict(grid="quarter"), dict(before="off", after="quarter")),
+    "edit.quantize": (dict(grid="off"), dict(grid="1/4 Note"), dict(before="off", after="1/4 Note")),
     "edit.write_chord": ([[3, 1, "c major"]], [[3, 1, "c major"], [3, 3, "d major/f sharp"]],
                          dict(created_at_bar=3, created_at_beat=3, steps_confirmed=["create", "root", "quality", "bass"],
                               observed_at_bar=["d major/f sharp"])),
@@ -1557,6 +1564,11 @@ def check_edges():
         late = fake_attempt(name, "deadline_after")
         assert judge(name, "deadline_after", dict(late, reply={})) == "failed"
         assert judge(name, "deadline_after", dict(late, events=[(1, "route"), (2, "choice")])) == "not placed"
+    for before, after in (("off", "off"), ("1/4 Note", "1/4 Note"), ("off", "1/8 Note")):
+        wrong = fake_attempt("edit.quantize", "after")
+        wrong.update(before=dict(grid=before), after=dict(grid=after))
+        wrong["reply"].update(before=before, after=after)
+        assert judge("edit.quantize", "after", wrong) == "failed"
     admission = fake_attempt("edit.quantize", "after")
     admission["events"] = [(1, "route"), (2, "choice"), (3, "cancel")]
     assert judge("edit.quantize", "after", admission) != "passed"
