@@ -2,7 +2,9 @@
 """Compare the same 20 seconds of MIDI pulses with and without two saved volume points."""
 import array
 import math
+import queue
 import re
+import subprocess
 import struct
 import wave
 import time
@@ -68,7 +70,7 @@ def fade_reading(reference, faded):
                 flat_tail_pairs=sum(a == b for a, b in zip(ratios[600:], ratios[601:])) if ratios else None)
 
 
-def envelope(reference, faded, raw, reading=None):
+def envelope(reference, faded, raw, reading=None, *, continuous=False):
     """Check consecutive 25 ms windows against the saved fader steps."""
     levels = [(value / raw[0])**2 for value in raw]
     limit = 1.1 * max(a-b for a, b in zip(levels, levels[1:]))
@@ -102,6 +104,8 @@ def envelope(reference, faded, raw, reading=None):
             step = 1 / reference[i]
             if drop < -step:
                 return fail(i, f"rise of {-drop}")
+            if continuous and drop <= 0:
+                return fail(i, "plateau or rise between two endpoints")
             if drop > limit:
                 return fail(i, f"drop of {drop} exceeds {limit}")
             run = run + 1 if abs(drop) < step else 1
@@ -317,6 +321,15 @@ def monitored_edit(it, source, name, edits):
             except Exception as unreadable:
                 volume = failure(unreadable)
             it.note(failed_edit=name, last_windows=last_windows, saved_volume=volume)
+            if isinstance(error, queue.Empty) and it.server.poll() is None:
+                # Capture the outstanding open/save before run() closes the server.
+                try:
+                    sample = subprocess.run(["/usr/bin/sample", str(it.server.pid), "1", "-mayDie",
+                                             "-file", str(it.out / "offline-timeout.sample.txt")],
+                                            timeout=5, capture_output=True)
+                    it.note(timeout_edit=name, sample_exit=sample.returncode)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    it.note(timeout_edit=name, sample_error=str(exc))
             raise RuntimeError(f"{failure(error)} last_windows={last_windows} saved_volume={volume}") from error
     if failures or not safe_samples(samples):
         raise RuntimeError(f"{name} unsafe or unreadable mutation samples {failures[:2] or 'no samples'}")
@@ -327,19 +340,6 @@ def check_start_receipt(name, reply):
     added = reply.get("added_points")
     if added != [dict(channel="Inst 2", parameter="volume", tick=ORIGIN, unit="dB", raw=90, value=0)]:
         raise ValueError(f"{name} unexpected start point receipt {added}")
-
-
-def holds(reference, pair, inside):
-    # The 20 s bounce ends at the second point. Move it to 19 s on another
-    # copy to witness silence after the step. The preceding window straddles it.
-    if any(len(take) != 800 for take in (reference, pair, inside)) or min(reference) < 32:
-        return False
-    for take, end in ((pair, 800), (inside, 760)):
-        ratios = [b/a for a, b in zip(reference, take)]
-        if not (all(.94 <= x <= 1.06 for x in ratios[:end-1])
-                and .85 <= ratios[end-1] <= 1.06 and all(x < .06 for x in ratios[end:])):
-            return False
-    return True
 
 
 def fade_copy(it, source, before):
@@ -413,28 +413,38 @@ def measure(it, passed):
             raise ValueError(f"{label} did not restore prior automation")
     read_pair(it, restored)
     passed.append("restore")
-    check_source(pair)
-    inside, reply = change(pair, "Inside", "automation_set",
-                           [(ORIGIN, 90), (START, 90), (END - 1920, 0)],
-                           points=[points[0], dict(tick=END - 1920, value="-inf")])
-    check_start_receipt("Inside", reply)
-    check_source(inside)
     reference = render(it, source, "Reference")
-    held = render(it, pair, "PairHold")
-    held_rewind = render(it, pair, "PairRewind", rewind=True)
-    step = render(it, inside, "Inside")
-    it.note(pair=fade_reading(reference, held), pair_rewind=fade_reading(reference, held_rewind),
-            inside=fade_reading(reference, step))
-    sustained = min(reference) >= 32 and max(reference) <= 1.2 * min(reference)
-    if sustained and all(holds(reference, take, step) for take in (held, held_rewind)):
-        passed.append("two-points-hold")
-
     dense, raw = fade_copy(it, source, before)
-    faded = render(it, dense, "Fade")
-    rewound = render(it, dense, "Rewind", rewind=True)
+    readings = []
+    for name, rewind in (("Dense", False), ("DenseRewind", True)):
+        take = render(it, dense, name, rewind=rewind)
+        reading = fade_reading(reference, take)
+        envelope(reference, take, raw, reading)
+        it.note(dense_take=name, reading=reading)
+        readings.append(reading)
+    failures = [r["failure"] for r in readings if "failure" in r]
+    if not failures:
+        passed.append("dense-fade")
+    score_pair(it, source, pair, passed, reference)
+    if failures:
+        raise ValueError(f"dense fade: {failures}")
+
+
+def score_pair(it, source, pair, passed, reference=None):
+    check_source(pair)
+    points = saved(pair)[TRACK][VOLUME]
+    if points != [(ORIGIN, 0, 90 << 24), (START, 0, 90 << 24), (END, 0, 0)]:
+        raise ValueError(f"expected only the start anchor and two fade endpoints, saw {points}")
+    # The fader resolution bounds the audio change. No intermediate events are written.
+    raw = range(points[1][2] >> 24, (points[2][2] >> 24) - 1, -1)
+    if reference is None:
+        reference = render(it, source, "Reference")
+    sustained = min(reference) >= 32 and max(reference) <= 1.2 * min(reference)
+    faded = render(it, pair, "Pair")
+    rewound = render(it, pair, "PairRewind", rewind=True)
     reading, comparison = fade_reading(reference, faded), fade_reading(reference, rewound)
-    original_ok = envelope(reference, faded, raw, reading)
-    rewind_ok = envelope(reference, rewound, raw, comparison)
+    original_ok = envelope(reference, faded, raw, reading, continuous=True)
+    rewind_ok = envelope(reference, rewound, raw, comparison, continuous=True)
     it.note(fade=reading, rewound=comparison)
     passed.append("stopped-read-mode")
     if sustained and all(.94 <= b/a <= 1.06 for take in (faded, rewound)
@@ -445,10 +455,7 @@ def measure(it, passed):
     if not rewind_ok:
         raise ValueError(f"after rewind {comparison['failure']}")
     passed.append("continuous-fade")
-    if "two-points-hold" not in passed:
-        raise ValueError(f"expected a held pair, saw {fade_reading(reference, held)}, "
-                         f"rewound {fade_reading(reference, held_rewind)}, inside {fade_reading(reference, step)}")
 
 
 if __name__ == "__main__":
-    raise SystemExit(run("20s-midi two-points readback modify delete restore two-points-hold stopped-read-mode first-15s continuous-fade".split(), measure))
+    raise SystemExit(run("20s-midi two-points readback modify delete restore stopped-read-mode first-15s dense-fade continuous-fade".split(), measure))
