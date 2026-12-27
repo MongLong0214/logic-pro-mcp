@@ -742,11 +742,6 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     hint: "organize_plan needs an inspect_session report with scope whole_project and the tracks domain",
                     extras: ["write_attempted": false])
             }
-            // Without navigation the inspection never attempted the required associations.
-            guard inspection.request.allowUINavigation else {
-                return toolStateCResult(.invalidParams, hint: Self.organizePlanInspectionHint,
-                    extras: ["write_attempted": false])
-            }
             let capture = inspection.capture
             let report = SessionPopulationObservation.build(request: inspection.request, capture: capture)
             let tracks = report.tracks
@@ -768,7 +763,9 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     gaps.removeAll { hiddenAgain.contains($0.row) }
                 }
             }
-            if selectionFailure || (!gaps.isEmpty && (inspection.request.domains.contains(.strips) || inspection.request.nameAssociationsOnly)) {
+            // Without navigation, missing pairs do not establish an association failure.
+            if selectionFailure || (inspection.request.allowUINavigation && !gaps.isEmpty
+                && (inspection.request.domains.contains(.strips) || inspection.request.nameAssociationsOnly)) {
                 let missing = selectionFailure ? tracks.rows.map(\.trackIndex) : gaps.map(\.trackIndex)
                 return toolStateCResult(.incompleteInventory,
                     hint: "Incomplete Mixer associations for track indices \(missing). Run inspect_session again.",
@@ -787,7 +784,8 @@ struct ProjectDispatcher: OperationTraceDispatching {
                              "track_coverage_reasons": reasons])
             }
             // A reduced inspection still requires the physical pair and a proved saved rail.
-            guard inspection.request.domains.contains(.strips) ||
+            guard inspection.request.allowUINavigation,
+                  inspection.request.domains.contains(.strips) ||
                     (inspection.request.nameAssociationsOnly && population?.savedArrangeTypes != nil),
                   inspection.request.domains.contains(.associations) else {
                 return toolStateCResult(.invalidParams, hint: Self.organizePlanInspectionHint,
