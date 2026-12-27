@@ -553,9 +553,9 @@ enum ControlSelection {
             let answer = extras.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(extras, into: result)
             if field?.toggle == true, decodedJSONObject(result.message)?["reason"] as? String != "selection_changed",
                let pair = TrackRailSession.selection?.pairing,
-               extras["selection_restored"] == false || pair.sample()?.0 != pair.start {
+               extras["selection_restored"] == false || pair.sample()?.0 != pair.restorationTarget {
                 return AccessibilityChannel.mergingInventoryExtras(honestContractExtras(from: answer.message).merging(
-                    ["edit_response": answer.message, "selection_restored": false]) { _, new in new }, into: pair.changed(true))
+                    ["edit_response": answer.message, "selection_restored": false]) { _, new in new }, into: pair.changed(true, restoring: true))
             }
             return answer
         }
@@ -957,14 +957,64 @@ extension ControlSelection {
             }
         }
 
+        // Retry absence only. A readable disagreement ends the read immediately.
+        static func read<T>(within bound: UInt32 = 400_000, _ body: () -> T?) -> T? {
+            var value: T?
+            _ = ReadbackPoll.until(bound: bound, step: 10_000, confirm: false) {
+                if AXHelpers.controlLookupStopped { return true }
+                value = body()
+                return value != nil
+            }
+            return value
+        }
+
+        // Keep the row even if its text field is temporarily absent. Retry only
+        // missing fields, sharing one time budget across the entire rail.
+        static func headerNames(_ rail: Snapshot.Rail, runtime: AXLogicProElements.Runtime,
+                                within bound: UInt32, required: [String]? = nil) -> [String] {
+            var values = Array(repeating: "", count: rail.headers.count)
+            var missing = Array(rail.headers.indices)
+            let _: Bool? = read(within: bound) {
+                missing = missing.filter { i in
+                    guard !AXHelpers.controlLookupStopped else { return true }
+                    values[i] = AccessibilityChannel.nameBeforeRename(rail.headers[i], runtime: runtime) ?? ""
+                    return values[i].isEmpty && required?[i] != ""
+                }
+                return missing.isEmpty ? true : nil
+            }
+            return values
+        }
+
+        private static func unread(_ what: String) {
+            Log.info("track pairing: \(what)", subsystem: "ax")
+        }
+
         init?(_ runtime: AXLogicProElements.Runtime, _ index: Int) {
-            guard let owner = AXLogicProElements.getTrackHeaders(runtime: runtime),
-                  let rail = Snapshot.Rail(on: owner, runtime: runtime), rail.headers.indices.contains(index),
-                  rail.selected.contains(true), let mixer = Mixer.read(runtime), !mixer.selected.isEmpty,
-                  mixer.document?.isEmpty == false else { return nil }
-            let names = rail.headers.compactMap { AccessibilityChannel.nameBeforeRename($0, runtime: runtime) }
-            let labels = Self.labels(mixer, runtime)
-            guard names.count == rail.headers.count, !names[index].isEmpty, labels.count == mixer.strips.count else { return nil }
+            guard let rail = Self.read({ () -> Snapshot.Rail? in
+                guard let owner = AXLogicProElements.getTrackHeaders(runtime: runtime),
+                      let rail = Snapshot.Rail(on: owner, runtime: runtime), rail.headers.indices.contains(index),
+                      rail.selected.contains(true) else { return nil }
+                return rail
+            }) else {
+                let rail = Snapshot.Rail(runtime: runtime)
+                Self.unread("track \(index): headers \(rail?.headers.count ?? -1), selected \(rail?.selected.filter { $0 }.count ?? -1)")
+                return nil
+            }
+            guard let (mixer, labels) = Self.read({ () -> (Mixer, [String])? in
+                guard let mixer = Mixer.read(runtime), !mixer.selected.isEmpty, mixer.document?.isEmpty == false else { return nil }
+                let labels = Self.labels(mixer, runtime)
+                return labels.count == mixer.strips.count ? (mixer, labels) : nil
+            }) else {
+                let mixer = Mixer.read(runtime)
+                Self.unread("track \(index): strips \(mixer?.strips.count ?? -1), named \(mixer.map { Self.labels($0, runtime).count } ?? -1), " +
+                    "selected \(mixer?.selected.count ?? -1), document \(mixer?.document?.isEmpty == false)")
+                return nil
+            }
+            let names = Self.headerNames(rail, runtime: runtime, within: 400_000)
+            guard !names[index].isEmpty else {
+                Self.unread("track \(index): no readable name")
+                return nil
+            }
             self.runtime = runtime
             self.index = index
             self.rail = rail
@@ -975,7 +1025,16 @@ extension ControlSelection {
             expected = start
         }
 
-        func sample(renamed: Bool = false, polling: Bool = false) -> (State, Mixer)? {
+        func sample(renamed: Bool = false) -> (State, Mixer)? {
+            if let reading = Self.read({ sampleOnce(renamed: renamed) }) { return reading }
+            let live = Mixer.read(runtime)
+            Self.unread("track \(index), later: strips \(live?.strips.count ?? -1) of \(labels.count), " +
+                "same Mixer \(live.map { CFEqual($0.owner, mixer.owner) && $0.document == mixer.document } ?? false), " +
+                "selected \(live?.selected ?? []) and \(rail.current(runtime: runtime)?.filter { $0 }.count ?? -1) headers")
+            return nil
+        }
+
+        private func sampleOnce(renamed: Bool, polling: Bool = false) -> (State, Mixer)? {
             guard let live = Mixer.read(runtime), CFEqual(live.window, mixer.window), live.document == mixer.document,
                   CFEqual(live.owner, mixer.owner), live.strips.count == labels.count,
                   let states = rail.current(on: polling ? AXLogicProElements.getTrackHeaders(runtime: runtime) : nil, runtime: runtime) else { return nil }
@@ -988,34 +1047,64 @@ extension ControlSelection {
             return (State(rows: states.indices.filter { states[$0] }, strips: live.selected), live)
         }
 
-        func owns(_ i: Int) -> Bool {
-            index == i && expected.rows == [i] && expected.strips.count == 1 &&
-                sample()?.0 == expected && runtime.modifiersDown().isEmpty
+        // A redraw, or the flags of our own last key, pass within moments. A
+        // selection that a person made stays, so it still ends in a refusal.
+        private func held(renamed: Bool = false) -> Mixer? {
+            var found: Mixer?
+            _ = ReadbackPoll.until(bound: 400_000, step: 10_000, confirm: false) {
+                if AXHelpers.controlLookupStopped { return true }
+                if let (state, live) = sampleOnce(renamed: renamed), state == expected, runtime.modifiersDown().isEmpty { found = live }
+                return found != nil
+            }
+            if found == nil {
+                Self.unread("track \(index): \(sampleOnce(renamed: renamed)?.0 as Any) in place of \(expected), " +
+                    "modifiers \(runtime.modifiersDown().rawValue)")
+            }
+            return found
         }
 
-        func changed(_ attempted: Bool) -> ChannelResult {
-            let indices = Snapshot.Rail(runtime: runtime).map { rows in rows.selected.indices.filter { rows.selected[$0] } }
-            let sole = indices?.count == 1 ? indices?.first : nil
-            return .success(HonestContract.encodeStateB(reason: .selectionChanged, extras: [
+        func owns(_ i: Int) -> Bool {
+            index == i && expected.rows == [i] && expected.strips.count == 1 && held() != nil
+        }
+
+        func changed(_ attempted: Bool, restoring: Bool = false) -> ChannelResult {
+            let live = AXHelpers.controlLookupStopped ? nil : sampleOnce(renamed: true)?.0
+            let different = live.map { $0 != (restoring ? restorationTarget : expected) } ?? false
+            let reason: HonestContract.UncertainReason = different ? .selectionChanged : .readbackUnavailable
+            let sole = live?.rows.count == 1 ? live?.rows.first : nil
+            return .success(HonestContract.encodeStateB(reason: reason, extras: [
                 "success": false, "requested": index, "selected": sole as Any? ?? NSNull(), "observed": sole as Any? ?? NSNull(),
-                "selected_tracks": indices as Any? ?? NSNull(), "selected_strips": Mixer.read(runtime)?.selected as Any? ?? NSNull(),
-                "write_attempted": attempted, "selection_restored": false, "selection_error": "selection_changed"]))
+                "selected_tracks": live?.rows as Any? ?? NSNull(), "selected_strips": live?.strips as Any? ?? NSNull(),
+                "write_attempted": attempted, "selection_restored": false, "selection_error": reason.rawValue]))
         }
 
         func safe(_ renamed: Bool = false, entering: Bool = false) -> Mixer? {
             guard !AXHelpers.controlLookupStopped,
                   AccessibilityChannel.readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: entering && runtime.usesMixerSelection).readsAsNoEditor,
-                  let (state, live) = sample(renamed: renamed), state == expected,
-                  runtime.modifiersDown().isEmpty else { return nil }
+                  let live = held(renamed: renamed) else { return nil }
             return live
         }
 
+        // Undo can leave the Mixer grouped while Arrange already holds the target alone.
+        // Reapplying that group would extend the selection to unrelated headers.
+        var restorationTarget: State {
+            if start.rows == [index], start.strips.count > 1, expected.rows == [index],
+               expected.strips.count == 1 { return expected }
+            return start
+        }
+
         func restore(renamed: Bool = false) -> Bool {
-            if expected == start { return sample(renamed: renamed)?.0 == start }
+            if expected == restorationTarget { return sample(renamed: renamed)?.0 == expected }
             guard let live = safe(renamed) else { return false }
             _ = AXHelpers.setAttribute(live.owner, kAXSelectedChildrenAttribute,
                 start.strips.map { live.strips[$0] } as CFArray, runtime: runtime.ax)
-            return ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) { sample(renamed: renamed)?.0 == start }
+            var restored = false
+            _ = ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
+                if AXHelpers.controlLookupStopped { return true }
+                restored = sampleOnce(renamed: renamed)?.0 == start
+                return restored
+            }
+            return restored
         }
 
         func select() -> ChannelResult {
@@ -1023,7 +1112,7 @@ extension ControlSelection {
             var probes: [[String: Int]] = []
             var attempted = false
             func success() -> ChannelResult {
-                guard pair.owns(index) else { return changed(attempted) }
+                guard pair.owns(index) else { return pair.changed(attempted) }
                 TrackRailSession.selection?.pairing = pair
                 return .success(HonestContract.encodeStateA(extras: ["requested": index, "selected": index,
                     "observed": index, "write_attempted": attempted, "strip_probes": probes]))
@@ -1040,21 +1129,34 @@ extension ControlSelection {
                 attempted = true
                 _ = AXHelpers.setAttribute(live.owner, kAXSelectedChildrenAttribute, [live.strips[i]] as CFArray, runtime: runtime.ax)
                 let old = pair.expected
-                var reading: State?, foreign = false
-                let settled = ReadbackPoll.until(bound: 240_000, step: 10_000, confirm: false) {
+                var reading: State?, foreign: State?, matched = false
+                let began = ContinuousClock.now
+                var foreignSince = began
+                // A Mixer that has just opened can stay unreadable for longer than Logic
+                // needs to answer a write. Only the absence of a reading is waited out.
+                _ = ReadbackPoll.until(bound: 1_200_000, step: 10_000, confirm: false) {
                     let prior = reading
-                    reading = sample(polling: true)?.0
+                    if AXHelpers.controlLookupStopped { reading = nil; return true }
+                    reading = sampleOnce(renamed: false, polling: true)?.0
                     guard let state = reading else { return false }
                     let newRow = state.rows.count == 1 && (names[state.rows[0]] == labels[i] ||
                         (candidates == [i] && !labels.contains(names[state.rows[0]]) && names.count > labels.count))
                     if (state.rows != old.rows && !newRow) || (state.strips != old.strips && state.strips != [i]) {
-                        foreign = true
-                        return true
+                        // Between two selections Logic can show neither. One that stays is a person's.
+                        if foreign != state { (foreign, foreignSince) = (state, .now) }
+                        return ContinuousClock.now - foreignSince >= .milliseconds(150)
                     }
-                    return newRow && state.strips == [i] && prior == state
+                    foreign = nil
+                    matched = newRow && state.strips == [i] && prior == state
+                    return matched || ContinuousClock.now - began >= .milliseconds(400)
                 }
-                guard !foreign, let state = reading, settled || (state.rows == old.rows &&
-                    (state.strips == [i] || state.strips == old.strips)) else { return false }
+                guard foreign == nil, let state = reading, matched || (state.rows == old.rows &&
+                    (state.strips == [i] || state.strips == old.strips)) else {
+                    // On timeout compare the receipt with the requested pair, not
+                    // the selection we deliberately left before the write.
+                    if candidates.contains(i) { pair.expected = State(rows: [index], strips: [i]) }
+                    return false
+                }
                 var probe = ["strip": i]
                 if state.rows.count == 1 { probe["selected"] = state.rows[0] }
                 probes.append(probe)
@@ -1064,7 +1166,7 @@ extension ControlSelection {
             var detoured = false
             func detour() -> Bool {
                 guard !detoured, let other = labels.indices.first(where: {
-                    !candidates.contains($0) && names.contains(labels[$0])
+                    !labels[$0].isEmpty && !candidates.contains($0) && names.contains(labels[$0])
                 }) else { return true }
                 detoured = true
                 return move(other)
@@ -1074,14 +1176,14 @@ extension ControlSelection {
             if start.rows == [index], !direct, !detour() { return changed(attempted) }
             for i in candidates {
                 var previous = pair.expected.rows
-                guard move(i) else { return changed(attempted) }
+                guard move(i) else { return pair.changed(attempted, restoring: pair.expected.rows != [index]) }
                 if direct, pair.expected.rows == [index], pair.expected.strips == [i] { return success() }
                 // LB-181. Undo can leave focus on an unselected target.
                 if !detoured, previous == start.rows, pair.expected.rows == previous, pair.expected.strips == [i] {
                     guard detour() else { return changed(true) }
                     if detoured {
                         previous = pair.expected.rows
-                        guard move(i) else { return changed(true) }
+                        guard move(i) else { return pair.changed(attempted, restoring: pair.expected.rows != [index]) }
                     }
                 }
                 if previous != [index], pair.expected.rows == [index], pair.expected.strips == [i] { return success() }
@@ -1099,9 +1201,10 @@ extension ControlSelection {
                     _ = AXHelpers.setAttribute(rail.rail, kAXSelectedChildrenAttribute, [header] as CFArray, runtime: runtime.ax)
                 }
                 var reading: State?
-                let confirmed = ReadbackPoll.until(bound: 240_000, step: 10_000, confirm: false) {
+                let confirmed = ReadbackPoll.until(bound: 400_000, step: 10_000, confirm: false) {
                     let previous = reading
-                    reading = sample(polling: true)?.0
+                    if AXHelpers.controlLookupStopped { reading = nil; return true }
+                    reading = sampleOnce(renamed: false, polling: true)?.0
                     guard let state = reading else { return false }
                     if state.strips != pair.expected.strips || (state.rows != [index] && state.rows != pair.expected.rows) { return true }
                     return state.rows == [index] && previous == state
@@ -1131,21 +1234,43 @@ extension ControlSelection {
 extension ControlSelection.Pairing {
     struct Row: Equatable { let name: String; let flags: [Bool?] }
 
-    // One pass over the retained rail. AX batches attributes per element.
-    func inventory() -> [Row]? {
-        let ax = runtime.ax
-        var rows: [Row] = []
-        var blinking = false
-        for header in rail.headers {
-            guard !AXHelpers.controlLookupStopped, let name = AccessibilityChannel.nameBeforeRename(header, runtime: runtime),
-                  let flags = Self.flags(header, ax: ax, blinking: &blinking) else { return nil }
-            rows.append(Row(name: name, flags: flags))
+    // Missing controls are valid on folders. A control seen before the write
+    // must still be readable afterwards, even if its row is being redrawn.
+    func inventory(before: [Row]? = nil, initial: Bool = false, requiring slot: Int? = nil) -> [Row]? {
+        let values = initial ? names : Self.headerNames(rail, runtime: runtime,
+            within: before == nil ? 400_000 : 2_000_000, required: names)
+        guard !values[index].isEmpty else { return nil }
+        let rows: [Row]? = Self.read {
+            var rows: [Row] = []
+            for (i, header) in rail.headers.enumerated() {
+                guard !AXHelpers.controlLookupStopped,
+                      let flags = Self.flags(header, ax: runtime.ax),
+                      !flags.indices.contains(where: { before?[i].flags[$0] != nil && flags[$0] == nil })
+                else { return nil }
+                if let slot, i == index, flags[slot] == nil { return nil }
+                rows.append(Row(name: values[i], flags: flags))
+            }
+            return rows
         }
-        guard !blinking || rows.contains(where: { $0.flags[1] == true }) else { return nil }
-        return sample()?.0 == expected ? rows : nil
+        guard let rows else {
+            Self.unread("track \(index): the switches of a header")
+            return nil
+        }
+        return held() == nil ? nil : rows
     }
 
-    static func flags(_ header: AXUIElement, ax: AXHelpers.Runtime, blinking: inout Bool) -> [Bool?]? {
+    func reportUnreadNames(_ unread: [Int], result: ChannelResult) -> ChannelResult {
+        guard !unread.isEmpty else { return result }
+        let missing = unread.filter { !names[$0].isEmpty }
+        if !missing.isEmpty, channelResultIsVerified(result) {
+            return .success(HonestContract.encodeStateB(reason: .peersNotRead, extras: [
+                "success": false, "write_attempted": true, "safe_to_retry": false,
+                "unreadable_peers": missing, "name_not_read": unread, "edit_response": result.message]))
+        }
+        return AccessibilityChannel.mergingInventoryExtras(["name_not_read": unread], into: result)
+    }
+
+    static func flags(_ header: AXUIElement, ax: AXHelpers.Runtime) -> [Bool?]? {
         let controls = [AXLocalePolicy.trackMuteButton, AXLocalePolicy.trackSoloButton, AXLocalePolicy.trackRecordEnableCheckbox]
         var buttons: [AXUIElement] = []
         guard case .success(let boxes) = AXHelpers.censusDescendantResult(of: header, role: kAXCheckBoxRole,
@@ -1159,19 +1284,25 @@ extension ControlSelection.Pairing {
             let label = raw as? String
             guard let i = controls.firstIndex(where: { $0.matches(label, mode: .prefix) }) ??
                 (AXLocalePolicy.trackRecordEnableRecording.matches(label, mode: .prefix) ? 2 : nil) else { continue }
-            guard flags[i] == nil, case .success(let value) = values[1] else { return nil }
+            guard case .success(let value) = values[1] else { return nil }
+            // LB-199. A mute from another track's solo or from a muted stack blinks
+            // between -1 and 0. It is not the track's own mute, which stands at 1.
+            let state: Bool
             if i < 2, (value as? NSNumber)?.doubleValue == -1 {
-                blinking = true
-                flags[i] = false
+                state = false
             } else {
-                guard let state = AXValueExtractors.buttonState(from: value) else { return nil }
-                flags[i] = state
+                guard let read = AXValueExtractors.buttonState(from: value) else { return nil }
+                state = read
             }
+            // LB-198. While Logic draws a row again it can list its controls several times.
+            guard flags[i] == nil || flags[i] == state else { return nil }
+            flags[i] = state
         }
         return flags
     }
 
     func sharedPeers(_ target: Int) -> [Int]? {
+        guard !names[target].isEmpty else { return nil }
         let group = names.indices.filter { names[$0] == names[target] }
         return group.count > labels.filter({ $0 == names[target] }).count ? group.filter { $0 != target } : nil
     }
@@ -1191,10 +1322,14 @@ extension ControlSelection.Pairing {
     private func armedOnSameInput(_ rows: [Row]) -> [Int] {
         let armed = rows.indices.filter { $0 != index && rows[$0].flags[2] == true }
         func input(_ row: Int) -> String? {
+            guard !names[row].isEmpty else { return nil }
             let matches = labels.indices.filter { labels[$0] == names[row] }
-            guard matches.count == 1, names.filter({ $0 == names[row] }).count == 1 else { return nil }
-            return AXLocalePolicy.comparableInputSource(
-                AXLogicProElements.inputSlotReading(in: mixer.strips[matches[0]], runtime: runtime.ax))
+            guard matches.count == 1, names.filter({ $0 == names[row] }).count == 1,
+                  case .source(let label) = AXLogicProElements.inputSlotReading(in: mixer.strips[matches[0]], runtime: runtime.ax),
+                  !AXLocalePolicy.unassignedInputSlotLabel.matches(label, mode: .exact),
+                  !AXLocalePolicy.InputMenu.isNoInput(label)
+            else { return nil }
+            return label
         }
         guard !armed.isEmpty, let source = input(index) else { return [] }
         return armed.filter { input($0) == source }
@@ -1225,7 +1360,7 @@ extension ControlSelection.Pairing {
             if let peers = sharedPeers(target) { return shared(peers, target: target) }
         }
         let slot = field == .mute ? 0 : field == .solo ? 1 : 2
-        guard let initial = inventory(), initial.map(\.name) == names, let original = initial[index].flags[slot],
+        guard let initial = inventory(initial: true, requiring: slot), let original = initial[index].flags[slot],
               ControlSelection.armTargets?.allSatisfy({ initial[$0].flags[2] != nil }) != false
         else { return ControlSelection.unreadable(index) }
         let arming = field == .arm && ControlSelection.armTargets == nil && !original && (params["enabled"] ?? "true") == "true"
@@ -1248,21 +1383,24 @@ extension ControlSelection.Pairing {
         func edit() -> ChannelResult {
             guard pair.start == start, pair.owns(index) else { return pair.changed(false) }
             let result = write(params)
-            let audit = pair.inventory()
+            let audit = pair.inventory(before: initial)
             if decodedJSONObject(result.message)?["recording_started"] as? Bool == true { return result }
             guard let after = audit else {
                 if !channelResultIsVerified(result) { return result }
                 guard pair.owns(index) else { return pair.changed(true) }
                 return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: ["success": false, "write_attempted": true]))
             }
-            let peers = initial.indices.filter { $0 != index && initial[$0] != after[$0] }
+            let unread = initial.indices.filter { $0 != index && (names[$0].isEmpty || after[$0].name.isEmpty) }
+            let peers = initial.indices.filter { i in
+                i != index && (initial[i].flags != after[i].flags || (!unread.contains(i) && names[i] != after[i].name))
+            }
             if !peers.isEmpty {
                 if after[index].flags[slot] != initial[index].flags[slot], pair.owns(index) {
                     let undo = write(["index": String(index), "enabled": String(original)])
                     if arming, decodedJSONObject(undo.message)?["recording_started"] as? Bool == true { return undo }
                 }
                 if arming, peers.allSatisfy({ i in
-                    initial[i].name == after[i].name && initial[i].flags.prefix(2) == after[i].flags.prefix(2) &&
+                    (unread.contains(i) || initial[i].name == after[i].name) && initial[i].flags.prefix(2) == after[i].flags.prefix(2) &&
                         initial[i].flags[2] == true && after[i].flags[2] == false
                 }) {
                     if pair.inventory()?[index] == initial[index],
@@ -1277,7 +1415,7 @@ extension ControlSelection.Pairing {
             }
             guard after[index].flags[slot] == ((params["enabled"] ?? "true") == "true") || !channelResultIsVerified(result)
             else { return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: ["success": false])) }
-            return result
+            return pair.reportUnreadNames(unread, result: result)
         }
         var result = edit()
         if decodedJSONObject(selection.message)?["frontmost_changed"] as? Bool == true {
@@ -1294,7 +1432,7 @@ extension ControlSelection.Pairing {
                 evidence["recording_started"] = true
                 evidence["hint"] = failure["hint"]
             }
-            return AccessibilityChannel.mergingInventoryExtras(evidence, into: pair.changed(true))
+            return AccessibilityChannel.mergingInventoryExtras(evidence, into: pair.changed(true, restoring: true))
         }
         return AccessibilityChannel.mergingInventoryExtras(["selection_restored": true], into: result)
     }

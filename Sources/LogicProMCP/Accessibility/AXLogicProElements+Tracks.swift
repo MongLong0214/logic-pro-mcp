@@ -1969,11 +1969,10 @@ extension AXLogicProElements {
                AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader == true {
                 // A missing button alone says nothing about an audio track's arm state.
                 if stackRows == nil { stackRows = AXTrackStackSurface(runtime: runtime).rows() }
-                var blink = false
                 if let stackRows, stackRows.count == headers.count,
                    let binding = stackRows[rows.count].binding, CFEqual(binding.window, window), CFEqual(binding.header, header),
                    TrackStackEngine.kind(of: stackRows[rows.count], among: stackRows) == .folder,
-                   let flags = ControlSelection.Pairing.flags(header, ax: runtime.ax, blinking: &blink), flags[2] == nil {
+                   let flags = ControlSelection.Pairing.flags(header, ax: runtime.ax), flags[2] == nil {
                     armed = false
                 }
             }
