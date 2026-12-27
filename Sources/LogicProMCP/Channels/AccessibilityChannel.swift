@@ -509,7 +509,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
            let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
                 expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject || request.inspectionReport) {
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
             association = candidate
             readFocusScope?.retainAssociation(candidate)
         }
@@ -547,7 +547,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                    request.domains.contains(.associations), !stop(), await navigationReferenceIsCurrent(),
                    let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
                        expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                       allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject || request.inspectionReport) {
+                       allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
                     association = candidate
                     readFocusScope?.retainAssociation(candidate)
                 }
@@ -570,7 +570,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     originalPresentation = try readPresentationBaseline(stoppingWhen: stopBeforeAXRead ?? stop)
                 }
                 stackNavigation = candidate
-                if !request.inspectionReport, candidate.hasPendingHiddenTrackViewExposure,
+                if candidate.hasPendingHiddenTrackViewExposure,
                    request.scope == .wholeProject,
                    Set(request.domains) == Set([.tracks, .hierarchy, .strips, .associations]),
                    let association, association.permitsRead(), await navigationReferenceIsCurrent(), !stop() {
@@ -629,7 +629,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             return effects
         }
         do {
-            if !request.inspectionReport, request.scope == .selection, let association {
+            if request.allowUINavigation, request.scope == .selection, let association {
                 associationFocusPreparation = await association.prepareSelectedChildFocusForPopulation(
                     mouse: runtime.observationMouseRuntime,
                     canPostEvents: runtime.canPostEvents,
@@ -646,7 +646,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             let prepare: (Duration, @escaping (Bool) throws -> SessionPopulationObservation.FreshPopulation) -> Void = { duration, finish in
                 firstReadDuration = duration; finishBookend = finish
             }
-            let canPrepare = !request.inspectionReport && request.allowUINavigation && request.scope == .wholeProject
+            let canPrepare = request.allowUINavigation && request.scope == .wholeProject
                 && Set(request.domains) == Set([.tracks, .hierarchy, .strips, .associations])
                 && association != nil && navigation != nil
                 && stackNavigation?.effects.navigationPerformed != true && navigation?.effects.navigationPerformed != true
@@ -739,7 +739,6 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             }
             let populationReadDuration = populationReadStarted.duration(to: .now)
             var associationDuration = Duration.zero
-            var orderedCount = 0
             if association != nil, originalPresentation == nil {
                 // These fresh independent bookends precede every association
                 // selection. Retain them instead of another full view discovery.
@@ -1104,15 +1103,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                    request.nameAssociationsOnly || Set(request.domains).subtracting([.routing]) == Set([.tracks, .strips, .associations]),
                    !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population),
                    await navigationReferenceIsCurrent(), !stop() {
-                    orderedCount = pairs.count
                     population.selectionAssociations = pairs
-                } else if request.inspectionReport, !stop(), await navigationReferenceIsCurrent(),
-                          let pairs = association.reportPairs(population), await navigationReferenceIsCurrent(), !stop() {
-                    // Scope filters the wire rows. Keep both owners of a shared
-                    // strip in the capture even when only one is selected.
-                    orderedCount = pairs.count
-                    population.selectionAssociations = pairs
-                } else if request.allowUINavigation && (!request.inspectionReport || request.scope == .selection) {
+                } else if request.inspectionReport, !request.allowUINavigation || request.scope == .wholeProject,
+                          !stop(), await navigationReferenceIsCurrent(),
+                          let anchors = association.reportPairs(population, navigating: request.allowUINavigation, anchorsOnly: true),
+                          await navigationReferenceIsCurrent(), !stop() {
+                    if request.allowUINavigation && anchors.count < (population.tracks?.count ?? 0) {
+                        population.selectionAssociations = await association.completeReport(population, passive: anchors,
+                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop,
+                            populationReadDuration: populationReadDuration)
+                    } else { population.selectionAssociations = anchors }
+                } else if request.allowUINavigation {
                     population.selectionAssociations = await association.observe(
                         referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop,
                         allHeldHeaders: request.scope == .wholeProject,
@@ -1256,7 +1257,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // Compose only after the original selection observation has restored
             // and reconciled its rows. No pair is inferred for an unobserved strip.
             var selectedMixerPopulation: [AXMixerStripBinding.Binding]?
-            if !request.inspectionReport, !sharedAcquisitionPerformed, !independentStripReadback, request.allowUINavigation, request.scope == .wholeProject,
+            if !sharedAcquisitionPerformed, !independentStripReadback, request.allowUINavigation, request.scope == .wholeProject,
                request.needsTracks, request.domains.contains(.strips), population.stable {
                 if associationCapturedAfterStackExposure, let heldFocus = exposedHeaderFocus, let association,
                    association.effects.restoration == "restored", association.effects.reason == nil,
@@ -1313,7 +1314,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 } else { population.stable = false }
             }
             let routingStart = ContinuousClock.now
-            if !request.inspectionReport, !independentStripReadback { population = try await collectRouting(population) }
+            if !independentStripReadback { population = try await collectRouting(population) }
             let routingDuration = routingStart.duration(to: .now)
             let disclosureExposures = request.domains.contains(.hierarchy) && population.stable
                 ? stackNavigation?.capturedDisclosureExposures(in: population.tracks) ?? [] : []
@@ -1454,6 +1455,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 func ms(_ d: Duration) -> Int64 { d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000 }
                 let setup = acquisitionStart.duration(to: populationReadStarted)
                 let readback = populationReadStarted.duration(to: cleanupStart) - populationReadDuration - associationDuration
+                let orderedCount = population.selectionAssociations.filter {
+                    $0.source == "held_name_order" || $0.source == "held_unique_order_selected_child"
+                }.count
                 let selectedBefore = regionSelection?.before.regions.filter { $0.selected }.count
                 Log.info("association_timing tracks=\(population.tracks?.count ?? 0) pairs=\(population.selectionAssociations.count)"
                     + " ordered=\(orderedCount) selection_writes=\(association?.selectionWrites ?? 0)"
@@ -1853,9 +1857,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             // Default and explicit strip requests retain the full chain.
                             readingPlugins: request.domains.contains(.strips),
                             readingRouting: request.domains.contains(.strips) || request.domains.contains(.routing),
-                            readingScalarHelp: false, namesOnly: request.nameAssociationsOnly
-                                || (request.inspectionReport && !request.domains.contains(.strips) && !request.domains.contains(.routing)),
-                            batchingRouting: request.inspectionReport || request.domains.contains(.routing), stoppingWhen: stop)
+                            readingScalarHelp: false, namesOnly: request.nameAssociationsOnly,
+                            batchingRouting: request.domains.contains(.routing), stoppingWhen: stop)
                     }
                 }
             }
@@ -2519,7 +2522,114 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         return await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime, write: write)
     }
 
+    // A report can nominate a physical target. Before routing, challenge that
+    // exact child (or return to it from a different, exclusively selected header).
+    static func proveMixerTarget(_ pair: HeldSelectionAssociation.Pair,
+                                 runtime: AXLogicProElements.Runtime) async
+        -> (pair: HeldSelectionAssociation.Pair?, effects: SessionPopulationObservation.UIEffects) {
+        let refused: (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) = (nil, .init())
+        guard let held = HeldSelectionAssociation(window: pair.strip.window, logic: runtime,
+            expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+            allowsMixerGroupEntry: true, retainedMixerSource: pair.strip),
+            let i = pair.track.currentIndex(in: held), let j = pair.strip.currentIndex(in: held),
+            case .observed(let child) = AXMixerStripBinding.selectedChildRead(of: held.mixer,
+                census: held.strips, runtime: runtime.ax, permittingRead: { held.permitsRead() }),
+            CFEqual(child, pair.strip.strip) == (i == held.originalIndex),
+            OperationTraceContext.canPrepareMenu else { return refused }
+        var names: [String] = [], labels: [String] = []
+        for header in held.headers {
+            guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax),
+                  !name.isEmpty else { return refused }
+            names.append(name)
+        }
+        for strip in held.strips {
+            guard case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime.ax)
+            else { return refused }
+            labels.append(label)
+        }
+        let original = names[held.originalIndex]
+        guard let start = held.strips.firstIndex(where: { CFEqual($0, child) }),
+              labels[start].utf8.elementsEqual(original.utf8),
+              names.filter({ $0 == original }).count == 1 || labels.filter({ $0 == original }).count > 1
+        else { return refused }
+        var candidates: [Int: Set<Int>] = [:]
+        var fallback = Set<Int>()
+        if i != held.originalIndex { candidates[j] = [i] }
+        else {
+            for slot in labels.indices where slot != j {
+                let owners = Set(names.indices.filter { $0 != i && names[$0].utf8.elementsEqual(labels[slot].utf8) })
+                guard !owners.isEmpty else { continue }
+                candidates[slot] = owners
+                if owners.count != 1 || labels.filter({ $0 == labels[slot] }).count != 1 { fallback.insert(slot) }
+            }
+        }
+        let regions = ControlSelection.RegionLoan()
+        guard !candidates.isEmpty, regions.observe(runtime)?.document == held.document,
+              case .observed(let current) = AXMixerStripBinding.selectedChildRead(of: held.mixer,
+                census: held.strips, runtime: runtime.ax, permittingRead: { held.permitsRead() }),
+              CFEqual(current, child), held.permitsRead(), OperationTraceContext.canPrepareMenu else { return refused }
+        regions.capture(runtime)
+        let cancelled = SagaAbandonFlag()
+        let plan = candidates, deferred = fallback
+        // The setter can move Logic synchronously. Fence each forward setter
+        // against the parent, but let its landing and inverse finish under the gate.
+        held.permitsForwardProof = { !cancelled.value && OperationTraceContext.canPrepareMenu }
+        OperationTraceContext.current?.reserveMenuCleanup?()
+        let result: (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) = await withTaskCancellationHandler {
+            await OwnedTrackStackObservationNavigation.duringInterruptedInverse {
+                await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                    let pairs = await held.observe(referenceIsCurrent: {
+                        (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+                    }, stoppingWhen: { false }, allHeldHeaders: true, reportCandidates: plan, inversePeers: deferred)
+                    var effects = held.effects
+                    if effects.navigationPerformed {
+                        guard effects.restoration == "restored", held.permitsRead(),
+                              (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                              !regions.finish().values.contains(false), regions.selectionMatchesStrictRead(),
+                              held.permitsRead() else {
+                            effects.restoration = "not_restored"
+                            effects.reason = effects.reason ?? "selection_restoration_unverified"
+                            return (Optional<HeldSelectionAssociation.Pair>.none, effects)
+                        }
+                    }
+                    let match = pairs.first { $0.track.matches(pair.track) && $0.strip.matches(pair.strip) }
+                    return (match, effects)
+                }
+            }
+        } onCancel: { cancelled.set(true) }
+        guard OperationTraceContext.canPrepareMenu, result.1.reason == nil, result.1.restoration == "restored",
+              pair.track.currentIndex(in: held) == i, pair.strip.currentIndex(in: held) == j,
+              held.permitsRead() else { return (nil, result.1) }
+        return result
+    }
+
     private func executeIsolated(operation: String, params: [String: String]) async -> ChannelResult {
+        if operation.hasPrefix("mixer.set_"), let pair = AXMixerStripBinding.outputAssociation,
+           ["held_name_order", "held_shared_channel", "held_unique_order_selected_child"].contains(pair.source) {
+            guard AXMixerStripBinding.current?.matches(pair.strip) == true else {
+                return .error(HonestContract.encodeStateC(error: .staleSnapshot, hint: "The physical strip changed.",
+                    extras: ["operation": operation, "write_attempted": false]))
+            }
+            let proof = await Self.proveMixerTarget(pair, runtime: runtime.logicRuntime)
+            guard let proven = proof.pair, OperationTraceContext.canPrepareMenu else {
+                let effects = proof.effects
+                return .error(HonestContract.encodeStateC(error: OperationTraceContext.canPrepareMenu
+                    ? .staleSnapshot : OperationTraceContext.menuChoiceError,
+                    hint: "Stopped before routing. Check the Mixer selection and restoration receipt.",
+                    extras: ["operation": operation, "write_attempted": false,
+                        "safe_to_retry": effects.restoration != "not_restored",
+                        "ui_effects": ["navigation_performed": effects.navigationPerformed,
+                            "restoration": effects.restoration, "reason": effects.reason as Any? ?? NSNull(),
+                            "attempted": effects.attempted, "changed": effects.changed] as [String: Any]]))
+            }
+            return await AXMixerStripBinding.$outputAssociation.withValue(proven) {
+                await self.executeBound(operation: operation, params: params)
+            }
+        }
+        return await executeBound(operation: operation, params: params)
+    }
+
+    private func executeBound(operation: String, params: [String: String]) async -> ChannelResult {
         switch operation {
         // MARK: - Transport reads
         case "transport.get_state":
