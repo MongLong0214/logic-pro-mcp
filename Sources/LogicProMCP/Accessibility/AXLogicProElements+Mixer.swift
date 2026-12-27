@@ -38,7 +38,7 @@ enum AXMixerStripBinding {
             case refused(check: String, observed: [String: Any])
         }
 
-        func liveIndex(runtime: AXLogicProElements.Runtime) -> LiveIndex {
+        func liveIndex(runtime: AXLogicProElements.Runtime, matching census: [AXUIElement]? = nil) -> LiveIndex {
             func refused(_ check: String, _ observed: [String: Any] = [:]) -> LiveIndex { .refused(check: check, observed: observed) }
             guard !Task.isCancelled else { return refused("cancelled") }
             switch AXLogicProElements.arrangeWindowRead(runtime: runtime) {
@@ -63,6 +63,9 @@ enum AXMixerStripBinding {
             }
             guard let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax) else {
                 return refused("mixer_census_incomplete")
+            }
+            if let census, !census.elementsEqual(enumeration.strips, by: { CFEqual($0, $1) }) {
+                return refused("mixer_census_changed")
             }
             let matching = enumeration.strips.indices.filter { CFEqual(enumeration.strips[$0], strip) }
             guard matching.count == 1 else {
@@ -149,16 +152,21 @@ enum AXMixerStripBinding {
     static func currentMixerLookup(
         in window: AXUIElement, runtime: AXLogicProElements.Runtime
     ) -> AXLogicProElements.MixerAreaLookup {
-        guard runtime.ax.attributeValuesResult != nil else {
-            return AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime)
+        let command = TrackRailSession.command
+        if let mixer = command?.resolve(.mixer, window: window, runtime: runtime) { return .found(mixer) }
+        let result: AXLogicProElements.MixerAreaLookup
+        if command == nil && runtime.ax.attributeValuesResult == nil {
+            result = AXLogicProElements.mixerAreaLookup(in: window, runtime: runtime)
+        } else {
+            result = (try? AXLogicProElements.mixerPopulationAreaLookup(in: window, runtime: runtime,
+                requiresCompleteAbsence: true, checking: {
+                    if Task.isCancelled { throw SessionPopulationObservation.AcquisitionError.cancelled }
+                }))?.lookup ?? .childrenUnread
         }
-        // Only this held-source proof uses the existing fresh census. The
-        // ordinary discovery/poller and older runtimes keep their own path.
-        // No earlier discovery or batched value becomes an identity token.
-        return (try? AXLogicProElements.mixerPopulationAreaLookup(in: window, runtime: runtime,
-            requiresCompleteAbsence: true, checking: {
-                if Task.isCancelled { throw SessionPopulationObservation.AcquisitionError.cancelled }
-            }))?.lookup ?? .childrenUnread
+        if case .found(let mixer) = result {
+            command?.remember(.mixer, mixer, window: window, runtime: runtime)
+        }
+        return result
     }
 
     enum SelectedChildRead {

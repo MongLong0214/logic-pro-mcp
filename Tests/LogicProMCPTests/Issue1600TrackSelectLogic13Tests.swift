@@ -1,3 +1,4 @@
+import os
 @preconcurrency import ApplicationServices
 import Foundation
 import Testing
@@ -80,6 +81,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
     /// An empty element in the window that every tree walk visits: its child reads count the walks.
     let walkProbe: AXUIElement?
     private(set) var probeReads = 0
+    private(set) var childReads = 0
     /// Shared by every `sharedRuntime`: what these runtimes learned about the rungs.
     let rungMemory = TrackRungMemory()
 
@@ -356,6 +358,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
     }
 
     private func countProbe(_ element: AXUIElement) {
+        childReads += 1
         if let walkProbe, CFEqual(element, walkProbe) { probeReads += 1 }
     }
 
@@ -1200,6 +1203,89 @@ struct Issue1600TrackSelectLogic13Tests {
         for row in f.rows { b.setAttribute(row, kAXParentAttribute, f.rail) }
     }
 
+    @Test(arguments: [1, 2])
+    func shiftedTwinsUseTheSelectedHeaderAndRetainTheProvenStrip(_ mode: Int) {
+        let f = Logic13SelectFixture(headers: ["A", "Twin", "Twin"], strips: [
+            .init("A", 0), .init("Hidden", nil), .init("Twin", 2), .init("Twin", 1)
+        ], selected: 0, mode: mode)
+        filterRail(f)
+        let runtime = f.runtime
+        func select(_ row: Int) -> AXLogicProElements.TrackSelectionOutcome {
+            AXLogicProElements.selectTrackOutcome(at: row, runtime: runtime)
+        }
+        #expect(select(1) == .selected)
+        #expect(f.selectedRow == 1 && f.mixerSelectedStrip == 3)
+        #expect(ControlSelection.mixerTargets(1, runtime: runtime))
+        #expect(select(0) == .selected)
+        let before = f.events.count
+        #expect(select(1) == .selected)
+        #expect(f.events.dropFirst(before).filter { $0.hasPrefix("mixer_write") } == ["mixer_write:3"])
+        #expect(select(2) == .selected)
+        #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 2)
+        f.redrawStrips()
+        #expect(!ControlSelection.mixerTargets(2, runtime: runtime))
+    }
+
+    @Test func selectedSecondaryCannotDetourThroughItsSharedStrip() throws {
+        let f = Logic13SelectFixture(headers: ["A", "Twin", "Twin"], strips: [
+            .init("A", 0), .init("Hidden", nil), .init("Twin", 1)
+        ], selected: 2)
+        filterRail(f)
+        f.b.setAttribute(try #require(f.mixer), kAXSelectedChildrenAttribute, [f.strips[2]])
+        let result = AXLogicProElements.selectTrackOutcome(at: 2, runtime: f.runtime, requireMixer: true)
+        #expect(result == .mixerRefused("filtered_inverse_unverified"))
+        #expect(f.events.isEmpty)
+        #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 2)
+    }
+
+    @Test func guardedTwinSelectionAdvancesOnlyAfterVerifiedLanding() throws {
+        let f = Logic13SelectFixture(headers: ["A", "Twin", "Twin"], strips: [
+            .init("A", 0), .init("Hidden", nil), .init("Twin", 1), .init("Twin", 2)
+        ], selected: 0)
+        filterRail(f)
+        let runtime = f.runtime
+        let start = try #require(AccessibilityChannel.ToggleSelection(runtime: runtime))
+        let guardWrite = start.guardWrite(at: 2, expecting: start.selected, runtime: runtime, processRuntime: f.processRuntime)
+        #expect(AccessibilityChannel.confirmExclusiveSelection(index: 2, runtime: runtime, validateSelection: guardWrite))
+        #expect(f.selectedRow == 2 && f.mixerSelectedStrip == 3)
+        #expect(start.restore(afterSelecting: 2, runtime: runtime, processRuntime: f.processRuntime))
+        #expect(f.selectedRow == 0 && f.mixerSelectedStrip == 0)
+    }
+
+    @Test func unrelatedSelectionStopsTwinSearchWithoutAnInverse() {
+        let f = Logic13SelectFixture(headers: ["A", "Twin", "Twin", "Other"], strips: [
+            .init("A", 0), .init("Hidden", nil), .init("Twin", 2), .init("Twin", 1), .init("Other", 3)
+        ], selected: 0)
+        filterRail(f)
+        f.wanderRowOnMixerWrite = 3
+        #expect(f.outcome(1) == .mixerUnsettled)
+        #expect(f.selectedRow == 3 && f.mixerSelectedStrip == 4)
+        #expect(f.events.filter { $0.hasPrefix("mixer_write") } == ["mixer_write:2"])
+    }
+
+    @Test(arguments: [false, true])
+    func sharedStripReportsItsActualOwnerAndRestoresTheSource(_ hidden: Bool) async {
+        var strips: [Logic13SelectFixture.Strip] = [.init("A", 0), .init("Twin", 1)]
+        if hidden { strips.insert(.init("Twin", nil), at: 1) }
+        strips.insert(.init("Hidden", nil), at: 1)
+        let f = Logic13SelectFixture(headers: ["A", "Twin", "Twin"], strips: strips, selected: 0)
+        filterRail(f)
+        let result = await f.publicSelect(2)
+        #expect(!result.isSuccess)
+        #expect(result.message.contains("strip_selected_other_header"))
+        #expect(decodedJSONObject(result.message)?["observed_owner"] as? Int == 1)
+        #expect(f.selectedRow == 0 && f.mixerSelectedStrip == 0)
+        #expect(f.events.last == "mixer_write:0")
+    }
+
+    @Test func fiveMatchingStripsDoNotStartAnUnboundedSearch() {
+        let f = Logic13SelectFixture(headers: ["A", "Twin", "Twin"], strips:
+            [.init("A", 0), .init("Hidden", nil)] + (0..<5).map { _ in .init("Twin", nil) }, selected: 0)
+        filterRail(f)
+        _ = f.outcome(1)
+        #expect(!f.events.contains { $0.hasPrefix("mixer_write") })
+    }
+
     @Test(arguments: ["group", "focus", "twins", "shifted", "shifted_group", "all_focus"])
     func filteredRailPreservesSelectionRoutes(_ scenario: String) async throws {
         let tracks = ["A", "B", "Twin", "Twin"]
@@ -1916,6 +2002,87 @@ struct TrackRailSessionTests {
         #expect(f.probeReads - before == 3 * perWalk)
     }
 
+    @Test func commandDropsAStillAttachedRailWhenItsWindowGainsAPreferredList() throws {
+        let f = fixture()
+        let runtime = f.runtime
+        try TrackRailSession.$command.withValue(TrackRailSession()) {
+            let original = try #require(AXLogicProElements.getTrackHeaders(runtime: runtime))
+            #expect(CFEqual(original, f.rail))
+            let list = f.b.element(1_600_800)
+            f.b.setRole(list, kAXListRole as String)
+            f.b.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
+            f.b.setChildren(f.window, [f.rail, list])
+            let fresh = TrackRailSession.fresh { AXLogicProElements.getTrackHeaders(runtime: runtime) }
+            let current = try #require(fresh)
+            #expect(CFEqual(current, list))
+        }
+    }
+
+    @Test func nestedPreferredRailSupersedesTheHeldGroup() throws {
+        let f = fixture(), sibling = try #require(f.walkProbe)
+        let runtime = f.runtime
+        try TrackRailSession.$command.withValue(TrackRailSession()) {
+            let original = try #require(AXLogicProElements.getTrackHeaders(runtime: runtime))
+            #expect(CFEqual(original, f.rail))
+            let list = f.b.element(1_600_800)
+            f.b.setRole(list, kAXListRole as String)
+            f.b.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
+            f.b.setChildren(sibling, [list])
+            let live = TrackRailSession.fresh { AXLogicProElements.getTrackHeaders(runtime: runtime) }
+            let replacement = try #require(live)
+            #expect(CFEqual(replacement, list))
+        }
+    }
+
+    @Test func mixerUnderInspectorLosesItsBinding() throws {
+        let f = fixture()
+        f.b.controlBatchReadsEnabled = true
+        let runtime = f.runtime
+        try TrackRailSession.$command.withValue(TrackRailSession()) {
+            let owner = try #require(AXMixerStripBinding.currentMixerLookup(in: f.window, runtime: runtime).mixer)
+            let parent = try #require(AXHelpers.getAttribute(owner, kAXParentAttribute as String, runtime: runtime.ax) as AXUIElement?)
+            f.b.setAttribute(parent, kAXDescriptionAttribute as String, "Inspector")
+            let live = AXMixerStripBinding.currentMixerLookup(in: f.window, runtime: runtime)
+            if case .found = live { Issue.record("accepted Inspector as Mixer") }
+        }
+    }
+
+    @Test func selectionOn32TracksBoundsDiscoveryAndBatchesSelection() async {
+        let tracks = (0..<32).map { "Track \($0)" }
+        let f = Logic13SelectFixture(headers: tracks, strips: inOrder(tracks), selected: 0, withWalkProbe: true)
+        f.b.controlBatchReadsEnabled = true
+        let runtime = f.sharedRuntime
+        let counts = OSAllocatedUnfairLock(initialState: (calls: 0, single: 0, batch: 0))
+        f.onAttributeRead = { _, key in
+            counts.withLock {
+                $0.calls += 1
+                if key == kAXSelectedAttribute as String { $0.single += 1 }
+            }
+        }
+        f.b.beforeBatchRead = { _, keys in
+            counts.withLock {
+                // The fake's batch reader also invokes childrenResultHandler.
+                if !keys.contains(kAXChildrenAttribute as String) { $0.calls += 1 }
+                if keys.contains(kAXSelectedAttribute as String) { $0.batch += 1 }
+            }
+        }
+        let initial = f.childReads
+        let walk = readsPerWalk(f)
+        let oneDiscovery = counts.withLock { $0.calls } + f.childReads - initial
+        let before = f.probeReads
+        let result = await AccessibilityChannel.defaultSelectTrack(
+            params: ["index": "31"], runtime: runtime, processRuntime: f.processRuntime)
+        #expect(channelResultIsVerified(result))
+        #expect(f.selectedRow == 31 && f.mixerSelectedStrip == 31)
+        #expect(walk > 0)
+        #expect(f.probeReads - before <= 4 * walk, "probe reads \(f.probeReads - before), one walk \(walk)")
+        let reads = counts.withLock { $0 }
+        let calls = reads.calls + f.childReads - initial - oneDiscovery
+        #expect(calls <= 6 * oneDiscovery, "AX reads \(calls), one rail discovery \(oneDiscovery)")
+        #expect(reads.batch >= 32)
+        #expect(reads.single <= 96, "individual selection reads \(reads.single)")
+    }
+
     @Test func publicSelectWalksForTheRailOnlyWhereItDecides() async {
         let f = fixture()
         let logic = f.sharedRuntime
@@ -1928,9 +2095,7 @@ struct TrackRailSessionTests {
             params: ["index": "3"], runtime: logic, processRuntime: f.processRuntime)
         guard case .success(let text) = result else { Issue.record("expected success, got \(result)"); return }
         #expect(text.contains("\"state\":\"A\"") || text.contains("\"state\" : \"A\""))
-        // The entry check, the first lookup of the selection (reused by the reads that prepare the
-        // write), the custody read in front of the write, at least one settle poll and at least one
-        // verification poll each walk; the Mixer lookups walk the window too.
+        // Keep the existing whole-command ceiling as well as the 32-track measurement.
         #expect(f.probeReads - before <= 12 * perWalk, "reads \(f.probeReads - before), one walk \(perWalk)")
     }
 }

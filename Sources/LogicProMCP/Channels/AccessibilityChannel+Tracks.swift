@@ -2587,11 +2587,27 @@ extension AccessibilityChannel {
     /// Brings the Mixer to `visible` with the control bar's Mixer button, which works from any focus and opens no
     /// menu (LB-137). Nil when the bar has no such button or it does not read; nothing was pressed then.
     private static func pressMixerButton(to visible: Bool, runtime: AXLogicProElements.Runtime) -> Press.Outcome? {
-        guard case .found(let controlBar) = AXLogicProElements.controlBarResolution(runtime: runtime) else { return nil }
+        guard let window = AXLogicProElements.mainWindow(runtime: runtime) else { return nil }
+        let command = TrackRailSession.command
         let labels = AXLocalePolicy.controlBarMixerToggle
-        let found = AXLogicProElements.controlBarCheckboxes(in: controlBar, runtime: runtime)
-            .filter { AXLocalePolicy.elementMatches($0, labels, mode: .exactStrict, runtime: runtime.ax) }
-        guard found.count == 1 else { return nil }
+        func buttons(in bar: AXUIElement) -> [AXUIElement] {
+            AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime)
+                .filter { AXLocalePolicy.elementMatches($0, labels, mode: .exactStrict, runtime: runtime.ax) }
+        }
+        let found: [AXUIElement]
+        if let bar = command?.resolve(.controlBar, window: window, runtime: runtime),
+           let button = command?.resolve(.mixerButton, window: window, runtime: runtime) {
+            // Check uniqueness within the held bar even if its button survives.
+            let live = buttons(in: bar)
+            guard live.count == 1, CFEqual(live[0], button) else { return nil }
+            found = [button]
+        } else {
+            guard case .found(let bar) = AXLogicProElements.controlBarResolution(in: window, runtime: runtime) else { return nil }
+            found = buttons(in: bar)
+            guard found.count == 1 else { return nil }
+            command?.remember(.controlBar, bar, window: window, runtime: runtime)
+            command?.remember(.mixerButton, found[0], window: window, runtime: runtime)
+        }
         return Press.reach(found[0], to: visible, within: 1_500_000, runtime: runtime.ax) {
             AXLogicProElements.readControlBarCheckboxValue(among: found, matching: labels, runtime: runtime)
         }
@@ -2784,6 +2800,11 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         processRuntime: ProcessUtils.Runtime = .production
     ) async -> ChannelResult {
+        if TrackRailSession.command == nil {
+            return await TrackRailSession.$command.withValue(TrackRailSession()) {
+                await defaultSelectTrack(params: params, runtime: runtime, processRuntime: processRuntime)
+            }
+        }
         guard let indexStr = params["index"], let index = Int(indexStr) else {
             return .error("Missing or invalid 'index' parameter")
         }
@@ -2851,6 +2872,7 @@ extension AccessibilityChannel {
         }
         var focusWasOnTarget = false
         var mixerRestore: String?
+        var observedOwner: Int?
         var writeAttempted = false
         // The reads that prepare the write may reuse the rail their first lookup found
         // (`TrackRailSession`); the custody read in front of each write, every settle poll and the
@@ -2861,7 +2883,7 @@ extension AccessibilityChannel {
                     permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true },
                     requireMixer: background || ControlSelection.selectionLoan != nil,
                     associateAll: ControlSelection.selectionLoan == nil,
-                    onRestore: { mixerRestore = $0 }, onFocusDetour: { focusWasOnTarget = true })
+                    onRestore: { mixerRestore = $0 }, onOtherOwner: { observedOwner = $0 }, onFocusDetour: { focusWasOnTarget = true })
             }
             // The router may return another channel's reply. Preserve each AX
             // decision without recording project, header or strip names.
@@ -2905,7 +2927,8 @@ extension AccessibilityChannel {
                 hint: "The Mixer write for track \(index) did not settle on that track; the selection is not claimed and later channel fallback is blocked.",
                 extras: [
                     "requested": index,
-                    "reason_detail": "mixer_write_unsettled",
+                    "reason_detail": observedOwner == nil ? "mixer_write_unsettled" : "strip_selected_other_header",
+                    "observed_owner": observedOwner as Any? ?? NSNull(),
                     "mixer_selection_restore": mixerRestore ?? "unconfirmed",
                     "focus_was_on_target": focusWasOnTarget,
                     "write_attempted": true,
@@ -3386,6 +3409,16 @@ extension AccessibilityChannel {
                   !rows.isEmpty else { return nil }
             var states: [Bool] = []
             for row in rows {
+                if TrackRailSession.command != nil, runtime.ax.attributeValuesResult != nil {
+                    let values = AXHelpers.getNonHelpAttributes(row,
+                        [kAXRoleAttribute, kAXSelectedAttribute, kAXDescriptionAttribute] as [String],
+                        runtime: runtime.ax, permittingRead: { !AXHelpers.walkStopped })
+                    guard case .success(let role as String) = values[0], role == kAXLayoutItemRole as String,
+                          case .success(let value) = values[1], let state = AXValueExtractors.selectedState(value)
+                    else { return nil }
+                    states.append(state)
+                    continue
+                }
                 guard AXHelpers.getRole(row, runtime: runtime.ax) == (kAXLayoutItemRole as String),
                       let state = AXValueExtractors.extractSelectedState(row, runtime: runtime.ax)
                 else { return nil }
@@ -3410,9 +3443,14 @@ extension AccessibilityChannel {
 
         func guardWrite(at index: Int, expecting states: [Bool], runtime: AXLogicProElements.Runtime,
                         processRuntime: ProcessUtils.Runtime) -> AXLogicProElements.SelectionWriteGuard {
-            { rail, row in
-                CFEqual(row, headers[index])
-                    && permits(states, on: rail, runtime: runtime, processRuntime: processRuntime)
+            { rail, row, verifiedOwner in
+                guard CFEqual(row, headers[index]) else { return false }
+                var expected = states
+                if let verifiedOwner {
+                    guard headers.indices.contains(verifiedOwner) else { return false }
+                    expected = headers.indices.map { $0 == verifiedOwner }
+                }
+                return permits(expected, on: rail, runtime: runtime, processRuntime: processRuntime)
             }
         }
 
@@ -4277,7 +4315,7 @@ extension AccessibilityChannel {
         if ControlSelection.pressedTrack == index, heldHeader == nil,
            let rail = ToggleSelection(runtime: runtime), rail.headers.indices.contains(index) {
             return rail.selected == rail.headers.indices.map { $0 == index }
-                && (permittingWrite?() ?? true) && (validateSelection?(rail.rail, rail.headers[index]) ?? true)
+                && (permittingWrite?() ?? true) && (validateSelection?(rail.rail, rail.headers[index], nil) ?? true)
         }
         // A Mixer write that did not settle on the held header is not a selection to confirm by
         // ordinal: the row may now hold another header.
@@ -4286,8 +4324,8 @@ extension AccessibilityChannel {
         // without a guard: a target that already is the only selected row needs no write.
         var guardRefused = false
         let guarded = validateSelection.map { validate -> AXLogicProElements.SelectionWriteGuard in
-            { rail, header in
-                let allowed = validate(rail, header)
+            { rail, header, verifiedOwner in
+                let allowed = validate(rail, header, verifiedOwner)
                 if !allowed { guardRefused = true }
                 return allowed
             }
@@ -4427,8 +4465,8 @@ extension AccessibilityChannel {
         } else {
             prior = nil
         }
-        // Every setter in the first attempt must still see the original rows and selection.
-        // After confirmation only our exclusive selection permits re-confirmation.
+        // Start from the original selection. Only a verified Mixer transition
+        // advances custody during a twin search. Re-confirm from the target alone.
         let confirmed = TrackRailSession.scoped { () -> Bool in
             let first = prior.map {
                 $0.guardWrite(at: index, expecting: $0.selected, runtime: runtime, processRuntime: processRuntime)
