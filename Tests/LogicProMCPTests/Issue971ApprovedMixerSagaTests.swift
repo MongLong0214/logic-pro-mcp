@@ -8,6 +8,19 @@ import Testing
 /// Reuses the scalar setter's actual AX fixture, not an executor that echoes a goal.
 @Suite("#971 approved Mixer view through the existing Saga", .serialized)
 struct Issue971ApprovedMixerSagaTests {
+    @Test func passiveRouteProposalRequiresWholeProjectInspection() {
+        var request = SessionPopulationObservation.Request(
+            domains: [.tracks, .strips, .associations, .routing], allowUINavigation: false)
+        #expect(!request.canProposeRouting)
+        request.inspectionReport = true
+        #expect(request.canProposeRouting)
+        request.scope = .selection
+        #expect(!request.canProposeRouting)
+        request.scope = .wholeProject
+        request.domains.removeAll { $0 == .associations }
+        #expect(!request.canProposeRouting)
+    }
+
     @Test(arguments: ["passive", "shared", "lost"])
     func retainedSendSourceAfterPassiveInspection(profile: String) async throws {
         let f = try Issue965HeldSelectionAssociationTests.Fixture()

@@ -1904,14 +1904,35 @@ extension AccessibilityChannel {
         // A permanent Hide cannot preserve focus on the pane it destroys.
         // Retain a surviving workspace group on the actual rail path instead.
         func survivingFocus(excluding retired: [AXUIElement]) -> AXUIElement? {
-            guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
-                  let path = Self.retainedPath(rail, in: window, runtime: runtime.ax),
-                  capturedFocusCanBeRestored() else { return nil }
-            return (Array(path.dropFirst().dropLast()) + [rail]).first { candidate in
-                !retired.contains(where: { CFEqual(candidate, $0) })
-                    && Self.qualifiesFinalVisibilityFocus(role: AXHelpers.getRole(candidate, runtime: runtime.ax))
-                    && AXHelpers.isAttributeSettable(candidate, kAXFocusedAttribute as String, runtime: runtime.ax) == true
+            guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime) else {
+                Log.info("Mixer focus handoff unavailable: unique track rail missing", subsystem: "ax")
+                return nil
             }
+            guard let path = Self.retainedPath(rail, in: window, runtime: runtime.ax) else {
+                Log.info("Mixer focus handoff unavailable: rail ownership path unreadable", subsystem: "ax")
+                return nil
+            }
+            guard capturedFocusCanBeRestored() else {
+                let role = AXHelpers.getRole(focus, runtime: runtime.ax) ?? "unknown"
+                let settable = AXHelpers.isAttributeSettable(focus, kAXFocusedAttribute as String, runtime: runtime.ax)
+                Log.info("Mixer focus handoff unavailable: original focus not restorable role=\(role) path=\(focusPath != nil) settable=\(String(describing: settable))", subsystem: "ax")
+                return nil
+            }
+            var readings: [String] = []
+            for candidate in Array(path.dropFirst().dropLast()) + [rail] {
+                let role = AXHelpers.getRole(candidate, runtime: runtime.ax)
+                if retired.contains(where: { CFEqual(candidate, $0) }) {
+                    readings.append("\(role ?? "unknown") retired")
+                } else if !Self.qualifiesFinalVisibilityFocus(role: role) {
+                    readings.append("\(role ?? "unknown") ineligible")
+                } else {
+                    let settable = AXHelpers.isAttributeSettable(candidate, kAXFocusedAttribute as String, runtime: runtime.ax)
+                    if settable == true { return candidate }
+                    readings.append("\(role ?? "unknown") settable=\(String(describing: settable))")
+                }
+            }
+            Log.info("Mixer focus handoff unavailable: rail path \(readings)", subsystem: "ax")
+            return nil
         }
 
         func moveApprovedFocus(to destination: AXUIElement, from expected: AXUIElement? = nil,

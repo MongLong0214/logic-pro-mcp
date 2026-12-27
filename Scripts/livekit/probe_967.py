@@ -128,7 +128,7 @@ def project_reference(report):
 
 
 def inspect(it, scope="selection"):
-    report = call(it, "project.inspect_session", dict(allow_ui_navigation=True, scope=scope,
+    report = call(it, "project.inspect_session", dict(allow_ui_navigation=scope != "whole_project", scope=scope,
                   domains=["tracks", "strips", "associations", "routing"]))
     reference = project_reference(report)
     row, = [r for r in report["tracks"]["rows"] if r["is_selected"]]
