@@ -1213,7 +1213,10 @@ enum OfflineProjectEditor {
         ]
         let times = rounds.compactMap { $0["front_taken_ms"] as? Int }
         if !times.isEmpty && times.count == rounds.count { json["front_taken_ms"] = times.reduce(0, +) }
-        else { json["front_taken_ms"] = NSNull() }
+        else {
+            json["front_taken_ms"] = NSNull()
+            json["front_watch"] = "unavailable"
+        }
         if flex {
             json["safe_to_retry"] = false
             if failure == nil, let proof, let delta = proof.delta, let verified {

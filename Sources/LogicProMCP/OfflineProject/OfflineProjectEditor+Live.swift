@@ -36,31 +36,32 @@ extension OfflineProjectEditor.Session {
         }
     }
 
-    private final class OpenWatch: @unchecked Sendable {
+    final class OpenWatch: @unchecked Sendable {
         private let logic: NSRunningApplication
         private let prior: NSRunningApplication
         private let lock = NSLock()
         private var focus: OpenFocus
         private var stopped = false
         private var unread = false
-        private let timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "logic.verification.focus", qos: .userInteractive))
+        private let timer: DispatchSourceTimer
         private var token: NSObjectProtocol?
 
-        init?(logic: NSRunningApplication) {
+        init?(logic: NSRunningApplication, keyboardOwner: () -> pid_t? = ProcessUtils.focusedApplicationPID) {
             _ = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID)
-            guard let pid = ProcessUtils.focusedApplicationPID(),
+            guard let pid = keyboardOwner(),
                   let app = NSRunningApplication(processIdentifier: pid) else { return nil }
             self.logic = logic
             prior = app
             focus = OpenFocus(logic: logic.processIdentifier, prior: pid)
+            // An inactive source cannot be released. Allocate only after all
+            // failable initialization and activate before registering callbacks.
+            timer = DispatchSource.makeTimerSource(queue: DispatchQueue(label: "logic.verification.focus", qos: .utility))
+            timer.schedule(deadline: .now() + .milliseconds(250), repeating: .milliseconds(250))
+            timer.setEventHandler { [weak self] in self?.sample() }
+            timer.resume()
             token = NSWorkspace.shared.notificationCenter.addObserver(
                 forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: nil
             ) { [weak self] _ in self?.sample() }
-            // stdio can run without a pumping AppKit loop. Read the live AX
-            // keyboard owner in that case too, independently of open/save IPC.
-            timer.schedule(deadline: .now(), repeating: .milliseconds(5))
-            timer.setEventHandler { [weak self] in self?.sample() }
-            timer.resume()
         }
 
         private func sample() {
@@ -218,7 +219,9 @@ extension OfflineProjectEditor.Session {
             liveTempo: { await TransportDispatcher.observedTempo(router: router) },
             sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) },
             watchOpen: {
-                guard launch == nil, let logic = ProcessUtils.logicProApp(),
+                // Isolate the live probe's timing control in its own server.
+                guard ProcessInfo.processInfo.environment["LOGIC_MCP_1906_NO_WATCH"] != "1",
+                      launch == nil, let logic = ProcessUtils.logicProApp(),
                       let watch = OpenWatch(logic: logic) else { return { nil } }
                 return { watch.finish() }
             },

@@ -74,6 +74,15 @@ OFFLINE = {
 BATCHES = {"files": list(OFFLINE), "controls": POINTS[:15], "plugins": POINTS[15:26], "disk": POINTS[26:]}
 
 
+WATCH_ROWS = {"file.send_remove", "file.create_external_midi"}
+
+
+def file_part(part):
+    points = list(OFFLINE)
+    split = (len(points) + 1) // 2
+    return points[:split] if part == "1/2" else points[split:]
+
+
 def pidkey():
     # The original paired measurements, without posting keys during qualification.
     root = Path.home() / ".hermes/cache/logic-cto/pidkey"
@@ -584,6 +593,16 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             time.sleep(.08)
         raise ValueError("Record did not stay on")
 
+    def eq_controls(self, editor, phase):
+        tables = [e for e, _ in self.ax.walk(editor, 12) if self.get(e, "AXRole") == "AXTable"]
+        rows = []
+        for table in tables:
+            for row in self.get(table, "AXRows") or []:
+                for cell in self.ax.children(row):
+                    rows.append([(depth, self.get(e, "AXRole"), self.get(e, "AXDescription"), self.get(e, "AXValue"))
+                                 for e, depth in self.ax.walk(cell, 5)])
+        self.note(point=self.point, phase=phase, eq_controls=rows, tables=len(tables))
+
     def eq_gain(self, editor):
         table, = [e for e, _ in self.ax.walk(editor, 12) if self.get(e, "AXRole") == "AXTable"]
         cell, = [c for row in self.get(table, "AXRows") or [] for c in self.ax.children(row)
@@ -773,6 +792,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             osc = [c for c in health.get("channels", []) if c["channel"] == "OSC"]
             osc_off = len(osc) == 1 and osc[0].get("detail", "").startswith("OSC surface not set up")
         self.other()
+        if op == "plugins.get_channel_eq_state_verified":
+            self.eq_controls(self.eq_editor, "background_before")
 
         def work():
             if uri:
@@ -780,12 +801,14 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             return self.call(op, params)
         reply, refused = self.type_while(work)
         typed = self.delivery_ok
+        if op == "plugins.get_channel_eq_state_verified":
+            self.eq_controls(self.eq_editor, "background_after")
         after = self.record_landed() if op == "transport.record" and not refused else read()
         self.note(point=op, before=before, after=after, typed=typed, resource=reply if uri else None)
         if uri and not osc_off:
             resource_echo(reply)
         if refused or reply.get("state") in ("B", "C") or not self.typing_ok() or not expected(before, after, reply):
-            raise ValueError(f"{before!r} -> {after!r}, front={self.focus_ok}, typed={typed}, sender={self.typing_errors}, error={reply.get('error')}")
+            raise ValueError(f"{before!r} -> {after!r}, front={self.focus_ok}, typed={typed}, sender={self.typing_errors}, error={reply.get('error') or reply.get('partial_reasons') or reply.get('reason')}")
 
     @contextmanager
     def parameter_editor(self, op):
@@ -875,6 +898,9 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     restore = initial
                 self.read_parameter = read
                 self.settle_parameter(read)
+                if controls:
+                    self.eq_editor = editor
+                    self.eq_controls(editor, "foreground")
                 yield
             finally:
                 if editor is not None and editor in windows():
@@ -1318,8 +1344,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             raise RuntimeError("expected owned copy in Logic 13")
 
 
-def run(args, results):
-    deadline = time.monotonic() + 535
+def run(args, results, *, deadline=None, watch=True):
+    deadline = deadline or time.monotonic() + 535
     out = args.out.resolve()
     out.mkdir(parents=True)
     it = Background(args.binary, out, True, typing=True)
@@ -1357,12 +1383,20 @@ def run(args, results):
                 it.note(identity=identity, resumed=[k for k, v in results.items() if not v])
             except Exception as exc:
                 it.note(resume_unavailable=it.failure(exc))
+        watch_key = "LOGIC_MCP_1906_NO_WATCH"
+        previous_watch = os.environ.pop(watch_key, None)
         old_level = os.environ.get("LOG_LEVEL")
         try:
             if any(k in OFFLINE for k in results):
                 os.environ["LOG_LEVEL"] = "debug"
+            if not watch:
+                os.environ[watch_key] = "1"
             it.start()
         finally:
+            if previous_watch is None:
+                os.environ.pop(watch_key, None)
+            else:
+                os.environ[watch_key] = previous_watch
             if old_level is None:
                 os.environ.pop("LOG_LEVEL", None)
             else:
@@ -1426,6 +1460,38 @@ def run(args, results):
             signal.alarm(0)
 
 
+def watch_sample(directory, point):
+    rows = [json.loads(line) for line in (directory / "records.jsonl").read_text().splitlines()]
+    sample, = [r for r in rows if r.get("point") == point and "sender_ok" in r]
+    reply, = [r["reply"] for r in rows if r.get("call") == "project.offline_edit"
+              and Path(r["params"]["destination"]).name == point + ".logicx"]
+    return dict(gap_ms=round(sample["operation"]["gap"] * 1000, 2), duration=sample["operation"]["duration"],
+                blocked=sample["operation"]["blocked"], phases=sample["operation"]["phases"],
+                front=sample["front_ok"], delivered=sample["delivery_ok"],
+                watched=reply.get("front_taken_ms") is not None, verified=reply.get("verified"))
+
+
+def compare_watch(args, results, deadline):
+    point, = WATCH_ROWS.intersection(results)
+    if time.monotonic() >= deadline - 85 or "cleanup" in results:
+        raise RuntimeError("no clean interval for watch comparison")
+    control = argparse.Namespace(**vars(args))
+    control.out = args.out / "without-watch"
+    control.only = [point]
+    verdict = {point: "not run"}
+    signal.alarm(max(1, int(deadline - time.monotonic() - 50)))
+    run(control, verdict, deadline=deadline, watch=False)
+    if "cleanup" in verdict:
+        raise RuntimeError(verdict["cleanup"])
+    on = watch_sample(args.out, point)
+    off = watch_sample(control.out, point)
+    valid = (on["watched"] and not off["watched"] and
+             all(r["front"] and r["delivered"] and r["verified"] for r in (on, off)))
+    with (args.out / "records.jsonl").open("a") as log:
+        print(json.dumps(dict(point=point, watch_comparison_valid=valid, with_watch=on,
+                              without_watch=off, control_status=verdict[point])), file=log)
+
+
 def main(files=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
@@ -1434,7 +1500,13 @@ def main(files=False):
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--only", nargs="+", choices=points)
     group.add_argument("--batch", choices=["files"] if files else ["controls", "plugins", "disk"], help="Run one part within nine minutes")
+    if files:
+        group.add_argument("--part", choices=["1/2", "2/2"])
     args = parser.parse_args()
+    part = files and args.part
+    if part:
+        args.only = file_part(part)  # always fresh, including the comparison
+
     results = dict.fromkeys(args.only or BATCHES.get(args.batch, points), "not run")
     if "phase4.pidkey" in results:
         try:
@@ -1453,7 +1525,10 @@ def main(files=False):
     signal.alarm(485)
     try:
         if set(results) != {"phase4.pidkey"}:
-            run(args, results)
+            deadline = time.monotonic() + 535
+            run(args, results, deadline=deadline)
+            if part:
+                compare_watch(args, results, deadline)
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         frame = error_frame(exc)
         detail = f"{Path(frame.filename).name}:{frame.lineno} {exc!r}"
