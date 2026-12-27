@@ -1425,17 +1425,23 @@ enum EventListReadbackCollector {
             do {
                 row = try readRow(
                     rows[index], index: index, headers: headers, fields: &fields, runtime: runtime,
+                    onContextFailure: { reason in
+                        let viewport = visible.map { "visible=\($0.members.contains(rows[index])) shown=\($0.rows.count)" }
+                            ?? "visibility=unread"
+                        Log.info("Event List row=\(index) total=\(rows.count) \(viewport) \(reason)", subsystem: "midi")
+                    },
                     unavailableFlag: {
                         guard telemetry.permitsUnavailableFlags else {
                             throw EventListReadbackCollectorError.contextChanged
                         }
                         unavailableFlags = true
+                    },
+                    isOffscreen: {
+                        guard visible?.members.contains(rows[index]) == false else { return false }
+                        sawVirtualData = true
+                        return true
                     }
-                ) {
-                    guard visible?.members.contains(rows[index]) == false else { return false }
-                    sawVirtualData = true
-                    return true
-                }
+                )
             } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
                 return nil
             } catch EventListReadbackCollectorError.cellChildCountMismatch(_, _, 0) {
@@ -1473,10 +1479,15 @@ enum EventListReadbackCollector {
         headers: HeaderBinding,
         fields: inout AXHelpers.ElementIdentitySet,
         runtime: AXHelpers.Runtime,
+        onContextFailure: (String) -> Void = { _ in },
         unavailableFlag: () throws -> Void = { throw EventListReadbackCollectorError.contextChanged },
         isOffscreen: () -> Bool = { false }
     ) throws -> RawEventRow {
-        guard case .success(let cells) = AXHelpers.childrenResult(row, runtime: runtime) else {
+        let cells: [AXUIElement]
+        switch AXHelpers.childrenResult(row, runtime: runtime) {
+        case .success(let items): cells = items
+        case .failure(let error):
+            onContextFailure("row_children status=\(error.diagnosticLabel)")
             throw EventListReadbackCollectorError.contextChanged
         }
         let expected = headers.orderedIDs.count
@@ -1489,7 +1500,10 @@ enum EventListReadbackCollector {
         var missingColumn: String?
         var result: RawEventRow = [:]
         for (columnIndex, cell) in cells.enumerated() {
-            guard fields.insert(cell) else { throw EventListReadbackCollectorError.contextChanged }
+            guard fields.insert(cell) else {
+                onContextFailure("reused_cell column=\(columnIndex)")
+                throw EventListReadbackCollectorError.contextChanged
+            }
             let title = expectedHeaderTitles[columnIndex]
             let isFlag = flagColumnTitles.contains(title)
             let children: [AXUIElement]
@@ -1503,7 +1517,9 @@ enum EventListReadbackCollector {
             case .failure(let error) where !isFlag && error.raw == AXError.failure.rawValue && isOffscreen():
                 missingColumn = missingColumn ?? title
                 continue
-            case .failure: throw EventListReadbackCollectorError.contextChanged
+            case .failure(let error):
+                onContextFailure("cell_children column=\(columnIndex) status=\(error.diagnosticLabel)")
+                throw EventListReadbackCollectorError.contextChanged
             }
             // #293: L and M are the Lock and Mute FLAGS, and an unset flag is an EMPTY cell — measured
             // live on a three-note region, every row reads cell child counts [0, 0, 1, 1, 1, 1, 1, 1].
@@ -1533,9 +1549,13 @@ enum EventListReadbackCollector {
                     actual: children.count
                 )
             }
-            guard fields.insert(child) else { throw EventListReadbackCollectorError.contextChanged }
+            guard fields.insert(child) else {
+                onContextFailure("reused_child column=\(columnIndex)")
+                throw EventListReadbackCollectorError.contextChanged
+            }
             let value = rawCell(title: title, child: child, runtime: runtime)
             if isFlag, (value.valueDescription ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                onContextFailure("empty_flag_description column=\(columnIndex)")
                 throw EventListReadbackCollectorError.contextChanged
             }
             result[headers.orderedIDs[columnIndex]] = value
