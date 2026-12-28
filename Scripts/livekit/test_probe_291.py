@@ -267,7 +267,7 @@ class Probe291Tests(unittest.TestCase):
                 scrolls.append(end)
                 state["drawn"] = True
 
-            row = lambda: dict(output=dict(kind="stereo_output") if state["drawn"] else dict(text="output"))
+            row = lambda: dict(name="A", automation="read", output=dict(kind="stereo_output") if state["drawn"] else dict(text="output"))
             frames = dict(area=(0, 0, 100, 10), source=(10 if visible else 80, 0, 73, 10))
             it = SimpleNamespace(L=SimpleNamespace(matches=lambda text, key: text == "output"), mixer_area=lambda: "area",
                                  strips=lambda: [row()], ax=SimpleNamespace(frame=frames.get), note=lambda **k: notes.append(k))
@@ -276,9 +276,9 @@ class Probe291Tests(unittest.TestCase):
                 return probe.drawn_strips(it), scrolls, notes
 
         both = ["mixerScrollToOutputsMenuItem", "mixerTypeFilterAudio"]
-        shown = [dict(output=dict(kind="stereo_output"))]
+        shown = [dict(name="A", automation="read", output=dict(kind="stereo_output"))]
         self.assertEqual(fixture(True, True), (shown, [], []))
-        self.assertEqual(fixture(False, True), (shown, both, [dict(drawn=[0], still_undrawn=[])]))
+        self.assertEqual(fixture(False, True), (shown, both, [dict(drawn=[0], still_undrawn=[], no_mode={end: [] for end in both})]))
         self.assertEqual(fixture(False, False)[1], both + both[:1])
 
     @patch.object(probe, "owned")

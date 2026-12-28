@@ -187,17 +187,19 @@ def drawn_strips(it):
         generic = lambda text: it.L.matches(text, "outputPopupOutputSubmenuTitle")
         frames = [frame for _, frame, _ in graph_layout(it)]
         return [i for i, (row, frame) in enumerate(zip(it.strips(), frames)) if out_of_view(it, frame)
-                and generic((row["output"] or {}).get("text", ""))]
+                and (generic((row["output"] or {}).get("text", "")) or row.get("automation") is None)]
 
-    before = settled(unread)
+    before, views = settled(unread), {}
     if before:
         for end in ("mixerScrollToOutputsMenuItem", "mixerTypeFilterAudio"):
             scroll_mixer(it, end)
             settled(lambda: graph_layout(it))
+            # Logic draws a strip a moment after it came into view (the Master after a new output, 12-29).
+            views[end] = [row["name"] for row in settled(it.strips) if row.get("automation") is None]
         if out_of_view(it, it.ax.frame(strip(it, 0))):
             scroll_mixer(it, "mixerScrollToOutputsMenuItem")
             settled(lambda: graph_layout(it))
-        it.note(drawn=before, still_undrawn=unread())
+        it.note(drawn=before, still_undrawn=unread(), no_mode=views)
     return settled(it.strips)
 
 
@@ -790,13 +792,6 @@ def unreadable_after(it, info, results):
         call("mixer.set_send_mode_verified", dict(target_ref=ref, ordinal=send_ordinal(it, it.send_slots),
                                                   mode="post_fader", expected_current=mode))
         require(send_settings(it, STEREO) == ("post_fader", STEREO), "could not establish Send mode")
-    # The failure below hides the Mixer. Shown again, the Master strip publishes its automation as a button without a
-    # mode (LB-235), so the baseline is read from a Mixer that was hidden and shown once as well.
-    owned(it)
-    mixer = it.pane("mixer")
-    for shown in (0, 1):
-        it.ax.perform(mixer, "AXPress")
-        require(wait_for(lambda: it.get(mixer, "AXValue") == shown), "Mixer did not switch")
     baseline = drawn_strips(it)
     def plan_for(outputs):
         report = call("project.inspect_session", dict(allow_ui_navigation=True, scope="selection",
