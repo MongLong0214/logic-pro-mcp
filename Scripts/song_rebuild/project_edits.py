@@ -141,6 +141,12 @@ def saved_mix(server, project):
     return dict({k: state[k] for k in SAME}, effects=payloads, routing=sorted(strips))
 
 
+def smart_controls(payload):
+    """The table that binds a channel's Smart Controls to its parameters. It holds no sound, and Logic 13.0.1 adds entries
+    of its own when it opens a project. Its slot number can also be the number of an insert, so its content decides."""
+    return b'NSKeyedArchiver' in payload and (b'kSavedValueFloatKey' in payload or b'IdentityIndexLookup' in payload)
+
+
 def effects(project, donors=None, *, by_owner=False, strips=None):
     """Expected AU payload at each owner and slot, substituting only explicit donors."""
     d = data(project).read_bytes()
@@ -155,7 +161,7 @@ def effects(project, donors=None, *, by_owner=False, strips=None):
             strips.append((d[at+14:at+20], hashlib.sha256(p).digest()))
         if d[at:at+4]==b'OCuA' and d[at+18:at+20]==b'\xff\xff' and size>max(200,len(labels.get(owner,b''))):
             labels[owner]=p
-        if d[at:at+4]==b'UCuA':
+        if d[at:at+4]==b'UCuA' and not smart_controls(p):
             slot = d[at+14:at+20]
             payload = hashlib.sha256(p).digest()
             if by_owner:
