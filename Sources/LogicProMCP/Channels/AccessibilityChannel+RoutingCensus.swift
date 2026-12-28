@@ -82,10 +82,14 @@ extension AccessibilityChannel {
                                       stoppingWhen: { Task.isCancelled || !OperationTraceContext.canPrepareMenu })
     }
 
-    /// Whether a route that `rows` showed is no longer readable on the strip at the same place now.
+    /// Whether a route that `rows` showed is no longer readable on the strip at the same place now. Only a
+    /// strip outside the view can lose it.
     static func routesFaded(since rows: [ChannelStripState], owners: [AXMixerStripBinding.Binding],
-                            runtime: AXHelpers.Runtime) -> Bool {
-        zip(rows, owners).contains { row, owner in
+                            in mixer: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
+        guard let view = AXLogicProElements.elementFrame(mixer, runtime: runtime) else { return false }
+        return zip(rows, owners).contains { row, owner in
+            guard let frame = AXLogicProElements.elementFrame(owner.strip, runtime: runtime),
+                  frame.minX < view.minX || frame.maxX > view.maxX else { return false }
             if let label = row.output, !isGenericOutputCaption(label),
                AXLogicProElements.outputSlotReading(in: owner.strip, runtime: runtime) != .destination(label) { return true }
             if let source = row.input,
@@ -141,6 +145,14 @@ extension AccessibilityChannel {
             guard follow(next.strips) else { return false }
             next.retainCensusLabels()
             scope = next
+            return true
+        }
+
+        /// Continues in the scope of a renewal that an original header proved.
+        func adopt(_ renewed: HeldSelectionAssociation) -> Bool {
+            guard CFEqual(renewed.mixer, scope.mixer), renewed.document.utf8.elementsEqual(scope.document.utf8),
+                  follow(renewed.strips) else { return false }
+            scope = renewed
             return true
         }
 

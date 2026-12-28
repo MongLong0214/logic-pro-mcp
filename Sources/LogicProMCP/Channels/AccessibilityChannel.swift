@@ -832,7 +832,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 let census = request.scope == .wholeProject ? association.flatMap { RoutingCensus($0, rows: rows) } : nil
                 let selectedRow = census?.selectedRow()
                 let menusStarted = ContinuousClock.now
-                var checkedRows: [Int] = [], checkedInputRows: [Int] = [], uncheckedMenus = 0
+                var checkedRows: [Int] = [], uncheckedMenus = 0
+                var inputProofs: [(row: Int, slot: AXMixerInputSlotBinding, byHeader: Bool)] = []
                 var formatRows: [(row: Int, value: String)] = []
                 if census != nil {
                     formatRows = rows.enumerated().compactMap { row, strip in
@@ -846,8 +847,20 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     return current
                 }
                 // The menus of buses, sends and the selected strip come first, the others while time is left.
-                var jobs = rows.indices.map { (row: $0, optional: false) }
-                if census != nil { jobs += rows.indices.map { (row: $0, optional: true) } }
+                // A bus input whose strip has a header comes last: only the renewal by that header keeps it, and
+                // the next input menu could retire the renewed strip again.
+                func hasHeaderedBusInput(_ row: Int) -> Bool {
+                    guard census != nil, let owner = rows[row].physicalBinding,
+                          rows[row].input.map({ RoutingGraphPublication.classifyOutputLabel($0).0 == .bus }) == true else { return false }
+                    return population.selectionAssociations.filter { $0.strip.matches(owner) }.count == 1
+                }
+                let headered = rows.indices.filter { hasHeaderedBusInput($0) }
+                let others = rows.indices.filter { !headered.contains($0) }
+                var jobs = others.map { (row: $0, optional: false) }
+                if census != nil {
+                    jobs += others.map { (row: $0, optional: true) }
+                    jobs += headered.map { (row: $0, optional: false) }
+                }
                 stripReads: for job in jobs {
                     let strip = rows[job.row]
                     guard !stop(), await navigationReferenceIsCurrent() else {
@@ -878,8 +891,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     if census != nil {
                         let outputNamesBus = strip.output.map { RoutingGraphPublication.classifyOutputLabel($0).0 == .bus } == true
                         candidates = candidates.filter { candidate in
-                            let first = candidate.input ? !candidate.nonBusInput
-                                : candidate.ordinal != nil || outputNamesBus || job.row == selectedRow
+                            let first = headered.contains(job.row) || (candidate.input ? !candidate.nonBusInput
+                                : candidate.ordinal != nil || outputNamesBus || job.row == selectedRow)
                             return first != job.optional
                         }
                         if job.optional, menusStarted.duration(to: .now) > Self.optionalRoutingMenuBudget {
@@ -931,8 +944,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             heldOwner = census.owners[job.row]
                         }
                         let owner = heldOwner
-                        // A followed strip needs no header to find its input again, so no track is selected for it.
-                        let pair: HeldSelectionAssociation.Pair? = census == nil ? heldPair : candidate.input ? nil : heldPair.map {
+                        // A strip with a header keeps the renewal by that header as its input's authority. A strip
+                        // without one is followed by its place.
+                        let pair: HeldSelectionAssociation.Pair? = census == nil ? heldPair : heldPair.map {
                             HeldSelectionAssociation.Pair(track: $0.track, strip: owner, source: $0.source)
                         }
                         let ownerFocusBaseline = focusedOriginalHeaderBaseline.flatMap {
@@ -962,7 +976,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         // requests. A No Output caption grants no recovery custody.
                         if !candidate.input, candidate.ordinal == nil, pair == nil,
                            strip.output.flatMap(OutputAssignment.observed(slotLabel:)) == .noOutput { continue }
-                        let readingScope = census?.scope ?? routingReadScope
+                        let readingScope = candidate.input && pair != nil ? routingReadScope : census?.scope ?? routingReadScope
+                        let menuStarted = ContinuousClock.now
                         let renewedFocus: @Sendable (HeldSelectionAssociation) -> Void = { held in
                             held.nominateRoutingCandidates(from: original)
                             readFocusScope?.retainAssociation(held)
@@ -1034,6 +1049,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                 break stripReads
                             }
                         }
+                        if census != nil {
+                            let took = menuStarted.duration(to: .now).components
+                            Log.info("Routing menu: strip=\(job.row) input=\(candidate.input) send=\(candidate.ordinal ?? -1) paired=\(pair != nil) ms=\(took.seconds * 1000 + took.attoseconds / 1_000_000_000_000_000)", subsystem: "ax")
+                        }
                         if census != nil, candidate.input ? read.inputSlot == nil : read.assignment == nil {
                             uncheckedMenus += 1
                             let why = ["error", "hint", "acquisition_checkpoint", "what_was_observed"]
@@ -1046,11 +1065,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                       OutputAssignment.busNumbers.contains(number) else { return nil }
                                 return .bus(number)
                             }
-                            if census != nil {
-                                if let input, read.inputSlot != nil {
-                                    checkedInputs.append(.init(receiver: owner, assignment: input))
-                                    checkedInputRows.append(job.row)
+                            if let census {
+                                guard let input, let slot = read.inputSlot else { continue }
+                                if let renewal = read.inputRenewal {
+                                    guard census.adopt(renewal.observation) else { uncheckedMenus += 1; continue }
+                                    routingScope = census.scope
+                                    renewals.append(renewal)
+                                    population.uiEffects = mergedEffects(population.uiEffects, renewal.observation.effects)
                                 }
+                                checkedInputs.append(.init(receiver: read.inputRenewal?.pair.strip ?? owner, assignment: input))
+                                inputProofs.append((row: job.row, slot: slot, byHeader: pair != nil))
                             } else if let input {
                                 if let renewal = read.inputRenewal, let slot = read.inputSlot {
                                     if routingReadScope != nil { routingReadScope = renewal.observation }
@@ -1081,7 +1105,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     population.uncheckedRoutingMenus = uncheckedMenus
                     guard population.stable, population.uiEffects.attempted.contains("routing_popup") else { return population }
                     var held = renewCensus(census)
-                    if held, Self.routesFaded(since: rows, owners: census.owners, runtime: runtime.logicRuntime.ax) {
+                    if held, Self.routesFaded(since: rows, owners: census.owners, in: census.scope.mixer,
+                                              runtime: runtime.logicRuntime.ax) {
                         noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
                             referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
                         held = renewCensus(census)
@@ -1097,9 +1122,19 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
                     let before = try? encoder.encode(rows)
                     let valuesAgree = before != nil && before == (try? encoder.encode(now))
-                    guard current.stable, held, valuesAgree, current.project?.filePath == population.project?.filePath,
+                    // An input proved through its header stays with exactly that strip and control. When a later
+                    // menu retired the strip, the fact is dropped and counted, never moved to the new element.
+                    let kept = held ? checkedInputs.indices.filter {
+                        !inputProofs[$0].byHeader || owners[inputProofs[$0].row].matches(checkedInputs[$0].receiver)
+                    } : []
+                    let slotsAgree = kept.allSatisfy {
+                        !inputProofs[$0].byHeader || now[inputProofs[$0].row].inputSlotBinding?.matches(inputProofs[$0].slot) == true
+                    }
+                    let surviving = renewals.filter { renewal in owners.contains { $0.matches(renewal.pair.strip) } }
+                    guard current.stable, held, valuesAgree, slotsAgree,
+                          surviving.allSatisfy({ $0.permits(runtime: runtime.logicRuntime) }), current.project?.filePath == population.project?.filePath,
                           await navigationReferenceIsCurrent(), !stop() else {
-                        Log.info("Routing population refused: stable=\(current.stable),strips=\(held),values=\(valuesAgree),rows=\(rows.count)/\(now.count),fields=\(Self.changedStripFields(rows, now))", subsystem: "ax")
+                        Log.info("Routing population refused: stable=\(current.stable),strips=\(held),values=\(valuesAgree),slots=\(slotsAgree),rows=\(rows.count)/\(now.count),fields=\(Self.changedStripFields(rows, now))", subsystem: "ax")
                         population.stable = false
                         population.uiEffects.reason = "routing_population_moved"
                         return population
@@ -1107,10 +1142,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     let ax = runtime.logicRuntime.ax
                     var restored = current
                     restored.uiEffects = population.uiEffects
-                    restored.uncheckedRoutingMenus = uncheckedMenus
-                    // Each fact stays with the strip at its place: names, order and every value are as captured.
-                    restored.checkedInputs = zip(checkedInputs, checkedInputRows).map {
-                        .init(receiver: owners[$1], assignment: $0.assignment)
+                    restored.uncheckedRoutingMenus = uncheckedMenus + checkedInputs.count - kept.count
+                    // Any other fact stays with the strip at its place: names, order and every value are as captured.
+                    restored.checkedInputs = kept.map {
+                        .init(receiver: owners[inputProofs[$0].row], assignment: checkedInputs[$0].assignment)
                     }
                     restored.checkedOutputs = zip(checked, checkedRows).map { fact, row in
                         .init(source: owners[row], assignment: fact.assignment, sendOrdinal: fact.sendOrdinal,
@@ -1124,9 +1159,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         RoutingFormat(owners[entry.row], runtime: ax).flatMap { $0.value == entry.value ? $0 : nil }
                     }
                     restored.selectionAssociations = population.selectionAssociations.compactMap { pair in
-                        guard let row = rows.firstIndex(where: { $0.physicalBinding?.matches(pair.strip) == true }) else { return nil }
-                        return HeldSelectionAssociation.Pair(track: pair.track, strip: owners[row], source: pair.source)
+                        // A track keeps its strip only while that strip lives or its header named the new one.
+                        let candidate = renewals.last { $0.originalTrack.matches(pair.track) }?.pair ?? pair
+                        return owners.filter { $0.matches(candidate.strip) }.count == 1 ? candidate : nil
                     }
+                    routingPresentationRenewal = surviving.count == 1 ? surviving.first : nil
                     restored.associationReadbackBoundary = boundary
                     return restored
                 }
@@ -1628,6 +1665,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 var firstStripIsAudio = false
                 if let source = population.strips?.first?.inputObservation?.source,
                    case .physical = InputAssignment.classifiedMenuTitle(source) { firstStripIsAudio = true }
+                // Scroll To > Audio was the last thing the visit did; it would only land there again.
+                if let landed = drawEffects.mixerOriginAfter, let first = association.mixerLayout()?.strips.first,
+                   landed == [Double(first.minX), Double(first.minY)] { firstStripIsAudio = false }
                 // A routing menu retires the strips the first association holds; its successor still reads them.
                 if await !(routingScope ?? association).settleMixerScroll(from: originalMixerLayout, firstStripIsAudio: firstStripIsAudio,
                     effects: &population.uiEffects, referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop) {

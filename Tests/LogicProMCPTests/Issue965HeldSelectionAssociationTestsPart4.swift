@@ -1251,8 +1251,9 @@ extension Issue965HeldSelectionAssociationTests {
                     #expect(outputScans.allSatisfy { $0 == 0 },
                         "Main Output and Send reads retain that same actual scope: \(outputScans)")
                 } else {
-                    #expect(scans.contains { $0 > 0 }, "Whole-project capture keeps its existing discovery path")
-                    #expect(outputScans.contains { $0 > 0 }, "Whole-project Output capture keeps its existing discovery path")
+                    #expect(scans.contains { $0 > 0 }, "A paired input keeps the reader and renewal of its original header")
+                    #expect(outputScans.allSatisfy { $0 == 0 },
+                        "A whole-project capture follows its strips in the held Mixer, so outputs need no rediscovery: \(outputScans)")
                 }
                 f.routingInputOpenDiscoveryCounts.removeAll()
             }

@@ -28,6 +28,9 @@ POINTS = ("population32", "input-change", "input-restore", "receiver-graph",
           "sidechain-change", "sidechain-restore", "cancel", "physical-output",
           "physical-restore", "unreadable-after", "cleanup")
 
+# What a slot is called before Logic has drawn its strip (LB-204).
+GENERIC_SLOTS = ("audioPluginSlotLabel", "unassignedInputSlotLabel", "outputPopupOutputSubmenuTitle", "sendButtonPlaceholder")
+
 
 class RoutingLive(Live):
     def record_reply(self, op, params, front, start, result):
@@ -107,7 +110,9 @@ def settled(read, limit=6, pause=0.6):
 
 def population_changes(before, after, undrawn, hidden=()):
     """Strips that differ. A strip outside the view (hidden) shows no slots until Logic draws it (LB-204, 13.0.1):
-    there an empty, missing or generic field may become known. A known one may not change, and none in view."""
+    there an empty, missing or generic field may become known. A known one may not change, and none in view.
+    `undrawn` tells the generic captions of the slots. An undrawn slot of any kind can be read as an insert, and its
+    bypass cannot be trusted, so in a hidden strip such a row may take any value or go."""
     def unknown(value):
         generic = isinstance(value, dict) and list(value) == ["text"] and not re.search(r"\d", value["text"])
         return value in (None, [], {}) or generic
@@ -115,9 +120,13 @@ def population_changes(before, after, undrawn, hidden=()):
     def kept(old, new):
         return len(old) == len(new) and all(a == b or (undrawn(a[0]) and a[1] == b[1]) for a, b in zip(old, new))
 
+    def drawn(old, new):
+        rest = iter(new)
+        return len(new) <= len(old) and all(row in rest for row in old if not undrawn(row[0]))
+
     def same(i, a, b):
         return all(a.get(key) == b.get(key) or (i in hidden and unknown(a.get(key)))
-                   or (key == "inserts" and kept(a[key], b[key])) for key in {*a, *b})
+                   or (key == "inserts" and (drawn if i in hidden else kept)(a[key], b[key])) for key in {*a, *b})
 
     if len(before) != len(after):
         return [f"{len(before)} -> {len(after)} strips"]
@@ -594,7 +603,7 @@ def exercise(it, results, info):
     report = inspect_graph(it, "population32")
     rows = report["strips"]["rows"]
     after = settled(it.strips)
-    changes = population_changes(original, after, lambda text: it.L.matches(text, "audioPluginSlotLabel"), hidden)
+    changes = population_changes(original, after, lambda text: any(it.L.matches(text, key) for key in GENERIC_SLOTS), hidden)
     it.note(population_changes=changes, hidden=sorted(hidden), highlighted=[mark for _, _, mark in graph_layout(it)].index(True))
     require(it.read_tracks() == tracks and not changes
             and sorted(r["name"] for r in rows) == sorted(r["name"] for r in original),
