@@ -2667,7 +2667,8 @@ extension AccessibilityChannel {
                     sourceDisposition: originalCount == 0 ? .retiredOriginal : .survivingOriginal,
                     restoringMixerGeometry: sendMixerGeometry,
                     addedStrips: auxExpected ? 1 : 0,
-                    observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders)
+                    observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders,
+                    prioritizingMixerStrip: mixerAim(original: physical, population: population, census: census.strips))
                 var uiEffects: [String: Any] = ["navigation_performed": renewal.effects.navigationPerformed,
                     "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
                     "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]

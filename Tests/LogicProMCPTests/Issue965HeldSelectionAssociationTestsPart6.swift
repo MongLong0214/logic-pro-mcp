@@ -1489,9 +1489,9 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
-    @Test("First Send aims the Mixer fallback at the redrawn source and still requires its exact header",
-          arguments: [false, true])
-    func freshSendChallengesRedrawnSource(wrongHeader: Bool) async throws {
+    @Test("A Send write aims the Mixer fallback at the redrawn source and still requires its exact header",
+          arguments: [false, true], ["creation", "removal"])
+    func sendWriteChallengesRedrawnSource(wrongHeader: Bool, operation: String) async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "mixer.set_send_output_verified"))
@@ -1531,7 +1531,12 @@ extension Issue965HeldSelectionAssociationTests {
             }
             // No occupied control: only a proved renewal can reach that next refusal.
             let result = await AXMixerStripBinding.$outputAssociation.withValue(source) {
-                await AccessibilityChannel.finishFreshSendCreation(original: source.strip,
+                if operation == "removal" {
+                    return await AccessibilityChannel.finishSendRemoval(original: source.strip,
+                        before: [.init(ordinal: 0, state: .occupiedUnknownDestination), .init(ordinal: 1, state: .observedEmpty)],
+                        checkedBefore: .bus(1), nonRoutingChecks: [], population: f.strips, extras: [:], runtime: f.logic())
+                }
+                return await AccessibilityChannel.finishFreshSendCreation(original: source.strip,
                     population: f.strips, peerSlots: Array(repeating: [], count: 4),
                     extras: [:], runtime: f.logic(), timing: nil)
             }
@@ -1545,7 +1550,7 @@ extension Issue965HeldSelectionAssociationTests {
             #expect((effects["reason"] as? String) == (wrongHeader ? "association_selection_unverified" : nil))
             if !wrongHeader {
                 let hint = try #require(body["hint"] as? String)
-                #expect(hint.hasPrefix("Fresh occupied control"))
+                #expect(hint.hasPrefix(operation == "removal" ? "Removed source did not" : "Fresh occupied control"))
             }
         }
     }
