@@ -363,6 +363,15 @@ extension SavedTrackColor {
             _ = try waitForPalette(open: false)
         }
         do {
+            // The window can still be taking its place when it is first there: press only where it stands still.
+            var stood: CGRect?
+            let settled = ContinuousClock.now.advanced(by: .seconds(1.5))
+            while ContinuousClock.now < settled {
+                let now = paletteFrame(window)
+                if let now, now == stood { break }
+                stood = now
+                Thread.sleep(forTimeInterval: 0.05)
+            }
             guard let frame = paletteFrame(window), let hitTest = AXHelpers.Runtime.production.elementAtPosition
             else { throw Failure("palette_layout_unknown") }
             try authorize()
