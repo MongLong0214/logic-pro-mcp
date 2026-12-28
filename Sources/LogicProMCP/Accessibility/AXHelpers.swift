@@ -167,7 +167,8 @@ enum AXHelpers {
                 return isSettable.boolValue
             },
             setAttributeValue: { element, attribute, value in
-                AXUIElementSetAttributeValue(element, attribute as CFString, value) == .success
+                AXHelpers.trace("set " + attribute, element)
+                return AXUIElementSetAttributeValue(element, attribute as CFString, value) == .success
             },
             children: { element in
                 var value: AnyObject?
@@ -178,6 +179,7 @@ enum AXHelpers {
                 return AXHelpers.decodeChildrenArray(value)
             },
             performAction: { element, action in
+                AXHelpers.trace(action, element)
                 let status = AXUIElementPerformAction(element, action as CFString)
                 #if FAULT_TEST_SEAM
                 if action == kAXPressAction as String || action == kAXPickAction as String {
@@ -221,6 +223,7 @@ enum AXHelpers {
                 return .success(value)
             },
             performActionResult: { element, action in
+                AXHelpers.trace(action, element)
                 let status = AXUIElementPerformAction(element, action as CFString)
                 #if FAULT_TEST_SEAM
                 if action == kAXPressAction as String || action == kAXPickAction as String {
@@ -733,6 +736,18 @@ enum AXHelpers {
     /// production API. This is deliberately separate from the legacy Boolean
     /// wrapper so existing callers retain their behavior while safety-critical
     /// reconciliation can surface element-staleness diagnostics.
+    /// With LOG_LEVEL=debug, one line for every press, write and activation: what raised Logic or moved the focus.
+    static func trace(_ what: String, _ element: AXUIElement? = nil) {
+        guard Log.minLevel == .debug else { return }
+        func text(_ key: String) -> String? {
+            var value: AnyObject?
+            guard let element, AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+            return value as? String
+        }
+        let name = [kAXTitleAttribute, kAXDescriptionAttribute, kAXIdentifierAttribute].compactMap { text($0 as String) }.first { !$0.isEmpty }
+        Log.debug("action \(what) \(text(kAXRoleAttribute as String) ?? "") \(name ?? "")", subsystem: "ax")
+    }
+
     static func performActionResult(
         _ element: AXUIElement,
         _ action: String,

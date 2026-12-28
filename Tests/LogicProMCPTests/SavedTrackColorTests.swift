@@ -390,6 +390,19 @@ struct SavedTrackColorTests {
         #expect(SavedTrackColor.paletteOrder(frames) == nil)
     }
 
+    /// #1688, 13.0.1, 2026-12-28: the first save after an offline edit had 0x93 -> 0xd7 at +8 of one header and nothing else.
+    @Test func aSequenceNumberOfTheOpenSessionIsNoChange() {
+        let header = Data((0..<303).map { UInt8($0 % 251) })
+        func changed(_ at: Int) -> Data { var other = header; other[at] ^= 0x44; return other }
+        for at in [8, 9] {
+            #expect(SavedTrackColor.lastingBytes(ofSequenceHeader: changed(at)) == SavedTrackColor.lastingBytes(ofSequenceHeader: header))
+        }
+        for at in [0, 7, 12, 16, 302] {
+            #expect(SavedTrackColor.lastingBytes(ofSequenceHeader: changed(at)) != SavedTrackColor.lastingBytes(ofSequenceHeader: header))
+        }
+        #expect(SavedTrackColor.lastingBytes(ofSequenceHeader: header.dropFirst(296)) == header.dropFirst(296))
+    }
+
     @Test func unprovenOrCollateral() async throws {
         let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
         defer { scratch.remove() }

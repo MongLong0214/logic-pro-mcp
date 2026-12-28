@@ -129,6 +129,14 @@ enum SavedTrackColor {
         try difference(before, after, index: index, color: color) == nil
     }
 
+    /// The word at +8 of a sequence header is a number Logic gives anew when it opens the project (LB-223): the first
+    /// save after an offline edit can change it alone.
+    static func lastingBytes(ofSequenceHeader header: Data) -> Data {
+        var bytes = Data(header)
+        if bytes.count >= 12 { bytes.replaceSubrange(8..<12, with: Data(count: 4)) }
+        return bytes
+    }
+
     /// What else than the colour differs between the two saved states, by name.
     static func difference(_ before: Snapshot, _ after: Snapshot, index: Int, color: Int) throws -> String? {
         let original = before.reading(index), current = after.reading(index)
@@ -162,11 +170,8 @@ enum SavedTrackColor {
             }
             for record in d.records where record.tag == LogicProjectData.Audio.regionTag ||
                 (record.tag == "qeSM" && placed.contains(LogicProjectData.u16(d.bytes, record.start + LogicProjectData.Markers.slotAt))) {
-                var bytes = Data(d.bytes[record.payload..<record.end])
-                // The word at +8 of a sequence header is a number Logic gives anew when it opens the project (LB-223):
-                // the first save after an offline edit changes it alone.
-                if record.tag == "qeSM", bytes.count >= 12 { bytes.replaceSubrange(8..<12, with: Data(count: 4)) }
-                items.append((record.tag == "qeSM" ? "sequence_header" : "audio_region", bytes))
+                let bytes = Data(d.bytes[record.payload..<record.end])
+                items.append(record.tag == "qeSM" ? ("sequence_header", lastingBytes(ofSequenceHeader: bytes)) : ("audio_region", bytes))
             }
             return items
         }

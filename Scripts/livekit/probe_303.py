@@ -161,17 +161,24 @@ def collateral_during_apply(it, path):
             or [it.get(r, "AXDescription") for r in selected_regions(it)] != [NAME]):
         raise RuntimeError("lost collateral control")
     it.ax.set(other, "AXValue", raw)
+    # One write is one step (13.0.1): 92 stands at 93 afterwards, not at 100.
+    end = time.monotonic()+2
+    while it.get(other, "AXValueDescription") == "92" and time.monotonic() < end:
+        time.sleep(.01)
+    moved = int(it.get(other, "AXValueDescription"))
+    if moved == 92:
+        raise RuntimeError("the peer did not change")
     message = it.receive(request, limit=90)
     it.note(collateral_apply_reply=message)
     result = message["result"]
     body = json.loads(result["content"][0]["text"])
     old = fixture_note(disk, 64)
-    delta = {"missing": [old], "unexpected": [dict(old, velocity=100)]}
+    delta = {"missing": [old], "unexpected": [dict(old, velocity=moved)]}
     actual = live_events(it, 4)
     return (result.get("isError") is True and body.get("phase") == "apply_mismatch"
             and body.get("verified") is False and body.get("observed_delta") == delta
-            and actual == change(change(before, 60, 100, 91), 64, 92, 100)
-            and saved(path) == change(change(disk, 60, 100, 91), 64, 92, 100),
+            and actual == change(change(before, 60, 100, 91), 64, 92, moved)
+            and saved(path) == change(change(disk, 60, 100, 91), 64, 92, moved),
             f"reply={body} observed={actual}")
 
 
