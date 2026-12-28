@@ -12,7 +12,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 - `logic_audio analyze_file` measures loudness: a new `loudness` object gives integrated LUFS, loudness range and true peak per ITU-R BS.1770-4 / EBU R128. `true_peak_dbfs`, absent until now, repeats the true peak. `loudness_estimate_lufs` is unchanged and is still the RMS level (#1939). Does not drive Logic. By @Adopo.
 
-- `set_tempo` works in a French Logic, whose Tempo List writes `120,0000` and puts a nonbreaking space in the names of its digit sliders. Every call was refused there since 3.23.0 (#1939). Ran on Logic Pro 13.0. By @Adopo.0 (7801) in fr-FR, macOS 27.0. Logic 13.0.1 and Logic 12.4 not run.
+- `set_tempo` works in a French Logic, whose Tempo List writes `120,0000` and puts a nonbreaking space in the names of its digit sliders. Every call was refused there since 3.23.0 (#1939). Ran on Logic Pro 13.0 (7801) in fr-FR on macOS 27.0, and on Logic Pro 13.0.1 (7801.111.1) in fr-FR and de-DE on macOS 26.3. By @Adopo.
 
 ---
 
