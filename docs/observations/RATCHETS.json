@@ -4975,6 +4975,7 @@
       "2026-12-25-undo-mixer-selection",
       "2026-12-25-undo-region-focus",
       "2026-12-26-routing-menu-close",
+      "2026-12-28-controls-view-two-sliders",
       "2026-12-28-tempo-list-decimal-comma"
     ],
     "records_from_a_superseded_build": [
@@ -5558,6 +5559,7 @@
       "2026-12-25-undo-mixer-selection",
       "2026-12-25-undo-region-focus",
       "2026-12-26-routing-menu-close",
+      "2026-12-28-controls-view-two-sliders",
       "2026-12-28-tempo-list-decimal-comma"
     ],
     "records_without_evidence": [
@@ -5712,7 +5714,6 @@
       "fr-FR→editor.step",
       "fr-FR→inspector.region",
       "fr-FR→library.patches",
-      "fr-FR→plugin.controls_view",
       "fr-FR→plugin.native_view",
       "fr-FR→server.stdio_lifecycle",
       "fr-FR→system.bundle",
@@ -8856,6 +8857,7 @@
     "manual_reverify": {
       "date": "2026-12-28",
       "members": [
+        "2026-12-28-controls-view-two-sliders",
         "2026-12-28-tempo-list-decimal-comma"
       ],
       "reason": "The measurement drives a live Logic by hand on a disposable project. Its readings are kept as evidence; there is no replay script."
@@ -8863,6 +8865,7 @@
     "records_from_a_superseded_build": {
       "date": "2026-12-28",
       "members": [
+        "2026-12-28-controls-view-two-sliders",
         "2026-12-28-tempo-list-decimal-comma"
       ],
       "reason": "Measured on Logic 13.0 (7801), the version on this French Mac. The declared Logic is 13.0.1, which was not run."
