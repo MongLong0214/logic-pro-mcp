@@ -2738,13 +2738,24 @@ import Testing
         typealias View = EventListReadbackCollector.EditView
         func view(_ selected: Int, _ focused: Int, _ visible: Int) -> View {
             View(window: f.app, table: f.table, focus: f.rows[focused],
-                 selected: [f.rows[selected]], visible: [f.rows[visible]])
+                 selected: [f.rows[selected]], visible: [f.rows[visible]], rows: f.rows)
         }
         let original = view(0, 0, 0)
         #expect(original.matches(view(0, 0, 0)))
         #expect(!original.matches(view(1, 0, 0)))
         #expect(!original.matches(view(0, 1, 0)))
         #expect(!original.matches(view(0, 0, 1)))
+        // Drawn anew (13.0.1, 2026-12-28): other elements at the same places are the same view.
+        let new = [f.builder.element(91_001), f.builder.element(91_002)]
+        func redrawn(_ selected: Int, _ focused: Int, _ visible: Int, rows: [AXUIElement]) -> View {
+            View(window: f.app, table: f.table, focus: rows[focused],
+                 selected: [rows[selected]], visible: [rows[visible]], rows: rows)
+        }
+        #expect(original.matches(redrawn(0, 0, 0, rows: new)))
+        #expect(!original.matches(redrawn(1, 0, 0, rows: new)))
+        #expect(!original.matches(redrawn(0, 1, 0, rows: new)))
+        #expect(!original.matches(redrawn(0, 0, 1, rows: new)))
+        #expect(!original.matches(redrawn(0, 0, 0, rows: new + [f.builder.element(91_003)])))
     }
 
     @Test func boundVirtualNotesCanPageWithoutInferringMissingFlagValues() throws {
