@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -393,9 +394,19 @@ def editor(it, project):
                         f"expected={it.get(content, 'AXDescription') if content else None}")
             text = (it.get(clip, "AXHelp") or "").replace(" ", "")
             require(it.get(clip, "AXSelected") == 1 and it.get(lane, "AXRole") == "AXLayoutArea"
-                    and it.get(lane, "AXDescription") == label and clip in it.ax.children(lane)
+                    and (root == window or it.get(lane, "AXDescription") == label) and clip in it.ax.children(lane)
                     and text.startswith(("리전은2마디에서시작하여3마디에서끝납니다.,오디오리전",
                                          "Regionstartsat2barsandendsat3bars,Audioregion")), "wrong region placement")
+        # 13.0.1 numbers the edited lane "Track 1 “Audio 1”" in the editor whatever the Tracks row
+        # (measured: header "Track 4 “Audio 3”"), so the lane label binds nothing there. The editor's
+        # track legend carries the track's own name: it must be the selected header's, and that name
+        # must belong to one header only. Other region, other document and two regions fail above.
+        quoted = re.search(r"[“\"](.+)[”\"]\s*$", label)
+        names = [m.group(1) for m in (re.search(r"[“\"](.+)[”\"]\s*$", it.get(e, "AXDescription") or "") for e in headers) if m]
+        legends = [e for e, _ in it.ax.walk(window, 16) if it.get(e, "AXRole") == "AXStaticText"
+                   and quoted and it.get(e, "AXDescription") == quoted.group(1)]
+        require(quoted and names.count(quoted.group(1)) == 1 and len(legends) == 1,
+                f"editor track legend does not name the selected track {label} legends={len(legends)}")
         popup, = [e for e, _ in it.ax.walk(window, 12) if it.get(e, "AXRole") == "AXPopUpButton"
                   and it.get(e, "AXValue") == "Flex Pitch"]
         show, = [e for e, _ in it.ax.walk(window, 12) if it.get(e, "AXRole") == "AXCheckBox"

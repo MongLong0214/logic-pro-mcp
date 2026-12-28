@@ -40,6 +40,24 @@ enum FlexPitchLive {
         "fp_" + OfflineOrganize.sha256(Array((generation + saved).utf8))
     }
 
+    /// Name inside the quotes of a track label such as `Track 4 “Audio 3”`.
+    static func trackName(_ label: String) -> String? {
+        let open = Set<Character>("“\"「‘"), close = Set<Character>("”\"」’")
+        guard let a = label.firstIndex(where: { open.contains($0) }),
+              let b = label.lastIndex(where: { close.contains($0) }), a < b else { return nil }
+        let name = String(label[label.index(after: a)..<b])
+        return name.isEmpty ? nil : name
+    }
+
+    /// Logic 13.0.1 labels the lane of the edited region "Track 1 “Audio 1”" in the
+    /// editor window whatever the track's row in the Tracks window, so the lane label
+    /// binds nothing there. The editor's track legend shows the track's own name; it
+    /// must equal the selected header's name, which no other header may carry.
+    static func editorBinds(header label: String, others: [String], legends: [String]) -> Bool {
+        guard let name = trackName(label), others.compactMap(trackName).filter({ $0 == name }).count == 1 else { return false }
+        return legends.filter { $0 == name }.count == 1
+    }
+
     static func headerIndex(_ objects: [Int], object: Int, row: Int, headerCount: Int) -> Int? {
         // The closing Output row in the saved arrange run has no Tracks header.
         let tracks = objects.dropLast()
@@ -112,7 +130,7 @@ enum FlexPitchLive {
                 let clips = rows.filter { AXHelpers.getRole($0) == "AXLayoutItem" && AXHelpers.getDescription($0) == region.name }
                 guard clips.count == 1, let clip = clips.first, flag(clip, "AXSelected"),
                       let lane: AXUIElement = AXHelpers.getAttribute(clip, "AXParent"),
-                      AXHelpers.getRole(lane) == "AXLayoutArea", AXHelpers.getDescription(lane) == label,
+                      AXHelpers.getRole(lane) == "AXLayoutArea", pane == 1 || AXHelpers.getDescription(lane) == label,
                       AXHelpers.getChildren(lane).contains(where: { CFEqual($0, clip) }),
                       let help = AXHelpers.getHelp(clip) else { return false }
                 if pane == 0 {
@@ -123,6 +141,10 @@ enum FlexPitchLive {
                             guard let selected: Bool = AXHelpers.getAttribute(item, "AXSelected"), !selected else { return false }
                         }
                     }
+                }
+                if pane == 1 {
+                    let legends = rows.filter { AXHelpers.getRole($0) == "AXStaticText" }.compactMap { AXHelpers.getDescription($0) }
+                    guard editorBinds(header: label, others: headers.compactMap { AXHelpers.getDescription($0) }, legends: legends) else { return false }
                 }
                 guard AXLocalePolicy.matchesFlexRegionHelp(help, start: start, finish: finish) else { return false }
             }
