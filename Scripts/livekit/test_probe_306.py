@@ -1,0 +1,33 @@
+import unittest
+from types import SimpleNamespace
+
+import probe_306 as probe
+
+IMAGE = probe.BUNDLE / "Contents/MacOS/Raum"
+STAT = SimpleNamespace(st_ino=4242, st_dev=0x1000012)
+LSOF = f"p77\nf5\nn{IMAGE}\nD0x1000012\ni4242\nf6\nn/usr/lib/libc.dylib\nD0x1000012\ni9\n"
+
+
+class ProofTests(unittest.TestCase):
+    def mapped(self, text=LSOF):
+        return probe.mapped_in_bundle(77, run=lambda *a, **k: SimpleNamespace(stdout=text))
+
+    def test_lsof_is_filtered_to_the_bundle(self):
+        self.assertEqual(self.mapped(), [(str(IMAGE), 0x1000012, 4242)])
+
+    def test_mapped_claim_needs_the_same_file_and_inode(self):
+        ok = self.mapped()
+        self.assertTrue(probe.proof_agrees(probe.MAPPED_PROOF, None, ok, IMAGE, STAT))
+        self.assertFalse(probe.proof_agrees(probe.MAPPED_PROOF, None, self.mapped(LSOF.replace("i4242", "i1")), IMAGE, STAT))
+        self.assertFalse(probe.proof_agrees(probe.MAPPED_PROOF, None, [], IMAGE, STAT))
+        self.assertFalse(probe.proof_agrees(probe.MAPPED_PROOF, None, ok + [("x/y", 1, 2)], IMAGE, STAT))
+        self.assertFalse(probe.proof_agrees(probe.MAPPED_PROOF, 66311, ok, IMAGE, STAT))
+
+    def test_registry_claim_needs_the_registry_and_unknown_claims_fail(self):
+        self.assertTrue(probe.proof_agrees(probe.REGISTRY_PROOF, 66311, [], IMAGE, STAT))
+        self.assertFalse(probe.proof_agrees(probe.REGISTRY_PROOF, None, self.mapped(), IMAGE, STAT))
+        self.assertFalse(probe.proof_agrees(None, 66311, self.mapped(), IMAGE, STAT))
+
+
+if __name__ == "__main__":
+    unittest.main()

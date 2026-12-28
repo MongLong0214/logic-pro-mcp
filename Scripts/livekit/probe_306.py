@@ -83,6 +83,46 @@ def registered_version(it):
     return readings[0]["version"] if len(readings) == 1 else None
 
 
+BUNDLE = Path("/Library/Audio/Plug-Ins/Components/Raum.component")
+REGISTRY_PROOF = "registered_au_and_installed_bundle_sha256"
+MAPPED_PROOF = "mapped_file_and_installed_bundle_sha256"
+
+
+def parse_lsof(text):
+    """`lsof -Fni` (plus D): one (path, device, inode) per file record."""
+    rows, cur = [], {}
+    for line in text.splitlines():
+        if not line:
+            continue
+        key, value = line[0], line[1:]
+        if key == "f" and cur.get("n"):
+            rows.append(cur)
+            cur = {}
+        if key in "nDi":
+            cur[key] = value
+    if cur.get("n"):
+        rows.append(cur)
+    return [(r["n"], int(r["D"], 16) if "D" in r else None, int(r["i"]) if "i" in r else None) for r in rows]
+
+
+def mapped_in_bundle(pid, run=subprocess.run):
+    """What the owner process maps from the Raum bundle, read with lsof and not with the product's reader."""
+    out = run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "txt", "-FnDi"], capture_output=True,
+              text=True, timeout=20, errors="replace").stdout
+    return sorted({row for row in parse_lsof(out) if row[0].startswith(str(BUNDLE) + "/Contents/MacOS/")})
+
+
+def proof_agrees(claimed, registered, mapped, image, installed):
+    """The product's claimed proof must be one this probe sees too. image is the installed file's path, installed its stat."""
+    if claimed == REGISTRY_PROOF:
+        return registered == 66311
+    if claimed == MAPPED_PROOF:
+        return (registered is None and len(mapped) == 1 and mapped[0][0] == str(image)
+                and mapped[0][2] == installed.st_ino
+                and (mapped[0][1] is None or mapped[0][1] == installed.st_dev))
+    return False
+
+
 def log_auval(it):
     # Compare the live process registry with the system tool. Never grant
     # write permission from its output or instantiate a separate plug-in.
@@ -316,6 +356,8 @@ def measure(it, passed, reasons):
         finally:
             it.note(**observed)
 
+    owner_pid = []
+
     def log_owners(table=None, row=None):
         # Diagnostics only. A Logic-owned table cannot attest an AU service image.
         try:
@@ -330,8 +372,10 @@ def measure(it, passed, reasons):
                     dict(depth=depth, role=role(c), identifier=get(c, "AXIdentifier"), pid=pid(c, None))
                     for c, depth in it.ax.walk(window, 8)])
                 return
-            it.note(editor_pid=pid(window, None), table_pid=pid(table, None),
-                    mix_pids=[pid(c, None) for c in below(row, "AXSlider")])
+            mix_pids = [pid(c, None) for c in below(row, "AXSlider")]
+            it.note(editor_pid=pid(window, None), table_pid=pid(table, None), mix_pids=mix_pids)
+            owners = {pid(table, None), *mix_pids}
+            owner_pid[:] = list(owners) if len(owners) == 1 else []
         except TimeoutError:
             raise
         except Exception as exc:
@@ -393,12 +437,17 @@ def measure(it, passed, reasons):
             check_manifest(reply, baseline)
             registered = registered_version(it)
             reported = reply.get("registered_component_version")
-            it.note(registered_version=registered, reported_version=reported)
+            claimed = reply.get("build_fingerprint_source")
+            it.note(registered_version=registered, reported_version=reported, product_proof=claimed)
             if registered != 66311 or reported != 66311:
                 log_auval(it)
             if reply.get("mix_parameter_ref"):
-                require(registered == reply.get("registered_component_version") == 66311,
-                        ("AU registration mismatch", registered, reply.get("registered_component_version")))
+                require(reported == registered, ("AU registration mismatch", registered, reported))
+                image = BUNDLE / "Contents/MacOS/Raum"
+                mapped = mapped_in_bundle(owner_pid[0]) if owner_pid else []
+                it.note(owner_pid=owner_pid[0] if owner_pid else None, mapped_in_bundle=mapped)
+                require(proof_agrees(claimed, registered, mapped, image.resolve(), image.stat()),
+                        ("product proof not seen by the probe", claimed, registered, mapped))
             else:
                 for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
                     reasons[point] = reply.get("mix_write_refusal", "no instance-qualified write reference")

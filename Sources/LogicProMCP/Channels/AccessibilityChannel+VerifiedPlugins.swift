@@ -3487,14 +3487,14 @@ extension AccessibilityChannel {
                 extras["unread_peer_reason"] = unread.isEmpty ? NSNull() : "AXValue unavailable" as Any
                 let candidate = RaumMix.sample(observation, window: window, runtime: runtime.ax)
                 let registration = RaumMix.registration()
-                let version = registration.version
-                extras["registered_component_version"] = version.map { Int($0) as Any } ?? NSNull()
-                guard let before = candidate,
-                      let host = RaumMix.host(of: window, table: table, slider: before.slider,
-                                               registeredVersion: version) else {
+                extras["registered_component_version"] = registration.version.map { Int($0) as Any } ?? NSNull()
+                let resolved = candidate.map {
+                    RaumMix.host(of: window, table: table, slider: $0.slider, registration: registration)
+                }
+                guard let before = candidate, case let .success(host)? = resolved else {
                     RaumMix.binding.invalidate()
-                    let reason = registration.refusal ?? (candidate == nil
-                        ? "mix_control_unconfirmed" : "registered_build_or_controls_owner_unconfirmed")
+                    var reason = registration.refusal ?? "mix_control_unconfirmed"
+                    if case let .failure(failure)? = resolved { reason = failure.reason }
                     if mixPercent != nil {
                         return refuse("Raum Mix unavailable (\(reason))", error: .readbackUnavailable)
                     }
@@ -3506,12 +3506,12 @@ extension AccessibilityChannel {
                     return .success(HonestContract.encodeV2StateA(extras: extras))
                 }
                 guard checkEditor() == nil, pluginOperationIsCurrent(),
-                      let key = RaumMix.binding.resolve(parameter, owner: host, signature: before.parameter,
+                      let key = RaumMix.binding.resolve(parameter, owner: host.owner, signature: before.parameter,
                                                         elements: endpoints(before)) else {
                     return refuse("the physical Raum binding changed", error: .staleTargetReference)
                 }
-                extras["build_fingerprint_source"] = "registered_au_and_installed_bundle_sha256"
-                extras["build_evidence"] = RaumMix.buildEvidence
+                extras["build_fingerprint_source"] = host.proof.rawValue
+                extras["build_evidence"] = host.proof.evidence
                 extras["component_version"] = 66311
                 extras["mix_parameter_ref"] = key
                 if let mixPercent {
@@ -3530,9 +3530,9 @@ extension AccessibilityChannel {
                                 exactPluginName: pluginID, expectedTable: table, runtime: runtime.ax
                               ) else { return nil }
                         guard let sample = RaumMix.sample(fresh, window: window, runtime: runtime.ax),
-                              RaumMix.host(of: window, table: table, slider: sample.slider,
-                                           registeredVersion: RaumMix.registration().version) == host,
-                              RaumMix.binding.resolve(parameter, owner: host, signature: sample.parameter,
+                              (try? RaumMix.host(of: window, table: table, slider: sample.slider,
+                                                 registration: RaumMix.registration()).get()) == host,
+                              RaumMix.binding.resolve(parameter, owner: host.owner, signature: sample.parameter,
                                                       elements: endpoints(sample)) == parameter,
                               sample.agreesWithPeers(of: last) else { return nil }
                         last = sample
@@ -3561,7 +3561,8 @@ extension AccessibilityChannel {
                         return .success(HonestContract.encodeV2StateA(extras: [
                             "operation": operation, "target_identity": identity, "param": parameter, "unit": "%",
                             "build_fingerprint": buildFingerprint, "before": before.raw / 100,
-                            "build_evidence": RaumMix.buildEvidence,
+                            "build_evidence": host.proof.evidence,
+                            "build_fingerprint_source": host.proof.rawValue,
                             "requested": mixPercent, "observed": mixPercent, "write_attempted": attempted,
                             "unread_peer_rows": unread.sorted(),
                             "unread_peer_reason": unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
