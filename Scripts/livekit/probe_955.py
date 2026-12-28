@@ -129,11 +129,11 @@ def cancel_with_edit(it, check):
         mark, receipt = cancel_partial(it, ref, changes, before, after, slider)
         traffic = trace(it)[mark:]
         first = next(i for i, line in enumerate(traffic) if " T /3/par4 " in line)
-        inverse = next(i for i in range(first + 1, len(traffic)) if " T /3/par4 " in traffic[i])
-        edit = next(line.split(" R /3/value2 ")[1].strip() for line in traffic[first+1:inverse]
-                    if " R /3/value2 " in line and line.split(" R /3/value2 ")[1].strip())
-        control = next(float(line.split(" R /3/par2 ")[1]) for line in traffic[first+1:inverse]
-                       if " R /3/par2 " in line and float(line.split(" R /3/par2 ")[1]) > 0)
+        # A page refresh repeats the values from before (13.0.1): the user's step is the last report that differs.
+        edit = [line.split(" R /3/value2 ")[1].strip() for line in traffic[first+1:] if " R /3/value2 " in line]
+        edit = [text for text in edit if text not in ("", before["Thrs"][1])][-1]
+        control = [float(line.split(" R /3/par2 ")[1]) for line in traffic[first+1:] if " R /3/par2 " in line]
+        control = [value for value in control if value > 0 and value != before["Thrs"][0]][-1]
         restored = snapshot(it, ref, 20)
         require(restored["Thrs"] == (control, edit), ("Threshold edit changed during rollback", control, edit, restored))
         for row in receipt["also_changed"] + receipt["restoration"]["entries"]:
