@@ -3709,7 +3709,10 @@ RunLoop.main.run()
         if not lost and r["op"] in SECOND_CALL:
             op = r["op"]
             if op in NO_PROJECT:
+                shown = [w for w in self.get(self.app(), "AXWindows") or [] if self.get(w, "AXDocument")]
                 self.close_own()
+                # The document is gone before its window is, and a call in between still finds the rest of the window (12-29).
+                wait_for(lambda: not any(w in shown for w in self.get(self.app(), "AXWindows") or []), bool, 5)
                 read, required = self.read_document_count, 0
             elif op == "project.launch":
                 read, required = self.L.logic_pid, self.L.logic_pid()
