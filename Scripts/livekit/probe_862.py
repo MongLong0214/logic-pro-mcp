@@ -17,7 +17,7 @@ from recipe_runner import FIXTURE, Live
 from probe_2012_all_view import layout
 from probe_slot_kinds import mixer_evidence, owned, select_mode
 
-POINTS = ("manual-selection", "repeat-selection", "automatic-rebank", "ambiguous-prefix", "wrong-cell", "undo-stale", "twin-left", "twin-right")
+POINTS = ("manual-selection", "repeat-selection", "automatic-rebank", "ambiguous-prefix", "wrong-cell", "twin-left", "twin-right", "undo-stale")
 TARGET = 18
 NEAR = (2, 10, 17, 18, 19)
 
@@ -46,6 +46,9 @@ def failure(it, exc):
             window["mixer_controls"] = mixer_evidence(it)
         except Exception as error:
             window["mixer_controls_unread"] = str(error)
+    # A failed clean-up must not hide the failure before it.
+    if exc.__context__ is not None:
+        exc = RuntimeError(f"{exc}, after {exc.__context__}").with_traceback(exc.__traceback__)
     it.note(failure=str(exc), file=frame.filename, line=frame.lineno, window=window)
     return f"{frame.filename}:{frame.lineno} {exc}, window={window}"
 
@@ -224,7 +227,8 @@ def controller(data):
     for line in data.splitlines():
         if line.startswith(b"DISPLAY862 "):
             display.append(line.decode())
-        if line in (b"PUSH862", b"TX862 44"):
+        # Every EQ press redraws the whole display; the cursor may send only what changes.
+        if line == b"TX862 44":
             page = bytearray(b"?" * 112)
         if line == b"TURN862":
             turned = True
@@ -235,8 +239,11 @@ def controller(data):
     if page is None:
         return None, None, display
     text = page.decode("ascii")
-    cell = text[70:76].strip().replace(",", ".")
-    if turned and text[14:20] == "Pea1Ga" and re.fullmatch(r"[+-]?[0-9]{1,2}\.[0-9] *dB", cell):
+    hits = [i for i in range(8) if text[i*7:i*7+6] == "Pea1Ga"]
+    if not turned or len(hits) != 1:
+        return None, text, display
+    cell = text[56+hits[0]*7:62+hits[0]*7].strip().replace(",", ".")
+    if re.fullmatch(r"[+-]?[0-9]{1,2}\.[0-9] *dB", cell):
         return 240 + round(float(cell[:-2]) * 10), text, display
     return None, text, display
 
@@ -253,6 +260,8 @@ def measure(it, point, originals):
         for index, name in enumerate(it.read_tracks()):
             if name == "Studio Grand" and index != TARGET:
                 rename(it, index, f"I{index:05}")
+    if point == "undo-stale":
+        rename(it, TARGET, "T00018")
     rename(it, TARGET, {"wrong-cell": "Studio Grand", "undo-stale": "A00018"}.get(point, "T00018"))
     original_order = it.read_tracks()
     changed = {}
@@ -265,7 +274,10 @@ def measure(it, point, originals):
             gain(it, 18, 250)
         return exercise(it, point, target)
     finally:
-        if changed and it.read_tracks() != original_order:
+        order = it.read_tracks()
+        if point == "undo-stale":  # its second Undo takes the target's name back
+            order[TARGET] = original_order[TARGET]
+        if changed and order != original_order:
             raise RuntimeError("Track order changed; cannot restore gains by index")
         for index, value in changed.items():
             gain(it, index, value)
@@ -340,7 +352,16 @@ def exercise(it, point, target):
         wait_names(it, "sorted order", moved)
         it.note(before_sort=expected, sorted_order=moved, window=it.window_evidence())
         setup_call(it, "edit.undo")
-        wait_names(it, "Undo restored the original track order", expected)
+        # Undo of a sort restores the track list only. The Mixer follows with the next
+        # Undo, the renaming before the sort, and the surface keeps the sorted names
+        # (astra/mech-run.log t9/undoSort and four/undo1).
+        wait_for("Undo restored the track list", it.read_tracks, lambda rows: rows == expected)
+        if not sort["undo_before"]:
+            raise RuntimeError("no renaming to undo before the sort")
+        wait_for("the renaming is next to undo", lambda: undo_title(it), lambda title: title == sort["undo_before"])
+        setup_call(it, "edit.undo")
+        expected[target] = "T00018"
+        wait_names(it, "Undo of the renaming brought the Mixer back", expected)
     names = it.read_tracks()
     before = {i: gain(it, i) for i in NEAR}
     if point.startswith("twin-") and (before[17], before[18]) != (230, 250):
@@ -371,9 +392,10 @@ def exercise(it, point, target):
     banks = bank_cells(data, target)
     raw, page, display = controller(data)
     cell = target % 8
+    shown = moved if point == "undo-stale" else names
     progressed = (wire.count("902F7F") == 2 and len(banks) == 2 and
-                  banks[0][cell] == names[8+cell] and banks[1][cell] and banks[1][cell] != banks[0][cell] and
-                  all(row[0] == names[index] for row, index in zip(banks, (8, 16))))
+                  banks[0][cell] == shown[8+cell][:6] and banks[1][cell] and banks[1][cell] != banks[0][cell] and
+                  all(row[0] == shown[index][:6] for row, index in zip(banks, (8, 16))))
 
     hint = reply.get("hint") or ""
     peer = peer_evidence(it, reply.get("peer_mixer_index"))
@@ -388,9 +410,8 @@ def exercise(it, point, target):
     after = {i: gain(it, i) for i in NEAR}
     expected = dict(before)
     select = f"90{24+cell:02X}7F"
-    push = f"90{32+cell:02X}7F"
     presses = [m for m in wire if m in pots or (m.startswith("90") and m.endswith("7F")
-               and (24 <= int(m[2:4], 16) < 40 or m[2:4] in ("2F", "2B", "2C")))]
+               and (24 <= int(m[2:4], 16) < 40 or m[2:4] in ("2F", "2B", "2C", "62", "63")))]
     walk = ["902F7F", "902F7F", select]
     if point in ("ambiguous-prefix", "wrong-cell"):
         ok = (bool(progressed) and refused and reply.get("error") == "target_identity_mismatch"
@@ -402,11 +423,14 @@ def exercise(it, point, target):
                   else banks[1][2] == "StdGrn" != names[18][:6])
     else:
         expected[target] = wanted
-        turn = "B01201" if wanted > before[target] else "B01241"
+        # EQ up to three times, the cursor up to four, one turn, and no V-Pot press.
+        walked = re.fullmatch(r"((?:902C7F){1,3})((?:90627F|90637F){0,4})B01([0-7])(01|41)", "".join(presses[3:]))
+        gain_cells = [i for i in range(8) if (page or "")[i*7:i*7+6] == "Pea1Ga"]
         ok = (bool(progressed) and not refused and reply.get("state") == "A"
               and reply.get("lcd_name_matches") is (not point.startswith("twin-") and point != "undo-stale")
               and raw == before[target] and list(before.values()).count(raw) == 1
-              and presses in (walk + ["902B7F", push, turn], walk + ["902B7F", "902C7F", turn]))
+              and presses[:3] == walk and walked is not None and gain_cells == [int(walked[3])]
+              and walked[4] == ("01" if wanted > before[target] else "41"))
         if point.startswith("twin-"):
             ok = ok and names[17] == names[18] and before[17] != before[18]
     seen = dict(hint=hint, peer=peer, before=before, after=after, selection_restored=restored, midi=wire,

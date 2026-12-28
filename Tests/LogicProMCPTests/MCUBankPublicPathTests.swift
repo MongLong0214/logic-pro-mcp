@@ -213,10 +213,12 @@ private actor PluginSurface862: MCUTransportProtocol {
     enum Fault: CaseIterable, Sendable {
         case changedValue, wrongDocument, switched, split, replacedSlot, lostSlotAfterWrite, restoreFailed
         case lateTrackOverlay, stuckTrackOverlay, missThenUser, delayedSelection, shifted
-        case twin, staleName, emptyInsertPage, equalGain, unknownPeer, wrongGain, missingGain
+        case rememberedChannelView, rememberedHighBands, rememberedFrequencyGainMixer, rememberedFrequencyGainChannel
+        case bandSteps, allGains, stuckMixerView, stuckPage, foreignAssignment, unknownPage, zoomLit
+        case twin, staleName, equalGain, unknownPeer, wrongGain, missingGain
         case nonadjacent, cancelAfterPan, reordered, emptyStart, selectToast, translatedToast, stuckToast, wrongReturn, transientRebank
-        case none, duplicate, offscreen, wrongCell, missing, partial, staleInsert, rebank, wrongTrack
-        case wrongMixer, stalePage, lostAfterPush, ignoredWrite, assignmentRebank, partialPage
+        case none, duplicate, offscreen, wrongCell, missing, partial, rebank, wrongTrack
+        case wrongMixer, stalePage, lostAfterPush, ignoredWrite, partialPage
     }
     let fault: Fault
     var recorded: Bool {
@@ -301,7 +303,8 @@ private actor PluginSurface862: MCUTransportProtocol {
         commands.append(bytes)
         if bytes.first == 0xB0 {
             parameterMessages.append(bytes)
-            if fault != .ignoredWrite { raw += 1 }
+            if fault != .ignoredWrite, page.indices.contains(Int(bytes[1]) - 0x10),
+               page[Int(bytes[1]) - 0x10] == "Pea1Ga" { raw += 1 }
         } else if bytes == MCUProtocol.encodeButton(.assignTrack, on: true),
                   fault == .lateTrackOverlay || fault == .stuckTrackOverlay {
             await draw(bank0Row)
@@ -326,13 +329,16 @@ private actor PluginSurface862: MCUTransportProtocol {
             default: break
             }
             await draw(lcdRow(names))
-        } else if bytes == MCUProtocol.encodeButton(.assignPlugin, on: true) {
-            if fault == .assignmentRebank { await draw(bank1Row) }
-            if fault == .emptyInsertPage { await draw("--    ", offset: 70) }
-            else if fault != .staleInsert { await draw("Cha EQ ", offset: 70) }
-        } else if bytes == MCUProtocol.encodeButton(.assignEQ, on: true), fault == .emptyInsertPage {
-            await draw(lcdRow(MCUChannel.eqPage))
-            await draw("0.0 dB", offset: 70)
+        } else if bytes == MCUProtocol.encodeButton(.assignEQ, on: true) {
+            pushed = true
+            eqPresses += 1
+            await showEQ()
+        } else if bytes == MCUProtocol.encodeButton(.cursorRight, on: true)
+                    || bytes == MCUProtocol.encodeButton(.cursorLeft, on: true) {
+            guard fault != .stuckPage else { return }
+            let step = fault == .bandSteps ? 1 : 2
+            band = min(max(band + (bytes[1] == 0x63 ? step : -step), 0), 6)
+            await showPage()
         } else if bytes == MCUProtocol.encodeButton(.select, strip: 2, on: true) {
             selection = fault == .wrongTrack || fault == .missThenUser ? 10 : 18
             await channel?.handleFeedback(.noteOn(channel: 0, note: 0x1A, velocity: 127))
@@ -353,17 +359,59 @@ private actor PluginSurface862: MCUTransportProtocol {
                 await draw("T00018", offset: 70)
                 waitingForName = true
             }
-        } else if bytes == [0x90, 0x22, 127] {
-            pushed = true
-            if fault == .partialPage { await draw("Pea1Ga ", offset: 14) }
-            else if fault != .stalePage {
-                await draw(lcdRow(MCUChannel.eqPage))
-                if fault != .missingGain {
-                    let gain = fault == .twin ? "+1.0dB" : (fault == .wrongGain ? "-1.0dB" : "+0.0dB")
-                    await draw(gain, offset: 70)
-                }
-            }
         }
+    }
+
+    // The views Logic goes through, one per press of EQ, from the remembered one.
+    var views: [String] {
+        switch fault {
+        case .rememberedChannelView, .rememberedHighBands, .allGains: return ["EQ."]
+        case .rememberedFrequencyGainMixer: return ["F1", "E1", "EQ."]
+        case .rememberedFrequencyGainChannel: return ["FG.", "E1", "EQ."]
+        case .stuckMixerView: return ["E1"]
+        case .foreignAssignment: return ["P1."]
+        default: return ["E1", "EQ."]
+        }
+    }
+    var eqPresses = 0
+    lazy var band = fault == .rememberedHighBands ? 6 : 0
+    static let bands = ["LoCut", "LoSh", "Pea1", "Pea2", "Pea3", "Pea4", "HiSh", "HiCut"]
+    static let allGains = ["LoCutS", "LoShGa", "Pea1Ga", "Pea2Ga", "Pea3Ga", "Pea4Ga", "HiShGa", "HiCutS"]
+    var page: [String] {
+        if fault == .allGains { return Self.allGains }
+        if fault == .unknownPage { return ["Thresh", "Ratio", "Attack", "Releas", "Knee", "Gain", "Mix", "Pea1Ga"] }
+        return Self.bands[band...(band + 1)].flatMap {
+            [$0 + "F", $0 + ($0.hasSuffix("Cut") ? "S" : "Ga"), $0 + "Q", "\($0.prefix(1))\($0.suffix(1))O/Of"]
+        }
+    }
+    func digits(_ text: String) async {
+        let codes = text.replacingOccurrences(of: ".", with: "").utf8.map { $0 & 0x3F }
+        await channel?.handleFeedback(.controlChange(channel: 0, controller: 0x4B, value: codes[0]))
+        await channel?.handleFeedback(.controlChange(channel: 0, controller: 0x4A, value: codes[1] | (text.hasSuffix(".") ? 0x40 : 0)))
+    }
+    func showEQ() async {
+        guard fault != .stalePage else { return }
+        await draw(String(repeating: " ", count: 56) + lcdRow(["Freq", "Gain", "", "Bypass", "", "CStrip", "Fr/GnM", "Fr/GnC"]))
+        await digits("E_")
+        let view = views[min(eqPresses, views.count) - 1]
+        if view == "EQ." {
+            await showPage()
+        } else {
+            await draw((bank == 0 ? bank0Row : bank2Row) + lcdRow(Array(repeating: "20.0Hz", count: 8)))
+            await draw(" EQ 1 Parameter: Low Cut Frequency", offset: 21)
+        }
+        await digits(view)
+        if fault == .zoomLit { await channel?.handleFeedback(.noteOn(channel: 0, note: 0x64, velocity: 127)) }
+    }
+    func showPage() async {
+        if fault == .partialPage { await draw("Pea1Ga ", offset: 14); return }
+        await draw(lcdRow(page))
+        var values = Array(repeating: "1.00", count: 8)
+        if let cell = page.firstIndex(of: "Pea1Ga") {
+            values[cell] = fault == .wrongGain ? "-1.0dB" : String(format: "%+.1fdB", (raw - 240) / 10)
+            if fault == .missingGain { values[cell] = "" }
+        }
+        await draw(lcdRow(values), offset: 56)
     }
 }
 
@@ -604,7 +652,29 @@ extension MCUBankPublicPathTests {
             if fault == .wrongReturn { #expect(await surface.ticks == 2) }
             if fault == .lateTrackOverlay { #expect(body["window_before"] as? String == bank0Row) }
             if fault == .stuckTrackOverlay { #expect(!(await surface.commands.contains(bankRightPress))) }
-            if fault == .emptyInsertPage { #expect(!(await surface.pushed)) }
+            let commands = await surface.commands
+            // A V-Pot is turned, never pressed, and the walk to the page is bounded.
+            #expect(!commands.contains(where: { $0[0] == 0x90 && (0x20...0x27).contains($0[1]) }), "\(fault)")
+            let eqPresses = commands.filter { $0 == MCUProtocol.encodeButton(.assignEQ, on: true) }.count
+            let cursors = commands.filter { $0[0] == 0x90 && (0x62...0x63).contains($0[1]) && $0[2] > 0 }.count
+            #expect(eqPresses <= 3 && cursors <= 4, "\(fault)")
+            if eqPresses > 0, fault != .switched {
+                #expect(commands.last(where: { $0[0] == 0x90 && (0x28...0x2D).contains($0[1]) })
+                        == MCUProtocol.encodeButton(.assignPan, on: false), "\(fault)")
+            }
+            let hint = body["hint"] as? String ?? ""
+            switch fault {
+            case .stuckMixerView: #expect(eqPresses == 3 && cursors == 0 && hint.contains("assignment E1"))
+            case .foreignAssignment: #expect(eqPresses == 1 && hint.contains("assignment P1."))
+            case .unknownPage: #expect(cursors == 0 && hint.contains("Thresh"))
+            case .stuckPage: #expect(cursors == 1 && hint.contains("LoCutF"))
+            case .zoomLit: #expect(cursors == 0)
+            case .rememberedChannelView: #expect(eqPresses == 1 && cursors == 1)
+            case .rememberedHighBands: #expect(eqPresses == 1 && cursors == 2)
+            case .rememberedFrequencyGainMixer, .rememberedFrequencyGainChannel: #expect(eqPresses == 3 && cursors == 1)
+            case .allGains: #expect(eqPresses == 1 && cursors == 0)
+            default: break
+            }
             if [PluginSurface862.Fault.duplicate, .wrongCell, .offscreen, .equalGain, .staleName, .twin, .none].contains(fault) {
                 let matches = try #require(body["lcd_name_matches"] as? Bool)
                 if fault == .equalGain || fault == .none {
@@ -616,16 +686,18 @@ extension MCUBankPublicPathTests {
             if fault == .unknownPeer {
                 #expect(body["peer_mixer_index"] as? Int == 25)
                 #expect(body["hint"] as? String == "Cannot prove a unique Peak 1 Gain: Mixer strip 25: insert census unread")
-                #expect(!(await surface.commands.contains(MCUProtocol.encodeButton(.assignPlugin, on: true))))
+                #expect(!(await surface.commands.contains(MCUProtocol.encodeButton(.assignEQ, on: true))))
             }
             if fault == .equalGain {
                 #expect(await surface.commands.contains(MCUProtocol.encodeButton(.select, strip: 2, on: true)))
                 #expect(body["hint"] as? String == "Peak 1 Gain is not unique across Channel EQ strips")
             }
-            let verified = [PluginSurface862.Fault.twin, .staleName, .emptyInsertPage, .none,
+            let verified = [PluginSurface862.Fault.twin, .staleName, .none, .rememberedChannelView, .rememberedHighBands,
+                            .rememberedFrequencyGainMixer, .rememberedFrequencyGainChannel, .bandSteps, .allGains,
                             .selectToast, .translatedToast, .lateTrackOverlay, .delayedSelection, .shifted].contains(fault)
             if verified || fault == .ignoredWrite || fault == .restoreFailed || fault == .lostSlotAfterWrite {
-                #expect(sent == [[0xB0, 0x12, 1]], "\(body)")
+                let pot: UInt8 = fault == .allGains ? 0x12 : (fault == .bandSteps ? 0x15 : 0x11)
+                #expect(sent == [[0xB0, pot, 1]], "\(fault): \(body)")
                 var last = recorded ? "T00016 T00017 T00018 T00019 T00020 T00021 T00022 T00023 "
                     : bank2Row.replacingOccurrences(of: "Piano  ", with: "PianoA ")
                 if fault == .twin { last = last.replacingOccurrences(of: "Rhodes ", with: "PianoA ") }
@@ -634,7 +706,8 @@ extension MCUBankPublicPathTests {
                 #expect(body["state"] as? String == (verified ? "A" : "B"))
             } else {
                 #expect(sent.isEmpty, "\(fault)")
-                if ![PluginSurface862.Fault.stalePage, .wrongGain, .missingGain, .partialPage, .lostAfterPush, .changedValue, .switched, .reordered].contains(fault) {
+                if ![PluginSurface862.Fault.stalePage, .wrongGain, .missingGain, .partialPage, .lostAfterPush, .changedValue, .switched, .reordered,
+                     .stuckMixerView, .stuckPage, .foreignAssignment, .unknownPage, .zoomLit].contains(fault) {
                     let pushed = await surface.pushed
                     #expect(!pushed, "\(fault)")
                 }

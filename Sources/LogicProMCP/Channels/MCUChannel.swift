@@ -257,6 +257,14 @@ actor MCUChannel: Channel {
     private var rings: [Int: MCUProtocol.VPotLEDState] = [:]
     private var selectedStrips = Set<Int>()
     private var selectLights = Array(repeating: UInt64(0), count: 8)
+    private var zoomLit = false
+    // The two assignment digits, left first, as Logic sent them (CC 75 and 74).
+    private var assignment: [String?] = [nil, nil]
+    private var assignmentWrites: UInt64 = 0
+    private var assignmentDigits: String? {
+        guard let left = assignment[0], let right = assignment[1] else { return nil }
+        return left + right
+    }
     private var panAssigned = false
     private var flipped: Bool?
     private(set) var timeDisplay = MCUTimeDisplay()
@@ -626,7 +634,7 @@ actor MCUChannel: Channel {
     private func sendCommand(_ bytes: [UInt8]) async -> Bool {
         guard OperationTraceContext.admitPhysicalEffect() else { return false }
         #if FAULT_TEST_SEAM
-        if captureLCD, bytes.starts(with: [0xB0, 0x12]) {
+        if captureLCD, bytes.count == 3, bytes[0] == 0xB0, (0x10...0x17).contains(bytes[1]) {
             FileHandle.standardError.write(Data("TURN862\n".utf8))
         }
         #endif
@@ -689,7 +697,7 @@ actor MCUChannel: Channel {
             else if let runtime = ControlSelection.selectRuntime { ControlSelection.regions?.capture(runtime) }
         }
         #if FAULT_TEST_SEAM
-        if captureLCD, function == .bankRight || function == .assignPan || function == .assignPlugin || function == .assignEQ || function == .select {
+        if captureLCD, function == .bankRight || function == .assignPan || function == .assignEQ || function == .cursorLeft || function == .cursorRight || function == .select {
             FileHandle.standardError.write(Data("TX862 \(function.rawValue)\n".utf8))
         }
         #endif
@@ -1542,7 +1550,99 @@ actor MCUChannel: Channel {
                           restored: draw.restored && mixerDraw?.restored != false)
     }
     static let pluginUnit = "mcu_raw_ax_value"
-    static let eqPage = ["LoCutS", "LoShGa", "Pea1Ga", "Pea2Ga", "Pea3Ga", "Pea4Ga", "HiShGa", "HiCutS"]
+    // "E" and "Q" with the period that marks a Channel view.
+    static let eqChannelDigits = "EQ."
+    static let eqPressLimit = 3
+    static let cursorPressLimit = 4
+
+    enum EQPage: Equatable {
+        case gain(cell: Int)
+        case turn(MCUProtocol.ButtonFunction)
+    }
+
+    // The Channel view shows two bands at a time, or one value of all eight. Nil is no known page:
+    // a passing message, track names, or parameters of another plug-in.
+    static func eqPage(_ row: String) -> EQPage? {
+        let cells = bankWindowStrips(row)
+        let below = ["LoCut", "LoSh"], above = ["Pea2", "Pea3", "Pea4", "HiSh", "HiCut"]
+        func shows(_ bands: [String]) -> Bool { cells.contains { cell in bands.contains(where: cell.hasPrefix) } }
+        guard cells.count == 8, cells.allSatisfy({ cell in
+            cell.contains("/") || (below + ["Pea1"] + above).contains(where: cell.hasPrefix)
+        }) else { return nil }
+        let hits = cells.indices.filter { cells[$0] == "Pea1Ga" }
+        if let cell = hits.first { return hits.count == 1 ? .gain(cell: cell) : nil }
+        switch (shows(below), shows(above)) {
+        case (true, false): return .turn(.cursorRight)
+        case (false, true): return .turn(.cursorLeft)
+        default: return nil
+        }
+    }
+
+    private func assignmentSeen() -> String {
+        "assignment \(assignmentDigits ?? "unread"), LCD \(redraw?.text(0..<56) ?? "partly unread")"
+    }
+
+    /// Wait until the display has answered the last press and holds still for a quarter second.
+    /// The name of a page can cover it first, so an unknown page gets the whole budget.
+    private func settledAssignment(_ answered: (String) -> Bool) async -> (digits: String, row: String)? {
+        var last: (digits: String, row: String)?
+        var same = 0
+        for _ in 0..<60 {
+            await sleep(.milliseconds(50))
+            guard ChannelRouter.mcuUsePermitted else { return nil }
+            guard let digits = assignmentDigits, !digits.contains("_"), let row = redraw?.text(0..<56), answered(row),
+                  digits != Self.eqChannelDigits || Self.eqPage(row) != nil else {
+                last = nil
+                continue
+            }
+            let now = (digits: digits, row: digits == Self.eqChannelDigits ? row : "")
+            if let last, last == now { same += 1 } else { same = 1 }
+            last = now
+            if same == 5 { return now }
+        }
+        return nil
+    }
+
+    /// The EQ button opens the view Logic remembers; pressing it again switches between the Mixer view
+    /// (one parameter, all channels) and the Channel view (all parameters of the selected channel). The
+    /// options under a held EQ button are not used: without the hold, F6 recalls a screenset and a
+    /// V-Pot press resets a parameter.
+    private func openPeakGainPage(_ target: PluginTarget) async -> (cell: Int, row: String)? {
+        redraw = PluginRedraw()
+        assignment = [nil, nil]
+        var presses = 0, moves = 0
+        var next = MCUProtocol.ButtonFunction.assignEQ
+        var row = ""
+        while true {
+            // Logic inserts an EQ when the Channel view opens on a strip without one.
+            guard await target.front(), await target.selected(), ChannelRouter.mcuUsePermitted else { return nil }
+            let writes = assignmentWrites
+            if next == .assignEQ {
+                guard presses < Self.eqPressLimit else { return nil }
+                presses += 1
+            } else {
+                guard moves < Self.cursorPressLimit, !zoomLit, assignmentDigits == Self.eqChannelDigits else { return nil }
+                moves += 1
+            }
+            guard await pressButton(next) else { return nil }
+            let pressed = next, before = row
+            guard let seen = await settledAssignment({
+                pressed == .assignEQ ? self.assignmentWrites != writes : $0 != before
+            }) else { return nil }
+            row = seen.row
+            if seen.digits == Self.eqChannelDigits {
+                switch Self.eqPage(row) {
+                case .gain(let cell): return (cell, row)
+                case .turn(let button): next = button
+                case nil: return nil
+                }
+            } else if seen.digits.hasPrefix("E") || seen.digits.hasPrefix("F") {
+                next = .assignEQ
+            } else {
+                return nil
+            }
+        }
+    }
 
     // Peak 1 Gain has 481 tenths of a dB, -24.0 through +24.0.
     static func gainRaw(_ cell: String) -> Int? {
@@ -1790,47 +1890,21 @@ actor MCUChannel: Channel {
               selected.row == previous.row, selected.sequence == previous.sequence + settled.writes else {
             return Self.pluginRefusal("Select changed the verified bank window")
         }
-        // Select can put a toast over the insert. Read only bytes sent after the assignment.
-        redraw = PluginRedraw()
-        guard await target.front(), await cache.mcuUpperRowSnapshot() == selected,
-              ChannelRouter.mcuUsePermitted, await pressButton(.assignPlugin) else { return Self.pluginRefusal("Assignment refused") }
-        await sleep(.milliseconds(250))
-        let final = await cache.mcuUpperRowSnapshot()
-        guard final.row == previous.row, await target.front(), await target.selected(), await cache.mcuUpperRowSnapshot() == final,
-              feedbackIngressSnapshot() == ingress, let insertCell = redraw?.text((56 + offset)..<(62 + offset)) else {
-            return Self.pluginRefusal("Missing fresh Plug-in Mixer cell or changed selection")
+        guard await target.front(), await cache.mcuUpperRowSnapshot() == selected, ChannelRouter.mcuUsePermitted,
+              let page = await openPeakGainPage(target) else {
+            return Self.pluginRefusal("No EQ page with Peak 1 Gain (\(assignmentSeen()))")
         }
-        redraw = PluginRedraw()
-        if insertCell == "Cha EQ" {
-            guard ChannelRouter.mcuUsePermitted, OperationTraceContext.admitPhysicalEffect() else {
-                return Self.pluginRefusal("Edit refused")
-            }
-            let note = UInt8(0x20 + strip)
-            #if FAULT_TEST_SEAM
-            if captureLCD { FileHandle.standardError.write(Data("PUSH862\n".utf8)) }
-            #endif
-            await transport.send([0x90, note, 127])
-            await transport.send([0x90, note, 0])
-        } else if insertCell == "--    " {
-            // Logic 13 can remember an empty insert page. Never push an empty
-            // slot. Request EQ on the independently selected, EQ-bearing strip.
-            guard ChannelRouter.mcuUsePermitted, await pressButton(.assignEQ) else {
-                return Self.pluginRefusal("EQ assignment refused")
-            }
-        } else {
-            return Self.pluginRefusal("Unexpected Plug-in Mixer cell: \(insertCell)")
-        }
-        await sleep(.milliseconds(250))
-        guard let page = redraw?.text(0..<56), Self.bankWindowStrips(page) == Self.eqPage,
-              let gainCell = redraw?.text(70..<76), let controllerRaw = Self.gainRaw(gainCell),
+        let gainRange = (56 + page.cell * 7)..<(62 + page.cell * 7)
+        guard let gainCell = redraw?.text(gainRange), let controllerRaw = Self.gainRaw(gainCell),
               Double(controllerRaw) == before else {
-            return Self.pluginRefusal("Fresh EQ page and unique AX gain did not agree (AX \(before), LCD \(redraw?.text(70..<76) ?? "unread"))")
+            return Self.pluginRefusal("Fresh EQ page and unique AX gain did not agree (AX \(before), LCD \(redraw?.text(gainRange) ?? "unread"), \(assignmentSeen()))")
         }
         guard await target.front(), ChannelRouter.mcuUsePermitted, await target.selected(),
               await target.read() == before, await target.selected(), await target.front(),
-              redraw?.text(0..<56) == page, redraw?.text(70..<76) == gainCell, feedbackIngressSnapshot() == ingress,
+              assignmentDigits == Self.eqChannelDigits, redraw?.text(0..<56) == page.row,
+              redraw?.text(gainRange) == gainCell, feedbackIngressSnapshot() == ingress,
               ChannelRouter.mcuUsePermitted,
-              await sendCommand(MCUProtocol.encodeVPot(strip: 2, direction: value > before ? .clockwise : .counterClockwise))
+              await sendCommand(MCUProtocol.encodeVPot(strip: page.cell, direction: value > before ? .clockwise : .counterClockwise))
         else { return Self.pluginRefusal("Channel EQ edit page or physical channel not proved") }
         await sleep(.milliseconds(250))
         let observed: Double?
@@ -1841,8 +1915,8 @@ actor MCUChannel: Channel {
             "target_identity": ["track_index": track, "track_name": target.name, "insert_index": 0, "plugin_id": PluginTarget.eqID],
             "param": "peak_1_gain", "unit": Self.pluginUnit, "requested_raw": value, "before_raw": before,
             "observed_raw": observed as Any? ?? NSNull(), "strip": strip, "mixer_position": position, "selection_probe_observed": track,
-            "window_before": start.row, "requested_step_windows": windows, "window_after": final.row,
-            "lcd_name_matches": lcdMatches, "controller_gain_cell": gainCell, "peer_gains_raw": peers,
+            "window_before": start.row, "requested_step_windows": windows, "window_after": selected.row,
+            "lcd_name_matches": lcdMatches, "controller_gain_cell": gainCell, "controller_page": Self.bankWindowStrips(page.row), "peer_gains_raw": peers,
             "bank_presses_sent": windows.count, "upper_row_writes_observed": previous.sequence - start.sequence,
         ]
         guard observed == value, await target.front(), await target.selected() else {
@@ -3438,6 +3512,12 @@ extension MCUChannel {
         switch event {
         case .controlChange(let channel, let cc, let value) where channel == 0:
             timeDisplay.apply(cc: cc, value: value)
+            if cc == 0x4A || cc == 0x4B {
+                let code = value & 0x3F
+                assignment[cc == 0x4B ? 0 : 1] = String(UnicodeScalar(code < 32 ? code + 64 : code))
+                    + (value & 0x40 != 0 ? "." : "")
+                assignmentWrites &+= 1
+            }
             if let ring = MCUProtocol.decodeVPotLEDRing(cc: cc, value: value) {
                 rings[ring.strip] = value & 15 <= 11 ? ring : nil
             }
@@ -3459,6 +3539,7 @@ extension MCUChannel {
             if on { selectedStrips.insert(strip) } else { selectedStrips.remove(strip) }
         }
         if note == 0x32 { flipped = on }
+        if note == 0x64 { zoomLit = on }
         if note == 0x2A || (on && (0x28...0x2D).contains(note)) { panAssigned = note == 0x2A && on }
         // SMPTE / BEATS LEDs (0x71 / 0x72) say which mode the time display is in.
         switch note {
@@ -3474,6 +3555,8 @@ extension MCUChannel {
         selectedStrips.removeAll()
         panAssigned = false
         flipped = nil
+        zoomLit = false
+        assignment = [nil, nil]
         stripLCD = PluginRedraw()
         redraw = nil
         timeDisplay = MCUTimeDisplay()
