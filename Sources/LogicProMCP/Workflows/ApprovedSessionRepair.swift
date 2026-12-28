@@ -942,6 +942,59 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private var outputPeerReadbackUnavailable = false
     private var peersUndrawn = false
 
+    /// The source's own Output menu names the strip that reads each bus. That is the input
+    /// assignment as Logic knows it, whatever the slots show, and no receiver's menu has to be
+    /// opened for it: every one of those makes Logic draw 28 of 37 strips again (13.0.1, 12-28).
+    /// It decides only when every bus has exactly one reader, the strip captured at that place
+    /// with that input, and the source reads no bus. Names that repeat decide nothing.
+    static func menuProvesInputs(_ buses: [Int], readers: [Int: String], source: Int,
+                                 names: [String], capturedInputs: [String?], liveInputs: [Int: String]) -> Bool {
+        guard names.count == capturedInputs.count, names.indices.contains(source), !names[source].isEmpty,
+              names.filter({ $0.utf8.elementsEqual(names[source].utf8) }).count == 1,
+              !readers.values.contains(where: { $0.utf8.elementsEqual(names[source].utf8) }) else { return false }
+        return buses.allSatisfy { bus in
+            guard let reader = readers[bus] else { return false }
+            let named = names.indices.filter { names[$0].utf8.elementsEqual(reader.utf8) }
+            let shown = capturedInputs.indices.filter { capturedInputs[$0].flatMap(AuxBus.number) == bus }
+            guard named.count == 1, shown == named, let row = named.first, row != source,
+                  let captured = capturedInputs[row], let live = liveInputs[row] else { return false }
+            return live.utf8.elementsEqual(captured.utf8)
+        }
+    }
+
+    /// The same proof on the live strips, for a capture that opened no menu itself. A capture with
+    /// checkmarks keeps its own way, and so does everything this does not decide.
+    private func outputMenuProvesInputs(_ buses: [Int], capture: SessionPopulationObservation.Capture,
+        captured pair: AccessibilityChannel.HeldSelectionAssociation.Pair,
+        at current: AccessibilityChannel.HeldSelectionAssociation.Pair,
+        reading: AccessibilityChannel.CheckedOutputReading) -> Bool {
+        let runtime = current.track.runtime
+        guard reading.assignment != nil, let readers = reading.busReaders,
+              let source = capture.channelStrips.firstIndex(where: { $0.physicalBinding?.matches(pair.strip) == true }),
+              let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: current.strip.mixer, runtime: runtime.ax)?.strips,
+              census.count == capture.channelStrips.count, CFEqual(census[source], current.strip.strip) else { return false }
+        let names = AXMixerStripBinding.stripLabels(census, runtime: runtime.ax)
+        guard names.count == census.count, names.indices.allSatisfy({ i in
+            // Only the source can carry a name this plan has already written and proved.
+            i == source || names[i].utf8.elementsEqual((capture.channelStrips[i].name ?? "").utf8)
+        }) else { return false }
+        let inputs = capture.channelStrips.map(\.inputObservation?.source)
+        var live: [Int: String] = [:]
+        for i in inputs.indices where inputs[i].flatMap(AuxBus.number).map(buses.contains) == true {
+            guard case .source(let label) = AXLogicProElements.inputSlotRead(in: census[i], runtime: runtime.ax).reading
+            else { return false }
+            live[i] = label
+        }
+        let proved = Self.menuProvesInputs(buses, readers: readers, source: source, names: names,
+            capturedInputs: inputs, liveInputs: live)
+        Log.info("Output menu names the readers: buses=\(buses) proved=\(proved)", subsystem: "saga")
+        return proved
+    }
+
+    private static func openedNoMenu(_ capture: SessionPopulationObservation.Capture) -> Bool {
+        capture.freshPopulation.map { $0.checkedInputs.isEmpty && $0.checkedOutputs.isEmpty } == true
+    }
+
     /// A peer that Logic drew again outside the view: its inserts have no name yet and its bypass
     /// cannot be trusted (LB-204). This asks for one visit of the Mixer's ends, after which every
     /// name, bypass and route has to read as captured; it accepts no unread value.
@@ -1872,6 +1925,26 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             !inputFocus.permits() && !proof.permitsRead()
         }), operation: { [self] in
             guard sourceCurrent() else { return nil }
+            if Self.openedNoMenu(task.capture) {
+                stage = "source_output_menu"
+                let source = pair
+                let reading = await AXMixerStripBinding.$current.withValue(source.strip) {
+                    await AXMixerStripBinding.$outputAssociation.withValue(source) {
+                        await AccessibilityChannel.getOutputObservation(runtime: runtime,
+                            readingOriginalScope: roster?.observation ?? proof,
+                            observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) })
+                    }
+                }
+                if outputMenuProvesInputs(buses, capture: task.capture, captured: task.pair, at: pair, reading: reading),
+                   sourceCurrent(), renewal == nil,
+                   let current = AXLogicProElements.assignedSendMenuControl(in: pair.strip.strip,
+                       ordinal: task.ordinal, runtime: runtime.ax), control.matches(current),
+                   await projectIsCurrent(allowPendingCancellation: true) {
+                    accepted = true
+                    return .init(pair: pair, control: control, renewal: nil)
+                }
+                guard sourceCurrent() else { return nil }
+            }
             let originalMixerGeometry = proof.observedMixerViewportGeometry()
             switch own.state {
             case .unreadable: return nil
@@ -2041,21 +2114,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                           let captured = OutputAssignment.observed(slotLabel: label) else { return nil }
                     sink = captured
                 }
-                func footprint() -> Bool {
-                    outputFootprintHeld(pair: pair, assignment: sink,
+                guard outputFootprintHeld(pair: pair, assignment: sink,
                         taskOverride: .init(reference: task.reference, mixerRef: task.mixerRef, pair: task.pair,
                             before: sink, desired: sink, capture: task.capture, handle: task.handle),
-                        ownedSendChange: ownedChange)
-                }
-                if !footprint() {
-                    guard peersUndrawn else { return nil }
-                    stage = "renewed_peer_drawing"
-                    guard await exposeUnreadPeers(renewal.observation, restoring: originalMixerGeometry,
-                        reference: task.reference, track: task.pair.track), sourceCurrent() else { return nil }
-                    stage = "renewed_footprint_after_drawing"
-                    guard footprint() else { return nil }
-                }
-                guard
+                        ownedSendChange: ownedChange),
                       let current = AXLogicProElements.assignedSendMenuControl(in: pair.strip.strip,
                         ordinal: task.ordinal, runtime: runtime.ax),
                       let slots = AXLogicProElements.sendSlotObservations(in: pair.strip.strip, runtime: runtime.ax),
@@ -3399,6 +3461,20 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }
             guard renewal.permits(runtime: runtime) else { return false }
             outputPair = renewal.pair; outputRenewal = renewal; outputProof = renewal.observation
+        }
+        if Self.openedNoMenu(task.capture) {
+            stage = "source_output_menu"
+            let current = outputPair ?? task.pair
+            let reading = await AXMixerStripBinding.$current.withValue(current.strip) {
+                await AccessibilityChannel.getOutputObservation(runtime: runtime,
+                    observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) })
+            }
+            if reading.assignment == assignment, outputRenewal?.permits(runtime: runtime) == true,
+               outputMenuProvesInputs(task.prerequisiteBuses, capture: task.capture, captured: task.pair,
+                   at: current, reading: reading) {
+                accepted = true
+                return true
+            }
         }
         switch own.state {
         case .unreadable: return false

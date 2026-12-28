@@ -380,6 +380,8 @@ extension AccessibilityChannel {
         /// Two agreeing complete Bus menu inventories on this retained source.
         /// Not namespace availability, consumer completeness, or write authority.
         var observedBusNumbers: [Int]? = nil
+        /// The strip each bus entry names as its reader, from the same two agreeing inventories.
+        var busReaders: [Int: String]? = nil
         var allocationCandidates: [Int]? = nil
         /// Process-local original control, retained only after owned cleanup and fresh custody.
         var sendControl: AXLogicProElements.AssignedSendMenuControl? = nil
@@ -2362,7 +2364,8 @@ extension AccessibilityChannel {
         }
         // Two agreeing reads bracketed by the same source/menu, not an atomic graph snapshot.
         var candidates: [[Int]] = []
-        func checkedChoice(observingBusNumbers: (([Int]) -> Void)? = nil) -> OutputAssignment? {
+        func checkedChoice(observingBusNumbers: (([Int]) -> Void)? = nil,
+                           observingBusReaders: (([Int: String]) -> Void)? = nil) -> OutputAssignment? {
             if let mixerChildPopup,
                capturedMixerChildPopupState(mixerChildPopup).map({
                    $0.count == 1 && CFEqual($0[0], root)
@@ -2370,17 +2373,22 @@ extension AccessibilityChannel {
             if inputBusOnly { return currentInputMenuBusAssignment(in: root, runtime: runtime.ax).map(OutputAssignment.bus) }
             return currentOutputMenuAssignment(in: root, runtime: runtime.ax,
                 observingAllocationCandidates: { candidates.append($0) },
-                observingBusNumbers: sendOrdinal == nil ? observingBusNumbers : nil)
+                observingBusNumbers: sendOrdinal == nil ? observingBusNumbers : nil,
+                observingBusReaders: sendOrdinal == nil ? observingBusReaders : nil)
         }
         if let stopped = stopSendIfExpired() { return stopped }
         var firstBusNumbers: [Int]?
         var secondBusNumbers: [Int]?
+        var firstBusReaders: [Int: String]?
+        var secondBusReaders: [Int: String]?
         let firstInput = includingNonBusInputs ? currentInputMenuAssignment(in: root, runtime: runtime.ax) : nil
-        let first = includingNonBusInputs ? firstInput?.busOutputAssignment : checkedChoice(observingBusNumbers: { firstBusNumbers = $0 })
+        let first = includingNonBusInputs ? firstInput?.busOutputAssignment : checkedChoice(
+            observingBusNumbers: { firstBusNumbers = $0 }, observingBusReaders: { firstBusReaders = $0 })
         if let stopped = stopSendIfExpired() { return stopped }
         let secondOwned = menuOwned()
         let secondInput = includingNonBusInputs && secondOwned ? currentInputMenuAssignment(in: root, runtime: runtime.ax) : nil
-        let second = includingNonBusInputs ? secondInput?.busOutputAssignment : (secondOwned ? checkedChoice(observingBusNumbers: { secondBusNumbers = $0 }) : nil)
+        let second = includingNonBusInputs ? secondInput?.busOutputAssignment : (secondOwned ? checkedChoice(
+            observingBusNumbers: { secondBusNumbers = $0 }, observingBusReaders: { secondBusReaders = $0 }) : nil)
         let inputFactsAgree = firstInput != nil && secondInput == firstInput
         if let stopped = stopSendIfExpired() { return stopped }
         let sendChecks = sendOrdinal == nil ? nil : sendMenuNonRoutingChecks(in: root, runtime: runtime.ax)
@@ -3637,6 +3645,7 @@ extension AccessibilityChannel {
             inputAssignment: checkedInputFact, inputRenewal: inputRenewal, inputSlot: inputSlot,
             renewalEffects: renewalEffects,
             sendNonRoutingChecks: sendChecks, sendMode: modeEvidence, observedBusNumbers: observedBusNumbers,
+            busReaders: observedBusNumbers != nil && firstBusReaders == secondBusReaders ? firstBusReaders : nil,
             allocationCandidates: observedBusNumbers != nil && candidates.count == 2 && candidates[0] == candidates[1]
                 ? candidates[0] : nil,
             sendControl: sendOrdinal != nil && closed && sourceAfter ? assignedControl() : nil)

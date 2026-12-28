@@ -438,4 +438,43 @@ struct Issue1688RecreatedStripIdentityTests {
         #expect(Held.scrollEnds(drawingAll: true, clippedStart: false) == ["output", "audio"])
         #expect(Held.scrollEnds(drawingAll: false, clippedStart: true) == ["output", "audio"])
     }
+
+    /// #971: which strip reads a bus, from the source's own Output menu (13.0.1: `Bus 1 → Session Room`).
+    /// Whatever this does not decide goes the old way, through the receivers' menus.
+    @Test(arguments: ["agrees", "changed_label", "unread_label", "generic_label", "renamed_strip", "same_name_twice",
+                      "two_strips_show_the_bus", "no_reader_named", "other_reader", "source_reads_a_bus",
+                      "source_name_twice", "second_bus_unproved"])
+    func onlyAnUnambiguousReaderProvesAnInput(change: String) {
+        var names = ["Session 004", "Kick", "Session Room", "Session Delay"]
+        var inputs: [String?] = ["Input 1", nil, "Bus 1", "Bus 2"]
+        var live = [2: "Bus 1", 3: "Bus 2"]
+        var readers = [1: "Session Room", 2: "Session Delay"]
+        switch change {
+        case "changed_label": live[2] = "Bus 3"
+        case "unread_label": live[2] = nil
+        case "generic_label": live[2] = "Input"
+        case "renamed_strip": names[2] = "Hall"
+        case "same_name_twice": names[1] = "Session Room"
+        case "two_strips_show_the_bus": inputs[1] = "Bus 1"
+        case "no_reader_named": readers[1] = nil
+        case "other_reader": readers[1] = "Session Delay"
+        case "source_reads_a_bus": readers[7] = "Session 004"
+        case "source_name_twice": names[1] = "Session 004"
+        case "second_bus_unproved": readers[2] = nil
+        default: break
+        }
+        let proved = ApprovedSessionRepair.menuProvesInputs([1, 2], readers: readers, source: 0,
+            names: names, capturedInputs: inputs, liveInputs: live)
+        let agrees: Bool = proved == (change == "agrees")
+        #expect(agrees, "\(change)")
+    }
+
+    @Test func aBusEntryNamesItsReader() {
+        #expect(OutputAssignment.busReader(ofMenuItemTitle: "Bus 1 → Session Room") == "Session Room")
+        #expect(OutputAssignment.busReader(ofMenuItemTitle: "버스 7 → Aux 1") == "Aux 1")
+        #expect(OutputAssignment.busReader(ofMenuItemTitle: "Bus 2 → A → B") == "A → B")
+        #expect(OutputAssignment.busReader(ofMenuItemTitle: "Bus 7") == nil)
+        #expect(OutputAssignment.busReader(ofMenuItemTitle: "Bus 7 → ") == nil)
+        #expect(OutputAssignment.busReader(ofMenuItemTitle: "Vocals → Aux 1") == nil)
+    }
 }
