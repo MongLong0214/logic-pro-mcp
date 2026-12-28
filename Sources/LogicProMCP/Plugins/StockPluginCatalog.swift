@@ -1811,19 +1811,17 @@ enum StockPluginCatalog {
             )
         ),
         // The same measured Controls table associates Knee with a display-bearing
-        // slider. Its raw AX value remains opaque: no normalization or actuation
-        // was measured, so the reader returns Logic's display verbatim and the
-        // catalog grants no write method.
+        // slider and the bare one beside it, as for Ratio.
         StockPluginParameterMetadata(
             id: "knee",
             displayName: "Knee",
             unit: "raw_ax_value",
+            acceptedUnits: ["raw_ax_value", "none"],
             valueRange: nil,
             writeMethod: nil,
             readbackMethod: "ax_controls_view_slider_display",
             controlsViewRowLabel: "Knee",
             controlsViewControlRole: "AXSlider",
-            controlsViewActuationState: .unmeasured,
             availabilityState: .observed,
             provenance: .observed(
                 method: "exact_head_get_param_verified_read_only_observation",
@@ -1834,7 +1832,6 @@ enum StockPluginCatalog {
                     "parameter_readback",
                     "docs/observations/2026-10-29-299-compressor-knee-read-only-state-a.json",
                     "State A observed raw 7 and verbatim display 0.7 on the protected fixture",
-                    "No Knee write or raw-to-normalized conversion was measured",
                 ]
             )
         ),
@@ -1870,18 +1867,16 @@ enum StockPluginCatalog {
         ),
         // The measured Controls table associates this value with the Attack
         // row and exposes both a raw AXValue and Logic's engineering display.
-        // No Attack actuation was measured, so the raw value stays opaque and
-        // this entry deliberately grants no write method.
         StockPluginParameterMetadata(
             id: "attack",
             displayName: "Attack",
             unit: "raw_ax_value",
+            acceptedUnits: ["raw_ax_value", "ms"],
             valueRange: nil,
             writeMethod: nil,
             readbackMethod: "ax_controls_view_slider_display",
             controlsViewRowLabel: "Attack",
             controlsViewControlRole: "AXSlider",
-            controlsViewActuationState: .unmeasured,
             availabilityState: .observed,
             provenance: .observed(
                 method: "exact_head_get_param_verified_read_only_observation",
@@ -1891,25 +1886,22 @@ enum StockPluginCatalog {
                 evidence: [
                     "parameter_readback",
                     "State A observed raw 30 and verbatim display 15.0 ms on the protected fixture",
-                    "No Attack write or raw-to-milliseconds conversion was measured",
                     "docs/observations/2026-10-30-299-compressor-ratio-attack-read-only-state-a.json",
                 ]
             )
         ),
         // The same measured Controls table names Release and Make Up rows
         // whose sliders expose opaque raw values plus Logic-rendered displays.
-        // Neither row has an actuation measurement, so both remain read-only
-        // and no milliseconds/decibels conversion is inferred.
         StockPluginParameterMetadata(
             id: "release",
             displayName: "Release",
             unit: "raw_ax_value",
+            acceptedUnits: ["raw_ax_value", "ms"],
             valueRange: nil,
             writeMethod: nil,
             readbackMethod: "ax_controls_view_slider_display",
             controlsViewRowLabel: "Release",
             controlsViewControlRole: "AXSlider",
-            controlsViewActuationState: .unmeasured,
             availabilityState: .observed,
             provenance: .observed(
                 method: "exact_head_get_param_verified_read_only_observation",
@@ -1919,7 +1911,6 @@ enum StockPluginCatalog {
                 evidence: [
                     "parameter_readback",
                     "Release Controls row exposes a raw AX value and verbatim engineering display",
-                    "No Release write or raw-to-milliseconds conversion was measured",
                     "docs/observations/2026-10-30-299-compressor-release-makeup-read-only-state-a.json",
                 ]
             )
@@ -1928,12 +1919,12 @@ enum StockPluginCatalog {
             id: "makeup",
             displayName: "Make Up",
             unit: "raw_ax_value",
+            acceptedUnits: ["raw_ax_value", "dB"],
             valueRange: nil,
             writeMethod: nil,
             readbackMethod: "ax_controls_view_slider_display",
             controlsViewRowLabel: "Make Up",
             controlsViewControlRole: "AXSlider",
-            controlsViewActuationState: .unmeasured,
             availabilityState: .observed,
             provenance: .observed(
                 method: "exact_head_get_param_verified_read_only_observation",
@@ -1943,7 +1934,6 @@ enum StockPluginCatalog {
                 evidence: [
                     "parameter_readback",
                     "Make Up Controls row exposes a raw AX value and verbatim engineering display",
-                    "No Make Up write or raw-to-decibels conversion was measured",
                     "docs/observations/2026-10-30-299-compressor-release-makeup-read-only-state-a.json",
                 ]
             )
@@ -2050,7 +2040,7 @@ enum StockPluginCatalog {
                 ]
             )
         ),
-    ], measured: ["ratio"], plugin: "compressor") + [
+    ], measured: ["ratio", "knee", "attack", "release", "makeup"], plugin: "compressor") + [
         ("limiter_threshold", "Limiter Threshold"),
         ("input_gain", "Input Gain"),
         ("output_gain", "Output Gain"),
@@ -2099,7 +2089,7 @@ enum StockPluginCatalog {
         // Dynamics
         fx("adaptive_limiter", "Adaptive Limiter", "Dynamics"),
         fx("compressor", "Compressor", "Dynamics", write: .parameterWriteReadback, parameters: compressorParameters,
-           notes: ["Threshold is verified-writable via its AXSlider (normalized %). Limiter On and Auto Release are verified-writable via measured Controls-view AXCheckBox press/readback; its Controls-view sliders and popups remain refused."]),
+           notes: ["Threshold is verified-writable via its AXSlider (normalized %). Limiter On and Auto Release are verified-writable via measured Controls-view AXCheckBox press/readback; Ratio, Knee, Attack, Release and Make Up are verified-writable via the bare Controls-view slider; the other sliders and the popups remain refused."]),
         fx("deesser_2", "DeEsser 2", "Dynamics"),
         fx("enveloper", "Enveloper", "Dynamics"),
         fx("expander", "Expander", "Dynamics"),

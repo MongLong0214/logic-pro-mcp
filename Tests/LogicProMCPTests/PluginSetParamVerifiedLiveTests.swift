@@ -5946,18 +5946,22 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
-@Test(arguments: [false, true])
-func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
-    let fixture = controlsScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: controls)
+@Test(arguments: [("attack", "Attack", 30.0, "15.0 ms"), ("knee", "Knee", 7, "0.7"),
+                  ("release", "Release", 64, "210 ms"), ("makeup", "Make Up", 58, "+9.0 dB")], [false, true])
+func testIssue299CompressorScalarReadsItsDisplayWithoutAnAction(
+    _ parameter: (String, String, Double, String), _ controls: Bool
+) async throws {
+    let (param, label, raw, display) = parameter
+    let fixture = controlsScalarReadFixture(label: label, raw: raw, display: display, controls: controls)
     let originalView = fixture.currentPluginViewTitle
     let result = await AccessibilityChannel.defaultGetParamVerified(
-        params: parameterReadParams("attack"),
+        params: parameterReadParams(param),
         runtime: parameterReadRuntime(fixture)
     )
     let object = try #require(sharedJSONObject(result.message))
     #expect(object["state"] as? String == "A", "\(object)")
-    #expect(object["observed_raw"] as? Double == 15)
-    #expect(object["observed_display"] as? String == "15.0 ms")
+    #expect(object["observed_raw"] as? Double == raw)
+    #expect(object["observed_display"] as? String == display)
     #expect(object["raw_unit"] as? String == "raw_ax_value")
     #expect(object["parameter_read_status"] as? String == "read")
     #expect(fixture.currentPluginViewTitle == originalView)
@@ -5966,74 +5970,7 @@ func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ co
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
-@Test func testIssue299CompressorAttackReadMetadataStillRefusesAWrite() async throws {
-    let fixture = controlsScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: true)
-    var params = parameterReadParams("attack")
-    params.merge([
-        "mode": "duplicate_applyback",
-        "value": "15",
-        "unit": "raw_ax_value",
-    ]) { _, new in new }
-    let result = await AccessibilityChannel.defaultSetParamVerified(
-        params: params,
-        runtime: parameterReadRuntime(fixture),
-        frontDocumentPath: { expectedPath }
-    )
-    let object = try #require(sharedJSONObject(result.message))
-    #expect(object["state"] as? String == "C", "\(object)")
-    #expect(object["error"] as? String == "unsupported_param_readback")
-    #expect(object["what_was_attempted"] as? String ==
-        "preflight the catalog-declared Controls-view actuation path for logic.stock.effect.compressor.attack")
-    #expect(object["what_was_observed"] as? String == "actuation_unmeasured")
-    #expect(!(try #require(object["write_attempted"] as? Bool)))
-    #expect(fixture.axActions.value.isEmpty)
-    expectNoScalarActions(fixture)
-    #expect(fixture.sliderWriteCount.value == 0)
-    #expect(fixture.controlsCheckboxPressCount.value == 0)
-}
-
-@Test(arguments: [false, true])
-func testIssue299CompressorKneeReadsVerbatimDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
-    let fixture = controlsScalarReadFixture(label: "Knee", raw: 37, display: "0.7", controls: controls)
-    let originalView = fixture.currentPluginViewTitle
-    let read = await AccessibilityChannel.defaultGetParamVerified(
-        params: parameterReadParams("knee"),
-        runtime: parameterReadRuntime(fixture)
-    )
-    let readObject = try #require(sharedJSONObject(read.message))
-    #expect(readObject["state"] as? String == "A", "\(readObject)")
-    #expect(readObject["observed_raw"] as? Double == 37)
-    #expect(readObject["observed_display"] as? String == "0.7")
-    #expect(readObject["raw_unit"] as? String == "raw_ax_value")
-    #expect(readObject["parameter_read_status"] as? String == "read")
-    #expect(fixture.currentPluginViewTitle == originalView)
-
-    let actionCountBeforeWrite = fixture.axActions.value.count
-    var writeParams = parameterReadParams("knee")
-    writeParams.merge([
-        "mode": "duplicate_applyback",
-        "value": "37",
-        "unit": "raw_ax_value",
-    ]) { _, new in new }
-    let write = await AccessibilityChannel.defaultSetParamVerified(
-        params: writeParams,
-        runtime: parameterReadRuntime(fixture),
-        frontDocumentPath: { expectedPath }
-    )
-    let writeObject = try #require(sharedJSONObject(write.message))
-    #expect(writeObject["state"] as? String == "C", "\(writeObject)")
-    #expect(writeObject["error"] as? String == "unsupported_param_readback")
-    #expect(writeObject["what_was_observed"] as? String == "actuation_unmeasured")
-    #expect(!(try #require(writeObject["write_attempted"] as? Bool)))
-    #expect(fixture.axActions.value.count == actionCountBeforeWrite)
-    expectNoScalarActions(fixture)
-    #expect(fixture.sliderWriteCount.value == 0)
-    #expect(fixture.controlsCheckboxPressCount.value == 0)
-}
-
 @Test(arguments: [
-    ("release", "Release", 64.0, "250 ms"),
-    ("makeup", "Make Up", 58.0, "+2.0 dB"),
     ("mix", "Mix", 52.0, "73.0 %"),
     ("input_gain", "Input Gain", 33.0, "-6.5 dB"),
     ("output_gain", "Output Gain", 47.0, "+1.0 dB"),
@@ -9444,6 +9381,29 @@ func compressorRatioRefusesWhatLogicCannotShow(_ value: String, _ unit: String, 
     #expect(result["reason"] as? String == "readback_mismatch")
     #expect(result["observed_display"] as? String == "3.9:1")
     #expect(result["write_attempted"] as? Bool == true)
+}
+
+/// The other rows with the same two sliders. Written and read back on Logic 13.0 (7801), fr-FR, 2026-12-28.
+@Test(arguments: [("attack", "Attack", "15", "ms", 30.0, "%.1f ms"), ("release", "Release", "250", "ms", 0, ""),
+                  ("release", "Release", "100", "ms", 52, "%.0f ms"), ("makeup", "Make Up", "-3.5", "dB", 33, "%+.1f dB"),
+                  ("knee", "Knee", "0.7", "none", 7, "%.1f")])
+func compressorScalarIsWrittenAsLogicShowsIt(
+    _ param: String, _ label: String, _ value: String, _ unit: String, _ step: Double, _ format: String
+) async throws {
+    let entry = try #require(OSCParameterTable.entry(plugin: OSCParameterTable.compressor, param: param))
+    guard case .numbers(let numbers) = entry.scale else { throw CancellationError() }
+    let fixture = chromaVerbSliderFixture(plugin: "Compressor", label: label, maximum: Double(numbers.count - 1),
+        display: { String(format: format.isEmpty ? "%.0f ms" : format, numbers[$0]) })
+    let result = await runLive(fixture: fixture, params: thresholdParams(value: value, unit: unit).merging(["param": param]) { _, new in new })
+    if format.isEmpty {
+        #expect(result["state"] as? String == "C" && "\(result)".contains("240 and 260"), "\(result)")
+        #expect(sliderWrites(fixture).isEmpty)
+        return
+    }
+    #expect(result["state"] as? String == "A", "\(result)")
+    #expect(result["observed_normalized"] as? Double == step)
+    #expect(result["requested_value"] as? Double == Double(value))
+    #expect(sliderWrites(fixture) == [fixture.builder.elementID(fixture.builder.element(299_602))])
 }
 
 private func sliderWrites(_ fixture: LiveFixture) -> [Int] {
