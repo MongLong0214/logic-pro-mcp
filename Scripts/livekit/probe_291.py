@@ -730,7 +730,12 @@ def cancel_after(it, plan, observed):
     front, start = it.front(), time.monotonic()
     request = it.submit("tools/call", {"name": "logic_project", "arguments": {
         "command": "apply_session_repair", "params": params}})
-    wait_for(observed, 120)
+    def seen():
+        try:
+            return observed()
+        except ValueError:   # the strips are being drawn again: for a moment none has the name
+            return None
+    wait_for(seen, 120)
     pending, refused = it.call("system.saga_cancel", key)
     result = it.receive(request, limit=180)["result"]
     terminal, _ = it.record_reply("project.apply_session_repair", params, front, start, result)
