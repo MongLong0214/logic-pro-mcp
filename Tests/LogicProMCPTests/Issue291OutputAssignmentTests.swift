@@ -1198,7 +1198,7 @@ func inverseFollowsARedraw(_ change: String) async throws {
     let permitted = AccessibilityChannel.RoutingInverse.permits(
         ["inverse_id": token, "expected_current": "bus:1", "destination": "stereo_output"],
         command: "set_output_verified", owner: owner, runtime: fixture.runtime.ax)
-    #expect(permitted == (change == "redrawn"))
+    #expect(change == "redrawn" ? permitted : !permitted)
 }
 
 @Test func unreadReceiverMayReturnToInputBus() async throws {

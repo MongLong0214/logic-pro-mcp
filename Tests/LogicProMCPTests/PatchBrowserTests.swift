@@ -589,7 +589,7 @@ struct PatchBrowserTests {
         #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
         if !logic.categories.isEmpty {
             #expect(b.attributeValue(e(45), kAXValueAttribute as String) as? Int == 1)
-            #expect(logic.replaces == (mode == "instrumentsOff"))
+            #expect(mode == "instrumentsOff" ? logic.replaces : !logic.replaces)
         }
         switch mode {
         case "instrumentsOff":

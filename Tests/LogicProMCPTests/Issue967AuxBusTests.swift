@@ -1130,8 +1130,8 @@ struct Issue967AuxBusTests {
         let changed = ["drawn_change", "exposed_change"].contains(profile)
         if profile.hasPrefix("anchor") {
             let restored = try #require(made["mixer_scroll_restored"] as? Bool)
-            #expect(restored == (profile == "anchor"))
-            #expect((made["mixer_origin_after"] != nil) == (profile == "anchor_change"))
+            #expect(profile == "anchor" ? restored : !restored)
+            #expect(profile == "anchor_change" ? made["mixer_origin_after"] != nil : made["mixer_origin_after"] == nil)
         }
         let visits = f.pressed.filter { ["Audio", "Outputs"].contains($0) }
         #expect(visits == (changed ? ["Audio", "Outputs"] : ["Audio", "Outputs", "Audio", "Outputs"]))

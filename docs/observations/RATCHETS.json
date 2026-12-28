@@ -209,6 +209,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -587,6 +588,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -966,6 +968,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -1345,6 +1348,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -1724,6 +1728,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -2103,6 +2108,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -2481,6 +2487,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -2860,6 +2867,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -3239,6 +3247,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -3618,6 +3627,7 @@
         "oscConnectAlertButton",
         "outputPopupBusSubmenuTitle",
         "outputPopupOutputSubmenuTitle",
+        "outputSlotShortTitle",
         "outputSlotHelpKeyword",
         "patchBrowserAdd",
         "patchBrowserAll",
@@ -6010,7 +6020,6 @@
       "horizontalZoomSlider→가로 확대/축소",
       "keyCommandsControlSurfaceColumnTitle→控制介面",
       "midiImportTempoAlertText→Tempo-Informationen",
-      "pluginWindowControlsViewMenuItem→控制項目",
       "projectOrSectionMenuItem→Project or Section...",
       "projectOrSectionMenuItem→프로젝트 또는 섹션...",
       "projectPickerWindow→choose project",
@@ -6112,6 +6121,7 @@
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6133,13 +6143,14 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2026-12-28",
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6161,13 +6172,14 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The 2026-12-26 English Tempo List reading confirms the header texts but omits child roles and combines AXTitle with AXDescription. Attribute-level coverage remains open. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The 2026-12-26 English Tempo List reading confirms the header texts but omits child roles and combines AXTitle with AXDescription. Attribute-level coverage remains open. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2026-12-28",
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6189,13 +6201,14 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2026-12-28",
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6217,13 +6230,14 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2026-12-28",
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6245,13 +6259,14 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2026-12-28",
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6273,13 +6288,14 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2026-12-28",
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6301,13 +6317,14 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2026-12-28",
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6329,13 +6346,14 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2026-12-28",
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6357,13 +6375,14 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2026-12-28",
       "members": [
         "assignTrackColor",
         "colorsWindowMenuItem",
+        "outputSlotShortTitle",
         "patchBrowserAdd",
         "patchBrowserAll",
         "patchBrowserAscending",
@@ -6385,7 +6404,7 @@
         "tempoListColumnTempo",
         "trackColorWindow"
       ],
-      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them."
+      "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Logic supplies both Tempo List headers in its resources. The 2026-12-26 reading was in English only. No Logic 13 header reading is recorded for this locale. Browser labels come from Logic resources. The Browser surface lacks current AX readings for these controls. The three color labels are derived from Logic 13.0 resources and await AX census bindings. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. outputSlotShortTitle (12-29) is the short caption `Out 3-4` of an output slot; read live in English only, the other languages are Apple's row."
     },
     "records_from_a_superseded_build": {
       "date": "2026-12-28",

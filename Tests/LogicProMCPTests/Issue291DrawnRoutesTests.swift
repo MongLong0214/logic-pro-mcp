@@ -184,7 +184,8 @@ struct Issue291DrawnRoutesTests {
         after.plugins = [.init(index: 0, name: "Channel EQ", isBypassed: true),
                          .init(index: 1, name: change == "renamed" ? "Compressor" : "Gain", isBypassed: change == "bypassed")]
         if change == "gone" { after.plugins.removeLast() }
-        #expect(Channel.onlyPeerDisplaysBecameReadable(before: [before], after: [after], protecting: []) == (change == "drawn"))
+        let admitted = Channel.onlyPeerDisplaysBecameReadable(before: [before], after: [after], protecting: [])
+        #expect(change == "drawn" ? admitted : !admitted)
         #expect(!Channel.onlyPeerDisplaysBecameReadable(before: [before], after: [after], protecting: [owner]))
     }
 
