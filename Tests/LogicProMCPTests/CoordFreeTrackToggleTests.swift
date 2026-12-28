@@ -936,6 +936,53 @@ struct CoordFreeTrackToggleTests {
         #expect(key.mouseEvents.isEmpty)
     }
 
+    /// Control-R is the chord Logic ships for the command; Control-Shift-E is the one `setup_arm_key` assigns.
+    @Test("arm: Logic's own Control-R first, then the assigned chord, and an override alone",
+          arguments: ["factory", "assigned", "override", "none", "records"])
+    func armTriesTheShippedChordFirst(_ scenario: String) throws {
+        let f = makeToggleFixture()
+        let key = KeyMouseRecorder()
+        key.onFlaggedKey = { code, flags in
+            if scenario == "records" { f.builder.setAttribute(f.recordCheckbox, kAXValueAttribute as String, 1); return }
+            let lands = switch scenario {
+            case "factory": code == 15 && flags == .maskControl
+            case "assigned": code == 14 && flags == [.maskControl, .maskShift]
+            case "override": code == 0 && flags == .maskAlternate
+            default: false
+            }
+            if lands { f.builder.setAttribute(f.arm[0], kAXValueAttribute as String, 1) }
+        }
+        let result = AccessibilityChannel.defaultSetTrackToggle(
+            params: ["index": "0", "enabled": "true"], button: AXLocalePolicy.trackRecordButton.canonical,
+            runtime: f.builder.makeLogicRuntime(appElement: f.app), keyRuntime: key.runtime(),
+            processRuntime: noopProcessRuntime(),
+            environment: scenario == "override" ? [AccessibilityChannel.armKeyCodeEnvVar: "0",
+                AccessibilityChannel.armKeyModifiersEnvVar: "option"] : [:])
+        let codes = key.flaggedKeyEvents.map(\.code)
+        #expect(object(result.message)?["state"] as? String == (["none", "records"].contains(scenario) ? "C" : "A"))
+        switch scenario {
+        case "factory": #expect(codes == [15])
+        case "override": #expect(codes == [0])
+        case "records": #expect(!codes.contains(14))
+        default: #expect(codes == [15, 15, 14])
+        }
+        #expect(key.keyEvents.isEmpty && key.mouseEvents.isEmpty)
+    }
+
+    @Test("arm: a track on which Logic shows no R is named as such, with nothing posted")
+    func armNamesATrackWithoutRecordButton() async throws {
+        let f = makeToggleFixture()
+        f.builder.setAttribute(f.arm[0], kAXDescriptionAttribute as String, "Input Monitoring")
+        let key = KeyMouseRecorder()
+        let channel = makeChannel(f, keyRuntime: key.runtime())
+        let result = await channel.execute(operation: "track.set_arm", params: ["index": "0", "enabled": "true"])
+        let body = try #require(object(result.message))
+        #expect(body["arm_error"] as? String == "no_record_button_on_track")
+        #expect(body["write_attempted"] as? Bool == false)
+        #expect(try #require(body["hint"] as? String).contains("audio device"))
+        #expect(key.flaggedKeyEvents.isEmpty)
+    }
+
     @Test("arm honesty: a key that starts transport RECORDING fails closed, never a false arm")
     func armFailsClosedWhenKeyStartsRecording() async throws {
         let f = makeToggleFixture()
@@ -2187,10 +2234,7 @@ struct CoordFreeTrackToggleTests {
     func armFailsClosedWhenKeyStopsRecording() async throws {
         let f = makeToggleFixture()
         f.builder.setAttribute(f.recordCheckbox, kAXValueAttribute as String, 1)
-        guard case let .resolved(armCode, _) = AccessibilityChannel.resolveArmChord() else {
-            Issue.record("default arm chord must resolve")
-            return
-        }
+        let armCode = AccessibilityChannel.factoryArmKeyCode
         let key = KeyMouseRecorder()
         key.onFlaggedKey = { code, _ in
             guard code == armCode else { return }
@@ -2974,10 +3018,7 @@ extension CoordFreeTrackToggleTests {
     @Test("arm under 2-Set Korean: the Control chord goes out under ABC, lands, and 2-Set Korean is restored")
     func armChordIsPostedUnderABC() async throws {
         let f = makeToggleFixture()
-        guard case let .resolved(armCode, _) = AccessibilityChannel.resolveArmChord() else {
-            Issue.record("default arm chord must resolve")
-            return
-        }
+        let armCode = AccessibilityChannel.factoryArmKeyCode
         let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
         let key = KeyMouseRecorder()
         var sourcesAtPost: [String?] = []

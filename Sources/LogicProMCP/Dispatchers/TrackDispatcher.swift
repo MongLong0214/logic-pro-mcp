@@ -765,6 +765,13 @@ struct TrackDispatcher: OperationTraceDispatching {
                     to: TargetDescriptor(trackIndex: reboundIndex ?? index, trackName: name)
                 )
                 resolvedFingerprint = TargetDescriptor(trackIndex: reboundIndex ?? index, trackName: name).fingerprint
+            } else if decodedJSONObject(result.message)?["verified"] as? Bool == true {
+                // The same verified name for a rename by index: a plan read right after it still showed the old one.
+                var tracks = await cache.getTracks()
+                if tracks.indices.contains(index), tracks[index].name != name {
+                    tracks[index].name = name
+                    await cache.updateTracks(tracks)
+                }
             }
             return await finalizeTrace(
                 // legacyTrackRefAlias: rename shipped the `track_ref` echo before the

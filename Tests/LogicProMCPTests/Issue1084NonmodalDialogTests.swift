@@ -69,7 +69,9 @@ struct Issue1084NonmodalDialogTests {
             if expected {
                 #expect(blocked)
                 #expect(gate.census?.reason == .blockingWindowFound)
+                #expect(AXLogicProElements.blockingDialogInfo(runtime: runtime)?.title == "Go To Position")
             } else {
+                #expect(AXLogicProElements.blockingDialogInfo(runtime: runtime) == nil)
                 #expect(!blocked)
             }
             f.noActions()

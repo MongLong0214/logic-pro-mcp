@@ -135,6 +135,8 @@ struct Issue291InputAssignmentTests {
         var writerFocusFault: String?
         var lateFault: String?
         var lateFaultObserved = false
+        /// How many reads of the Mixer's children fail while Logic draws the strips again after the choice.
+        var failedReadsAfterChoice = 0
         var koreanInputAlias = false
         var ordinaryEffectCurrent = false
         var unownedPhysicalEffectAccepted = false
@@ -252,6 +254,11 @@ struct Issue291InputAssignmentTests {
                     if CFEqual(node, f.app), attribute == kAXFocusedWindowAttribute as String,
                        inputOpens == 2, open != nil, writerFocusFault == "owned_search_no_focused_window" {
                         return .failure(.init(raw: AXError.noValue.rawValue))
+                    }
+                    if failedReadsAfterChoice > 0, !leafPresses.isEmpty, open == nil,
+                       attribute == kAXRoleAttribute as String, CFEqual(node, f.strips[0]) {
+                        failedReadsAfterChoice -= 1
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
                     }
                     return nil
                 },
@@ -529,6 +536,16 @@ struct Issue291InputAssignmentTests {
         #expect(f.leafPresses == [1])
         #expect(f.open == nil)
         #expect(body["popup_menu_state"] as? String == "closed" || body["popup_menu_state"] as? String == "dismissed")
+    }
+    /// 13.0.1, 12-29: the change was made and its menu was gone, but one read during the redraw failed and the answer was State B.
+    @Test(arguments: [1, 2, 3])
+    func aFailedReadAfterTheChoiceIsNoOpenMenu(_ failures: Int) async throws {
+        let f = try Fixture(); f.failedReadsAfterChoice = failures
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(f.failedReadsAfterChoice == 0)
+        #expect(f.leafPresses == [1])
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["popup_menu_state"] as? String == "closed")
     }
     @Test(arguments: ["changed_mark", "disabled_leaf", "unread_enabled", "missing_mark"])
     func finalInputChoiceStillRequiresExpectedMarkAndEnabledLeaf(_ fault: String) async throws {
