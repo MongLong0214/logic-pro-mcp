@@ -301,10 +301,15 @@ private actor PluginSurface862: MCUTransportProtocol {
     }
     func send(_ bytes: [UInt8]) async {
         commands.append(bytes)
-        if bytes.first == 0xB0 {
+        if bytes.count == 9, Array(bytes.prefix(3)) == [0x90, 0x49, 127], bytes[3] == 0xB0, Array(bytes.suffix(3)) == [0x90, 0x49, 0] {
+            let turn = Array(bytes[3..<6])
+            parameterMessages.append(turn)
+            if fault != .ignoredWrite, page.indices.contains(Int(turn[1]) - 0x10),
+               page[Int(turn[1]) - 0x10] == "Pea1Ga" { raw += 1 }
+        } else if bytes.contains(0xB0) {
+            // Without CMD/ALT one detent is three steps (13.0.1).
             parameterMessages.append(bytes)
-            if fault != .ignoredWrite, page.indices.contains(Int(bytes[1]) - 0x10),
-               page[Int(bytes[1]) - 0x10] == "Pea1Ga" { raw += 1 }
+            raw += 3
         } else if bytes == MCUProtocol.encodeButton(.assignTrack, on: true),
                   fault == .lateTrackOverlay || fault == .stuckTrackOverlay {
             await draw(bank0Row)
