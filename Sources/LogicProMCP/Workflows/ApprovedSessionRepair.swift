@@ -1049,6 +1049,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private var sortInverseConsumed = false
     private var sortAttempted = false
     private var sortLeafOrder: [String]?
+    /// The whole track list as this repair captured it and has just found it again, while its own sort runs.
+    private(set) var sortLeafHeaders: [AXUIElement]?
     private struct NameExecution {
         var ran = false
         var capturedRead: ExactTrackNameAdapter.CapturedCoupledRead?
@@ -2593,7 +2595,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }
             if restoring { sortInverseConsumed = true }
             sortLeafOrder = before.order
-            defer { sortLeafOrder = nil }
+            sortLeafHeaders = before.rows.compactMap { $0.physicalBinding?.header }
+            defer { sortLeafOrder = nil; sortLeafHeaders = nil }
             let result = await AXHelpers.HelpReadGuard.$current.withValue(
                 .init(allowHelpReads: false, stop: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil })) {
                 await ApprovedSessionRepair.$current.withValue(self) {
