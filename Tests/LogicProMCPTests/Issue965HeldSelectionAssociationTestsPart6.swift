@@ -1331,10 +1331,10 @@ extension Issue965HeldSelectionAssociationTests {
             }
             // A write renews a strip it already holds. With the Inspector focused every send change was refused
             // here (13.0.1, 2026-12-28), although the inspection before it had read the same view.
-            let renewed = AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+            let renewed = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
                 logic: f.logic(), expectedProject: nil, requiresProjectReference: false,
-                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true, retainedMixerSource: rows[0].physicalBinding)
-            #expect(renewed.map { CFEqual($0.mixer, f.mixer) } == true)
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true, retainedMixerSource: rows[0].physicalBinding))
+            #expect(CFEqual(renewed.mixer, f.mixer))
             b.setChildren(inspector, [focus, b.element(1_688_804)])
             b.setRole(b.element(1_688_804), kAXLayoutItemRole as String)
             #expect(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
@@ -1523,7 +1523,8 @@ extension Issue965HeldSelectionAssociationTests {
             #expect(ApprovedSessionRepair.continuedSource(held, by: forward) != nil)
             // The Send's undo draws the strip again; the name's undo starts from there.
             let inverse = renewal(held, to: restored)
-            #expect(ApprovedSessionRepair.continuedSource(held, by: inverse).map { CFEqual($0.strip.strip, restored) } == true)
+            let handedOn = ApprovedSessionRepair.continuedSource(held, by: inverse).map { CFEqual($0.strip.strip, restored) } ?? false
+            #expect(handedOn)
             // A renewal of a strip no longer held, or of another header, hands on nothing.
             #expect(ApprovedSessionRepair.continuedSource(.init(track: track(1), strip: binding(restored)), by: forward) == nil)
             let foreign = renewal(Pair(track: track(2), strip: binding(f.strips[2])), to: drawn)
@@ -1557,8 +1558,9 @@ extension Issue965HeldSelectionAssociationTests {
             #expect(CFEqual(next.strip.strip, drawn), "the Output step routes from the strip the Send drew")
             let undo = AccessibilityChannel.OriginalHeaderSourceRenewal(pair: .init(track: track, strip: binding(restored)),
                 index: 1, original: next.strip, originalTrack: track, observation: scope)
-            #expect(ApprovedSessionRepair.laterStepSource(held: next, outputFirst: false, by: undo)
-                .map { CFEqual($0.strip.strip, restored) } == true, "the Output undo follows the Send undo")
+            let followed = ApprovedSessionRepair.laterStepSource(held: next, outputFirst: false, by: undo)
+                .map { CFEqual($0.strip.strip, restored) } ?? false
+            #expect(followed, "the Output undo follows the Send undo")
             #expect(ApprovedSessionRepair.laterStepSource(held: output, outputFirst: false, by: undo) == nil,
                     "the undo of a strip no longer held hands on nothing")
             #expect(ApprovedSessionRepair.laterStepSource(held: nil, outputFirst: false, by: send) == nil,

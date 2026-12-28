@@ -511,7 +511,7 @@ extension MCUBankPublicPathTests {
                      "value": .int(241), "unit": .string("mcu_raw_ax_value"), "mode": .string("duplicate_applyback"),
                      "project_expected_path": .string("/tmp/862.logicx")], router: router, cache: cache))
         #expect(body["state"] as? String == "A", "\(body)")
-        #expect(body["mixer_scroll_restored"] as? Bool == (moves ? false : nil))
+        #expect((body["mixer_scroll_restored"] as? NSNumber)?.intValue == (moves ? 0 : nil))
         #expect(body["mixer_origin_before"] as? [Double] == (moves ? [-245, 350] : nil))
         #expect(body["mixer_origin_after"] as? [Double] == (moves ? [47, 350] : nil))
     }

@@ -2282,9 +2282,10 @@ extension Issue965HeldSelectionAssociationTests {
             let look = try await inspect(f, cache: cache, registry: registry, domains: ["tracks"])
             let lookID = try #require(look["snapshot_id"] as? String)
             let looked = try #require(await cache.retainedInspection(id: lookID))
-            #expect(looked.capture.freshPopulation?.selectionAssociations.isEmpty == true)
-            #expect(await cache.retainedMixerAssociation(reference: ref, source: source,
-                snapshot: await registry.currentSnapshot)?.track.matches(pair.track) == true)
+            #expect(looked.capture.freshPopulation?.selectionAssociations.count == 0)
+            let kept = try #require(await cache.retainedMixerAssociation(reference: ref, source: source,
+                snapshot: await registry.currentSnapshot))
+            #expect(kept.track.matches(pair.track))
             #expect(await cache.retainedMixerAssociation(reference: .init(rawValue: "mix_unissued"),
                 source: source, snapshot: await registry.currentSnapshot) == nil)
             let other = AXMixerStripBinding.Binding(window: source.window, mixer: source.mixer,

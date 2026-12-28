@@ -734,8 +734,9 @@ struct Issue1600TrackSelectLogic13Tests {
         f.foldMixerToolbar()
         let outcome = f.outcome(3)
         if state != "behind_names" { #expect(outcome == .selected) }
-        #expect(f.menuPressed == (state == "front" || state == "behind_names"))
-        #expect(f.events.contains("mixer_write:3") == (state == "behind" || state == "front"))
+        #expect(["front", "behind_names"].contains(state) ? f.menuPressed : !f.menuPressed)
+        let written = f.events.contains("mixer_write:3")
+        #expect(["behind", "front"].contains(state) ? written : !written)
     }
 
     @Test func missingFoldedFilterCannotBeInferredFromAlignedNames() {
