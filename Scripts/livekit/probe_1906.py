@@ -625,7 +625,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                                  for e, depth in self.ax.walk(cell, 5)])
         self.note(point=self.point, phase=phase, eq_controls=rows, tables=len(tables))
 
-    def eq_gain(self, editor):
+    def peak_gain(self, editor):  # not eq_gain: the recipes read all 32 fields by that name
         table, = [e for e, _ in self.ax.walk(editor, 12) if self.get(e, "AXRole") == "AXTable"]
         cell, = [c for row in self.get(table, "AXRows") or [] for c in self.ax.children(row)
                  if self.get(c, "AXRole") == "AXCell" for label in self.ax.children(c)
@@ -914,7 +914,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     if editor not in windows():
                         raise ValueError(f"{plugin} editor closed")
                     if controls:
-                        return self.eq_gain(editor)
+                        return self.peak_gain(editor)
                     slider = parameter(self, editor, {"role": "AXSlider", "description": label}, None)
                     if plugin == "Channel EQ":
                         return db(self.get(slider, "AXValueDescription"))
