@@ -238,6 +238,22 @@ class Probe291Tests(unittest.TestCase):
         self.assertTrue(changes(drawn, [dict(drawn[0], input={"text": "Input 2"})], {0}))
         self.assertTrue(changes(drawn, [dict(drawn[0], output={"kind": "bus", "number": 5})], {0}))
 
+    def test_undrawn_slots_of_every_kind_count_as_unknown_only_out_of_view(self):
+        # Run 12-28 13:45, strips 28 and 29: instruments whose undrawn slots read as inserts with the bypass on.
+        blank = [dict(name="Seed 002", inserts=[["audio plug-in", True], ["Gain", False], ["input", True]])]
+        drawn = [dict(name="Seed 002", inserts=[["ChromaVerb", False], ["Gain", False], ["E-Piano", False]])]
+
+        def changes(after, hidden=(0,), before=blank):
+            return probe.population_changes(before, after, lambda text: text in ("audio plug-in", "input"), hidden)
+
+        self.assertEqual(changes(drawn), [])
+        self.assertEqual(changes([dict(drawn[0], inserts=[["ChromaVerb", False], ["Gain", False]])]), [])
+        self.assertTrue(changes(drawn, hidden=()))
+        self.assertTrue(changes(blank, before=drawn))
+        for inserts in ([["ChromaVerb", False], ["Gain", True], ["E-Piano", False]], [["ChromaVerb", False]],
+                        drawn[0]["inserts"] + [["EQ", False]]):
+            self.assertTrue(changes([dict(drawn[0], inserts=inserts)]), inserts)
+
     @patch.object(probe, "settled", side_effect=lambda read: read())
     @patch.object(probe, "strip", return_value="source")
     def test_hidden_undrawn_strips_are_drawn_before_a_comparison(self, strip, settled):

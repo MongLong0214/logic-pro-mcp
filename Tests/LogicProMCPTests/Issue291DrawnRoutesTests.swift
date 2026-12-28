@@ -172,59 +172,62 @@ struct Issue291DrawnRoutesTests {
         }
     }
 
-    @Test("A checked output survives a redraw of its peer, and a renamed peer refuses", arguments: ["same", "renamed"])
-    func checkedOutputSurvivesARedraw(change: String) async throws {
-        let f = try Fixture(withViewport: true), b = f.builder
+    /// The live redraw (12-28 13:44:40): cancelling a bus input's menu replaced the strips. Strip 2 is a
+    /// return without a header.
+    @Test("A return's input survives the redraw of its own menu, and a renamed peer refuses", arguments: ["same", "renamed"])
+    func returnInputSurvivesItsMenu(change: String) async throws {
+        let f = try Fixture(withViewport: true, extraMixerStrips: 1), b = f.builder
         defer { f.removeBundle() }
-        let outer = b.element(2_911_300), output = b.element(2_911_301), root = b.element(2_911_302)
-        let parent = b.element(2_911_303), menu = b.element(2_911_304), echo = b.element(2_911_305), leaf = b.element(2_911_306)
+        let outer = b.element(2_911_300), input = b.element(2_911_301), root = b.element(2_911_302)
+        let bus = b.element(2_911_303), menu = b.element(2_911_304), echo = b.element(2_911_305), leaf = b.element(2_911_306)
         b.setRole(outer, kAXGroupRole as String); b.setAttribute(outer, kAXDescriptionAttribute as String, "Mixer")
         b.setRole(f.mixer, kAXLayoutAreaRole as String); b.setAttribute(f.mixer, kAXDescriptionAttribute as String, "Mixer")
         b.setChildren(outer, [f.mixer])
         b.setChildren(f.window, [f.rail, outer, b.element(1_965_720), f.scroll])
-        b.setButton(output, description: "Stereo Output", help: "Output slot. Choose the channel strip output.",
+        b.setButton(input, description: "Bus 1", help: "Input slot. Choose the channel strip input source.",
                     x: 0, y: 0, width: 60, height: 20)
-        b.setChildren(output, []); b.setActionNames(output, [kAXPressAction as String])
-        b.setChildren(f.strips[1], b.makeAXRuntime().children(f.strips[1]) + [output])
+        b.setChildren(input, []); b.setActionNames(input, [kAXPressAction as String])
+        b.setChildren(f.strips[2], b.makeAXRuntime().children(f.strips[2]) + [input])
         for node in [root, menu] { b.setRole(node, kAXMenuRole as String) }
-        for (node, title) in [(echo, "Stereo Output"), (parent, "Output"), (leaf, "Stereo Output")] {
+        for (node, title) in [(echo, "Bus 1 ← Audio 2"), (bus, "Bus"), (leaf, "Bus 1 ← Audio 2")] {
             b.setRole(node, kAXMenuItemRole as String); b.setAttribute(node, kAXTitleAttribute as String, title)
             b.setChildren(node, [])
         }
         for node in [echo, leaf] { b.setAttribute(node, "AXMenuItemMarkChar", "✓") }
-        b.setChildren(menu, [leaf]); b.setChildren(parent, [menu]); b.setChildren(root, [echo, parent])
+        b.setChildren(menu, [leaf]); b.setChildren(bus, [menu]); b.setChildren(root, [echo, bus])
         b.setActionNames(root, [kAXCancelAction as String])
         let peer = Self.replacement(of: f.strips[0], id: 2_911_310, in: f)
+        let receiver = Self.replacement(of: f.strips[2], id: 2_911_311, in: f)
         f.routingAction = { element, action in
-            if CFEqual(element, output), action == kAXPressAction as String {
+            if CFEqual(element, input), action == kAXPressAction as String {
+                f.inputMenuPresses += 1
                 f.builder.setChildren(f.mixer, f.strips + [root]); return true
             }
             guard CFEqual(element, root), action == kAXCancelAction as String else {
-                Issue.record("Only the output menu and its Cancel are allowed"); return false
+                Issue.record("Only the input menu and its Cancel are allowed"); return false
             }
-            f.renewedOutputCancels += 1
+            f.inputMenuCancels += 1
             if change == "renamed" {
                 f.builder.setAttribute(f.builder.makeAXRuntime().children(peer)[0], kAXValueAttribute as String, "Another")
             }
             f.routingOtherReplacement = peer
-            f.builder.setChildren(f.mixer, [peer, f.strips[1]])
+            f.builder.setChildren(f.mixer, [peer, f.strips[1], receiver])
             return true
         }
         let fresh = try await Self.inspect(f, domains: [.tracks, .strips, .associations, .routing])
-        #expect(f.renewedOutputCancels == 1)
+        #expect(f.inputMenuPresses == 1 && f.inputMenuCancels == 1)
         if change == "same" {
             #expect(fresh.stable)
-            #expect(fresh.checkedOutputs.count == 1)
-            let source = try #require(fresh.checkedOutputs.first?.source.strip)
-            #expect(CFEqual(source, f.strips[1]))
-            #expect(fresh.checkedOutputs.first?.assignment == .stereoOutput)
-            #expect(fresh.selectionAssociations.contains { CFEqual($0.strip.strip, peer) })
-            #expect(!fresh.selectionAssociations.contains { CFEqual($0.strip.strip, f.strips[0]) })
+            #expect(fresh.checkedInputs.count == 1)
+            let held = try #require(fresh.checkedInputs.first)
+            #expect(CFEqual(held.receiver.strip, receiver))
+            #expect(held.busNumber == 1)
             #expect(fresh.uncheckedRoutingMenus == 0)
+            #expect(!fresh.selectionAssociations.contains { CFEqual($0.strip.strip, peer) || CFEqual($0.strip.strip, f.strips[0]) },
+                    "Following a strip by place names no track for it")
         } else {
             #expect(!fresh.stable)
-            #expect(fresh.uiEffects.reason == "routing_population_moved")
-            #expect(fresh.checkedOutputs.isEmpty)
+            #expect(fresh.checkedInputs.isEmpty)
         }
     }
 }
