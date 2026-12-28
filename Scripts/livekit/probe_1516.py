@@ -654,7 +654,13 @@ def display_candidates(it, popup, offset):
                                  [("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
         x, y, w, h = it.ax.frame(popup)
         point = (x + min(20, w/2), y + h + offset)
-        status, hit = api["AXUIElementCopyElementAtPosition"](it.app(), *point, None)
+        # Right after the press the hit test answers -25208 for a moment (13.0.1).
+        end = time.monotonic() + 1.5
+        while True:
+            status, hit = api["AXUIElementCopyElementAtPosition"](it.app(), *point, None)
+            if (status == 0 and hit is not None) or time.monotonic() >= end:
+                break
+            time.sleep(.05)
         it.note(display_hit=point, status=status, role=it.get(hit, "AXRole") if hit is not None else None)
         require(status == 0 and hit is not None, ("display hit unreadable", status, point))
         for _ in range(4):
