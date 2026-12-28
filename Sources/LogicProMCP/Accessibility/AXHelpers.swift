@@ -795,7 +795,7 @@ enum AXHelpers {
 
     // Cancellation belongs to the caller's pre-write decision, never to tree traversal.
     static var controlLookupStopped: Bool {
-        requestDeadlineReached || Task.isCancelled || OperationTraceContext.current?.cancellationRequested() == true
+        requestDeadlineReached || BlockingWork.isCancelled || OperationTraceContext.current?.cancellationRequested() == true
     }
 
     /// Find a child element matching optional criteria.

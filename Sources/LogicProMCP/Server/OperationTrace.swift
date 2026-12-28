@@ -221,7 +221,7 @@ final class OperationTraceContext: @unchecked Sendable {
     let automationStop: (@Sendable () -> AutomationStop?)?
     static var automationInterruption: AutomationStop? {
         if let check = current?.automationStop { return check() }
-        if Task.isCancelled || current?.cancellationRequested() == true { return .cancelled }
+        if BlockingWork.isCancelled || current?.cancellationRequested() == true { return .cancelled }
         if current?.ownsGate() == false { return .gateLost }
         return nil
     }
@@ -245,7 +245,7 @@ final class OperationTraceContext: @unchecked Sendable {
     private let menuChoiceRefusal: ChoiceCheck?
 
     private static func choiceRefusal(committing: Bool) -> HonestContract.FailureError? {
-        if Task.isCancelled || current?.cancellationRequested() == true { return .cancelled }
+        if BlockingWork.isCancelled || current?.cancellationRequested() == true { return .cancelled }
         guard let context = current else { return nil }
         guard context.ownsGate() else { return .staleSnapshot }
         if let check = context.menuChoiceRefusal { return check(context.forwardDeadline, committing) }

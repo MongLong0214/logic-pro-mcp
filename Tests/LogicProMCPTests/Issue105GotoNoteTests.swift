@@ -113,7 +113,8 @@ struct Issue105GotoNoteTests {
     }
 
     @Test(arguments: [("logic_transport", "goto_position"), ("logic_navigate", "goto_bar"),
-                      ("logic_navigate", "goto_marker"), ("logic_midi", "mmc_locate")])
+                      ("logic_navigate", "goto_marker"), ("logic_midi", "mmc_locate"),
+                      ("logic_project", "bounce")])
     func callerCancellationReachesDetachedSeek(tool: String, command: String) async {
         let result = await Task {
             withUnsafeCurrentTask { $0?.cancel() }
