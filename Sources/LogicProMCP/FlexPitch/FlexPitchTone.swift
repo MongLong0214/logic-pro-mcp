@@ -151,6 +151,13 @@ extension FlexPitchTone {
     // cannot establish which render we are looking at.
     struct Render: Sendable {
         let hz: Double?
+        /// Why there is no verified bounce, in the words of the bounce itself.
+        var unbound: String?
+
+        static func refusal(_ message: String) -> String {
+            let body = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
+            return body?["hint"] as? String ?? body?["error"] as? String ?? String(message.prefix(300))
+        }
     }
 
     static func renderOffset(start: Int, origin: String?, barTicks: Int, bpm: Double) -> Int? {
@@ -206,9 +213,11 @@ extension FlexPitchTone {
                 }
                 if samples.count == count { reading = measure(samples, rate: 48000)?.hz }
             }
+            // An export that was sent and not collected keeps its record here; the next bounce call reads it.
+            guard bound else { return Render(hz: nil, unbound: Render.refusal(result.message)) }
             if fm.fileExists(atPath: output.path) { try fm.removeItem(at: output) }
             guard rmdir(directory.path) == 0 else { return nil }
-            return bound ? Render(hz: reading) : nil
+            return Render(hz: reading)
         } catch { return nil }
     }
 }

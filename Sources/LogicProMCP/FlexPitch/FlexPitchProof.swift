@@ -113,6 +113,9 @@ struct FlexPitchProof: Equatable, Sendable {
         }
         let closed = await OfflineProjectEditor.abandon(target, session)
         guard !closed.open, let render else { throw failure }
+        if let why = render.unbound {
+            throw LogicProjectData.Failure.outOfRange("could not verify the isolated Flex render: \(why)")
+        }
         try checkCopy(target, expected: expected)
         try Task.checkCancellation()
         return render.hz
