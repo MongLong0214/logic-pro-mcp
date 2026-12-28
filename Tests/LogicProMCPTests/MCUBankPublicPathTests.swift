@@ -382,6 +382,35 @@ extension MCUBankPublicPathTests {
         #expect(!MCUChannel.PluginTarget.sameChannel(held, binding(row: 60005, index: 17)))
     }
 
+    // Live 12-28: strip 24 published "audio plug-in" for an occupied insert. It could be an EQ
+    // with the target's gain, so only a named or empty insert may be passed over.
+    @Test func onlyAKnownInsertRulesAPeerOut() throws {
+        func slot(_ index: Int, _ name: String?, _ status: AXLogicProElements.SlotReadStatus) -> AXLogicProElements.PluginInsertSlot {
+            .init(index: index, element: AXUIElementCreateApplication(pid_t(60100 + index)), name: name,
+                  isBypassed: nil, readStatus: status)
+        }
+        let empty = slot(1, nil, .empty)
+        #expect(try MCUChannel.PluginTarget.peerEQ([slot(0, nil, .empty), empty], position: 24)?.index == nil)
+        #expect(try MCUChannel.PluginTarget.peerEQ([slot(0, "Compressor", .occupiedReadable), empty], position: 24)?.index == nil)
+        #expect(try MCUChannel.PluginTarget.peerEQ([slot(0, "Channel EQ", .occupiedReadable), empty], position: 24)?.index == 0)
+        for (slots, detail) in [
+            ([slot(0, nil, .occupiedUnreadable), empty], "unread insert: 0=occupiedUnreadable, 1=empty"),
+            ([slot(0, "Channel EQ", .occupiedReadable), slot(1, nil, .occupiedUnreadable)],
+             "unread insert: 0=Channel EQ, 1=occupiedUnreadable"),
+            ([slot(0, "Compressor", .unclassified)], "unread insert: 0=Compressor"),
+            ([slot(0, "Compressor", .occupiedReadable), slot(1, "Channel EQ", .occupiedReadable)],
+             "EQ outside insert 0: 0=Compressor, 1=Channel EQ"),
+        ] {
+            do {
+                _ = try MCUChannel.PluginTarget.peerEQ(slots, position: 24)
+                Issue.record("\(detail) must refuse")
+            } catch let failure as MCUChannel.PluginTarget.PeerFailure {
+                #expect(failure.position == 24)
+                #expect(failure.detail == detail)
+            }
+        }
+    }
+
     @Test func mackieUnitIsExclusiveAndOrdinaryRawWritesKeepTheirRoute() async {
         let router = ChannelRouter()
         let mcu = MockChannel(id: .mcu, notSent: "unbound strip")
