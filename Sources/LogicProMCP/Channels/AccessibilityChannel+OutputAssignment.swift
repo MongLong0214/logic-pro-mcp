@@ -795,7 +795,8 @@ extension AccessibilityChannel {
     ) async -> (label: String?, index: Int?, source: String?, renewal: OriginalHeaderSourceRenewal?,
         effects: SessionPopulationObservation.UIEffects, stage: String) {
         let observed = await renewSourceThroughOriginalHeader(originalPair, original: original, runtime: runtime,
-            sourceDisposition: sourceDisposition, restoringMixerGeometry: restoringMixerGeometry)
+            sourceDisposition: sourceDisposition, restoringMixerGeometry: restoringMixerGeometry,
+            observingPeerHeaders: SendRemovalSagaAdapter.checkedReadPeerHeaders)
         guard let source = observed.source else { return (nil, nil, nil, nil, observed.effects, "association") }
         switch AXLogicProElements.outputSlotReading(in: source.pair.strip.strip, runtime: runtime.ax) {
         case .noSlot: return (nil, nil, nil, nil, observed.effects, "slot_missing")

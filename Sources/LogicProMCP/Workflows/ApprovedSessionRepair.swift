@@ -1941,7 +1941,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                        ordinal: task.ordinal, runtime: runtime.ax), control.matches(current),
                    await projectIsCurrent(allowPendingCancellation: true) {
                     accepted = true
-                    return .init(pair: pair, control: control, renewal: nil)
+                    // No receiver was visited, so the writer has only this source to renew.
+                    return .init(pair: pair, control: control, renewal: nil, checkedPeerHeaders: [pair.track])
                 }
                 guard sourceCurrent() else { return nil }
             }
@@ -3765,6 +3766,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             && outputFootprintHeld(pair: pair, assignment: assignment)
     }
 
+    /// A write can redraw the source. Its renewal needs one reciprocal challenge and the
+    /// receivers already observed, not a walk over every header: Mixer order is not track
+    /// order, so such a walk ends at the first strip that belongs to another header.
+    private func outputPeerHeaders(_ pair: AccessibilityChannel.HeldSelectionAssociation.Pair) -> [AXTrackBinding.Binding] {
+        [pair.track] + (outputRenewal?.observedPairs.map(\.track).filter { !$0.matches(pair.track) } ?? [])
+    }
+
     private func outputReading() async -> OutputAssignment? {
         var stage = "project_custody", accepted = false
         outputReadFailure = nil
@@ -4436,10 +4444,12 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }) {
                 await AXMixerStripBinding.$current.withValue(pair.strip) {
                     await AXMixerStripBinding.$outputAssociation.withValue(pair) {
-                        await Self.$current.withValue(self) {
-                            await OperationTraceWriteBoundaryArm.armed(OperationTraceContext.current?.traceID) {
-                                await routedTextResult(router, operation: "mixer.set_output_verified",
-                                    params: ["index": String(index), "destination": desired.token, "expected_current": expected.token])
+                        await SendRemovalSagaAdapter.$checkedReadPeerHeaders.withValue(outputPeerHeaders(pair)) {
+                            await Self.$current.withValue(self) {
+                                await OperationTraceWriteBoundaryArm.armed(OperationTraceContext.current?.traceID) {
+                                    await routedTextResult(router, operation: "mixer.set_output_verified",
+                                        params: ["index": String(index), "destination": desired.token, "expected_current": expected.token])
+                                }
                             }
                         }
                     }
@@ -4477,7 +4487,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         if renewedThisOutput == nil, sourceRetired || peerRedrawn {
             let renewal = await AccessibilityChannel.renewSourceThroughOriginalHeader(pair, original: pair.strip, runtime: runtime,
-                sourceDisposition: sourceRetired ? .retiredOriginal : .survivingOriginal)
+                sourceDisposition: sourceRetired ? .retiredOriginal : .survivingOriginal,
+                observingPeerHeaders: outputPeerHeaders(pair))
             guard let owned = renewal.source, owned.permits(runtime: runtime) else {
                 return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: ["write_attempted": true]), isError: true)
             }
@@ -4945,7 +4956,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     // the existing original-header presentation excursion first:
                     // another input popup can retire that verified native control.
                     let initial = await AccessibilityChannel.renewSourceThroughOriginalHeader(pair,
-                        original: pair.strip, runtime: runtime, sourceDisposition: .survivingOriginal)
+                        original: pair.strip, runtime: runtime, sourceDisposition: .survivingOriginal,
+                        observingPeerHeaders: outputPeerHeaders(pair))
                     guard let current = initial.source, current.pair.strip.matches(pair.strip),
                           current.originalTrack.matches(pair.track), current.permits(runtime: runtime),
                           let currentProof = await ExactTrackNameAdapter.renewingOwnedCoupledName(proof, through: current)
@@ -4993,7 +5005,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     // the existing original-header observer, never revive that
                     // old census or adopt a replacement source by its name.
                     let observed = await AccessibilityChannel.renewSourceThroughOriginalHeader(pair,
-                        original: pair.strip, runtime: runtime, sourceDisposition: .survivingOriginal)
+                        original: pair.strip, runtime: runtime, sourceDisposition: .survivingOriginal,
+                        observingPeerHeaders: outputPeerHeaders(pair))
                     guard let source = observed.source, source.pair.strip.matches(pair.strip),
                           source.originalTrack.matches(pair.track), source.permits(runtime: runtime),
                           let renewed = await ExactTrackNameAdapter.renewingOwnedCoupledName(currentProof, through: source)
