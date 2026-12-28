@@ -592,6 +592,10 @@ enum ControlSelection {
                     "verification_source": "ax_value", "write_attempted": false
                 ]))
             }
+            if button == nil, label == AXLocalePolicy.trackRecordButton.canonical,
+               AXLogicProElements.findTrackMuteButton(trackIndex: ordinal, runtime: runtime) != nil {
+                return AccessibilityChannel.noRecordButtonRefusal(index: ordinal)
+            }
         }
         if field.toggle, runtime.usesMixerSelection { return await write() }
         // A person may be typing. Give the key a moment to come up; press nothing under it.
