@@ -912,7 +912,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     var heldPair = pairs.count == 1 && population.selectionAssociations.filter { candidatePair in
                         pairs.first.map { candidatePair.track.matches($0.track) } ?? false
                     }.count == 1 ? pairs.first : nil
-                    for candidate in candidates {
+                    var waiting = candidates, tries = 0
+                    while let candidate = waiting.first {
+                        var again = false
+                        defer { if again { tries += 1 } else { waiting.removeFirst(); tries = 0 } }
                         guard !stop(), await navigationReferenceIsCurrent() else {
                             try SessionPopulationObservation.requireOwnedAcquisition()
                             throw SessionPopulationObservation.AcquisitionError.ownershipLost
@@ -1053,11 +1056,25 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             let took = menuStarted.duration(to: .now).components
                             Log.info("Routing menu: strip=\(job.row) input=\(candidate.input) send=\(candidate.ordinal ?? -1) paired=\(pair != nil) ms=\(took.seconds * 1000 + took.attoseconds / 1_000_000_000_000_000)", subsystem: "ax")
                         }
-                        if census != nil, candidate.input ? read.inputSlot == nil : read.assignment == nil {
-                            uncheckedMenus += 1
+                        if let census, candidate.input ? read.inputSlot == nil : read.assignment == nil {
                             let why = ["error", "hint", "acquisition_checkpoint", "what_was_observed"]
                                 .compactMap { key in receipt?[key].map { "\(key)=\($0)" } }.joined(separator: ", ")
                             Log.info("Routing menu not read: strip=\(job.row) input=\(candidate.input) send=\(candidate.ordinal ?? -1), \(why)", subsystem: "ax")
+                            // The menu before made Logic draw the strips anew, up to 0.6 s later (LB-209), and that took
+                            // this strip away from its open menu. Nothing was chosen: read the new strip once more.
+                            if tries == 0, !job.optional, !stop() {
+                                again = true
+                                var seen: AXUIElement?
+                                for _ in 0..<5 {
+                                    try? await Task.sleep(for: .milliseconds(200))
+                                    guard renewCensus(census) else { continue }
+                                    let now = census.owners[job.row].strip
+                                    if let seen, CFEqual(seen, now) { break }
+                                    seen = now
+                                }
+                                continue
+                            }
+                            uncheckedMenus += 1
                         }
                         if candidate.input {
                             let input = read.inputAssignment ?? read.assignment.flatMap { assignment -> InputAssignment? in

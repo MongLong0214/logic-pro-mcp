@@ -2867,11 +2867,20 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         Log.info("organize_step operation=\(step.operationID.rawValue) phase=\(phase) ms=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)", subsystem: "ax")
     }
 
+    /// The rows held since the capture. An inverse of a name may use them too, as long as nothing was sorted or stacked
+    /// and the selection is where the batch left it: without them each name took 45 s to go back instead of 0.5 s (#1688).
+    private func batch(for step: SagaStep) -> ExactTrackNameAdapter.OrderedBatch? {
+        guard let orderedBatch, !plan.steps.contains(step) else { return orderedBatch }
+        guard step.operationID == .tracksRename, !sortAttempted, !layoutChanged, let origin = selectionOrigin,
+              let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }),
+              orderedBatch.index(goal.binding) != nil, orderedBatch.exclusive(origin) else { return nil }
+        return orderedBatch
+    }
+
     func readState(_ step: SagaStep) async -> ObservedState? {
         let start = ContinuousClock.now
         defer { logOrganizeTime(step, phase: "read", start: start) }
-        let forward = plan.steps.contains(step)
-        return await ExactTrackNameAdapter.$orderedBatch.withValue(forward ? orderedBatch : nil) {
+        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch(for: step)) {
             await readStateHeld(step)
         }
     }
@@ -4897,8 +4906,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         restoredInput: AccessibilityChannel.ChangedInputObservation? = nil) async -> CallTool.Result {
         let start = ContinuousClock.now
         defer { logOrganizeTime(step, phase: "write", start: start) }
-        let forward = plan.steps.contains(step)
-        return await ExactTrackNameAdapter.$orderedBatch.withValue(forward ? orderedBatch : nil) {
+        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch(for: step)) {
             await performHeldName(step, router: router, restoredInput: restoredInput)
         }
     }
