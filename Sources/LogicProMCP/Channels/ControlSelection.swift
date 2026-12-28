@@ -960,9 +960,14 @@ extension AXLogicProElements.Runtime {
 }
 
 extension ControlSelection {
-    static func unreadable(_ index: Int) -> ChannelResult {
-        .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
-            hint: "Could not verify the complete track and Mixer selections.", extras: ["requested": index, "write_attempted": false]))
+    /// `layout` is what the Mixer shows that keeps its strips from being matched to the tracks.
+    static func unreadable(_ index: Int, layout: String? = nil) -> ChannelResult {
+        var extras: [String: Any] = ["requested": index, "write_attempted": false]
+        extras["mixer_refusal"] = layout
+        let hint = layout == "mixer_type_filter_off"
+            ? "A strip type is switched off in the Mixer, so its strips cannot be matched to the tracks. Switch every type on, then try again."
+            : "Could not verify the complete track and Mixer selections."
+        return .error(HonestContract.encodeStateC(error: .selectionNotExclusive, hint: hint, extras: extras))
     }
 
     // LB-172/194. Retain the headers, but identify a redrawn strip by position in
@@ -1194,8 +1199,10 @@ extension ControlSelection {
                     "observed": index, "write_attempted": attempted, "strip_probes": probes]))
             }
             let candidates = labels.indices.filter { labels[$0] == names[index] }
-            guard AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips, runtime: runtime,
-                    requireUniqueMapping: true, allowAll: true, selectionOnly: true) == nil else { return ControlSelection.unreadable(index) }
+            if let layout = AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips, runtime: runtime,
+                    requireUniqueMapping: true, allowAll: true, selectionOnly: true) {
+                return ControlSelection.unreadable(index, layout: layout)
+            }
             if start.rows == [index], candidates.count == 1, start.strips == candidates { return success() }
             guard AXHelpers.isAttributeSettable(mixer.owner, kAXSelectedChildrenAttribute, runtime: runtime.ax) == true
             else { return ControlSelection.unreadable(index) }
