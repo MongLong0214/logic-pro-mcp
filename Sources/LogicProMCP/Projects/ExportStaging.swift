@@ -195,22 +195,24 @@ final class ExportCapture: @unchecked Sendable {
         let pid: pid_t
         let files: [String: [Int64]]
         let directory: [Int64]?
+        /// When the export was sent for, in seconds since 1970. Absent in records before 3.24.0.
+        var began: Double?
     }
 
     let token: String
     func snapshot() -> Source? {
         queue.sync {
             _ = sample()
-            guard !conflict, !seen.isEmpty else { return nil }
-            return Source(token: token, pid: pid, files: seen, directory: directory)
+            guard !seen.isEmpty else { return nil }
+            return Source(token: token, pid: pid, files: seen, directory: directory, began: began)
         }
     }
     private let queue = DispatchQueue(label: "LogicProMCP.exportFiles")
     private let timer: DispatchSourceTimer
     private let pid: pid_t
     private var seen: [String: [Int64]] = [:]
-    private var conflict = false
     private var directory: [Int64]?
+    private let began: Double?
 
     func bindFolder(_ path: String) throws {
         var info = stat()
@@ -237,6 +239,7 @@ final class ExportCapture: @unchecked Sendable {
             seen = source.files
             directory = source.directory
         }
+        began = source == nil ? Date().timeIntervalSince1970 : source?.began
         self.pid = pid
         timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now(), repeating: .milliseconds(8))
@@ -279,11 +282,21 @@ final class ExportCapture: @unchecked Sendable {
             let stat = data.pvip.vip_vi.vi_stat
             guard stat.vst_mode & S_IFMT == S_IFREG else { continue }
             closed = false
-            let id = [Int64(Int32(bitPattern: stat.vst_dev)), Int64(bitPattern: stat.vst_ino)]
-            if let prior = seen[path], prior != id { conflict = true }
-            seen[path] = id
+            // Only Logic's own descriptors are listed: a second file under this name is Logic's too.
+            seen[path] = [Int64(Int32(bitPattern: stat.vst_dev)), Int64(bitPattern: stat.vst_ino)]
         }
-        return closed && !conflict
+        return closed
+    }
+
+    /// LB-203: when a bounce converts, Logic ends it by putting another file in the place of the one it wrote
+    /// first, faster than the samples can see it open. The name holds a UUID made for this export, so the file
+    /// under it is the result when it is ours, a single name, and younger than the export. The caller still
+    /// waits for it to stand still and reads its header.
+    private func isLateResult(_ path: String) -> Bool {
+        var info = stat()
+        guard let began, lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+              info.st_nlink == 1, info.st_uid == getuid() else { return false }
+        return Double(info.st_birthtimespec.tv_sec) + Double(info.st_birthtimespec.tv_nsec) / 1e9 >= began
     }
 
     var description: String {
@@ -292,9 +305,13 @@ final class ExportCapture: @unchecked Sendable {
 
     func closedFiles() -> [String]? {
         queue.sync {
-            guard sample(), !seen.isEmpty, seen.allSatisfy({ path, id in
-                ExportStaging.identity(path).map { Array($0.prefix(2)) == id } == true
-            }) else { return nil }
+            guard sample(), !seen.isEmpty else { return nil }
+            for (path, id) in seen {
+                guard let now = ExportStaging.identity(path).map({ Array($0.prefix(2)) }) else { return nil }
+                if now == id { continue }
+                guard isLateResult(path) else { return nil }
+                seen[path] = now
+            }
             return seen.keys.sorted()
         }
     }

@@ -387,7 +387,8 @@ def editor(it, project):
                     parent_label=it.get(parent, "AXDescription") if parent else None)
             if root == arrange:
                 content = it.content_area(arrange)
-                require(content is not None and parent == content and lane in it.ax.children(content),
+                # With the editor window in front, 13.0.1 names no parent for the lane; the content's own children do.
+                require(content is not None and parent in (content, None) and lane in it.ax.children(content),
                         f"wrong track contents parent={it.get(parent, 'AXDescription')} "
                         f"expected={it.get(content, 'AXDescription') if content else None}")
             text = (it.get(clip, "AXHelp") or "").replace(" ", "")
