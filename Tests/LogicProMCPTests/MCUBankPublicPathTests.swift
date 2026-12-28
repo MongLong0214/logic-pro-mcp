@@ -380,8 +380,12 @@ private actor PluginSurface862: MCUTransportProtocol {
     var page: [String] {
         if fault == .allGains { return Self.allGains }
         if fault == .unknownPage { return ["Thresh", "Ratio", "Attack", "Releas", "Knee", "Gain", "Mix", "Pea1Ga"] }
-        return Self.bands[band...(band + 1)].flatMap {
-            [$0 + "F", $0 + ($0.hasSuffix("Cut") ? "S" : "Ga"), $0 + "Q", "\($0.prefix(1))\($0.suffix(1))O/Of"]
+        // As read on 13.0.1: LoCutF LoCutS LoCutQ LCO/Of and Peak1F Pea1Ga Peak1Q Pe1On/.
+        return Self.bands[band...(band + 1)].flatMap { (name: String) -> [String] in
+            guard name.hasPrefix("Pea"), let number = name.last else {
+                return [name + "F", name + (name.hasSuffix("Cut") ? "S" : "Ga"), name + "Q", "\(name.prefix(1))\(name.suffix(1))O/Of"]
+            }
+            return ["Peak\(number)F", "Pea\(number)Ga", "Peak\(number)Q", "Pe\(number)On/"]
         }
     }
     func digits(_ text: String) async {

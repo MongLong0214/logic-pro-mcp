@@ -437,7 +437,12 @@ def exercise(it, point, target):
                 lcd=banks, controller_raw=raw, page=page, assignment=display, refused=refused)
     if point == "undo-stale":
         seen["stale_reproduced"] = len(banks) == 2 and banks[1][2] == moved[target][:6] != names[target][:6]
-        ok = ok and seen["stale_reproduced"]
+        # The surface shows an order that is no longer true. The right channel changed, or nothing did and the reply says so.
+        safe = (refused and reply.get("state") == "C" and reply.get("write_attempted") is False
+                and not any(m in pots for m in wire))
+        if safe:
+            expected = dict(before)
+        ok = (ok or safe) and seen["stale_reproduced"]
     # Inserts of a strip Logic has not drawn yet are unnamed. The reply owns up to a Mixer left elsewhere.
     seen["mixer"], seen["scroll_restored"] = mixer, reply.get("mixer_scroll_restored")
     it.note(point=point, **seen)

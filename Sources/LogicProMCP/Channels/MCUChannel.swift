@@ -1564,10 +1564,12 @@ actor MCUChannel: Channel {
     // a passing message, track names, or parameters of another plug-in.
     static func eqPage(_ row: String) -> EQPage? {
         let cells = bankWindowStrips(row)
-        let below = ["LoCut", "LoSh"], above = ["Pea2", "Pea3", "Pea4", "HiSh", "HiCut"]
+        // 13.0.1 shortens each name by itself: Peak1F Pea1Ga Peak1Q Pe1On/.
+        let below = ["LoCut", "LoSh"], one = ["Pea1", "Peak1"]
+        let above = ["Pea2", "Peak2", "Pea3", "Peak3", "Pea4", "Peak4", "HiSh", "HiCut"]
         func shows(_ bands: [String]) -> Bool { cells.contains { cell in bands.contains(where: cell.hasPrefix) } }
         guard cells.count == 8, cells.allSatisfy({ cell in
-            cell.contains("/") || (below + ["Pea1"] + above).contains(where: cell.hasPrefix)
+            cell.contains("/") || (below + one + above).contains(where: cell.hasPrefix)
         }) else { return nil }
         let hits = cells.indices.filter { cells[$0] == "Pea1Ga" }
         if let cell = hits.first { return hits.count == 1 ? .gain(cell: cell) : nil }
