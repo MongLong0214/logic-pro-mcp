@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Logic 13, no documents open. Run under LIVE.lock with a fresh output directory."""
 import argparse
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 import json
 import os
 import plistlib
@@ -382,6 +382,8 @@ def saved(project, point):
 
 
 def db(text):
+    if text.strip().replace("−", "-") == "-∞":
+        return float("-inf")
     match = re.fullmatch(r"([+-]?\d+(?:[.,]\d+)?)\s*(?:dB)?", text.strip().replace("−", "-"), re.I)
     if not match:
         raise ValueError(f"unknown level {text!r}")
@@ -1140,6 +1142,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             self.typing_errors = []
             started = time.monotonic()
             original = None
+            self.adjustments = ExitStack()  # what a recipe opens for its row, as recipe_runner.main does
             self.timing = RowTiming(time.monotonic(), op)
             try:
                 row = None if op in ("transport.record", "navigate.goto_marker") else recipes.get(op)
@@ -1167,7 +1170,9 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     raise RuntimeError("lost fixture identity")
                 original = self.overlays()
                 self.note(point=op, target=str(self.copy), tracks=self.read_tracks())
-                with self.parameter_editor(op):
+                # A recipe that reads the EQ or host rows opens the plug-in editor itself.
+                own = row and row["read"] in ("eq_gain", "eq_controls", "host_rows")
+                with nullcontext() if own else self.parameter_editor(op):
                     if row:
                         wrong, lost, before, after = self.row(row, states)
                         self.note(point=op, before=before, after=after, wrong=wrong, lost=lost)
@@ -1198,7 +1203,10 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 self.timing = None
                 if original is not None:
                     try:
-                        self.cleanup(original)
+                        try:
+                            self.cleanup(original)
+                        finally:
+                            self.adjustments.close()
                     except Exception as exc:
                         results[op] += " " + self.failure(exc)
                         reset = True

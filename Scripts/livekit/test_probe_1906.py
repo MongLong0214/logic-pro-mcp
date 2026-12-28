@@ -230,6 +230,7 @@ class BackgroundTests(TestCase):
     def test_normalized_send_level(self):
         self.assertEqual(probe.db("-6"), -6)
         self.assertEqual(probe.db("−6,0 dB"), -6)
+        self.assertEqual(probe.db("−∞"), float("-inf"))
         with self.assertRaises(ValueError):
             probe.db("-6 Hz")
 
