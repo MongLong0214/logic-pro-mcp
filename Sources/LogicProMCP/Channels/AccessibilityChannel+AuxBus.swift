@@ -135,7 +135,8 @@ extension AccessibilityChannel {
         auxDrawing(runtime: runtime, peers: peers, strips: { whole.strips(runtime: runtime) })
     }
 
-    static func auxDrawing(runtime: AXHelpers.Runtime, peers: AuxPeers = .init(), admittingUndrawn: Bool = false,
+    static func auxDrawing(runtime: AXHelpers.Runtime, peers: AuxPeers = .init(),
+                           isUndrawn: (AXUIElement, AuxBus.Strip) -> Bool = { _, _ in false },
                            onRefusal: ((String) -> Void)? = nil, strips: () -> [AXUIElement]?) -> AuxBus.Drawing? {
         guard let elements = strips(), !elements.isEmpty else { onRefusal?("elements_unreadable"); return nil }
         guard let routes = peers.routes(elements, runtime) else { onRefusal?("peer_changed"); return nil }
@@ -145,7 +146,7 @@ extension AccessibilityChannel {
         }
         for i in routes.indices {
             let route = routes[i]
-            guard route.complete || (admittingUndrawn && route.name?.isEmpty == false && AuxPeers.placeholder(route)) else {
+            guard route.complete || (route.name?.isEmpty == false && isUndrawn(elements[i], route)) else {
                 let field = route.name?.isEmpty != false ? "name" : (route.unknown.first ?? "sends")
                 onRefusal?("routes[\(i)].\(field)_unreadable"); return nil
             }
