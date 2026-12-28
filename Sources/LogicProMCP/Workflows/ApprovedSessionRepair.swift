@@ -2899,7 +2899,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             if restoring { writtenColors.remove(ref) } else { writtenColors.insert(ref) }
             if returned { return toolTextResult(HonestContract.encodeStateA(extras: extras)) }
         }
-        if !outcome.attempted && returned { return refused() }
+        if !outcome.verified { Log.info("Colour step ended: attempted=\(outcome.attempted) \(outcome.reason)", subsystem: "saga") }
+        if !outcome.attempted && returned {
+            return toolStateCResult(.staleTargetReference, hint: "The saved color target or original selection changed.",
+                                    extras: ["write_attempted": false, "reason": outcome.reason])
+        }
         return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras), isError: true)
     }
 
