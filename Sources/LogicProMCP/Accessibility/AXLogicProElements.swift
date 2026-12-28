@@ -965,7 +965,9 @@ enum AXLogicProElements {
 
     static func blockingDialogInfo(runtime: Runtime = .production) -> BlockingDialogInfo? {
         // Logic 13 shows Go To Position as a modal floating window. The writes are refused for it, so it is named here too.
-        blockingDialogTarget(runtime: runtime)?.info ?? dialogCensus(runtime: runtime).info
+        // Only a census with a recorder looks for that window.
+        blockingDialogTarget(runtime: runtime)?.info
+            ?? CensusRecorder.$current.withValue(CensusRecorder()) { dialogCensus(runtime: runtime).info }
     }
 
     /// A non-mutating terminal diagnostic for a blocking dialog. The dialog's
