@@ -2854,6 +2854,26 @@ extension AccessibilityChannel {
                 stoppingWhen: stop, requestedCandidates: requestedMixerCandidates, allView: allView, earlierStackStrip: earlierStackStrip)
         }
 
+        /// The held strip whose name is that of header `index`, when the name is unique among
+        /// the headers and among the strips and every name reads. Nomination only.
+        private func uniquelyNamedStrip(for index: Int) -> AXUIElement? {
+            guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
+            var names: [String] = []
+            for header in headers {
+                guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
+                    from: header, runtime: logic.ax) else { return nil }
+                names.append(name)
+            }
+            var labels: [String?] = []
+            for strip in strips {
+                guard case .success(let label) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: logic.ax)
+                else { return nil }
+                labels.append(label)
+            }
+            return Self.allViewCandidate(index: index, tracks: names, strips: labels, input: { _ in nil })
+                .map { strips[$0] }
+        }
+
         private func canExploreFromSelectedHeader() -> Bool {
             let stack = AXValueExtractors.extractTrackStackState(from: headers[expectedIndex], runtime: logic.ax)
             return stack.isStackHeader == false || stack.collapsed == true
@@ -2911,8 +2931,15 @@ extension AccessibilityChannel {
             } else {
                 guard !allView, !mixerFirst else { return refused("all_view_candidate_missing") }
                 let claimed = mixerSelectionByHeader.filter { $0.key != index }.map(\.value)
-                let free = strips.first { strip in available(strip) && !claimed.contains(where: { CFEqual($0, strip) }) }
-                guard let next = free ?? strips.first(where: available) else { return refused("no_candidate") }
+                func unclaimed(_ strip: AXUIElement) -> Bool {
+                    available(strip) && !claimed.contains(where: { CFEqual($0, strip) })
+                }
+                // Mixer order is not track order (Logic 13.0.1, 12-28): the first free strip
+                // belongs to another header. The name only picks the strip to try; the
+                // reciprocal header/child readback below is still the proof.
+                let named = uniquelyNamedStrip(for: index).flatMap { unclaimed($0) ? $0 : nil }
+                guard let next = named ?? strips.first(where: unclaimed) ?? strips.first(where: available)
+                else { return refused("no_candidate") }
                 heldCandidate = next
             }
             var candidate: AXUIElement { renewed(heldCandidate) }

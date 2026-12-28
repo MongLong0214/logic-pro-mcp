@@ -598,8 +598,11 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
                     }
                 }
             }
-            if let approved = self.approved, approved.hasMatchingNameGoals,
-               let source = self.inverseConsumed ? self.restored?.restoredSend?.source : self.change?.source,
+            let sendSource = self.inverseConsumed ? self.restored?.restoredSend?.source : self.change?.source
+            if let approved = self.approved, let sendSource {
+                approved.followSendSource(sendSource, restoring: self.inverseConsumed)
+            }
+            if let approved = self.approved, approved.hasMatchingNameGoals, let source = sendSource,
                !(await approved.renewNameAfterSend(source)) {
                 return .init(state: .stateB, writeBoundaryCrossed: true, detail: "Owned name continuity after Send is unverified")
             }

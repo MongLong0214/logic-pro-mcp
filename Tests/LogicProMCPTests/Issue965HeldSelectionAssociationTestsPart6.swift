@@ -1421,6 +1421,131 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    /// #971, 13.0.1, 12-28: Mixer order is not track order. With nothing nominated, the first
+    /// free strip belonged to another header and the challenge failed. A unique name picks the
+    /// strip to try; the reciprocal header/child readback still decides each pair.
+    @Test("Logic 13 Tracks-view Mixer fallback first tries the strip that carries the header's unique name",
+          arguments: [true, false])
+    func mixerFallbackTriesTheUniquelyNamedStrip(unique: Bool) async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        let owner = [0, 2, 3, 1]
+        configureTracksViewMixerOrder(f) { owner[$0] }
+        for strip in f.strips.indices {
+            let name = unique ? "Take \(owner[strip])" : (owner[strip] < 2 ? "Twin" : "Take \(owner[strip])")
+            f.builder.setAttribute(f.headers[owner[strip]], kAXTitleAttribute as String, name)
+            f.builder.setAttribute(f.builder.element(f.nameFieldID(strip)), kAXValueAttribute as String, name)
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true)
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            if unique {
+                #expect(written == [3, 1, 2, 0], "One named write per challenge, then the exact original inverse")
+                #expect(pairs.count == 4)
+                for strip in f.strips.indices {
+                    #expect(pairs.filter { CFEqual($0.track.header, f.headers[owner[strip]])
+                        && CFEqual($0.strip.strip, f.strips[strip]) }.count == 1)
+                }
+                #expect(association.effects.reason == nil)
+            } else {
+                // A repeated name nominates nothing: the old first free strip selects header 2, not 1.
+                #expect(written == [1, 0], "The refused challenge makes one write, then the exact original inverse")
+                #expect(pairs.isEmpty)
+                #expect(association.effects.reason == "association_selection_unverified")
+            }
+            #expect(association.effects.restoration == "restored")
+            #expect(selectedHeaders(f) == [true, false, false, false])
+        }
+    }
+
+    /// #971, 13.0.1, 12-28: name + Send + new-Aux Output. The verified Send drew the source strip
+    /// again, and the Send receipt, the Output before-read and the name's undo still held the
+    /// retired strip. Each later step continues from the renewal of exactly the source it holds.
+    @Test("A later repair step continues from the Send's renewal of its held source, and only from that")
+    func laterStepContinuesFromTheVerifiedSendRenewal() throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        configureTracksViewMixerOrder(f) { $0 }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "project.apply_session_repair"))
+        defer { gate.release(claim) }
+        try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let logic = f.logic()
+            let scope = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: logic, expectedProject: nil, requiresProjectReference: false))
+            typealias Pair = AccessibilityChannel.HeldSelectionAssociation.Pair
+            func binding(_ strip: AXUIElement) -> AXMixerStripBinding.Binding {
+                .init(window: f.window, mixer: f.mixer, strip: strip, document: scope.document)
+            }
+            func track(_ header: Int) -> AXTrackBinding.Binding {
+                .init(window: f.window, header: f.headers[header], document: scope.document, runtime: logic)
+            }
+            func renewal(_ from: Pair, to strip: AXUIElement) -> AccessibilityChannel.OriginalHeaderSourceRenewal {
+                .init(pair: .init(track: from.track, strip: binding(strip)), index: 1,
+                      original: from.strip, originalTrack: from.track, observation: scope)
+            }
+            let captured = Pair(track: track(1), strip: binding(f.strips[1]))
+            let drawn = f.builder.element(1_971_501), restored = f.builder.element(1_971_502)
+            let forward = renewal(captured, to: drawn)
+            // The captured strip is retired: the old comparison with the captured pair refused here.
+            #expect(!forward.pair.strip.matches(captured.strip))
+            let held = try #require(ApprovedSessionRepair.continuedSource(captured, by: forward))
+            #expect(CFEqual(held.strip.strip, drawn) && held.track.matches(captured.track))
+            // The Send's after-read sees the same renewal once it is held.
+            #expect(ApprovedSessionRepair.continuedSource(held, by: forward) != nil)
+            // The Send's undo draws the strip again; the name's undo starts from there.
+            let inverse = renewal(held, to: restored)
+            #expect(ApprovedSessionRepair.continuedSource(held, by: inverse).map { CFEqual($0.strip.strip, restored) } == true)
+            // A renewal of a strip no longer held, or of another header, hands on nothing.
+            #expect(ApprovedSessionRepair.continuedSource(.init(track: track(1), strip: binding(restored)), by: forward) == nil)
+            let foreign = renewal(Pair(track: track(2), strip: binding(f.strips[2])), to: drawn)
+            #expect(ApprovedSessionRepair.continuedSource(captured, by: foreign) == nil)
+        }
+    }
+
+    /// The hand-over after a verified Send does not depend on a name goal: a Send + Output plan
+    /// without a rename carries the Output footprint (`held`) on to the Send's renewal as well.
+    @Test("A Send + Output plan without a name carries its Output source on to the Send's renewal")
+    func sendThenOutputWithoutANameFollowsTheSendRenewal() throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        configureTracksViewMixerOrder(f) { $0 }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "project.apply_session_repair"))
+        defer { gate.release(claim) }
+        try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let logic = f.logic()
+            let scope = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: logic, expectedProject: nil, requiresProjectReference: false))
+            let track = AXTrackBinding.Binding(window: f.window, header: f.headers[1], document: scope.document, runtime: logic)
+            func binding(_ strip: AXUIElement) -> AXMixerStripBinding.Binding {
+                .init(window: f.window, mixer: f.mixer, strip: strip, document: scope.document)
+            }
+            let output = AccessibilityChannel.HeldSelectionAssociation.Pair(track: track, strip: binding(f.strips[1]))
+            let drawn = f.builder.element(1_971_511), restored = f.builder.element(1_971_512)
+            let send = AccessibilityChannel.OriginalHeaderSourceRenewal(pair: .init(track: track, strip: binding(drawn)),
+                index: 1, original: output.strip, originalTrack: track, observation: scope)
+            let next = try #require(ApprovedSessionRepair.laterStepSource(held: output, outputFirst: false, by: send))
+            #expect(CFEqual(next.strip.strip, drawn), "the Output step routes from the strip the Send drew")
+            let undo = AccessibilityChannel.OriginalHeaderSourceRenewal(pair: .init(track: track, strip: binding(restored)),
+                index: 1, original: next.strip, originalTrack: track, observation: scope)
+            #expect(ApprovedSessionRepair.laterStepSource(held: next, outputFirst: false, by: undo)
+                .map { CFEqual($0.strip.strip, restored) } == true, "the Output undo follows the Send undo")
+            #expect(ApprovedSessionRepair.laterStepSource(held: output, outputFirst: false, by: undo) == nil,
+                    "the undo of a strip no longer held hands on nothing")
+            #expect(ApprovedSessionRepair.laterStepSource(held: nil, outputFirst: false, by: send) == nil,
+                    "a plan without an Output footprint has nothing to carry on")
+            #expect(ApprovedSessionRepair.laterStepSource(held: output, outputFirst: true, by: send) == nil,
+                    "an Output that ran first takes the Send reading over at its own after-read")
+        }
+    }
+
     /// The Mixer write lands in two host turns: `first` immediately, the rest of
     /// header/child/focus after `delay`. Logic 13 was observed to leave the
     /// selection on a challenge header when the loop read the first turn alone.

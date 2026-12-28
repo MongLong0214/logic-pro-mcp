@@ -2221,6 +2221,36 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return await renewNameAfterRouting(source, reference: task.reference, pair: task.pair)
     }
 
+    /// After every verified Send of this plan, forward or undo, with or without a name goal.
+    /// A Send write draws its strip again (13.0.1, 12-28): the later Output step and the reads
+    /// compensation uses start from this renewal, never from the strip it retired.
+    func followSendSource(_ source: AccessibilityChannel.OriginalHeaderSourceRenewal, restoring: Bool) {
+        guard let pair = Self.laterStepSource(held: nameFootprintTask.map { outputPair ?? $0.pair },
+                outputFirst: requiresCombinedOutputSendHandoff, by: source) else { return }
+        outputPair = pair; outputRenewal = source; outputProof = source.observation
+        // The restored Send is the captured one again; its forward change no longer describes the strip.
+        if restoring { allocationSend = nil }
+    }
+
+    /// `held` is nil when the plan has no Output footprint to carry on. An Output that ran
+    /// before the Send takes the Send's reading over at its own after-read (`retainCombinedSendRead`).
+    static func laterStepSource(held: AccessibilityChannel.HeldSelectionAssociation.Pair?, outputFirst: Bool,
+                                by source: AccessibilityChannel.OriginalHeaderSourceRenewal)
+        -> AccessibilityChannel.HeldSelectionAssociation.Pair? {
+        guard let held, !outputFirst else { return nil }
+        return continuedSource(held, by: source)
+    }
+
+    /// The source a later step starts from after a routing write renewed `held`: that
+    /// renewal's pair, when it renews exactly `held` (or already is it). Nothing otherwise.
+    static func continuedSource(_ held: AccessibilityChannel.HeldSelectionAssociation.Pair,
+                                by source: AccessibilityChannel.OriginalHeaderSourceRenewal)
+        -> AccessibilityChannel.HeldSelectionAssociation.Pair? {
+        guard source.originalTrack.matches(held.track), source.pair.track.matches(held.track),
+              source.original.matches(held.strip) || source.pair.strip.matches(held.strip) else { return nil }
+        return source.pair
+    }
+
     func renewNameAfterInput(_ source: AccessibilityChannel.OriginalHeaderSourceRenewal) async -> Bool {
         guard let task = inputTask else { return false }
         if let goal = changedNameGoals.first, nameExecutions[goal.reference]?.ran != true {
@@ -4120,9 +4150,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
 
     func retainSendBeforeAllocation(_ change: AccessibilityChannel.ChangedSendObservation) -> Bool {
         guard let output = outputTask, output.creationBus != nil else { return true }
+        // The Send write retired the captured strip; its renewal continues the held source.
         guard let send = sendTask, !outputAttempted, change.checkedBefore == send.before,
               change.checkedAfter == send.desired, change.control.ordinal == send.ordinal,
-              change.source.pair.track.matches(output.pair.track), change.source.pair.strip.matches(output.pair.strip),
+              Self.continuedSource(outputPair ?? output.pair, by: change.source) != nil,
               change.permits(runtime: output.pair.track.runtime),
               AccessibilityChannel.ChangedSendObservation.protectedSlots(change.footprint, ordinal: send.ordinal)
                 == AccessibilityChannel.ChangedSendObservation.protectedSlots(send.footprint, ordinal: send.ordinal)
@@ -4206,8 +4237,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               let sampled = AccessibilityChannel.readChannelStrips(from: mapped, runtime: task.pair.track.runtime,
                   window: task.pair.strip.window, mixer: task.pair.strip.mixer, readingScalarHelp: false,
                   stoppingWhen: { !OperationTraceContext.canPrepareMenu }), sampled.count == rows.count else { return false }
+        // An earlier verified step of this plan may have drawn the source again.
+        let source = (outputPair ?? task.pair).strip.strip
         return rows.indices.allSatisfy { i in
-            guard let owner = rows[i].physicalBinding, !original || CFEqual(owner.strip, mapped[i]) else { return false }
+            guard let owner = rows[i].physicalBinding,
+                  !original || CFEqual(owner.matches(task.pair.strip) ? source : owner.strip, mapped[i]) else { return false }
             let expectedName: String?
             if owner.matches(task.pair.strip), let goal = changedNameGoals.first {
                 guard let proof = nameExecutions[goal.reference]?.inverse,
@@ -4290,9 +4324,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   await journal.record(for: key) == nil else { return refused("preview_journal") }
             let preview = AuxBus.Execution(session: session, request: AuxBus.digest(data), journal: journal, key: key)
             let params = ["via": "output", "bus": String(bus)]
+            // The verified Send before this step drew the source again; route from that strip.
+            let source = (outputPair ?? task.pair).strip
             let reading = await AuxBus.$execution.withValue(preview) {
                 await ApprovedSessionRepair.$current.withValue(self) {
-                    await AXMixerStripBinding.$current.withValue(task.pair.strip) {
+                    await AXMixerStripBinding.$current.withValue(source) {
                         await AccessibilityChannel.ensureAuxBus(params: params, runtime: runtime)
                     }
                 }
@@ -4312,7 +4348,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             result = await MixerDispatcher.auxRequest("ensure_aux_bus_verified", approved, journal,
                 projectEpoch: registryProjectEpoch) {
                 await ApprovedSessionRepair.$current.withValue(self) {
-                    await AXMixerStripBinding.$current.withValue(task.pair.strip) {
+                    await AXMixerStripBinding.$current.withValue(source) {
                         await OperationTraceWriteBoundaryArm.armed(OperationTraceContext.current?.traceID) {
                             toolTextResult(await AccessibilityChannel.ensureAuxBus(params: params, runtime: runtime))
                         }
