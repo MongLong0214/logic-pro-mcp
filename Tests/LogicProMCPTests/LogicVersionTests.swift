@@ -18,7 +18,8 @@ struct LogicVersionTests {
         } else {
             #expect(!usesLogic13)
         }
-        #expect(!permitsEventList)
+        // Build 7801.111.1 is the measured 13.0.1; the same build number with another version is no host we ran.
+        #expect(permitsEventList == (version == "13.0.1"))
         if ["13.0", "13.0.1", "13.1"].contains(version) {
             #expect(supportsOSC)
             #expect(permitsEdit)
