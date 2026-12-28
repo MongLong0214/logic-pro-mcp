@@ -226,7 +226,10 @@ def alignment(s, live, folder, score, recover, passed):
         report = trip.aligned_export(aligned, plan, after, titles=titles)
         require(trip.events(after)[1] == [(0, 500000), (3840, 600000)], "wrong_transition")
         require(midi._in_force(trip.events(after)[2]) == [(0, 4, 4), (3840, 6, 8)], "wrong_meter_tick")
-        require(locales.read_headers(s) == headers and locales.positions(s) == markers, "layout_changed")
+        now = locales.read_headers(s), locales.positions(s)
+        s.trace("layout", headers=headers, headers_now=now[0], markers=markers, markers_now=now[1])
+        require(now[0] == headers, "headers_changed")
+        require(now[1] == markers, "markers_changed")
         s.close()
         saved = s.music_reader(output)
         original = s.binding_copy.music
