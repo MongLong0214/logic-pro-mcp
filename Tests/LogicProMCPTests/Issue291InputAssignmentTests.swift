@@ -64,6 +64,56 @@ struct Issue291InputAssignmentTests {
         }
     }
 
+    /// #971, Logic 13.0.1, 12-28: strip 1 belonged to track 29. A renewal that names no peers
+    /// walked on to a strip of another header and lost the source; one that names it does not.
+    @Test("A source renewal asks for its own header, not for every header in an unordered Mixer",
+          arguments: [false, true])
+    func sourceRenewalDoesNotWalkAnUnorderedMixer(everyHeader: Bool) async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(withViewport: true, fourTracks: true)
+        defer { f.removeBundle() }
+        let b = f.builder
+        b.setFrame(f.mixer, x: 0, y: 313, width: 240, height: 750)
+        for (i, strip) in f.strips.enumerated() {
+            b.setFrame(strip, x: CGFloat(i) * 73 - 73, y: 313, width: 73, height: 750)
+        }
+        b.setAttribute(f.headers[1], kAXTitleAttribute as String, "Peer")
+        b.setAttribute(b.element(f.nameFieldID(3)), kAXValueAttribute as String, "Peer")
+        f.fault = "no_op"
+        b.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        f.mixerSelection = { candidate in
+            guard let slot = f.strips.firstIndex(where: { CFEqual($0, candidate) }),
+                  let landed = [0: 2, 1: 0, 2: 3, 3: 1][slot] else { return false }
+            for (i, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, i == landed)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+            return true
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "mixer.set_output_verified"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let runtime = f.logic()
+            let source = AccessibilityChannel.HeldSelectionAssociation.Pair(
+                track: .init(window: f.window, header: f.headers[0], document: f.bundle.absoluteString, runtime: runtime),
+                strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[1], document: f.bundle.absoluteString))
+            let result = await AccessibilityChannel.renewSourceThroughOriginalHeader(source, original: source.strip,
+                runtime: runtime, sourceDisposition: .survivingOriginal,
+                observingPeerHeaders: everyHeader ? nil : [source.track])
+            if everyHeader {
+                #expect(result.source == nil)
+            } else {
+                let renewed = try #require(result.source, "\(result.effects)")
+                #expect(renewed.pair.strip.matches(source.strip))
+                #expect(f.mixerSelectionWrites.count == 2)
+            }
+            #expect(result.effects.restoration == "restored")
+        }
+    }
+
     final class Fixture: @unchecked Sendable {
         let f: Issue291PhysicalStripReferenceTests.Fixture
         var input: AXUIElement
