@@ -160,7 +160,7 @@ enum OutputAssignment: Equatable, Sendable {
     /// ascending. A mono entry (`Output 3`) is not a pair and does not parse.
     static func pairPorts(ofRuntimeLabel label: String) -> (Int, Int)? {
         let candidate = label.trimmingCharacters(in: .whitespacesAndNewlines)
-        for member in AXLocalePolicy.outputPopupOutputSubmenuTitle.labels {
+        for member in AXLocalePolicy.outputPopupOutputSubmenuTitle.labels + AXLocalePolicy.outputSlotShortTitle.labels {
             guard let range = candidate.range(of: member, options: [.anchored, .caseInsensitive]) else {
                 continue
             }

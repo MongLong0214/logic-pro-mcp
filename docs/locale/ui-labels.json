@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 189, "unmeasured": 1, "retired": 1, "not_measured_on_current": 376},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 192, "unmeasured": 1, "retired": 1, "not_measured_on_current": 376},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 2, "retired": 1, "not_measured_on_current": 377},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 2, "retired": 1, "not_measured_on_current": 376},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 2, "retired": 1, "not_measured_on_current": 377},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 3, "retired": 1, "not_measured_on_current": 377},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 11, "retired": 1, "not_measured_on_current": 377},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 10, "retired": 1, "not_measured_on_current": 377},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 2, "retired": 1, "not_measured_on_current": 377},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 13, "retired": 1, "not_measured_on_current": 377}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 189, "unmeasured": 2, "retired": 1, "not_measured_on_current": 377},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 193, "unmeasured": 1, "retired": 1, "not_measured_on_current": 377},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 3, "retired": 1, "not_measured_on_current": 378},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 3, "retired": 1, "not_measured_on_current": 377},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 2, "retired": 1, "not_measured_on_current": 378},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 3, "retired": 1, "not_measured_on_current": 378},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 12, "retired": 1, "not_measured_on_current": 378},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 11, "retired": 1, "not_measured_on_current": 378},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 3, "retired": 1, "not_measured_on_current": 378},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 14, "retired": 1, "not_measured_on_current": 378}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -3469,6 +3469,14 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
    "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "zh-CN": "superseded"}
+  },
+  "outputSlotShortTitle": {
+   "canonical": "Out",
+   "variants": ["출력", "アウト", "Salida", "Sortie", "In uscita", "出", "縮小"],
+   "rationale": "The short form of a physical output pair on a channel strip's output slot, measured live on",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "derived", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "derived", "fr-FR": "derived", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
+   "coverage_derived": {"ko-KR": "niblabels:ko:ships_up_to_case:출력", "es-ES": "niblabels:es:ships_up_to_case:Salida", "fr-FR": "niblabels:fr:ships_up_to_case:Sortie"}
   },
   "patchBrowserAdd": {
    "canonical": "Add location, collection or smart search",
