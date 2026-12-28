@@ -24,9 +24,14 @@ extension AccessibilityChannel {
 
         init?(runtime: AXLogicProElements.Runtime) {
             guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
-                  case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
-                  case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime)
+                  case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime)
             else { return nil }
+            // This look comes before the capture has retained anything. Reading Help here moved the focus.
+            let outer = AXHelpers.HelpReadGuard.current
+            let lookup = AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { outer?.stopped == true })) {
+                AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime)
+            }
+            guard case .found(let mixer) = lookup else { return nil }
             self.window = window; self.mixer = mixer; self.document = document
         }
 
