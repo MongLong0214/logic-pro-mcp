@@ -283,13 +283,17 @@ extension SavedTrackColor {
         }
     }
 
+    /// View > Colors, or the item of the Window menu, which 13.0.1 no longer has.
     static func colorsMenuItem(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
-        guard case .found(let item) = AXLogicProElements.menuItemRead(
-            labelPath: [AXLocalePolicy.windowMenuBar, AXLocalePolicy.trackColorWindow], runtime: runtime),
-              AXHelpers.getIdentifier(item, runtime: runtime.ax) == "globalMenuItemCall:",
-              AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime.ax) as Bool? == true
-        else { return nil }
-        return item
+        for path in [[AXLocalePolicy.viewMenuBar, AXLocalePolicy.colorsWindowMenuItem],
+                     [AXLocalePolicy.windowMenuBar, AXLocalePolicy.trackColorWindow]] {
+            guard case .found(let item) = AXLogicProElements.menuItemRead(labelPath: path, runtime: runtime),
+                  AXHelpers.getIdentifier(item, runtime: runtime.ax) == "globalMenuItemCall:",
+                  AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: runtime.ax) as Bool? == true
+            else { continue }
+            return item
+        }
+        return nil
     }
 
     static func pressSwatch(_ index: Int, authorize: () throws -> Void, willClick: () -> Void) throws {

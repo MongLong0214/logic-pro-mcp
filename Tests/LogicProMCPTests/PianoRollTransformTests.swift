@@ -1148,3 +1148,39 @@ extension PianoRollTransformTests {
     }
 }
 #endif
+
+/// Logic moves a number of the Event List by one step per write (13.0.1): 100 stood at 99 after a write of 91.
+@Suite("#303: a note edit reaches its value step by step")
+struct EventListStepwiseWriteTests {
+    @Test(arguments: [(100, 91, 91, 9), (91, 100, 100, 9), (100, 99, 99, 1), (127, 1, 1, 126)])
+    func repeatedWritesArrive(from: Int, to wanted: Int, ends: Int, writes expected: Int) {
+        var value = Int64(from), writes = 0
+        let taken = EventListReadbackCollector.stepToward(Int64(wanted), read: { value }, write: {
+            writes += 1
+            value += (Int64(wanted) - value).signum()
+            return true
+        }, pause: {})
+        #expect(taken && value == Int64(ends) && writes == expected)
+    }
+
+    @Test("a value that lands at once needs one write; one that stands still or goes away is not chased")
+    func stopsWhenNothingComesNearer() {
+        var value: Int64 = 100, writes = 0
+        func run(_ step: @escaping () -> Void) -> Bool {
+            (value, writes) = (100, 0)
+            return EventListReadbackCollector.stepToward(91, read: { value }, write: { writes += 1; step(); return true }, pause: {})
+        }
+        #expect(run { value = 91 } && writes == 1)
+        #expect(run {} && writes == 1 && value == 100)
+        #expect(run { value += 1 } && writes == 1)
+        #expect(!EventListReadbackCollector.stepToward(91, read: { 100 }, write: { false }, pause: {}))
+    }
+
+    @Test("a cancelled edit writes no further step")
+    func cancelledEditStops() {
+        var value: Int64 = 100, writes = 0
+        _ = EventListReadbackCollector.stepToward(91, read: { value }, write: { writes += 1; value -= 1; return true },
+                                                  pause: {}, stopped: { writes == 3 })
+        #expect(writes == 3 && value == 97)
+    }
+}

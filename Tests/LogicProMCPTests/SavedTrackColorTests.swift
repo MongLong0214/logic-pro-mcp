@@ -338,6 +338,10 @@ struct SavedTrackColorTests {
                 #expect(CFEqual(found, item))
             }
         }
+        // 13.0.1 has it under View and no longer under Window.
+        ax.setAttribute(window, kAXTitleAttribute as String, AXLocalePolicy.viewMenuBar.canonical)
+        ax.setAttribute(item, kAXTitleAttribute as String, AXLocalePolicy.colorsWindowMenuItem.canonical)
+        #expect(SavedTrackColor.colorsMenuItem(runtime: runtime).map { CFEqual($0, item) } == true)
         ax.setAttribute(item, kAXEnabledAttribute as String, false)
         #expect(SavedTrackColor.colorsMenuItem(runtime: runtime) == nil)
         ax.setAttribute(item, kAXEnabledAttribute as String, true)
