@@ -2419,7 +2419,7 @@ extension AccessibilityChannel {
         // The Order of a cut band is a menu in the Controls view, so only that one still needs the Editor view.
         let byRow = ControlSelection.backgroundTrackWrite(runtime)
             && params["parameter"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "order"
-        return await AXLogicProElements.$findsSlidersByRow.withValue(byRow) {
+        return await AXLogicProElements.$rowSliders.withValue(byRow ? .init() : nil) {
             await defaultVerifiedParameterWrite(
                 operation: "logic_plugins.set_eq_band_verified",
                 params: params,
@@ -3096,7 +3096,7 @@ extension AccessibilityChannel {
             guard let count = logicOwnedPopupMenuWindowCount(runtime: runtime) else { return .popupCountUnavailable }
             return count == 0 ? .noPopupObserved : .couldNotDismiss(initialPopupCount: count, remainingPopupCount: count)
         }
-        let result = await AXLogicProElements.$findsSlidersByRow.withValue(ControlSelection.backgroundTrackWrite(runtime)) {
+        let result = await AXLogicProElements.$rowSliders.withValue(ControlSelection.backgroundTrackWrite(runtime) ? .init() : nil) {
             await performVerifiedParameterAccess(
                 operation: operation, referenceParams: params, track: track, insert: insert,
                 pluginID: pluginID, paramKey: "low_shelf_frequency", paramAlias: "eight_band_state",
