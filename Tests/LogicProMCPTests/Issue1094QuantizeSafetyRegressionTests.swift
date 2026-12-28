@@ -582,7 +582,8 @@ struct Issue1094QuantizeSafetyRegressionTests {
         f.failingChildren = cell
         let result = await f.run()
         // Anywhere else an element that does not read still stops the command.
-        #expect(result.isSuccess == (role != kAXGroupRole as String), "\(result.message)")
+        let ours = role != kAXGroupRole as String
+        if ours { #expect(result.isSuccess, "\(result.message)") } else { #expect(!result.isSuccess, "\(result.message)") }
         #expect(f.leafPresses == (role != kAXGroupRole as String ? 1 : 0))
     }
 
@@ -612,7 +613,8 @@ struct Issue1094QuantizeSafetyRegressionTests {
         f.b.setAttribute(f.items[1], kAXEnabledAttribute as String, kind == "enabled")
         if kind == "identified" { f.b.setAttribute(f.items[1], "AXIdentifier", "1/32 Note") }
         let result = await f.run()
-        #expect(result.isSuccess == (kind == "separator"), "\(result.message)")
+        let ours = kind == "separator"
+        if ours { #expect(result.isSuccess, "\(result.message)") } else { #expect(!result.isSuccess, "\(result.message)") }
         #expect(f.leafPresses == (kind == "separator" ? 1 : 0))
         #expect(f.currentValue == (kind == "separator" ? "1/16 Note" : "Off"))
     }

@@ -189,6 +189,42 @@ extension AccessibilityChannel {
             mixerSelectionByHeader = mixerSelectionByHeader.mapValues(renewed)
         }
 
+        /// The names of the held strips, when an inspection read them from these same elements.
+        private var censusLabels: [String]?
+
+        func retainCensusLabels(_ rows: [ChannelStripState]) {
+            guard censusLabels == nil, rows.count == strips.count, zip(rows, strips).allSatisfy({ row, strip in
+                row.physicalBinding?.matches(.init(window: window, mixer: mixer, strip: strip, document: document)) == true
+            }) else { return }
+            let labels = zip(rows, strips).compactMap { row, strip in
+                row.name ?? (AXLogicProElements.isMasterStrip(strip, runtime: logic.ax) ? "" : nil)
+            }
+            if labels.count == strips.count { censusLabels = labels }
+        }
+
+        func retainCensusLabels(from prior: HeldSelectionAssociation) {
+            guard censusLabels == nil, let labels = prior.censusLabels, CFEqual(prior.window, window),
+                  CFEqual(prior.mixer, mixer), prior.document.utf8.elementsEqual(document.utf8),
+                  Self.same(prior.strips, strips) else { return }
+            censusLabels = labels
+        }
+
+        // owned() has proved this app, window, document, rail and Mixer path before the
+        // strips, and reads the document again after them. A strip binding held outside
+        // keeps its retired element, so it still has to be renewed before any use.
+        private func adoptRedrawnCensus(_ current: [AXUIElement]) {
+            guard let censusLabels, AXMixerStripBinding.isRedraw(current, of: strips, labels: censusLabels,
+                runtime: logic.ax) else { return }
+            let replaced = strips.indices.filter { !CFEqual(strips[$0], current[$0]) }
+            retiredStrips += replaced.map { (element: strips[$0], index: $0) }
+            strips = current
+            expectedFocus = renewed(expectedFocus)
+            originalSelectedChild = originalSelectedChild.map(renewed)
+            expectedSelectedChild = expectedSelectedChild.map(renewed)
+            mixerSelectionByHeader = mixerSelectionByHeader.mapValues(renewed)
+            Log.info("Held Mixer census redrawn: count=\(strips.count), replaced=\(replaced), names and order equal", subsystem: "ax")
+        }
+
         private func beginDiagnosticStep(_ step: String) {
             diagnosticStep = step
             diagnosticSelectionBefore = diagnosticSelectionCount()
@@ -739,6 +775,7 @@ extension AccessibilityChannel {
                         return false
                     }
                     if !Self.same(strips, current.strips) { adoptSelectedStrip(current.strips) }
+                    if !Self.same(strips, current.strips) { adoptRedrawnCensus(current.strips) }
                     guard Self.same(strips, current.strips) else {
                         let missing = strips.indices.filter { index in
                             !current.strips.contains { CFEqual(strips[index], $0) }
@@ -1032,7 +1069,8 @@ extension AccessibilityChannel {
             retainedTrackBindings?.forEach { $0.exposure?.observeHeaders(currentHeaders) }
             guard Self.same(headers, currentHeaders),
                   let current = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax),
-                  Self.same(strips, current.strips), owned(ownedPopup: ownedPopup),
+                  // owned() binds a redraw of the same strips; the given binding is then no member.
+                  owned(ownedPopup: ownedPopup), Self.same(strips, current.strips),
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                 lost = true; return nil
             }

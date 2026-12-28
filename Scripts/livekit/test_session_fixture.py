@@ -523,31 +523,49 @@ class SessionFixtureTests(unittest.TestCase):
             self.assertEqual(probe.seed_wrong_send(it, dict(buses=[1, 2])), 2)
         read.assert_called_once_with(it, "whole_project")
 
-    def test_flat_focus_accepts_only_the_selected_headers_own_name_field(self):
-        from probe_971 import flat_name_focused
+    def focus_live(self, lands=True, group_role="AXGroup"):
         live = Mock()
-        live.ax.children.return_value = ["name"]
-        live.get.side_effect = lambda e, k: {"AXDescription": "A", "AXRole": "AXTextField",
-                                             "AXParent": "header"}[k]
-        self.assertTrue(flat_name_focused(live, "header", "A", "name"))
-        self.assertFalse(flat_name_focused(live, "header", "A", "editor"))
-        self.assertFalse(flat_name_focused(live, "other", "A", "name"))
-        self.assertFalse(flat_name_focused(live, "header", "B", "name"))
+        live.L.LOGIC_BUNDLE = live.front.return_value = "logic"
+        live.content_area.return_value = "content"
+        parents = dict(content="scroll", scroll="split", split="tracks", tracks=None, field="header")
+        roles = dict(scroll="AXScrollArea", split="AXSplitGroup", tracks=group_role, field="AXTextField", header="AXLayoutItem")
+        focus = ["field"]
+        live.ax.set.side_effect = lambda e, k, v: focus.__setitem__(0, e) if lands else None
+        app = dict(AXMainWindow="window")
+        live.app.return_value = "app"
+        live.get.side_effect = lambda e, k: (focus[0] if k == "AXFocusedUIElement" else app.get(k)) if e == "app" else (
+            parents.get(e) if k == "AXParent" else roles.get(e) if k == "AXRole" else None)
+        return live
 
-    def test_flat_header_accepts_only_its_own_unique_name_or_background(self):
-        from probe_971 import flat_header_hit
-        live = Mock()
-        live.ax.children.return_value = ["button", "field"]
-        live.get.side_effect = lambda e, k: ("A" if k == "AXDescription" else
-                                            "AXButton" if e == "button" else "AXTextField")
-        live.ax.frame.return_value = (10, 210, 60, 20)
-        rect = (0, 200, 325, 65)
-        hit = lambda app, x, y, out: (0, "field" if (x, y) == (40, 220) else "button")
-        self.assertEqual(flat_header_hit(live, hit, "header", rect, "A"), ((40, 220), "field"))
-        with self.assertRaisesRegex(RuntimeError, "AXButton"):
-            flat_header_hit(live, hit, "header", rect, "B")
-        with self.assertRaisesRegex(RuntimeError, "AXTextField"):
-            flat_header_hit(live, Mock(return_value=(0, "other")), "header", rect, "A")
+    def test_flat_focus_goes_to_the_tracks_group_not_to_a_header_field(self):
+        import probe_971 as probe
+        live, before = self.focus_live(), dict(selected=[1])
+        with patch.object(probe, "owned", return_value="window"), patch.object(probe, "observe", return_value=before):
+            probe.focus_tracks_area(live, before)
+        live.ax.set.assert_called_once_with("tracks", "AXFocused", True)
+        self.assertTrue(live.note.call_args.kwargs["tracks_focus"]["landed"])
+
+    def test_flat_focus_that_stays_in_a_text_field_is_refused_and_recorded(self):
+        import probe_971 as probe
+        live, before = self.focus_live(lands=False), dict(selected=[1])
+
+        def once(predicate, what):
+            if not predicate():
+                raise RuntimeError(what)
+
+        with patch.object(probe, "owned", return_value="window"), patch.object(probe, "observe", return_value=before), \
+                patch.object(probe, "wait_for", side_effect=once), self.assertRaisesRegex(RuntimeError, "Tracks area focus"):
+            probe.focus_tracks_area(live, before)
+        self.assertIn("AXTextField", live.note.call_args.kwargs["tracks_focus"]["focus"])
+        with patch.object(probe, "owned", return_value="window"), self.assertRaisesRegex(RuntimeError, "Tracks group missing"):
+            probe.focus_tracks_area(self.focus_live(group_role="AXSplitGroup"), before)
+
+    def test_flat_focus_refuses_when_the_selection_moved(self):
+        import probe_971 as probe
+        with patch.object(probe, "owned", return_value="window"), \
+                patch.object(probe, "observe", return_value=dict(selected=[2])), \
+                self.assertRaisesRegex(RuntimeError, "changed selection"):
+            probe.focus_tracks_area(self.focus_live(), dict(selected=[1]))
 
     def test_flat_focus_preparation_replans_once_with_fresh_snapshot(self):
         import probe_971 as probe
@@ -561,7 +579,7 @@ class SessionFixtureTests(unittest.TestCase):
         blocked = dict(executable=False, reasons=["mixer_focus_would_be_retired"])
         with patch.object(probe, "owned"), patch.object(probe, "rail_access"), \
                 patch.object(probe, "observe", return_value=dict(tracks=names)), \
-                patch.object(probe, "focus_selected_header") as focus, \
+                patch.object(probe, "focus_tracks_area") as focus, \
                 patch.object(probe, "call", side_effect=[report, blocked, dict(report, snapshot_id="fresh"), blocked]) as calls, \
                 self.assertRaisesRegex(RuntimeError, "mixer_focus_would_be_retired"):
             probe.presentation(live, Mock(), dict(flat_names=names))

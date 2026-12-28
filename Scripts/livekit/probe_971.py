@@ -4,7 +4,7 @@ import queue
 import time
 import uuid
 
-from session_fixture import header_visible, rail_access, select_track, wait_for
+from session_fixture import rail_access, select_track, wait_for
 
 from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, reply_summary, restored_baseline, run
 
@@ -81,74 +81,36 @@ def wrong_route(it, check, info):
         check(point, after == dict(before, strips=expected), after["strips"])
 
 
-def flat_header_hit(it, hit, header, rect, name):
-    x, y, w, h = rect
-    points = [(x+w*u, y+h*v) for v in (.25, .5, .75) for u in (.65, .45, .8, .3)]
-    names = [e for e in it.ax.children(header) if it.get(e, "AXRole") == "AXTextField"
-             and it.get(e, "AXDescription") == name]
-    if len(names) == 1 and it.ax.frame(names[0]):
-        a, b, c, d = it.ax.frame(names[0])
-        if x <= a+c/2 < x+w and y <= b+d/2 < y+h:
-            points.append((a+c/2, b+d/2))
-    hits = []
-    for point in points:
-        status, element = hit(it.app(), *point, None)
-        hits.append((point, status, it.get(element, "AXRole") if element else None))
-        if status == 0 and element is not None and (element == header or names == [element]):
-            return point, element
-    raise RuntimeError(f"no Flat header or name hit in {rect}: {hits}")
+def tracks_group(it, window):
+    # The product's own way (AccessibilityChannel+EditCommands.tracksAreaGroup).
+    above = it.get(it.content_area(window), "AXParent")
+    for _ in range(6):
+        if above is None or it.get(above, "AXRole") == "AXGroup":
+            break
+        above = it.get(above, "AXParent")
+    if above is None or it.get(above, "AXRole") != "AXGroup":
+        raise RuntimeError("Tracks group missing")
+    return above
 
 
-def flat_name_focused(it, header, name, focus):
-    if focus is None or not name:
-        return False
-    fields = [e for e in it.ax.children(header) if it.get(e, "AXRole") == "AXTextField"
-              and it.get(e, "AXDescription") == name]
-    return fields == [focus] and it.get(focus, "AXParent") == header
-
-
-def focus_selected_header(it, baseline):
-    # As in probe_305, accept only the header or its own unique name field.
-    import Quartz as Q
-    import objc
-    from Foundation import NSBundle
-    api = {}
-    objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), api,
-                             [("AXUIElementCopyElementAtPosition", b"i@ffo^@")])
-    hit = api["AXUIElementCopyElementAtPosition"]
+def focus_tracks_area(it, baseline):
+    # A click on a header leaves the focus in a text field, and a final view
+    # change accepts only a group or a list. LB-114: AXFocused on the group
+    # "Tracks" takes the focus from the Mixer and reads back as itself.
     window = owned(it)
-    index, = baseline["selected"]
-    header = it.headers(window)[index]
-    rail = it.get(header, "AXParent")
-    rect = it.ax.frame(header)
-    if not rect or not header_visible(it, index):
-        raise RuntimeError(f"selected Flat header outside rail: {index} {rect}")
-    name = baseline["tracks"][index]
-    point, target = flat_header_hit(it, hit, header, rect, name)
-    if (owned(it) != window or it.front() != it.L.LOGIC_BUNDLE
-            or it.get(it.app(), "AXMainWindow") != window):
-        raise RuntimeError("Flat lost foreground window before header click")
-    if it.read_tracks() != baseline["tracks"] or it.read_tracks_selected() != [index]:
-        raise RuntimeError("Flat headers or selection changed before click")
-    if (it.headers(window)[index] != header or it.ax.frame(header) != rect
-            or (target != header and (target not in it.ax.children(header)
-                                      or it.get(target, "AXDescription") != name))
-            or hit(it.app(), *point, None) != (0, target)):
-        raise RuntimeError(f"Flat header hit changed: {index} {rect} {point}")
-    for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
-        Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft))
-    def focused():
-        focus = it.get(it.app(), "AXFocusedUIElement")
-        return focus is not None and (focus in (rail, header, it.get(rail, "AXParent"))
-                                      or flat_name_focused(it, header, name, focus))
-
+    group = tracks_group(it, window)
+    if it.front() != it.L.LOGIC_BUNDLE or it.get(it.app(), "AXMainWindow") != window:
+        raise RuntimeError("Flat lost foreground window before the focus change")
+    status = it.ax.set(group, "AXFocused", True)
     try:
-        wait_for(focused, "selected Flat header focus")
+        wait_for(lambda: it.get(it.app(), "AXFocusedUIElement") == group, "Tracks area focus")
     finally:
         focus = it.get(it.app(), "AXFocusedUIElement")
-        print("DIAG Flat header", index, rect, "focus", it.get(focus, "AXRole") if focus else None,
-              "own_name", flat_name_focused(it, header, name, focus),
-              "selected", it.read_tracks_selected(), flush=True)
+        parent = it.get(focus, "AXParent") if focus is not None else None
+        seen = {k: it.get(focus, k) for k in ("AXRole", "AXDescription", "AXValue")} if focus is not None else None
+        it.note(tracks_focus=dict(status=status, landed=focus == group, focus=str(seen),
+                                  parent=it.get(parent, "AXRole") if parent is not None else None))
+        print("DIAG Tracks focus", status, focus == group, seen, flush=True)
     if observe(it) != baseline:
         raise RuntimeError("Flat focus preparation changed selection or Mixer")
 
@@ -194,7 +156,7 @@ def presentation(it, check, info):
                       project_ref=reference)
         result = call(it, "project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy))
         if prepare_focus and "mixer_focus_would_be_retired" in result.get("reasons", []):
-            focus_selected_header(it, start)
+            focus_tracks_area(it, start)
             return plan(view)
         return approval(result)
 
