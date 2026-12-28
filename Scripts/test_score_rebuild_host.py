@@ -244,7 +244,7 @@ class TestRoundTrip(unittest.TestCase):
         from unittest.mock import Mock, patch
         from Scripts.score_rebuild import locales
 
-        session = Mock(score=self.score)
+        session = Mock(score=self.score, locale="ko-KR")
         with patch.dict("sys.modules", {"Scripts.score_rebuild.logic": Mock()}), \
                 patch.object(locales, "draft"), patch.object(locales, "select") as select, \
                 patch.object(locales, "positions", return_value=[]), patch.object(locales.time, "sleep"):
