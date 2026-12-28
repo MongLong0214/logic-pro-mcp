@@ -374,6 +374,8 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var redraw = false
     var shiftAfter: Int?
     var version: String?
+    /// Another application's pid: Logic is behind it.
+    var frontPID: pid_t?
     var focusErrors: [AXError] = []
     var missingFocusReads = 0
     var runtime: AXLogicProElements.Runtime {
@@ -504,7 +506,8 @@ final class Logic13SelectFixture: @unchecked Sendable {
         )
         guard let version else { return base }
         var live = AXLogicProElements.Runtime(logicProPID: { [self] in pid }, ax: base.ax,
-            executeAppleScript: base.executeAppleScript, onScreenWindowList: { nil }, observeHost: { _ in .init(logicVersion: version) })
+            executeAppleScript: base.executeAppleScript, onScreenWindowList: { nil },
+            focusedApplicationPID: { [self] in frontPID }, observeHost: { _ in .init(logicVersion: version) })
         live.modifiersDown = { [self] in shiftAfter == mixerWrites ? .maskShift : [] }
         return live
     }
@@ -719,6 +722,20 @@ struct Issue1600TrackSelectLogic13Tests {
         if !f.refuseCancel { #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty) }
         #expect(result != .selected)
         #expect(f.events.isEmpty)
+    }
+
+    /// #1906, 13.0.1, 2026-12-28: opening the folded menu brought Logic to the front while the user typed elsewhere.
+    @Test(arguments: ["selected", "behind", "behind_names", "front"])
+    func theFoldedMenuStaysClosedWhereTheSelectionIsTheProof(_ state: String) {
+        let f = Logic13SelectFixture(headers: names, strips: state == "behind_names" ? Array(inOrder(names).reversed()) : inOrder(names),
+                                     selected: state == "selected" ? 3 : 2)
+        f.version = "13.0.1"
+        f.frontPID = state == "front" || state == "selected" ? nil : 1
+        f.foldMixerToolbar()
+        let outcome = f.outcome(3)
+        if state != "behind_names" { #expect(outcome == .selected) }
+        #expect(f.menuPressed == (state == "front" || state == "behind_names"))
+        #expect(f.events.contains("mixer_write:3") == (state == "behind" || state == "front"))
     }
 
     @Test func missingFoldedFilterCannotBeInferredFromAlignedNames() {

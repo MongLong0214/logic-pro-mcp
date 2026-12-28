@@ -862,7 +862,7 @@ extension AXLogicProElements {
 
     /// The only selected track header and its row, or nil when no row, several rows, or any row
     /// whose selection did not read.
-    private static func exclusivelySelectedRow(runtime: Runtime) -> (index: Int, header: AXUIElement)? {
+    static func exclusivelySelectedRow(runtime: Runtime) -> (index: Int, header: AXUIElement)? {
         let headers = allTrackHeaders(runtime: runtime)
         let values = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
         guard values.allSatisfy({ $0 != nil }), values.filter({ $0 == true }).count == 1,
@@ -976,7 +976,8 @@ extension AXLogicProElements {
         let aligned = mixerHolds(originalChildren)
         if aligned && original.map(\.index) == [index] { return .refused("target_already_selected_row") }
         if let layout = mixerTrackLayoutRefusal(mixer: mixer, census: census, runtime: runtime,
-                                                requireUniqueMapping: !aligned) {
+                                                requireUniqueMapping: !aligned,
+                                                provenBySelection: ControlSelection.backgroundTrackWrite(runtime)) {
             return .refused(layout)
         }
         let sources = originalChildren.map { AXMixerStripBinding.Binding(window: window, mixer: mixer, strip: $0, document: document) }
@@ -1098,15 +1099,18 @@ extension AXLogicProElements {
     }
 
     static func mixerTrackLayoutRefusal(
-        mixer: AXUIElement, census: [AXUIElement], runtime: Runtime, requireUniqueMapping: Bool = false, allowAll: Bool = false, selectionOnly: Bool = false
+        mixer: AXUIElement, census: [AXUIElement], runtime: Runtime, requireUniqueMapping: Bool = false, allowAll: Bool = false,
+        selectionOnly: Bool = false, provenBySelection: Bool = false
     ) -> String? {
         checkedMixerLayout(mixer: mixer, census: census, runtime: runtime,
-                           requireUniqueMapping: requireUniqueMapping, allowAll: allowAll, selectionOnly: selectionOnly)
+                           requireUniqueMapping: requireUniqueMapping, allowAll: allowAll, selectionOnly: selectionOnly,
+                           provenBySelection: provenBySelection)
     }
 
     private static func checkedMixerLayout(
         mixer: AXUIElement, census: [AXUIElement], runtime: Runtime, requireUniqueMapping: Bool, allowAll: Bool,
-        associate: (([String], [String], Bool) -> Void)? = nil, filtered: Bool = false, heldHeaders: [AXUIElement]? = nil, selectionOnly: Bool = false
+        associate: (([String], [String], Bool) -> Void)? = nil, filtered: Bool = false, heldHeaders: [AXUIElement]? = nil, selectionOnly: Bool = false,
+        provenBySelection: Bool = false
     ) -> String? {
         let ax = runtime.ax
         func string(_ element: AXUIElement, _ attribute: String) -> String? {
@@ -1205,6 +1209,70 @@ extension AXLogicProElements {
             && role(owner) == kAXWindowRole as String && role(mixer) == kAXGroupRole as String
             && string(mixer, kAXIdentifierAttribute as String) == AXLocalePolicy.controlBarMixerToggle.canonical
             && !siblings.contains(where: { AXLocalePolicy.mixerNamedElement.containsNormalized(string($0, kAXDescriptionAttribute as String)) })
+        func nameMapping(unique: Bool) -> String? {
+            // Every header's strip: the strip at its row carries its name in its own name field.
+            let headers = heldHeaders ?? allTrackHeaders(runtime: runtime)
+            guard !headers.isEmpty, explicitAll || filtered || census.count >= headers.count else { return "mixer_strips_differ_from_track_headers" }
+            func firstText(_ element: AXUIElement, _ attribute: String) -> String? {
+                guard let fields = children(element) else { return nil }
+                if TrackRailSession.selection == nil || ax.attributeValuesResult == nil {
+                    return fields.first { role($0) == kAXTextFieldRole as String }.flatMap { string($0, attribute) }
+                }
+                for field in fields {
+                    let values = AXHelpers.getNonHelpAttributes(field, [kAXRoleAttribute as String, attribute],
+                        runtime: ax, permittingRead: { !AXHelpers.walkStopped })
+                    guard case .success(let role as String) = values[0] else { return nil }
+                    if role == kAXTextFieldRole as String {
+                        guard case .success(let name as String) = values[1] else { return nil }
+                        return name
+                    }
+                }
+                return nil
+            }
+            if legacy {
+                guard !filtered, census.count == headers.count,
+                      let rail = getTrackHeaders(runtime: runtime), let raw = children(rail),
+                      raw.elementsEqual(headers, by: { CFEqual($0, $1) }) else { return "mixer_strips_differ_from_track_headers" }
+            }
+            if explicitAll || filtered, let associate {
+                guard let rail = getTrackHeaders(runtime: runtime), let raw = children(rail),
+                      raw.elementsEqual(headers, by: { CFEqual($0, $1) }),
+                      raw.allSatisfy({ role($0) == kAXLayoutItemRole as String }) else { return "mixer_headers_incomplete" }
+                let names = headers.compactMap { firstText($0, kAXDescriptionAttribute as String) }
+                let labels = census.compactMap { firstText($0, kAXValueAttribute as String) }
+                guard names.count == headers.count, labels.count == census.count else { return "mixer_strip_names_unread" }
+                associate(names, labels, explicitAll)
+                return nil
+            }
+            if unique {
+                // allTrackHeaders can filter out a child whose role failed to read. A matching
+                // prefix alone cannot prove a mapping. Only known output strips may follow it.
+                guard let rail = getTrackHeaders(runtime: runtime), let raw = children(rail),
+                      raw.elementsEqual(headers, by: { CFEqual($0, $1) }),
+                      raw.allSatisfy({ role($0) == kAXLayoutItemRole as String })
+                else { return "mixer_headers_incomplete" }
+                var tail = census.dropFirst(headers.count)
+                if let last = tail.last, isMasterStrip(last, runtime: ax) { tail = tail.dropLast() }
+                if let output = tail.first {
+                    guard tail.count == 1, let name = firstText(output, kAXValueAttribute as String),
+                          AXLocalePolicy.stereoOutputLabel.matches(name, mode: .exact)
+                    else { return "mixer_strips_differ_from_track_headers" }
+                }
+            }
+            var names = Set<String>()
+            for (row, header) in headers.enumerated() {
+                guard let headerName = firstText(header, kAXDescriptionAttribute as String),
+                      let stripName = firstText(census[row], kAXValueAttribute as String) else {
+                    return "mixer_strip_names_unread"
+                }
+                guard headerName.utf8.elementsEqual(stripName.utf8) else { return "mixer_strips_differ_from_track_headers" }
+                let inserted = names.insert(headerName).inserted
+                if legacy && headerName.isEmpty { return "mixer_names_not_unique" }
+                guard inserted || !folded else { return "mixer_view_folded_and_names_not_unique" }
+                if unique && (!inserted || headerName.isEmpty) { return "mixer_names_not_unique" }
+            }
+            return nil
+        }
         if folded && !legacy {
             // An unused type can be off without changing a single visible strip.
             // Read the marks before the deciding header/strip association.
@@ -1214,6 +1282,10 @@ extension AXLogicProElements {
                 role($0) == kAXMenuButtonRole as String && (string($0, kAXTitleAttribute as String) ?? "").isEmpty
                     && (string($0, kAXDescriptionAttribute as String) ?? "").isEmpty
             }), buttons.count == 1, let button = buttons.first else { return "mixer_view_unread" }
+            // Opening this menu brings Logic to the front, and what the user types elsewhere goes to it (#1906, LB-224).
+            // A complete match of unique names needs no marks where Logic's own linked selection is the proof: nothing is
+            // written, or Logic is behind another application and the header is read back after the write.
+            if provenBySelection, !filtered, associate == nil, nameMapping(unique: true) == nil { return nil }
             let hosts = [button, bar, owner, mixer]
             guard let state = AccessibilityChannel.MixerView.selectionState(
                 button: button, hosts: hosts, visibleMode: visibleMode, ax: ax
@@ -1224,68 +1296,7 @@ extension AXLogicProElements {
             guard state.types.values.allSatisfy({ $0 }) else { return "mixer_type_filter_off" }
         }
         if selectionOnly { return nil }
-        // Every header's strip: the strip at its row carries its name in its own name field.
-        let headers = heldHeaders ?? allTrackHeaders(runtime: runtime)
-        guard !headers.isEmpty, explicitAll || filtered || census.count >= headers.count else { return "mixer_strips_differ_from_track_headers" }
-        func firstText(_ element: AXUIElement, _ attribute: String) -> String? {
-            guard let fields = children(element) else { return nil }
-            if TrackRailSession.selection == nil || ax.attributeValuesResult == nil {
-                return fields.first { role($0) == kAXTextFieldRole as String }.flatMap { string($0, attribute) }
-            }
-            for field in fields {
-                let values = AXHelpers.getNonHelpAttributes(field, [kAXRoleAttribute as String, attribute],
-                    runtime: ax, permittingRead: { !AXHelpers.walkStopped })
-                guard case .success(let role as String) = values[0] else { return nil }
-                if role == kAXTextFieldRole as String {
-                    guard case .success(let name as String) = values[1] else { return nil }
-                    return name
-                }
-            }
-            return nil
-        }
-        if legacy {
-            guard !filtered, census.count == headers.count,
-                  let rail = getTrackHeaders(runtime: runtime), let raw = children(rail),
-                  raw.elementsEqual(headers, by: { CFEqual($0, $1) }) else { return "mixer_strips_differ_from_track_headers" }
-        }
-        if explicitAll || filtered, let associate {
-            guard let rail = getTrackHeaders(runtime: runtime), let raw = children(rail),
-                  raw.elementsEqual(headers, by: { CFEqual($0, $1) }),
-                  raw.allSatisfy({ role($0) == kAXLayoutItemRole as String }) else { return "mixer_headers_incomplete" }
-            let names = headers.compactMap { firstText($0, kAXDescriptionAttribute as String) }
-            let labels = census.compactMap { firstText($0, kAXValueAttribute as String) }
-            guard names.count == headers.count, labels.count == census.count else { return "mixer_strip_names_unread" }
-            associate(names, labels, explicitAll)
-            return nil
-        }
-        if requireUniqueMapping {
-            // allTrackHeaders can filter out a child whose role failed to read. A matching
-            // prefix alone cannot prove a mapping. Only known output strips may follow it.
-            guard let rail = getTrackHeaders(runtime: runtime), let raw = children(rail),
-                  raw.elementsEqual(headers, by: { CFEqual($0, $1) }),
-                  raw.allSatisfy({ role($0) == kAXLayoutItemRole as String })
-            else { return "mixer_headers_incomplete" }
-            var tail = census.dropFirst(headers.count)
-            if let last = tail.last, isMasterStrip(last, runtime: ax) { tail = tail.dropLast() }
-            if let output = tail.first {
-                guard tail.count == 1, let name = firstText(output, kAXValueAttribute as String),
-                      AXLocalePolicy.stereoOutputLabel.matches(name, mode: .exact)
-                else { return "mixer_strips_differ_from_track_headers" }
-            }
-        }
-        var names = Set<String>()
-        for (row, header) in headers.enumerated() {
-            guard let headerName = firstText(header, kAXDescriptionAttribute as String),
-                  let stripName = firstText(census[row], kAXValueAttribute as String) else {
-                return "mixer_strip_names_unread"
-            }
-            guard headerName.utf8.elementsEqual(stripName.utf8) else { return "mixer_strips_differ_from_track_headers" }
-            let unique = names.insert(headerName).inserted
-            if legacy && headerName.isEmpty { return "mixer_names_not_unique" }
-            guard unique || !folded else { return "mixer_view_folded_and_names_not_unique" }
-            if requireUniqueMapping && (!unique || headerName.isEmpty) { return "mixer_names_not_unique" }
-        }
-        return nil
+        return nameMapping(unique: requireUniqueMapping)
     }
 
     /// Enumerate all track header rows.
