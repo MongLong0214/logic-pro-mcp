@@ -601,7 +601,7 @@ extension AccessibilityChannel {
         }
         if let old = observed.busOutputAssignment {
             extras["inverse"] = RoutingInverse(command: "set_input_bus_verified", owner: finalOwner,
-                before: old, after: .bus(actual), control: finalControl).issue()
+                before: old, after: .bus(actual), control: finalControl, runtime: runtime.ax).issue()
         }
         return finishVerifiedInput(extras, restoring: restoreInputSelection)
     }

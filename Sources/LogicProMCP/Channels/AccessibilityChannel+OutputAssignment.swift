@@ -762,7 +762,7 @@ extension AccessibilityChannel {
            CFEqual(owner.strip, populationAfter[finalIndex]),
            let control = AXLogicProElements.outputSlotButton(in: owner.strip, runtime: runtime.ax) {
             extras["inverse"] = RoutingInverse(command: "set_output_verified", owner: owner,
-                before: before, after: destination, control: control).issue()
+                before: before, after: destination, control: control, runtime: runtime.ax).issue()
         }
         return .success(HonestContract.encodeStateA(extras: extras))
     }
