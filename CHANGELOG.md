@@ -8,6 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- `arm` works without `setup_arm_key`: it posts Control-R, the chord Logic ships for the command, then Control-Shift-E. On a track without an R button the refusal says so and names the usual cause, an audio device that is not connected. Ran on Logic Pro 13.0 (7801) in fr-FR, macOS 27.0. Logic 13.0.1 and Logic 12.4 not run.
 - `logic_audio analyze_file` measures loudness: a new `loudness` object gives integrated LUFS, loudness range and true peak per ITU-R BS.1770-4 / EBU R128. `true_peak_dbfs`, absent until now, repeats the true peak. `loudness_estimate_lufs` is unchanged and is still the RMS level (#1939). Does not drive Logic. By @Adopo.
 
 ---

@@ -3095,6 +3095,7 @@ extension AccessibilityChannel {
                 keyRuntime: countingKeys,
                 processRuntime: processRuntime,
                 environment: environment,
+                recordingBefore: recordingBaselineState,
                 includePress: includePress,
                 captureSelection: { originalSelection = $0 },
                 onSelectionWrite: {
@@ -3566,6 +3567,12 @@ extension AccessibilityChannel {
     static let defaultArmKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["e"]!  // U.S. position; posted at the current layout's key
     static let defaultArmModifiers: CGEventFlags = [.maskControl, .maskShift]
 
+    /// The chord Logic itself ships for "Toggle Track Record Enable": Control-R
+    /// (docs/canon/web/logicpro-key-commands/main-window-tracks.table.html). Without an override it is
+    /// tried first; `defaultArmKeyCode` stays the chord `setup_arm_key` assigns.
+    static let factoryArmKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["r"]!  // U.S. position; posted at the current layout's key
+    static let factoryArmModifiers: CGEventFlags = [.maskControl]
+
     /// Environment override keys for the record-arm chord.
     static let armKeyCodeEnvVar = "LOGIC_PRO_MCP_ARM_KEYCODE"
     static let armKeyModifiersEnvVar = "LOGIC_PRO_MCP_ARM_KEY_MODIFIERS"
@@ -3963,6 +3970,7 @@ extension AccessibilityChannel {
         keyRuntime: AXMouseHelper.Runtime,
         processRuntime: ProcessUtils.Runtime,
         environment: [String: String] = ProcessInfo.processInfo.environment,
+        recordingBefore: Bool? = nil,
         includePress: Bool = true,
         captureSelection: ((ToggleSelection) -> Void)? = nil,
         onSelectionWrite: (() -> Void)? = nil,
@@ -3984,6 +3992,7 @@ extension AccessibilityChannel {
         func retryingKeyOutcome(
             keyCode: CGKeyCode,
             flags: CGEventFlags,
+            attempts: Int = syntheticKeyRetryAttempts,
             pollMatched: (Int) -> Bool,
             postKey: () -> Void
         ) -> RungOutcome {
@@ -4043,7 +4052,7 @@ extension AccessibilityChannel {
                 return nil
             }
 
-            for attempt in 0..<syntheticKeyRetryAttempts {
+            for attempt in 0..<attempts {
                 // The key and the read-back that must see Logic handle it run under a layout that
                 // types the key's letter. The switch waits before the post, so every gate is read
                 // inside it, directly in front of the post (2026-12-08 review IME-01). Under an
@@ -4080,7 +4089,7 @@ extension AccessibilityChannel {
                     case .posted(landed: false): break
                     }
                 }
-                if attempt < syntheticKeyRetryAttempts - 1 {
+                if attempt < attempts - 1 {
                     keyRuntime.sleepMicros(syntheticKeyRetrySettleMicros)
                 }
             }
@@ -4131,9 +4140,22 @@ extension AccessibilityChannel {
                             + "recording; any bare key triggers a global command) — configure a modifier chord"
                     ))
                 }
-                return retryingKeyOutcome(keyCode: code, flags: flags, pollMatched: poll) {
-                    _ = keyRuntime.postFlaggedKeyEvent(code, flags)
+                func post(_ code: CGKeyCode, _ flags: CGEventFlags, attempts: Int) -> RungOutcome {
+                    retryingKeyOutcome(keyCode: code, flags: flags, attempts: attempts, pollMatched: poll) {
+                        _ = keyRuntime.postFlaggedKeyEvent(code, flags)
+                    }
                 }
+                guard environment[armKeyCodeEnvVar] == nil, environment[armKeyModifiersEnvVar] == nil else {
+                    return post(code, flags, attempts: syntheticKeyRetryAttempts)
+                }
+                // No override: Logic's own chord first, then the one `setup_arm_key` assigns, within the
+                // same number of posts. A first chord that changed the transport ends the rung.
+                let factory = post(factoryArmKeyCode, factoryArmModifiers, attempts: syntheticKeyRetryAttempts - 1)
+                guard case .exhausted = factory, transportRecordingState(runtime: runtime) == recordingBefore else {
+                    return factory
+                }
+                keyRuntime.sleepMicros(syntheticKeyRetrySettleMicros)
+                return post(code, flags, attempts: 1)
             })
             return includePress ? [pressRung, keyRung] : [keyRung]
         default:
@@ -4716,6 +4738,19 @@ extension AccessibilityChannel {
         "arm could not be confirmed for track \(index): the transport Record state was UNREADABLE, so "
             + "the server cannot prove the arm key did not instead start transport recording. Fail-closed "
             + "(no State A); the invocation terminated without posting another key."
+    }
+
+    /// Logic draws no R on a track that has nothing to record from. Seen on 13.0: every audio track, new ones
+    /// too, while the audio device chosen in Logic's settings was not connected.
+    static func noRecordButtonRefusal(index: Int) -> ChannelResult {
+        .error(HonestContract.encodeStateC(
+            error: .elementNotFound,
+            hint: "Logic shows no Record button on track \(index), so it cannot be armed as it is. An audio track shows "
+                + "one only while it has an input: check that the audio device chosen in Logic's settings is "
+                + "connected and that the track's input is not empty. The button can also be hidden in the track "
+                + "header configuration. Nothing was pressed or posted.",
+            extras: ["track": index, "button": AXLocalePolicy.trackRecordButton.canonical, "write_attempted": false,
+                     "arm_error": "no_record_button_on_track"]))
     }
 
     static func toggleFocusRefusal(runtime: AXLogicProElements.Runtime) -> RungRefusal? {
