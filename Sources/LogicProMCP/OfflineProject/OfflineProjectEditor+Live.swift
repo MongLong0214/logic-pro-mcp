@@ -219,9 +219,11 @@ extension OfflineProjectEditor.Session {
             liveTempo: { await TransportDispatcher.observedTempo(router: router) },
             sleep: { seconds in try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) },
             watchOpen: {
-                // Isolate the live probe's timing control in its own server.
-                guard ProcessInfo.processInfo.environment["LOGIC_MCP_1906_NO_WATCH"] != "1",
-                      launch == nil, let logic = ProcessUtils.logicProApp(),
+                #if FAULT_TEST_SEAM
+                // The live probe compares its timing with a server that does not watch.
+                if ProcessInfo.processInfo.environment["LOGIC_MCP_1906_NO_WATCH"] == "1" { return { nil } }
+                #endif
+                guard launch == nil, let logic = ProcessUtils.logicProApp(),
                       let watch = OpenWatch(logic: logic) else { return { nil } }
                 return { watch.finish() }
             },
