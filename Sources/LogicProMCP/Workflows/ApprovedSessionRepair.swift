@@ -2684,27 +2684,6 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         nameGoals.first(where: { $0.reference == ref })?.name ?? row.name
     }
 
-    /// Creating or flattening a stack makes Logic draw the rows anew (13.0.1). The stack command has just verified names
-    /// and order, so the same unique names at the same places are the same tracks: hold their new rows.
-    private func renewRowsAfterStack(order: [String]) {
-        guard let capture = renameCapture, let issued = capture.issued, let first = capture.tracks.first?.physicalBinding,
-              case .success(let live) = TrackStackEngine.readStructure(AXTrackStackSurface(runtime: first.runtime, project: (first.window, document)))
-        else { return }
-        let leaves = live.entries.map(\.row).filter { $0.isStackHeader == false }
-        let names = Dictionary(uniqueKeysWithValues: capture.tracks.compactMap { row in
-            issued.byTrackIndex[row.id].map { ($0.rawValue, expectedName(row, $0)) }
-        })
-        guard leaves.count == order.count, Set(names.values).count == names.count,
-              zip(order, leaves).allSatisfy({ ref, row in
-                  names[ref]?.utf8.elementsEqual(row.name.utf8) == true
-                      && row.binding.map { $0.document == document && CFEqual($0.window, first.window) } == true
-              }) else {
-            Log.info("Rows after a stack were not renewed: rows=\(leaves.count) tracks=\(order.count)", subsystem: "saga")
-            return
-        }
-        for (ref, row) in zip(order, leaves) { renewedHeaders[ref] = row.binding?.header }
-    }
-
     private func readLayout() -> LayoutRead? {
         func unread(_ why: String) -> LayoutRead? {
             Log.info("Layout not read: \(why)", subsystem: "saga")
@@ -2719,20 +2698,33 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         case .success(let structure): live = structure
         case .failure(let failure): return unread("structure \(failure)")
         }
+        func held(_ row: TrackState) -> AXUIElement? {
+            issued.byTrackIndex[row.id].flatMap { renewedHeaders[$0.rawValue] } ?? row.physicalBinding?.header
+        }
+        // After a sort or a stack Logic draws rows anew, some of them later than the command's own check (13.0.1). A held
+        // row that is gone from the list is then found by its approved name, if no other track has that name. The order
+        // of the whole list is compared by the caller.
+        let shown = live.entries.compactMap { $0.row.binding?.header }
+        let names = capture.tracks.map { row in issued.byTrackIndex[row.id].map { expectedName(row, $0) } ?? row.name }
+        func track(of row: TrackStackRow, header: AXUIElement) -> Int? {
+            if let i = capture.tracks.firstIndex(where: { held($0).map { CFEqual($0, header) } == true }) { return i }
+            guard layoutChanged else { return nil }
+            let same = names.indices.filter { names[$0].utf8.elementsEqual(row.name.utf8) }
+            guard same.count == 1, let old = held(capture.tracks[same[0]]),
+                  !shown.contains(where: { CFEqual($0, old) }) else { return nil }
+            return same[0]
+        }
         var order: [String] = [], entries: [String: Int] = [:], groups: [String: TrackStackNode] = [:]
         for (position, entry) in live.entries.enumerated() where entry.row.isStackHeader != true {
             guard let binding = entry.row.binding, binding.document == document, CFEqual(binding.window, first.window),
-                  let i = capture.tracks.firstIndex(where: { row in
-                      guard let ref = issued.byTrackIndex[row.id] else { return false }
-                      let header = renewedHeaders[ref.rawValue] ?? row.physicalBinding?.header
-                      return header.map { CFEqual($0, binding.header) } == true
-                  }), let ref = issued.byTrackIndex[capture.tracks[i].id], entries[ref.rawValue] == nil,
+                  let i = track(of: entry.row, header: binding.header), let ref = issued.byTrackIndex[capture.tracks[i].id], entries[ref.rawValue] == nil,
                   entry.row.isStackHeader == false else { return unread("row \(position) is none of the held rows") }
             guard entry.row.name.utf8.elementsEqual(expectedName(capture.tracks[i], ref).utf8) else {
                 return unread("row \(position) has another name")
             }
             entries[ref.rawValue] = position
             order.append(ref.rawValue)
+            if layoutChanged { renewedHeaders[ref.rawValue] = binding.header }
         }
         guard order.count == capture.tracks.count else { return unread("rows \(order.count) of \(capture.tracks.count)") }
         for node in live.stacks {
@@ -2822,7 +2814,6 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }
             if channelResultIsVerified(result) {
                 createdStacks.insert(ref.rawValue)
-                renewRowsAfterStack(order: order)
             }
             if channelResultIsVerified(result), let raw = decodedJSONObject(result.message)?["folder_receipt"] as? String {
                 folderReceipts[ref] = UUID(uuidString: raw)
@@ -2833,7 +2824,6 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             result = TrackStackEngine.flatten(current.surface, index: index, compensating: receipt)
             if channelResultIsVerified(result) {
                 createdStacks.remove(ref.rawValue)
-                renewRowsAfterStack(order: order)
             }
         }
         if channelResultIsVerified(result) || decodedJSONObject(result.message)?["write_attempted"] as? Bool == true {
