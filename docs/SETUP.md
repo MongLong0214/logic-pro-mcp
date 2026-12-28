@@ -338,7 +338,7 @@ No supported Logic Pro installation (desktop or Creator Studio) is a terminal un
 
 <a id="doctor-logicversion-support"></a>
 ### `logic.version_support`
-A detected Logic Pro version below the 12.0.1 support floor is a terminal unavailable state: the check preserves the measured version without requesting a version change or adding a continuation to `fix_plan`. Logic Pro 13.0 is the latest validated target; other versions at or above the floor remain informational warnings.
+A detected Logic Pro version below the 12.0.1 support floor is a terminal unavailable state: the check preserves the measured version without requesting a version change or adding a continuation to `fix_plan`. Logic Pro 13.0.1 is the latest validated target; other versions at or above the floor remain informational warnings.
 
 <a id="doctor-logicblocking-dialog"></a>
 ### `logic.blocking_dialog`
