@@ -132,6 +132,62 @@ def outside_view(it):
             if frame[0] < left or frame[0] + frame[2] > left + width}
 
 
+def out_of_view(it, frame):
+    left, _, width, _ = it.ax.frame(it.mixer_area())
+    return frame[0] < left or frame[0] + frame[2] > left + width
+
+
+def scroll_mixer(it, end):
+    """View > Scroll To of the Mixer itself."""
+    pane = it.get(it.mixer_area(), "AXParent")
+    titled = lambda e, key: it.L.matches(it.get(e, "AXTitle") or it.get(e, "AXDescription"), key)
+    button, = [e for e, _ in it.ax.walk(pane, 4) if it.get(e, "AXRole") == "AXMenuButton" and titled(e, "viewMenuBar")]
+    hosts = [button]
+    while hosts[-1] != pane:
+        hosts.append(it.get(hosts[-1], "AXParent"))
+
+    def menus():
+        found = []
+        for e in [e for host in hosts for e in it.ax.children(host)]:
+            if it.get(e, "AXRole") == "AXMenu" and e not in found:
+                found.append(e)
+        return found
+
+    owned(it)
+    require(not menus() and not it.popup_windows(), "pre-existing menu")
+    it.ax.perform(button, "AXPress")
+    menu, = wait_for(menus)
+    try:
+        scroll, = [e for e in it.ax.children(menu) if titled(e, "mixerScrollToMenuItem")]
+        sub, = it.ax.children(scroll)
+        leaf, = [e for e in it.ax.children(sub) if titled(e, end)]
+        it.ax.perform(leaf, "AXPress")
+    finally:
+        if menu in menus():
+            it.ax.perform(menu, "AXCancel")
+        wait_for(lambda: not menus() and not it.popup_windows())
+
+
+def drawn_strips(it):
+    """Every strip, after Logic has drawn the hidden ones that show no route yet (LB-204). Ends with the source in view."""
+    def unread():
+        generic = lambda text: it.L.matches(text, "outputPopupOutputSubmenuTitle")
+        frames = [frame for _, frame, _ in graph_layout(it)]
+        return [i for i, (row, frame) in enumerate(zip(it.strips(), frames)) if out_of_view(it, frame)
+                and generic((row["output"] or {}).get("text", ""))]
+
+    before = settled(unread)
+    if before:
+        for end in ("mixerScrollToOutputsMenuItem", "mixerTypeFilterAudio"):
+            scroll_mixer(it, end)
+            settled(lambda: graph_layout(it))
+        if out_of_view(it, it.ax.frame(strip(it, 0))):
+            scroll_mixer(it, "mixerScrollToOutputsMenuItem")
+            settled(lambda: graph_layout(it))
+        it.note(drawn=before, still_undrawn=unread())
+    return settled(it.strips)
+
+
 def inspect_graph(it, point):
     owned(it)
     selected, before = it.read_tracks_selected(), graph_layout(it)
@@ -475,6 +531,8 @@ def exercise(it, results, info):
         return write(point, command, params, read, expected)
 
     def graph(point):
+        # The menu of a plain main output is read for the selected strip; the others are counted as unchecked.
+        select_track(it, info["source"])
         body = inspect_graph(it, point)
         routing = body.get("routing") or {}
         rows = (body.get("strips") or {}).get("rows", [])
@@ -550,9 +608,12 @@ def exercise(it, results, info):
     require(set(aliases) <= {graph_reference(rows, shared)}
             and (len(aliases) == 2 or report["associations"]["coverage"] == "partial"), [shared, aliases])
     for name, number in info["returns"].items():
-        require([r["input"] for r in original if r["name"] == name] == [dict(kind="bus", number=number)], name)
-        require(graph_reference(rows, name) in [e["destination"] for e in report["routing"]["edges"]
-                if e["kind"] == "inputAssignment" and e["source"] == f"bus_{number}"], name)
+        # Before the inspection these strips can be undrawn and show nothing, so read them after it.
+        shown = [r["input"] for r in after if r["name"] == name]
+        require(shown == [dict(kind="bus", number=number)], [name, "strip", shown])
+        edges = [e for e in report["routing"]["edges"] if e["kind"] == "inputAssignment"]
+        require(graph_reference(rows, name) in [e["destination"] for e in edges if e["source"] == f"bus_{number}"],
+                [name, "edges", [e["source"] for e in edges], [r.get("input") for r in rows if r.get("name") == name]])
     tracks = reveal_headers(it, saved)
     check("population32", tracks == saved, [visible, tracks])
     source, peer = (tracks.index(info[key]) for key in ("source", "peer"))
@@ -630,7 +691,7 @@ def exercise(it, results, info):
     with rail_access(it, source):
         call("tracks.select", dict(index=source))
     require(it.read_tracks_selected() == [source], it.read_tracks_selected())
-    baseline = it.strips()
+    baseline = drawn_strips(it)
     report = call("project.inspect_session", dict(allow_ui_navigation=True, scope="selection",
                   domains=["tracks", "strips", "associations", "routing"]))
     row, = [r for r in report["tracks"]["rows"] if r["is_selected"]]
@@ -641,7 +702,7 @@ def exercise(it, results, info):
     require(plan["executable"], plan.get("reasons"))
     observe_output = output_observer(it)
     key, pending, refused, terminal = cancel_after(it, plan, lambda: observe_output() == BUS)
-    check("cancel", compensated(key["idempotency_key"], pending, refused, terminal, it.strips(), baseline)
+    check("cancel", compensated(key["idempotency_key"], pending, refused, terminal, drawn_strips(it), baseline)
           and output(it) == STEREO and not it.popup_windows(),
           [output(it), pending.get("status"), terminal.get("saga_state")])
     inverse = route("physical-output", STEREO, PAIR)
@@ -705,7 +766,7 @@ def unreadable_after(it, info, results):
         call("mixer.set_send_mode_verified", dict(target_ref=ref, ordinal=send_ordinal(it, it.send_slots),
                                                   mode="post_fader", expected_current=mode))
         require(send_settings(it, STEREO) == ("post_fader", STEREO), "could not establish Send mode")
-    baseline = it.strips()
+    baseline = drawn_strips(it)
     def plan_for(outputs):
         report = call("project.inspect_session", dict(allow_ui_navigation=True, scope="selection",
                       domains=["tracks", "strips", "associations", "routing"]))
@@ -723,7 +784,7 @@ def unreadable_after(it, info, results):
     require(removal["executable"] and len(removal["steps"]) == 1, removal.get("reasons"))
     level = it.read_send0_level()
     key, pending, refused, terminal = cancel_after(it, removal, lambda: not any(send_census(it)))
-    require(compensated(key["idempotency_key"], pending, refused, terminal, it.strips(), baseline)
+    require(compensated(key["idempotency_key"], pending, refused, terminal, drawn_strips(it), baseline)
             and level and it.read_send0_level() == level and send_settings(it, STEREO) == ("post_fader", STEREO)
             and not it.popup_windows(), ["Send compensation", terminal.get("saga_state")])
     results["send-remove"] = None
@@ -749,7 +810,7 @@ def unreadable_after(it, info, results):
             it.ax.perform(pane, "AXPress")
             wait_for(lambda: it.get(pane, "AXValue") == 1)
     owned(it)
-    observed = it.strips()
+    observed = drawn_strips(it)
     # Keep the exact AX caption for the new physical route after decoding it independently.
     current, = [s for s in observed if s["name"] == info["source"]]
     expected = [dict(s, output=current["output"]) if s["name"] == info["source"] else s for s in baseline]
