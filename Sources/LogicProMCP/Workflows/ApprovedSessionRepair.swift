@@ -2680,12 +2680,45 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let groups: [String: TrackStackNode]
     }
 
+    private func expectedName(_ row: TrackState, _ ref: TargetReference) -> String {
+        nameGoals.first(where: { $0.reference == ref })?.name ?? row.name
+    }
+
+    /// Creating or flattening a stack makes Logic draw the rows anew (13.0.1). The stack command has just verified names
+    /// and order, so the same unique names at the same places are the same tracks: hold their new rows.
+    private func renewRowsAfterStack(order: [String]) {
+        guard let capture = renameCapture, let issued = capture.issued, let first = capture.tracks.first?.physicalBinding,
+              case .success(let live) = TrackStackEngine.readStructure(AXTrackStackSurface(runtime: first.runtime, project: (first.window, document)))
+        else { return }
+        let leaves = live.entries.map(\.row).filter { $0.isStackHeader == false }
+        let names = Dictionary(uniqueKeysWithValues: capture.tracks.compactMap { row in
+            issued.byTrackIndex[row.id].map { ($0.rawValue, expectedName(row, $0)) }
+        })
+        guard leaves.count == order.count, Set(names.values).count == names.count,
+              zip(order, leaves).allSatisfy({ ref, row in
+                  names[ref]?.utf8.elementsEqual(row.name.utf8) == true
+                      && row.binding.map { $0.document == document && CFEqual($0.window, first.window) } == true
+              }) else {
+            Log.info("Rows after a stack were not renewed: rows=\(leaves.count) tracks=\(order.count)", subsystem: "saga")
+            return
+        }
+        for (ref, row) in zip(order, leaves) { renewedHeaders[ref] = row.binding?.header }
+    }
+
     private func readLayout() -> LayoutRead? {
+        func unread(_ why: String) -> LayoutRead? {
+            Log.info("Layout not read: \(why)", subsystem: "saga")
+            return nil
+        }
         guard let capture = renameCapture, let issued = capture.issued,
               let first = capture.tracks.first?.physicalBinding,
-              ExactTrackNameAdapter.operationPermitted() else { return nil }
+              ExactTrackNameAdapter.operationPermitted() else { return unread("operation ended") }
         let surface = AXTrackStackSurface(runtime: first.runtime, project: (first.window, document))
-        guard case .success(let live) = TrackStackEngine.readStructure(surface) else { return nil }
+        let live: TrackStackStructure
+        switch TrackStackEngine.readStructure(surface) {
+        case .success(let structure): live = structure
+        case .failure(let failure): return unread("structure \(failure)")
+        }
         var order: [String] = [], entries: [String: Int] = [:], groups: [String: TrackStackNode] = [:]
         for (position, entry) in live.entries.enumerated() where entry.row.isStackHeader != true {
             guard let binding = entry.row.binding, binding.document == document, CFEqual(binding.window, first.window),
@@ -2694,19 +2727,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                       let header = renewedHeaders[ref.rawValue] ?? row.physicalBinding?.header
                       return header.map { CFEqual($0, binding.header) } == true
                   }), let ref = issued.byTrackIndex[capture.tracks[i].id], entries[ref.rawValue] == nil,
-                  entry.row.isStackHeader == false else { return nil }
-            let expected = nameGoals.first(where: { $0.reference == ref })?.name ?? capture.tracks[i].name
-            guard entry.row.name.utf8.elementsEqual(expected.utf8) else { return nil }
+                  entry.row.isStackHeader == false else { return unread("row \(position) is none of the held rows") }
+            guard entry.row.name.utf8.elementsEqual(expectedName(capture.tracks[i], ref).utf8) else {
+                return unread("row \(position) has another name")
+            }
             entries[ref.rawValue] = position
             order.append(ref.rawValue)
         }
-        guard order.count == capture.tracks.count else { return nil }
+        guard order.count == capture.tracks.count else { return unread("rows \(order.count) of \(capture.tracks.count)") }
         for node in live.stacks {
             guard let goal = layoutSteps.first(where: { step in
                 guard step.operationID == .tracksStack, let refs = step.params["members"]?.arrayValue else { return false }
                 return refs.compactMap { $0.stringValue.flatMap { entries[$0] } } == node.members
                     && refs.count == node.members.count && step.params["kind"]?.stringValue == node.kind?.rawValue
-            }), let key = goal.targetRef?.rawValue, groups[key] == nil else { return nil }
+            }), let key = goal.targetRef?.rawValue, groups[key] == nil else {
+                return unread("a stack of \(node.members.count) with kind \(node.kind?.rawValue ?? "unread") is not in the plan")
+            }
             groups[key] = node
         }
         return LayoutRead(surface: surface, structure: live, order: order, entries: entries, groups: groups)
@@ -2784,7 +2820,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     extras: ["write_attempted": true, "track_routes_verified": false,
                              "observed": result.message]), isError: true)
             }
-            if channelResultIsVerified(result) { createdStacks.insert(ref.rawValue) }
+            if channelResultIsVerified(result) {
+                createdStacks.insert(ref.rawValue)
+                renewRowsAfterStack(order: order)
+            }
             if channelResultIsVerified(result), let raw = decodedJSONObject(result.message)?["folder_receipt"] as? String {
                 folderReceipts[ref] = UUID(uuidString: raw)
             }
@@ -2792,7 +2831,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard let receipt = folderReceipts[ref], let node = current.groups[ref.rawValue],
                   let index = current.structure.entries[node.position].visibleIndex else { return refuse() }
             result = TrackStackEngine.flatten(current.surface, index: index, compensating: receipt)
-            if channelResultIsVerified(result) { createdStacks.remove(ref.rawValue) }
+            if channelResultIsVerified(result) {
+                createdStacks.remove(ref.rawValue)
+                renewRowsAfterStack(order: order)
+            }
         }
         if channelResultIsVerified(result) || decodedJSONObject(result.message)?["write_attempted"] as? Bool == true {
             layoutChanged = true
