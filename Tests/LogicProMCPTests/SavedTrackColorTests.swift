@@ -340,9 +340,14 @@ struct SavedTrackColorTests {
         }
         // 13.0.1 has it under View and no longer under Window.
         ax.setAttribute(window, kAXTitleAttribute as String, AXLocalePolicy.viewMenuBar.canonical)
-        ax.setAttribute(item, kAXTitleAttribute as String, AXLocalePolicy.colorsWindowMenuItem.canonical)
-        let underView = SavedTrackColor.colorsMenuItem(runtime: runtime).map { CFEqual($0, item) } ?? false
-        #expect(underView)
+        // macOS names it Show Colors once the View menu was opened (12-29).
+        let shown = SavedTrackColor.shownColorsItem.labels
+        #expect(shown.contains("색상 보기") && shown.contains("Farben einblenden") && shown.contains("カラーパネルを表示"))
+        for label in shown + AXLocalePolicy.colorsWindowMenuItem.labels {
+            ax.setAttribute(item, kAXTitleAttribute as String, label)
+            let underView = SavedTrackColor.colorsMenuItem(runtime: runtime).map { CFEqual($0, item) } ?? false
+            #expect(underView, "\(label)")
+        }
         ax.setAttribute(item, kAXEnabledAttribute as String, false)
         #expect(SavedTrackColor.colorsMenuItem(runtime: runtime) == nil)
         ax.setAttribute(item, kAXEnabledAttribute as String, true)

@@ -315,9 +315,19 @@ extension SavedTrackColor {
         }
     }
 
-    /// View > Colors, or the item of the Window menu, which 13.0.1 no longer has.
+    /// View > Colors, or the item of the Window menu, which 13.0.1 no longer has. Once the View menu was opened, macOS
+    /// gives the item its own name, Show Colors (12-29). That name is no string of Logic: it is read from the system.
+    static let shownColorsItem: AXLocalePolicy.LabelSet = {
+        let table = URL(fileURLWithPath: "/System/Library/Frameworks/AppKit.framework/Resources/NSColorPanelExtras.loctable")
+        let key = "Show Colors", languages = NSDictionary(contentsOf: table) as? [String: Any] ?? [:]
+        let names = Set(languages.values.compactMap { ($0 as? [String: Any])?[key] as? String })
+        return .init(canonical: key, variants: names.subtracting([key]).sorted(),
+                     rationale: "AppKit, NSColorPanelExtras.loctable", derivedFrom: nil)
+    }()
+
     static func colorsMenuItem(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
         for path in [[AXLocalePolicy.viewMenuBar, AXLocalePolicy.colorsWindowMenuItem],
+                     [AXLocalePolicy.viewMenuBar, shownColorsItem],
                      [AXLocalePolicy.windowMenuBar, AXLocalePolicy.trackColorWindow]] {
             guard case .found(let item) = AXLogicProElements.menuItemRead(labelPath: path, runtime: runtime),
                   AXHelpers.getIdentifier(item, runtime: runtime.ax) == "globalMenuItemCall:",
