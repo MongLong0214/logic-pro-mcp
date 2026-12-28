@@ -4720,6 +4720,14 @@ extension AccessibilityChannel {
 
     static func toggleFocusRefusal(runtime: AXLogicProElements.Runtime) -> RungRefusal? {
         guard let refusal = textEditorFocusedRefusal(runtime: runtime) else { return nil }
+        // Right after a project was opened Logic 13 names no focused element (-25212). When the checks that
+        // let `select` through rule out an editor, a sheet and a menu, the Tracks area is given the focus.
+        // The ordinary reading then decides, for the press and for the key.
+        if refusal.extras["focus_guard"] as? String == "focus_unreadable", runtime.usesMixerSelection,
+           readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: true) == .notTextEditing,
+           focusTracksArea(runtime) != nil {
+            return textEditorFocusedRefusal(runtime: runtime)
+        }
         if refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String,
            leaveUnchangedNameField(runtime: runtime) { return nil }
         return refusal

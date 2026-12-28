@@ -337,6 +337,9 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var shiftAfter: Int?
     var version: String?
     var focusErrors: [AXError] = []
+    /// The Tracks area above the regions. A focus write on it lands unless `tracksGroupTakesFocus` is off.
+    var tracksGroup: AXUIElement?
+    var tracksGroupTakesFocus = true
     var runtime: AXLogicProElements.Runtime {
         let base = b.makeLogicRuntime(
             pid: pid, appElement: app,
@@ -371,6 +374,13 @@ final class Logic13SelectFixture: @unchecked Sendable {
             childrenResultHandler: { [self] element in countProbe(element); return nil },
             setAttributeHandler: { [self] element, attribute, value in
                 axCalls += 1
+                if let tracksGroup, CFEqual(element, tracksGroup), attribute == kAXFocusedAttribute as String {
+                    events.append("focus_tracks_area")
+                    guard tracksGroupTakesFocus else { return true }
+                    focusErrors = []
+                    b.setAttribute(app, kAXFocusedUIElementAttribute, tracksGroup)
+                    return true
+                }
                 if attribute == kAXSelectedAttribute as String,
                    let track = regionsByTrack.first(where: { CFEqual($0.value, element) })?.key {
                     guard (value as? NSNumber)?.boolValue == true else { return false }
@@ -522,6 +532,43 @@ struct Issue1600TrackSelectLogic13Tests {
             #expect(decodedJSONObject(result.message)?["focus_guard"] as? String == "focus_unreadable")
             #expect(f.events.isEmpty)
         }
+    }
+
+    /// Measured on 13.0 (7801): after a project was opened the focused element answers -25212 until
+    /// something takes the focus. The Tracks area takes it and names itself.
+    @Test("mute, solo and arm give the Tracks area the focus right after a project was opened",
+          arguments: ["clear", "sheet", "menu", "ignored", "error", "12.4"])
+    func toggleAfterProjectOpen(_ scenario: String) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.version = scenario == "12.4" ? "12.4" : "13.0"
+        let bar = f.b.element(1_608_000), item = f.b.element(1_608_001)
+        let group = f.b.element(1_608_002), content = f.b.element(1_608_003), scroll = f.b.element(1_608_004)
+        f.b.setAttribute(group, kAXRoleAttribute, kAXGroupRole)
+        f.b.setAttribute(scroll, kAXRoleAttribute, kAXScrollAreaRole)
+        f.b.setAttribute(content, kAXRoleAttribute, kAXGroupRole)
+        f.b.setAttribute(content, kAXDescriptionAttribute, "Tracks contents")
+        f.b.setAttribute(content, kAXParentAttribute, scroll)
+        f.b.setAttribute(scroll, kAXParentAttribute, group)
+        f.b.setChildren(group, [scroll])
+        f.b.setChildren(scroll, [content])
+        f.b.setChildren(content, [])
+        f.b.setAttribute(f.app, kAXFocusedWindowAttribute, f.window)
+        f.b.setAttribute(f.app, kAXMenuBarAttribute, bar)
+        f.b.setChildren(bar, [item])
+        f.b.setAttribute(item, kAXSelectedAttribute, scenario == "menu")
+        if scenario == "sheet" { f.b.setAttribute(f.editor, kAXRoleAttribute, kAXSheetRole) }
+        f.b.setChildren(f.window, AXHelpers.getChildren(f.window, runtime: f.runtime.ax) + [group]
+            + (scenario == "sheet" ? [f.editor] : []))
+        f.tracksGroup = group
+        f.tracksGroupTakesFocus = scenario != "ignored"
+        f.focusErrors = Array(repeating: scenario == "error" ? .cannotComplete : .noValue, count: 60)
+        let refusal = AccessibilityChannel.toggleFocusRefusal(runtime: f.runtime)
+        if scenario == "clear" {
+            #expect(refusal == nil)
+        } else {
+            #expect(refusal?.extras["focus_guard"] as? String == "focus_unreadable")
+        }
+        #expect(f.events == (["clear", "ignored"].contains(scenario) ? ["focus_tracks_area"] : []))
     }
 
     @Test(arguments: ["Keys", "Shared"])
