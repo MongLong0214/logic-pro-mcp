@@ -820,6 +820,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         reply, refused = self.type_while(work)
         typed = self.delivery_ok
         if op == "plugins.get_channel_eq_state_verified":
+            read()  # finds the window again when the server opened it anew
             self.eq_controls(self.eq_editor, "background_after")
         after = self.record_landed() if op == "transport.record" and not refused else read()
         self.note(point=op, before=before, after=after, typed=typed, resource=reply if uri else None)
@@ -897,9 +898,26 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                         break
                 if editor is None:
                     raise ValueError(f"{plugin} editor did not open")
-                def read():
-                    if editor not in windows():
+                def place():
+                    return self.get(editor, "AXTitle"), self.ax.frame(editor)[:2], current_view()
+
+                def renew():
+                    """The server may close this window and open it again behind the front application (LB-226): then it
+                    has to be the one new window, with the title, the place and the view of the old one."""
+                    nonlocal editor
+                    if editor in windows():
+                        return
+                    fresh = [w for w in windows() if w not in before]
+                    if len(fresh) != 1 or self.get(fresh[0], "AXModal") or self.get(fresh[0], "AXDocument"):
                         raise ValueError(f"{plugin} editor closed")
+                    editor, = fresh
+                    if self.settle_parameter(place) != stands:
+                        raise ValueError(f"{plugin} editor came back otherwise {place()} {stands}")
+                    self.eq_editor = editor
+                    self.note(point=op, editor_reopened=True)
+
+                def read():
+                    renew()
                     if controls:
                         return self.eq_gain(editor)  # all 32 fields, as the recipes of both EQ commands compare them
                     slider = parameter(self, editor, {"role": "AXSlider", "description": label}, None)
@@ -914,6 +932,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 if initial != required:
                     switch(required)
                     restore = initial
+                stands = self.settle_parameter(place)
                 self.read_parameter = read
                 self.settle_parameter(read)
                 if controls:
@@ -921,6 +940,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     self.eq_controls(editor, "foreground")
                 yield
             finally:
+                if editor is not None and editor not in windows():
+                    editor = next((w for w in windows() if w not in before and not self.get(w, "AXDocument")), editor)
                 if editor is not None and editor in windows():
                     self.bring(self.L.LOGIC_BUNDLE)
                     owned(self)
