@@ -27,6 +27,7 @@ POINTS = ("population32", "input-change", "input-restore", "receiver-graph",
           "send-add-inverse", "send-recreate", "send-change", "send-graph", "send-restore", "send-remove",
           "sidechain-change", "sidechain-restore", "cancel", "physical-output",
           "physical-restore", "unreadable-after", "cleanup")
+HEAD = POINTS[:POINTS.index("bus-output")] + ("cleanup",)
 TAIL = POINTS[POINTS.index("send-remove"):]
 
 # What a slot is called before Logic has drawn its strip (LB-204).
@@ -651,6 +652,8 @@ def exercise(it, results, info):
         replay("input-restore", inverse, "set_input_bus_verified", peer, lambda: it.read_strip(1, "input"), BUS)
         reveal_headers(it, info["visible"], show=False)
         graph("receiver-graph")
+        if it.head:
+            return
         reveal_headers(it, saved)
         inverse = route("bus-output", STEREO, BUS)
         graph("bus-graph")
@@ -850,6 +853,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--session", type=Path, help="session_build cache directory")
     parser.add_argument("--tail", action="store_true", help="only the points from the side chain on")
+    parser.add_argument("--head", action="store_true", help="only the points up to the graph of the receivers")
     args = parser.parse_args()
     results = {}
     failure = "not reached"
@@ -868,7 +872,7 @@ def main():
 
         args.out.mkdir(parents=True)
         it = RoutingLive(args.binary, args.out, False)
-        it.tail = args.tail
+        it.tail, it.head = args.tail, args.head
         require(it.L.logic_pid() and it.osa("get count of documents") == "0", "need empty running Logic")
         it.start()
         folder = args.out.resolve() / "fixture"
@@ -893,18 +897,19 @@ def main():
         require(locale in ("en-US", "ko-KR"), locale)
         with it.mixer_for_read(), report_window(it):
             exercise(it, results, facts)
-        it.close_own()
-        flat = folder / "LostReadback291.logicx"
-        shutil.copytree(Path(facts["flat"]), flat)
-        it.held = None
-        it.copy = flat
-        it.pinned_document = str(flat)
-        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(flat)], check=True, timeout=15)
-        it.bring(it.L.LOGIC_BUNDLE)
-        it.ready()
-        with it.mixer_for_read(), report_window(it):
-            unreadable_after(it, facts, results)
-        results["unreadable-after"] = None
+        if not args.head:
+            it.close_own()
+            flat = folder / "LostReadback291.logicx"
+            shutil.copytree(Path(facts["flat"]), flat)
+            it.held = None
+            it.copy = flat
+            it.pinned_document = str(flat)
+            subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(flat)], check=True, timeout=15)
+            it.bring(it.L.LOGIC_BUNDLE)
+            it.ready()
+            with it.mixer_for_read(), report_window(it):
+                unreadable_after(it, facts, results)
+            results["unreadable-after"] = None
     except Exception as error:
         failure = unexpected(it, error) if it else location(error)
     finally:
@@ -931,7 +936,7 @@ def main():
             results["cleanup"] = location(error)
         signal.alarm(0)
     passed = 0
-    points = [p for p in POINTS if not args.tail or p in TAIL]
+    points = [p for p in POINTS if p in (HEAD if args.head else TAIL if args.tail else POINTS)]
     for point in points:
         problem = results.get(point, failure)
         if problem is None:
