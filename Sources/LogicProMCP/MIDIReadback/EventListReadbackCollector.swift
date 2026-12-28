@@ -2056,6 +2056,26 @@ extension EventListReadbackCollector {
 
         func matches(_ current: Self) -> Bool { changes(to: current).isEmpty }
 
+        /// Writing a number selects its row (13.0.1). The rows to select again after such an edit: nil when anything
+        /// else changed too, or when something other than the edited row is selected now, which is not ours to undo.
+        func selectionToRestore(in current: Self, afterEditing index: Int) -> [AXUIElement]? {
+            guard changes(to: current) == ["selection"], current.rows.count == rows.count,
+                  current.rows.indices.contains(index),
+                  rowSelectionsMatch(current.selected, [current.rows[index]]) else { return nil }
+            let places = selected.map { row in rows.firstIndex { CFEqual($0, row) } }
+            return places.contains(nil) ? nil : places.compactMap { $0 }.map { current.rows[$0] }
+        }
+
+        func restoreSelection(afterEditing index: Int) {
+            guard let current = Self.capture(), let wanted = selectionToRestore(in: current, afterEditing: index),
+                  restorationActionPermitted() else { return }
+            _ = AXHelpers.setAttribute(table, kAXSelectedRowsAttribute, wanted as CFArray)
+            for _ in 0..<20 {
+                if let now = Self.capture(), matches(now) { return }
+                Thread.sleep(forTimeInterval: 0.025)
+            }
+        }
+
         /// Logic can draw all rows anew after an edit (13.0.1). The view is the same when the same places of a list
         /// of the same length are selected, focused and visible.
         private func changes(to current: Self) -> [String] {
