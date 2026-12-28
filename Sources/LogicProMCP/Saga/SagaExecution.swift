@@ -764,25 +764,29 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
         let parent = OperationTraceContext.current
         let parentTraceID = parent?.traceID ?? parent?.parentTraceID
         let acknowledged = LogicProServer.singleStepMutations.contains(step.operationID)
+        // A plug-in step bounds itself with its measured duration (CompressorParameterSaga.bounded).
+        let hold = step.operationID == .pluginsSetParamVerified || step.operationID == .pluginsSetEQBandVerified
+            ? nil : OperationRegistry.specs.first { $0.id == step.operationID }?.deadline.seconds
         let child: OperationTraceContext
         if approvedSessionRepair == nil && sendRemoval == nil && sendMode == nil && sendLevel == nil && inputBus == nil && step.operationID != .pluginsSetParamVerified && step.operationID != .pluginsSetEQBandVerified {
             // Once started, the step finishes and verifies before the saga
             // observes cancellation. The live gate and deadline still apply.
             if let parent, parent.mutationGateAcquired {
                 child = OperationTraceContext(parentTraceID: parentTraceID,
-                    mutationGateAcquired: true, ownsGate: parent.ownsGate, deadline: parent.deadline,
+                    mutationGateAcquired: true, ownsGate: parent.ownsGate, deadline: parent.deadline, actorHoldSeconds: hold,
                     admitPhysicalEffect: {
                         parent.ownsGate() && (parent.deadline.map { ContinuousClock.now < $0 } ?? true)
+                            && !AXHelpers.requestDeadlineReached
                     })
             } else {
-                child = OperationTraceContext(parentTraceID: parentTraceID,
+                child = OperationTraceContext(parentTraceID: parentTraceID, actorHoldSeconds: hold,
                     requiresAcknowledgedDelivery: acknowledged)
             }
         }
         else {
             child = OperationTraceContext(parentTraceID: parentTraceID,
                 mutationGateAcquired: parent?.mutationGateAcquired ?? false,
-                ownsGate: { parent?.ownsGate() ?? false }, deadline: parent?.deadline,
+                ownsGate: { parent?.ownsGate() ?? false }, deadline: parent?.deadline, actorHoldSeconds: hold,
                 cancellationRequested: { parent?.cancellationRequested() ?? true },
                 requiresAcknowledgedDelivery: acknowledged)
         }

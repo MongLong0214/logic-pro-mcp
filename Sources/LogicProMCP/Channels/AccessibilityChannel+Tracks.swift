@@ -5819,6 +5819,15 @@ extension AccessibilityChannel {
                 }
                 return ExactTrackNameAdapter.operationPermitted()
             }
+            // The deadline ended the proof, not somebody else: close our own editor, or its
+            // preview is kept as the name by the next click. Only this element, never a key.
+            func cancelExpiredEdit() {
+                guard !parent, AXHelpers.requestDeadlineReached,
+                      let focused: AXUIElement = AXHelpers.getAttribute(heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+                      CFEqual(focused, editor) else { return }
+                let cancelled = AXHelpers.performAction(editor, kAXCancelAction, runtime: runtime.ax)
+                Log.info("Rename deadline passed with the name editor open: cancel_acknowledged=\(cancelled)", subsystem: "ax")
+            }
             if AXHelpers.isAttributeSettable(editor, kAXValueAttribute as String, runtime: runtime.ax) == true {
                 guard editorIsHeld() else {
                     return refusal("Ordinary rename lost initial editor custody before the value setter")
@@ -5831,6 +5840,7 @@ extension AccessibilityChannel {
                     return refusal("Ordinary rename lost text focus before the value setter")
                 }
                 guard ExactTrackNameAdapter.coupledMenuWritePermitted(ownedEditor: editor) else {
+                    cancelExpiredEdit()
                     return refusal("Ordinary rename coupled footprint refused before the value setter")
                 }
                 guard editorIsHeld() else {
@@ -5931,6 +5941,7 @@ extension AccessibilityChannel {
                       case .textEditing = editorFocus,
                       ExactTrackNameAdapter.coupledMenuWritePermitted(allowOwnPreview: true, ownedEditor: editor),
                       editorIsHeld(allowOwnNamePreview: true) else {
+                    cancelExpiredEdit()
                     return refusePendingStackEdit() ?? refusal("Editor custody changed before Return")
                 }
                 guard mouseRuntime.postKeyEvent(0x24) else {

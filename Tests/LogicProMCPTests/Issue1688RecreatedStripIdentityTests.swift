@@ -304,4 +304,32 @@ struct Issue1688RecreatedStripIdentityTests {
             }
         }
     }
+
+    /// #971: between two complete proofs one Help read asks for this witness, not for a census.
+    @Test(arguments: ["unchanged", "focus", "selection", "document"])
+    func aSampleWitnessSeesWhatWouldSpoilTheNextHelpRead(change: String) throws {
+        let f = try Self.railFocusedFixture()
+        defer { f.removeBundle() }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "project.apply_session_repair"))
+        defer { gate.release(claim) }
+        try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false,
+                allowsSelectedChildRailEntry: true))
+            let witness = try #require(held.sampleWitness())
+            switch change {
+            case "focus": f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[0])
+            case "selection": f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[0]])
+            case "document": f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
+            default: break
+            }
+            let agrees: Bool = held.holds(witness) == (change == "unchanged")
+            #expect(agrees, "\(change)")
+            // The complete proof after the sample still decides.
+            let proved: Bool = held.permitsRead() == (change == "unchanged")
+            #expect(proved, "\(change)")
+        }
+    }
 }

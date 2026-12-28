@@ -807,6 +807,7 @@ extension AccessibilityChannel {
                   retainedTrackBindings?.allSatisfy({ $0.exposure?.isCurrent ?? true }) ?? true,
                   logic.logicProPID() == pid, logic.focusedApplicationPID() == pid,
                   let currentApp = AXLogicProElements.appRoot(runtime: logic), CFEqual(app, currentApp) else {
+                Log.info("Held association ownership refused: process or acquisition (already_lost=\(lost), logic_pid=\(logic.logicProPID() == pid), focused_pid=\(logic.focusedApplicationPID().map { "\($0)" } ?? "unread"), acquired=\((try? SessionPopulationObservation.requireOwnedAcquisition()) != nil))", subsystem: "ax")
                 lost = true; return false
             }
             let application = AXHelpers.getNonHelpAttributes(app,
@@ -886,7 +887,7 @@ extension AccessibilityChannel {
             }
             guard case .success(.some(let finalDocument)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
                   document.utf8.elementsEqual(finalDocument.utf8), logic.logicProPID() == pid,
-                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { lost = true; return false }
+                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return refuseWindowScope("final_document") }
             return true
         }
 
@@ -1113,6 +1114,37 @@ extension AccessibilityChannel {
         /// Only this explicit association observation uses this request-local focus scope.
         /// It does not itself read Help, and cannot admit an editor, key event or
         /// unheld strip. Requested-strip Help remains under its existing guard.
+        /// What can change under one long sample and would make its next Help read wrong: the
+        /// focus, the selected strip, the front window and its document.
+        struct SampleWitness: @unchecked Sendable {
+            fileprivate let focus: AXUIElement
+            fileprivate let selected: [AXUIElement]
+        }
+
+        /// Taken after a complete proof. Between two complete proofs `holds` is asked before every
+        /// Help read; it neither renews nor ends custody.
+        func sampleWitness() -> SampleWitness? {
+            guard !lost, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                  logic.logicProPID() == pid, logic.focusedApplicationPID() == pid else { return nil }
+            let owned = { (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil }
+            let front = AXHelpers.getNonHelpAttributes(app,
+                [kAXFrontmostAttribute, kAXMainWindowAttribute, kAXFocusedUIElementAttribute] as [String],
+                runtime: logic.ax, permittingRead: owned)
+            guard case .success(.some(let frontmost)) = front[0], frontmost as? Bool == true,
+                  case .success(.some(let main)) = front[1], CFEqual(main, window),
+                  case .success(.some(let focus)) = front[2], CFGetTypeID(focus) == AXUIElementGetTypeID(),
+                  currentWindowScopeMatches() else { return nil }
+            var selected: [AXUIElement] = []
+            if case .success(.elements(let children)) = AXHelpers.getAXUIElementArrayRead(
+                mixer, kAXSelectedChildrenAttribute as String, runtime: logic.ax) { selected = children }
+            return .init(focus: unsafeBitCast(focus, to: AXUIElement.self), selected: selected)
+        }
+
+        func holds(_ witness: SampleWitness) -> Bool {
+            guard let now = sampleWitness() else { return false }
+            return CFEqual(now.focus, witness.focus) && Self.same(now.selected, witness.selected)
+        }
+
         func permitsRead() -> Bool {
             // Capability reads do not move focus. Validate complete ownership once,
             // after their bookend, rather than repeating the same population census
@@ -1311,7 +1343,10 @@ extension AccessibilityChannel {
                 lost = true; return false
             }
             if unobservedPreparedSelectedFocusMatches(focus) { return false }
-            guard CFEqual(focus, expectedFocus) else { lost = true; return false }
+            guard CFEqual(focus, expectedFocus) else {
+                Log.info("Held association ownership refused: focus moved (to_held_strip=\(strips.firstIndex { CFEqual($0, focus) } ?? -1), to_window=\(CFEqual(focus, window)))", subsystem: "ax")
+                lost = true; return false
+            }
             return passiveAssociationFocusMatches(focus)
         }
 

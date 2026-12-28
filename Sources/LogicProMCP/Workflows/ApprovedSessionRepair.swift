@@ -2901,14 +2901,16 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               zip(proof.headers, task.capture.tracks).allSatisfy({ header, row in
                   row.physicalBinding.map { CFEqual($0.header, header) } == true
               }) else { return false }
-        // Non-Help rows share the fresh complete custody bookends below/above.
-        // Keep cancellation/gate/deadline checks per row and full fresh custody
-        // before every actual Help read, rather than recensus the whole host per row.
+        // One sample lies between two complete proofs, above and below. Before each Help
+        // read only the witness is renewed: the complete proof there took 141 s for one
+        // sample of 37 strips with the name editor open (13.0.1, 12-28).
+        stage = "sample_witness"
+        guard let witness = proof.sampleWitness() else { return false }
         let metadataStopped: @Sendable () -> Bool = {
             (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
         }
         func sampleFields() -> ([TrackState]?, [ChannelStripState]?) {
-            return AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: true, stop: { !permitted() })) {
+            return AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: true, stop: { !proof.holds(witness) })) {
                 let tracks = AccessibilityChannel.soloPresentationSafeTrackStates(
                     AccessibilityChannel.readTrackStates(from: proof.headers, in: pair.track.window,
                         runtime: runtime, readingTypeHelp: false, stoppingWhen: metadataStopped).states)
