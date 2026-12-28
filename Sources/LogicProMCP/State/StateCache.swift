@@ -549,7 +549,7 @@ actor StateCache {
         // An independent read after restoring selection can renew the selection
         // boundary, but cannot erase a concurrent edit from the original walk.
         if let tracks = started.versions[.tracks], tracks.sectionRevision < lastTrackContentChange {
-            Log.info("Inspection refused: tracks changed during the reading, writer=\(trackRevisionWriter)", subsystem: "poller")
+            Log.info("Inspection refused: tracks changed during the reading, writer=\(trackContentWriter)", subsystem: "poller")
             throw PopulationConflict(sections: ["tracks"])
         }
         if let accepted = acceptFreshPopulation(population, ifCurrent: boundary, request: request, stoppingWhen: stop) {
@@ -779,6 +779,8 @@ actor StateCache {
     }
 
     private var trackRevisionWriter = "initial"
+    /// Who last changed more than the selection, and what. A Select echo after it must not take its place.
+    private var trackContentWriter = "initial"
 
     /// Every differing row, grouped by its fields: the first row alone hid the others.
     private static func trackDifference(_ old: [TrackState], _ new: [TrackState]) -> String {
@@ -837,7 +839,10 @@ actor StateCache {
     }
 
     private func advanceSectionRevision(_ section: CacheSectionID, writer: String = #function) {
-        if section == .tracks { trackRevisionWriter = writer }
+        if section == .tracks {
+            trackRevisionWriter = writer
+            trackContentWriter = writer
+        }
         lastContentChange[section] = sectionRevision(section) &+ 1
         sectionRevisions[section, default: 0] += 1
     }
@@ -1025,7 +1030,16 @@ actor StateCache {
                 trackRevisionWriter = #function
                 lastTrackSelectionChange = sectionRevision(.tracks)
             }
-        } else { advanceSectionRevision(.tracks) }
+        } else {
+            advanceSectionRevision(.tracks, writer: "\(#function) index=\(index) change=\(Self.trackDifference([old], [tracks[index]]))")
+        }
+    }
+
+    /// The control surface shows outputs and Aux strips behind the last track. Once a poll has read the
+    /// track list, a lamp of such a strip may not lengthen it: the next poll would take the invented rows
+    /// away again, and both count as a changed session.
+    func surfaceMayWriteTrack(at index: Int) -> Bool {
+        tracks.indices.contains(index) || !tracks.contains(where: \.liveIdentityBacked)
     }
 
     /// Applies the track mutation only if the tracks section has not moved on
