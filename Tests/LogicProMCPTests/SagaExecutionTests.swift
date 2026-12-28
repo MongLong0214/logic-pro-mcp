@@ -33,6 +33,7 @@ private actor SagaRecordingChannel: Channel {
     private let failureSuccess: Bool
     private let onFailure: (@Sendable () async -> Void)?
     private var calls: [(operation: String, params: [String: String])] = []
+    private(set) var holdSeconds: [Double?] = []
 
     init(
         cache: StateCache,
@@ -59,6 +60,7 @@ private actor SagaRecordingChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         calls.append((operation, params))
+        holdSeconds.append(OperationTraceContext.current?.actorHoldSeconds)
         if calls.count == failureAt {
             await onFailure?()
             var envelope: [String: Any] = [
@@ -570,6 +572,20 @@ struct SagaExecutionTests {
             idempotencyKey: "capture-stale"
         )
         #expect(await executor.captureBeforeState(plan: invalidPlan).isEmpty)
+    }
+
+    /// #971, 12-28: a rename inside a saga held the Accessibility actor for 181 s of the saga's 900 s.
+    @Test("a saga step gives the channel its own operation's deadline")
+    func aStepKeepsItsOperationsDeadline() async throws {
+        await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let fixture = await makeFixture()
+            let saga = OperationTraceContext(mutationGateAcquired: true, deadline: .now.advanced(by: .seconds(900)))
+            await OperationTraceContext.$current.withValue(saga) {
+                _ = await fixture.executor.run(step(.tracksRename, target: fixture.target, value: .string("Lead")))
+            }
+            let limits = await fixture.channel.holdSeconds.compactMap { $0 }
+            #expect(limits == [DeadlineClass.short.seconds])
+        }
     }
 
     /// LPMCP-PRD-004 (the debt itself). The cache is a poller mirror; it can be

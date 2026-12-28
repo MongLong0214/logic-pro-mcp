@@ -52,6 +52,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         counted: Bool, _ work: @Sendable (isolated AccessibilityChannel) async throws -> T
     ) async rethrows -> T {
         if counted { waitingOperations.leave() }
+        // Every operation enters here, so its own deadline is applied here.
+        let holder = OperationTraceContext.current
+        holder?.beginActorHold()
+        defer { holder?.endActorHold() }
         return try await work(self)
     }
 

@@ -175,7 +175,29 @@ final class OperationTraceContext: @unchecked Sendable {
     let reserveMenuCleanup: (@Sendable () -> Void)?
     private let menuReadbackDeadline: MenuReadbackDeadline?
     var deadline: ContinuousClock.Instant? {
-        menuReadbackDeadline?(Self.dismissingOwnedMenu || Self.checkingInputBeforeWrite) ?? forwardDeadline
+        let own = menuReadbackDeadline?(Self.dismissingOwnedMenu || Self.checkingInputBeforeWrite) ?? forwardDeadline
+        guard let hold = lock.withLock({ holdDeadlines.last }) else { return own }
+        return own.map { min($0, hold) } ?? hold
+    }
+
+    /// How long one operation of this context may hold the Accessibility actor. A saga step has
+    /// the saga's deadline, 900 s; the operation it runs keeps its own (#971: a rename held the
+    /// actor for 181 s). nil for a request, whose deadline is already its operation's.
+    let actorHoldSeconds: Double?
+    private var holdDeadlines: [ContinuousClock.Instant] = []
+
+    /// Called where the actor is entered; every deadline check below then sees the bound.
+    func beginActorHold(now: ContinuousClock.Instant = .now) {
+        guard let actorHoldSeconds else { return }
+        lock.withLock {
+            let limit = now.advanced(by: .seconds(actorHoldSeconds))
+            holdDeadlines.append(holdDeadlines.last.map { min($0, limit) } ?? limit)
+        }
+    }
+
+    func endActorHold() {
+        guard actorHoldSeconds != nil else { return }
+        lock.withLock { _ = holdDeadlines.popLast() }
     }
 
     /// One shared monotonic deadline, including time spent waiting for the poll cycle.
@@ -274,6 +296,7 @@ final class OperationTraceContext: @unchecked Sendable {
         ownsGate: @escaping @Sendable () -> Bool = { true },
         deadline: ContinuousClock.Instant? = nil,
         deadlineCap: ContinuousClock.Instant? = nil,
+        actorHoldSeconds: Double? = nil,
         cancellationRequested: @escaping @Sendable () -> Bool = { false },
         automationStop: (@Sendable () -> AutomationStop?)? = nil,
         claimDeadlineEffect: (@Sendable (String) -> Bool)? = nil,
@@ -291,6 +314,7 @@ final class OperationTraceContext: @unchecked Sendable {
         self.ownsGate = ownsGate
         self.currentDeadline = deadline ?? (inherited?.menuReadbackDeadline != nil ? inherited?.forwardDeadline : nil)
         self.deadlineCap = deadlineCap
+        self.actorHoldSeconds = actorHoldSeconds
         self.cancellationRequested = cancellationRequested
         self.automationStop = automationStop ?? inherited?.automationStop
         self.claimDeadlineEffect = claimDeadlineEffect ?? inherited?.claimDeadlineEffect
