@@ -1405,7 +1405,7 @@ actor LogicProServer {
             [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate].contains($0.id)
         } ?? false
         let organize = tool == "logic_project" && command == "offline_edit" && commandParams["organize_plan"] != nil
-        let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent
+        let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent || operationID == .projectBounce
             || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             // OSC stops between rows and shields the inverse of an interrupted apply.
             || operationID == .pluginsApplyParametersVerified || operationID == .pluginsUndoParametersVerified

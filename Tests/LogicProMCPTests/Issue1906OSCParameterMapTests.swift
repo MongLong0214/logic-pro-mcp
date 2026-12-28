@@ -688,6 +688,33 @@ struct Issue1906BlockingWorkTests {
         #expect(label == "logic-pro-mcp.blocking-process")
     }
 
+    @Test("the body on the queue sees that its caller was cancelled (#2001)")
+    func cancellationReachesTheQueue() async {
+        let began = DispatchSemaphore(value: 0), asked = DispatchSemaphore(value: 0)
+        let work = Task {
+            await BlockingWork.run { () -> [Bool] in
+                let before = AXHelpers.controlLookupStopped
+                began.signal()
+                _ = asked.wait(timeout: .now() + 30)
+                return [before, AXHelpers.controlLookupStopped, OperationTraceContext.canPrepareMenu]
+            }
+        }
+        await BlockingWork.run { _ = began.wait(timeout: .now() + 30) }
+        work.cancel()
+        asked.signal()
+        #expect(await work.value == [false, true, false])
+    }
+
+    @Test("the body on the queue sees the deadline of its call (#2001)")
+    func deadlineReachesTheQueue() async {
+        for (deadline, stopped) in [(ContinuousClock.now - .seconds(1), true), (ContinuousClock.now + .seconds(600), false)] {
+            let seen = await OperationTraceContext.$current.withValue(OperationTraceContext(deadline: deadline)) {
+                await BlockingWork.run { AXHelpers.controlLookupStopped }
+            }
+            #expect(seen == stopped)
+        }
+    }
+
     @Test("the Accessibility channel's reads run on its own queue")
     func accessibilityRunsOnItsOwnQueue() async {
         func label(on _: isolated AccessibilityChannel) -> String { BlockingWork.currentQueueLabel() }
