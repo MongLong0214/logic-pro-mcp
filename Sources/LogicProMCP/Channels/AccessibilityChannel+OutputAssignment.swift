@@ -616,6 +616,29 @@ extension AccessibilityChannel {
             }
             return nil
         }
+        // Logic shows an Output strip while something plays to it: the first strip sent to Output 3-4 makes one (13.0.1,
+        // 37 to 38 strips), and the last one that leaves can take it away. That one strip, to the right of the source and
+        // named after this very output, is part of the change; every other strip has to stand where it stood.
+        var outputStrip: (name: String, place: Int, created: Bool)?
+        func aligned(_ live: [AXUIElement]) -> (live: [AXUIElement], held: [AXUIElement], names: [String?])? {
+            outputStrip = nil
+            if live.count == strips.count { return (live, strips, sourceNames) }
+            let names = live.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
+            if live.count == strips.count + 1, case .physical = destination,
+               let place = AuxPeers.insertedRow(names, sourceNames), place > index, let name = names[place],
+               OutputAssignment.observed(slotLabel: name) == destination,
+               !strips.contains(where: { CFEqual($0, live[place]) }) {
+                outputStrip = (name, place, true)
+                return (live.enumerated().filter { $0.offset != place }.map(\.element), strips, sourceNames)
+            }
+            if live.count == strips.count - 1, case .physical = before,
+               let place = AuxPeers.insertedRow(sourceNames, names), place > index, let name = sourceNames[place],
+               OutputAssignment.observed(slotLabel: name) == before {
+                outputStrip = (name, place, false)
+                return (live, strips.enumerated().filter { $0.offset != place }.map(\.element), names)
+            }
+            return nil
+        }
         let deadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1000.0)
         repeat {
             stage = "strips"
@@ -627,9 +650,10 @@ extension AccessibilityChannel {
             }
             let enumeration = area.flatMap { AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: $0, runtime: runtime.ax) }
             countAfter = enumeration?.strips.count
-            populationAfter = enumeration?.strips
+            let population = enumeration.flatMap { aligned($0.strips) }
+            populationAfter = population?.live
             afterLabel = nil
-            if let enumeration, enumeration.strips.count == strips.count {
+            if let population {
                 stage = "strip_identity"
                 if let physical {
                     var source: AXMixerStripBinding.Binding?
@@ -640,13 +664,13 @@ extension AccessibilityChannel {
                         extras["original_strip_check"] = check
                         if check == "strip_not_in_mixer", outputChangeObserver == nil, !noOutputChange,
                            let selection, selection.owner.matches(physical),
-                           strips.indices.allSatisfy({ $0 == index || CFEqual(strips[$0], enumeration.strips[$0]) }),
-                           let renewed = selectedOutputSource(mixer: mixer, strips: enumeration.strips,
+                           population.held.indices.allSatisfy({ $0 == index || CFEqual(population.held[$0], population.live[$0]) }),
+                           let renewed = selectedOutputSource(mixer: mixer, strips: enumeration?.strips ?? [],
                                                               track: selection.track, runtime: runtime),
                            CFEqual(selection.header, renewed.header), selection.name.utf8.elementsEqual(renewed.name.utf8),
                            CFEqual(physical.window, renewed.owner.window),
                            physical.document.utf8.elementsEqual(renewed.owner.document.utf8),
-                           CFEqual(renewed.owner.strip, enumeration.strips[index]) {
+                           CFEqual(renewed.owner.strip, population.live[index]) {
                             source = renewed.owner
                             extras["source_renewal"] = "original_selected_header_and_mixer_child"
                             extras["reference_reread_required"] = true
@@ -654,7 +678,7 @@ extension AccessibilityChannel {
                            outputChangeObserver == nil, !noOutputChange,
                            let name = sourceNames[index],
                            sourceNames.filter({ $0 == name }).count == 1,
-                           enumeration.strips.map({ AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }) == sourceNames,
+                           population.live.map({ AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }) == population.names,
                            case .bound(let renewed) = AXMixerStripBinding.liveStrip(index: index, name: name, runtime: runtime,
                                acceptingDocument: { physical.document.utf8.elementsEqual($0.utf8) }),
                            CFEqual(renewed.window, physical.window) {
@@ -663,8 +687,8 @@ extension AccessibilityChannel {
                             extras["reference_reread_required"] = true
                         }
                     }
-                    if let source, CFEqual(enumeration.strips[index], source.strip) {
-                        afterLabel = slotLabel(enumeration.strips[index])
+                    if let source, CFEqual(population.live[index], source.strip) {
+                        afterLabel = slotLabel(population.live[index])
                         readSource = source
                         if source.currentIndex(runtime: runtime) != index { afterLabel = nil; stage = "strip_identity" }
                     }
@@ -673,8 +697,7 @@ extension AccessibilityChannel {
                 }
             }
             after = afterLabel.flatMap(OutputAssignment.observed(slotLabel:))
-            if !attemptedAssociation, let physical, let outputAssociation,
-               enumeration?.strips.count == strips.count {
+            if !attemptedAssociation, let physical, let outputAssociation, population != nil {
                 let currentIndex = physical.currentIndex(runtime: runtime)
                 let retired = afterLabel == nil && currentIndex == nil
                 // A No Output transition can commit while the exact surviving
@@ -685,7 +708,8 @@ extension AccessibilityChannel {
                     attemptedAssociation = true
                     let observed = await readOutputThroughOriginalHeader(outputAssociation, original: physical, runtime: runtime,
                         sourceDisposition: retired ? .retiredOriginal : .survivingOriginal,
-                        restoringMixerGeometry: outputRestorationGeometry)
+                        // The layout held before the press has one strip more or less than this one.
+                        restoringMixerGeometry: outputStrip == nil ? outputRestorationGeometry : nil)
                     extras["ui_effects"] = ["navigation_performed": observed.effects.navigationPerformed,
                         "attempted": observed.effects.attempted, "changed": observed.effects.changed,
                         "restoration": observed.effects.restoration, "reason": observed.effects.reason as Any? ?? NSNull()]
@@ -711,7 +735,10 @@ extension AccessibilityChannel {
         extras["changed"] = after.map { $0 != before } ?? NSNull()
         extras["strip_count_after"] = countAfter ?? NSNull()
 
-        if let countAfter, countAfter != strips.count {
+        if let outputStrip {
+            extras[outputStrip.created ? "created_output_strip" : "removed_output_strip"] =
+                ["name": outputStrip.name, "strip_index": outputStrip.place]
+        } else if let countAfter, countAfter != strips.count {
             let sideEffect = countAfter > strips.count ? "strip_created" : "strip_removed"
             return refusal(.unexpectedSideEffect, "The output was pressed and the Mixer's strip count "
                 + "moved from \(strips.count) to \(countAfter), so strip \(index) may no longer be "
