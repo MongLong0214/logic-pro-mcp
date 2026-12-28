@@ -36,6 +36,8 @@ struct PatchBrowserTests {
         var onSearch: ((Logic) -> Void)?
         /// 13.0.1 keeps the replace switch per category: a press on one of these shows its own value.
         var categories: [(box: AXUIElement, replaces: Bool)] = []
+        /// It also builds the More button anew; the one before answers nothing.
+        var more: (live: AXUIElement, spare: AXUIElement)?
         var onResultsRead: ((Logic) -> Void)?
         var onRemove: ((Logic) -> Void)?
         var loads = true, userNamed = false, menuWasOpened = false, strip = ["Studio Grand", "EQ"]
@@ -145,8 +147,13 @@ struct PatchBrowserTests {
                     for category in categories { b.setAttribute(category.box, kAXValueAttribute, CFEqual(category.box, element) ? 1 : 0) }
                     replaces = pressed.replaces
                     b.setAttribute(toggle, kAXValueAttribute, NSNumber(value: replaces ? 1 : 0))
+                    if let pair = more {
+                        more = (pair.spare, pair.live)
+                        b.setChildren(panel, b.makeAXRuntime().children(panel).map { CFEqual($0, pair.live) ? pair.spare : $0 })
+                    }
                     return true
                 }
+                if let more, CFEqual(element, more.spare) { return false }
                 if CFEqual(element, toggle), action == "AXPress" {
                     replaces.toggle()
                     b.setAttribute(toggle, kAXValueAttribute, NSNumber(value: replaces ? 1 : 0))
@@ -514,6 +521,9 @@ struct PatchBrowserTests {
             b.setAttribute(e(45), kAXValueAttribute, 1)
             b.setChildren(logic.panel, [logic.toggle, logic.field, e(30), e(45), e(31), logic.table])
             logic.categories = [(e(45), mode == "instrumentsOff"), (e(31), mode == "allCategory")]
+            b.setAttribute(e(46), kAXRoleAttribute, "AXButton")
+            b.setAttribute(e(46), kAXDescriptionAttribute, "More")
+            logic.more = (e(30), e(46))
             logic.replaces = mode == "instrumentsOff"
             b.setAttribute(logic.toggle, kAXValueAttribute, NSNumber(value: logic.replaces ? 1 : 0))
         }
