@@ -1197,6 +1197,19 @@ extension AXLogicProElements {
         return true
     }
 
+    /// Set while another application is in front. A slider is then also found by its row of the Controls view, where it
+    /// has no description: changing the view needs its menu, and an open menu takes the keyboard from the user (LB-228).
+    @TaskLocal static var findsSlidersByRow = false
+
+    /// The slider with the display value in the Controls view of Channel EQ, for the description it has in the Editor view.
+    static func rowSlider(_ description: String, in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        let label = description.hasSuffix(" Q") ? description + "-Factor:" : description + ":"
+        guard case let .success(row) = ControlsViewSliderParameterWriter.bind(label: label, in: window, runtime: runtime) else {
+            return nil
+        }
+        return row.display
+    }
+
     private static func pluginWindowSliderMatchResult(
         in window: AXUIElement,
         axDescription: String,
@@ -1240,6 +1253,7 @@ extension AXLogicProElements {
             else { return .failure(failed.error) }
         }
         if let first = matches.first { return .success(.unique(first)) }
+        if findsSlidersByRow, let row = rowSlider(target, in: window, runtime: runtime) { return .success(.unique(row)) }
         return .success(.none)
     }
 
