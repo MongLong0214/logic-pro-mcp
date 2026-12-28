@@ -2147,8 +2147,13 @@ RunLoop.main.run()
     def midi_refs(self, index):
         # One coherent binding per request. Undo/import can retire even an
         # unchanged-looking track, so never carry its ref across a write.
-        report, refused = self.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks"]})
-        tracks = report.get("tracks", {})
+        # A background poll right after a write or a save makes the report say "unstable": it is asked again.
+        for wait in (0, 1, 2):
+            time.sleep(wait)
+            report, refused = self.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks"]})
+            tracks = report.get("tracks", {})
+            if refused or "target_snapshot_stale" not in tracks.get("reasons", []):
+                break
         matches = [t for t in tracks.get("rows", []) if t.get("track_index") == index]
         if (refused or tracks.get("coverage") != "complete" or len(matches) != 1
                 or matches[0].get("name") != self.names[f"track{index}"] or not matches[0].get("track_ref")):
@@ -2743,13 +2748,18 @@ RunLoop.main.run()
                         for e, _ in self.ax.walk(dialog, 10) if self.get(e,"AXRole") in ("AXCheckBox","AXButton")]
             self.note(control_bar_options=[(role,title) for _,role,title in controls])
             box, = [e for e,role,title in controls if role == "AXCheckBox" and title == strings["Autopunch"]]
-            done, = [e for e,role,title in controls if role == "AXButton" and title in (strings["Done"],strings["OK"])]
+            done = [e for e,role,title in controls if role == "AXButton" and title in (strings["Done"],strings["OK"])]
+            if len(done) != (self.get(dialog, "AXRole") != "AXPopover"):      # a popover has no such button
+                raise RuntimeError(f"unexpected buttons {[c[1:] for c in controls if c[1] == 'AXButton']}")
             if checkbox(self.get(box,"AXValue")) == show or opened() != [dialog]:
                 raise RuntimeError("unexpected Autopunch visibility before customization")
             self.ax.perform(box, "AXPress")
             if wait_for(lambda: self.get(box,"AXValue"), lambda v: v == show, 1) != show or opened() != [dialog]:
                 raise RuntimeError("Autopunch visibility did not change")
-            self.ax.perform(done, "AXPress")
+            if done:
+                self.ax.perform(done[0], "AXPress")
+            else:
+                self.ax.perform(dialog, "AXCancel")
             if wait_for(opened, lambda v: not v, 3):
                 raise RuntimeError("control bar customization did not close")
         finally:
@@ -4000,7 +4010,8 @@ def run_rows(it, rows, states, results):
                 retry_cleanup = False
             original = it.overlays()
             baseline = original
-            if reset or (index and row.get("read") in ("saved_colors", "tempo_events")):
+            # An organize plan needs the saved order of the tracks, which only an unchanged project has.
+            if reset or (index and (row.get("read") in ("saved_colors", "tempo_events") or op == "project.organize_plan")):
                 it.recover()
             if (op in OSC_ROWS) != vars(it).get("surface_on", False):
                 it.switch_surface(op in OSC_ROWS)
