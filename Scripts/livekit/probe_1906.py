@@ -721,8 +721,13 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                         stages.append((time.monotonic(), "unicode " + edge))
                         Quartz.CGEventKeyboardSetUnicodeString(event, 1, letter)
                         stages.append((time.monotonic(), "keyboard ownership"))
-                        if self.losses.stat().st_size != losses or keyboard_owner() != self.typist.pid:
-                            focus_errors.append("lost foreground while typing")
+                        owner = keyboard_owner()
+                        if self.losses.stat().st_size != losses or owner != self.typist.pid:
+                            lost = time.monotonic()
+                            while keyboard_owner() != self.typist.pid and not stop.is_set():
+                                time.sleep(.005)
+                            focus_errors.append(f"lost foreground while typing: pid {owner} at {lost - start:.2f} s "
+                                                f"for {(time.monotonic() - lost) * 1000:.0f} ms")
                             return
                         stages.append((time.monotonic(), "post " + edge))
                         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)

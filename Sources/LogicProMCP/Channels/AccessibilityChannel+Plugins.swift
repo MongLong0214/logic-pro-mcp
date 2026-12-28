@@ -625,10 +625,12 @@ extension AccessibilityChannel {
                 else { return fail("names[\(i)]_unreadable") }
                 names.append(name)
             }
-            guard let drawing = AccessibilityChannel.auxDrawing(runtime: runtime.ax, onRefusal: onRefusal, strips: elements)
+            guard let drawing = AccessibilityChannel.auxDrawing(runtime: runtime.ax, admittingUndrawn: true,
+                                                                onRefusal: onRefusal, strips: elements)
             else { return nil }
             var chains: [[Int: Insert]] = []
             for (i, strip) in drawing.elements.enumerated() {
+                if AuxPeers.placeholder(drawing.routes[i]) { chains.append([:]); continue }
                 guard let slots = AccessibilityChannel.verifiedInsertSlots(in: strip, runtime: runtime.ax)
                 else { return fail("chains[\(i)]_unreadable") }
                 var chain: [Int: Insert] = [:]
@@ -648,21 +650,27 @@ extension AccessibilityChannel {
                         drawing: drawing, chains: chains)
         }
 
+        /// Logic fills the slots of a strip outside the view when it first draws it, and empties them again when it
+        /// draws the strips anew (LB-204). Such a strip counts by its name and place only.
+        private func undrawn(_ i: Int) -> Bool { AuxPeers.placeholder(drawing.routes[i]) }
+
         /// The caller separately verifies the exact requested name or empty row.
         func after(position: Int, slot: Int, removing: Bool = false, runtime: AXLogicProElements.Runtime,
                    onRefusal: ((String) -> Void)? = nil) -> Self? {
             func fail(_ why: String) -> Self? { onRefusal?(why); return nil }
-            guard chains.indices.contains(position) else { return fail("position") }
+            guard chains.indices.contains(position), !undrawn(position) else { return fail("position") }
             guard let next = Self.read(mixer, runtime: runtime, onRefusal: onRefusal) else { return nil }
             guard CFEqual(next.window, window) else { return fail("window") }
             guard project.utf8.elementsEqual(next.project.utf8) else { return fail("project") }
             guard next.headers.elementsEqual(headers, by: { CFEqual($0, $1) }) else { return fail("headers") }
             guard next.names.elementsEqual(names, by: { $0.utf8.elementsEqual($1.utf8) }) else { return fail("names") }
             guard next.drawing.routes.count == drawing.routes.count else { return fail("routes.count") }
+            guard !next.undrawn(position) else { return fail("routes[\(position)].undrawn") }
+            let unknown = Set(drawing.routes.indices.filter { undrawn($0) || next.undrawn($0) })
             for (i, route) in drawing.routes.enumerated() {
                 let after = next.drawing.routes[i]
                 guard route.name?.utf8.elementsEqual((after.name ?? "").utf8) == true else { return fail("routes[\(i)].name") }
-                if route != after { return fail("routes[\(i)]." + (route.changes(to: after).first ?? "content")) }
+                if route != after, !unknown.contains(i) { return fail("routes[\(i)]." + (route.changes(to: after).first ?? "content")) }
             }
             guard next.drawing.follows(drawing) else { return fail("elements_moved") }
             var expected = chains
@@ -673,7 +681,7 @@ extension AccessibilityChannel {
                 else { return fail("chains[\(position)][\(slot)]") }
                 expected[position][slot] = mounted
             }
-            for i in expected.indices where expected[i] != next.chains[i] { return fail("chains[\(i)]") }
+            for i in expected.indices where !unknown.contains(i) && expected[i] != next.chains[i] { return fail("chains[\(i)]") }
             return next
         }
     }
