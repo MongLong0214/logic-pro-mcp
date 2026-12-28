@@ -12,7 +12,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
   <br /><sub>A real Claude Code session, live on Logic Pro 13.0 with v3.19.0, at 1.0x. Click for the <a href="docs/media/logic-pro-mcp-demo.mp4">2 min film with sound</a>.</sub>
 </p>
 
-[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.23.1](#what-changed-in-3231) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
+[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.23.2](#what-changed-in-3232) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
 
 > ### 🏆 Selected for Anthropic's [Claude for Open Source](https://claude.com/contact-sales/claude-for-oss) program
 > Logic Pro MCP has been **officially selected for Anthropic's Claude for Open Source program** — recognition from the makers of Claude that this project is open-source work worth supporting. This server is built with Claude, for Claude-powered agents — and is now officially supported by the program.
@@ -267,15 +267,19 @@ The package exposes the `LogicProMCP` target as the library product `LogicProMCP
 .product(name: "LogicProMCPKit", package: "logic-pro-mcp")
 ```
 
-<!-- release-notes:begin 3.23.1 -->
-## What changed in 3.23.1
+<!-- release-notes:begin 3.23.2 -->
+## What changed in 3.23.2
 
-Compared with v3.23.0. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
+Compared with v3.23.1. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
 
-Verified on: Logic Pro 13.0 (7801), macOS 26.3 (25D125), release qualification of the tagged build on one Mac. Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27; the ten interface languages again, whose full run is that of 3.23.0.
+Verified on: Logic Pro 13.0.1 (7801.111.1), macOS 26.3 (25D125), release qualification of the tagged build on one Mac. Not verified: Logic Pro 13.0 and earlier with this version; the ten interface languages on 13.0.1, whose last full run is that of 3.23.0 on 13.0; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27.
 
-- `offline_edit` with `owned: true` no longer edits your project in place.
-- `offline_edit` refuses a project whose alternative or `ProjectData` is a link into another project, instead of writing through the link.
+- Selecting and editing tracks works on Logic Pro 13.0.1.
+- On Logic Pro 13 and later, `select` goes through the Mixer with or without a control surface, and answers `success: true` only after reading that exactly the requested track is selected.
+- `mute`, `solo`, `arm` and `rename` compare every other visible track before and after the edit.
+- `arm` refuses when another audio track is armed on the same input, because Logic would switch that one off.
+- `select` works right after a project was opened, before anything has keyboard focus.
+- The Controls item in the View menu of a plug-in window is found in Traditional Chinese on 13.0.1, where Logic renamed it.
 <!-- release-notes:end -->
 
 ## Known limitations
