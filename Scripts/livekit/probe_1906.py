@@ -967,7 +967,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 stands = self.settle_parameter(place)
                 self.read_parameter = read
                 self.settle_parameter(read)
-                if controls:
+                if controls and hasattr(self, "eq_controls"):       # the recipes borrow this editor without the probe's own notes
                     self.eq_editor = editor
                     self.eq_controls(editor, "foreground")
                 yield

@@ -900,7 +900,7 @@ class Recipes(unittest.TestCase):
         it.prepare_plan("project.organize_plan")
         expected = it.names["organize_expect"]
         step = {"kind":"rename", "target_ref":"refA", "from":"A", "to":"Recipe Voice", "executable":True}
-        reply = dict(snapshot_id="snap", tracks=tracks, steps=[step], execution_mode="dry_run_only",
+        reply = dict(snapshot_id="snap", tracks=tracks, steps=[step], execution_mode="apply_session_repair",
                      track_coverage="complete", unmatched_overrides=[], write_attempted=False)
         for diff in ({}, dict(tracks=tracks[::-1]), dict(steps=[]), dict(steps=[dict(step, target_ref="refB")]),
                      dict(snapshot_id="other")):
