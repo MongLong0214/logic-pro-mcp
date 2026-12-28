@@ -105,18 +105,31 @@ def settled(read, limit=6, pause=0.6):
     raise RuntimeError("the Mixer did not come to rest")
 
 
-def population_changes(before, after, undrawn):
-    """Strips that differ. Logic names an insert when it first draws the strip (#862), so a name may appear, not go."""
-    def rest(row):
-        return {key: value for key, value in row.items() if key != "inserts"}
+def population_changes(before, after, undrawn, hidden=()):
+    """Strips that differ. A strip outside the view (hidden) shows no slots until Logic draws it (LB-204, 13.0.1):
+    there an empty, missing or generic field may become known. A known one may not change, and none in view."""
+    def unknown(value):
+        generic = isinstance(value, dict) and list(value) == ["text"] and not re.search(r"\d", value["text"])
+        return value in (None, [], {}) or generic
 
     def kept(old, new):
         return len(old) == len(new) and all(a == b or (undrawn(a[0]) and a[1] == b[1]) for a, b in zip(old, new))
 
+    def same(i, a, b):
+        return all(a.get(key) == b.get(key) or (i in hidden and unknown(a.get(key)))
+                   or (key == "inserts" and kept(a[key], b[key])) for key in {*a, *b})
+
     if len(before) != len(after):
         return [f"{len(before)} -> {len(after)} strips"]
-    return [[i, a, b] for i, (a, b) in enumerate(zip(before, after))
-            if rest(a) != rest(b) or not kept(a["inserts"], b["inserts"])]
+    return [[i, a, b] for i, (a, b) in enumerate(zip(before, after)) if not same(i, a, b)]
+
+
+def outside_view(it):
+    """Strips that are not wholly inside the Mixer's scroll view."""
+    area = it.mixer_area()
+    left, _, width, _ = it.ax.frame(it.get(area, "AXParent"))
+    return {i for i, (_, frame, _) in enumerate(graph_layout(it))
+            if frame[0] < left or frame[0] + frame[2] > left + width}
 
 
 def inspect_graph(it, point):
@@ -519,12 +532,12 @@ def exercise(it, results, info):
     require(select_track(it, info["source"]) == visible_source and it.read_tracks() == tracks,
             "hidden rail changed during source selection")
     # Selecting a track redraws its strip; for a moment it shows no slots.
-    original = settled(it.strips)
+    original, hidden = settled(it.strips), outside_view(it)
     report = inspect_graph(it, "population32")
     rows = report["strips"]["rows"]
     after = settled(it.strips)
-    changes = population_changes(original, after, lambda text: it.L.matches(text, "audioPluginSlotLabel"))
-    it.note(population_changes=changes, highlighted=[mark for _, _, mark in graph_layout(it)].index(True))
+    changes = population_changes(original, after, lambda text: it.L.matches(text, "audioPluginSlotLabel"), hidden)
+    it.note(population_changes=changes, hidden=sorted(hidden), highlighted=[mark for _, _, mark in graph_layout(it)].index(True))
     require(it.read_tracks() == tracks and not changes
             and sorted(r["name"] for r in rows) == sorted(r["name"] for r in original),
             f"hidden Mixer population changed: {changes}")
