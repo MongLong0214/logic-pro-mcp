@@ -174,6 +174,21 @@ def verify_strip(s, k, name, levels=None):
     return instruments
 
 
+def open_slot(s, w, button):
+    """AXPress on the slot's open control. On 13.0.1 the point of the button belongs to another element, so a click cannot
+    be aimed at it, and the first press on a slot can be answered without opening anything."""
+    before = s.windows()
+    for _ in range(3):
+        s.press(button, w)
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            if any(not any(s.same(new, old) for old in before) for new in s.windows()):
+                time.sleep(.6)
+                return
+            time.sleep(.1)
+    raise RuntimeError("plug-in window did not open")
+
+
 def prepare(s, k):
     a = verify_strip(s, k, patch)
     w = s.project()
@@ -185,8 +200,7 @@ def prepare(s, k):
     ensure(s.v(s.get(a["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass", s.locale)["title"]), "Value") == True, "EQ still active")
     s.log("bypass checked", dict(lane=k, eq=True, sampler=False))
     s.bank_inflight = (k, headers(s))
-    s.click(w, s.get(a["Sampler"], "Button", ui_flows.label('열기', 'open', s.locale)))
-    time.sleep(1.05)
+    open_slot(s, w, s.get(a["Sampler"], "Button", ui_flows.label('열기', 'open', s.locale)))
     samwin(s)
 
 
