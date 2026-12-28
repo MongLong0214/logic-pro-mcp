@@ -18,16 +18,20 @@ struct PianoRollTransformTests {
     }
 
     @Test func velocityControlUsesMeasuredLogicUnits() {
-        // #302 four-velocity record_sequence and independent slider census.
-        let measured: [UInt8: UInt32] = [1: 33554432, 64: 2147483648, 100: 3374579712, 127: 4294901760]
-        for (byte, raw) in measured {
-            #expect(EventListReadbackCollector.velocityControlValue(byte) == raw)
+        func value(_ raw: Int64, _ from: UInt8, _ to: UInt8, pitch: Bool = false) -> Int64? {
+            EventListReadbackCollector.controlValue(from: NSNumber(value: raw), value: from, to: to, pitch: pitch)?.int64Value
         }
-        for byte in UInt8(1)...127 {
-            let value = EventListReadbackCollector.velocityControlValue(byte)
-            #expect(value >> 25 == UInt32(byte))
-            #expect(value & 65535 == 0)
-        }
+        // #302 four-velocity record_sequence and independent slider census: each reads as its own velocity.
+        let measured: [UInt8: Int64] = [1: 33_554_432, 64: 2_147_483_648, 100: 3_374_579_712, 127: 4_294_901_760]
+        for (byte, raw) in measured { #expect(value(raw, byte, byte) == raw) }
+        // #303, 13.0.1, 2026-12-28: 91 and 92 reached from 100 keep the lower bits of 100.
+        #expect(value(3_374_579_712, 100, 91) == 3_072_589_824)
+        #expect(value(3_072_589_824, 91, 92) == 3_106_144_256)
+        #expect(value(3_072_589_824, 91, 100) == 3_374_579_712)
+        for byte in UInt8(1)...127 { #expect(value(3_374_579_712, 100, byte).map { $0 >> 25 } == Int64(byte)) }
+        // A control in other units is not guessed at.
+        #expect(value(100, 100, 91) == nil && value(3_072_589_824, 92, 91) == nil)
+        #expect(value(60, 60, 61, pitch: true) == 61 && value(60, 61, 62, pitch: true) == nil)
     }
 
     @Test func setVelocityClampsToMidiRange() {
