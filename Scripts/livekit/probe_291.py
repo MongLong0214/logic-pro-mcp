@@ -93,6 +93,18 @@ def layout_kept(before, after, effects):
             == [(name, tuple(frame), mark) for name, frame, mark in after])
 
 
+def settled(read, limit=6, pause=0.6):
+    """The first reading that two reads, a pause apart, agree on."""
+    end, last = time.monotonic() + limit, read()
+    while time.monotonic() < end:
+        time.sleep(pause)
+        now = read()
+        if now == last:
+            return now
+        last = now
+    raise RuntimeError("the Mixer did not come to rest")
+
+
 def population_changes(before, after, undrawn):
     """Strips that differ. Logic names an insert when it first draws the strip (#862), so a name may appear, not go."""
     def rest(row):
@@ -506,10 +518,13 @@ def exercise(it, results, info):
     it.note(saved_selection=it.read_tracks_selected())
     require(select_track(it, info["source"]) == visible_source and it.read_tracks() == tracks,
             "hidden rail changed during source selection")
-    original = it.strips()
+    # Selecting a track redraws its strip; for a moment it shows no slots.
+    original = settled(it.strips)
     report = inspect_graph(it, "population32")
     rows = report["strips"]["rows"]
-    changes = population_changes(original, it.strips(), lambda text: it.L.matches(text, "audioPluginSlotLabel"))
+    after = settled(it.strips)
+    changes = population_changes(original, after, lambda text: it.L.matches(text, "audioPluginSlotLabel"))
+    it.note(population_changes=changes, highlighted=[mark for _, _, mark in graph_layout(it)].index(True))
     require(it.read_tracks() == tracks and not changes
             and sorted(r["name"] for r in rows) == sorted(r["name"] for r in original),
             f"hidden Mixer population changed: {changes}")
