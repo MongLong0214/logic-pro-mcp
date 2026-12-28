@@ -5946,29 +5946,6 @@ func testIssue299CompressorRatioReadsActualDisplayWithoutAuthorizingAWrite(_ con
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
-@Test func testIssue299CompressorRatioReadMetadataStillRefusesAWrite() async throws {
-    let fixture = controlsScalarReadFixture(label: "Ratio", raw: 42, display: "2.1:1", controls: true)
-    var params = parameterReadParams("ratio")
-    params.merge([
-        "mode": "duplicate_applyback",
-        "value": "42",
-        "unit": "raw_ax_value",
-    ]) { _, new in new }
-    let result = await AccessibilityChannel.defaultSetParamVerified(
-        params: params,
-        runtime: parameterReadRuntime(fixture),
-        frontDocumentPath: { expectedPath }
-    )
-    let object = try #require(sharedJSONObject(result.message))
-    #expect(object["state"] as? String == "C", "\(object)")
-    #expect(object["error"] as? String == "unsupported_param_readback")
-    #expect(!(try #require(object["write_attempted"] as? Bool)))
-    #expect(fixture.axActions.value.isEmpty)
-    expectNoScalarActions(fixture)
-    #expect(fixture.sliderWriteCount.value == 0)
-    #expect(fixture.controlsCheckboxPressCount.value == 0)
-}
-
 @Test(arguments: [false, true])
 func testIssue299CompressorAttackReadsActualDisplayWithoutAuthorizingAWrite(_ controls: Bool) async throws {
     let fixture = controlsScalarReadFixture(label: "Attack", raw: 15, display: "15.0 ms", controls: controls)
@@ -9332,15 +9309,17 @@ func testIssue306RaumRefusesBeforeAnyAction(_ fault: String) async throws {
 /// number of the sample and the value about to be shown. The writer binds the row, and so reads the slider's bounds,
 /// before each one: 1 is the before value, 2 the value right before the write, 3 the readback.
 private func chromaVerbSliderFixture(
+    plugin: String = "ChromaVerb", label: String = "Dry:", maximum: Double = 100,
+    display: @escaping @Sendable (Int) -> String = { "\($0) %" },
     inert: Bool = false,
     onSample: (@Sendable (FakeAXRuntimeBuilder, Int, Double) -> Void)? = nil
 ) -> LiveFixture {
     let samples = MutableBox(0)
     let rowBound = MutableBox(false)
     let fixture = LiveFixture(
-        pluginSlotName: "ChromaVerb",
+        pluginSlotName: plugin,
         onAttributeRead: { b, element, attribute in
-            if inert { b.setAttribute(b.element(299_602), kAXValueAttribute as String, 100.0) }
+            if inert { b.setAttribute(b.element(299_602), kAXValueAttribute as String, maximum) }
             if CFEqual(element, b.element(299_601)) {
                 if attribute == (kAXMinValueAttribute as String) { rowBound.value = true }
                 if attribute == (kAXValueAttribute as String), rowBound.value,
@@ -9354,24 +9333,24 @@ private func chromaVerbSliderFixture(
                   let raw = (b.attributeValue(b.element(299_602), kAXValueAttribute as String) as? NSNumber)?.doubleValue
             else { return }
             b.setAttribute(b.element(299_601), kAXValueAttribute as String, raw)
-            b.setAttribute(b.element(299_601), kAXValueDescriptionAttribute as String, "\(Int(raw)) %")
+            b.setAttribute(b.element(299_601), kAXValueDescriptionAttribute as String, display(Int(raw)))
         },
-        controlsViewRowLabel: "Dry:",
+        controlsViewRowLabel: label,
         viewSettleDelay: 0
     )
     let b = fixture.builder
-    let display = b.element(299_601), bare = b.element(299_602)
+    let displaySlider = b.element(299_601), bare = b.element(299_602)
     let group = b.element(299_603), indicator = b.element(299_604)
     b.setRole(group, kAXGroupRole as String)
     b.setRole(indicator, "AXValueIndicator")
-    for slider in [display, bare] {
+    for slider in [displaySlider, bare] {
         b.setRole(slider, kAXSliderRole as String)
-        b.setAttribute(slider, kAXValueAttribute as String, 100.0)
+        b.setAttribute(slider, kAXValueAttribute as String, maximum)
         b.setAttribute(slider, kAXMinValueAttribute as String, 0.0)
-        b.setAttribute(slider, kAXMaxValueAttribute as String, 100.0)
+        b.setAttribute(slider, kAXMaxValueAttribute as String, maximum)
     }
-    b.setAttribute(display, kAXValueDescriptionAttribute as String, "100 %")
-    b.setChildren(group, [display])
+    b.setAttribute(displaySlider, kAXValueDescriptionAttribute as String, display(Int(maximum)))
+    b.setChildren(group, [displaySlider])
     b.setChildren(bare, [indicator])
     b.setChildren(b.element(100_905), [b.element(100_907), group, bare])
     return fixture
@@ -9419,6 +9398,52 @@ func controlsViewSliderRefusesAValueItCannotShow(_ value: String) async throws {
     #expect(result["state"] as? String == "C")
     #expect(result["error"] as? String == "invalid_params")
     #expect(!fixture.axActions.value.contains { $0.name == (kAXValueAttribute as String) })
+}
+
+/// The Compressor's Ratio row: 86 steps, shown with Logic's own numbers.
+private func ratioFixture(offBy steps: Int = 0) throws -> LiveFixture {
+    let entry = try #require(OSCParameterTable.entry(plugin: OSCParameterTable.compressor, param: "ratio"))
+    guard case .numbers(let numbers) = entry.scale else { throw CancellationError() }
+    #expect(numbers.count == 86)
+    return chromaVerbSliderFixture(plugin: "Compressor", label: "Ratio", maximum: 85,
+        display: { String(format: "%.1f:1", numbers[max(0, $0 - steps)]) })
+}
+
+private func ratioParams(_ value: String, _ unit: String) -> [String: String] {
+    thresholdParams(value: value, unit: unit).merging(["param": "ratio"]) { _, new in new }
+}
+
+/// Steps read in Logic 13.0 (7801), fr-FR, on 2026-12-28.
+@Test(arguments: [("4.1", ":1", 35.0, "4.1:1"), ("3.9", ":1", 34, "3.9:1"), ("8", ":1", 52, "8.0:1"),
+                  ("20", "raw_ax_value", 20, "2.2:1")])
+func compressorRatioIsWrittenAsLogicShowsIt(_ value: String, _ unit: String, _ step: Double, _ display: String) async throws {
+    let fixture = try ratioFixture()
+    let result = await runLive(fixture: fixture, params: ratioParams(value, unit))
+    #expect(result["state"] as? String == "A", "\(result)")
+    #expect(result["observed_normalized"] as? Double == step)
+    #expect(result["observed_display"] as? String == display)
+    #expect(result["requested_value"] as? Double == (unit == ":1" ? Double(value) : nil))
+    #expect(sliderWrites(fixture) == [fixture.builder.elementID(fixture.builder.element(299_602))])
+}
+
+@Test(arguments: [("4", ":1", "3.9 and 4.1"), ("31", ":1", "goes from 1 to 30"), ("4", "", "needs a 'unit'"),
+                  ("4.5", "raw_ax_value", "integer"), ("4", "dB", "not declared")])
+func compressorRatioRefusesWhatLogicCannotShow(_ value: String, _ unit: String, _ reason: String) async throws {
+    let fixture = try ratioFixture()
+    let result = await runLive(fixture: fixture, params: ratioParams(value, unit))
+    #expect(result["state"] as? String == "C", "\(result)")
+    #expect(result["error"] as? String == "invalid_params")
+    #expect("\(result)".contains(reason), "\(result)")
+    #expect(sliderWrites(fixture).isEmpty)
+}
+
+@Test func compressorRatioIsStateBWhenLogicShowsAnotherNumber() async throws {
+    let fixture = try ratioFixture(offBy: 1)
+    let result = await runLive(fixture: fixture, params: ratioParams("4.1", ":1"))
+    #expect(result["state"] as? String == "B", "\(result)")
+    #expect(result["reason"] as? String == "readback_mismatch")
+    #expect(result["observed_display"] as? String == "3.9:1")
+    #expect(result["write_attempted"] as? Bool == true)
 }
 
 private func sliderWrites(_ fixture: LiveFixture) -> [Int] {

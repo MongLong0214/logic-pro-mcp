@@ -1211,7 +1211,7 @@ enum StockPluginCatalog {
                   row.readbackMethod == "ax_controls_view_slider_display",
                   measured.contains(row.id) else { return row }
             return StockPluginParameterMetadata(
-                id: row.id, displayName: row.displayName, unit: row.unit, valueRange: nil,
+                id: row.id, displayName: row.displayName, unit: row.unit, acceptedUnits: row.acceptedUnits, valueRange: nil,
                 writeMethod: "ax_controls_view_slider_axvalue", readbackMethod: row.readbackMethod,
                 readbackUnit: row.readbackUnit, tolerance: 0,
                 controlsViewRowLabel: row.controlsViewRowLabel, controlsViewControlRole: row.controlsViewControlRole,
@@ -1664,7 +1664,7 @@ enum StockPluginCatalog {
     /// 60 ("60 %"); the value is normalized %, NOT dB (Logic AX does not expose
     /// the dB mapping). `AXIdentifier` ("_NS:153") is an unstable NSView id, so
     /// identification is by `AXDescription` only.
-    private static let compressorParameters = [
+    private static let compressorParameters = controlsViewSliderWritable([
         StockPluginParameterMetadata(
             id: "threshold",
             displayName: "Threshold",
@@ -1782,20 +1782,20 @@ enum StockPluginCatalog {
         ),
         // Apple's parameter metadata pins the shipped name:
         // logic-canon://madsp/Compressor/-/2#name = "Ratio".
-        // Ratio's Controls row has a display-bearing slider that can be sampled
-        // twice without actuating it. Its write surface remains the separately
-        // measured non-actuating AXSlider, so readability must not imply a
-        // write method.
+        // Its Controls row has the two sliders of every continuous row. On 2026-12-28 AXValue on the bare
+        // one landed exactly at raw 0, 20, 34, 35, 52 and 85, and Logic showed the numbers of
+        // `OSCParameterTable`'s ratio scale. The 2026-09-02 record of a slider that does not move does not
+        // say which of the two was written.
         StockPluginParameterMetadata(
             id: "ratio",
             displayName: "Ratio",
             unit: "raw_ax_value",
+            acceptedUnits: ["raw_ax_value", ":1"],
             valueRange: nil,
             writeMethod: nil,
             readbackMethod: "ax_controls_view_slider_display",
             controlsViewRowLabel: "Ratio",
             controlsViewControlRole: "AXSlider",
-            controlsViewActuationState: .measuredNotActuable,
             availabilityState: .observed,
             provenance: .observed(
                 method: "exact_head_get_param_verified_read_only_observation",
@@ -1806,7 +1806,6 @@ enum StockPluginCatalog {
                     "parameter_readback",
                     "controls-view-write-20260902-113017",
                     "State A observed raw 18 and verbatim display 2.1:1 on the protected fixture",
-                    "Ratio AXSlider direct AXValue set and AXIncrement were observed non-actuating",
                     "docs/observations/2026-10-30-299-compressor-ratio-attack-read-only-state-a.json",
                 ]
             )
@@ -2051,7 +2050,7 @@ enum StockPluginCatalog {
                 ]
             )
         ),
-    ] + [
+    ], measured: ["ratio"], plugin: "compressor") + [
         ("limiter_threshold", "Limiter Threshold"),
         ("input_gain", "Input Gain"),
         ("output_gain", "Output Gain"),

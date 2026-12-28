@@ -1002,16 +1002,16 @@ struct OperationRegistryTests {
         #expect(text.contains("target_ref"))
         #expect(text.contains("param"))
         #expect(text.contains(
-            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
-                + "none grants a write method."
+            "Compressor knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
+                + "none grants a write method. set_param_verified writes Compressor ratio with unit ':1' (a number Logic shows, 1 to 30) or raw_ax_value."
         ))
         #expect(text.contains(
             "Compressor circuit_type, auto_gain, and distortion are read-only current strings; they do not open the popups or claim complete choice lists."
         ))
         let pluginDescription = PluginsDispatcher.tool.description ?? ""
         #expect(pluginDescription.contains(
-            "Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
-                + "none grants a write method."
+            "Compressor knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; "
+                + "none grants a write method. set_param_verified writes Compressor ratio with unit ':1' (a number Logic shows, 1 to 30) or raw_ax_value."
         ))
         #expect(pluginDescription.contains(
             "Compressor circuit_type, auto_gain, and distortion are read-only current strings; they neither open the popups nor grant write methods or complete choice lists."
