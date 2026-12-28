@@ -380,6 +380,7 @@ private final class R2Fixture: @unchecked Sendable {
     func redrawSource(moved: Bool = false) {
         replaceAudioStrip(output: options.language.bus(1))
         if moved { strips.swapAt(0, 2) }
+        b.setChildren(mixer, strips)
     }
 
     /// Not a measured host transition: these two synthetic races keep the strip count and

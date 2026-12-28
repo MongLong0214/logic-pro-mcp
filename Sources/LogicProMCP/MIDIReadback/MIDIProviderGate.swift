@@ -39,6 +39,9 @@ struct QualifiedProviderRegistry: Sendable {
         }
     }
 
+    /// Hosts on which probe_302.py --qualify passed in English and Korean. A new build enters here with its run.
+    private static let measuredHosts = [("13.0", "7801"), ("13.0.1", "7801.111.1")]
+
     var receipt: Receipt? = Receipt.installed()
 
     func publicProvider(version: String = "", build: String = "") -> MIDIReadbackProvenance? {
@@ -55,7 +58,7 @@ struct QualifiedProviderRegistry: Sendable {
 
     func qualificationStatuses(version: String = "", build: String = "") -> [MIDIProviderQualification] {
         guard LogicProSupport.usesLogic13Behavior(version), !build.isEmpty, build != "unknown",
-              (version, build) == ("13.0", "7801") || receipt?.covers(version: version, build: build) == true else {
+              Self.measuredHosts.contains(where: { $0 == (version, build) }) || receipt?.covers(version: version, build: build) == true else {
             return Self.unqualifiedCandidates
         }
         return Self.unqualifiedCandidates.map { candidate in
