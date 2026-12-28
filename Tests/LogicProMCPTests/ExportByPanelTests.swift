@@ -150,6 +150,41 @@ struct ExportByPanelTests {
         #expect(place.files(place.foreign).isEmpty)
     }
 
+    /// LB-203, Logic 13.0.1: the file under the name was 2011087775 while Logic wrote and 2011087778
+    /// afterwards, and the export ended as `result_incomplete`.
+    @Test(arguments: ["converted", "older", "linked", "resumed", "record without a start"])
+    func theFileThatLogicPutsInPlaceAtTheEndIsTheResult(_ kind: String) throws {
+        let place = try Place()
+        defer { place.scratch.remove() }
+        let manager = FileManager.default, other = place.foreign + "/other.wav"
+        if kind == "older" {
+            ExportPanelLogicModel.writePCM(other, seconds: 1, rate: 48000, bits: 24)
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        let capture = try ExportCapture(pid: getpid())
+        let path = place.foreign + "/" + capture.token + ".wav"
+        ExportPanelLogicModel.writePCM(path, seconds: 1, rate: 44100, bits: 24)
+        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+        #expect(capture.closedFiles() == nil)
+        let source = try #require(capture.snapshot())
+        try handle.close()
+        if kind != "older" { ExportPanelLogicModel.writePCM(other, seconds: 1, rate: 48000, bits: 24) }
+        #expect(rename(other, path) == 0)
+        if kind == "linked" { try manager.linkItem(atPath: path, toPath: place.foreign + "/second.wav") }
+        var reader = capture
+        if kind.hasPrefix("re") {
+            let kept = ExportCapture.Source(token: source.token, pid: source.pid, files: source.files,
+                directory: source.directory, began: kind == "resumed" ? source.began : nil)
+            reader = try ExportCapture(pid: getpid(), resuming: kept)
+        }
+        let ours = kind == "converted" || kind == "resumed"
+        #expect((reader.closedFiles() != nil) == ours)
+        guard ours, let file = reader.closedFiles()?.first else { return }
+        let revision = try #require(ExportStaging.identity(file))
+        try reader.deliver(file, to: place.target, revision: revision)
+        #expect(ExportStaging.identity(place.target) == revision)
+    }
+
     @Test func exclusiveDeliveryDoesNotReplaceOrTakeAnUnrelatedFile() throws {
         let place = try Place()
         defer { place.scratch.remove() }
