@@ -154,6 +154,8 @@ private final class R2Fixture: @unchecked Sendable {
         var afterPress = AfterPress.applies
         /// Logic adds an aux for a bus no strip receives; `always` makes any press add one.
         var alwaysCreatesStrip = false
+        /// The name of the strip a press adds, as Logic adds `Output 3-4` for the first strip that plays there.
+        var createdStripName: String?
         var play: Bool? = false
         var record: Bool? = false
         var mixerVisible = true
@@ -530,6 +532,11 @@ private final class R2Fixture: @unchecked Sendable {
             b.setChildren(mixer, strips)
             if options.formatChange == "after", let mode = stripChildren[id(strips[1])]?.last {
                 b.setAttribute(mode, kAXValueAttribute as String, "Mono")
+            }
+            if let name = options.createdStripName {
+                strips.append(strip(name: name, output: nil, input: nil).0)
+                b.setChildren(mixer, strips)
+                return true
             }
             let busWithoutReceiver = label.hasPrefix(options.language.busWord) && label != auxInputNow
             if options.alwaysCreatesStrip || busWithoutReceiver {
@@ -1771,6 +1778,29 @@ func outputAssignmentMismatchedAfterReadIsStateB() async throws {
     #expect(envelope["reason"] as? String == "readback_mismatch")
     #expect(dictionary(envelope["after"]) == json(.stereoOutput))
     #expect(envelope["observed_label"] as? String == "Stereo Output")
+}
+
+/// 13.0.1, 12-29: the first strip sent to Output 3-4 gave the Mixer a strip of that name (37 to 38). Only that one strip
+/// belongs to the change.
+@Test("the Output strip that Logic makes for the chosen output is part of the change, any other strip is not",
+      arguments: ["Output 3-4", "Output 5-6", "Aux 2"])
+func outputAssignmentAdmitsItsOwnOutputStrip(name: String) async throws {
+    let fixture = R2Fixture(.init(createdStripName: name))
+    let envelope = try await runChannel(fixture, destination: .physical(3, 4), byStripReference: true)
+
+    #expect(envelope["strip_count_before"] as? Int == 3)
+    #expect(envelope["strip_count_after"] as? Int == 4)
+    if name == "Output 3-4" {
+        #expect(envelope["state"] as? String == "A", "\(envelope)")
+        #expect(dictionary(envelope["after"]) == json(.physical(3, 4)))
+        let created = try #require(envelope["created_output_strip"] as? [String: Any])
+        #expect(created["name"] as? String == name)
+        #expect(created["strip_index"] as? Int == 3)
+    } else {
+        #expect(envelope["state"] as? String == "C")
+        #expect(envelope["unexpected_side_effect"] as? String == "strip_created")
+        #expect(envelope["created_output_strip"] == nil)
+    }
 }
 
 /// Kills M17: ignoring the strip count after the press. Once the count moved the ordinal may name
