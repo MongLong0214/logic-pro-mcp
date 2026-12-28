@@ -1491,7 +1491,13 @@ extension AccessibilityChannel {
 
         private func passiveStripFieldsMatch(_ focus: AXUIElement) -> Bool {
             markEntry("entry_strip_role")
-            guard AXHelpers.getRole(focus, runtime: logic.ax) == kAXLayoutItemRole as String else { lost = true; return false }
+            let role: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(focus, kAXRoleAttribute as String, runtime: logic.ax)
+            guard case .success(.some(let observed)) = role, observed == kAXLayoutItemRole as String else {
+                let live = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax)?.strips
+                Log.info("Focused strip refused: role=\(role) held=\(strips.firstIndex { CFEqual($0, focus) } ?? -1) "
+                    + "live=\(live?.firstIndex { CFEqual($0, focus) } ?? -1) of \(live?.count ?? -1)", subsystem: "ax")
+                lost = true; return false
+            }
             markEntry("entry_strip_value_settable")
             guard AXHelpers.isAttributeSettable(focus, kAXValueAttribute as String, runtime: logic.ax) == false
             else { lost = true; return false }

@@ -141,7 +141,18 @@ enum ProcessUtils {
     }
 
     static func bundleIDForPID(_ pid: pid_t) -> String? {
-        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier { return id }
+        // The launch services can have no answer about a running application for a moment: Logic was in front and held
+        // the keyboard, and a write was refused because its bundle did not read (13.0.1, three runs). The kernel knows
+        // the executable.
+        var path = [CChar](repeating: 0, count: Int(4 * MAXPATHLEN))
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
+        return bundleID(ofExecutable: String(cString: path))
+    }
+
+    static func bundleID(ofExecutable path: String) -> String? {
+        let bundle = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return bundle.pathExtension == "app" ? Bundle(url: bundle)?.bundleIdentifier : nil
     }
 
     /// Whether Logic currently owns the keyboard, asked of the window server rather than of
