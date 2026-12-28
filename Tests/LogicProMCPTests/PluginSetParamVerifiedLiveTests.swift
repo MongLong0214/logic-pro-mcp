@@ -8933,6 +8933,48 @@ func testIssue955ReadRefusalReportsCleanupOfItsNewEditor(_ popupOpen: Bool) asyn
     #expect(fixture.controlsCheckboxPressCount.value == 0)
 }
 
+/// Picking a view rebuilds the editor's tree, and one read of it can then fail. A write now discards one such
+/// sample, as a read already did. A window that is gone or renamed still refuses.
+@Test(arguments: ["one_failed_read", "two_failed_reads", "renamed"])
+func writeSurvivesOneFailedReadOfTheEditorAfterAViewPick(_ fault: String) async throws {
+    let fixture = LiveFixture(controlsViewRowLabel: "Limiter On", viewSettleDelay: 0)
+    let b = fixture.builder
+    let failures = MutableBox(fault == "one_failed_read" ? 1 : fault == "two_failed_reads" ? 2 : 0)
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        guard fixture.controlsViewMenuPressCount.value > 0, CFEqual(element, fixture.app),
+              attribute == kAXWindowsAttribute as String else { return nil }
+        if fault == "renamed" { b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Another Track") }
+        guard failures.value > 0 else { return nil }
+        failures.value -= 1
+        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+    })
+    let object = await runLive(fixture: fixture, params: controlsBooleanParams(), runtime: runtime)
+    let survives = fault == "one_failed_read"
+    #expect(object["state"] as? String == (survives ? "A" : "C"), "\(object)")
+    #expect(fixture.controlsCheckboxPressCount.value == (survives ? 1 : 0))
+}
+
+/// Measured 2026-12-28 (fr): one identity check between opening the editor and the write failed. The write was
+/// refused, its editor stayed open, and the next writes on the other plug-in refused on it.
+@Test(arguments: ["slot", "editor"])
+func writeThatLosesTheSlotClosesTheEditorItOpened(_ changed: String) async throws {
+    let fixture = LiveFixture(pluginWindowPresent: false, openWindowOnSlotPress: true)
+    let b = fixture.builder
+    let runtime = parameterReadRuntime(fixture, attributeRead: { element, attribute in
+        if CFEqual(element, b.element(1005)), attribute == kAXValueAttribute as String {
+            if changed == "slot" { b.setAttribute(b.element(1306), kAXDescriptionAttribute as String, "Noise Gate") }
+            else { b.setAttribute(b.element(1004), kAXTitleAttribute as String, "Another Track") }
+        }
+        return nil
+    }, legacyAttributeRead: true)
+    let object = await runLive(fixture: fixture, params: thresholdParams(), runtime: runtime)
+    #expect(object["state"] as? String == "C", "\(object)")
+    #expect(fixture.sliderWriteCount.value == 0)
+    #expect(fixture.targetOpenControlPressCount.value == 1)
+    // A window that no longer shows this track is never closed.
+    #expect(fixture.pluginCloseControlPressCount.value == (changed == "slot" ? 1 : 0), "\(object)")
+}
+
 @Test(arguments: ["project", "slot", "editor"])
 func testIssue955ReadDoesNotCloseAnEditorAfterOwnershipEnds(_ changed: String) async throws {
     let fixture = LiveFixture(pluginWindowPresent: false, openWindowOnSlotPress: true)

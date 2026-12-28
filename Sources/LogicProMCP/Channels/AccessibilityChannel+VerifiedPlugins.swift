@@ -3744,13 +3744,15 @@ extension AccessibilityChannel {
             }
             return true
         }
-        // A read that loses project or slot custody still owns the editor it
+        // A call that loses project or slot custody still owns the editor it
         // created (pre-open census) while that exact window still shows this
         // track and plug-in. Leaving it open made later reads bind it (en,
-        // 2026-12-12). A retitled or replaced window is never closed.
+        // 2026-12-12) and later writes refuse: Logic redraws the strip while the
+        // editor opens, and one such check before the write ended the custody
+        // (fr, 2026-12-28). A retitled or replaced window is never closed.
         func ownedEditorCloseAllowed(_ window: AXUIElement) -> Bool {
             if editorCloseAllowed(window) { return true }
-            guard access.isRead, !restorationWindowLost, pluginOperationIsCurrent(),
+            guard !restorationWindowLost, pluginOperationIsCurrent(),
                   custodyConfirmedOwnedWindows.contains(where: { CFEqual($0, window) }),
                   case .success(let editors) = AXLogicProElements.matchingPluginEditorWindows(
                     forTrackName: trackName,
@@ -4271,7 +4273,7 @@ extension AccessibilityChannel {
             var result = census()
             // A view pick rebuilds AX. Discard one failed sample, never an observed
             // absence, duplicate or replacement. The original identity check still applies.
-            if access.isRead, case .failure(let error) = result, error.isTransientDuringRebuild,
+            if case .failure(let error) = result, error.isTransientDuringRebuild,
                pluginOperationIsCurrent(), editorContextIsCurrent(closing: false) {
                 result = census()
             }
