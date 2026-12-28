@@ -343,15 +343,18 @@ class BackgroundTests(TestCase):
             with self.assertRaises(ValueError):
                 self.it.record_landed()
 
-    def test_eq_requires_matching_direct_and_inline_values(self):
+    def test_eq_reads_every_field_as_the_recipes_do(self):
+        # Both EQ commands compare all 32 fields; one that disagrees with itself or is absent is no reading.
+        self.it.reading_manifest = self.it.full_eq = False
         self.tree.update(editor=["table"], table=["row"], row=["cell"], cell=["name", "direct", "inline"])
         self.fields.update(table=dict(AXRole="AXTable", AXRows=["row"]), row=dict(AXRole="AXRow"),
                            cell=dict(AXRole="AXCell"), name=dict(AXRole="AXStaticText", AXValue="Peak 1 Gain:"),
                            direct=dict(AXRole="AXSlider", AXValue=240),
                            inline=dict(AXRole="AXSlider", AXValue=240, AXValueDescription="0.0 dB"))
-        self.assertEqual(self.it.eq_gain("editor"), (240, 0))
+        with self.assertRaisesRegex(ValueError, "incomplete EQ Controls: .'Peak 1 Gain'."):
+            self.it.eq_gain("editor")
         self.fields["inline"]["AXValue"] = 241
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "too many values"):
             self.it.eq_gain("editor")
 
     def test_parameter_editor_retries_inert_press_and_reuses_one_window(self):
@@ -372,10 +375,9 @@ class BackgroundTests(TestCase):
                                    AXDescription=label, AXValue=value, AXValueDescription=f"{value} dB"))
                 if plugin == "Channel EQ":
                     self.tree["editor"] = ["table"]
-                    self.tree.update(table=["row"], row=["cell"], cell=["name", "slider"])
-                    self.fields.update(table=dict(AXRole="AXTable", AXRows=["row"]), row=dict(AXRole="AXRow"),
-                                       cell=dict(AXRole="AXCell"), name=dict(AXRole="AXStaticText", AXValue=label))
-                    value = (value, value)
+                    self.fields.update(table=dict(AXRole="AXTable", AXRows=["row"]))
+                    value = {label: [value, f"{value} dB"]}
+                    it.eq_gain = Mock(return_value=value)
                 calls = []
                 def press(key, action):
                     calls.append(key)

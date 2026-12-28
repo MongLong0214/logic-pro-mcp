@@ -625,19 +625,6 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                                  for e, depth in self.ax.walk(cell, 5)])
         self.note(point=self.point, phase=phase, eq_controls=rows, tables=len(tables))
 
-    def peak_gain(self, editor):  # not eq_gain: the recipes read all 32 fields by that name
-        table, = [e for e, _ in self.ax.walk(editor, 12) if self.get(e, "AXRole") == "AXTable"]
-        cell, = [c for row in self.get(table, "AXRows") or [] for c in self.ax.children(row)
-                 if self.get(c, "AXRole") == "AXCell" for label in self.ax.children(c)
-                 if self.get(label, "AXRole") == "AXStaticText"
-                 and (self.get(label, "AXValue") or "").strip(" :") == "Peak 1 Gain"]
-        sliders = [e for e, _ in self.ax.walk(cell, 5) if self.get(e, "AXRole") == "AXSlider"]
-        if not 1 <= len(sliders) <= 2:
-            raise ValueError("missing or ambiguous Controls gain")
-        raw, = {float(self.get(e, "AXValue")) for e in sliders}
-        display, = {db(text) for e in sliders if (text := self.get(e, "AXValueDescription"))}
-        return raw, display
-
     def slider(self, key):
         try:
             if key in ("barSliderLabel", "beatSliderLabel"):
@@ -914,7 +901,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     if editor not in windows():
                         raise ValueError(f"{plugin} editor closed")
                     if controls:
-                        return self.peak_gain(editor)
+                        return self.eq_gain(editor)  # all 32 fields, as the recipes of both EQ commands compare them
                     slider = parameter(self, editor, {"role": "AXSlider", "description": label}, None)
                     if plugin == "Channel EQ":
                         return db(self.get(slider, "AXValueDescription"))
@@ -1053,33 +1040,6 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 return (r["complete"] and a == b and entry["param"] == "threshold"
                         and abs(entry["observed_before"] * 100 - b) < .01)
             self.measure(op, params, self.read_threshold, agrees)
-        elif op == "plugins.set_eq_band_verified":
-            params = dict(track=0, insert=0, band="Peak 1", parameter="Gain", unit="dB", value=3,
-                          mode="duplicate_applyback", project_expected_path=str(self.copy))
-            self.measure(op, params, self.read_parameter, lambda a, b, _: a != b == 3)
-        elif op == "plugins.get_channel_eq_state_verified":
-            target = self.names["insert0"]()
-            def agrees(a, b, r):
-                identity = r["target_identity"]
-                peak, = [v for v in r["bands"] if v["band"] == 3 and v["name"] == "Peak 1"]
-                gain = peak["gain"]
-                if [v["band"] for v in r["bands"]] != list(range(1, 9)):
-                    return False
-                for v in r["bands"]:
-                    shape = "slope" if v["band"] in (1, 8) else "gain"
-                    for key in ("frequency", shape, "q", "enabled"):
-                        field = v[key]
-                        if field["read_status"] != "read" or field["observed_raw"] is None:
-                            return False
-                        if key != "enabled" and (field["display_read_status"] != "read" or not field["observed_display"]):
-                            return False
-                return (r["state"] == "A" and r["verified"] is True and r["complete"] is True
-                        and r["target_ref"] == target and identity["track_index"] == identity["insert"] == 0
-                        and identity["plugin_id"] == "logic.stock.effect.channel_eq"
-                        and not r.get("opener_action_attempted") and not r.get("plugin_view_restore_attempted")
-                        and gain["read_status"] == gain["display_read_status"] == "read"
-                        and a == b == (gain["observed_raw"], db(gain["observed_display"])))
-            self.measure(op, dict(target_ref=target), self.read_parameter, agrees)
         elif op == "logic://transport/state":
             self.measure(op, {}, lambda: self.button("Play"), transport_matches, uri=op)
         elif op.startswith("logic://mixer"):
