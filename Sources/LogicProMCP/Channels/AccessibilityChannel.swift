@@ -2565,13 +2565,14 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
 
     // A report can nominate a physical target. Before routing, challenge that
     // exact child (or return to it from a different, exclusively selected header).
+    // The challenge uses Accessibility selection only, so another app may stay in front.
     static func proveMixerTarget(_ pair: HeldSelectionAssociation.Pair,
                                  runtime: AXLogicProElements.Runtime) async
         -> (pair: HeldSelectionAssociation.Pair?, effects: SessionPopulationObservation.UIEffects) {
         let refused: (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) = (nil, .init())
         guard let held = HeldSelectionAssociation(window: pair.strip.window, logic: runtime,
             expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
-            allowsMixerGroupEntry: true, retainedMixerSource: pair.strip),
+            allowsMixerGroupEntry: true, retainedMixerSource: pair.strip, requiresFrontmost: false),
             let i = pair.track.currentIndex(in: held), let j = pair.strip.currentIndex(in: held),
             case .observed(let child) = AXMixerStripBinding.selectedChildRead(of: held.mixer,
                 census: held.strips, runtime: runtime.ax, permittingRead: { held.permitsRead() }),

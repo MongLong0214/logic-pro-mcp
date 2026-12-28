@@ -923,6 +923,7 @@ struct Issue965HeldSelectionAssociationTests {
         /// #1688: Logic re-creates a selected strip's AX element; the current element per index.
         var recreatedStrips: [Int: AXUIElement] = [:]
         var mixerSelectionWrites: [AXUIElement] = []
+        var frontPID: pid_t = 4242
         var mixerSelection: (@Sendable (AXUIElement) -> Bool)?
         var selectionCapabilityMutated = false
         var postCapabilityReferenceReads = 0
@@ -1666,7 +1667,7 @@ struct Issue965HeldSelectionAssociationTests {
                         kCGWindowLayer as String: LogicOnScreenWindows.popupMenuLevel,
                         kCGWindowBounds as String: frame.dictionaryRepresentation]]
                 }, postPopupMenuEscape: { Issue.record("no Escape") },
-                focusedApplicationPID: { 4242 })
+                focusedApplicationPID: { [self] in frontPID })
             return logic
         }
 

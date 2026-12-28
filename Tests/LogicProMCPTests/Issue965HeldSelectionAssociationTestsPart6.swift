@@ -1129,6 +1129,75 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test("A Mixer target is proven the same way in front of and behind another app",
+          arguments: ["other", "selected", "wrong", "wrong_selected", "twin", "wrong_twin",
+                      "census", "document", "front_changes", "keeps_focus"], [false, true])
+    func mixerTargetProofInAnyAppOrder(scenario: String, behind: Bool) async throws {
+        // Only a Logic behind another app may keep its focus on the old strip.
+        if scenario == "keeps_focus", !behind { return }
+        let names = ["Anchor", "B", scenario.hasSuffix("twin") ? "B" : "C", "D", "E", "End"]
+        let f = try Fixture(withViewport: true, trackCount: names.count)
+        defer { f.removeBundle() }
+        let content = f.builder.element(1_965_991)
+        f.builder.setRole(content, kAXGroupRole as String)
+        f.builder.setAttribute(content, kAXDescriptionAttribute as String, "Tracks contents")
+        f.builder.setChildren(content, [])
+        f.builder.setChildren(f.window, f.builder.makeAXRuntime().children(f.window) + [content])
+        for i in names.indices {
+            f.builder.setAttribute(f.headers[i], kAXTitleAttribute as String, names[i])
+            f.builder.setAttribute(f.builder.element(f.nameFieldID(i)), kAXValueAttribute as String, names[i])
+        }
+        configureTracksViewMixerOrder(f) { $0 }
+        f.frontPID = behind ? 999 : 4242
+        f.builder.setAttribute(f.app, kAXFrontmostAttribute as String, !behind)
+        let ordinary = f.mixerSelection
+        f.mixerSelection = { strip in
+            let landed = ordinary?(strip) ?? false
+            if scenario == "keeps_focus" {
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.strips[0])
+            }
+            guard !CFEqual(strip, f.strips[0]) else { return landed }
+            switch scenario {
+            case "census": f.builder.setChildren(f.mixer, Array(f.strips.dropLast()))
+            case "document": f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
+            case "front_changes":
+                f.frontPID = behind ? 4242 : 999
+                f.builder.setAttribute(f.app, kAXFrontmostAttribute as String, behind)
+            default: break
+            }
+            return landed
+        }
+        let track = scenario.hasSuffix("selected") ? 0 : 1
+        let strip = scenario.hasPrefix("wrong") ? track + 1 : track
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "mixer.set_send_level_verified"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let pair = AccessibilityChannel.HeldSelectionAssociation.Pair(
+                track: .init(window: f.window, header: f.headers[track], document: f.bundle.absoluteString, runtime: f.logic()),
+                strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[strip], document: f.bundle.absoluteString),
+                source: "held_name_order")
+            let outcome = await AccessibilityChannel.proveMixerTarget(pair, runtime: f.logic())
+            #expect(f.selections.isEmpty)
+            if ["census", "document"].contains(scenario) {
+                #expect(outcome.pair == nil && outcome.effects.restoration == "not_restored")
+                #expect(f.mixerSelectionWrites.count == 1, "A lost project or census gets no further selection write")
+                return
+            }
+            if scenario.hasPrefix("wrong") {
+                #expect(outcome.pair == nil)
+            } else {
+                let proven = try #require(outcome.pair)
+                #expect(proven.track.matches(pair.track) && proven.strip.matches(pair.strip))
+                #expect(outcome.effects.restoration == "restored")
+            }
+            #expect(f.mixerSelectionWrites.count == (scenario == "wrong_selected" ? 0 : 2))
+            #expect(mixerSelectedChildIndex(f) == 0)
+            #expect(selectedHeaders(f) == names.indices.map { $0 == 0 })
+        }
+    }
+
     func configureTracksViewMixerOrder(_ f: Fixture, headerForStrip: @escaping @Sendable (Int) -> Int?) {
         f.fault = "no_op"
         f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
