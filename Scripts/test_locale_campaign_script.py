@@ -508,18 +508,18 @@ candidate.candidate_root = candidate.source / ".build/atlas-candidates/ja-JP"
 candidate.candidate_root.mkdir(parents=True)
 candidate.dirty = lambda: {"today-ja-JP-navigation-free.census.jsonl": "??"}
 candidate.projection = lambda: json.loads((HERE.parent / "docs/locale/ui-labels.json").read_text())
-menu = dict(host=dict(locale="ja-JP", version="13.0.1", build="7801.111.1", app="Logic Pro",
+menu = dict(host=dict(locale="ja-JP", version="96.0.1", build="7900", app="Logic Pro",
                       process="vnode-v1:" + "a"*64),
             census=[dict(surface="arrange.window", role="AXGroup", description="トラックヘッダ")])
 def snapshot(argv, **kwargs):
     scope = argv[argv.index("--ax-snapshot-scope")+1]
-    doc = dict(locale="ja-JP", logicVersion="13.0.1", capturedFrom="ax", root=dict(role="AXGroup"),
+    doc = dict(locale="ja-JP", logicVersion="96.0.1", capturedFrom="ax", root=dict(role="AXGroup"),
                scope="コントロールバー" if scope == "control-bar" else scope)
     return subprocess.CompletedProcess(argv, 0, json.dumps(doc))
 with patch.object(engine.census_evidence, "load", return_value=menu), \
         patch.object(engine.census_evidence, "retained_menu"), patch.object(subprocess, "run", side_effect=snapshot):
     candidate.atlas()
-dest = candidate.candidate_root / "13.0.1-7801.111.1"
+dest = candidate.candidate_root / "96.0.1-7900"
 case("both real scope requests leave a durable candidate outside the scratch checkout",
      candidate.facts["atlas"] == "first_reading" and sorted(x.name for x in dest.iterdir()) ==
      ["control-bar.json", "track-headers.json"])
