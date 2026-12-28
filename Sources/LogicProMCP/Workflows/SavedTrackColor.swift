@@ -162,7 +162,11 @@ enum SavedTrackColor {
             }
             for record in d.records where record.tag == LogicProjectData.Audio.regionTag ||
                 (record.tag == "qeSM" && placed.contains(LogicProjectData.u16(d.bytes, record.start + LogicProjectData.Markers.slotAt))) {
-                items.append((record.tag == "qeSM" ? "sequence_header" : "audio_region", Data(d.bytes[record.payload..<record.end])))
+                var bytes = Data(d.bytes[record.payload..<record.end])
+                // The word at +8 of a sequence header is a number Logic gives anew when it opens the project (LB-223):
+                // the first save after an offline edit changes it alone.
+                if record.tag == "qeSM", bytes.count >= 12 { bytes.replaceSubrange(8..<12, with: Data(count: 4)) }
+                items.append((record.tag == "qeSM" ? "sequence_header" : "audio_region", bytes))
             }
             return items
         }
