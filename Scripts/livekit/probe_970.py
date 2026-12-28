@@ -46,7 +46,8 @@ def saved_rows(blob, *, inventory=None, routes=None):
         if inventory is not None:
             owner, slot = word(blob, pos+14, 2), word(blob, pos+18, 2)
             if tag == b"OCuA" and version == 7 and slot == 65535 and len(p) > 200:
-                inventory.append((tag, owner, p[24:26], p[60:92], p[-48:]))
+                # Bit 2 of byte 81 stands on audio strips that were not selected since the project was opened (LB-218).
+                inventory.append((tag, owner, p[24:26], p[60:81] + bytes([p[81] & ~2]) + p[82:92], p[-48:]))
             if tag == b"UCuA" and slot <= 2 and 76 <= len(p) < 128:
                 inventory.append((tag, owner, slot, p[4:8], p[20:22], p[60:76]))
             if tag == b"gRuA":
