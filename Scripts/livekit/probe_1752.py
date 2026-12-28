@@ -5,6 +5,7 @@ from hashlib import sha256
 import io
 import os
 from pathlib import Path
+import shutil
 import sys
 
 import mido
@@ -372,7 +373,15 @@ def run(points=(), continuation=None):
                         print(record_error, file=sys.stderr)
         live = ProbeLive(args.binary, out, False)
         live.note(step="prepare shared fixture", points=points)
-        tmp = private_dir(out/"Stages")
+        # The open panel's path bar gives the last folder of a deep path no width, and the pipeline aims at that one:
+        # 18 levels below out were too deep (13.0.1). The working folder of the last run of this probe is replaced.
+        base = Path.home()/"lpm-stages"
+        base.mkdir(exist_ok=True)
+        stages = base/Path(sys.argv[0]).stem.removeprefix("probe_")
+        if stages.exists():
+            shutil.rmtree(stages)
+        tmp = private_dir(stages)
+        (out/"Stages").symlink_to(tmp)
         with (out/"probe.log").open("w") as log, \
                 contextlib.redirect_stdout(log):
             folder = private_dir(Path(tmp)/"Build"/"Fixture")
