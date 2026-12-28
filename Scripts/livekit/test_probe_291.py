@@ -210,6 +210,9 @@ class Probe291Tests(unittest.TestCase):
         count = iter(range(10 ** 9))
         with self.assertRaises(RuntimeError):
             probe.settled(lambda: next(count), limit=0.01, pause=0)
+        # One read alone can take longer than the limit.
+        slow = iter([["Input 1"], [None], ["Input 1"], ["Input 1"]])
+        self.assertEqual(probe.settled(lambda: next(slow), limit=0, pause=0), ["Input 1"])
 
     def test_an_insert_may_get_its_name_and_nothing_else_may_change(self):
         def strips(**changes):
