@@ -37,7 +37,9 @@ def session(build, work=None):
             try:u.one_session(build, 'arrangement', folder.name); break
             except Refuse as e:
                 if str(e) != 'live_lane_busy' or time.monotonic() > end:raise
-                print('live lane busy, once more', flush=True); time.sleep(4)
+                from Scripts.verify.live import exclusive
+                print('live lane busy, once more:', [str(x.get('args'))[:160] for x in exclusive.competing_now().get('value') or []][:3], flush=True)
+                time.sleep(4)
     finally:u._work = before
     return folder
 
