@@ -269,7 +269,7 @@ private func workflowStep(_ workflow: String, named name: String) -> String? {
     let formulaVersion = String(formula[formulaVersionRange])
 
     #expect(sourceCandidateVersion == "3.23.2")
-    #expect(publishedVersion == "3.23.1")
+    #expect(publishedVersion == "3.23.2")
     #expect(formulaVersion == publishedVersion)
 
     let requiredPublishedReferences = [
