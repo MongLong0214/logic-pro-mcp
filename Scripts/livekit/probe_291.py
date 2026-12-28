@@ -182,13 +182,12 @@ def scroll_mixer(it, end):
 
 
 def drawn_strips(it):
-    """Every strip, after Logic has drawn the hidden ones that show no route or no automation mode yet (LB-204; after the
-    Mixer was hidden and shown one strip of 33 read no mode, 12-29). Ends with the source in view."""
+    """Every strip, after Logic has drawn the hidden ones that show no route yet (LB-204). Ends with the source in view."""
     def unread():
         generic = lambda text: it.L.matches(text, "outputPopupOutputSubmenuTitle")
         frames = [frame for _, frame, _ in graph_layout(it)]
         return [i for i, (row, frame) in enumerate(zip(it.strips(), frames)) if out_of_view(it, frame)
-                and (generic((row["output"] or {}).get("text", "")) or row.get("automation", "") is None)]
+                and generic((row["output"] or {}).get("text", ""))]
 
     before = settled(unread)
     if before:
@@ -791,6 +790,13 @@ def unreadable_after(it, info, results):
         call("mixer.set_send_mode_verified", dict(target_ref=ref, ordinal=send_ordinal(it, it.send_slots),
                                                   mode="post_fader", expected_current=mode))
         require(send_settings(it, STEREO) == ("post_fader", STEREO), "could not establish Send mode")
+    # The failure below hides the Mixer. Shown again, the Master strip publishes its automation as a button without a
+    # mode (LB-235), so the baseline is read from a Mixer that was hidden and shown once as well.
+    owned(it)
+    mixer = it.pane("mixer")
+    for shown in (0, 1):
+        it.ax.perform(mixer, "AXPress")
+        require(wait_for(lambda: it.get(mixer, "AXValue") == shown), "Mixer did not switch")
     baseline = drawn_strips(it)
     def plan_for(outputs):
         report = call("project.inspect_session", dict(allow_ui_navigation=True, scope="selection",
