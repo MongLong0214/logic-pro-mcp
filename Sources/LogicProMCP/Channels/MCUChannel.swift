@@ -634,7 +634,7 @@ actor MCUChannel: Channel {
     private func sendCommand(_ bytes: [UInt8]) async -> Bool {
         guard OperationTraceContext.admitPhysicalEffect() else { return false }
         #if FAULT_TEST_SEAM
-        if captureLCD, bytes.count == 9, bytes[3] == 0xB0, (0x10...0x17).contains(bytes[4]) {
+        if captureLCD, bytes.count == 3, bytes[0] == 0xB0, (0x10...0x17).contains(bytes[1]) {
             FileHandle.standardError.write(Data("TURN862\n".utf8))
         }
         #endif
@@ -1965,13 +1965,18 @@ actor MCUChannel: Channel {
         if let missing = await unproved() {
             return Self.pluginRefusal("Channel EQ edit page or physical channel not proved: \(missing)")
         }
-        guard ChannelRouter.mcuUsePermitted,
-              // One detent moves the gain by 0.3 dB, with CMD/ALT held by one step. The button goes down and up in
-              // the same packet as the turn, so it cannot stay held on its own.
-              await sendCommand(MCUProtocol.encodeButton(.cmdAlt, on: true)
-                  + MCUProtocol.encodeVPot(strip: page.cell, direction: value > before ? .clockwise : .counterClockwise)
-                  + MCUProtocol.encodeButton(.cmdAlt, on: false))
+        // One detent moves the gain by three steps, with CMD/ALT held by one (LB-209). Logic has to see the button
+        // before the turn: in the same packet it came too late, 80 ms earlier it counted in both directions.
+        guard ChannelRouter.mcuUsePermitted, await sendCommand(MCUProtocol.encodeButton(.cmdAlt, on: true))
         else { return Self.pluginRefusal("The EQ turn was not sent") }
+        await sleep(.milliseconds(80))
+        var turned = false
+        if await target.front(), await target.selected(), await target.read() == before, ChannelRouter.mcuUsePermitted {
+            turned = await sendCommand(MCUProtocol.encodeVPot(strip: page.cell, direction: value > before ? .clockwise : .counterClockwise))
+        }
+        // Released in every case, also after the deadline: a button that stays down would change the user's next turn.
+        await transport.send(MCUProtocol.encodeButton(.cmdAlt, on: false))
+        guard turned else { return Self.pluginRefusal("The channel or its gain changed before the EQ turn; it was not sent") }
         await sleep(.milliseconds(250))
         let observed: Double?
         if await target.front() { observed = await target.read() } else { observed = nil }

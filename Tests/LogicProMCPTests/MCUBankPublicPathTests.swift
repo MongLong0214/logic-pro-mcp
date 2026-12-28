@@ -282,6 +282,7 @@ private actor PluginSurface862: MCUTransportProtocol {
     }
     func start(onReceive: @escaping @Sendable (MIDIFeedback.Event) -> Void) async throws {}
     func stop() {}
+    private(set) var fineHeld = false
     func attach(_ channel: MCUChannel) async {
         self.channel = channel
         await draw(bank2Row)
@@ -301,15 +302,14 @@ private actor PluginSurface862: MCUTransportProtocol {
     }
     func send(_ bytes: [UInt8]) async {
         commands.append(bytes)
-        if bytes.count == 9, Array(bytes.prefix(3)) == [0x90, 0x49, 127], bytes[3] == 0xB0, Array(bytes.suffix(3)) == [0x90, 0x49, 0] {
-            let turn = Array(bytes[3..<6])
-            parameterMessages.append(turn)
-            if fault != .ignoredWrite, page.indices.contains(Int(turn[1]) - 0x10),
-               page[Int(turn[1]) - 0x10] == "Pea1Ga" { raw += 1 }
+        if bytes == [0x90, 0x49, 127] || bytes == [0x90, 0x49, 0] {
+            fineHeld = bytes[2] == 127
         } else if bytes.contains(0xB0) {
-            // Without CMD/ALT one detent is three steps (13.0.1).
+            // Without CMD/ALT, or with it in the same packet, one detent is three steps (13.0.1).
             parameterMessages.append(bytes)
-            raw += 3
+            let cell = bytes.count == 3 ? Int(bytes[1]) - 0x10 : -1
+            if fault != .ignoredWrite, page.indices.contains(cell), page[cell] == "Pea1Ga" { raw += fineHeld ? 1 : 3 }
+            else if cell < 0 { raw += 3 }
         } else if bytes == MCUProtocol.encodeButton(.assignTrack, on: true),
                   fault == .lateTrackOverlay || fault == .stuckTrackOverlay {
             await draw(bank0Row)
