@@ -2708,7 +2708,9 @@ RunLoop.main.run()
         if not prior or window not in prior:
             raise RuntimeError("cannot identify original control bar window")
         def opened():
-            return [w for w in self.get(self.app(), "AXWindows") or [] if w not in prior] + list(self.get(window, "AXSheets") or [])
+            # 13.0.1 shows it as a popover of the control bar; its window has no title and no subrole (12-29).
+            popovers = [e for e, _ in self.ax.walk(window, 5) if self.get(e, "AXRole") == "AXPopover"]
+            return popovers or [w for w in self.get(self.app(), "AXWindows") or [] if w not in prior] + list(self.get(window, "AXSheets") or [])
         # A press on a menu item whose menu was never opened can answer 0 and do nothing; nothing is shown then, so it is repeated once.
         for _ in range(2):
             self.ax.perform(item(), "AXPress")
