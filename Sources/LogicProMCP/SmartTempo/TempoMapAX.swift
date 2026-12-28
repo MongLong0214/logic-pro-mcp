@@ -616,7 +616,10 @@ enum TempoMapAX {
                 in: cells[1], row: rowIndex, cellIndex: 1, runtime: runtime
             )
             let tempoDescription = try description(of: tempoGroup, row: rowIndex, cell: 1, runtime: runtime)
-            guard let tempo = Double(tempoDescription.trimmingCharacters(in: .whitespacesAndNewlines)),
+            // French Logic writes a decimal comma here. The supported range stops at 990, so no digits are
+            // grouped and a comma can only be the decimal separator; a second separator still fails the parse.
+            guard let tempo = Double(tempoDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                      .replacingOccurrences(of: ",", with: ".")),
                   tempo.isFinite,
                   TransportDispatcher.supportedTempoRange.contains(tempo) else {
                 throw ReadRefusal.invalidTempo(row: rowIndex, description: tempoDescription)
@@ -880,13 +883,15 @@ enum TempoMapAX {
         return segments[3]
     }
 
-    private static func tempoSegments(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement]? {
+    static func tempoSegments(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement]? {
         guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime) else { return nil }
         // One to three whole digits and four decimals.
         guard (5...7).contains(children.count) else { return nil }
         for (index, child) in children.enumerated() {
+            // French Logic puts a nonbreaking space before the number.
             guard AXHelpers.getRole(child, runtime: runtime) == kAXSliderRole as String,
-                  AXHelpers.getDescription(child, runtime: runtime) == "Segment \(index)" else { return nil }
+                  AXHelpers.getDescription(child, runtime: runtime).map(AXLocalePolicy.plain) == "Segment \(index)"
+            else { return nil }
         }
         return children
     }
