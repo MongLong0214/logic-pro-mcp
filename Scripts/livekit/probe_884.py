@@ -108,11 +108,12 @@ def envelope(reference, faded, raw, reading=None, *, continuous=False):
             step = 1 / reference[i]
             if drop < -step:
                 return fail(i, f"rise of {-drop}")
-            if continuous and drop <= 0:
+            # Under two steps the fade is quieter than the file can tell apart.
+            if continuous and drop <= 0 and ratio > 2 * step:
                 return fail(i, "plateau or rise between two endpoints")
             if drop > limit:
                 return fail(i, f"drop of {drop} exceeds {limit}")
-            run = run + 1 if abs(drop) < step else 1
+            run = run + 1 if abs(drop) < step and ratio > 2 * step else 1
             if run > 3:
                 return fail(i, "four equal windows")
             drops += drop >= step
