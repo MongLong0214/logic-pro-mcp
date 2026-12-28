@@ -800,7 +800,7 @@ extension AccessibilityChannel {
         effects: SessionPopulationObservation.UIEffects, stage: String) {
         let observed = await renewSourceThroughOriginalHeader(originalPair, original: original, runtime: runtime,
             sourceDisposition: sourceDisposition, restoringMixerGeometry: restoringMixerGeometry,
-            observingPeerHeaders: SendRemovalSagaAdapter.checkedReadPeerHeaders)
+            observingPeerHeaders: SendRemovalSagaAdapter.checkedReadPeerHeaders ?? [])
         guard let source = observed.source else { return (nil, nil, nil, nil, observed.effects, "association") }
         switch AXLogicProElements.outputSlotReading(in: source.pair.strip.strip, runtime: runtime.ax) {
         case .noSlot: return (nil, nil, nil, nil, observed.effects, "slot_missing")
@@ -954,6 +954,9 @@ extension AccessibilityChannel {
 
     /// Shared physical observation only: callers retain their own slot/readback contract.
     /// A successful inverse and original header CF are required; no reference is rebound.
+    /// `observingPeerHeaders` names the other tracks whose strips the caller needs as well. Nil walks over every
+    /// track: 24 s with 32 tracks, and it ends at the first one that shares its name (13.0.1). Writers need only
+    /// their own source and pass an empty list.
     static func renewSourceThroughOriginalHeader(
         _ originalPair: HeldSelectionAssociation.Pair, original: AXMixerStripBinding.Binding,
         runtime: AXLogicProElements.Runtime, selectedHeaderRequired: Bool = true,

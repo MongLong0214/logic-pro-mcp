@@ -4239,33 +4239,44 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   stoppingWhen: { !OperationTraceContext.canPrepareMenu }), sampled.count == rows.count else { return false }
         // An earlier verified step of this plan may have drawn the source again.
         let source = (outputPair ?? task.pair).strip.strip
+        // Positions and reasons only, no names.
+        func differs(_ row: Int, _ why: String) -> Bool {
+            Log.info("Approved allocation: strip \(row) of \(rows.count) differs in \(why), inserted=\(inserted ?? -1), original=\(original)", subsystem: "saga")
+            return false
+        }
         return rows.indices.allSatisfy { i in
             guard let owner = rows[i].physicalBinding,
-                  !original || CFEqual(owner.matches(task.pair.strip) ? source : owner.strip, mapped[i]) else { return false }
+                  !original || CFEqual(owner.matches(task.pair.strip) ? source : owner.strip, mapped[i])
+            else { return differs(i, "identity") }
             let expectedName: String?
             if owner.matches(task.pair.strip), let goal = changedNameGoals.first {
                 guard let proof = nameExecutions[goal.reference]?.inverse,
                       let effect = ExactTrackNameAdapter.recordedNameEffect(proof),
-                      effect.trackName.utf8.elementsEqual(goal.name.utf8) else { return false }
+                      effect.trackName.utf8.elementsEqual(goal.name.utf8) else { return differs(i, "name effect") }
                 expectedName = effect.stripName
             } else { expectedName = rows[i].name }
-            guard let name = expectedName, sampled[i].name?.utf8.elementsEqual(name.utf8) == true else { return false }
+            guard let name = expectedName, sampled[i].name?.utf8.elementsEqual(name.utf8) == true
+            else { return differs(i, "name") }
             var expected = rows[i]
             let position = i + (inserted.map { $0 <= i } == true ? 1 : 0)
             if !original, !owner.matches(task.pair.strip), let peer = peers.rows[position],
                CFEqual(peer.element, mapped[i]), sampled[i].inputObservation?.state == .unreadable,
                let label = sampled[i].outputObservation?.destination,
                AXLocalePolicy.outputPopupOutputSubmenuTitle.matches(label, mode: .exact) {
-                return Self.preservedAllocationRow(expected, sampled[i])
+                return Self.preservedAllocationRow(expected, sampled[i]) || differs(i, "levels, plug-ins or sends of a peer")
             }
-            guard expected.inputObservation == sampled[i].inputObservation,
-                  (owner.matches(task.pair.strip) && inserted != nil)
-                      || expected.outputObservation == sampled[i].outputObservation else { return false }
+            guard expected.inputObservation == sampled[i].inputObservation else {
+                return differs(i, "input \(expected.inputObservation.map { "\($0.state)" } ?? "none") to "
+                    + "\(sampled[i].inputObservation.map { "\($0.state)" } ?? "none")")
+            }
+            guard (owner.matches(task.pair.strip) && inserted != nil)
+                      || expected.outputObservation == sampled[i].outputObservation else { return differs(i, "output") }
             if owner.matches(task.pair.strip), sendTask != nil {
-                guard let change = allocationSend, let evidence = expected.sendEvidence else { return false }
+                guard let change = allocationSend, let evidence = expected.sendEvidence
+                else { return differs(i, "send change held=\(allocationSend != nil)") }
                 expected.sendEvidence = .init(slots: change.footprint, clusters: evidence.clusters)
             }
-            return Self.preservedAllocationRow(expected, sampled[i])
+            return Self.preservedAllocationRow(expected, sampled[i]) || differs(i, "levels, plug-ins or sends")
         }
     }
 
@@ -4371,6 +4382,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               !inverse || fields["repair_compensation"] as? Bool == true,
               fields[inverse ? "aux_removed" : "changed"] as? Bool == true,
               await renewAllocation(task, from: prior) else {
+            let seen = ["state", "reason", "error", "outcome", "restoration", "hint"].compactMap { key in fields[key].map { "\(key)=\($0)" } }
+            Log.info("Approved allocation not proved: inverse=\(inverse) \(seen)", subsystem: "saga")
             if fields["state"] as? String == "A" {
                 return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable,
                     extras: ["write_attempted": true, "safe_to_retry": false, "receipt": key]), isError: true)

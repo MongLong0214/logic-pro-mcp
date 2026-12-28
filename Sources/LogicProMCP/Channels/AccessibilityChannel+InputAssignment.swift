@@ -497,7 +497,7 @@ extension AccessibilityChannel {
             if standalone {
                 renewal = await renewInputWriterSource(pair, original: owner, runtime: runtime)
             } else {
-                renewal = await renewSourceThroughOriginalHeader(pair, original: owner, runtime: runtime)
+                renewal = await renewSourceThroughOriginalHeader(pair, original: owner, runtime: runtime, observingPeerHeaders: [])
             }
             extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
                 "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,

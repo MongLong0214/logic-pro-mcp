@@ -194,7 +194,7 @@ extension AccessibilityChannel {
         // a surviving source must still be that exact original CF/path.
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false,
-            sourceDisposition: originalCount == 1 ? .survivingOriginal : .retiredOriginal)
+            sourceDisposition: originalCount == 1 ? .survivingOriginal : .retiredOriginal, observingPeerHeaders: [])
         extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
             "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
             "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]
@@ -265,7 +265,7 @@ extension AccessibilityChannel {
             strip: surviving == 1 ? original.strip : census[index], document: original.document)
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false, sourceDisposition: surviving == 0 ? .retiredOriginal : .survivingOriginal,
-            prioritizingMixerStrip: hint)
+            observingPeerHeaders: [], prioritizingMixerStrip: hint)
         extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
             "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
             "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]
@@ -367,7 +367,7 @@ extension AccessibilityChannel {
             return uncertain("Explicit inverse has no observed original-source retirement and native renewal authority.")
         }
         let renewal = await renewSourceThroughOriginalHeader(removed.source.pair, original: original,
-            runtime: runtime, selectedHeaderRequired: false)
+            runtime: runtime, selectedHeaderRequired: false, observingPeerHeaders: [])
         extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
             "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
             "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]

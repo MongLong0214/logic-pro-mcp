@@ -2990,7 +2990,7 @@ extension AccessibilityChannel {
                     sourceDisposition: originalCount == 0 ? .retiredOriginal : .survivingOriginal,
                     restoringMixerGeometry: sendMixerGeometry,
                     addedStrips: auxExpected ? 1 : 0,
-                    observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders)
+                    observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders ?? [])
                 var uiEffects: [String: Any] = ["navigation_performed": renewal.effects.navigationPerformed,
                     "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
                     "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]
@@ -3354,7 +3354,7 @@ extension AccessibilityChannel {
                     runtime: runtime, selectedHeaderRequired: false,
                     sourceDisposition: refreshingOriginalSourceAfterCleanup ? .readObservation : .retiredOriginal,
                     restoringMixerGeometry: restoringMixerGeometry, observingReadFocus: observingRenewedFocus,
-                    observingPeerHeaders: observingPeerHeaders ?? (restoringMixerGeometry == nil ? nil : [originalPair.track]),
+                    observingPeerHeaders: observingPeerHeaders ?? [originalPair.track],
                     recoveringRetiredFocusFrom: retiredFocusBaseline)
                 renewalEffects = observed.effects
                 extras["ui_effects"] = ["navigation_performed": observed.effects.navigationPerformed,
