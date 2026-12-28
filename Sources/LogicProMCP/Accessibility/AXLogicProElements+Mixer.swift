@@ -147,6 +147,30 @@ enum AXMixerStripBinding {
     @TaskLocal static var current: Binding?
     @TaskLocal static var outputAssociation: AccessibilityChannel.HeldSelectionAssociation.Pair?
 
+    /// The names in strip order, "" for the unnamed Master; shorter than `strips` when one did not read.
+    static func stripLabels(_ strips: [AXUIElement], runtime: AXHelpers.Runtime) -> [String] {
+        strips.compactMap {
+            AXPluginInstanceIdentity.stripName($0, runtime: runtime)
+                ?? (AXLogicProElements.isMasterStrip($0, runtime: runtime) ? "" : nil)
+        }
+    }
+
+    /// Whether `live` is the held population drawn again by Logic: new elements, same strips.
+    /// The count and the whole sequence of names agree, and no surviving element stands at
+    /// another place. Only then does a position bind a strip, also one of two with the same name.
+    /// The caller proves window, document and Mixer. `renamed` is the place of an owned rename.
+    static func isRedraw(_ live: [AXUIElement], of held: [AXUIElement], labels: [String],
+                         renamed: Int? = nil, runtime: AXHelpers.Runtime) -> Bool {
+        guard live.count == held.count, labels.count == held.count,
+              held.indices.allSatisfy({ i in
+                  live.firstIndex(where: { CFEqual($0, held[i]) }).map { $0 == i } ?? true
+              }) else { return false }
+        let now = stripLabels(live, runtime: runtime)
+        return now.count == labels.count && now.indices.allSatisfy {
+            now[$0].utf8.elementsEqual(labels[$0].utf8) || renamed == $0
+        }
+    }
+
     /// The Mixer a held strip binding re-derives to prove its owner is current. A caller that
     /// builds a `Binding` uses this same lookup, so `currentIndex` compares like with like.
     static func currentMixerLookup(

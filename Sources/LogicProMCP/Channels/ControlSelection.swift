@@ -989,10 +989,7 @@ extension ControlSelection {
         }
 
         static func labels(_ mixer: Mixer, _ runtime: AXLogicProElements.Runtime) -> [String] {
-            mixer.strips.compactMap {
-                AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax)
-                    ?? (AXLogicProElements.isMasterStrip($0, runtime: runtime.ax) ? "" : nil)
-            }
+            AXMixerStripBinding.stripLabels(mixer.strips, runtime: runtime.ax)
         }
 
         // Retry absence only. A readable disagreement ends the read immediately.
@@ -1081,10 +1078,9 @@ extension ControlSelection {
                   CFEqual(live.owner, mixer.owner), live.strips.count == labels.count,
                   let states = rail.current(on: polling ? AXLogicProElements.getTrackHeaders(runtime: runtime) : nil, runtime: runtime) else { return nil }
             if !live.strips.elementsEqual(mixer.strips, by: { CFEqual($0, $1) }) {
-                let now = Self.labels(live, runtime)
-                guard now.count == labels.count, now.indices.allSatisfy({
-                    now[$0] == labels[$0] || (renamed && expected.strips == [$0])
-                }) else { return nil }
+                guard AXMixerStripBinding.isRedraw(live.strips, of: mixer.strips, labels: labels,
+                    renamed: renamed && expected.strips.count == 1 ? expected.strips[0] : nil,
+                    runtime: runtime.ax) else { return nil }
             }
             return (State(rows: states.indices.filter { states[$0] }, strips: live.selected), live)
         }

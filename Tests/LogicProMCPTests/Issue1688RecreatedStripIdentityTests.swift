@@ -241,4 +241,67 @@ struct Issue1688RecreatedStripIdentityTests {
         #expect(result.effects.restoration == "restored")
         #expect(f.mixerSelectionWrites.count == 2)
     }
+
+    /// #971, Logic 13.0.1, 12-28: reading an Input menu made Logic replace 28 of 37 strip elements.
+    /// The names came from the inspection; two of the strips share one name.
+    @Test(arguments: ["redrawn", "unnamed_custody", "renamed", "removed", "added", "moved", "document"])
+    func onlyTheSameStripsDrawnAgainKeepTheHeldProof(change: String) throws {
+        let f = try Self.railFocusedFixture()
+        defer { f.removeBundle() }
+        let nameKey = kAXValueAttribute as String
+        f.builder.setAttribute(f.builder.element(f.nameFieldID(3)), nameKey, "Twin")
+        f.builder.setAttribute(f.builder.element(f.nameFieldID(4)), nameKey, "Twin")
+        let names = AXMixerStripBinding.stripLabels(f.strips, runtime: f.logic().ax)
+        try #require(names.count == f.strips.count)
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "project.apply_session_repair"))
+        defer { gate.release(claim) }
+        try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false,
+                allowsSelectedChildRailEntry: true))
+            func binding(_ strip: AXUIElement) -> AXMixerStripBinding.Binding {
+                .init(window: f.window, mixer: f.mixer, strip: strip, document: held.document)
+            }
+            if change != "unnamed_custody" {
+                held.retainCensusLabels(f.strips.indices.map { i in
+                    var row = ChannelStripState(trackIndex: i)
+                    row.name = names[i]
+                    row.physicalBinding = binding(f.strips[i])
+                    return row
+                })
+            }
+            if change == "moved" {
+                // The twins changed places: every name still agrees, the elements do not.
+                var strips = f.strips
+                strips.swapAt(3, 4)
+                f.builder.setChildren(f.mixer, strips)
+            } else {
+                for i in f.strips.indices {
+                    Self.recreate(f, strip: i, id: 1_995_000 + i * 10,
+                                  name: change == "renamed" && i == 2 ? "Another" : names[i])
+                }
+            }
+            var live = f.builder.makeAXRuntime().children(f.mixer)
+            if change == "removed" { live.removeLast() }
+            if change == "added" {
+                let extra = f.builder.element(1_996_000)
+                f.builder.setRole(extra, kAXLayoutItemRole as String)
+                f.builder.setChildren(extra, [])
+                live.append(extra)
+            }
+            f.builder.setChildren(f.mixer, live)
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [live[1]])
+            if change == "document" {
+                f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
+            }
+            let agrees: Bool = held.permitsRead() == (change == "redrawn")
+            #expect(agrees, "\(change)")
+            if change == "redrawn" {
+                #expect(held.readOriginalMixerIndex(for: binding(f.strips[1])) == nil, "a retired binding is not rebound")
+                #expect(held.readOriginalMixerIndex(for: binding(live[4])) == 4)
+            }
+        }
+    }
 }

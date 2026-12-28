@@ -206,6 +206,68 @@ struct Issue969RetainedHeaderIdentityTests {
         }
     }
 
+    /// #971, Logic 13.0.1, 12-28 00:49:11: the first poll after an inspection read no Hide
+    /// checkbox, and the unread value retired a snapshot of an unchanged project.
+    @Test(arguments: ["unchanged", "hidden", "type", "name"])
+    func aPollAfterAnInspectionIsAnEditOnlyWhenTheProjectChanged(change: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(false) {
+            let f = Fixture()
+            let boxes = f.headers.indices.map { f.builder.element(969_300 + $0) }
+            for (i, box) in boxes.enumerated() {
+                f.builder.setRole(box, kAXCheckBoxRole as String)
+                f.builder.setAttribute(box, kAXDescriptionAttribute as String, AXLocalePolicy.trackHideControl.canonical)
+                f.builder.setAttribute(box, kAXValueAttribute as String, 0)
+                f.builder.setAttribute(box, kAXWindowAttribute as String, f.window)
+                f.builder.setAttribute(box, kAXParentAttribute as String, f.headers[i])
+                f.builder.setChildren(box, [])
+                f.builder.setChildren(f.headers[i], [f.fields[i], box])
+            }
+            func poll() throws -> [TrackState] {
+                var rows = try #require(AccessibilityChannel.readTrackStates(from: f.headers, in: f.window,
+                    runtime: f.runtime, observingDocument: true,
+                    openingDocument: "file:///tmp/FolderIdentity.logicx", stoppingWhen: { false }).states)
+                // Only the poll reads the Help that tells a type.
+                for i in rows.indices { rows[i].type = .audio }
+                return rows
+            }
+            let project = ProjectInfo(name: "Fixture", filePath: "/tmp/FolderIdentity.logicx")
+            await f.cache.updateProject(project)
+            await f.cache.updateTracks(try poll())
+            let inspected = try #require(AccessibilityChannel.readTrackStates(from: f.headers, in: f.window,
+                runtime: f.runtime, readingTypeHelp: false, stoppingWhen: { false }).states)
+            #expect(inspected.allSatisfy { $0.type == .unknown && $0.hideButtonReadback == false })
+            let boundary = await f.cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
+            let now = Date()
+            let population = SessionPopulationObservation.FreshPopulation(project: project, tracks: inspected,
+                strips: [], fileTrackCount: nil, beganAt: now, endedAt: now, stable: true)
+            let accepted = try #require(await f.cache.acceptFreshPopulation(population,
+                ifCurrent: boundary, stoppingWhen: { false }))
+            let capture = await SessionPopulationObservation.capture(cache: f.cache, targetRegistry: nil,
+                fileReader: .unavailable, accepted: accepted)
+            #expect(await f.cache.inspectionIsCurrent(capture))
+
+            let started = await f.cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
+            if change == "hidden" { f.builder.setAttribute(boxes[3], kAXValueAttribute as String, 1) }
+            if change == "name" { f.builder.setAttribute(f.fields[3], kAXDescriptionAttribute as String, "Edited") }
+            var rows = try poll()
+            if change == "type" { rows[3].type = .softwareInstrument }
+            await f.cache.updateTracks(rows)
+            let current = await f.cache.inspectionIsCurrent(capture)
+            let agrees: Bool = current == (change == "unchanged")
+            #expect(agrees, "\(change)")
+            // A poll that lands during the next inspection answers the same question.
+            if change == "unchanged" {
+                _ = try await f.cache.acceptOwnedPopulation(population, started: started, request: .init(),
+                                                            stoppingWhen: { false })
+            } else {
+                await #expect(throws: StateCache.PopulationConflict.self) {
+                    _ = try await f.cache.acceptOwnedPopulation(population, started: started, request: .init(),
+                                                                stoppingWhen: { false })
+                }
+            }
+        }
+    }
+
     @Test func ownedTemporaryExposurePreservesOriginalRowsAfterRestoration() throws {
         let f = Fixture()
         f.groupWithSameNamedParent()

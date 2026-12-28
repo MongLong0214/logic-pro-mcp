@@ -216,6 +216,8 @@ actor StateCache {
         guard SessionPopulationObservation.captureMovementReason(capture: capture) == nil,
               now.hasDocument == prior.hasDocument, now.axOccluded == prior.axOccluded,
               now.occlusionRevision == prior.occlusionRevision else { return false }
+        var current = true
+        // Report every section that moved; the first one must not hide the next.
         for section in SessionPopulationObservation.watchedSections where now.versions[section] != prior.versions[section] {
             guard let start = prior.versions[section], start.projectEpoch == now.versions[section]?.projectEpoch,
                   start.sectionRevision >= lastContentChange[section, default: 0],
@@ -223,13 +225,16 @@ actor StateCache {
                 if section == .tracks {
                     let delta = Self.trackDifference(capture.tracks, tracks)
                     Log.info("Inspection changed section=tracks writer=\(trackRevisionWriter) content_revision=\(lastTrackContentChange) selection_revision=\(lastTrackSelectionChange) delta=\(delta)", subsystem: "poller")
+                } else if section == .mixer {
+                    Log.info("Inspection changed section=mixer delta=\(Self.stripDifference(capture.channelStrips, channelStrips))", subsystem: "poller")
                 } else {
                     Log.info("Inspection changed section=\(section.rawValue)", subsystem: "poller")
                 }
-                return false
+                current = false
+                continue
             }
         }
-        return true
+        return current
     }
 
     func retainRepairPlan(_ plan: ProjectSessionAudit.CanonicalRepairPlan, snapshotID: String) -> Bool {
@@ -544,6 +549,7 @@ actor StateCache {
         // An independent read after restoring selection can renew the selection
         // boundary, but cannot erase a concurrent edit from the original walk.
         if let tracks = started.versions[.tracks], tracks.sectionRevision < lastTrackContentChange {
+            Log.info("Inspection refused: tracks changed during the reading, writer=\(trackRevisionWriter)", subsystem: "poller")
             throw PopulationConflict(sections: ["tracks"])
         }
         if let accepted = acceptFreshPopulation(population, ifCurrent: boundary, request: request, stoppingWhen: stop) {
@@ -589,7 +595,7 @@ actor StateCache {
             updateDocumentState(true)
             if let freshTracks = population.hasCapturedTrackExposure ? population.restoredTracks : population.tracks {
                 // A completely read empty rail is positive evidence, unlike an empty failed poll.
-                tracks = freshTracks
+                tracks = freshTracks.map { keepingPolledType($0) }
                 tracksFetchedAt = population.endedAt
                 tracksProjectIdentity = currentProjectIdentity()
                 consecutiveEmptyPolls = 0
@@ -760,10 +766,24 @@ actor StateCache {
         }
     }
 
+    /// An inspection asks for no type, because that Help read moves the focus. Its `.unknown`
+    /// is not a reading, so the type the poll read from this same named header stays. Otherwise
+    /// the next poll, reading that type again, would count as an edit of the project.
+    private func keepingPolledType(_ row: TrackState) -> TrackState {
+        guard row.type == .unknown, let header = row.physicalBinding,
+              let polled = tracks.first(where: { $0.physicalBinding?.matches(header) == true }),
+              polled.name.utf8.elementsEqual(row.name.utf8) else { return row }
+        var kept = row
+        kept.type = polled.type
+        return kept
+    }
+
     private var trackRevisionWriter = "initial"
 
+    /// Every differing row, grouped by its fields: the first row alone hid the others.
     private static func trackDifference(_ old: [TrackState], _ new: [TrackState]) -> String {
         guard old.count == new.count else { return "count \(old.count)->\(new.count)" }
+        var rowsByFields: [String: [Int]] = [:]
         for (i, rows) in zip(old, new).enumerated() {
             let (a, b) = rows
             var fields: [String] = []
@@ -786,9 +806,34 @@ actor StateCache {
             } else if (a.physicalBinding == nil) != (b.physicalBinding == nil) {
                 fields.append(b.physicalBinding == nil ? "binding_lost" : "binding_added")
             }
-            if !fields.isEmpty { return "row=\(i) fields=\(fields)" }
+            if !fields.isEmpty { rowsByFields[fields.joined(separator: "+"), default: []].append(i) }
         }
-        return "currently_equal"
+        guard !rowsByFields.isEmpty else { return "currently_equal" }
+        return rowsByFields.sorted { $0.key < $1.key }.map { "\($0.key) rows=\($0.value)" }.joined(separator: "; ")
+    }
+
+    private static func stripDifference(_ old: [ChannelStripState], _ new: [ChannelStripState]) -> String {
+        guard old.count == new.count else { return "count \(old.count)->\(new.count)" }
+        var rowsByFields: [String: [Int]] = [:]
+        for (i, rows) in zip(old, new).enumerated() {
+            let (a, b) = rows
+            var fields: [String] = []
+            if a.name != b.name { fields.append("name") }
+            if a.levelDB != b.levelDB || a.volumeReadback != b.volumeReadback { fields.append("volume") }
+            if a.pan != b.pan || a.panReadback != b.panReadback { fields.append("pan") }
+            if a.panModeObservation != b.panModeObservation { fields.append("pan_mode") }
+            if a.input != b.input || a.inputObservation != b.inputObservation { fields.append("input") }
+            if a.output != b.output || a.outputObservation != b.outputObservation { fields.append("output") }
+            if a.sendEvidence != b.sendEvidence { fields.append("sends") }
+            if a.pluginsSource != b.pluginsSource || a.pluginsFullyObserved != b.pluginsFullyObserved
+                || a.plugins.count != b.plugins.count { fields.append("plugins") }
+            if a.physicalBinding.map({ held in b.physicalBinding?.matches(held) == true }) ?? (b.physicalBinding == nil) == false {
+                fields.append("binding")
+            }
+            if !fields.isEmpty { rowsByFields[fields.joined(separator: "+"), default: []].append(i) }
+        }
+        guard !rowsByFields.isEmpty else { return "currently_equal" }
+        return rowsByFields.sorted { $0.key < $1.key }.map { "\($0.key) rows=\($0.value)" }.joined(separator: "; ")
     }
 
     private func advanceSectionRevision(_ section: CacheSectionID, writer: String = #function) {

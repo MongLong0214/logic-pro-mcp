@@ -926,7 +926,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private let inputTask: InputTask?
     private var outputPair: AccessibilityChannel.HeldSelectionAssociation.Pair?
     private var outputRenewal: AccessibilityChannel.OriginalHeaderSourceRenewal?
-    private var outputProof: AccessibilityChannel.HeldSelectionAssociation?
+    private var outputProof: AccessibilityChannel.HeldSelectionAssociation? {
+        // The inspected names let the proof outlive a redraw of the Mixer.
+        didSet {
+            guard let outputProof else { return }
+            if let oldValue, oldValue !== outputProof { outputProof.retainCensusLabels(from: oldValue) }
+            if let rows = nameFootprintTask?.capture.channelStrips { outputProof.retainCensusLabels(rows) }
+        }
+    }
     private var outputOriginalMixerGeometry: AccessibilityChannel.HeldSelectionAssociation.MixerViewportGeometry?
     private var outputGeometrySampled = false
     private var outputAttempted = false

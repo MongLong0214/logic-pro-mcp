@@ -3343,6 +3343,11 @@ extension AccessibilityChannel {
                         extras["source_index_after"] = source.index
                         inputRenewal = source
                         inputSlot = .init(owner: source.pair.strip, control: control, source: originalLabel)
+                    } else {
+                        // A stopped Help guard makes every slot unreadable, on the renewed strip too.
+                        let helpStopped = AXHelpers.HelpReadGuard.current?.stopped == true
+                        let reading = AXLogicProElements.inputSlotRead(in: source.pair.strip.strip, runtime: runtime.ax).reading
+                        Log.info("Checked input renewed source has no current input control: help_stopped=\(helpStopped), reading=\(reading), owner_current=\(source.permits(runtime: runtime)), popup_absent=\(popupAbsent())", subsystem: "ax")
                     }
                 } else {
                     Log.info("Checked input original-header renewal is not current: observed=\(observed.source != nil)", subsystem: "ax")

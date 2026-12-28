@@ -115,7 +115,9 @@ extension AccessibilityChannel {
             let extracted = readingTypeHelp ? extract() : AXHelpers.HelpReadGuard.$current.withValue(
                 AXHelpers.HelpReadGuard(allowHelpReads: false, stop: { false }), operation: extract)
             guard var state = extracted else { return (nil, true, nil, false) }
-            if !readingTypeHelp, let window {
+            // The poll replaces an inspection's rows in the cache. It has to read
+            // the same Hide checkbox, or its unread value counts as an edit.
+            if !readingTypeHelp || observingDocument, let window {
                 state.hideButtonReadback = readTrackHideButton(header, in: window, runtime: runtime, exposure: exposure)
             }
             exposure?.observeStackState(header: header, isStackHeader: state.isStackHeader, collapsed: state.stackCollapsed)
