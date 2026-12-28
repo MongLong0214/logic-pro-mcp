@@ -1203,6 +1203,7 @@ struct SemanticOracleMutationTests {
         identity["strip_binding_source"] = "current_bank"
         for change: [String: Any] in [
             ["target_identity": identity], ["opener_action_attempted": true],
+            ["target_identity": identity.merging(["strip_binding_source": "ax_output_strip_name_and_shape"]) { _, new in new }],
             ["plugin_view_restore_attempted": true], ["plugin_name": slot, "identity_evidence": evidence],
             ["target_fingerprint": "0:4:Bass|insert=6|plugin=Supercharger"],
         ] {

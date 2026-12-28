@@ -802,7 +802,7 @@ enum OperationRegistry {
             DeadlineClass.short,
             VerificationPolicy.none,
             TargetPolicy.none,
-            ["index", "track", "track_index", "reveal_mixer"]
+            ["index", "track", "track_index", "reveal_mixer", "strip"]
         ),
         (
             .pluginsGetHostParameterManifest,
@@ -862,7 +862,7 @@ enum OperationRegistry {
             TargetPolicy.acceptsStableTarget,
             [
                 "insert", "mode", "param", "plugin", "plugin_id", "plugin_name",
-                "project_expected_path", "track", "unit", "value",
+                "project_expected_path", "strip", "track", "unit", "value",
             ]
         ),
         (
@@ -874,7 +874,7 @@ enum OperationRegistry {
             TargetPolicy.acceptsStableTarget,
             [
                 "band", "insert", "mode", "parameter", "project_expected_path",
-                "track", "unit", "value",
+                "strip", "track", "unit", "value",
             ]
         ),
         (

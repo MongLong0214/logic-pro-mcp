@@ -1,0 +1,122 @@
+[
+  {
+    "what": "strips in Mixer order, with the names of the last two",
+    "names": [
+      "(audio track)",
+      "(instrument track)",
+      "(audio track)",
+      "Stereo Out",
+      "Master"
+    ]
+  },
+  {
+    "build": "without this change",
+    "command": "get_inventory",
+    "strip": "stereo_out",
+    "state": "C",
+    "error": "invalid_params"
+  },
+  {
+    "build": "with this change",
+    "command": "get_inventory",
+    "strip": "stereo_out",
+    "state": "A",
+    "track_name": "Stereo Out",
+    "plugins": [
+      "Channel EQ",
+      "Compressor"
+    ]
+  },
+  {
+    "build": "with this change",
+    "command": "set_param_verified",
+    "param": "threshold",
+    "unit": "percent",
+    "requested": 42,
+    "observed": 42,
+    "display": "42 %",
+    "state": "A"
+  },
+  {
+    "build": "with this change",
+    "command": "set_param_verified",
+    "param": "threshold",
+    "unit": "percent",
+    "requested": 57,
+    "observed": 57,
+    "display": "57 %",
+    "state": "A"
+  },
+  {
+    "build": "with this change",
+    "command": "set_eq_band_verified",
+    "band": "Peak 2",
+    "parameter": "gain",
+    "requested_db": 3,
+    "observed_raw": 270,
+    "display": "+3.0 dB",
+    "state": "A"
+  },
+  {
+    "build": "with this change",
+    "command": "set_eq_band_verified",
+    "band": "Peak 2",
+    "parameter": "gain",
+    "requested_db": -2,
+    "observed_raw": 220,
+    "display": "-2.0 dB",
+    "state": "A"
+  },
+  {
+    "build": "with this change",
+    "command": "get_param_verified",
+    "selector": "insert reference from that inventory",
+    "param": "threshold",
+    "observed": 57,
+    "state": "A"
+  },
+  {
+    "build": "with this change",
+    "command": "set_param_verified",
+    "selector": "insert reference from that inventory",
+    "state": "C",
+    "error": "invalid_params"
+  },
+  {
+    "build": "with this change",
+    "command": "get_inventory",
+    "selector": "strip and track together",
+    "state": "C",
+    "error": "invalid_params"
+  },
+  {
+    "build": "with this change",
+    "command": "get_inventory",
+    "selector": "the internal track number",
+    "state": "C",
+    "error": "invalid_params"
+  },
+  {
+    "build": "with this change",
+    "command": "get_channel_eq_state_verified",
+    "selector": "insert reference from that inventory",
+    "bands": 8,
+    "state": "A"
+  },
+  {
+    "build": "with this change",
+    "command": "logic_mixer remove_plugin",
+    "selector": "the internal track number",
+    "state": "C",
+    "error": "stale_target_reference",
+    "write_attempted": false
+  },
+  {
+    "build": "with this change",
+    "command": "logic_mixer insert_plugin",
+    "selector": "the internal track number",
+    "state": "C",
+    "error": "stale_target_reference",
+    "write_attempted": false
+  }
+]

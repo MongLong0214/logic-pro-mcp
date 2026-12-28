@@ -299,7 +299,7 @@ extension AccessibilityChannel {
         }
         var bindingRefusal: String?
         var failingHeader: Int?
-        guard let target = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime,
+        guard let target = AXPluginTrackBinding.resolvePluginTarget(track: track, mixer: mixer, runtime: runtime,
             onRefusal:{ bindingRefusal = $0 }, onRefusalHeaderIndex:{ failingHeader = $0 }) else {
             return .success(HonestContract.encodeV2StateB(
                 reason: .readbackUnavailable,
@@ -312,7 +312,8 @@ extension AccessibilityChannel {
                     "binding_refusal_reason": bindingRefusal ?? "binding_unavailable",
                     "binding_refusal_header_index": failingHeader.map { $0 as Any } ?? NSNull(),
                     "what_was_attempted": "read insert chain inventory for track \(track)",
-                    "what_was_observed": pluginTrackBindingFailureDetail(mixer: mixer, runtime: runtime),
+                    "what_was_observed": pluginTrackBindingFailureDetail(
+                        track: track, refusal: bindingRefusal, mixer: mixer, runtime: runtime),
                     "safe_to_retry": true,
                 ]
             ))
@@ -397,6 +398,7 @@ extension AccessibilityChannel {
             "mixer_strip_index": target.mixerStripIndex,
             "plugins": built.items,
         ]
+        if track == AXPluginTrackBinding.outputStripTrack { extras["strip"] = "stereo_out" }
         if let before = projectBefore,
            let after = AXPluginTrackBinding.projectObservation(target, runtime: runtime),
            before == after {
@@ -2760,6 +2762,23 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime
     ) -> ChannelResult? {
         guard let expectedTrackName else { return nil }
+        // An insert reference of the main output strip carries no Arrange track: it is good for reads. Writes
+        // address that strip by `strip: "stereo_out"`, which proves it afresh by name and shape.
+        if track == AXPluginTrackBinding.outputStripTrack {
+            return .error(HonestContract.encodeV2StateC(
+                error: .invalidParams,
+                extras: [
+                    "operation": operation,
+                    "target_identity": identity,
+                    "what_was_attempted": "write through an insert reference of the main output strip",
+                    "what_was_observed": "that strip has no Arrange track; " + (operation.hasSuffix("insert_verified")
+                        ? "insert there with logic_mixer insert_plugin and the strip's mix_ target_ref"
+                        : "pass strip: \"stereo_out\" with insert instead of target_ref"),
+                    "safe_to_retry": true,
+                    "write_attempted": false,
+                ]
+            ))
+        }
         let expected = expectedTrackName
         guard let scannedNames = AXLogicProElements.trackNames(runtime: runtime) else {
             return .error(HonestContract.encodeV2StateC(
@@ -3497,9 +3516,12 @@ extension AccessibilityChannel {
                 mixerLookup.childrenUnread ? "the mixer's children did not read" : "mixer area was not locatable"
             ))
         }
-        guard let target = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime) else {
+        var bindingRefusal: String?
+        guard let target = AXPluginTrackBinding.resolvePluginTarget(
+            track: track, mixer: mixer, runtime: runtime, onRefusal: { bindingRefusal = $0 }
+        ) else {
             return .error(incompleteInventoryStateC(operation, requestedIdentity,
-                pluginTrackBindingFailureDetail(mixer: mixer, runtime: runtime)))
+                pluginTrackBindingFailureDetail(track: track, refusal: bindingRefusal, mixer: mixer, runtime: runtime)))
         }
         if let refusal = pluginReferenceBindingGuard(
             params: referenceParams, target: target, operation: operation, identity: requestedIdentity
@@ -3516,13 +3538,19 @@ extension AccessibilityChannel {
         // may move during selection, so never use the ordinal to reacquire it.
         let identity = requestedIdentity.merging([
             "acquired_mixer_strip_index": target.mixerStripIndex,
-            "strip_binding_source": "ax_unique_track_and_strip_name",
+            "strip_binding_source": track == AXPluginTrackBinding.outputStripTrack
+                ? "ax_output_strip_name_and_shape" : "ax_unique_track_and_strip_name",
         ]) { _, observed in observed }
 
         // Step 6 — track verified select. Drive the AX-native selection ladder,
         // then confirm the target header reads back as selected (a write that the
         // AX API accepted vacuously must not be trusted — v3.0.9 lesson).
-        if !access.isRead {
+        if !access.isRead, track == AXPluginTrackBinding.outputStripTrack {
+            // The main output strip has no Arrange track to select; its insert is reached on the strip itself.
+            guard AXPluginTrackBinding.isStable(target, runtime: runtime) else {
+                return .error(incompleteInventoryStateC(operation, identity, "the acquired output strip changed before the write"))
+            }
+        } else if !access.isRead {
         guard AXLogicProElements.selectTrackViaAX(at: track, runtime: runtime, heldHeader: target.header,
                 permittingWrite: pluginOperationIsCurrent) else {
             return .error(trackSelectionFailedStateC(operation, identity, "AX track selection write failed for track \(track)"))
@@ -5638,8 +5666,12 @@ extension AccessibilityChannel {
 
     /// Explain an unresolved association without misreporting a failed children read as absence.
     private static func pluginTrackBindingFailureDetail(
-        mixer: AXUIElement, runtime: AXLogicProElements.Runtime
+        track: Int? = nil, refusal: String? = nil, mixer: AXUIElement, runtime: AXLogicProElements.Runtime
     ) -> String {
+        if track == AXPluginTrackBinding.outputStripTrack {
+            return "the main output strip could not be proved (\(refusal ?? "binding_unavailable")): the Mixer must show one "
+                + "strip named \(AXLocalePolicy.outputStripName), without input, output or Send slot, and no other strip or track of that name"
+        }
         guard let enumeration = AXLogicProElements.stripEnumeration(in: mixer, runtime: runtime.ax),
               enumeration.unreadableChildren == 0 else { return "the mixer's children did not read" }
         if enumeration.strips.contains(where: {

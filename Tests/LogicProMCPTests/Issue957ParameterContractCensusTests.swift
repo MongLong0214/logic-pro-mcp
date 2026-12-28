@@ -595,7 +595,7 @@ struct Issue957ParameterContractCensusTests {
             }
             let branch = CommandSchemaProjection.branch(for: entry, strictParams: true)
             var request: [String: Value] = [:]
-            for (key, rule) in contract.params where !["track", "insert", "slot", "expected_name"].contains(key) {
+            for (key, rule) in contract.params where !["track", "insert", "slot", "expected_name", "strip"].contains(key) {
                 if let sample = rule.sample { request[key] = sample }
             }
             let cache = StateCache()

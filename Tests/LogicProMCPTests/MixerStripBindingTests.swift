@@ -69,6 +69,9 @@ private final class PluginBindingFixture: @unchecked Sendable {
     func resolve(_ track: Int = 9) -> AXPluginTrackBinding.Binding? {
         AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime)
     }
+    func resolveTarget(_ track: Int) -> AXPluginTrackBinding.Binding? {
+        AXPluginTrackBinding.resolvePluginTarget(track: track, mixer: mixer, runtime: runtime)
+    }
 }
 
 private final class PluginBindingReadCounter: @unchecked Sendable {
@@ -786,4 +789,126 @@ func plugin1116ArrangeCensusAllowsSameByteReadings(_ source: String) throws {
     ).get())
     #expect(Array(name.utf8) == Array(observed.utf8))
     #expect(f.builder.setCalls.isEmpty && f.builder.actionCalls.isEmpty)
+}
+
+// MARK: - strip: stereo_out
+
+@Test func outputStripBindsTheUniqueStereoOutByNameAndShape() throws {
+    let f = PluginBindingFixture(stripNames: (0..<9).map { "Track \($0)" } + ["Bass", "Stereo Out", "Master"])
+    let binding = try #require(f.resolveTarget(AXPluginTrackBinding.outputStripTrack))
+    #expect(binding.trackIndex == AXPluginTrackBinding.outputStripTrack)
+    #expect(binding.trackName == "Stereo Out")
+    #expect(CFEqual(binding.strip, f.strips[10]) && CFEqual(binding.header, f.strips[10]))
+    #expect(!binding.ambiguousEditorTitle)
+    #expect(AXPluginTrackBinding.isStable(binding, runtime: f.runtime))
+    #expect(f.builder.setCalls.isEmpty && f.builder.actionCalls.isEmpty)
+}
+
+@Test(arguments: [("two_outputs", "output_strip_not_unique"), ("track_named_alike", "output_strip_name_shared"),
+                  ("strip_with_output_slot", "output_strip_shape_unproven"),
+                  ("strip_with_input_slot", "output_strip_shape_unproven"),
+                  ("strip_with_send_slot", "output_strip_shape_unproven"),
+                  ("no_output", "output_strip_absent")])
+func outputStripRefusesWhatItCannotProve(_ name: String, _ reason: String) throws {
+    let stripNames = (0..<9).map { "Track \($0)" } + ["Bass", name == "no_output" ? "Aux 1" : "Stereo Out"]
+        + (name == "two_outputs" ? ["Stereo Out"] : [])
+    let headerNames = (0..<9).map { "Track \($0)" } + [name == "track_named_alike" ? "Stereo Out" : "Bass"]
+    let f = PluginBindingFixture(headerNames: headerNames, stripNames: stripNames)
+    // An Aux the user named Stereo Out has slots the real output strip does not have.
+    let slots = ["strip_with_output_slot": ("Output slot. Click and hold to choose the channel strip output.", "Stereo Output"),
+                 "strip_with_input_slot": ("Input slot. Choose the channel strip input source.", "Bus 1"),
+                 "strip_with_send_slot": ("Send slot. Route signal.", "send button")]
+    if let (help, description) = slots[name] {
+        let slot = f.builder.element(30600)
+        f.builder.setButton(slot, description: description, help: help, x: 0, y: 120, width: 60, height: 20)
+        f.builder.setChildren(f.strips[10], [f.builder.element(30410), slot])
+    }
+    var refusal: String?
+    #expect(AXPluginTrackBinding.resolvePluginTarget(track: AXPluginTrackBinding.outputStripTrack, mixer: f.mixer,
+        runtime: f.runtime, onRefusal: { refusal = $0 }) == nil, "\(name)")
+    #expect(refusal == reason, "\(name)")
+}
+
+@Test("strip: stereo_out maps to the output strip, and nothing else does")
+func outputStripParamMapsToTheOutputStrip() {
+    #expect(PluginsDispatcher.outputStripTrack(["strip": .string("stereo_out")]) == AXPluginTrackBinding.outputStripTrack)
+    #expect(PluginsDispatcher.outputStripTrack(["strip": .string("Stereo Out")]) == nil)
+    #expect(PluginsDispatcher.outputStripTrack(["track": .int(0)]) == nil)
+}
+
+@Test("strip beside another selector, on another command, with another value, or its raw index is refused",
+      arguments: ["with_track", "with_unreadable_track", "with_target_ref", "raw_index", "other_command", "other_value"])
+func outputStripSelectorRefusals(_ name: String) {
+    var command = "set_param_verified"
+    var params: [String: Value] = ["strip": .string("stereo_out"), "insert": .int(0)]
+    switch name {
+    case "with_track": params["track"] = .int(3)
+    case "with_unreadable_track": params["track"] = .string("2a")
+    case "with_target_ref": params["target_ref"] = .string("ins_x")
+    case "raw_index": params = ["track": .int(AXPluginTrackBinding.outputStripTrack)]
+    case "other_command": command = "insert_verified"
+    default: params["strip"] = .string("master")
+    }
+    #expect(PluginsDispatcher.outputStripSelectorProblem(command: command, params: params) != nil)
+}
+
+@Test("strip alone passes on the three commands that take it",
+      arguments: ["get_inventory", "set_param_verified", "set_eq_band_verified"])
+func outputStripSelectorAccepted(_ command: String) {
+    #expect(PluginsDispatcher.outputStripSelectorProblem(command: command,
+        params: ["strip": .string("stereo_out"), "insert": .int(1)]) == nil)
+    #expect(PluginsDispatcher.outputStripSelectorProblem(command: command, params: ["track": .int(2)]) == nil)
+}
+
+@Test("a slot read that fails is not an absent slot")
+func outputStripWithUnreadableSlotsIsNotProved() {
+    let f = PluginBindingFixture(stripNames: ["Bass", "Stereo Out"])
+    let base = f.runtime.ax
+    let strip = f.strips[1]
+    let unreadable = AXHelpers.Runtime(
+        axApp: base.axApp, attributeValue: base.attributeValue, setAttributeValue: base.setAttributeValue,
+        children: base.children, performAction: base.performAction, childCount: base.childCount,
+        childrenResult: { CFEqual($0, strip) ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : .success(base.children($0)) },
+        attributeValueResult: base.attributeValueResult)
+    #expect(AXPluginTrackBinding.isOutputStripShape(strip, runtime: base))
+    #expect(!AXPluginTrackBinding.isOutputStripShape(strip, runtime: unreadable))
+}
+
+@Test("the output strip's number is no track for any other surface")
+func outputStripNumberIsNoTrackElsewhere() {
+    let f = PluginBindingFixture(stripNames: (0..<9).map { "Track \($0)" } + ["Bass", "Stereo Out", "Master"])
+    var refusals: [String] = []
+    let index = AXPluginTrackBinding.outputStripTrack
+    #expect(f.resolve(index) == nil)
+    // logic_mixer finds the strip of an insert, removal, output, Aux or side-chain request here.
+    #expect(AXPluginTrackBinding.requestedStrip(track: index, mixer: f.mixer, runtime: f.runtime,
+                                                onRefusal: { refusals.append($0) }) == nil)
+    #expect(refusals == ["track_index_absent"])
+}
+
+@Test("strip reaches the channel as the output strip; its number from a client does not",
+      arguments: ["get_inventory", "set_param_verified", "set_eq_band_verified"])
+func outputStripThroughTheHandler(_ command: String) async throws {
+    let base: [String: Value] = [
+        "insert": .int(1), "plugin": .string("logic.stock.effect.compressor"), "param": .string("threshold"),
+        "band": .string("peak_2"), "parameter": .string("gain"), "value": .double(1), "unit": .string("normalized"),
+        "mode": .string("duplicate_applyback"), "project_expected_path": .string("/tmp/Session.logicx"),
+    ]
+    func send(_ selector: [String: Value]) async -> (refused: Bool, tracks: [String?]) {
+        let channel = MockChannel(id: .accessibility)
+        let router = ChannelRouter()
+        await router.register(channel)
+        let params = (command == "get_inventory" ? [:] : base).merging(selector) { _, new in new }
+        let result = await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: command, params: params,
+                                                    router: router, cache: StateCache())
+        return (result.isError == true, await channel.executedOps.map { $0.1["track"] })
+    }
+    let index = AXPluginTrackBinding.outputStripTrack
+    #expect(await send(["strip": .string("stereo_out")]).tracks == [String(index)])
+    for raw in [Value.int(index), .string(String(index)), .double(Double(index))] {
+        for key in ["track", "index", "track_index"] {
+            let sent = await send([key: raw])
+            #expect(sent.refused && sent.tracks.isEmpty, "\(key) \(raw)")
+        }
+    }
 }

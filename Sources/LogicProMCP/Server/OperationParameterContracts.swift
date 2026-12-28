@@ -143,6 +143,12 @@ extension OperationRegistry {
         "a stable target reference is resolved against the target registry; a stale or ill-formed one answers stale_target_reference")
     private static let projectRef = ParamRule.unconstrained(
         "the project reference is compared with the open project; a mismatch answers its own refusal")
+    /// `strip: "stereo_out"` addresses the main output strip, which has no Arrange track
+    /// (`PluginsDispatcher.outputStripTrack`); any other value is refused.
+    /// Validated by `PluginsDispatcher.outputStripSelectorProblem`, which also refuses it beside a track or a
+    /// target_ref, so it is not an enforced rule a census could combine with the other samples.
+    private static let stereoOutStrip = ParamRule.unconstrained(
+        "only \"stereo_out\"; refused beside track, index, track_index or target_ref", sample: .string("stereo_out"))
     private static func index(_ sample: Int = 0) -> ParamRule { .enforced(.integer, .int(sample)) }
     private static let port = ParamRule.enforced(.string, .string("midi"), allowed: MIDIDispatcher.validPorts.sorted())
     private static let channel = ParamRule.enforced(.integer, .int(1))
@@ -559,7 +565,8 @@ extension OperationRegistry {
             "plugins.get_inventory": .init(params: Dictionary(uniqueKeysWithValues: ["index", "track", "track_index"].map {
                 ($0, ParamRule.unconstrained("omitted when it does not read as an integer; the channel then refuses the request",
                                              sample: .int(0)))
-            }).merging(["reveal_mixer": .enforced(.boolean, .bool(false))],uniquingKeysWith:{ _,new in new }), required: [["index", "track", "track_index"]]),
+            }).merging(["reveal_mixer": .enforced(.boolean, .bool(false)), "strip": stereoOutStrip],uniquingKeysWith:{ _,new in new }),
+                required: [["index", "track", "track_index", "strip"]]),
             "plugins.get_host_parameter_manifest": .init(params: [
                 "target_ref": .enforced(.string, .string("ins_lpm_contract_306")),
                 "project_ref": projectRef,
@@ -628,12 +635,12 @@ extension OperationRegistry {
                            ["expected_name", "target_ref"], ["mode"], ["project_expected_path"]]),
             "plugins.set_eq_band_verified": .init(params: pluginWriteRules(["band", "insert", "mode", "parameter", "project_expected_path", "track", "unit", "value"],
                                                                          reasons: channelEQReasons)
-                .merging(["target_ref": targetRef, "project_ref": projectRef]) { _, new in new },
-                required: [["track", "target_ref"], ["insert", "target_ref"], ["band"], ["parameter"], ["value"],
+                .merging(["target_ref": targetRef, "project_ref": projectRef, "strip": stereoOutStrip]) { _, new in new },
+                required: [["track", "target_ref", "strip"], ["insert", "target_ref"], ["band"], ["parameter"], ["value"],
                            ["unit"], ["mode"], ["project_expected_path"]]),
             "plugins.set_param_verified": .init(params: pluginWriteRules(["insert", "mode", "param", "plugin", "plugin_id", "plugin_name", "project_expected_path", "track", "unit", "value"])
-                .merging(["target_ref": targetRef, "project_ref": projectRef]) { _, new in new },
-                required: [["track", "target_ref"], ["insert", "target_ref"], ["plugin", "plugin_id", "plugin_name"], ["param"],
+                .merging(["target_ref": targetRef, "project_ref": projectRef, "strip": stereoOutStrip]) { _, new in new },
+                required: [["track", "target_ref", "strip"], ["insert", "target_ref"], ["plugin", "plugin_id", "plugin_name"], ["param"],
                            ["value"], ["mode"], ["project_expected_path"]]),
 
             // logic_project

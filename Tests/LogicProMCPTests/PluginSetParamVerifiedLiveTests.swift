@@ -9147,3 +9147,43 @@ func testIssue955ReadAcquisitionStopsWhenRankingEndsCustody(_ param: String, _ c
     #expect(before.reportingChange(to: before, in: result).message == result.message)
     #expect(before.reportingChange(to: Snapshot(document: "b", selected: [0]), in: result).message == result.message)
 }
+
+// MARK: - strip: stereo_out, through the channel
+
+/// The main output strip: its strip is in the Mixer, no track header carries its name.
+private func outputStripFixture() -> LiveFixture {
+    let fixture = LiveFixture(track: 1, trackDisplayName: "Stereo Out")
+    let b = fixture.builder
+    b.setChildren(b.element(1002), [b.element(1100)])
+    return fixture
+}
+
+@Test func outputStripParameterIsWrittenAndReadBackWithoutSelectingATrack() async throws {
+    let fixture = outputStripFixture()
+    let result = await runLive(fixture: fixture, params: thresholdParams(track: AXPluginTrackBinding.outputStripTrack))
+
+    #expect(result["state"] as? String == "A", "\(result)")
+    #expect(result["observed_normalized"] as? Double == 60)
+    #expect(fixture.sliderWriteCount.value == 1)
+    let header = fixture.builder.elementID(fixture.builder.element(1100))
+    #expect(!fixture.axActions.value.contains { $0.element == header })
+}
+
+@Test func outputStripWriteIsRefusedWhenATrackSharesItsName() async throws {
+    let fixture = LiveFixture(track: 1, trackDisplayName: "Stereo Out")
+    let result = await runLive(fixture: fixture, params: thresholdParams(track: AXPluginTrackBinding.outputStripTrack))
+
+    #expect(result["state"] as? String == "C")
+    #expect(fixture.sliderWriteCount.value == 0)
+}
+
+@Test func outputStripWriteThroughAnInsertReferenceIsRefusedWithTheWayToDoIt() async throws {
+    let fixture = outputStripFixture()
+    var params = thresholdParams(track: AXPluginTrackBinding.outputStripTrack)
+    params["expected_track_name"] = "Stereo Out"
+    let result = await runLive(fixture: fixture, params: params)
+
+    #expect(result["error"] as? String == "invalid_params")
+    #expect((result["what_was_observed"] as? String)?.contains("strip: \"stereo_out\"") == true)
+    #expect(fixture.sliderWriteCount.value == 0)
+}

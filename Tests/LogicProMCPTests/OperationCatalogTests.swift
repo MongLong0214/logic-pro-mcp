@@ -196,7 +196,7 @@ struct OperationCatalogTests {
         .systemSetupMIDIKeyCommands: ["consent", "mode"],
         .systemSetupControlSurface: ["consent", "surface"],
         .systemDialogRespond: ["dialog_ref", "button", "label", "confirm"],
-        .pluginsGetInventory: ["track_index", "reveal_mixer"],
+        .pluginsGetInventory: ["track_index", "reveal_mixer", "strip"],
         .pluginsGetHostParameterManifest: [
             "expected_build_fingerprint", "insert", "plugin", "plugin_id", "plugin_name",
         ],
@@ -205,10 +205,10 @@ struct OperationCatalogTests {
         .pluginsPlanParameterChanges: ["changes", "insert", "plugin", "plugin_id", "plugin_name"],
         .pluginsSetParamVerified: [
             "insert", "mode", "param", "plugin", "plugin_id", "plugin_name",
-            "project_expected_path", "unit", "value",
+            "project_expected_path", "strip", "unit", "value",
         ],
         .pluginsSetEQBandVerified: [
-            "band", "insert", "mode", "parameter", "project_expected_path", "unit", "value",
+            "band", "insert", "mode", "parameter", "project_expected_path", "strip", "unit", "value",
         ],
         .pluginsInsertVerified: [
             "insert", "mode", "plugin", "plugin_id", "plugin_name", "project_expected_path", "slot",

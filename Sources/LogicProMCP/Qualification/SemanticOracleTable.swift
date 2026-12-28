@@ -1049,7 +1049,8 @@ enum SemanticOracleTable {
               let targetTrackIndex = exactNonnegativeInt(targetIdentity["track_index"]),
               let targetInsert = exactNonnegativeInt(targetIdentity["insert"]),
               exactNonnegativeInt(targetIdentity["acquired_mixer_strip_index"]) != nil,
-              targetIdentity["strip_binding_source"] as? String == "ax_unique_track_and_strip_name",
+              targetIdentity["strip_binding_source"] as? String == (targetTrackIndex == AXPluginTrackBinding.outputStripTrack
+                  ? "ax_output_strip_name_and_shape" : "ax_unique_track_and_strip_name"),
               let targetPluginID = targetIdentity["plugin_id"] as? String,
               nonEmptyString(targetPluginID) == targetPluginID,
               let pluginName = object["plugin_name"] as? String, nonEmptyString(pluginName) == pluginName,

@@ -1,0 +1,170 @@
+{
+  "schema": 3,
+  "id": "2026-12-28-stereo-out-strip-plugins",
+  "date": "2026-12-28",
+  "subject": "What the main output strip shows in the Mixer, and whether its plug-ins can be read and written",
+  "question": "Can the main output strip, which has no track header, be told apart from the others by its name and its slots, and can its plug-in editors be bound to it?",
+  "verdict": "works",
+  "issues": [],
+  "surface": "mixer.inserts",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "fr-FR",
+    "os": "macOS 27.0 (26A428)"
+  },
+  "supersedes": null,
+  "reverify": {
+    "kind": "manual",
+    "command": "On a disposable project put a Channel EQ and a Compressor on the main output strip. With a build of this change call get_inventory, set_param_verified (Compressor threshold) and set_eq_band_verified (Peak 2 gain) with strip: stereo_out. Then call get_inventory with strip and track together, and set_param_verified with an insert reference of that strip.",
+    "expected": "The inventory names the strip and its two plug-ins. Each write ends in State A. The last two calls are refused before any write.",
+    "cost": "A disposable project with the Mixer shown."
+  },
+  "depends": [
+    "Sources/LogicProMCP/Accessibility/AXPluginTrackBinding.swift:AXPluginTrackBinding.resolveOutputStrip"
+  ],
+  "method": "Logic Pro 13.0 (7801) in French on macOS 27.0, a disposable project with three tracks, Mixer shown. The strips were listed by inspect_session. The plug-ins were inserted with insert_plugin and the strip's mix_ reference, then read and written with a release build of this change. The first call was repeated on a build without it.",
+  "observations": [
+    {
+      "what": "strips in Mixer order, with the names of the last two",
+      "names": [
+        "(audio track)",
+        "(instrument track)",
+        "(audio track)",
+        "Stereo Out",
+        "Master"
+      ]
+    },
+    {
+      "build": "without this change",
+      "command": "get_inventory",
+      "strip": "stereo_out",
+      "state": "C",
+      "error": "invalid_params"
+    },
+    {
+      "build": "with this change",
+      "command": "get_inventory",
+      "strip": "stereo_out",
+      "state": "A",
+      "track_name": "Stereo Out",
+      "plugins": [
+        "Channel EQ",
+        "Compressor"
+      ]
+    },
+    {
+      "build": "with this change",
+      "command": "set_param_verified",
+      "param": "threshold",
+      "unit": "percent",
+      "requested": 42,
+      "observed": 42,
+      "display": "42 %",
+      "state": "A"
+    },
+    {
+      "build": "with this change",
+      "command": "set_param_verified",
+      "param": "threshold",
+      "unit": "percent",
+      "requested": 57,
+      "observed": 57,
+      "display": "57 %",
+      "state": "A"
+    },
+    {
+      "build": "with this change",
+      "command": "set_eq_band_verified",
+      "band": "Peak 2",
+      "parameter": "gain",
+      "requested_db": 3,
+      "observed_raw": 270,
+      "display": "+3.0 dB",
+      "state": "A"
+    },
+    {
+      "build": "with this change",
+      "command": "set_eq_band_verified",
+      "band": "Peak 2",
+      "parameter": "gain",
+      "requested_db": -2,
+      "observed_raw": 220,
+      "display": "-2.0 dB",
+      "state": "A"
+    },
+    {
+      "build": "with this change",
+      "command": "get_param_verified",
+      "selector": "insert reference from that inventory",
+      "param": "threshold",
+      "observed": 57,
+      "state": "A"
+    },
+    {
+      "build": "with this change",
+      "command": "set_param_verified",
+      "selector": "insert reference from that inventory",
+      "state": "C",
+      "error": "invalid_params"
+    },
+    {
+      "build": "with this change",
+      "command": "get_inventory",
+      "selector": "strip and track together",
+      "state": "C",
+      "error": "invalid_params"
+    },
+    {
+      "build": "with this change",
+      "command": "get_inventory",
+      "selector": "the internal track number",
+      "state": "C",
+      "error": "invalid_params"
+    },
+    {
+      "build": "with this change",
+      "command": "get_channel_eq_state_verified",
+      "selector": "insert reference from that inventory",
+      "bands": 8,
+      "state": "A"
+    },
+    {
+      "build": "with this change",
+      "command": "logic_mixer remove_plugin",
+      "selector": "the internal track number",
+      "state": "C",
+      "error": "stale_target_reference",
+      "write_attempted": false
+    },
+    {
+      "build": "with this change",
+      "command": "logic_mixer insert_plugin",
+      "selector": "the internal track number",
+      "state": "C",
+      "error": "stale_target_reference",
+      "write_attempted": false
+    }
+  ],
+  "conclusion": "On this project the output strip was the only one named Stereo Out and it passed the check for no input, output and Send slot. Its plug-ins were listed, and every parameter and EQ write asked with strip was State A.",
+  "limits": [
+    "One Mac, one language, Logic 13.0. Logic 13.0.1 was not run.",
+    "The strip's name was read in French only. In a language where Logic names it otherwise the call is refused, not misdirected.",
+    "A project with one stereo output. Surround, several outputs, a renamed output strip and a Mixer with its input, output or Send sections hidden were not measured."
+  ],
+  "canon": [
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Stereo%20Out#value",
+      "value": "Stereo Out",
+      "used_for": "The name of the main output strip, as a French Logic shows it too. A user can change it, so the strip must also pass the slot check.",
+      "binding": {
+        "kind": "record",
+        "field": "observations"
+      }
+    }
+  ],
+  "evidence": [
+    "evidence/2026-12-28-stereo-out-strip-plugins.runs.json"
+  ]
+}

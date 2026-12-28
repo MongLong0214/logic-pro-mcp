@@ -231,6 +231,10 @@ Logic 12.2+ does not reliably import the legacy `.plist`. The remaining keycmd-o
 
 Open the mixer and the target plugin/track surface, then retry. Do not proceed with writes when inventory is unavailable.
 
+### `strip: "stereo_out"` is refused
+
+The Mixer must show the main output strip under the name `Stereo Out`, and no other strip or track may have that name. The answer gives the reason, such as `output_strip_absent` or `output_strip_name_shared`. A renamed output strip is not found.
+
 ### `insert_verified` fails with slot errors
 
 Read `get_inventory`, choose an explicit empty physical slot, and pass the required confirmation metadata. Occupied slots fail closed.

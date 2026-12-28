@@ -280,6 +280,12 @@ This is the stock-plugin inventory, parameter-read and verified apply-back surfa
 
 For every `logic_plugins` command, `track` is the zero-based Arrange track-header index, not the Mixer strip ordinal. `get_inventory` reports the observed `track_name` and `mixer_strip_index`; the latter is a read-only diagnostic, not a mutation selector. Aux strips can make these indices differ: if Bass is Arrange track 9 and Mixer strip 11, use `track: 9` for inventory and writes. Clients that previously compensated for the indexing bug by passing 11 must switch to 9. A `plugin_insert_ref` binds the observed Arrange identity, physical insert slot and occupied plugin identity (or a verified empty slot), rather than the Mixer ordinal; unreadable or incomplete inventory does not issue usable insert references.
 
+The main output strip has no Arrange track. `get_inventory`, `set_param_verified` and `set_eq_band_verified` take `strip: "stereo_out"` for it, instead of `track` or `target_ref` and never with them. The strip is proved by its name, `Stereo Out`, and by having no input, output or Send slot; another strip or track of the same name refuses the call. The insert references of that inventory are for the Accessibility reads, such as `get_param_verified` and `get_channel_eq_state_verified`; writes take `strip` and `insert`. The OSC surface cannot select this strip, so `get_parameters_verified`, `apply_parameters_verified`, `undo_parameters_verified` and the Compressor values in Logic's own units are not available there. To insert or remove a plug-in, use `logic_mixer` with the strip's `mix_` reference.
+
+```json
+{"command":"set_param_verified","params":{"strip":"stereo_out","insert":1,"plugin":"logic.stock.effect.compressor","param":"threshold","value":40,"unit":"percent","mode":"duplicate_applyback","project_expected_path":"/path/to/project.logicx"}}
+```
+
 Flow:
 
 1. `get_inventory` reads the target track's plugin insert slots.

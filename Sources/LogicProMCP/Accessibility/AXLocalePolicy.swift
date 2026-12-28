@@ -3662,6 +3662,11 @@ enum AXLocalePolicy {
         rationale: "Retained Master/Stereo Out header-aggregate fragments; read-only classifier. The matching Bass Amp Master candidate names a plug-in parameter, not this header/default-output name. A plain Master row alone also cannot establish the Stereo Out name provider or distinguish a user-assigned name. No new track/strip association or translated default name is inferred."
     )
 
+    /// The name Logic gives the main output strip. Not a `LabelSet`: it is stored in the project, where the
+    /// user can change it, and it is compared exactly. A French Logic 13.0 shows it in English
+    /// (docs/observations/2026-12-28-stereo-out-strip-plugins.json); other languages were not measured.
+    static let outputStripName = "Stereo Out"
+
     /// Track-header pan slider locator (header-level).
     /// No longer consulted in production as of 2026-08-24. `headerPanSliderCandidates` was its only
     /// caller and now uses `sliderPanHint` via `sliderText`, which reads `AXHelp` and is what
