@@ -184,6 +184,12 @@ case("MUTANT: without the stop a run goes on past a window it could not close", 
 # The evidence must say which step supplied each row, even with two dialogs on the same surface.
 evidence = load(HERE / "census_evidence.py", "navigation_evidence")
 valid = fine
+with patch.object(nav, "run_step", return_value=dict(fine, gaps=["element #4, AXHelp, AX error -25200"])):
+    lines = []
+    observed, _, ok = nav.run("ko-KR", plan, CENSUS, LABELS, "bin", "scratch", out=lines.append)
+    case("element gaps and exact cleanup are logged without dropping healthy rows",
+         ok and len(observed) == 2 and any("element #4, AXHelp, AX error -25200" in line for line in lines)
+         and any("closed_by" in line and "restored=True" in line for line in lines))
 
 # Display text is quoted by both Swift producers. Only real AX edges may
 # introduce another surface, even when a title looks like a path component.
@@ -246,8 +252,10 @@ for missed in (dict(valid, opened=False), dict(valid, census=[]), dict(valid, er
     case("a missed step preserves only the other step's valid rows and prevents PASS",
          len(partial["census"]) == 1 and evidence.navigation_gaps(partial, plan, CENSUS, LABELS) == ["b"], partial)
 unresolved = {"steps": [plan["steps"][0], dict(plan["steps"][1], open=[{"label": "noSuchLabel"}])]}
-partial = projected(unresolved, [valid])
-case("an unresolved menu path cannot count", evidence.navigation_gaps(partial, unresolved, CENSUS, LABELS) == ["b"])
+with patch.object(nav, "run_step") as execute:
+    rows, reports, ok = nav.run("ko-KR", unresolved, CENSUS, LABELS, "bin", "scratch", out=lambda _: None)
+    case("a late unresolved path blocks the entire plan", not ok and not rows and not execute.called
+         and reports[0]["id"] == "b")
 changed_menu = dict(CENSUS, census=[dict(row, path="changed") for row in ROWS])
 try:
     evidence.navigation_gaps(full, plan, changed_menu, LABELS)
@@ -328,17 +336,18 @@ case("a valid subset lists exactly the chosen step", result == 0 and listed.call
 # The openers below are fixtures. They do not claim that a probe reached a window on this release.
 projection = json.loads((HERE.parent / "docs/locale/ui-labels.json").read_text(encoding="utf-8"))
 def label_references(plan, labels):
-    # Only New Tracks gets its localized command from the plan. Its per-language
+    # New Tracks and Key Commands get its localized command from the plan. Its per-language
     # spellings are checked against the pinned strings and menu fixtures below.
     commands = plan["menu_titles"]
-    if set(commands) != {"newTracksMenuItem"} or set(commands["newTracksMenuItem"]) != set(labels["supported_locales"]):
+    if set(commands) != {"newTracksMenuItem", "keyCommandsMenu", "editAssignmentsMenuItem"} or any(
+            set(values) != set(labels["supported_locales"]) for values in commands.values()):
         return False
     names = labels["labels"]
     for step in plan["steps"]:
         for strategy in step["open"]:
             for key in ("label", "under", "bar"):
                 if key in strategy and strategy[key] not in names and not (
-                        key == "label" and strategy[key] in commands):
+                        key in ("label", "under") and strategy[key] in commands):
                     return False
         surface = step["identity"]
         for pattern in [surface, surface.get("control", {}), surface.get("cancel", {}),
@@ -535,13 +544,44 @@ for rows in ([parent, child], [dict(ROWS[0], identifier="_recentItemRequested:")
 # These are the menu leaves and identifying rows of the November 18 and 20
 # captures at 025150fd. A repeat campaign prunes those files before checks.
 # Only the key equivalent is simulated here: older captures did not include it.
+setup = by_id["control_surface_setup"]
+for locale, group, names in (("ko-KR", "컨트롤 서피스", ["설정…"] * 2),
+                             ("ja-JP", "コントロールサーフェス", ["設定…"] * 2),
+                             ("zh-CN", "控制表面", ["设定…", "设置…"]),
+                             ("zh-TW", "控制表面", ["設定⋯"] * 2),
+                             ("en-US", "Control Surfaces", ["Setup…"])):
+    prefix = f"AXMenuBar/AXMenuBarItem[Logic Pro]/AXMenu/AXMenuItem[{group}]"
+    siblings = [dict(surface="arrange.menus", role="AXMenuItem", title=name, identifier="globalMenuItemCall:",
+                     path=prefix + f"/AXMenu/AXMenuItem[{name}]") for name in names]
+    unrelated = dict(siblings[0], path=siblings[0]["path"].replace(group, "Other"))
+    for items, valid in ((siblings + [unrelated], True), ([unrelated], False), (siblings * 3, False)):
+        spec, why = evidence.open_spec(setup, dict(host=dict(locale=locale), census=items), projection)
+        case(f"{locale} requires the Control Surfaces parent and only its known siblings",
+             bool(spec) == valid and (not valid or (spec["open"]["path"].startswith(prefix)
+             and (len(names) == 1 or spec["open"]["setupTitles"] == names))), why)
+
 samples = json.loads((OBS / "tests/navigation-menu-fixtures.json").read_text(encoding="utf-8"))
 canon = load(HERE / "logic_canon.py", "menu_marker_canon")
 case("the fixtures cover the supported locales", set(samples) == set(projection["supported_locales"]))
 for locale, sample in samples.items():
     captured = dict(host={"locale": locale}, census=sample["menu"])
     rows = evidence.menu_rows(captured)
-    title = plan_json["menu_titles"]["newTracksMenuItem"][locale]
+    titles = plan_json["menu_titles"]
+    parent = titles["keyCommandsMenu"][locale]
+    leaf = titles["editAssignmentsMenuItem"][locale]
+    if locale == "en-US":
+        case("the 13.0 submenu and 13.0.1 Localizable.strings title", (parent, leaf) == ("Key Commands", "Edit Assignments…"))
+    prefix = f"AXMenuBar/AXMenuBarItem[Logic Pro]/AXMenu/AXMenuItem[{parent}]"
+    item = dict(surface="arrange.menus", role="AXMenuItem", title=parent, path=prefix)
+    empty = dict(item, path=prefix + "/AXMenu/AXMenuItem", title=None, enabled=False, identifier="globalMenuItemCall:")
+    full = dict(empty, title=leaf, enabled=True, path=empty["path"] + f"[{leaf}]")
+    for children, valid in (([empty], True), ([full], True), ([], False), ([full, full], False)):
+        target, why = evidence.open_spec(by_id["key_commands"], dict(captured, census=[item, *children]), projection, titles)
+        case(f"{locale} binds only one Key Commands action", bool(target) == valid, why)
+    case(f"{locale} Key Commands parent is in the shipped strings",
+         canon.presence("strings", locale.replace("-", "_") if locale.startswith("zh-") else locale.split("-")[0],
+                        parent) == canon.SHIPS)
+    title = titles["newTracksMenuItem"][locale]
     shipped = locale.replace("-", "_") if locale.startswith("zh-") else locale.split("-")[0]
     case(f"{locale} new tracks command is in the pinned app strings",
          canon.presence("strings", shipped, title) == canon.SHIPS)
@@ -582,7 +622,7 @@ for locale, sample in samples.items():
     steps = dict(plan_json, steps=[by_id["new_tracks"]])
     rows_missing, statuses, ok = nav.run(locale, steps, missing_menu, projection, "bin", "scratch", out=lambda _l: None)
     case(f"{locale} records a gap instead of guessing a missing action",
-         ok and not rows_missing and statuses[0]["status"] == "UNRESOLVED"
+         not ok and not rows_missing and statuses[0]["status"] == "UNRESOLVED"
          and evidence.navigation_gaps(dict(steps=statuses, census=[]), steps, missing_menu, projection) == ["new_tracks"])
     track["shortcut"] = None
     save_row.update(shortcut="N", modifiers=2)
@@ -592,7 +632,7 @@ for locale, sample in samples.items():
     reassigned = dict(plan_json, steps=[by_id["new_tracks"]])
     result, reports, ok = refuse.run(locale, reassigned, captured, projection, "bin", "scratch", out=lambda _l: None)
     case(f"{locale} reassigned shortcut never presses Save As",
-         ok and calls == [] and result == [] and reports[0]["status"] == "UNRESOLVED")
+         not ok and calls == [] and result == [] and reports[0]["status"] == "UNRESOLVED")
     step, why = evidence.open_spec(by_id["step_input_keyboard"], captured, projection)
     case(f"{locale} selects the keyboard item under Window",
          step and evidence.fold(evidence._titles(step["open"]["path"])[0])
@@ -916,7 +956,7 @@ with tempfile.TemporaryDirectory() as temp:
                 kind="navigation-free", census=[*ROWS, {"surface": "arrange.window", "role": "AXWindow", "path": "AXWindow", "identifier": "project"}])
     (folder / "2026-11-18-ko-KR-navigation-free.census.jsonl").write_text(evidence.dumps(menu), encoding="utf-8")
     keyboard = by_id["key_commands"]
-    target, _ = evidence.open_spec(keyboard, menu, projection)
+    target, _ = evidence.open_spec(keyboard, menu, projection, plan_json["menu_titles"])
     identity = target["identity"]
     title = identity["title_prefix"] + " – U.S. – Edited"
     root = dict(role="AXWindow", subrole="AXStandardWindow", title=title)
@@ -973,7 +1013,7 @@ with tempfile.TemporaryDirectory() as temp:
     def accepts_batch(rows):
         try:
             item = dict(doc, steps=[dict(report, rows=len(rows))], census=rows)
-            return evidence.navigation_gaps(item, dict(steps=[keyboard]), menu, projection) == []
+            return evidence.navigation_gaps(item, dict(plan_json, steps=[keyboard]), menu, projection) == []
         except ValueError:
             return False
 

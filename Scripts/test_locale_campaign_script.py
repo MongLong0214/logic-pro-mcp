@@ -482,22 +482,109 @@ def atlas_inputs(locale, binary=True, fixtures=()):
         (repo / ".build/release/LogicProMCP").chmod(0o755)
     (repo / "Tests/Fixtures/AX").mkdir(parents=True)
     for name in fixtures:
-        (repo / "Tests/Fixtures/AX" / name).write_text("{}")
+        (repo / "Tests/Fixtures/AX" / name).write_text(json.dumps(
+            dict(locale="ko", logicVersion="13.0", root=dict(role="AXGroup"), scope=name)))
     os.environ.pop("LOGIC_MCP_ATLAS_BASELINES", None)
-    return engine.Campaign(locale, repo=str(repo), plan={}, out=lambda _l: None).atlas_inputs()
+    campaign = engine.Campaign(locale, repo=str(repo), plan={}, out=lambda _l: None)
+    campaigns.append(campaign)
+    campaign.repo = tempfile.mkdtemp()
+    return campaign.atlas_inputs()
 
 
+campaigns = []
 _b, _d, missing = atlas_inputs("ko-KR", binary=False)
 case("a missing probe binary names its path", missing and ".build/release/LogicProMCP" in missing, missing)
 _b, _d, missing = atlas_inputs("ja-JP", fixtures=("logic-13.0-desktop-ko-track-headers.json",))
-case("a locale with no repo baselines names LOGIC_MCP_ATLAS_BASELINES",
-     missing and "LOGIC_MCP_ATLAS_BASELINES" in missing, missing)
+case("a new locale needs no existing pair", _b and _d is None and missing is None, missing)
 binary, directory, missing = atlas_inputs("ko-KR", fixtures=(
     "logic-12.x-desktop-ko-track-headers.json", "logic-13.0-desktop-ko-track-headers.json",
     "logic-12.x-desktop-ko-control-bar.json", "logic-12.x-desktop-en-control-bar.json"))
 case("without the env var the repo's newest same-language baselines are used",
      missing is None and binary.endswith(".build/release/LogicProMCP") and sorted(os.listdir(directory))
      == ["logic-12.x-desktop-ko-control-bar.json", "logic-13.0-desktop-ko-track-headers.json"], (missing, directory))
+
+candidate = campaigns[1]
+candidate.candidate_root = candidate.source / ".build/atlas-candidates/ja-JP"
+candidate.candidate_root.mkdir(parents=True)
+candidate.dirty = lambda: {"today-ja-JP-navigation-free.census.jsonl": "??"}
+candidate.projection = lambda: json.loads((HERE.parent / "docs/locale/ui-labels.json").read_text())
+menu = dict(host=dict(locale="ja-JP", version="96.0.1", build="7900", app="Logic Pro",
+                      process="vnode-v1:" + "a"*64),
+            census=[dict(surface="arrange.window", role="AXGroup", description="トラックヘッダ")])
+def snapshot(argv, **kwargs):
+    scope = argv[argv.index("--ax-snapshot-scope")+1]
+    doc = dict(locale="ja-JP", logicVersion="96.0.1", capturedFrom="ax", root=dict(role="AXGroup"),
+               scope="コントロールバー" if scope == "control-bar" else scope)
+    return subprocess.CompletedProcess(argv, 0, json.dumps(doc))
+with patch.object(engine.census_evidence, "load", return_value=menu), \
+        patch.object(engine.census_evidence, "retained_menu"), patch.object(subprocess, "run", side_effect=snapshot):
+    candidate.atlas()
+dest = candidate.candidate_root / "96.0.1-7900"
+case("both real scope requests leave a durable candidate outside the scratch checkout",
+     candidate.facts["atlas"] == "first_reading" and sorted(x.name for x in dest.iterdir()) ==
+     ["control-bar.json", "track-headers.json"])
+root, log, plan = fixture()
+def first_only(self):
+    self.facts.update(atlas="first_reading", atlas_reason="first reading, nothing to compare")
+with patch.object(engine.Campaign, "atlas", first_only):
+    result, facts, _, _ = run(engine, root, plan)
+case("first reading completes the campaign but cannot pass", result == "HOLD"
+     and facts["reason"] == "first reading, nothing to compare" and logged(log) == list(STEPS), facts)
+
+for item in campaigns:
+    if item.atlas_directory:
+        item.atlas_directory.cleanup()
+
+for fault in ("missing", "pair", "commit", "version", "valid"):
+    root, log, plan = fixture()
+    del plan["atlas"]
+    binary = root / ".build/release/LogicProMCP"
+    binary.parent.mkdir(parents=True)
+    (root / ".git/info/exclude").write_text(".build/\nTests/\n")
+    if fault != "missing":
+        binary.write_text("""#!/bin/sh
+if [ "$1" = --version ]; then echo 3.23.1; else echo '{"outcome":"diffed","remeasure":{}}'; fi
+""")
+        binary.chmod(0o755)
+    shutil.copytree(HERE.parent / "Tests/Fixtures/AX", root / "Tests/Fixtures/AX")
+    if fault == "pair":
+        for path in (root / "Tests/Fixtures/AX").glob("*-ko-control-bar.json"):
+            path.unlink()
+    head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
+    original_run = subprocess.run
+    def version_source(command, *args, **kwargs):
+        if isinstance(command, list) and command[:2] == ["git", "show"] and command[-1].endswith("ServerConfig.swift"):
+            value = "wrong" if fault == "version" else "3.23.1"
+            return subprocess.CompletedProcess(command, 0, f'static let serverVersion = "{value}"')
+        return original_run(command, *args, **kwargs)
+    with patch.object(engine, "embedded_commit", return_value="f"*40 if fault == "commit" else head), \
+            patch.object(subprocess, "run", side_effect=version_source):
+        result, facts, output, _ = run(engine, root, plan)
+    if fault == "valid":
+        case("the private tree runs the verified original binary", result == "PASS"
+             and any(str(binary) in line for line in output), facts)
+    else:
+        expected = root / "Tests/Fixtures/AX" if fault == "pair" else binary
+        case(f"{fault} stops before switching", result == "FAIL" and not logged(log)
+             and str(expected) in facts["reason"], facts)
+
+root, log, plan = fixture()
+result, facts, _, _ = run(engine, root, plan, local=True, push=False)
+case("local checks never commit or publish", result == "PASS" and logged(log) == list(STEPS[:STEPS.index("commit")])
+     and not facts["pushed"] and "commit" not in facts, facts)
+
+root, log, plan = fixture()
+del plan["switch"]
+result, facts, _, _ = run(engine, root, plan)
+case("missing private checkout tools refuse before launch", result == "FAIL" and facts["failed_step"] == "precheck"
+     and "locale-switch.sh" in facts["reason"] and not logged(log), facts)
+
+with tempfile.TemporaryDirectory() as scratch:
+    path = Path(scratch, "LogicProMCP")
+    path.write_bytes(b"header" + b"a" * 40)
+    listing = "Section\nsectname __lpm_commit\nsegname __TEXT\nsize 0x28\noffset 6\n"
+    with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 0, listing)):
+        case("the binary itself supplies the full commit", engine.embedded_commit(path) == "a" * 40)
 
 # ---- the first failure stops the run, whichever step it is ------------------------------------------
 for step in STEPS:
