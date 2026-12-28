@@ -740,7 +740,8 @@ def cancel_after(it, plan, observed):
             return None
     wait_for(seen, 120)
     pending, refused = it.call("system.saga_cancel", key)
-    result = it.receive(request, limit=180)["result"]
+    # Before and after each write the repair reads the whole session: 340 s with 32 tracks (12-29).
+    result = it.receive(request, limit=420)["result"]
     terminal, _ = it.record_reply("project.apply_session_repair", params, front, start, result)
     owned(it)
     return key, pending, refused, terminal
@@ -844,7 +845,9 @@ def unreadable_after(it, info, results):
     observed = [s for s in observed if s["name"] in held]
     require(output(it) == PAIR and stopped_after_loss(terminal, observed, expected)
             and send_settings(it, STEREO) == ("post_fader", STEREO) and not it.popup_windows(),
-            [output(it), current["sends"], terminal.get("saga_state"), terminal.get("steps")])
+            [output(it), send_settings(it, STEREO), it.popup_windows(), terminal.get("saga_state"), len(terminal.get("steps") or []),
+             [{key: [a.get(key), b.get(key)] for key in {*a, *b} if a.get(key) != b.get(key)}
+              for a, b in zip(expected, observed) if a != b][:4], len(expected), len(observed)])
 
 
 def main():
@@ -854,6 +857,7 @@ def main():
     parser.add_argument("--session", type=Path, help="session_build cache directory")
     parser.add_argument("--tail", action="store_true", help="only the points from the side chain on")
     parser.add_argument("--head", action="store_true", help="only the points up to the graph of the receivers")
+    parser.add_argument("--last", action="store_true", help="only the lost readback on the flat fixture")
     args = parser.parse_args()
     results = {}
     failure = "not reached"
@@ -895,8 +899,9 @@ def main():
         locale = it.locale()
         it.note(locale=locale)
         require(locale in ("en-US", "ko-KR"), locale)
-        with it.mixer_for_read(), report_window(it):
-            exercise(it, results, facts)
+        if not args.last:
+            with it.mixer_for_read(), report_window(it):
+                exercise(it, results, facts)
         if not args.head:
             it.close_own()
             flat = folder / "LostReadback291.logicx"
@@ -936,14 +941,14 @@ def main():
             results["cleanup"] = location(error)
         signal.alarm(0)
     passed = 0
-    points = [p for p in POINTS if p in (HEAD if args.head else TAIL if args.tail else POINTS)]
+    points = [p for p in POINTS if p in (HEAD if args.head else TAIL if args.tail else ("unreadable-after", "cleanup") if args.last else POINTS)]
     for point in points:
         problem = results.get(point, failure)
         if problem is None:
             passed += 1
             print("PASS", point)
         else:
-            print("FAIL", point, " ".join(problem.split())[:350])
+            print("FAIL", point, " ".join(problem.split())[:900])
     print(f"RESULT {passed}/{len(points)}")
     return int(passed != len(points))
 
