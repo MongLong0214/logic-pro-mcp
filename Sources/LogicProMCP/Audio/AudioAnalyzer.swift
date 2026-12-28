@@ -156,6 +156,8 @@ enum AudioAnalyzer {
         let truePeakDbfs: Double?
         let loudnessEstimateLufs: Double?
         let loudnessMethod: String
+        /// ITU-R BS.1770-4 measurement; `loudnessEstimateLufs` keeps its RMS meaning for compatibility.
+        let loudness: Loudness?
         let silenceRatio: Double
         let nonSilentDurationSeconds: Double
         let spectralCentroidHz: Double?
@@ -177,6 +179,7 @@ enum AudioAnalyzer {
             case truePeakDbfs = "true_peak_dbfs"
             case loudnessEstimateLufs = "loudness_estimate_lufs"
             case loudnessMethod = "loudness_method"
+            case loudness
             case silenceRatio = "silence_ratio"
             case nonSilentDurationSeconds = "non_silent_duration_seconds"
             case spectralCentroidHz = "spectral_centroid_hz"
@@ -352,6 +355,9 @@ enum AudioAnalyzer {
 
         var remaining = frameCount
         var sampleCount = 0
+        var meter = LoudnessMeter(
+            sampleRate: sampleRate, channelCount: channelCount, channelLayout: processingFormat.channelLayout
+        )
         var framesProcessed: Int64 = 0
         var silentFrames = 0
         var sumSquares = 0.0
@@ -372,6 +378,8 @@ enum AudioAnalyzer {
             guard let channelData = buffer.floatChannelData else {
                 throw AnalysisError.decoderError("decoded audio is not float PCM")
             }
+
+            meter.process(channelData, frames: framesRead)
 
             for frame in 0..<framesRead {
                 var framePeak = 0.0
@@ -407,6 +415,7 @@ enum AudioAnalyzer {
         let silenceRatio = min(max(Double(silentFrames) / Double(framesProcessed), 0.0), 1.0)
         let nonSilentDuration = duration * (1.0 - silenceRatio)
         let truncated = framesProcessed != frameCount
+        let loudness = meter.finish(truncated: truncated)
 
         return Result(
             schema: schema,
@@ -420,9 +429,10 @@ enum AudioAnalyzer {
             fileSizeBytes: fileSizeBytes,
             rmsDbfs: rounded(rmsDbfs),
             peakDbfs: rounded(peakDbfs),
-            truePeakDbfs: nil,
+            truePeakDbfs: loudness.truePeakDbtp,
             loudnessEstimateLufs: rounded(rmsDbfs),
             loudnessMethod: "rms_estimate",
+            loudness: loudness,
             silenceRatio: rounded(silenceRatio),
             nonSilentDurationSeconds: rounded(nonSilentDuration),
             spectralCentroidHz: nil,
@@ -486,6 +496,7 @@ enum AudioAnalyzer {
             truePeakDbfs: nil,
             loudnessEstimateLufs: nil,
             loudnessMethod: "none",
+            loudness: nil,
             silenceRatio: 1.0,
             nonSilentDurationSeconds: 0,
             spectralCentroidHz: nil,
@@ -548,6 +559,7 @@ private extension AudioAnalyzer.Result {
             truePeakDbfs: truePeakDbfs,
             loudnessEstimateLufs: loudnessEstimateLufs,
             loudnessMethod: loudnessMethod,
+            loudness: loudness,
             silenceRatio: silenceRatio,
             nonSilentDurationSeconds: nonSilentDurationSeconds,
             spectralCentroidHz: spectralCentroidHz,
