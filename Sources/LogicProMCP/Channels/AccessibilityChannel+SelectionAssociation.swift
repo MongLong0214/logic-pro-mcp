@@ -81,6 +81,9 @@ extension AccessibilityChannel {
         let mixer: AXUIElement
         private(set) var strips: [AXUIElement]
         let path: [AXUIElement]
+        // Clicks, keys and menus need Logic in front. Accessibility selection does not: the
+        // process, window, document, census, selection and focus prove a pair in any app order.
+        private let requiresFrontmost: Bool
         let originalIndex: Int
         let originalFocus: AXUIElement
         // A passive rail can keep focus while Logic replaces the newly selected strip.
@@ -280,7 +283,8 @@ extension AccessibilityChannel {
               retainedHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus? = nil,
               retainedTrackBindings: [AXTrackBinding.Binding]? = nil,
               restorationBaseline: HeldSelectionAssociation? = nil,
-              retainedMixerSource: AXMixerStripBinding.Binding? = nil) {
+              retainedMixerSource: AXMixerStripBinding.Binding? = nil,
+              requiresFrontmost: Bool = true) {
             // The existing foreground AX probe requires this CLI process's
             // window-server connection; a missing/foreign PID still refuses.
             _ = logic.onScreenWindowList()
@@ -329,6 +333,7 @@ extension AccessibilityChannel {
                   let recordPath = Self.path(activity.record, to: window, ax: logic.ax),
                   playPath.contains(where: { CFEqual($0, activity.controlBar) }),
                   recordPath.contains(where: { CFEqual($0, activity.controlBar) }) else { return nil }
+            self.requiresFrontmost = requiresFrontmost
             self.logic = logic; self.app = app; self.pid = pid; self.window = window
             self.title = title; self.document = document; self.rail = rail; self.railPath = railPath; self.headers = headers
             self.mixer = mixer; strips = enumeration.strips; self.path = path
@@ -739,6 +744,10 @@ extension AccessibilityChannel {
             return document.utf8.elementsEqual(currentDocument.utf8)
         }
 
+        private func applicationIsCurrent() -> Bool {
+            logic.logicProPID() == pid && (!requiresFrontmost || logic.focusedApplicationPID() == pid)
+        }
+
         private func owned(checkingAssociation: Bool = true, ownedPopup: AXUIElement? = nil,
                            checkingStoppedTransport: Bool = true,
                            nativeOutputSource: AXMixerStripBinding.Binding? = nil) -> Bool {
@@ -805,7 +814,7 @@ extension AccessibilityChannel {
             }
             guard !lost, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   retainedTrackBindings?.allSatisfy({ $0.exposure?.isCurrent ?? true }) ?? true,
-                  logic.logicProPID() == pid, logic.focusedApplicationPID() == pid,
+                  applicationIsCurrent(),
                   let currentApp = AXLogicProElements.appRoot(runtime: logic), CFEqual(app, currentApp) else {
                 Log.info("Held association ownership refused: process or acquisition (already_lost=\(lost), logic_pid=\(logic.logicProPID() == pid), focused_pid=\(logic.focusedApplicationPID().map { "\($0)" } ?? "unread"), acquired=\((try? SessionPopulationObservation.requireOwnedAcquisition()) != nil))", subsystem: "ax")
                 lost = true; return false
@@ -813,7 +822,10 @@ extension AccessibilityChannel {
             let application = AXHelpers.getNonHelpAttributes(app,
                 [kAXFrontmostAttribute, kAXWindowsAttribute, kAXMainWindowAttribute, kAXFocusedWindowAttribute] as [String],
                 runtime: logic.ax, permittingRead: { (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil })
-            guard case .success(.some(let frontmost)) = application[0], frontmost as? Bool == true,
+            let isFrontmost: Bool
+            if case .success(.some(let frontmost)) = application[0] { isFrontmost = frontmost as? Bool == true }
+            else { isFrontmost = false }
+            guard !requiresFrontmost || isFrontmost,
                   case .success(.some(let windowValues)) = application[1],
                   case .success(let windows) = AXHelpers.projectChildrenStatus(.success, windowValues),
                   case .success(.some(let mainValue)) = application[2], CFGetTypeID(mainValue) == AXUIElementGetTypeID() else {
@@ -1763,7 +1775,7 @@ extension AccessibilityChannel {
             guard case .success(.some(let main)) = windows[0], CFGetTypeID(main) == AXUIElementGetTypeID(),
                   case .success(.some(let focusedWindow)) = windows[1], CFGetTypeID(focusedWindow) == AXUIElementGetTypeID(),
                   CFEqual(main, window), CFEqual(focusedWindow, window), currentWindowScopeMatches(),
-                  logic.logicProPID() == pid, logic.focusedApplicationPID() == pid,
+                  applicationIsCurrent(),
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   // Window/document reads can themselves move focus. The rail's
                   // retained child is not permission for a later foreign focus.
@@ -2899,6 +2911,10 @@ extension AccessibilityChannel {
                         kAXFocusedUIElementAttribute as String, runtime: logic.ax)
                     let focusLanded = observedFocus.map { focus in
                         CFEqual(focus, candidate) || (originalRailFocus.map({ CFEqual($0, focus) }) == true)
+                            // Behind another app, Logic may keep its own focus on the held strip.
+                            // The header and the Mixer child are the witness, so only the wait ends.
+                            || (!requiresFrontmost && attempt == Self.selectionSettlementDelays.count
+                                && logic.focusedApplicationPID() != pid && CFEqual(focus, expectedFocus))
                     } == true
                     let pendingFocus = observedFocus.map { CFEqual($0, expectedFocus) } ?? true
                     // Never wait through a positively observed foreign focus.
@@ -2925,10 +2941,7 @@ extension AccessibilityChannel {
                     // state only as temporary cleanup custody so observe() can
                     // run the exact original-child inverse. It never becomes a
                     // requested association unless both target and ACK agree.
-                    if let owners, selectedIndex != expectedIndex, !owners.contains(selectedIndex) {
-                        lost = true
-                        return false
-                    }
+                    // An owner outside the nomination refuses below, after custody for the inverse.
                     let changed = selectedIndex != expectedIndex
                     expectedIndex = selectedIndex; expectedFocus = focus
                     expectedSelectedChild = candidate
@@ -3100,7 +3113,7 @@ extension AccessibilityChannel {
                   let main: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute as String, runtime: logic.ax),
                   let focusedWindow: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute as String, runtime: logic.ax),
                   CFEqual(main, window), CFEqual(focusedWindow, window), currentWindowScopeMatches(),
-                  logic.logicProPID() == pid, logic.focusedApplicationPID() == pid,
+                  applicationIsCurrent(),
                   await referenceIsCurrent(), !stop(),
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   CFEqual(decidingFocus, expectedFocus) else { return false }
