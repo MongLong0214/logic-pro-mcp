@@ -1122,13 +1122,19 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
                     let before = try? encoder.encode(rows)
                     let valuesAgree = before != nil && before == (try? encoder.encode(now))
-                    // An input proved through its header stays with exactly that strip and control. When a later
-                    // menu retired the strip, the fact is dropped and counted, never moved to the new element.
-                    let kept = held ? checkedInputs.indices.filter {
-                        !inputProofs[$0].byHeader || owners[inputProofs[$0].row].matches(checkedInputs[$0].receiver)
+                    // An input proved through its header stays with exactly that strip and control. Only our own
+                    // next input menu may have retired the strip: two receivers of one bus both have a header, and
+                    // each menu draws the other strip again. That fact then follows its place, for a name no other
+                    // strip has and with every value as captured. Retired by anything else, it is dropped and counted.
+                    func staysPut(_ i: Int) -> Bool { owners[inputProofs[i].row].matches(checkedInputs[i].receiver) }
+                    let kept = held ? checkedInputs.indices.filter { i in
+                        let name = rows[inputProofs[i].row].name
+                        return !inputProofs[i].byHeader || staysPut(i)
+                            || (i < checkedInputs.count - 1 && name != nil && rows.filter { $0.name == name }.count == 1)
                     } : []
                     let slotsAgree = kept.allSatisfy {
-                        !inputProofs[$0].byHeader || now[inputProofs[$0].row].inputSlotBinding?.matches(inputProofs[$0].slot) == true
+                        !inputProofs[$0].byHeader || !staysPut($0)
+                            || now[inputProofs[$0].row].inputSlotBinding?.matches(inputProofs[$0].slot) == true
                     }
                     let surviving = renewals.filter { renewal in owners.contains { $0.matches(renewal.pair.strip) } }
                     guard current.stable, held, valuesAgree, slotsAgree,
