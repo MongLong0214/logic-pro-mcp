@@ -428,17 +428,17 @@ extension AccessibilityChannel {
             // (13.0.1, 12-29: 1 of 2 changes of an input). A failed read says nothing about the menu, so it is taken
             // again within the same limit. Only the held menu may still be there; nothing is pressed.
             let end = Date().addingTimeInterval(waitForSelfClose ? Double(timing.popupCloseTimeoutMs) / 1_000 : 0)
-            var reread = false
+            var rereads = 0
             while true {
                 let menus = checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax)
                 if menus?.isEmpty == true, let windows = runtime.onScreenWindowList(),
                    LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 {
-                    return reread ? ["popup_menu_state": "closed"] : result
+                    return rereads > 0 ? ["popup_menu_state": "closed"] : result
                 }
-                guard menus?.allSatisfy({ CFEqual($0, root) }) ?? true, timing.pollIntervalMs > 0,
-                      !Task.isCancelled, Date() < end else { break }
-                reread = true
-                try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs))
+                guard menus?.allSatisfy({ CFEqual($0, root) }) ?? true, !Task.isCancelled,
+                      Date() < end || (waitForSelfClose && rereads < 3) else { break }
+                rereads += 1
+                if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
             }
             return ["popup_menu_state": popupOwned() ? "not_restored" : "custody_lost"]
         }

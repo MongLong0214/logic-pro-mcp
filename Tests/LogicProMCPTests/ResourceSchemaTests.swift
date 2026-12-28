@@ -549,8 +549,10 @@ func testHealthOfAStoppedLogicHasNoDocument() async throws {
         projectChooserVisible: { false }
     )
     let json = try #require(sharedJSONObject(toolText(result)))
-    #expect(json["logic_pro_running"] as? Bool == false)
-    #expect(json["logic_pro_has_document"] as? Bool == false)
+    let logicProRunning = try #require(json["logic_pro_running"] as? Bool)
+    #expect(!logicProRunning)
+    let logicProHasDocument = try #require(json["logic_pro_has_document"] as? Bool)
+    #expect(!logicProHasDocument)
 }
 
 @Test(processInspectionUnavailableInSandbox)

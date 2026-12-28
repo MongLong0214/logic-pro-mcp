@@ -35,6 +35,7 @@ final class MIDITrackExportPanel {
     private let permittingCleanup: @MainActor () -> Bool
     private let now: @MainActor () -> ContinuousClock.Instant
     private let fallbackDeadline: ContinuousClock.Instant
+    private let lastFolder: @MainActor () -> URL?
     // Leave three seconds for Cancel, then five for track revalidation,
     // temporary-name restoration, publication and the terminal response.
     private var requestDeadline: ContinuousClock.Instant {
@@ -51,12 +52,39 @@ final class MIDITrackExportPanel {
          permittingCleanup: (@MainActor () -> Bool)? = nil,
          now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
          deadline: ContinuousClock.Instant? = nil,
+         lastFolder: (@MainActor () -> URL?)? = nil,
          sleep: @escaping @MainActor (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }) {
         self.now = now
         self.fallbackDeadline = deadline ?? now().advanced(by: .seconds(DeadlineClass.long.seconds))
         self.window = window; self.document = document; self.runtime = runtime
         self.permittingCleanup = permittingCleanup ?? permittingAction
         self.permittingAction = permittingAction; self.sleep = sleep
+        self.lastFolder = lastFolder ?? { Self.lastSaveFolder(of: runtime.logicProPID()) }
+    }
+
+    /// The folder macOS opens an application's next save panel with: the one it saved to last.
+    private static func lastSaveFolder(of pid: pid_t?) -> URL? {
+        guard let bundle = pid.flatMap(ProcessUtils.bundleIDForPID) else { return nil }
+        CFPreferencesAppSynchronize(bundle as CFString)
+        guard let bookmark = CFPreferencesCopyAppValue("NSOSPLastRootDirectory" as CFString, bundle as CFString) as? Data else { return nil }
+        var stale = false
+        return try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                        relativeTo: nil, bookmarkDataIsStale: &stale)
+    }
+
+    /// The folder the panel stands in. On 13.0.1 it cannot be moved without a key: setting AXURL of its location
+    /// answers 0 and does nothing (12-29). It shows only the folder's name, so that name has to be the name of the
+    /// folder used last or of the project's own. A folder that macOS translates is taken from the record alone.
+    private func shownFolder(in panel: AXUIElement) throws -> URL? {
+        guard let popup = try unique(identifier: "where popup", role: "AXPopUpButton", in: panel, optional: true),
+              let shown = try string(kAXValueAttribute as String, of: popup), !shown.isEmpty else { return nil }
+        let last = lastFolder()?.standardizedFileURL
+        let project = URL(string: document)?.deletingLastPathComponent().standardizedFileURL
+        let name = shown.precomposedStringWithCanonicalMapping
+        if let folder = [last, project].compactMap({ $0 })
+            .first(where: { $0.lastPathComponent.precomposedStringWithCanonicalMapping == name }) { return folder }
+        guard let last, FileManager.default.fileExists(atPath: last.appendingPathComponent(".localized").path) else { return nil }
+        return last
     }
 
     func exportAll(to destination: URL) async throws {
@@ -82,13 +110,9 @@ final class MIDITrackExportPanel {
               initial.st_uid == geteuid(), initial.st_mode & 0o077 == 0 else {
             throw Failure.unavailable("private_directory_unverified")
         }
-        let marker = directory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
-        defer { rmdir(marker.path) }
         let token = "LPM-" + UUID().uuidString
         let basename = token + ".mid"
-        let source = directory.appendingPathComponent(basename)
-        let device = initial.st_dev, inode = initial.st_ino
+        var source = directory.appendingPathComponent(basename)
         var delivered = false
         var ownedPanel: AXUIElement?
         var ownedSheet: AXUIElement?
@@ -142,22 +166,22 @@ final class MIDITrackExportPanel {
                 return try self.unique(identifier: "saveAsNameTextField", role: "AXTextField", in: panel, optional: true)
             }
             let name = filename
-            if let popup = try unique(identifier: "where popup", role: "AXPopUpButton", in: panel, optional: true),
-               AXHelpers.isAttributeSettable(popup, kAXURLAttribute as String, runtime: runtime.ax) == true {
-                try assertOwned(panel, app: app)
-                _ = AXHelpers.setAttribute(popup, kAXURLAttribute as String, directory as NSURL, runtime: runtime.ax)
-            }
-            _ = try await wait("destination_selection", allowingRetiringElement: true) {
+            // The file is saved where the panel stands, under a name of its own, and moved from there.
+            var place: URL?
+            _ = try await wait("save_folder_unknown", allowingRetiringElement: true, limit: .seconds(4)) {
                 try self.assertOwned(panel, app: app)
-                return try self.directorySelected(marker, in: panel) ? panel : nil
+                place = try self.shownFolder(in: panel)
+                return place == nil ? nil : panel
             }
+            var standing = stat()
+            guard let place, stat(place.path, &standing) == 0, standing.st_mode & S_IFMT == S_IFDIR,
+                  access(place.path, W_OK | X_OK) == 0 else { throw Failure.unavailable("save_folder_not_writable") }
+            source = place.appendingPathComponent(basename)
             try await setValue(basename, on: name)
-            let save = try await wait("destination_selection", allowingRetiringElement: true) {
+            let save = try await wait("save_button_unavailable", allowingRetiringElement: true, limit: .seconds(10)) {
                 try self.assertOwned(panel, app: app)
                 guard try self.sheet(in: panel) == nil else { throw Failure.unavailable("unexpected_sheet") }
-                self.destinationGap = "save_button_missing"
                 guard let button = try self.unique(identifier: "OKButton", role: "AXButton", in: panel, optional: true) else { return nil }
-                self.destinationGap = "save_button_disabled_or_unreadable"
                 guard AXHelpers.getAttribute(button, kAXEnabledAttribute as String, runtime: self.runtime.ax) == true else { return nil }
                 return button
             }
@@ -173,8 +197,8 @@ final class MIDITrackExportPanel {
                 // after that read, not just the enclosing panel's identity.
                 var live = stat()
                 guard try self.sameWindows(app, originalWindows + [panel]), try self.sheet(in: panel) == nil,
-                      try self.directorySelected(marker, in: panel), lstat(directory.path, &live) == 0,
-                      live.st_dev == device, live.st_ino == inode, live.st_mode & 0o077 == 0,
+                      try self.shownFolder(in: panel) == place, stat(place.path, &live) == 0,
+                      live.st_dev == standing.st_dev, live.st_ino == standing.st_ino,
                       !FileManager.default.fileExists(atPath: source.path),
                       let currentName = try self.unique(identifier: "saveAsNameTextField", role: kAXTextFieldRole as String, in: panel),
                       let currentSave = try self.unique(identifier: "OKButton", role: kAXButtonRole as String, in: panel),
@@ -255,8 +279,11 @@ final class MIDITrackExportPanel {
             guard try artifact.observe(destination) else { throw MIDITrackFileExport.Failure.unreadableArtifact }
         } catch {
             if stage == "save_panel_closed", !delivered {
-                // The managed directory is removed by ExportTemporaryFiles on every exit.
-                MIDIExportContext.ui?.unfinished = source.path
+                // The name was made for this export, so the file under it is ours. Logic can still write it later.
+                var left = stat()
+                if lstat(source.path, &left) != 0 || left.st_mode & S_IFMT != S_IFREG || unlink(source.path) != 0 {
+                    MIDIExportContext.ui?.unfinished = source.path
+                }
             }
             if pressed && !cleanupAttempted {
                 await Task { @MainActor [ownedPanel, ownedSheet, stage] in
@@ -470,17 +497,13 @@ final class MIDITrackExportPanel {
         }
     }
 
-    private func descendants(_ root: AXUIElement, stopAtLists: Bool = false) throws -> [AXUIElement] {
+    private func descendants(_ root: AXUIElement) throws -> [AXUIElement] {
         var nodes: [AXUIElement] = []
         var seen: [CFHashCode: [AXUIElement]] = [:]
         func visit(_ element: AXUIElement, depth: Int) throws {
             try Task.checkCancellation()
             guard depth < 24, nodes.count < 10_000, now() < cutoff else {
                 throw Failure.unavailable("panel_tree_limit:\(nodes.count):\(depth)")
-            }
-            if !CFEqual(element, root) {
-                let role = try string(kAXRoleAttribute as String, of: element)
-                if stopAtLists, let role, Self.listingRoles.contains(role) { return }
             }
             for child in try children(element) {
                 let hash = CFHash(child)
@@ -494,10 +517,7 @@ final class MIDITrackExportPanel {
     }
 
     private func unique(identifier: String, role: String, in root: AXUIElement, optional: Bool = false) throws -> AXUIElement? {
-        let nodes: [AXUIElement]
-        if identifier == "PathTextField" { nodes = try descendants(root) }
-        else { nodes = try controls(root) }
-        let matches = try nodes.filter {
+        let matches = try controls(root).filter {
             guard try string(kAXRoleAttribute as String, of: $0) == role else { return false }
             return try string(kAXIdentifierAttribute as String, of: $0) == identifier
         }
@@ -516,130 +536,6 @@ final class MIDITrackExportPanel {
         let direct = try children(panel)
         let splits = try direct.filter { try string("AXRole", of: $0) == "AXSplitGroup" }
         return try direct + splits.flatMap { try children($0) }
-    }
-
-    private static let listingRoles: Set<String> = ["AXList", "AXOutline", "AXTable", "AXGrid", "AXCollection"]
-    private var destinationGap = "browser_unavailable"
-
-    private func locationMatches(_ directory: URL, in panel: AXUIElement) throws -> Bool? {
-        guard let popup = try unique(identifier: "where popup", role: "AXPopUpButton", in: panel, optional: true)
-        else { return nil }
-        let name = try string("AXValue", of: popup)
-        if let name, !name.isEmpty, !name.utf8.elementsEqual(directory.lastPathComponent.utf8) { return false }
-
-        let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-            popup, kAXURLAttribute as String, runtime: runtime.ax)
-        switch read {
-        case .success(.some(let raw)):
-            let url = (raw as? URL) ?? (raw as? String).flatMap { URL(string: $0) }
-            guard let url, url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { return false }
-            var relationship = FileManager.URLRelationship.other
-            do {
-                try FileManager.default.getRelationship(&relationship, ofDirectoryAt: url, toItemAt: directory)
-                return relationship == .same
-            } catch { return false }
-        case .failure(let error) where !error.isDefinitiveAbsence:
-            throw AttributeReadError(attribute: "AXURL", status: error.raw)
-        default:
-            return nil
-        }
-    }
-
-    private func directorySelected(_ marker: URL, in panel: AXUIElement) throws -> Bool {
-        let destination = marker.deletingLastPathComponent()
-        if let matches = try locationMatches(destination, in: panel) {
-            destinationGap = "destination_location_conflict"
-            return matches && FileManager.default.fileExists(atPath: marker.path)
-        }
-        let direct = try children(panel)
-        destinationGap = "browser_unavailable"
-        var browsers: [AXUIElement] = []
-        for node in direct {
-            if try string("AXRole", of: node) == "AXSplitGroup" {
-                for child in try children(node) {
-                    if try string("AXRole", of: child) == "AXSplitGroup" { browsers.append(child) }
-                }
-            }
-        }
-        var lists: [AXUIElement] = []
-        if browsers.isEmpty {
-            if let column = try unique(identifier: "ColumnView", role: "AXBrowser", in: panel, optional: true) {
-                browsers = [column]
-            } else {
-                // An icon or list view may itself be the split's child.
-                // Only its marker can prove the path, never a sidebar selection.
-                lists = try controls(panel).filter {
-                    guard let role = try string("AXRole", of: $0) else { return false }
-                    return Self.listingRoles.contains(role)
-                }
-                guard !lists.isEmpty else { return false }
-            }
-        }
-        for browser in browsers {
-            for node in try descendants(browser, stopAtLists: true) {
-                if let role = try string("AXRole", of: node), Self.listingRoles.contains(role) { lists.append(node) }
-            }
-        }
-        guard !lists.isEmpty else { destinationGap = "file_listing_unavailable"; return false }
-        var selectedDirectories: [URL] = []
-        for list in lists {
-            let selected: [AXUIElement]
-            switch AXHelpers.getAXUIElementArrayRead(list, kAXSelectedChildrenAttribute as String, runtime: runtime.ax) {
-            case .success(.elements(let values)): selected = values
-            case .success(.absent): continue
-            case .failure(let error) where error.isDefinitiveAbsence: continue
-            default: throw Failure.unavailable("directory_selection_unreadable")
-            }
-            for group in selected {
-                for field in try [group] + descendants(group) where try string(kAXRoleAttribute as String, of: field) == kAXTextFieldRole as String {
-                    let raw: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(field, kAXURLAttribute as String, runtime: runtime.ax)
-                    guard case .success(.some(let value)) = raw, CFGetTypeID(value) == CFURLGetTypeID(),
-                          let url = value as? URL, url.isFileURL,
-                          url.host == nil || url.host == "" || url.host == "localhost" else {
-                        throw Failure.unavailable("selected_directory_url_unreadable")
-                    }
-                    selectedDirectories.append(url)
-                }
-            }
-        }
-        // Path spelling is not directory ancestry: Foundation may standardize
-        // /private/var to /var while leaving an ancestor spelled /private.
-        // Ask the filesystem about the actual selected directories, including
-        // AppKit's file-reference URLs. Every selected column must remain an
-        // ancestor or the destination itself; a deeper selection refuses.
-        var sawDestination = false
-        destinationGap = "selected_directory_conflict"
-        for selected in selectedDirectories {
-            var relationship = FileManager.URLRelationship.other
-            do {
-                try FileManager.default.getRelationship(&relationship, ofDirectoryAt: selected, toItemAt: destination)
-            } catch { return false }
-            switch relationship {
-            case .same: sawDestination = true
-            case .contains: break
-            case .other: return false
-            @unknown default: return false
-            }
-        }
-        if sawDestination && !browsers.isEmpty { return true }
-        // List and icon views can publish the file URL on the cell
-        // itself. A selected directory must never contradict this proof.
-        destinationGap = "destination_marker_not_listed"
-        for list in lists.reversed() {
-            if let count = AXHelpers.getChildCount(list, runtime: runtime.ax), count > 32 { continue }
-            let entries = try children(list)
-            guard entries.count <= 32 else { continue }
-            for entry in entries {
-                for field in try [entry] + descendants(entry) {
-                    guard let url: NSURL = AXHelpers.getAttribute(field, kAXURLAttribute as String, runtime: runtime.ax),
-                          url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { continue }
-                    let path = (url.filePathURL ?? url as URL).path
-                    if URL(fileURLWithPath: path).resolvingSymlinksInPath().path == marker.resolvingSymlinksInPath().path,
-                       FileManager.default.fileExists(atPath: marker.path) { return true }
-                }
-            }
-        }
-        return false
     }
 
     private func string(_ attribute: String, of element: AXUIElement) throws -> String? {
@@ -686,21 +582,21 @@ final class MIDITrackExportPanel {
         _ = AXHelpers.performAction(element, action, runtime: runtime.ax)
     }
 
-    private func wait(_ stage: String, allowingRetiringElement: Bool = false,
+    private func wait(_ stage: String, allowingRetiringElement: Bool = false, limit: Duration? = nil,
                       _ read: @MainActor () throws -> AXUIElement?) async throws -> AXUIElement {
-        while now() < cutoff {
+        let end = limit.map { min(cutoff, now().advanced(by: $0)) }
+        while now() < end ?? cutoff {
             try Task.checkCancellation(); _ = try currentApp()
             do {
                 if let found = try read() { return found }
             } catch let error as AttributeReadError where allowingRetiringElement && error.status == AXError.invalidUIElement.rawValue {
-                if stage == "destination_selection" { destinationGap = "destination_controls_retiring" }
                 // A closing surface can remain in one children snapshot while
                 // AppKit retires it. Reacquire read-only under the same custody;
                 // never repeat Return, Save, or another action.
             }
             try await pause()
         }
-        if stage == "destination_selection" { throw Failure.unavailable(destinationGap) }
+        if limit != nil { throw Failure.unavailable(stage) }
         throw Failure.unavailable("panel_transition_not_observed:\(stage)")
     }
 }
