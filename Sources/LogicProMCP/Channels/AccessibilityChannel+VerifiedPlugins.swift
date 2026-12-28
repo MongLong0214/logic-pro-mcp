@@ -5423,8 +5423,9 @@ extension AccessibilityChannel {
 
     /// `ax_controls_view_slider_axvalue`: write the bare Controls-view slider,
     /// then require the independently re-read display slider to equal the
-    /// request. State A only on that match; otherwise State B with the observed
-    /// value and display, and never a guessed inverse.
+    /// request. State A only on that match. A write that is not confirmed is
+    /// State B with the observed value and display, and never a guessed inverse;
+    /// when nothing was written, a failed check is State C.
     private static func performControlsViewSliderWrite(
         operation: String,
         identity: [String: Any],
@@ -5455,6 +5456,7 @@ extension AccessibilityChannel {
             extras["write_attempted"] = writeAttempted
             return .error(stateCWithPluginViewRestoration(error, extras))
         }
+        let unwrittenCheck = "re-read the display slider, which already held the requested value"
         switch ControlsViewSliderParameterWriter.writeAndVerify(
             label: rowLabel, in: window, requested: requested, runtime: runtime,
             allowingWrite: checkingControl
@@ -5481,6 +5483,11 @@ extension AccessibilityChannel {
             return refusal(.windowIdentityUnresolved,
                 attempted: "re-prove target, editor and expected before-value immediately before the write",
                 observed: "the approved before-state, target or operation ownership ended before the write")
+        case let .beforeChanged(before, detail):
+            base["before_normalized"] = before
+            return refusal(.readbackUnavailable,
+                attempted: "read the sliders again immediately before the write",
+                observed: "the value was \(before) at the first read; \(detail); nothing was written")
         case let .verified(before, observed, display, wrote):
             base["before_normalized"] = before
             base["observed_normalized"] = observed
@@ -5493,25 +5500,32 @@ extension AccessibilityChannel {
             base["before_normalized"] = before
             base["observed_normalized"] = observed
             base["observed_display"] = display
-            // Two sliders that disagree do not say where the parameter is. A change without a write is not ours.
-            base["parameter_left_changed"] = !wrote ? false : agreed ? (observed != before) as Any : NSNull()
+            let reading = agreed ? "the display slider reads \(observed), not the requested \(requested)"
+                : "the display slider reads \(observed) and the bare slider reads another value; \(requested) was requested"
+            guard wrote else {
+                return refusal(.readbackMismatch, attempted: unwrittenCheck,
+                    observed: "\(reading); nothing was written")
+            }
+            // Two sliders that disagree do not say where the parameter is.
+            base["parameter_left_changed"] = agreed ? (observed != before) as Any : NSNull()
             base["rollback_attempted"] = false
-            base["what_was_attempted"] = wrote
-                ? "set the bare Controls-view slider AXValue then re-read the display slider"
-                : "re-read the display slider; it held the requested value, so nothing was written"
-            base["what_was_observed"] = "the display slider reads \(observed), not the requested \(requested)\(agreed ? "" : ", and the bare slider reads another value"); no inverse was attempted"
+            base["what_was_attempted"] = "set the bare Controls-view slider AXValue then re-read the display slider"
+            base["what_was_observed"] = "\(reading); no inverse was attempted"
             base["safe_to_retry"] = false
-            base["write_attempted"] = wrote
+            base["write_attempted"] = true
             return .success(uncertainEnvelope(.readbackMismatch, base))
         case let .readbackLost(before, detail, wrote):
             base["before_normalized"] = before
-            base["parameter_left_changed"] = wrote ? NSNull() : false as Any
+            guard wrote else {
+                return refusal(.readbackUnavailable, attempted: unwrittenCheck,
+                    observed: "the readback could not be completed (\(detail)); nothing was written")
+            }
+            base["parameter_left_changed"] = NSNull()
             base["rollback_attempted"] = false
-            base["what_was_attempted"] = wrote ? "re-read the display slider after the write"
-                : "re-read the display slider; it held the requested value, so nothing was written"
+            base["what_was_attempted"] = "re-read the display slider after the write"
             base["what_was_observed"] = "the readback could not be completed (\(detail)); no inverse was attempted from an unknown state"
             base["safe_to_retry"] = false
-            base["write_attempted"] = wrote
+            base["write_attempted"] = true
             return .success(uncertainEnvelope(.readbackUnavailable, base))
         }
     }

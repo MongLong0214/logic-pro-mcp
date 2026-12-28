@@ -48,6 +48,8 @@ enum ControlsViewSliderParameterWriter {
         case beforeUnreadable(String)
         /// The caller's gate (target, editor, saga baseline) refused before the write.
         case notAllowed(before: Double)
+        /// The row is still the same one, but its value moved or could not be read again right before the write.
+        case beforeChanged(before: Double, detail: String)
         /// The independent readback matched. `wrote` is false when the value was already there.
         case verified(before: Double, observed: Double, display: String, wrote: Bool)
         /// The independent readback differs. `agreed` is false when the two sliders read different values.
@@ -244,10 +246,17 @@ enum ControlsViewSliderParameterWriter {
         }
         // The gate reads the Mixer and takes time: the row and its value must still be the approved ones.
         guard case let .success(current) = bind(label: label, in: window, runtime: runtime),
-              CFEqual(current.display, binding.display), CFEqual(current.bare, binding.bare),
-              let still = try? sample(current, runtime: runtime),
-              still.displayValue == before, still.bareValue == before,
-              AccessibilityChannel.pluginOperationIsCurrent() else {
+              CFEqual(current.display, binding.display), CFEqual(current.bare, binding.bare) else {
+            return .notAllowed(before: before)
+        }
+        guard let still = try? sample(current, runtime: runtime) else {
+            return .beforeChanged(before: before, detail: "the value could not be read again")
+        }
+        guard still.displayValue == before, still.bareValue == before else {
+            return .beforeChanged(before: before,
+                detail: "the display slider now reads \(still.displayValue) and the bare slider \(still.bareValue)")
+        }
+        guard AccessibilityChannel.pluginOperationIsCurrent() else {
             return .notAllowed(before: before)
         }
 

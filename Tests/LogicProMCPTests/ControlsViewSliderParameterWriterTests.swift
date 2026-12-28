@@ -230,7 +230,8 @@ struct ControlsViewSliderParameterWriterTests {
             }
             return true
         })
-        guard case .notAllowed = outcome else { Issue.record("expected notAllowed"); return }
+        guard case let .beforeChanged(before, _) = outcome else { Issue.record("expected beforeChanged"); return }
+        #expect(before == 100)
         #expect(f.recorder.writtenIDs.isEmpty)
     }
 
