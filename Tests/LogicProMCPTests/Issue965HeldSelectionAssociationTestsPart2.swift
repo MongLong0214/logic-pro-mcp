@@ -12,7 +12,7 @@ extension Issue965HeldSelectionAssociationTests {
         calibration.measuringFootprintReads = true
         try await assertCanonicalPhysicalOutput(mode: "coupled_menu_overlay", fixture: calibration)
         let firstDocument = try #require(calibration.footprintReads.values.filter {
-            $0.names.count == calibration.strips.count && $0.help > 0 && $0.record > 0
+            $0.names.count == calibration.strips.count && $0.help > 0
         }.compactMap(\.firstDocument).min())
         let f = try Fixture()
         f.measuringFootprintReads = true

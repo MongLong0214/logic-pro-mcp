@@ -2760,22 +2760,20 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertCanonicalPhysicalOutput(mode: "mixed_input")
     }
 
-    @Test("Protected footprint rows retain full Help guards without repeating whole custody discovery for non-Help metadata")
+    @Test("A footprint sample lies between two complete proofs and repeats none of them at its Help reads")
     func coupledFootprintDoesNotRepeatWholeOwnershipAtEveryMetadataRow() async throws {
         let f = try Fixture()
         defer { f.removeBundle() }
         f.measuringFootprintReads = true
         try await assertCanonicalPhysicalOutput(mode: "coupled_menu_overlay", fixture: f)
         let footprints = f.footprintReads.filter {
-            $0.value.names.count == f.strips.count && $0.value.help > 0 && $0.value.record > 0
+            $0.value.names.count == f.strips.count && $0.value.help > 0
         }
         #expect(!footprints.isEmpty, "Reach actual post-name complete protected reads and physical Help reads")
+        // One complete proof per Help read took 141 s for 37 strips (#971). The witness reads the document.
         for (key, sample) in footprints {
-            let censuses = f.footprintTransportCensuses[key, default: 0]
-            #expect(censuses > 0 && censuses <= sample.help,
-                "Keep one fresh shared transport census per actual Help read, not additional complete censuses per non-Help row")
-            #expect(sample.record <= 2 * sample.help,
-                "Both fresh stopped-value bookends belong to that same single transport decision")
+            #expect(f.footprintTransportCensuses[key, default: 0] == 0 && sample.record == 0)
+            #expect(sample.firstDocument != nil)
         }
         #expect(f.routingNameWrites == ["Selected Canonical"] && f.routingDestinationPresses == 1)
     }
