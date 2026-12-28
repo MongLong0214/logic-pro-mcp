@@ -52,7 +52,7 @@ enum SessionPopulationObservation {
 
         // Passive association has no selection excursion to undo.
         var namingSelectionPreserved: Bool {
-            if uiEffects.restoration == "restored" { return true }
+            if uiEffects.projectStateRestored { return true }
             return uiEffects.restoration == "not_applicable" && !uiEffects.navigationPerformed
                 && uiEffects.attempted.isEmpty && uiEffects.changed.isEmpty && uiEffects.reason == nil
                 && !selectionAssociations.isEmpty
@@ -1151,8 +1151,18 @@ enum SessionPopulationObservation {
         var changed: [String] = []
         var attempted: [String] = []
         var reason: String?
+        /// The first Mixer strip's place, when only the Mixer's own scroll position could not be put back.
+        var mixerOriginBefore: [Double]?
+        var mixerOriginAfter: [Double]?
+
+        /// Selection, focus and project are as before. The Mixer can stand elsewhere, which is reported.
+        var projectStateRestored: Bool {
+            restoration == "restored" || (restoration == "partially_restored" && mixerOriginAfter != nil && reason == nil)
+        }
 
         enum CodingKeys: String, CodingKey {
+            case mixerOriginBefore = "mixer_origin_before"
+            case mixerOriginAfter = "mixer_origin_after"
             case navigationPerformed = "navigation_performed"
             case restoration
             case changed
@@ -1467,7 +1477,7 @@ enum SessionPopulationObservation {
             stripsCoverage = .partial
             stripsReasons = [.mixerCacheStale]
         } else if let population = capture.freshPopulation, population.stable,
-                  population.uiEffects.restoration == "restored", population.hiddenTracksShown == true,
+                  population.uiEffects.projectStateRestored, population.hiddenTracksShown == true,
                   let selected = population.ownedMixerSelectedPopulation, !selected.isEmpty,
                   selected.count == capture.channelStrips.count,
                   selected.allSatisfy({ binding in

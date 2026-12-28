@@ -257,7 +257,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               source.requestedProjectMatches != false, !source.before.axOccluded,
               case .issued(let project)? = source.projectIssuance, policy.projectRef == project,
               let fresh = source.freshPopulation, fresh.stable,
-              fresh.uiEffects.restoration == "restored" || (request.inspectionReport && fresh.namingSelectionPreserved),
+              fresh.uiEffects.projectStateRestored || (request.inspectionReport && fresh.namingSelectionPreserved),
               let presentation = fresh.presentationBinding, let path = source.project.filePath,
               URL(string: presentation.document)?.path == path else { return nil }
         var goals: [ReceiverKeep] = []

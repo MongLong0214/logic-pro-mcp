@@ -107,6 +107,7 @@ extension AccessibilityChannel {
         private var expectedSelectedChild: AXUIElement?
         private var mixerSelectionByHeader: [Int: AXUIElement] = [:]
         private var railSelectionProvenNoEffect = false
+        private var scrollLandedElsewhere = false
         private(set) var selectionWrites = 0
         private(set) var unresolvedSharedHeaders = Set<Int>()
         private(set) var unchangedSelectionHeaders = Set<Int>()
@@ -2109,15 +2110,102 @@ extension AccessibilityChannel {
             return true
         }
 
+        /// Where the Mixer's strips stand, in order. Selecting a strip that is partly outside the Mixer makes Logic
+        /// scroll it into view, also when no scroll bar can be read. A redrawn strip keeps its place in this list.
+        struct MixerLayout: Equatable, Sendable {
+            let window: CGRect
+            let mixer: CGRect
+            let strips: [CGRect]
+
+            /// The one horizontal distance every strip moved by, 0 when nothing moved, nil for any other change.
+            func horizontalMove(to now: Self) -> CGFloat? {
+                guard window == now.window, mixer == now.mixer, strips.count == now.strips.count,
+                      let first = strips.first, let moved = now.strips.first else { return nil }
+                let shift = moved.minX - first.minX
+                return zip(strips, now.strips).allSatisfy {
+                    $0.size == $1.size && $0.minY == $1.minY && $1.minX - $0.minX == shift
+                } ? shift : nil
+            }
+        }
+
+        func mixerLayout() -> MixerLayout? {
+            func frame(_ element: AXUIElement) -> CGRect? {
+                guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
+                return AXLogicProElements.elementFrame(element, runtime: logic.ax)
+            }
+            guard let windowFrame = frame(window), let mixerFrame = frame(mixer),
+                  case .success(let children) = AXHelpers.childrenResult(mixer, runtime: logic.ax) else { return nil }
+            var frames: [CGRect] = []
+            for child in children where AXHelpers.getRole(child, runtime: logic.ax) == kAXLayoutItemRole as String {
+                guard let rect = frame(child) else { return nil }
+                frames.append(rect)
+            }
+            return frames.isEmpty ? nil : .init(window: windowFrame, mixer: mixerFrame, strips: frames)
+        }
+
+        /// The last check of an inspection: the Mixer stands where it stood, or the effects say where it went.
+        /// Only the left end can be put back without a scroll bar, by Scroll To > Audio when an audio strip is first.
+        /// False when a restored inspection turns out to have changed the Mixer in another way, or could not be read.
+        func settleMixerScroll(from before: MixerLayout, firstStripIsAudio: Bool,
+                               effects reported: inout SessionPopulationObservation.UIEffects,
+                               referenceIsCurrent: @Sendable () async -> Bool,
+                               stoppingWhen stop: @Sendable () -> Bool) async -> Bool {
+            let wasRestored = reported.restoration == "restored"
+            // A strip can still be moving, or be between two elements. Report only a layout read twice.
+            func settledLayout() async -> MixerLayout? {
+                var last = mixerLayout()
+                if last == before { return last }
+                for _ in 0..<8 {
+                    do { try await Task.sleep(for: .milliseconds(40)) } catch { return nil }
+                    let next = mixerLayout()
+                    if next != nil, next == last { return next }
+                    last = next
+                }
+                return nil
+            }
+            var now = await settledLayout()
+            var menuUnsettled = false
+            if let move = now.flatMap(before.horizontalMove), move != 0, wasRestored, firstStripIsAudio,
+               before.strips.first?.minX == before.mixer.minX {
+                let attempted = effects.attempted.count, changed = effects.changed.count
+                let restored = await recoverMixerReadability(
+                    restoring: .init(window: window, mixer: mixer, headers: headers, document: document,
+                        frames: before.strips, horizontal: nil, vertical: nil),
+                    onlyLeaf: "audio", referenceIsCurrent: referenceIsCurrent, stoppingWhen: stop)
+                reported.attempted += effects.attempted.dropFirst(attempted)
+                reported.changed += effects.changed.dropFirst(changed)
+                menuUnsettled = !restored && effects.attempted.count > attempted && !scrollLandedElsewhere
+                now = await settledLayout()
+            }
+            guard !menuUnsettled, let now, let move = before.horizontalMove(to: now) else {
+                reported.restoration = "not_restored"
+                reported.reason = reported.reason ?? "association_mixer_viewport_restoration_unverified"
+                return !wasRestored
+            }
+            guard move != 0, let old = before.strips.first, let new = now.strips.first else { return true }
+            if !reported.changed.contains("mixer_horizontal_viewport") { reported.changed.append("mixer_horizontal_viewport") }
+            reported.mixerOriginBefore = [Double(old.minX), Double(old.minY)]
+            reported.mixerOriginAfter = [Double(new.minX), Double(new.minY)]
+            if wasRestored { reported.restoration = "partially_restored" }
+            return true
+        }
+
         /// The installed Scroll To menu exposes existing physical rows without
         /// selecting a channel, synthesizing keys or changing a routing value.
         /// Success still requires the exact original layout and native census.
         func recoverMixerReadability(
             restoring original: MixerViewportGeometry,
+            onlyLeaf: String? = nil,
             referenceIsCurrent: @Sendable () async -> Bool,
             stoppingWhen stop: @Sendable () -> Bool
         ) async -> Bool {
             var recoveryStage = "original_geometry", recovered = false
+            scrollLandedElsewhere = false
+            // With one leaf no scroll bar was read before, and one can appear while the Mixer scrolls.
+            // The strips' frames then decide alone.
+            func landed(_ geometry: MixerViewportGeometry) -> Bool {
+                onlyLeaf == nil ? geometry.hasSameViewportPosition(as: original) : geometry.frames == original.frames
+            }
             defer {
                 if !recovered { Log.info("Owned Mixer Scroll To recovery refused at \(recoveryStage)", subsystem: "ax") }
             }
@@ -2228,7 +2316,8 @@ extension AccessibilityChannel {
                 AXHelpers.getPosition(mixer, runtime: logic.ax).map { first.minX < $0.x }
             } == true
             var outputPosition: CGFloat?
-            for (name, labels) in [("output", AXLocalePolicy.mixerScrollToOutputsMenuItem), ("audio", AXLocalePolicy.mixerTypeFilterAudio)] {
+            for (name, labels) in [("output", AXLocalePolicy.mixerScrollToOutputsMenuItem), ("audio", AXLocalePolicy.mixerTypeFilterAudio)]
+                where onlyLeaf == nil || onlyLeaf == name {
                 recoveryStage = name + "_view_action"
                 guard childMenus(view)?.isEmpty == true,
                       AXHelpers.getAttribute(view, kAXEnabledAttribute as String, runtime: logic.ax) as Bool? == true,
@@ -2281,8 +2370,7 @@ extension AccessibilityChannel {
                 effects.changed.append("mixer_scroll_to_" + name)
                 // A wide All view may have started at Outputs with no exposed
                 // scrollbar. Audio would undo this exact return to the saved bank.
-                if name == "output", original.horizontal == nil,
-                   displaced || clippedStart {
+                if onlyLeaf != nil || (name == "output" && original.horizontal == nil && (displaced || clippedStart)) {
                     // Menu dismissal can precede the strip redraw. Do not issue
                     // another scroll until the saved geometry has had time to land.
                     let end = ContinuousClock.now.advanced(by: .milliseconds(250))
@@ -2291,7 +2379,7 @@ extension AccessibilityChannel {
                         guard !stop(), scopeHeld(), await referenceIsCurrent() else { return false }
                         let observed = observedMixerViewportGeometry()
                         outputPosition = observed?.frames.first?.minX
-                        if observed?.hasSameViewportPosition(as: original) == true {
+                        if observed.map(landed) == true {
                             returned = true
                             break
                         }
@@ -2347,7 +2435,8 @@ extension AccessibilityChannel {
                 final = restored
             }
             recoveryStage = "final_strip_frames"
-            guard final.hasSameViewportPosition(as: original) else {
+            guard landed(final) else {
+                scrollLandedElsewhere = true
                 let changed = zip(original.frames, final.frames).enumerated().compactMap { index, pair in
                     pair.0 == pair.1 ? nil : "\(index):\(pair.0)->\(pair.1)"
                 }.joined(separator: ";")

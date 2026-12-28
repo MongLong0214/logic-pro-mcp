@@ -79,6 +79,20 @@ def graph_layout(it):
     return rows
 
 
+def layout_kept(before, after, effects):
+    """Logic scrolls a selected strip into view. Accept that sideways move only when the reply gives exactly it."""
+    if before == after:
+        return effects.get("restoration") == "restored" and "mixer_origin_after" not in effects
+    (_, old, _), (_, new, _) = before[0], after[0]
+    shift = new[0] - old[0]
+    return (shift != 0 and effects.get("restoration") == "partially_restored" and not effects.get("reason")
+            and "mixer_horizontal_viewport" in (effects.get("changed") or [])
+            and effects.get("mixer_origin_before") == list(old[:2])
+            and effects.get("mixer_origin_after") == list(new[:2])
+            and [(name, (x + shift, y, w, h), mark) for name, (x, y, w, h), mark in before]
+            == [(name, tuple(frame), mark) for name, frame, mark in after])
+
+
 def inspect_graph(it, point):
     owned(it)
     selected, before = it.read_tracks_selected(), graph_layout(it)
@@ -91,10 +105,12 @@ def inspect_graph(it, point):
                            f"effects={effects} selected_before={selected} fields={sorted(body)}")
     owned(it)
     current, after = it.read_tracks_selected(), graph_layout(it)
-    if selected != current or before != after or effects.get("restoration") != "restored":
+    if selected != current or not layout_kept(before, after, effects):
         it.note(point=point, selected_after=current, layout_after=after, effects=effects)
         raise RuntimeError(f"{point} inspection restoration: {selected} -> {current}, "
                            f"layout_changed={before != after}, effects={effects}")
+    if before != after:
+        it.note(point=point, layout_after=after, effects=effects)
     return body
 
 
