@@ -470,8 +470,10 @@ struct StockPluginCatalogTests {
 
         #expect(Set(insertable.map(\.id)) == [
             "logic.stock.effect.channel_eq",
+            "logic.stock.effect.chromaverb",
             "logic.stock.effect.compressor",
             "logic.stock.effect.gain",
+            "logic.stock.effect.tape_delay",
         ])
         for entry in insertable {
             #expect(
@@ -484,7 +486,7 @@ struct StockPluginCatalogTests {
                 "Compressor threshold is verified-writable (T5)")
         let channelEQ = snapshot.entries.first { $0.id == "logic.stock.effect.channel_eq" }
         #expect(channelEQ?.safeWriteCapabilities == .parameterWriteReadback)
-        let nonInsertable = snapshot.entries.first { $0.id == "logic.stock.effect.chromaverb" }
+        let nonInsertable = snapshot.entries.first { $0.id == "logic.stock.effect.space_designer" }
         #expect(nonInsertable?.safeWriteCapabilities == StockPluginSafeWriteCapability.none)
         // #1618: insertable no longer means write-capable. ChromaVerb inserts; a name with no row in
         // the plug-in name canon still refuses.
