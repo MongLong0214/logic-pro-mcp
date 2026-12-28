@@ -1,0 +1,285 @@
+{
+  "schema": 3,
+  "id": "2026-12-28-controls-view-two-sliders",
+  "date": "2026-12-28",
+  "subject": "What a write to each of the two sliders of a Controls-view row does",
+  "question": "A continuous row in a plug-in's Controls view has two AXSlider elements. Which one accepts an exact AXValue?",
+  "verdict": "works",
+  "issues": [
+    1939
+  ],
+  "surface": "plugin.controls_view",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "fr-FR",
+    "os": "macOS 27.0 (26A428)"
+  },
+  "supersedes": null,
+  "reverify": {
+    "kind": "manual",
+    "command": "Insert ChromaVerb on a track of a disposable project, open it in Controls view and find the Dry row. Set AXValue 30 on the slider that has an AXValueDescription, twice; then on the one that has none; then perform AXIncrement on the first. Read both sliders after each step. Then call set_param_verified for the seven rows of ChromaVerb and the seven of Tape Delay.",
+    "expected": "The described slider moves one step per write and ten per AXIncrement. The other one lands on the written value. Both always read the same value. All fourteen writes end in State A.",
+    "cost": "A disposable project with two plug-ins."
+  },
+  "depends": [
+    "Sources/LogicProMCP/HostParameters/ControlsViewSliderParameterWriter.swift:ControlsViewSliderParameterWriter.writeAndVerify"
+  ],
+  "method": "Logic Pro 13.0 (7801) in French on macOS 27.0, a disposable project. The two sliders of the ChromaVerb Dry row were driven through System Events (JXA) and both were read 0.4 s after each step. set_param_verified was then called on a release build of this change for every row it declares writable, and for two of them on a build without it.",
+  "observations": [
+    {
+      "step": "start",
+      "target": null,
+      "described_slider": 80,
+      "bare_slider": 80,
+      "display": "80 %"
+    },
+    {
+      "step": "AXValue := 30",
+      "target": "described slider",
+      "described_slider": 79,
+      "bare_slider": 79,
+      "display": "79 %"
+    },
+    {
+      "step": "AXValue := 30",
+      "target": "described slider",
+      "described_slider": 78,
+      "bare_slider": 78,
+      "display": "78 %"
+    },
+    {
+      "step": "AXValue := 30",
+      "target": "bare slider",
+      "described_slider": 30,
+      "bare_slider": 30,
+      "display": "30 %"
+    },
+    {
+      "step": "AXValue := 80",
+      "target": "bare slider",
+      "described_slider": 80,
+      "bare_slider": 80,
+      "display": "80 %"
+    },
+    {
+      "step": "AXIncrement",
+      "target": "described slider",
+      "described_slider": 90,
+      "bare_slider": 90,
+      "display": "90 %"
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "wet",
+      "before": 40,
+      "requested": 35,
+      "observed": 35,
+      "display": "35 %",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "dry",
+      "before": 80,
+      "requested": 75,
+      "observed": 75,
+      "display": "75 %",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "predelay",
+      "before": 20,
+      "requested": 15,
+      "observed": 15,
+      "display": "15 ms",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "decay_time",
+      "before": 50,
+      "requested": 55,
+      "observed": 55,
+      "display": "0.80 s",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "size",
+      "before": 45,
+      "requested": 65,
+      "observed": 65,
+      "display": "65 %",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "density",
+      "before": 50,
+      "requested": 45,
+      "observed": 45,
+      "display": "45 %",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "distance",
+      "before": 30,
+      "requested": 25,
+      "observed": 25,
+      "display": "25 %",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "tape_delay",
+      "param": "wet",
+      "before": 25,
+      "requested": 35,
+      "observed": 35,
+      "display": "35 %",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "tape_delay",
+      "param": "dry",
+      "before": 70,
+      "requested": 65,
+      "observed": 65,
+      "display": "65 %",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "tape_delay",
+      "param": "feedback",
+      "before": 40,
+      "requested": 45,
+      "observed": 45,
+      "display": "45 %",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "tape_delay",
+      "param": "low_cut",
+      "before": 30,
+      "requested": 35,
+      "observed": 35,
+      "display": "150 Hz",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "tape_delay",
+      "param": "high_cut",
+      "before": 60,
+      "requested": 65,
+      "observed": 65,
+      "display": "870 Hz",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "tape_delay",
+      "param": "flutter_rate",
+      "before": 20,
+      "requested": 25,
+      "observed": 25,
+      "display": "2.5 Hz",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "tape_delay",
+      "param": "flutter_intensity",
+      "before": 10,
+      "requested": 15,
+      "observed": 15,
+      "display": "15 %",
+      "state": "A",
+      "write_attempted": true
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "dry",
+      "before": 75,
+      "requested": 75,
+      "observed": 75,
+      "display": "75 %",
+      "state": "A",
+      "write_attempted": false
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "dry",
+      "requested": 100000,
+      "state": "C",
+      "error": "invalid_params",
+      "write_attempted": false
+    },
+    {
+      "build": "with this change",
+      "plugin": "chromaverb",
+      "param": "dry",
+      "requested": 30.5,
+      "state": "C",
+      "error": "invalid_params",
+      "write_attempted": false
+    },
+    {
+      "build": "without this change",
+      "plugin": "chromaverb",
+      "param": "dry",
+      "requested": 80,
+      "state": "C",
+      "error": "unsupported_param_readback"
+    },
+    {
+      "build": "without this change",
+      "plugin": "tape_delay",
+      "param": "feedback",
+      "requested": 40,
+      "state": "C",
+      "error": "unsupported_param_readback"
+    }
+  ],
+  "conclusion": "A write to the described slider moved it one step whatever value was asked, and AXIncrement moved it ten. A write to the slider without a description landed on the value. Every declared row, written through that slider, was State A.",
+  "limits": [
+    "One Mac, one language, Logic 13.0. Logic 13.0.1 was not run.",
+    "The two sliders were driven by hand on the ChromaVerb Dry row only; the other rows were written through the server.",
+    "Other plug-ins with the same row shape were not measured and stay read-only."
+  ],
+  "canon_not_applicable": {
+    "reason": "What a slider does when it is written has to be measured on a running Logic. No string Logic ships says it."
+  },
+  "evidence": [
+    "evidence/2026-12-28-controls-view-two-sliders.runs.json"
+  ]
+}

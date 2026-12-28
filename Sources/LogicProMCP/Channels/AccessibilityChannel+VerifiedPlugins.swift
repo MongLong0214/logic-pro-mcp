@@ -2660,6 +2660,14 @@ extension AccessibilityChannel {
             ))
         }
 
+        if ControlsViewSliderParameterWriter.isSliderWrite(metadata),
+           !requested.isFinite || requested.rounded(.towardZero) != requested {
+            return .failure(invalidParamsStateC(
+                operation,
+                "Controls-view slider parameter \(pluginID).\(paramAlias) takes raw integer AXValue steps"
+            ))
+        }
+
         let declaredUnits = metadata.acceptedUnits ?? metadata.unit.map { [$0] } ?? []
         let normalizedUnit = unit?.trimmingCharacters(in: .whitespacesAndNewlines)
         if case .channelEQ = selector, normalizedUnit?.isEmpty ?? true {
@@ -3414,7 +3422,9 @@ extension AccessibilityChannel {
         // Read metadata selects its plane without borrowing write qualification.
         let controlsViewCheckbox = access.isRead ? readsControlsCheckbox
             : writeMethod == "ax_controls_view_checkbox_press"
-        let usesControlsView = controlsViewCheckbox
+        let controlsViewSliderWrite = !access.isRead
+            && writeMethod == "ax_controls_view_slider_axvalue"
+        let usesControlsView = controlsViewCheckbox || controlsViewSliderWrite
             || (access.isRead && controlsReadKind != nil)
             || access.isManifestRead
         // An unqualified manifest read may bind the exact display identity
@@ -3864,6 +3874,16 @@ extension AccessibilityChannel {
             appendPluginViewRestoration(to: &completedExtras)
             appendOwnedEditorCleanup(to: &completedExtras)
             return HonestContract.encodeV2StateA(extras: completedExtras)
+        }
+
+        /// A State B outcome carries the same observed view restoration and
+        /// editor cleanup as State A: the data question and the UI cleanup are
+        /// reported separately.
+        func uncertainParameterEnvelope(reason: HonestContract.UncertainReason, extras: [String: Any]) -> String {
+            var completedExtras = extras
+            appendPluginViewRestoration(to: &completedExtras)
+            appendOwnedEditorCleanup(to: &completedExtras)
+            return HonestContract.encodeV2StateB(reason: reason, extras: completedExtras)
         }
 
         /// One terminal funnel owns temporary-view cleanup for every State C
@@ -4618,7 +4638,7 @@ extension AccessibilityChannel {
             case .failure(let error): return (nil, error.isDefinitiveAbsence ? "absent" : "unreadable")
             }
         }
-        if controlsViewCheckbox, let controlsViewRowLabel {
+        if controlsViewCheckbox || controlsViewSliderWrite, let controlsViewRowLabel {
             // This must run before the legacy slider locator: Controls view
             // deliberately removes the parameter's identity from the control
             // and places it on an AXRow label instead. The existing Threshold
@@ -4634,7 +4654,7 @@ extension AccessibilityChannel {
                 return .error(windowIdentityUnresolvedStateC(
                     operation,
                     identity,
-                    "the target plugin slot identity was not stable immediately before Controls-view checkbox actuation"
+                    "the target plugin slot identity was not stable immediately before Controls-view control actuation"
                 ))
             }
             if let failure = controlsViewAcquiredPluginWindowFailureStateC(
@@ -4696,6 +4716,36 @@ extension AccessibilityChannel {
             guard case let .write(requested, _, _, _) = access else {
                 return .error(HonestContract.encodeV2StateC(error: .unsupportedParamReadback,
                     extras: ["operation": operation, "parameter_read_status": "unsupported", "write_attempted": false]))
+            }
+            if controlsViewSliderWrite {
+                return performControlsViewSliderWrite(
+                    operation: operation,
+                    identity: identity,
+                    paramAlias: paramAlias,
+                    requested: requested,
+                    rowLabel: controlsViewRowLabel,
+                    window: window,
+                    runtime: runtime.ax,
+                    verifiedWriteEnvelope: verifiedParameterEnvelope,
+                    uncertainEnvelope: uncertainParameterEnvelope,
+                    stateCWithPluginViewRestoration: stateCWithPluginViewRestoration,
+                    checkingControl: { value, beforeWrite in
+                        if beforeWrite, let expected = PluginSagaExpectedBefore.current,
+                           !expected.matches(track: track, insert: insert, pluginID: pluginID, param: paramKey,
+                               projectPath: referenceParams["project_expected_path"] ?? "", observed: .double(value)) {
+                            return false
+                        }
+                        guard pluginOperationIsCurrent(), viewChangesAllowed(),
+                              targetPluginIdentityIsStable(
+                                target: target, insert: insert, pluginID: pluginID, originalSlots: slots,
+                                matchingObservedPluginName: matchesTargetBoundObservedPluginName,
+                                runtime: runtime) else {
+                            writeEditorLost = true
+                            return false
+                        }
+                        return true
+                    }
+                )
             }
             return performControlsViewCheckboxWrite(
                 operation: operation,
@@ -5369,6 +5419,101 @@ extension AccessibilityChannel {
                 "write_attempted": toggle.pressAttempted,
             ]
         ))
+    }
+
+    /// `ax_controls_view_slider_axvalue`: write the bare Controls-view slider,
+    /// then require the independently re-read display slider to equal the
+    /// request. State A only on that match; otherwise State B with the observed
+    /// value and display, and never a guessed inverse.
+    private static func performControlsViewSliderWrite(
+        operation: String,
+        identity: [String: Any],
+        paramAlias: String,
+        requested: Double,
+        rowLabel: String,
+        window: AXUIElement,
+        runtime: AXHelpers.Runtime,
+        verifiedWriteEnvelope: ([String: Any]) -> String,
+        uncertainEnvelope: (HonestContract.UncertainReason, [String: Any]) -> String,
+        stateCWithPluginViewRestoration: (HonestContract.FailureError, [String: Any]) -> String,
+        checkingControl: (Double, Bool) -> Bool
+    ) -> ChannelResult {
+        var base: [String: Any] = [
+            "operation": operation,
+            "target_identity": identity,
+            "param": paramAlias,
+            "controls_view_row_label": rowLabel,
+            "requested_normalized": requested,
+            "raw_unit": "raw_ax_value",
+        ]
+        func refusal(_ error: HonestContract.FailureError, attempted: String, observed: String,
+                     writeAttempted: Bool = false) -> ChannelResult {
+            var extras = base
+            extras["what_was_attempted"] = attempted
+            extras["what_was_observed"] = observed
+            extras["safe_to_retry"] = false
+            extras["write_attempted"] = writeAttempted
+            return .error(stateCWithPluginViewRestoration(error, extras))
+        }
+        switch ControlsViewSliderParameterWriter.writeAndVerify(
+            label: rowLabel, in: window, requested: requested, runtime: runtime,
+            allowingWrite: checkingControl
+        ) {
+        case let .bindFailed(failure):
+            switch failure {
+            case .row:
+                return refusal(.paramControlNotFound,
+                    attempted: "bind the Controls-view AXRow label to one slider row",
+                    observed: failure.observation)
+            case .shape:
+                return refusal(.unsupportedParamReadback,
+                    attempted: "confirm the labelled Controls-view row is the measured display-slider plus bare-slider shape",
+                    observed: failure.observation)
+            }
+        case let .invalidRequest(detail):
+            return refusal(.invalidParams, attempted: "validate the requested raw AXValue", observed: detail)
+        case let .beforeUnreadable(detail):
+            return refusal(.readbackUnavailable,
+                attempted: "read the display slider before the write",
+                observed: "the before value could not be read (\(detail)); nothing was written")
+        case let .notAllowed(before):
+            base["before_normalized"] = before
+            return refusal(.windowIdentityUnresolved,
+                attempted: "re-prove target, editor and expected before-value immediately before the write",
+                observed: "the approved before-state, target or operation ownership ended before the write")
+        case let .verified(before, observed, display, wrote):
+            base["before_normalized"] = before
+            base["observed_normalized"] = observed
+            base["observed_display"] = display
+            base["write_source"] = "ax_controls_view_slider_bare"
+            base["verify_source"] = "ax_controls_view_slider_display"
+            base["write_attempted"] = wrote
+            return .success(verifiedWriteEnvelope(base))
+        case let .mismatch(before, observed, display, agreed, wrote):
+            base["before_normalized"] = before
+            base["observed_normalized"] = observed
+            base["observed_display"] = display
+            // Two sliders that disagree do not say where the parameter is. A change without a write is not ours.
+            base["parameter_left_changed"] = !wrote ? false : agreed ? (observed != before) as Any : NSNull()
+            base["rollback_attempted"] = false
+            base["what_was_attempted"] = wrote
+                ? "set the bare Controls-view slider AXValue then re-read the display slider"
+                : "re-read the display slider; it held the requested value, so nothing was written"
+            base["what_was_observed"] = "the display slider reads \(observed), not the requested \(requested)\(agreed ? "" : ", and the bare slider reads another value"); no inverse was attempted"
+            base["safe_to_retry"] = false
+            base["write_attempted"] = wrote
+            return .success(uncertainEnvelope(.readbackMismatch, base))
+        case let .readbackLost(before, detail, wrote):
+            base["before_normalized"] = before
+            base["parameter_left_changed"] = wrote ? NSNull() : false as Any
+            base["rollback_attempted"] = false
+            base["what_was_attempted"] = wrote ? "re-read the display slider after the write"
+                : "re-read the display slider; it held the requested value, so nothing was written"
+            base["what_was_observed"] = "the readback could not be completed (\(detail)); no inverse was attempted from an unknown state"
+            base["safe_to_retry"] = false
+            base["write_attempted"] = wrote
+            return .success(uncertainEnvelope(.readbackUnavailable, base))
+        }
     }
 
     private struct SliderRollback {

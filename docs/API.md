@@ -300,6 +300,8 @@ Gain also exposes `gain` (`raw_ax_value` with the verbatim dB display), mono-ins
 
 Tape Delay exposes `note` (the current Note popup string, verbatim), `delay_time` (the Delay Time display, for example `666.6 ms`), `tempo_sync` (`observed_raw` true for Sync, false for Free; `observed_display` is the selected title), `feedback`, `low_cut`, `high_cut`, `flutter_rate`, `flutter_intensity`, `dry` and `wet`; Overdrive exposes `drive`, `tone` and `output`. The sliders return `raw_ax_value` with the display Logic shows (for example `61 %`, `520 Hz`, `6.00 dB`). They are read from the plug-in's Controls view, and the editor is closed afterwards. ChromaVerb exposes `room_type` (the current popup string), `predelay`, `decay_time`, `size`, `density`, `distance`, `dry` and `wet`. For timing, use `observed_display` to retain the units shown in Logic.
 
+`set_param_verified` writes `feedback`, `low_cut`, `high_cut`, `flutter_rate`, `flutter_intensity`, `dry` and `wet` of Tape Delay, and `predelay`, `decay_time`, `size`, `density`, `distance`, `dry` and `wet` of ChromaVerb. Send `unit: "raw_ax_value"`. The value is a whole step of Logic's own slider, not a time or a frequency, and a value outside the range of that slider is refused before any write: ChromaVerb `decay_time` 55 shows `0.80 s`. State A means the slider reads that step; `observed_display` says what Logic shows for it.
+
 Space Designer exposes `predelay`, `length`, `dry_output` and `wet_output`. The `load_ir` key reads the current Load IR popup text. It never opens a file or changes the selection.
 
 Stereo Delay exposes these read-only keys on the occupied insert.

@@ -1,0 +1,243 @@
+[
+  {
+    "step": "start",
+    "target": null,
+    "described_slider": 80,
+    "bare_slider": 80,
+    "display": "80 %"
+  },
+  {
+    "step": "AXValue := 30",
+    "target": "described slider",
+    "described_slider": 79,
+    "bare_slider": 79,
+    "display": "79 %"
+  },
+  {
+    "step": "AXValue := 30",
+    "target": "described slider",
+    "described_slider": 78,
+    "bare_slider": 78,
+    "display": "78 %"
+  },
+  {
+    "step": "AXValue := 30",
+    "target": "bare slider",
+    "described_slider": 30,
+    "bare_slider": 30,
+    "display": "30 %"
+  },
+  {
+    "step": "AXValue := 80",
+    "target": "bare slider",
+    "described_slider": 80,
+    "bare_slider": 80,
+    "display": "80 %"
+  },
+  {
+    "step": "AXIncrement",
+    "target": "described slider",
+    "described_slider": 90,
+    "bare_slider": 90,
+    "display": "90 %"
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "wet",
+    "before": 40,
+    "requested": 35,
+    "observed": 35,
+    "display": "35 %",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "dry",
+    "before": 80,
+    "requested": 75,
+    "observed": 75,
+    "display": "75 %",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "predelay",
+    "before": 20,
+    "requested": 15,
+    "observed": 15,
+    "display": "15 ms",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "decay_time",
+    "before": 50,
+    "requested": 55,
+    "observed": 55,
+    "display": "0.80 s",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "size",
+    "before": 45,
+    "requested": 65,
+    "observed": 65,
+    "display": "65 %",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "density",
+    "before": 50,
+    "requested": 45,
+    "observed": 45,
+    "display": "45 %",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "distance",
+    "before": 30,
+    "requested": 25,
+    "observed": 25,
+    "display": "25 %",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "tape_delay",
+    "param": "wet",
+    "before": 25,
+    "requested": 35,
+    "observed": 35,
+    "display": "35 %",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "tape_delay",
+    "param": "dry",
+    "before": 70,
+    "requested": 65,
+    "observed": 65,
+    "display": "65 %",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "tape_delay",
+    "param": "feedback",
+    "before": 40,
+    "requested": 45,
+    "observed": 45,
+    "display": "45 %",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "tape_delay",
+    "param": "low_cut",
+    "before": 30,
+    "requested": 35,
+    "observed": 35,
+    "display": "150 Hz",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "tape_delay",
+    "param": "high_cut",
+    "before": 60,
+    "requested": 65,
+    "observed": 65,
+    "display": "870 Hz",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "tape_delay",
+    "param": "flutter_rate",
+    "before": 20,
+    "requested": 25,
+    "observed": 25,
+    "display": "2.5 Hz",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "tape_delay",
+    "param": "flutter_intensity",
+    "before": 10,
+    "requested": 15,
+    "observed": 15,
+    "display": "15 %",
+    "state": "A",
+    "write_attempted": true
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "dry",
+    "before": 75,
+    "requested": 75,
+    "observed": 75,
+    "display": "75 %",
+    "state": "A",
+    "write_attempted": false
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "dry",
+    "requested": 100000,
+    "state": "C",
+    "error": "invalid_params",
+    "write_attempted": false
+  },
+  {
+    "build": "with this change",
+    "plugin": "chromaverb",
+    "param": "dry",
+    "requested": 30.5,
+    "state": "C",
+    "error": "invalid_params",
+    "write_attempted": false
+  },
+  {
+    "build": "without this change",
+    "plugin": "chromaverb",
+    "param": "dry",
+    "requested": 80,
+    "state": "C",
+    "error": "unsupported_param_readback"
+  },
+  {
+    "build": "without this change",
+    "plugin": "tape_delay",
+    "param": "feedback",
+    "requested": 40,
+    "state": "C",
+    "error": "unsupported_param_readback"
+  }
+]

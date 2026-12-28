@@ -9147,3 +9147,82 @@ func testIssue955ReadAcquisitionStopsWhenRankingEndsCustody(_ param: String, _ c
     #expect(before.reportingChange(to: before, in: result).message == result.message)
     #expect(before.reportingChange(to: Snapshot(document: "b", selected: [0]), in: result).message == result.message)
 }
+
+// MARK: - Controls-view slider writes, through the channel
+
+/// A ChromaVerb `Dry` row whose display slider follows the bare one, as Logic draws it. An inert one keeps 100.
+private func chromaVerbSliderFixture(inert: Bool = false) -> LiveFixture {
+    let fixture = LiveFixture(
+        pluginSlotName: "ChromaVerb",
+        onAttributeRead: { b, element, attribute in
+            if inert { b.setAttribute(b.element(299_602), kAXValueAttribute as String, 100.0) }
+            guard CFEqual(element, b.element(299_601)), attribute != (kAXRoleAttribute as String),
+                  let raw = (b.attributeValue(b.element(299_602), kAXValueAttribute as String) as? NSNumber)?.doubleValue
+            else { return }
+            b.setAttribute(b.element(299_601), kAXValueAttribute as String, raw)
+            b.setAttribute(b.element(299_601), kAXValueDescriptionAttribute as String, "\(Int(raw)) %")
+        },
+        controlsViewRowLabel: "Dry:",
+        viewSettleDelay: 0
+    )
+    let b = fixture.builder
+    let display = b.element(299_601), bare = b.element(299_602)
+    let group = b.element(299_603), indicator = b.element(299_604)
+    b.setRole(group, kAXGroupRole as String)
+    b.setRole(indicator, "AXValueIndicator")
+    for slider in [display, bare] {
+        b.setRole(slider, kAXSliderRole as String)
+        b.setAttribute(slider, kAXValueAttribute as String, 100.0)
+        b.setAttribute(slider, kAXMinValueAttribute as String, 0.0)
+        b.setAttribute(slider, kAXMaxValueAttribute as String, 100.0)
+    }
+    b.setAttribute(display, kAXValueDescriptionAttribute as String, "100 %")
+    b.setChildren(group, [display])
+    b.setChildren(bare, [indicator])
+    b.setChildren(b.element(100_905), [b.element(100_907), group, bare])
+    return fixture
+}
+
+private func chromaVerbDryParams(_ value: String) -> [String: String] {
+    thresholdParams(value: value, unit: "raw_ax_value")
+        .merging(["plugin": "logic.stock.effect.chromaverb", "param": "dry"]) { _, new in new }
+}
+
+@Test func controlsViewSliderIsWrittenOnTheBareSliderAndTheViewIsRestored() async throws {
+    let fixture = chromaVerbSliderFixture()
+    let result = await runLive(fixture: fixture, params: chromaVerbDryParams("80"))
+
+    #expect(result["state"] as? String == "A", "\(result)")
+    #expect(result["observed_normalized"] as? Double == 80)
+    #expect(result["observed_display"] as? String == "80 %")
+    #expect(result["raw_unit"] as? String == "raw_ax_value")
+    #expect(fixture.currentPluginViewTitle == "편집기")
+    let b = fixture.builder
+    let writes = fixture.axActions.value.filter { $0.name == (kAXValueAttribute as String) }.map(\.element)
+    #expect(writes == [b.elementID(b.element(299_602))])
+}
+
+@Test func controlsViewSliderThatDoesNotMoveIsStateBAndTheViewIsRestored() async throws {
+    let fixture = chromaVerbSliderFixture(inert: true)
+    let result = await runLive(fixture: fixture, params: chromaVerbDryParams("80"))
+
+    #expect(result["state"] as? String == "B", "\(result)")
+    #expect(result["reason"] as? String == "readback_mismatch")
+    #expect(result["observed_normalized"] as? Double == 100)
+    #expect(result["write_attempted"] as? Bool == true)
+    #expect(result["parameter_left_changed"] as? Bool == false)
+    #expect(fixture.currentPluginViewTitle == "편집기")
+    let b = fixture.builder
+    let writes = fixture.axActions.value.filter { $0.name == (kAXValueAttribute as String) }.map(\.element)
+    #expect(writes == [b.elementID(b.element(299_602))])
+}
+
+@Test(arguments: ["101", "30.5"])
+func controlsViewSliderRefusesAValueItCannotShow(_ value: String) async throws {
+    let fixture = chromaVerbSliderFixture()
+    let result = await runLive(fixture: fixture, params: chromaVerbDryParams(value))
+
+    #expect(result["state"] as? String == "C")
+    #expect(result["error"] as? String == "invalid_params")
+    #expect(!fixture.axActions.value.contains { $0.name == (kAXValueAttribute as String) })
+}
