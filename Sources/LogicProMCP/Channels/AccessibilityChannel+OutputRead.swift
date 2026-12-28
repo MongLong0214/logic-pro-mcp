@@ -2977,11 +2977,19 @@ extension AccessibilityChannel {
                     "send_bypass_role": roleStatus(assigned.bypass)]
                 // Only the source's previously observed original-header pair
                 // can renew source/control retirement. No old ref or send CF is rebound.
+                let heldPair = AXMixerStripBinding.outputAssociation
+                let readCensus = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax)
+                let missing = [("popup_open", axPopupAbsent && cgPopupAbsent), ("sole_send_before", singleton != nil),
+                    ("send_control_before", singleton?.control.matches(assigned) == true),
+                    ("send_slots_before", singleton?.slots == protectedSends), ("track_pair", heldPair != nil),
+                    ("track_pair_strip", heldPair?.strip.matches(physical) == true), ("mixer_census", readCensus != nil)]
+                    .filter { !$0.1 }.map(\.0)
+                if !missing.isEmpty { extras["renewal_missing"] = missing }
                 guard axPopupAbsent, cgPopupAbsent, let singleton,
                       singleton.control.matches(assigned), singleton.slots == protectedSends,
-                      let originalPair = AXMixerStripBinding.outputAssociation,
+                      let originalPair = heldPair,
                       originalPair.strip.matches(physical),
-                      let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax),
+                      let census = readCensus,
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                     return uncertain("The retired send has no unique complete occupied-slot correspondence and original-header renewal authority.")
                 }
