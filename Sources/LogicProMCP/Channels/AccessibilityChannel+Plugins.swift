@@ -765,6 +765,16 @@ extension AccessibilityChannel {
         }
         let before, after: [Slot]
 
+        /// The rows as before with one more under them. A strip that grows by a row can move them all up together.
+        private var appended: Bool {
+            guard after.count == before.count + 1, let first = before.first, let moved = after.first else { return false }
+            let shift = first.y - moved.y
+            return zip(before, after).allSatisfy { old, new in
+                (old.name, old.x, old.width, old.height, old.bypassValue) == (new.name, new.x, new.width, new.height, new.bypassValue)
+                    && old.y - new.y == shift
+            }
+        }
+
         static var url: URL {
             FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent("Library/Application Support/LogicProMCP/trailing-row.json")
@@ -774,7 +784,7 @@ extension AccessibilityChannel {
             guard self.version == version, self.build == build, !build.isEmpty, build != "unknown",
                   measurement == "trailing-row-append", !before.isEmpty,
                   before.allSatisfy({ !$0.name.isEmpty && $0.name != "ChromaVerb" }),
-                  after.dropLast().elementsEqual(before), after.last?.name == "ChromaVerb",
+                  appended, after.last?.name == "ChromaVerb",
                   zip(after, after.dropFirst()).allSatisfy({ $0.0.y < $0.1.y }),
                   let date = ISO8601DateFormatter().date(from: measuredAt) else { return false }
             return date <= now
@@ -788,7 +798,7 @@ extension AccessibilityChannel {
               let version = host.logicVersion, LogicProSupport.major(version) != nil else { return nil }
         guard LogicProSupport.usesLogic13Behavior(version) else { return .older }
         let build = host.logicBuild ?? "unknown"
-        if (version, build) == ("13.0", "7801") { return .measured }
+        if [("13.0", "7801"), ("13.0.1", "7801.111.1")].contains(where: { $0 == (version, build) }) { return .measured }
         if let data = try? Data(contentsOf: TrailingRowReceipt.url),
            let receipt = try? JSONDecoder().decode(TrailingRowReceipt.self, from: data),
            receipt.covers(version: version, build: build) { return .measured }
