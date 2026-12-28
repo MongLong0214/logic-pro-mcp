@@ -3451,6 +3451,9 @@ RunLoop.main.run()
         expect = fill(r["expect"], self.names)
         # The independent Compressor read opens the editor a second time.
         command_view = self.whole() if what in ("threshold", "side_chain") else None
+        if what in ("eq_gain", "eq_controls") and (self.behind or self.typing):
+            # From behind, a window that was opened in front shows no state on its switches (LB-226).
+            self.bring("com.apple.logic10")
         # A later background poll cannot stand in for this synchronous refresh.
         after = self.read(what) if what == "refresh" else self.settle(what, lambda x: not unmet(expect, before, x, reply))
         wrong = unmet(expect, before, after, reply) + (["refused"] if refused else [])

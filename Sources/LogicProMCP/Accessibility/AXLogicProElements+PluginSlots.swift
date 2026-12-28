@@ -1199,15 +1199,52 @@ extension AXLogicProElements {
 
     /// Set while another application is in front. A slider is then also found by its row of the Controls view, where it
     /// has no description: changing the view needs its menu, and an open menu takes the keyboard from the user (LB-228).
-    @TaskLocal static var findsSlidersByRow = false
+    @TaskLocal static var rowSliders: RowSliders?
+    static var findsSlidersByRow: Bool { rowSliders != nil }
 
-    /// The slider with the display value in the Controls view of Channel EQ, for the description it has in the Editor view.
-    static func rowSlider(_ description: String, in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
-        let label = description.hasSuffix(" Q") ? description + "-Factor:" : description + ":"
-        guard case let .success(row) = ControlsViewSliderParameterWriter.bind(label: label, in: window, runtime: runtime) else {
+    /// The slider with the display value in the Controls view of Channel EQ, for the description it has in the Editor
+    /// view. It is kept while its label stands beside it in the same cell: a search through all 45 rows before and after
+    /// every step made one write of 30 steps take 35 s.
+    final class RowSliders: @unchecked Sendable {
+        private var held: (window: AXUIElement, name: String, label: AXUIElement, cell: AXUIElement, slider: AXUIElement)?
+
+        private static func name(_ description: String) -> String {
+            description.hasSuffix(" Q") ? description + "-Factor" : description
+        }
+        private static func text(_ label: AXUIElement, _ runtime: AXHelpers.Runtime) -> String? {
+            (AXHelpers.getAttribute(label, kAXValueAttribute as String, runtime: runtime) as String?)?
+                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ":")))
+        }
+        private static func cell(of element: AXUIElement, _ runtime: AXHelpers.Runtime) -> AXUIElement? {
+            var node = element
+            for _ in 0..<3 {
+                guard let parent: AXUIElement = AXHelpers.getAttribute(node, kAXParentAttribute as String, runtime: runtime) else { return nil }
+                if AXHelpers.getRole(parent, runtime: runtime) == kAXCellRole as String { return parent }
+                node = parent
+            }
             return nil
         }
-        return row.display
+
+        func current(_ description: String, in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+            guard let held, CFEqual(held.window, window), held.name == Self.name(description),
+                  Self.text(held.label, runtime) == held.name,
+                  let beside = Self.cell(of: held.label, runtime), CFEqual(beside, held.cell),
+                  let own = Self.cell(of: held.slider, runtime), CFEqual(own, held.cell) else { return nil }
+            return held.slider
+        }
+
+        func find(_ description: String, in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+            held = nil
+            let name = Self.name(description)
+            guard case let .success(row) = ControlsViewSliderParameterWriter.bind(label: name + ":", in: window, runtime: runtime) else {
+                return nil
+            }
+            if let cell = Self.cell(of: row.display, runtime),
+               let label = AXHelpers.getChildren(cell, runtime: runtime).first(where: {
+                   AXHelpers.getRole($0, runtime: runtime) == kAXStaticTextRole as String && Self.text($0, runtime) == name
+               }) { held = (window, name, label, cell, row.display) }
+            return row.display
+        }
     }
 
     private static func pluginWindowSliderMatchResult(
@@ -1217,6 +1254,7 @@ extension AXLogicProElements {
     ) -> Result<PluginSliderMatch, AXHelpers.AXStatusError> {
         let target = axDescription.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !target.isEmpty else { return .success(.none) }
+        if let row = rowSliders?.current(target, in: window, runtime: runtime) { return .success(.unique(row)) }
         let sliders: [AXUIElement]
         switch pluginEditorCensus(in: window, role: kAXSliderRole, runtime: runtime) {
         case let .success(census):
@@ -1253,7 +1291,7 @@ extension AXLogicProElements {
             else { return .failure(failed.error) }
         }
         if let first = matches.first { return .success(.unique(first)) }
-        if findsSlidersByRow, let row = rowSlider(target, in: window, runtime: runtime) { return .success(.unique(row)) }
+        if let row = rowSliders?.find(target, in: window, runtime: runtime) { return .success(.unique(row)) }
         return .success(.none)
     }
 
