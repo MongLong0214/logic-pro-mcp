@@ -37,6 +37,7 @@ def load(name, source=None):
     else:
         module.__file__ = str(SOURCE)
         exec(compile(source, str(SOURCE), "exec"), module.__dict__)
+    module.WORKTREES = tempfile.mkdtemp()
     return module
 
 
@@ -186,6 +187,48 @@ with tempfile.TemporaryDirectory() as scratch:
                     break
                 agent.time.sleep(0.05)
             case("the lease can be released after the orphan finishes", live.release())
+
+with tempfile.TemporaryDirectory() as directory, patch.object(agent, "WORKTREES", directory):
+    attempts, posts, notices = [], [], []
+    version = ("13.1", "7900")
+    tree = Path(agent.plan(version)["worktree"])
+    (tree / ".git").mkdir(parents=True)
+    fault = dict(failed_step="navigate", reason="AXTitle")
+    def fail_navigation(work, out):
+        attempts.append(work["logic"])
+        work["unpublished"] = True
+        return [agent.campaign.result_line("FAIL", dict(locale="en-US", **fault))]
+    def tick(logic=version):
+        return agent.agent(DECLARED, logic, runner=fail_navigation, poster=lambda *args: posts.append(args),
+                           out=notices.append)
+    with patch.object(agent, "git_out", return_value="a" * 40) as head:
+        case("one HOLD for an unchanged failed gate", [tick(), tick(), tick()] == [1, 10, 10]
+             and len(posts) == len(attempts) == 1
+             and sum("HOLD" in line and "navigate: AXTitle" in line for line in notices) == 1)
+        head.return_value = "b" * 40
+        case("a new head retries", tick() == 1 and len(attempts) == 2)
+        binary = tree / ".build/release/LogicProMCP"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"new tool")
+        case("a new tool retries", tick() == 1 and len(attempts) == 3)
+        case("a tool-only retry never reposts the same cause", len(posts) == 2)
+        fault["reason"] = "AXRole"
+        binary.write_bytes(b"next")
+        case("changed reason posts", tick() == 1 and len(posts) == 3)
+        fault["failed_step"] = "census"
+        binary.write_bytes(b"again")
+        case("changed step posts", tick() == 1 and len(posts) == 4)
+        case("another Logic build retries", tick(("13.1", "7901")) == 1 and len(posts) == 5)
+        for _ in range(2):
+            agent.agent(DECLARED, ("13.1", "7901"), runner=Spy().runner,
+                        poster=lambda *args: posts.append(args), out=notices.append)
+        case("recovery posts exactly once", len(posts) == 6 and "RECOVERED" in posts[-1][0][-1])
+
+LOGIC = f"{RELEASE['version']} ({RELEASE['build']})"
+first = passed("ja-JP", atlas="first_reading", result="HOLD").replace("RESULT: PASS", "RESULT: HOLD")
+case("a first reading is a valid HOLD and never a PASS",
+     agent.payload(first, LOGIC) and not agent.payload(passed("ja-JP", atlas="first_reading"), LOGIC))
+
 
 # ---- a real run: lock, runner, post -------------------------------------------------------------------
 spy, lines = Spy(), []
