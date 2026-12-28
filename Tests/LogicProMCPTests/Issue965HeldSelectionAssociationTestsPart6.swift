@@ -2471,7 +2471,8 @@ extension Issue965HeldSelectionAssociationTests {
                     extras: [:], runtime: f.logic(), timing: nil)
             }
             let writes = f.mixerSelectionWrites.map { item in current.firstIndex { CFEqual($0, item) } ?? -1 }
-            #expect(writes == (wrongHeader ? [2, 1] : [2, 0, 3, 1]))
+            // Its own strip and back: a writer needs no other track (13.0.1).
+            #expect(writes == [2, 1])
             guard case .success(let json) = result.result else { Issue.record("Expected State B"); return }
             let body = try #require(sharedJSONObject(json))
             #expect(body["state"] as? String == "B")

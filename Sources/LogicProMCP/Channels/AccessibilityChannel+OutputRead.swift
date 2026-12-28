@@ -2888,6 +2888,19 @@ extension AccessibilityChannel {
                 extras["hint"] = hint
                 return .init(result: .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras)), assignment: nil)
             }
+            // Logic draws the strip again up to 0.6 s after the choice, and a census in the middle of that does not
+            // read. Judge what is there once the old strip is gone or shows the change itself (13.0.1, 12-28).
+            let drawnBy = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1_000)
+            func redrawIsOver() -> Bool {
+                guard let live = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: physical.mixer, runtime: runtime.ax)
+                else { return false }
+                guard live.strips.contains(where: { CFEqual($0, physical.strip) }) else { return true }
+                return request.modeChange == nil
+                    && AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) != protectedSends
+            }
+            while !redrawIsOver(), Date() < drawnBy, !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(max(20, timing.pollIntervalMs)))
+            }
             let contextAfterPress = writerContextCurrent(preservingOriginalLabel: false)
             let observedControl = assignedControl()
             let originalControlCurrent = assigned.flatMap { original in observedControl.map(original.matches) } == true
