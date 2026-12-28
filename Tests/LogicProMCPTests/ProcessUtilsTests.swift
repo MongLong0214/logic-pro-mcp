@@ -372,3 +372,10 @@ private func parseWithoutLiveProcesses(_ output: String) -> pid_t? {
     #expect(ProcessUtils.parseLogicProPID(fromProcessList: "7174 Logic Pro", identity: other) == nil)
     #expect(parseWithoutLiveProcesses("7174 Logic Pro") == 7174)
 }
+
+@Test("A bundle is found from its executable when the launch services have no answer")
+func bundleIDComesFromTheExecutable() {
+    #expect(ProcessUtils.bundleID(ofExecutable: "/System/Applications/Calculator.app/Contents/MacOS/Calculator") == "com.apple.calculator")
+    #expect(ProcessUtils.bundleID(ofExecutable: "/usr/bin/true") == nil)
+    #expect(ProcessUtils.bundleID(ofExecutable: "/System/Applications/Missing.app/Contents/MacOS/Missing") == nil)
+}
