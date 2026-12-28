@@ -5849,8 +5849,14 @@ extension AccessibilityChannel {
                 attempted = true
                 // Use the actual String-valued editor, never the passive header label.
                 // No typing fallback follows an attempted setter or lost ownership.
-                guard AXHelpers.setAttribute(editor, kAXValueAttribute as String, desired as CFTypeRef, runtime: runtime.ax) else {
-                    return refusal("Ordinary rename editor value was attempted but its committed readback is unavailable")
+                // Logic can take the value and answer an error; the editor or the header says which.
+                func valueArrived() -> Bool {
+                    let shown: String? = AXHelpers.getAttribute(editor, kAXValueAttribute as String, runtime: runtime.ax)
+                    return shown?.utf8.elementsEqual(desired.utf8) == true || readHeldName()?.utf8.elementsEqual(desired.utf8) == true
+                }
+                guard AXHelpers.setAttribute(editor, kAXValueAttribute as String, desired as CFTypeRef, runtime: runtime.ax)
+                        || ReadbackPoll.until(bound: 300_000, step: 15_000, confirm: false, check: valueArrived) else {
+                    return refusal("Ordinary rename editor did not take the value")
                 }
                 func committedSetterResult(via: String = "track_menu_ax_set_value_committed") -> ChannelResult {
                     // Logic can commit the String setter and close its editor itself.
@@ -5948,8 +5954,12 @@ extension AccessibilityChannel {
                     return refusal("Rename Return was not acknowledged")
                 }
                 if parent { return committedSetterResult(via: "track_menu_ax_set_value") }
-                guard targetStillHeld(requiringExclusiveSelection: true),
-                      let after = readHeldName(), after.utf8.elementsEqual(desired.utf8) else {
+                // Closing the editor redraws the header: one look right after Return can find neither name (#1688, 13.0.1).
+                guard let after = ControlSelection.Pairing.read(within: 1_000_000, {
+                    guard targetStillHeld(requiringExclusiveSelection: true),
+                          let name = readHeldName(), name.utf8.elementsEqual(desired.utf8) else { return nil as String? }
+                    return name
+                }) else {
                     return refusal("Ordinary rename editor value was attempted but its committed readback is unavailable")
                 }
                 return .success(HonestContract.encodeStateA(extras: [

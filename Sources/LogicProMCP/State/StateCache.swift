@@ -172,6 +172,9 @@ actor StateCache {
             }
             guard rows.count == 1 else { continue }
             let pairs = population.selectionAssociations.filter { $0.strip.matches(source) }
+            // Reading the routing makes Logic draw strips anew and leaves few pairs in that capture (#291, 5 of 31):
+            // a report without a pair for this strip says nothing about it.
+            if pairs.isEmpty { continue }
             guard pairs.count == 1, let pair = pairs.first,
                   population.selectionAssociations.filter({ $0.track.matches(pair.track) }).count == 1 else { return nil }
             if let result, !result.track.matches(pair.track) { return nil }
@@ -199,6 +202,7 @@ actor StateCache {
             }
             guard rows.count == 1 else { continue }
             let pairs = population.selectionAssociations.filter { $0.track.matches(track) }
+            if pairs.isEmpty { continue }
             guard pairs.count == 1, let pair = pairs.first,
                   population.selectionAssociations.filter({ $0.strip.matches(pair.strip) }).count == 1,
                   capture.channelStrips.indices.filter({

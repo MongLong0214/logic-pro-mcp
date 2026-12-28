@@ -181,8 +181,9 @@ enum ControlSelection {
             if beforeKey { Log.info("Toggle key refused: Mixer selected \(mixer.selected), expected [\(index)]", subsystem: "ax") }
             return false
         }
+        let linked = AXLogicProElements.exclusivelySelectedRow(runtime: runtime)?.index == index
         let mapped = AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips,
-            runtime: runtime, requireUniqueMapping: true, allowAll: true) == nil ||
+            runtime: runtime, requireUniqueMapping: true, allowAll: true, provenBySelection: linked) == nil ||
             AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips, runtime: runtime) == nil
         if beforeKey && !mapped { Log.info("Toggle key refused: Mixer layout", subsystem: "ax") }
         return mapped

@@ -425,6 +425,8 @@ actor TargetRegistry {
     }
 
     func bumpProjectEpoch(reason: String = "project_command") {
+        // Every reference issued before is stale from here on; the reason says why, without names or paths.
+        if !bindings.isEmpty { Log.info("Project references expired: \(reason) count=\(bindings.count)", subsystem: "project") }
         epochReason = reason
         descriptorBeforeTopologyChange = nil
         polledDocument = nil

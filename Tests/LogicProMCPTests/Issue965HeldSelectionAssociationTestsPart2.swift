@@ -2278,6 +2278,13 @@ extension Issue965HeldSelectionAssociationTests {
             let found = try #require(await cache.retainedMixerAssociation(
                 reference: ref, source: source, snapshot: await registry.currentSnapshot))
             #expect(found.track.matches(pair.track) && found.strip.matches(source))
+            // #291, 2026-12-28: a look at the tracks alone, before or after, does not take the pair away.
+            let look = try await inspect(f, cache: cache, registry: registry, domains: ["tracks"])
+            let lookID = try #require(look["snapshot_id"] as? String)
+            let looked = try #require(await cache.retainedInspection(id: lookID))
+            #expect(looked.capture.freshPopulation?.selectionAssociations.isEmpty == true)
+            #expect(await cache.retainedMixerAssociation(reference: ref, source: source,
+                snapshot: await registry.currentSnapshot)?.track.matches(pair.track) == true)
             #expect(await cache.retainedMixerAssociation(reference: .init(rawValue: "mix_unissued"),
                 source: source, snapshot: await registry.currentSnapshot) == nil)
             let other = AXMixerStripBinding.Binding(window: source.window, mixer: source.mixer,
