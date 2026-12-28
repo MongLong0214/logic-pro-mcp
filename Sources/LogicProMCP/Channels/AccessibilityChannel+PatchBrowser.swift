@@ -385,7 +385,7 @@ extension AccessibilityChannel {
             guard opened, PatchBrowser(in: window, runtime: runtime.ax) != nil else { return true }
             return await toggle(open: false)
         }
-        guard let browser = opening else {
+        guard var browser = opening else {
             let closed = await close()
             return refuse(.libraryPanelUnavailable, "Logic's Browser did not show its list", ["browser_restored": closed])
         }
@@ -457,10 +457,10 @@ extension AccessibilityChannel {
             return moved && held() && browser.replaces == true &&
                 AXHelpers.getAttribute(wanted, "AXSelected", runtime: ax) as Bool? == false
         }
-        sortedLookup: if let more = sortButton {
+        sortedLookup: if var more = sortButton {
             extras["lookup_method"] = "sorted_name"
             let ax = runtime.ax
-            let table = browser.table
+            var table = browser.table
             let old = before.names[index]
             let categories = browser.categories
             let instrumentControls = categories.filter { AXLocalePolicy.patchBrowserInstruments.matches(browser.description($0)) }
@@ -473,8 +473,24 @@ extension AccessibilityChannel {
             }
             let category = active[0]
             let switched = !CFEqual(instruments, category)
-            let scroll: AXUIElement? = AXHelpers.getAttribute(table, "AXParent", runtime: ax)
-            let bar: AXUIElement? = scroll.flatMap { AXHelpers.getAttribute($0, "AXVerticalScrollBar", runtime: ax) }
+            func scrollBar() -> AXUIElement? {
+                let scroll: AXUIElement? = AXHelpers.getAttribute(table, "AXParent", runtime: ax)
+                return scroll.flatMap { AXHelpers.getAttribute($0, "AXVerticalScrollBar", runtime: ax) }
+            }
+            var bar = scrollBar()
+            /// Logic 13.0.1 builds the More button and the table anew for every category (LB-212). What was held
+            /// is dead then: take both again once two looks agree on them.
+            func renew() async -> Bool {
+                var last: AXUIElement?
+                return await waitForEffect(2) {
+                    guard let fresh = PatchBrowser(in: window, runtime: ax), let button = fresh.more,
+                          ranges.count(fresh.table) > 0 else { last = nil; return false }
+                    defer { last = fresh.table }
+                    guard let last, CFEqual(last, fresh.table) else { return false }
+                    browser = fresh; more = button; table = fresh.table; bar = scrollBar()
+                    return true
+                }
+            }
             func position() -> NSNumber? { bar.flatMap { AXHelpers.getAttribute($0, "AXValue", runtime: ax) } }
             var offset = position()
             if bar != nil, offset == nil {
@@ -504,6 +520,7 @@ extension AccessibilityChannel {
                     _ = browser.press(category)
                 }
                 if !(await waitForEffect(0.4, { PatchBrowser.number(category, runtime: ax) == 1 })) { failed.append("filter") }
+                if switched { _ = await renew() }
                 for chip in chips where browser.filterButtons(chip).isEmpty {
                     guard text(chip), browser.searchText == chip, AXHelpers.performAction(browser.field, "AXConfirm", runtime: ax),
                           await waitForEffect(0.5, { browser.filterButtons(chip).count == 1 && browser.searchText == "" }) else { break }
@@ -551,6 +568,7 @@ extension AccessibilityChannel {
             if switched { _ = browser.press(instruments) }
             guard await waitForEffect(0.5, { PatchBrowser.number(instruments, runtime: ax) == 1 }),
                   browser.chips == [], browser.searchText == "" else { return await stop("Instruments view unavailable") }
+            if switched, !(await renew()) { return await stop("Instruments table unavailable") }
             mark("filters_clear")
             do {
                 saved = try await browser.sort(more, app: app, window: window)
