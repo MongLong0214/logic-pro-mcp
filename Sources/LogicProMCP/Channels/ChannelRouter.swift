@@ -68,6 +68,24 @@ actor ChannelRouter {
     }
 
     private var channels: [ChannelID: any Channel] = [:]
+    private var blockedPID: pid_t?
+    private var blockedReason = "selection_changed"
+    private var logicPID: pid_t? { (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime?.logicProPID() }
+    func invalidateSelection(reason: String = "selection_changed") {
+        blockedPID = logicPID ?? blockedPID ?? -1
+        blockedReason = reason
+    }
+    func confirmSelection(_ result: ChannelResult, index: Int) {
+        guard channelResultIsVerified(result), decodedJSONObject(result.message)?["observed"] as? Int == index else { return }
+        blockedPID = nil
+    }
+    // Paste uses the selected destination. Live MIDI and Record can reach the
+    // selected instrument even when the caller supplied no track.
+    private static let usesCurrentTrack: Set<String> = [
+        "edit.paste", "transport.record", "mmc.record_strobe", "midi.step_input",
+        "midi.send_note", "midi.send_chord", "midi.play_sequence", "midi.send_cc",
+        "midi.send_program_change", "midi.send_pitch_bend", "midi.send_aftertouch"
+    ]
     /// #1692: a continuous wind this router's MCU started. Per router (one per server), so a wind
     /// on one server never changes how another one's Stop runs.
     nonisolated let windState = TransportWindState()
@@ -421,13 +439,25 @@ actor ChannelRouter {
         debugRestriction: DebugOnlyChannel = ChannelRouter.debugOnlyChannel,
         debugPassOperations: Set<String> = ChannelRouter.debugPassOperations
     ) async -> ChannelResult {
+        if let blockedPID, let pid = logicPID, pid != blockedPID { self.blockedPID = nil }
+        if blockedPID != nil, Self.usesCurrentTrack.contains(operation) || Self.bypassReadinessOps.contains(operation) {
+            return .error(HonestContract.encodeStateC(error: .trackSelectionFailed,
+                hint: "Select and verify a track before using the current selection.",
+                extras: ["operation": operation, "reason": blockedReason, "write_attempted": false]))
+        }
         guard let configuredChain = Self.routingTable[operation] else {
             return .error("Unknown operation: \(operation)")
         }
 
         // MCU submission has no delivery acknowledgement. Exclude it before readiness,
         // deferred startup and debug routing for direct writes and saga steps alike.
-        let tableChain = OperationTraceContext.current?.requiresAcknowledgedDelivery == true
+        let mixerSelection = (operation == "track.select" || ControlSelection.fields[operation]?.toggle == true)
+            && (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime?.usesMixerSelection == true
+        if mixerSelection {
+            await OperationTraceContext.record(.routeEvaluated, attributes: [
+                "excluded": "mcu", "reason": "logic_13_mixer_selection", "operation": operation])
+        }
+        let tableChain = mixerSelection || OperationTraceContext.current?.requiresAcknowledgedDelivery == true
             ? configuredChain.filter { $0 != .mcu } : configuredChain
         if configuredChain.isEmpty {
             return Self.emptyChainResult(operation: operation, restriction: debugRestriction)
@@ -697,6 +727,11 @@ actor ChannelRouter {
                     result = await channel.execute(operation: operation, params: params)
                 }
             }
+            if (operation == "track.select" || operation == "track.rename" || ControlSelection.fields[operation]?.toggle == true),
+               let facts = decodedJSONObject(result.message),
+               facts["reason"] as? String == "selection_changed" || facts["selection_error"] as? String == "readback_unavailable" {
+                invalidateSelection(reason: facts["selection_error"] as? String ?? "selection_changed")
+            }
             executedChannelCount += 1
             var completedAttributes = [
                 "channel": channelID.rawValue,
@@ -716,6 +751,7 @@ actor ChannelRouter {
                 // untouched of its own accord, so a refusal is never decorated with another
                 // channel's story.
                 if channelID == .accessibility, operation == "track.select", params["index"] == "0",
+                   (channel as? AccessibilityChannel)?.selectionRuntime?.usesMixerSelection != true,
                    channelResultIsVerified(result), let mcu = channels[.mcu] as? MCUChannel {
                     await mcu.observeAXBankZero()
                 }
