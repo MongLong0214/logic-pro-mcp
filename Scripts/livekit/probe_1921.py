@@ -21,7 +21,7 @@ import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from Scripts import ui_flows as ui
-from Scripts.livekit.recipe_runner import FIXTURE, Live, RowTiming, fill, read_table, unmet, uses_logic13_behavior
+from Scripts.livekit.recipe_runner import FIXTURE, Live, RowTiming, fill, level_db, read_table, unmet, uses_logic13_behavior
 
 
 def require(condition, message):
@@ -113,17 +113,38 @@ def header_space(it):
 
 
 def owned(it):
-    require(it.read_document_count() == 1 and Path(it.osa("get path of front document")).resolve() == it.copy,
-            "lost fixture ownership")
+    count = it.read_document_count()
+    require(count == 1, f"lost fixture ownership: {count} documents open")
+    front = Path(it.osa("get path of front document")).resolve()
+    require(front == it.copy, f"lost fixture ownership: front document is {front.name}")
     require(it.front() == it.L.LOGIC_BUNDLE, "Logic not frontmost")
     return it.window()
+
+
+AX_ATTRIBUTE_UNSUPPORTED = -25205
 
 
 def capabilities(it, element):
     action_rc, names = it.ax.f["AXUIElementCopyActionNames"](element, None)
     set_rc, writable = it.ax.f["AXUIElementIsAttributeSettable"](element, "AXValue", None)
+    # An element with no AXValue attribute answers "unsupported": it cannot be written. Other errors prove nothing.
+    settable = (bool(writable) if set_rc == 0 and writable is not None
+                else False if set_rc == AX_ATTRIBUTE_UNSUPPORTED else None)
     return dict(actions=sorted(names) if action_rc == 0 and names is not None else None,
-                settable=bool(writable) if set_rc == 0 and writable is not None else None, status=[action_rc, set_rc])
+                settable=settable, status=[action_rc, set_rc])
+
+
+def press_roles(rows):
+    """Roles for which the registry plans AXPress; only these need an advertised action list."""
+    actions = ui.registry()["actions"]
+    return {role for key, row in rows.items()
+            if "AXPress" in [p["path"] for p in row["preferred"] + ([row["fallback"]] if row["fallback"] else [])]
+            for role in actions[key]["roles"]}
+
+
+def capability_unknown(node, pressed):
+    """What the registry needs: AXValue settability always, the action list only where AXPress is planned."""
+    return node["settable"] is None or (node["actions"] is None and node["role"] in pressed)
 
 
 def matches(spec, fields):
@@ -327,8 +348,8 @@ def attempt(it, stamp, name, path, resolve, expected, observe):
     owned(it)
     element = resolve()
     before = observe()
-    require(before is not None and before != expected and it.get(element, "AXEnabled") == 1,
-            f"{name} unsafe initial state {before}")
+    require(it.get(element, "AXEnabled") == 1, f"{name} disabled, value {before}")
+    require(before is not None and before != expected, f"{name} unsafe initial state {before}")
     caps = capabilities(it, element)
     if path == "AXPress":
         require(path in (caps["actions"] or []), f"{name} {caps}")
@@ -596,7 +617,7 @@ def trials(rows, todo):
 
 def target_matches(read, params, observed):
     if read == "send0_level":
-        match = re.fullmatch(r"\s*([+-]?\d+(?:\.\d+)?)\s*dB\s*", str(observed).replace("−", "-"))
+        match = re.fullmatch(r"\s*([+-]?\d+(?:\.\d+)?)\s*(?:dB)?\s*", str(observed).replace("−", "-"))
         return bool(match and float(match[1]) == float(params["level_db"]))
     if read == "chords":
         if len(observed) != 1:
@@ -626,7 +647,7 @@ class AtlasLive(Live):
         require(tracks[0] == self.names["track0"] and tracks.count(tracks[0]) == 1, "send owner changed")
         levels = self.read_strip(0, "levels")
         require(len(levels) == len(self.read_strip(0, "sends")) == 1, "ambiguous send")
-        return levels[0]
+        return level_db(levels[0])
 
 
 def recipe_verified(recipe, expected, before, after):
@@ -672,11 +693,11 @@ def retained_readings(previous, current):
             if passed is True and key in current["controls"] and key not in changed}
 
 
-def observe_control(it, key, hits, report):
+def observe_control(it, key, hits, report, pressed):
     readings = Counter((h["role"], tuple(h["actions"] or ()), h["settable"],
                         tuple(h["status"])) for h in hits)
     it.note(census=key, hits=hits)
-    good = bool(hits) and all(h["actions"] is not None and h["settable"] is not None for h in hits)
+    good = bool(hits) and not any(capability_unknown(h, pressed) for h in hits)
     it.atlas_snapshot["readOutcomes"][key] = good
     report("read/" + key, good, str(dict(readings)) if hits else "not exposed in fixture")
 
@@ -976,6 +997,12 @@ def parameter(it, window, spec, locale):
                      else spec.get("description", spec.get("label", "")).rstrip(":") in labels)
             if match:
                 found.extend(e for e in cells if it.get(e, "AXRole") == spec["role"])
+    if len(found) > 1 and spec["role"] == "AXSlider":
+        # A Controls row exposes its slider twice: the control with a display string and a mirror
+        # with the same value and none. Only that exact shape names one target.
+        shown = [e for e in found if it.get(e, "AXValueDescription")]
+        if len(shown) == 1 and len({it.get(e, "AXValue") for e in found}) == 1:
+            found = shown
     if len(found) != 1:
         candidates = [describe(it, e) for e, _ in it.ax.walk(window, 12)
                       if it.get(e, "AXRole") in (spec["role"], "AXStaticText")]
@@ -1032,12 +1059,20 @@ def slider_trial(it, stamp, key, spec):
 
 
 def reopen_fixture(it):
-    owned(it)
-    if it.overlays():
-        it.cleanup([])
-        it.pinned_document = str(it.copy)
+    # One lost window must not fail every later row: close_own proves the full document
+    # inventory is only our copy before it closes anything, and the reopened fixture is
+    # checked by owned() below.
+    try:
         owned(it)
-    require(not it.overlays(), "cannot reset fixture under an overlay")
+        readable = True
+    except RuntimeError:
+        readable = False
+    if readable:
+        if it.overlays():
+            it.cleanup([])
+            it.pinned_document = str(it.copy)
+            owned(it)
+        require(not it.overlays(), "cannot reset fixture under an overlay")
     stop_server(it)
     it.close_own()
     require(it.osa("get count of documents") == "0", "fixture did not close")
@@ -1245,8 +1280,9 @@ def inspect_fixture(it, previous, report, deadline, part, locale, logic):
     it.atlas_snapshot, it.required = current, {}
     report("windows-menus-inspector", all(controls[k] for k in (
         "track_focus", "bounce_project", "mixer_fader", "controlBar/inspectorButton")), f"{len(nodes)} nodes")
+    pressed = press_roles(rows)
     unknown = Counter((c["role"], tuple(c["status"])) for c in nodes
-                      if c["matches"] and (c["actions"] is None or c["settable"] is None))
+                      if c["matches"] and capability_unknown(c, pressed))
     report("capabilities", not unknown, str(unknown) if unknown else "all matched nodes readable")
     errors = [n["error"] for n in nodes if "error" in n]
     if errors:
@@ -1258,7 +1294,7 @@ def inspect_fixture(it, previous, report, deadline, part, locale, logic):
     standalone = registry["controls"].keys() - rows.keys()
     facts = selected | set(partition(standalone, part))
     for key in sorted(facts - current["readOutcomes"].keys()):
-        isolate(it, "read/" + key, lambda: observe_control(it, key, controls[key], report), report)
+        isolate(it, "read/" + key, lambda: observe_control(it, key, controls[key], report, pressed), report)
     if not qualified or locale not in ui.LOCALES:
         report("actions", False, f"{logic} {locale} census only, no writes")
         return

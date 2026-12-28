@@ -3094,7 +3094,8 @@ RunLoop.main.run()
                             and not self.read_playing() and self.read_bar_beat() == target[:2]):
                         continue
                 if refused:
-                    raise RuntimeError(f"preparing with {step['call']} was refused")
+                    raise RuntimeError(f"preparing with {step['call']} was refused: "
+                                       f"{(reply.get('hint') or reply.get('text') or reply.get('error') or '')[:160]}")
 
     @timed
     def edit_undo(self, what, first, limit=4, *, changed_now=False):
