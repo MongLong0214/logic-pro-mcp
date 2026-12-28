@@ -2367,6 +2367,11 @@ RunLoop.main.run()
             if button is not None:
                 self.ax.perform(button, "AXPress")
                 return  # cleanup rechecks the held dialog before any fallback
+            # A plug-in window opened from behind does not answer AXCancel (LB-226).
+            close = None if self.get(window, "AXModal") else self.get(window, "AXCloseButton")
+            if close is not None:
+                self.ax.perform(close, "AXPress")
+                return
         self.ax.perform(window, "AXCancel")
 
     @timed
@@ -3477,8 +3482,10 @@ RunLoop.main.run()
         elif r["op"] == "plugins.undo_parameters_verified":
             back = after == flat_eq and self.read_eq_gain() == flat_eq
         elif what == "eq_gain" and r["undo"]:
-            if not eq_change(before,after,expect["eq_gain"]) or self.read_eq_gain() != after or self.whole() != view:
-                return wrong, ["unproved EQ inverse"], before, after
+            changed, again, now = eq_change(before,after,expect["eq_gain"]), self.read_eq_gain(), self.whole()
+            if not changed or again != after or now != view:
+                differs = [k for k in set(view) | set(now) if view.get(k) != now.get(k)]
+                return wrong, [f"unproved EQ inverse: changed={changed} read_again={again == after} view={differs}"], before, after
             step, = r["undo"]
             inverse, denied = self.call(step["call"], fill(step["params"],self.names))
             back = not denied and inverse.get("state") == "A" and self.settle(what, lambda x:x==before) == before
