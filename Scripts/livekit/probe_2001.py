@@ -227,8 +227,12 @@ def valid_bounce(target):
                 and "48000 Hz" in info.stdout)
 
 
-cases = ("front", "away", "between", "cancel_settings", "cancel_panel", "cancel_named",
-         "cancel_render", "cancel_closed", "unresolved_panel")
+# A bounce takes 2.3 s now, less than this probe needs to see which panel is open. So the disturbance comes at
+# fixed moments, spread over the whole bounce, and every answer has to be right whatever stage it met.
+CANCEL_AT = [round(.1 + .2 * i, 1) for i in range(11)]
+AWAY_AT = [.2, .5, .8]
+cases = ["front", "between", "unresolved_panel", *(f"away@{t}" for t in AWAY_AT), *(f"cancel@{t}" for t in CANCEL_AT)]
+points = ["front", "between", "unresolved_panel", "away", "cancel_stops", "cancel_is_harmless"]
 
 
 def withheld(reply, attached):
@@ -248,9 +252,11 @@ def bounce(it, check):
     logic = it.app()
     read = open_outputs(it.L.logic_pid(), "LPM-")
     remembered = set()
+    outcomes = {"away": [], "cancel": []}
     todo, tries = list(cases), {}
     while todo:
         case = todo.pop(0)
+        kind, _, moment = case.partition("@")
         tries[case] = tries.get(case, 0) + 1
         it.bring(it.L.LOGIC_BUNDLE)
         it.ready()
@@ -309,6 +315,11 @@ def bounce(it, check):
                     response = pool.submit(it.receive, request, 65)
                     while not response.done():
                         pump()
+                        if kind == "away" and time.monotonic() - start >= float(moment) and not logger.isVisible():
+                            logger.makeKeyAndOrderFront_(None)
+                            app.activateIgnoringOtherApps_(True)
+                        if kind == "away" and logger.isVisible() and app.isActive():
+                            active = True
                         windows = it.get(logic, "AXWindows")
                         if not windows:
                             continue
@@ -336,7 +347,7 @@ def bounce(it, check):
                                 if re.fullmatch(r"LPM-[0-9A-Fa-f-]{32,36}", value):
                                     name = value
                                 stage = "named" if name else "panel"
-                            if (case, stage) in (("away", "panel"), ("between", "named")) and not logger.isVisible():
+                            if (case, stage) in (("between", "named"),) and not logger.isVisible():
                                 logger.makeKeyAndOrderFront_(None)
                                 app.activateIgnoringOtherApps_(True)
                             if app.isActive() and logger.isKeyWindow() and it.get(logic, "AXFrontmost") == 0:
@@ -345,7 +356,7 @@ def bounce(it, check):
                             stage = "settings"
                         if opened.is_set():
                             stage = "closed" if closed.is_set() else "render"
-                        if stage and case == "cancel_" + stage and not sent and not response.done():
+                        if kind == "cancel" and time.monotonic() - start >= float(moment) and not sent and not response.done():
                             it.server.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
                                 "params": {"requestId": request, "reason": case}}) + "\n")
                             it.server.stdin.flush()
@@ -370,26 +381,33 @@ def bounce(it, check):
                 attached = (challenge is not None and panel in (it.get(logic, "AXWindows") or [])
                             and challenge in it.ax.children(panel) and editor(it, challenge) == field)
                 ok = withheld(reply, attached) and not files and not seen and not keys
-            elif case.startswith("cancel"):
+            elif kind == "cancel":
                 acknowledged = (message.get("error", {}).get("code") == -32800
                                 or "cancel" in str(reply.get("failure_stage") or reply.get("error")).lower())
-                ok = sent and acknowledged and clean and (valid or not files)
-                if case in ("cancel_render", "cancel_closed"):
-                    ok &= measured and not any(p != target for p in files)
-                if case in ("cancel_settings", "cancel_panel", "cancel_named"):
-                    ok &= not seen and not files
+                stopped = sent and acknowledged and clean and not seen and not files
+                finished = clean and measured and valid and not refused and reply.get("state") == "A"
+                # Once Logic writes, the answer is either the whole file or that it was cancelled and nothing is left.
+                gone = sent and acknowledged and clean and (valid or not files) and not any(p != target for p in files)
+                ok = stopped or finished or gone
+                outcomes["cancel"].append((moment, "stopped" if stopped else "finished" if finished else "gone" if gone else "WRONG"))
+            elif kind == "away":
+                finished = clean and measured and valid and not refused and reply.get("state") == "A"
+                refused_safely = clean and refused and not seen and not files and reply.get("write_attempted") is False
+                ok = active and (finished or refused_safely)
+                outcomes["away"].append((moment, "finished" if finished else "refused" if refused_safely else "WRONG", active))
             else:
                 ok = (clean and measured and valid and not refused and reply.get("state") == "A"
                       and (active if case != "front" else it.front() == it.L.LOGIC_BUNDLE))
             evidence = dict(case=case, name=name, sources=list(map(str, seen)), extra=left, keys=keys, active=active,
                             cancelled=sent, files=list(map(str, files)), valid=valid, sheet=sheet, reply=message)
             it.note(**evidence)
-            # A bounce takes 3 s now. When it was over before the probe could step in, the case is not measured yet.
-            missed = (case.startswith("cancel_") and not sent) or (case in ("away", "between") and not active)
+            missed = case == "between" and not active
             if missed and not ok and valid and clean and tries[case] < 6:
                 todo.insert(0, case)
-            else:
+            elif kind == case:
                 check(case, ok, evidence)
+            elif not ok:
+                it.note(wrong=case)
         finally:
             logger.close()
             it.bring(it.L.LOGIC_BUNDLE)
@@ -403,7 +421,12 @@ def bounce(it, check):
             if response is None or not response.done() or response.exception() is not None:
                 raise RuntimeError("export response unresolved")
             it.export_pending = False
+    away, cancel = outcomes["away"], outcomes["cancel"]
+    it.note(outcomes=outcomes)
+    check("away", len(away) == len(AWAY_AT) and all(a[1] != "WRONG" and a[2] for a in away), away)
+    check("cancel_stops", sum(c[1] == "stopped" for c in cancel) >= 3, cancel)
+    check("cancel_is_harmless", len(cancel) == len(CANCEL_AT) and all(c[1] != "WRONG" for c in cancel), cancel)
 
 
 if __name__ == "__main__":
-    run(bounce, *cases)
+    run(bounce, *points)

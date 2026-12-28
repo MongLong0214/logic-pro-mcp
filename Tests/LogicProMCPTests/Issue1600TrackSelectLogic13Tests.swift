@@ -313,7 +313,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var cancelAttempted = false
     var delayedUntil: Date?
 
-    func foldMixerToolbar(showMode: Bool = false, showFilters: Bool = false, menu: Bool = true) {
+    func foldMixerToolbar(showMode: Bool = false, showFilters: Bool = false, menu: Bool = true, otherRows: [String] = []) {
         let more = b.element(1_600_070)
         b.setAttribute(more, kAXRoleAttribute as String, kAXMenuButtonRole as String)
         b.setChildren(more, [])
@@ -328,7 +328,13 @@ final class Logic13SelectFixture: @unchecked Sendable {
             b.setAttribute(item, "AXMenuItemMarkChar", index == 1 || index >= 3 ? "✓" : "")
             return item
         }
-        b.setChildren(menuRoot, showMode ? Array(items.dropFirst(3)) : items)
+        let others = otherRows.enumerated().map { index, title -> AXUIElement in
+            let item = b.element(1_602_030 + index)
+            b.setRole(item, kAXMenuItemRole as String)
+            b.setAttribute(item, kAXTitleAttribute as String, title)
+            return item
+        }
+        b.setChildren(menuRoot, (showMode ? Array(items.dropFirst(3)) : items) + others)
         var controls: [AXUIElement] = []
         if showMode { controls.append(b.element(1_600_007)) }
         if showFilters { controls.append(b.element(1_600_008)) }
@@ -683,6 +689,16 @@ struct Issue1600TrackSelectLogic13Tests {
         let result = AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
         #expect(result == .mixerRefused("mixer_type_filter_off"))
         #expect(f.events.isEmpty)
+        #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty)
+    }
+
+    /// The narrower the toolbar, the more it folds in. A second row for one type is still no proof.
+    @Test(arguments: [false, true])
+    func rowsThatAreNeitherModeNorTypeAreSkipped(twice: Bool) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.foldMixerToolbar(otherRows: ["Narrow Strips", twice ? "Audio" : "Wide Strips"])
+        let outcome = f.outcome(3)
+        if twice { #expect(outcome != .selected) } else { #expect(outcome == .selected) }
         #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty)
     }
 

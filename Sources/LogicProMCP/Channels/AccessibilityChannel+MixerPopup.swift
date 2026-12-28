@@ -205,6 +205,9 @@ extension AccessibilityChannel {
             var items: [String: AXUIElement] = [:], on: Set<String> = []
             for item in children where !(AXHelpers.getTitle(item, runtime: ax) ?? "").isEmpty {
                 let keys = (MixerView.modes + MixerView.types).filter { $0.label.containsNormalized(AXHelpers.getTitle(item, runtime: ax)) }
+                // The narrower the toolbar, the more it folds into this menu, the strip width too (13.0.1, 15 rows).
+                // Such a row says nothing about modes and types; the complete set of those proves the menu.
+                if keys.isEmpty { continue }
                 guard keys.count == 1, items[keys[0].key] == nil else { return nil }
                 items[keys[0].key] = item
                 // A failed mark read is not evidence that the filter was off.
@@ -278,8 +281,12 @@ extension AccessibilityChannel {
                     }
                 }
                 if state == nil {
-                    let rows = AXHelpers.getChildren(menu, runtime: ax).count
-                    Log.info("Folded Mixer menu not read: timely=\(timely) rows=\(rows)", subsystem: "ax")
+                    let known = AXHelpers.getChildren(menu, runtime: ax).map { item in
+                        let title = AXHelpers.getTitle(item, runtime: ax) ?? ""
+                        return title.isEmpty ? "-" : (MixerView.modes + MixerView.types).filter { $0.label.containsNormalized(title) }
+                            .map(\.key).joined(separator: "+")
+                    }
+                    Log.info("Folded Mixer menu not read: timely=\(timely) mode=\(visibleMode ?? "none") rows=\(known)", subsystem: "ax")
                 }
                 // No new forward effect is admitted here. Cancel only the exact
                 // menu acquired above, even after the mutation deadline.
