@@ -323,6 +323,14 @@ def peer_evidence(it, index):
                 windows=[it.get(w, "AXTitle") for w in it.get(it.app(), "AXWindows") or []])
 
 
+def mixer_state(it):
+    area = it.mixer_area()
+    rows = [row for _, row in it.named_strips(area)]
+    unnamed = [i for i, row in enumerate(rows) for group in it.ax.children(row)
+               if it.get(group, "AXRole") == "AXGroup" and it.L.matches(it.get(group, "AXDescription"), "audioPluginSlotLabel")]
+    return dict(viewport=it.ax.frame(area), frames=[it.ax.frame(row) for row in rows], unnamed=unnamed)
+
+
 def exercise(it, point, target):
     if point == "undo-stale":
         expected = it.read_tracks()
@@ -350,10 +358,12 @@ def exercise(it, point, target):
     incoming = it.out / "server.stderr"
     lcd_mark = incoming.stat().st_size
     old = list(it.get(it.app(), "AXWindows") or [])
+    mixer = [mixer_state(it)]
     reply, refused = it.call("plugins.set_param_verified", dict(
         track=target, insert=0, plugin="Channel EQ", param="peak_1_gain",
         unit="mcu_raw_ax_value", value=wanted, mode="duplicate_applyback", project_expected_path=str(it.copy)))
     time.sleep(.5)
+    mixer.append(mixer_state(it))
     wire = [line[4:] for line in it.read_midi_in(surface=True)[mark:]]
     pots = [m for m in wire if m.startswith("B01")]
     restored = selection(it) == ([start], [names[start]])
@@ -404,7 +414,10 @@ def exercise(it, point, target):
     if point == "undo-stale":
         seen["stale_reproduced"] = len(banks) == 2 and banks[1][2] == moved[target][:6] != names[target][:6]
         ok = ok and seen["stale_reproduced"]
+    # Inserts of a strip Logic has not drawn yet are unnamed. The reply owns up to a Mixer left elsewhere.
+    seen["mixer"], seen["scroll_restored"] = mixer, reply.get("mixer_scroll_restored")
     it.note(point=point, **seen)
+    ok = ok and (mixer[0]["frames"] == mixer[1]["frames"] or reply.get("mixer_scroll_restored") is False)
     return ok and expected == after and restored and it.read_tracks() == names and it.listener.poll() is None, seen
 
 

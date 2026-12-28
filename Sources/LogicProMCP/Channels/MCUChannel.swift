@@ -308,6 +308,8 @@ actor MCUChannel: Channel {
         stripNames: @escaping @Sendable () -> [Int: String]? = { nil },
         selectBinding: (@Sendable (Int) async -> SelectBinding?)? = nil,
         pluginTarget: @escaping @Sendable (Int, String, Int) -> PluginTarget? = PluginTarget.live,
+        // Scrolls Logic's Mixer, so only the server passes the live one.
+        drawMixer: @escaping @Sendable (String) async -> AccessibilityChannel.MixerDraw? = { _ in nil },
         mmcSend: (@Sendable ([UInt8]) async -> Bool)? = nil,
         sleep: @escaping @Sendable (Duration) async -> Void = { duration in
             try? await Task.sleep(for: duration)
@@ -316,6 +318,7 @@ actor MCUChannel: Channel {
         self.selectBinding = selectBinding
         self.stripNames = stripNames
         self.pluginTarget = pluginTarget
+        self.drawMixer = drawMixer
         self.mmcSend = mmcSend
         self.transport = transport
         self.cache = cache
@@ -1309,6 +1312,23 @@ actor MCUChannel: Channel {
             })
         }
 
+        /// Gives every strip of this project's Mixer the insert names the peer scan needs.
+        static func draw(path: String) async -> AccessibilityChannel.MixerDraw? {
+            guard let mixer = AccessibilityChannel.mixerWithoutRevealForInventory(
+                runtime: .production, revealRequested: false)?.mixer else { return nil }
+            return await AccessibilityChannel.drawMixerStrips(mixer, unread: {
+                AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer)?.strips.contains { strip in
+                    AccessibilityChannel.verifiedInsertSlots(in: strip, runtime: .production)?.contains {
+                        $0.readStatus == .occupiedUnreadable || $0.readStatus == .unclassified
+                    } == true
+                } == true
+            }, permitted: { homeward in
+                guard let live = await AccessibilityChannel.liveFrontDocumentPath(),
+                      AppleScriptChannel.projectPathsMatch(path, live) else { return false }
+                return homeward || (ChannelRouter.mcuUsePermitted && OperationTraceContext.canPrepareMenu)
+            }, runtime: .production)
+        }
+
         /// The peer's Channel EQ, nil only when every insert is known not to be one. The
         /// surface names no track on its EQ page: an unnamed insert could be the EQ it edits
         /// with the same gain, so it refuses.
@@ -1513,6 +1533,14 @@ actor MCUChannel: Channel {
     private var stripLCD = PluginRedraw()
     private var redraw: PluginRedraw?
     private let pluginTarget: @Sendable (Int, String, Int) -> PluginTarget?
+    private let drawMixer: @Sendable (String) async -> AccessibilityChannel.MixerDraw?
+    private var mixerDraw: AccessibilityChannel.MixerDraw?
+
+    private func drawUnreadStrips(_ path: String) async {
+        guard ChannelRouter.mcuUsePermitted, let draw = await drawMixer(path) else { return }
+        mixerDraw = .init(before: mixerDraw?.before ?? draw.before, after: draw.after,
+                          restored: draw.restored && mixerDraw?.restored != false)
+    }
     static let pluginUnit = "mcu_raw_ax_value"
     static let eqPage = ["LoCutS", "LoShGa", "Pea1Ga", "Pea2Ga", "Pea3Ga", "Pea4Ga", "HiShGa", "HiCutS"]
 
@@ -1558,14 +1586,17 @@ actor MCUChannel: Channel {
         }
 
         return await withBankExclusion {
+            self.mixerDraw = nil
+            await self.drawUnreadStrips(path)
             guard let select = self.axReadback?.selectTrack, let original = await self.axReadback?.readSelectedTrack(),
                   let target = self.pluginTarget(track, path, original),
                   await target.front(), await target.originalSelected(),
                   params["expected_track_name"] == nil || params["expected_track_name"] == target.name else {
-                return Self.pluginRefusal("Cannot bind the track and unique Channel EQ insert in the expected project")
+                return Self.pluginRefusal("Cannot bind the track and unique Channel EQ insert in the expected project",
+                                          extras: self.mixerDraw?.fields ?? [:])
             }
             var landing: Membership?
-            let result = await self.editEQ(track: track, target: target, value: value, select: select, landing: &landing)
+            let result = await self.editEQ(track: track, path: path, target: target, value: value, select: select, landing: &landing)
             let moved = self.redraw != nil
             self.redraw = nil
             var restored = false
@@ -1593,6 +1624,7 @@ actor MCUChannel: Channel {
             guard var body = decodedJSONObject(result.message) else { return result }
             body["selection_restored"] = restored
             body["selection_before"] = original
+            body.merge(self.mixerDraw?.fields ?? [:]) { _, new in new }
             if !restored, moved, landing != Membership(headers: [track], strips: [target.mixerPosition]) {
                 let now = await target.membership()
                 for key in ["success", "verified", "state", "reason", "error"] { body.removeValue(forKey: key) }
@@ -1605,16 +1637,18 @@ actor MCUChannel: Channel {
         }
     }
 
-    private static func pluginRefusal(_ reason: String, peerPosition: Int? = nil) -> ChannelResult {
+    private static func pluginRefusal(_ reason: String, peerPosition: Int? = nil,
+                                      extras: [String: Any] = [:]) -> ChannelResult {
         var fields: [String: Any] = [
             "operation": "logic_plugins.set_param_verified", "channel": "MCU",
             "hint": reason, "write_attempted": false,
         ]
+        fields.merge(extras) { _, new in new }
         if let peerPosition { fields["peer_mixer_index"] = peerPosition }
         return .error(HonestContract.encodeV2StateC(error: .targetIdentityMismatch, extras: fields))
     }
 
-    private func editEQ(track: Int, target: PluginTarget, value: Double,
+    private func editEQ(track: Int, path: String, target: PluginTarget, value: Double,
                         select: @Sendable (Int) async -> ChannelResult, landing: inout Membership?) async -> ChannelResult {
         // Always force a real selection transition, even on a repeat request.
         let anchor = track == 0 ? 1 : 0
@@ -1732,6 +1766,8 @@ actor MCUChannel: Channel {
         guard await target.front(), ChannelRouter.mcuUsePermitted else {
             return Self.pluginRefusal("Front document or MCU permission changed before peer scan")
         }
+        // Selection can rebuild a Mixer row (LB-172), and a rebuilt row out of view has no names.
+        await drawUnreadStrips(path)
         let peers: [Double]
         do {
             peers = try await target.peers(before)

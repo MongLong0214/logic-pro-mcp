@@ -652,6 +652,7 @@ actor LogicProServer {
             transport: mcuTransport, cache: cache, axReadback: mcuAXReadback,
             stripNames: { AXLogicProElements.trackNames() },
             selectBinding: MCUChannel.SelectBinding.live,
+            drawMixer: { await MCUChannel.PluginTarget.draw(path: $0) },
             mmcSend: { bytes in
                 do { try await midiEngine.sendSysEx(bytes); return true } catch { return false }
             }
