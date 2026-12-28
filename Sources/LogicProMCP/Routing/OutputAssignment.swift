@@ -114,6 +114,15 @@ enum OutputAssignment: Equatable, Sendable {
         return number
     }
 
+    /// The strip Logic names behind a bus in an outgoing menu (`Bus 1 → Session Room`): the one
+    /// whose input reads that bus. nil when the entry names none.
+    static func busReader(ofMenuItemTitle title: String) -> String? {
+        let parts = title.split(separator: "\u{2192}", maxSplits: 1, omittingEmptySubsequences: false)
+        guard parts.count == 2, busNumber(ofMenuItemTitle: title) != nil else { return nil }
+        let name = parts[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        return name.isEmpty ? nil : name
+    }
+
     /// Recognizable routing titles still compete even when their number is out of domain.
     static func isBusMenuItemTitle(_ title: String, receiverArrow: Character = "\u{2192}") -> Bool {
         classifiedMenuBusNumber(title, receiverArrow: receiverArrow) != nil

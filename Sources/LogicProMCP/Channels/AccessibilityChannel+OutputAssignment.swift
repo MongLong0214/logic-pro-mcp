@@ -1280,10 +1280,12 @@ extension AccessibilityChannel {
     static func currentOutputMenuAssignment(
         in root: AXUIElement, runtime: AXHelpers.Runtime,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
-        observingBusNumbers: (([Int]) -> Void)? = nil
+        observingBusNumbers: (([Int]) -> Void)? = nil,
+        observingBusReaders: (([Int: String]) -> Void)? = nil
     ) -> OutputAssignment? {
         currentRoutingMenuAssignment(in: root, runtime: runtime, inputBusOnly: false,
-            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
+            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers,
+            observingBusReaders: observingBusReaders)
     }
 
     enum SendMode: String, Sendable, CaseIterable {
@@ -1432,7 +1434,8 @@ extension AccessibilityChannel {
         in root: AXUIElement, runtime: AXHelpers.Runtime, inputBusOnly: Bool,
         observingUnmarkedMenu: (() -> Void)? = nil,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
-        observingBusNumbers: (([Int]) -> Void)? = nil
+        observingBusNumbers: (([Int]) -> Void)? = nil,
+        observingBusReaders: (([Int: String]) -> Void)? = nil
     ) -> OutputAssignment? {
         if inputBusOnly {
             guard case .bus(let number)? = currentInputMenuAssignment(in: root, runtime: runtime) else { return nil }
@@ -1448,7 +1451,8 @@ extension AccessibilityChannel {
         return checkedRoutingMenuAssignment(in: root, runtime: runtime, isInput: false, neutral: .noOutput,
             destination: destination, isBus: { if case .bus = $0 { return true }; return false },
             observingUnmarkedMenu: observingUnmarkedMenu,
-            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
+            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers,
+            observingBusReaders: observingBusReaders)
     }
 
     private static func checkedRoutingMenuAssignment<Assignment: Equatable>(
@@ -1456,7 +1460,8 @@ extension AccessibilityChannel {
         destination: (String) -> Assignment?, isBus: (Assignment) -> Bool,
         observingUnmarkedMenu: (() -> Void)? = nil,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
-        observingBusNumbers: (([Int]) -> Void)? = nil
+        observingBusNumbers: (([Int]) -> Void)? = nil,
+        observingBusReaders: (([Int: String]) -> Void)? = nil
     ) -> Assignment? {
         let receiverArrow: Character = isInput ? "←" : "→"
         func mark(_ item: AXUIElement) -> String? {
@@ -1505,6 +1510,7 @@ extension AccessibilityChannel {
             }
         }
         var observedBusNumbers: [Int]?
+        var observedBusReaders: [Int: String] = [:]
         for (title,menu) in branches {
             guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime, readingMarks: true) else { return nil }
             var busNumbers: [Int]?
@@ -1519,6 +1525,9 @@ extension AccessibilityChannel {
                 // withheld without erasing an independently checked assignment.
                 if !numbers.isEmpty, numbers.count == leaves.count, Set(numbers).count == numbers.count {
                     observedBusNumbers = numbers.sorted()
+                    for (number, leaf) in zip(numbers, leaves) {
+                        observedBusReaders[number] = OutputAssignment.busReader(ofMenuItemTitle: leaf.title)
+                    }
                     busNumbers = numbers
                 }
             }
@@ -1552,7 +1561,10 @@ extension AccessibilityChannel {
         }
         let agrees = current == neutral ? checkedLeaves.isEmpty : checkedLeaves.count == 1 && checkedLeaves.first == current
         guard agrees else { return nil }
-        if let observedBusNumbers { observingBusNumbers?(observedBusNumbers) }
+        if let observedBusNumbers {
+            observingBusNumbers?(observedBusNumbers)
+            observingBusReaders?(observedBusReaders)
+        }
         return current
     }
 
