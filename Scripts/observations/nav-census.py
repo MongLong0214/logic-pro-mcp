@@ -16,7 +16,7 @@ operations -- a menu item pressed -- and never by a coordinate, a typed characte
               stops at once, files nothing, and exits 3 -- a navigation that cannot be undone is not a census.
 
 A step whose menu item the locale's census cannot resolve (or resolves twice) is reported as UNRESOLVED and
-skipped; the label it would have measured stays unmeasured, and that is the honest answer. With `--write` the
+blocks the whole plan before any press. With `--write` the
 rows are filed as a `navigation` census through `label-census.py ingest` (records, evidence, canon citations).
 
 Exit: 0 every requested step was read and restored, 10 partial readings, 2 a precondition failed,
@@ -123,14 +123,23 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
     """Run every step; return `(rows, reports, ok)`. Stops at the first step that was not undone."""
     rows, reports = [], []
     plan = evidence.selected_plan(plan, only)
+    resolved = []
     for step in plan["steps"]:
         spec, why = open_spec(step, census, labels, plan.get("menu_titles"))
         action = {"id": step["id"], "surface": step["surface"], "plan": step, "target": spec}
         if spec is None:
             reports.append(dict(action, status="UNRESOLVED", rows=0))
             out(f"  UNRESOLVED {step['id']}: {why}")
-            continue
+        else:
+            resolved.append((step, spec, action))
+    if reports:
+        return [], reports, False
+    for step, spec, action in resolved:
         result = run_step(binary, spec, scratch, fixture, runner)
+        for gap in result.get("gaps", []):
+            out(f"  GAP {step['id']}: {gap}")
+        if result.get("closed_by"):
+            out(f"  {step['id']} closed_by={result['closed_by']} restored={result['restored']}")
         opened = result.get("opened") is True and not result.get("error")
         status = "OPENED" if opened else "NOT OPENED"
         if opened and result["census"] and not evidence.matched_surface(
@@ -150,6 +159,9 @@ def run(locale, plan, census, labels, binary, scratch, only=None, fixture=FIXTUR
                 f"after={json.dumps(result.get('windows_after'), ensure_ascii=False)} "
                 f"closed_by={json.dumps(result.get('closed_by'), ensure_ascii=False)}")
             return rows, reports, False
+        if spec["open"].get("deferredTitle") and result.get("error") == "Menu command unavailable":
+            report["status"] = "UNRESOLVED"
+            return [], reports, False
         if opened:
             rows.extend(dict(row, step=step["id"]) for row in readings)
     return rows, reports, True
@@ -251,6 +263,9 @@ def _run_navigation_plan(args, plan):
             print(f"PRECONDITION: {exc}")
             return 2
     if not ok:
+        if any(report["status"] == "UNRESOLVED" for report in reports):
+            print("PRECONDITION: unresolved navigation plan, nothing filed")
+            return 2
         print("A STEP WAS NOT UNDONE: nothing is filed. Restore Logic by hand before anything else runs.")
         return 3
     fields = ("id", "surface", "plan", "target", "status", "rows", "restored", "project_untouched",
