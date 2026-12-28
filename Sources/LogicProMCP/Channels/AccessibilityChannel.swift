@@ -534,7 +534,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
            let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
                 expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true) {
             association = candidate
             readFocusScope?.retainAssociation(candidate)
         }
@@ -573,7 +573,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                    request.domains.contains(.associations), !stop(), await navigationReferenceIsCurrent(),
                    let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
                        expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                       allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
+                       allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true) {
                     association = candidate
                     readFocusScope?.retainAssociation(candidate)
                 }

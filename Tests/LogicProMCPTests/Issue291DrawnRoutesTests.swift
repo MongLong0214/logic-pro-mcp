@@ -134,6 +134,40 @@ struct Issue291DrawnRoutesTests {
         #expect(!Channel.hiddenStripLacksRoute(in: m.f.mixer, runtime: ax))
     }
 
+    /// 13.0.1, 12-29: after tracks.select and a scroll of the Mixer the focus stood on the Mixer's own group. The
+    /// inspection of the selection took that group's nine children for the strips and found no pair for the track.
+    @Test("The selection is inspected also while the Mixer's own group holds the focus")
+    func selectionIsReadWithTheFocusOnTheMixerGroup() async throws {
+        let f = try Fixture(withViewport: true), b = f.builder
+        let pane = b.element(2_911_500), toolbar = b.element(2_911_501)
+        for group in [pane, toolbar] {
+            b.setRole(group, kAXGroupRole as String)
+            b.setAttribute(group, kAXDescriptionAttribute as String, "Mixer")
+            b.setAttribute(group, kAXWindowAttribute as String, f.window)
+        }
+        b.setRole(f.mixer, kAXLayoutAreaRole as String); b.setAttribute(f.mixer, kAXDescriptionAttribute as String, "Mixer")
+        b.setChildren(toolbar, []); b.setChildren(pane, [toolbar, f.mixer])
+        b.setChildren(f.window, [f.rail, pane, b.element(1_965_720), f.scroll])
+        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, pane)
+        f.routingRead = { element, attribute in
+            if CFEqual(element, f.app), attribute == kAXFocusedUIElementAttribute as String {
+                f.builder.setAttribute(f.app, attribute, pane)
+            }
+        }
+        f.routingReadResult = { element, attribute in
+            CFEqual(element, pane) && ["AXValue", "AXSelectedText", "AXNumberOfCharacters", "AXInsertionPointLineNumber"].contains(attribute)
+                ? .failure(.init(raw: AXError.attributeUnsupported.rawValue)) : nil
+        }
+        f.selectionKeepsPassiveRailFocus = true
+        let fresh = try await Self.owned {
+            try await f.channel().readFreshSessionPopulation(
+                request: .init(scope: .selection, domains: [.tracks, .strips, .associations], allowUINavigation: true),
+                fileReader: .unavailable, stoppingWhen: { false })
+        }
+        #expect(!fresh.selectionAssociations.isEmpty)
+        #expect(fresh.selectionAssociations.allSatisfy { pair in f.strips.contains { CFEqual($0, pair.strip.strip) } })
+    }
+
     @Test("The caption of an undrawn output slot is no destination",
           arguments: [("output", true), ("Output", true), ("Output 3-4", false), ("Stereo Out", false), ("Bus 1", false)])
     func genericCaption(label: String, generic: Bool) {
