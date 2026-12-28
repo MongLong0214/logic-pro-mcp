@@ -21,7 +21,9 @@ import Foundation
 /// front of a key, the poll that settles a selection, the custody read in front of a write and the
 /// verification all run under `TrackRailSession.fresh`, or outside any region, and walk. Only a
 /// rail found by the group predicate, the shape Logic 12 and 13 expose, is held. Nothing is kept
-/// after the region returns.
+/// after the region returns. An explicit selection command has a separate
+/// scope below. Its fresh reads renew both directions of every owner link
+/// before enumerating the current rows or strips.
 final class TrackRailSession: @unchecked Sendable {
     @TaskLocal static var current: TrackRailSession?
 
@@ -33,6 +35,49 @@ final class TrackRailSession: @unchecked Sendable {
 
     private let lock = NSLock()
     private var held: Held?
+    // Selection alone keeps the owners across fresh reads. Never retain their
+    // child lists or selection bits. Other operations still rediscover on fresh.
+    @TaskLocal static var selection: TrackRailSession?
+    private var mixer: Held?
+    private var selected: ControlSelection.Pairing?
+    var pairing: ControlSelection.Pairing? {
+        get { lock.withLock { selected } }
+        set { lock.withLock { selected = newValue } }
+    }
+
+    func holdMixer(_ group: AXUIElement, window: AXUIElement, runtime: AXLogicProElements.Runtime) {
+        guard case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              !document.isEmpty else { return }
+        lock.withLock { mixer = Held(window: window, group: group, document: document) }
+    }
+
+    func provenMixer(in window: AXUIElement, runtime: AXLogicProElements.Runtime) -> AXUIElement? {
+        guard let owner = lock.withLock({ mixer }) else { return nil }
+        guard !AXHelpers.walkStopped, CFEqual(owner.window, window),
+              case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime),
+              document.utf8.elementsEqual(owner.document.utf8),
+              let role = AXHelpers.getRole(owner.group, runtime: runtime.ax),
+              [kAXGroupRole as String, kAXLayoutAreaRole as String, kAXScrollAreaRole as String].contains(role),
+              AXLogicProElements.isMixerNamedElement(owner.group, runtime: runtime.ax),
+              linked(owner.group, to: window, runtime: runtime) else {
+            lock.withLock { mixer = nil }
+            return nil
+        }
+        return owner.group
+    }
+
+    // A retired AX object may still name its parent. Check membership too.
+    private func linked(_ group: AXUIElement, to window: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
+        var child = group
+        for _ in 0..<Self.maximumAncestorDepth {
+            guard let parent: AXUIElement = AXHelpers.getAttribute(child, kAXParentAttribute, runtime: runtime.ax),
+                  case .success(let children) = AXHelpers.childrenResult(parent, runtime: runtime.ax),
+                  children.filter({ CFEqual($0, child) }).count == 1 else { return false }
+            if CFEqual(parent, window) { return true }
+            child = parent
+        }
+        return false
+    }
 
     /// Bound on the parent chain that ties the rail to its window.
     static let maximumAncestorDepth = 24
@@ -55,7 +100,7 @@ final class TrackRailSession: @unchecked Sendable {
         lock.withLock { held = Held(window: window, group: group, document: document) }
     }
 
-    /// Run `operation` with no session: every rail lookup inside it walks for the rail.
+    /// Drop the preparatory session. A selection command still renews its held owner.
     static func fresh<T>(_ operation: () throws -> T) rethrows -> T {
         try $current.withValue(nil, operation: operation)
     }
@@ -70,7 +115,8 @@ final class TrackRailSession: @unchecked Sendable {
                 window, runtime: runtime),
               document == current.document,
               AXHelpers.getRole(current.group, runtime: runtime.ax) == (kAXGroupRole as String),
-              Self.isAttached(current.group, under: window, runtime: runtime),
+              (Self.selection === self ? linked(current.group, to: window, runtime: runtime)
+                  : Self.isAttached(current.group, under: window, runtime: runtime)),
               AXLogicProElements.isTrackHeadersGroup(current.group, runtime: runtime.ax) else {
             lock.withLock { held = nil }
             return nil

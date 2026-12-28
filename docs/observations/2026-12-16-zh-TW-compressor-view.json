@@ -33,12 +33,12 @@
   "conclusion": "The Compressor View button and its child menu identify the switcher and both choices in this locale.",
   "limits": [
     "Parameter enumeration returned readback_unavailable. The button and both menu entries were visible independently of the table.",
-    "Compressor identifies the editor by its stock plug-in label. The window path substitutes that label for the project-specific track title."
+    "Compressor identifies the editor by its stock plug-in label. The window path substitutes that label for the project-specific track title.",
+    "Taken on Logic 13.0, whose text table said 控制 at PluginWindow_Controls. Logic 13.0.1 ships another value there, and the index describes 13.0.1, so this record no longer cites that row. The reading itself is unchanged."
   ],
   "supersedes": null,
   "canon": [
     {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/zh_TW/view#value", "value": "顯示方式", "used_for": "Observed pluginWindowViewSwitcher in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}},
-    {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/zh_TW/PluginWindow_Controls#value", "value": "控制", "used_for": "Observed pluginWindowControlsViewMenuItem in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}},
     {"ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/zh_TW/PluginWindow_Editor#value", "value": "編輯程式", "used_for": "Observed pluginWindowEditorViewMenuItem in the Compressor View menu", "binding": {"kind": "record", "field": "observations"}}
   ],
   "evidence": [

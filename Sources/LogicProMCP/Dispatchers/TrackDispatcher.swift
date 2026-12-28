@@ -102,10 +102,14 @@ struct TrackDispatcher: OperationTraceDispatching {
         liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil
     ) async -> CallTool.Result {
         let needsSelection = ["rename", "delete", "duplicate", "set_instrument"].contains(command)
-        return await ControlSelection.withSelectionLoan(enabled: needsSelection) {
-            await dispatchTrack(command: command, params: params, router: router, cache: cache,
-                                targetRegistry: targetRegistry, dialogPresent: dialogPresent,
-                                liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms)
+        let logic = (await router.channel(.accessibility) as? AccessibilityChannel)?.selectionRuntime
+        let selecting = ["select", "rename", "mute", "solo", "arm", "arm_only"].contains(command) && logic?.usesMixerSelection == true
+        return await TrackRailSession.$selection.withValue(selecting ? TrackRailSession() : nil) {
+            await ControlSelection.withSelectionLoan(enabled: needsSelection || (selecting && command == "arm_only")) {
+                await dispatchTrack(command: command, params: params, router: router, cache: cache,
+                                    targetRegistry: targetRegistry, dialogPresent: dialogPresent,
+                                    liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms)
+            }
         }
     }
 
@@ -163,10 +167,19 @@ struct TrackDispatcher: OperationTraceDispatching {
                 ) {
                 case .success(let resolved):
                     let traceID = await startTraceIfEnabled(command: command)
-                    let result = await selectBoundTrack(
+                    var result = await selectBoundTrack(
                         index: resolved.index, boundName: resolved.binding?.descriptor.trackName,
                         router: router, liveTrackNames: liveTrackNames, traceID: traceID
                     )
+                    if let binding = resolved.binding, liveTrackNames != nil,
+                       binding.physicalTrack.map({ $0.currentIndex() == resolved.index }) != false,
+                       let current = await targetRegistry?.resolve(binding.reference),
+                       current.observedFingerprint == binding.observedFingerprint, current.descriptor == binding.descriptor {
+                        await router.confirmSelection(result, index: resolved.index)
+                    } else if let session = TrackRailSession.selection, channelResultIsVerified(result) {
+                        await router.invalidateSelection()
+                        result = session.pairing?.changed(true) ?? ControlSelection.unreadable(resolved.index)
+                    }
                     return await finalizeTrace(
                         TargetRefResolver.addEvidence(
                             resolved.reference,
@@ -199,6 +212,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                         params: ["index": String(index)]
                     )
                 }
+                await router.confirmSelection(result, index: index)
                 return await finalizeTrace(toolTextResult(result), traceID: traceID)
             }
             let name = stringParam(params, "name")
@@ -243,6 +257,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                         index: track.key, boundName: track.value,
                         router: router, liveTrackNames: liveTrackNames, traceID: traceID
                     )
+                    await router.confirmSelection(result, index: track.key)
                     return await finalizeTrace(toolTextResult(result), traceID: traceID)
                 }
                 return toolStateCResult(
@@ -550,11 +565,14 @@ struct TrackDispatcher: OperationTraceDispatching {
                let header = physical?.header ?? AXLogicProElements.findTrackHeader(at: index, runtime: logic),
                (exactBefore ?? AccessibilityChannel.nameBeforeRename(header, runtime: logic))?.utf8.elementsEqual(name.utf8) != true,
                params["expected_name"] == nil || AccessibilityChannel.selectionIsExclusive(index: index, runtime: logic),
-               AccessibilityChannel.isNotSelectedAlone(header, runtime: logic) {
+               logic.usesMixerSelection || AccessibilityChannel.isNotSelectedAlone(header, runtime: logic) {
                 let selection = await withWriteBoundaryArmed(traceID) {
                     await router.route(operation: "track.select", params: ["index": String(index)])
                 }
                 guard channelResultIsVerified(selection) else {
+                    if logic.usesMixerSelection {
+                        return await finalizeTrace(toolTextResult(selection.message, isError: true), traceID: traceID)
+                    }
                     return await finalizeTrace(toolStateCResult(.trackSelectionFailed,
                         hint: "Select or a readable Mixer could not confirm the track alone. No name was written.",
                         extras: ["select_response": selection.message, "write_attempted": false]), traceID: traceID)
@@ -866,6 +884,9 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             // The sweep decides from these live values. A row whose name or arm state did not
             // read is never sent a disarm and keeps the result out of State A (unverifiedDisarm).
+            if TrackRailSession.selection != nil, inventory.contains(where: { $0.name == nil || $0.isArmed == nil }) {
+                return await finalizeTrace(toolTextResult(ControlSelection.unreadable(index)), traceID: traceID)
+            }
             let tracks: [TrackState] = inventory.enumerated().map { offset, row in
                 var track = TrackState(id: offset, name: row.name ?? "", type: .unknown)
                 track.isArmed = row.name == nil ? nil : row.isArmed
@@ -884,8 +905,10 @@ struct TrackDispatcher: OperationTraceDispatching {
                 var failedDisarm: [Int] = []
                 func setArm(_ target: Int, enabled: Bool) async -> ChannelResult {
                     let result = await ControlSelection.$armSweep.withValue(sweep) {
-                        await router.route(operation: "track.set_arm",
-                            params: ["index": String(target), "enabled": String(enabled)])
+                        await ControlSelection.$armTargets.withValue(tracks.filter { $0.isArmed != false || $0.id == index }.map(\.id)) {
+                            await router.route(operation: "track.set_arm",
+                                params: ["index": String(target), "enabled": String(enabled)])
+                        }
                     }
                     guard sweep.selectionLost else { return result }
                     var facts = trackArmEnvelope(result) ?? [:]
@@ -909,7 +932,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                     } else {
                         unverifiedDisarm.append(t.id)
                     }
-                    if armSelectionFailure(r) != nil {
+                    if armSelectionFailure(r) != nil || (TrackRailSession.selection != nil && !trackToggleResultIsVerified(r)) {
                         return (disarmed, unverifiedDisarm, failedDisarm, false, r)
                     }
                 }
@@ -924,6 +947,34 @@ struct TrackDispatcher: OperationTraceDispatching {
             let regions = sweep.regions.finish()
             var armResult = armSequence.armResult
             var observations: [String: Any] = [:]
+            if TrackRailSession.selection != nil {
+                observations["disarmed"] = disarmed
+                observations["failedDisarm"] = failedDisarm
+                observations["unverifiedDisarm"] = unverifiedDisarm
+                observations["target_attempted"] = armSequence.targetAttempted
+                if !disarmed.isEmpty || !unverifiedDisarm.isEmpty { observations["write_attempted"] = true }
+                if let pair = TrackRailSession.selection?.pairing,
+                   regions["selection_restored"] == false || !pair.atHome {
+                    let failure = pair.changed(true, restoring: true)
+                    await router.invalidateSelection(reason: decodedJSONObject(failure.message)?["reason"] as? String ?? "readback_unavailable")
+                    armResult = AccessibilityChannel.mergingInventoryExtras(["edit_response": armResult.message], into: failure)
+                }
+                let rows = liveTrackArms?()
+                let armed = rows.map { list in list.indices.filter { list[$0].isArmed == true } }
+                observations["armed_now"] = armed as Any? ?? NSNull()
+                if !armSequence.targetAttempted || !trackToggleResultIsVerified(armResult) {
+                    observations["success"] = false
+                    return await finalizeTrace(toolTextResult(AccessibilityChannel.mergingInventoryExtras(observations, into: armResult).message,
+                        isError: true), traceID: traceID)
+                }
+                guard let rows, rows.count == inventory.count, armed == [index],
+                      rows.indices.allSatisfy({ rows[$0].isArmed != nil && rows[$0].name != nil && rows[$0].name == inventory[$0].name })
+                else {
+                    observations["success"] = false
+                    return await finalizeTrace(toolTextResult(HonestContract.encodeStateB(reason: .readbackMismatch,
+                        extras: observations), isError: true), traceID: traceID)
+                }
+            }
             if let restored { observations["selection_restored"] = restored }
             if restored == false || armSelectionFailure(armResult) != nil || !trackToggleResultIsVerified(armResult)
                 || !failedDisarm.isEmpty || !unverifiedDisarm.isEmpty {
@@ -1610,10 +1661,23 @@ struct TrackDispatcher: OperationTraceDispatching {
             await router.route(operation: "track.select", params: ["index": String(index)])
         }
         guard let boundName, let liveTrackNames, channelResultIsVerified(result) else { return result }
-        let observed = liveTrackNames()?[index]
+        let snapshot: [Int: String]? = TrackRailSession.selection == nil ? liveTrackNames() : ControlSelection.Pairing.read {
+            guard let names = liveTrackNames(), names[index] != nil else { return nil }
+            return names
+        }
+        let observed = snapshot?[index]
         let expected = boundName.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let observed, observed.trimmingCharacters(in: .whitespacesAndNewlines) == expected { return result }
+        let stillSelected = TrackRailSession.selection?.pairing.map { pair in
+            pair.expected.rows == [index] && pair.sample()?.0 == pair.expected
+        } ?? (TrackRailSession.selection == nil)
+        if let observed, observed.trimmingCharacters(in: .whitespacesAndNewlines) == expected, stillSelected,
+           TrackRailSession.selection == nil || snapshot?.values.filter({ $0 == boundName }).count == 1 { return result }
         var extras = honestContractExtras(from: result.message)
+        if TrackRailSession.selection != nil {
+            extras["success"] = false
+            extras["selected"] = stillSelected ? index as Any : NSNull()
+            await router.invalidateSelection(reason: observed == nil ? "readback_unavailable" : "selection_changed")
+        }
         extras["requested_index"] = index
         extras["expected_track_name"] = boundName
         extras["observed_track_name"] = observed as Any? ?? NSNull()

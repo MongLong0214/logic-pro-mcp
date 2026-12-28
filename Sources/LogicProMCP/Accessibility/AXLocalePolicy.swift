@@ -37,8 +37,8 @@ enum AXLocalePolicy {
     /// locale (docs/adr/ADR-019, "Runbook: a Logic update"), and the ledger reports exactly what has
     /// not been read on the new release yet. `Scripts/locale_labels.py --check` refuses a second
     /// statement of either value anywhere else in the repository.
-    static let currentLogicVersion = "13.0"
-    static let currentLogicBuild = "7801"
+    static let currentLogicVersion = "13.0.1"
+    static let currentLogicBuild = "7801.111.1"
 
     enum MatchMode {
         case exact
@@ -3372,8 +3372,9 @@ enum AXLocalePolicy {
     /// never used as a title readback.
     static let pluginWindowControlsViewMenuItem = LabelSet(
         canonical: "Controls",
-        variants: ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制"],
+        variants: ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制", "控制項目"],
         rationale: "Measured live on 2026-09-02 in Compressor's scoped View menu; use to select Controls only."
+            + " Logic 13.0.1 renamed the Traditional Chinese item from 控制 to 控制項目; both stay, since 13.0 has the first."
             + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `PluginWindow_Controls` in MAToolKit.framework's Localizable.strings, the plug-in window's own namespace; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. The plug-in window header this menu belongs to is MAToolKit's (see pluginEditorBypassControl), and MAToolKitHighLevel carries the same ten values; Logic.framework's plain `Controls` row differs in Japanese, German and Traditional Chinese and is not keyed to the plug-in window. Checked offline by Scripts/check-labelsets-are-derived.py.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/PluginWindow_Controls#value"
     )
