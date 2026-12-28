@@ -700,6 +700,7 @@ def checked_send_mode(checked):
     return {"mode": selected[0], "other": [t for t in checked if t not in modes]}
 
 
+OSC_ROWS = {"plugins.get_parameters_verified", "plugins.apply_parameters_verified", "plugins.undo_parameters_verified"}
 STOPPED = {"project.is_running", "system.health", "system.permissions", "edit.toggle_step_input"}
 
 
@@ -967,7 +968,7 @@ class Live:
         versioned = {"LOGIC_MCP_ADR006_VERSIONED_CACHE": "1"} if vars(self).get("measure_refresh") else {}
         self.server = subprocess.Popen([self.binary], env={**os.environ, **versioned, "LOGIC_MCP_ADR003_STRICT_PARAMS": "1", "LOGIC_MCP_ADR004_MUTATION_SAGA": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        cwd=getattr(self, "server_directory", None),
-                                       stderr=open(self.out / "server.stderr", "w"), text=True, bufsize=1)
+                                       stderr=open(self.out / "server.stderr", "a"), text=True, bufsize=1)
         self.lines = queue.Queue()
         self.pending = {}
         threading.Thread(target=lambda: [self.lines.put(x) for x in self.server.stdout], daemon=True).start()
@@ -975,6 +976,22 @@ class Live:
                                  "clientInfo": {"name": "recipes", "version": "1"}})
         self.server.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         self.server.stdin.flush()
+
+    def switch_surface(self, on):
+        """These rows read and write plug-in parameters over OSC. A user starts without that surface, so all others do too."""
+        from probe_299 import start_surface
+        self.server.stdin.close()
+        self.server.wait(15)
+        if on:
+            os.environ["LOGIC_MCP_OSC_SURFACE"] = "1"
+            start_surface(self)      # answers Logic's question whether to connect the new surface
+        else:
+            os.environ.pop("LOGIC_MCP_OSC_SURFACE", None)
+            self.start()
+        self.surface_on, self.prepared = on, None
+        self.note(osc_surface=on)
+        self.call("navigate.capture_markers")
+        self.learn()
 
     def send(self, method, params, limit=90):
         return self.receive(self.submit(method, params), limit)
@@ -3980,6 +3997,8 @@ def run_rows(it, rows, states, results):
             baseline = original
             if reset or (index and row.get("read") in ("saved_colors", "tempo_events")):
                 it.recover()
+            if (op in OSC_ROWS) != vars(it).get("surface_on", False):
+                it.switch_surface(op in OSC_ROWS)
             wrong, lost, before, after = it.row(row, states)
         except Exception as error:
             source = traceback.extract_tb(error.__traceback__)[-1]
