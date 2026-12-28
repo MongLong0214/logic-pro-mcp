@@ -3,6 +3,7 @@
 import argparse
 import ctypes
 import hashlib
+import os
 import plistlib
 import shutil
 import signal
@@ -10,7 +11,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from probe_299 import failure
+from probe_299 import failure, start_surface
 from recipe_runner import FIXTURE, Live
 
 POINTS = ("build", "insert", "manifest", "forward",
@@ -600,7 +601,9 @@ def main():
         it.pinned_document = str(it.copy)
         it.ready()
         it.note(locale=it.locale(), version=info["CFBundleVersion"], digest=digest)
-        it.start()
+        # Batches and their undo go through the OSC surface, also for a unit whose rows are written in Controls.
+        os.environ["LOGIC_MCP_OSC_SURFACE"] = "1"
+        start_surface(it)
         with it.mixer_for_read():
             try:
                 measure(it, passed, reasons)
