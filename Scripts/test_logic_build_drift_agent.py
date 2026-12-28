@@ -224,9 +224,10 @@ with tempfile.TemporaryDirectory() as directory, patch.object(agent, "WORKTREES"
                         poster=lambda *args: posts.append(args), out=notices.append)
         case("recovery posts exactly once", len(posts) == 6 and "RECOVERED" in posts[-1][0][-1])
 
+LOGIC = f"{RELEASE['version']} ({RELEASE['build']})"
 first = passed("ja-JP", atlas="first_reading", result="HOLD").replace("RESULT: PASS", "RESULT: HOLD")
 case("a first reading is a valid HOLD and never a PASS",
-     agent.payload(first, "13.0.1 (7900)") and not agent.payload(passed("ja-JP", atlas="first_reading"), "13.0.1 (7900)"))
+     agent.payload(first, LOGIC) and not agent.payload(passed("ja-JP", atlas="first_reading"), LOGIC))
 
 
 # ---- a real run: lock, runner, post -------------------------------------------------------------------
