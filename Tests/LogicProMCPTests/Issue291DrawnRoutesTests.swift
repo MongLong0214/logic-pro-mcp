@@ -230,4 +230,70 @@ struct Issue291DrawnRoutesTests {
             #expect(fresh.checkedInputs.isEmpty)
         }
     }
+
+    /// The live redraw (12-28 21:54, LB-209): an earlier menu made Logic draw the strips anew up to 0.6 s later,
+    /// and the return was replaced under its own read before anything was chosen. Its new strip is read once more,
+    /// and a second replacement is not followed by a third read.
+    @Test("A return replaced under its read is read once more on its new strip, never a third time", arguments: [false, true])
+    func replacedReturnIsReadOnceMore(replacedAgain: Bool) async throws {
+        let f = try Fixture(withViewport: true, extraMixerStrips: 1), b = f.builder
+        defer { f.removeBundle() }
+        let outer = b.element(2_911_400), input = b.element(2_911_401), root = b.element(2_911_402)
+        let bus = b.element(2_911_403), menu = b.element(2_911_404), echo = b.element(2_911_405), leaf = b.element(2_911_406)
+        b.setRole(outer, kAXGroupRole as String); b.setAttribute(outer, kAXDescriptionAttribute as String, "Mixer")
+        b.setRole(f.mixer, kAXLayoutAreaRole as String); b.setAttribute(f.mixer, kAXDescriptionAttribute as String, "Mixer")
+        b.setChildren(outer, [f.mixer])
+        b.setChildren(f.window, [f.rail, outer, b.element(1_965_720), f.scroll])
+        b.setButton(input, description: "Bus 1", help: "Input slot. Choose the channel strip input source.",
+                    x: 0, y: 0, width: 60, height: 20)
+        b.setChildren(input, []); b.setActionNames(input, [kAXPressAction as String])
+        b.setChildren(f.strips[2], b.makeAXRuntime().children(f.strips[2]) + [input])
+        for node in [root, menu] { b.setRole(node, kAXMenuRole as String) }
+        for (node, title) in [(echo, "Bus 1 ← Audio 2"), (bus, "Bus"), (leaf, "Bus 1 ← Audio 2")] {
+            b.setRole(node, kAXMenuItemRole as String); b.setAttribute(node, kAXTitleAttribute as String, title)
+            b.setChildren(node, [])
+        }
+        for node in [echo, leaf] { b.setAttribute(node, "AXMenuItemMarkChar", "✓") }
+        b.setChildren(menu, [leaf]); b.setChildren(bus, [menu]); b.setChildren(root, [echo, bus])
+        b.setActionNames(root, [kAXCancelAction as String])
+        let first = Self.replacement(of: f.strips[2], id: 2_911_410, in: f)
+        let second = Self.replacement(of: f.strips[2], id: 2_911_411, in: f)
+        let returns = [f.strips[2], first, second]
+        // Every read of the return, by the strip it reads. Each read checks the window list before its press.
+        let reads = MutableBox<[AXUIElement]>([])
+        f.routingWindowListRead = {
+            guard let held = AXMixerStripBinding.current?.strip, returns.contains(where: { CFEqual($0, held) }),
+                  !reads.value.contains(where: { CFEqual($0, held) }) else { return }
+            reads.value.append(held)
+            guard reads.value.count == 1 || (replacedAgain && reads.value.count == 2) else { return }
+            f.builder.setChildren(f.mixer, [f.strips[0], f.strips[1], returns[reads.value.count]])
+        }
+        f.routingAction = { element, action in
+            let shown = f.builder.makeAXRuntime().children(f.mixer).filter { !CFEqual($0, root) }
+            if CFEqual(element, input), action == kAXPressAction as String {
+                f.inputMenuPresses += 1
+                f.builder.setChildren(f.mixer, shown + [root]); return true
+            }
+            guard CFEqual(element, root), action == kAXCancelAction as String else {
+                Issue.record("Only the input menu and its Cancel are allowed"); return false
+            }
+            f.inputMenuCancels += 1
+            f.builder.setChildren(f.mixer, shown)
+            return true
+        }
+        let fresh = try await Self.inspect(f, domains: [.tracks, .strips, .associations, .routing])
+        #expect(reads.value.count == 2, "One more read, never a third")
+        if replacedAgain {
+            #expect(f.inputMenuPresses == 0)
+            #expect(fresh.checkedInputs.isEmpty)
+            #expect(fresh.uncheckedRoutingMenus == 1)
+        } else {
+            #expect(f.inputMenuPresses == 1 && f.inputMenuCancels == 1)
+            #expect(fresh.checkedInputs.count == 1)
+            let held = try #require(fresh.checkedInputs.first)
+            #expect(CFEqual(held.receiver.strip, first))
+            #expect(held.busNumber == 1)
+            #expect(fresh.uncheckedRoutingMenus == 0)
+        }
+    }
 }

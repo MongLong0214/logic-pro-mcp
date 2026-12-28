@@ -2172,6 +2172,79 @@ func testIssue299AttackRefusesUnprovenControlOwnership(_ conflict: String) async
     #expect(sliderWasFoundAndWritten)
 }
 
+/// #1906, 13.0.1 (LB-226): with Logic behind another application, the View menu of an editor that was opened in
+/// front brings Logic forward. That editor is closed by its own close button, opened again from its slot, put back
+/// in its place and view, and only then switched for the write. With Logic in front nothing is closed.
+@Test(arguments: ["behind", "close_fails", "front"])
+func testAnEditorOpenedInFrontIsOpenedAgainBehindBeforeItsViewChanges(_ mode: String) async throws {
+    let closed = MutableBox(false), reopened = MutableBox(false)
+    let fixture = LiveFixture(
+        beforeValue: 51,
+        openWindowOnSlotPress: true,
+        onAttributeRead: { b, element, attribute in
+            guard CFEqual(element, b.element(1000)), attribute == kAXWindowsAttribute as String,
+                  let windows = b.attributeValue(element, attribute) as? [AXUIElement] else { return }
+            let window = b.element(1004)
+            let open = windows.contains { CFEqual($0, window) }
+            if !open { closed.value = true }
+            guard open, closed.value, !reopened.value else { return }
+            reopened.value = true
+            // Opened from behind, the editor comes back in its editor view and somewhere else.
+            b.setChildren(window, [1007, 1008, 1005, 1010, 1011, 1012, 1009].map { b.element($0) })
+            b.setAttribute(b.element(1009), kAXTitleAttribute as String, "편집기")
+            b.setAttribute(window, kAXPositionAttribute as String, axPoint(40, 40))
+        },
+        pluginCloseControlFailsToClose: mode == "close_fails",
+        controlsViewInitiallySelected: true
+    )
+    let b = fixture.builder, window = b.element(1004)
+    b.setAttribute(window, kAXPositionAttribute as String, axPoint(300, 200))
+    let base = fixture.runtime
+    let runtime = AXLogicProElements.Runtime(
+        logicProPID: base.logicProPID, ax: base.ax, executeAppleScript: base.executeAppleScript,
+        onScreenWindowList: base.onScreenWindowList, postPopupMenuEscape: base.postPopupMenuEscape,
+        focusedApplicationPID: { mode == "front" ? 4242 : 9001 },
+        observeHost: { _ in .init(logicVersion: "13.0.1", logicBuild: "7801") })
+    let result = await runLive(fixture: fixture, params: thresholdParams(value: "60"), runtime: runtime)
+    let closes = fixture.pluginCloseControlPressCount.value, opens = fixture.targetOpenControlPressCount.value
+    switch mode {
+    case "behind":
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(closes == 1 && opens == 1)
+        #expect(reopened.value)
+        let actions = fixture.axActions.value
+        func first(_ id: Int, _ name: String) -> Int? {
+            actions.firstIndex { $0.element == b.elementID(b.element(id)) && $0.name == name }
+        }
+        let close = first(1006, kAXPressAction as String), open = first(13_062, kAXPressAction as String)
+        let menu = first(1009, kAXPressAction as String)
+        #expect(close != nil && open != nil && menu != nil)
+        if let close, let open, let menu { #expect(close < open && open < menu) }
+        #expect(AXHelpers.getPosition(window, runtime: b.makeAXRuntime()) == CGPoint(x: 300, y: 200))
+        // Back to Controls once after the reopening, to the editor for the write, and to Controls again.
+        #expect(fixture.controlsViewMenuPressCount.value == 2)
+        #expect(fixture.editorViewMenuPressCount.value == 1)
+        #expect(fixture.currentPluginViewTitle == "컨트롤")
+        #expect(fixture.currentSliderValue == 60)
+    case "close_fails":
+        #expect(result["error"] as? String == "plugin_view_not_confirmed", "\(result)")
+        let attempted = try #require(result["write_attempted"] as? Bool)
+        let leftClosed = try #require(result["plugin_window_left_closed"] as? Bool)
+        #expect(!attempted)
+        #expect(!leftClosed)
+        #expect(closes == 1 && opens == 0)
+        #expect(fixture.sliderWriteCount.value == 0)
+        #expect(fixture.controlsViewMenuPressCount.value == 0 && fixture.editorViewMenuPressCount.value == 0)
+    default:
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(closes == 0 && opens == 0)
+        #expect(!closed.value)
+        #expect(fixture.controlsViewMenuPressCount.value == 1)
+        #expect(fixture.editorViewMenuPressCount.value == 1)
+        #expect(fixture.currentSliderValue == 60)
+    }
+}
+
 @Test func testCompressorThresholdEnsuresAndSearchesBoundEditorNotOtherOpenCompressor() async throws {
     let fixture = LiveFixture(
         beforeValue: 51,

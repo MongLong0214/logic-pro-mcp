@@ -1238,6 +1238,45 @@ struct Issue968ExactTrackNameAdapterTests {
         }
     }
 
+    /// #1688, 13.0.1: closing the name editor redraws the header, and one look right after Return finds neither name.
+    @Test(arguments: [true, false])
+    func ordinaryRenameLooksAgainAfterReturnUntilTheNewNameShows(_ shows: Bool) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let (f, _) = applicationEditorFixture()
+            let (project, target) = try await f.prepare(typedProducer: true)
+            let returned = MutableBox<Date?>(nil)
+            f.onReturn = {
+                f.builder.removeAttribute(f.field, kAXDescriptionAttribute as String)
+                f.builder.removeAttribute(f.header, kAXTitleAttribute as String)
+                returned.value = Date()
+            }
+            // Later than the first look, well inside the one-second bound.
+            f.onNameReadAfterWrite = {
+                guard shows, let at = returned.value, Date().timeIntervalSince(at) > 0.2 else { return }
+                f.builder.setAttribute(f.field, kAXDescriptionAttribute as String, "C")
+            }
+            let runtime = f.runtime
+            let dependencies = HandlerDependencies(router: f.router, cache: f.cache, targetRegistry: f.registry,
+                poller: StatePoller(axChannel: AccessibilityChannel(), cache: f.cache,
+                    runtime: .init(hasVisibleWindow: { false })), dialogPresent: { false }, supportBundleExporter: nil,
+                liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) }, projectFileReader: .unavailable, verifiedGate: VerifiedOpGate())
+            let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_tracks", command: "rename"))
+            let result = await handler(dependencies, ["project_ref": .string(project.rawValue),
+                "target_ref": .string(target.rawValue), "name": .string("C")])
+            let body = try #require(sharedJSONObject(sharedToolText(result)))
+            #expect(f.events == ["rename_menu"])
+            #expect(f.menuEditorValueWrites == ["C"])
+            #expect(f.postedReturn)
+            #expect(f.nameReadsAfterWrite > 1)
+            if shows {
+                #expect(body["state"] as? String == "A", "\(body)")
+                #expect(await f.registry.resolve(target)?.descriptor.trackName == "C")
+            } else {
+                #expect(body["state"] as? String != "A", "\(body)")
+            }
+        }
+    }
+
     @Test func registeredOrdinaryReferenceRenameAcquiresAndVerifiesForegroundBeforeItsMenu() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let (f, _) = applicationEditorFixture()
