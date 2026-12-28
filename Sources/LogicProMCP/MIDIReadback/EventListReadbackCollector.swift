@@ -2030,6 +2030,7 @@ extension EventListReadbackCollector {
         let focus: AXUIElement
         let selected: [AXUIElement]
         let visible: [AXUIElement]
+        let rows: [AXUIElement]
 
         static func capture() -> Self? {
             let runtime = AXLogicProElements.Runtime.production
@@ -2040,20 +2041,33 @@ extension EventListReadbackCollector {
                   let pair = try? findEventPaneAndTable(for: tab, in: window, runtime: runtime.ax),
                   let focus: AXUIElement = AXHelpers.getAttribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute),
                   let selected: [AXUIElement] = AXHelpers.getAttribute(pair.table, kAXSelectedRowsAttribute),
-                  let visible: [AXUIElement] = AXHelpers.getAttribute(pair.table, "AXVisibleRows"), !visible.isEmpty
+                  let visible: [AXUIElement] = AXHelpers.getAttribute(pair.table, "AXVisibleRows"), !visible.isEmpty,
+                  let rows: [AXUIElement] = AXHelpers.getAttribute(pair.table, kAXRowsAttribute)
             else { return nil }
-            return Self(window: window, table: pair.table, focus: focus, selected: selected, visible: visible)
+            return Self(window: window, table: pair.table, focus: focus, selected: selected, visible: visible, rows: rows)
         }
 
         func preserved() -> Bool {
             guard let current = Self.capture() else { return false }
-            return matches(current)
+            let changed = changes(to: current)
+            if !changed.isEmpty { Log.info("Event List view changed: \(changed.joined(separator: " "))", subsystem: "midi") }
+            return changed.isEmpty
         }
 
-        func matches(_ current: Self) -> Bool {
-            return CFEqual(window, current.window) && CFEqual(table, current.table)
-                && CFEqual(focus, current.focus) && rowSelectionsMatch(selected, current.selected)
-                && rowSelectionsMatch(visible, current.visible)
+        func matches(_ current: Self) -> Bool { changes(to: current).isEmpty }
+
+        /// Logic can draw all rows anew after an edit (13.0.1). The view is the same when the same places of a list
+        /// of the same length are selected, focused and visible.
+        private func changes(to current: Self) -> [String] {
+            func place(_ element: AXUIElement, _ view: Self) -> Int? { view.rows.firstIndex { CFEqual($0, element) } }
+            func same(_ old: [AXUIElement], _ new: [AXUIElement]) -> Bool {
+                if rowSelectionsMatch(old, new) { return true }
+                let before = old.map { place($0, self) }, after = new.map { place($0, current) }
+                return rows.count == current.rows.count && !before.contains(nil) && before == after
+            }
+            return [("window", CFEqual(window, current.window)), ("table", CFEqual(table, current.table)),
+                    ("focus", same([focus], [current.focus])), ("selection", same(selected, current.selected)),
+                    ("visible_rows", same(visible, current.visible))].filter { !$0.1 }.map(\.0)
         }
     }
 
