@@ -79,6 +79,22 @@ def cancel_partial(it, ref, changes, before, after, slider=None):
     raise RuntimeError("no forward write and inverse observed")
 
 
+def user_edit(traffic, old):
+    """The last Threshold reported that differs from `old`, as (text, control). Slot 2 is Threshold on page 1 and a
+    switch on page 2, and a page refresh repeats old values (13.0.1): only a dB text counts, with the number sent
+    just before it."""
+    number, found = None, None
+    for line in traffic:
+        if " R /3/par2 " in line:
+            number = float(line.split(" R /3/par2 ")[1])
+        elif " R /3/value2 " in line:
+            text = line.split(" R /3/value2 ")[1].strip()
+            if text.endswith("dB") and text != old:
+                found = text, number
+    require(found, "the user's step was not reported")
+    return found
+
+
 def cancel_with_edit(it, check):
     call(it, "plugins.insert_verified", track=0, insert=1, plugin="Compressor", expected_name=it.names["track0"],
          mode="duplicate_applyback", project_expected_path=str(it.copy))
@@ -129,11 +145,7 @@ def cancel_with_edit(it, check):
         mark, receipt = cancel_partial(it, ref, changes, before, after, slider)
         traffic = trace(it)[mark:]
         first = next(i for i, line in enumerate(traffic) if " T /3/par4 " in line)
-        # A page refresh repeats the values from before (13.0.1): the user's step is the last report that differs.
-        edit = [line.split(" R /3/value2 ")[1].strip() for line in traffic[first+1:] if " R /3/value2 " in line]
-        edit = [text for text in edit if text not in ("", before["Thrs"][1])][-1]
-        control = [float(line.split(" R /3/par2 ")[1]) for line in traffic[first+1:] if " R /3/par2 " in line]
-        control = [value for value in control if value > 0 and value != before["Thrs"][0]][-1]
+        edit, control = user_edit(traffic[first+1:], before["Thrs"][1])
         restored = snapshot(it, ref, 20)
         require(restored["Thrs"] == (control, edit), ("Threshold edit changed during rollback", control, edit, restored))
         for row in receipt["also_changed"] + receipt["restoration"]["entries"]:
