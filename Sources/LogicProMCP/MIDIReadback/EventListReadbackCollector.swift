@@ -2057,6 +2057,21 @@ extension EventListReadbackCollector {
         }
     }
 
+    /// One write moves a number of the Event List one step towards the written value, not onto it (13.0.1: 100 to 99
+    /// for 91). So the same write is repeated while every step comes nearer; the first one that does not ends it, and
+    /// the caller's readback says where the value stands. True when the first write was taken.
+    static func stepToward(_ wanted: Int64, read: () -> Int64?, write: () -> Bool,
+                           pause: () -> Void, stopped: () -> Bool = { false }) -> Bool {
+        guard var held = read(), write() else { return false }
+        for _ in 0..<127 {
+            var now = read()
+            for _ in 0..<30 where now == nil || now == held { pause(); now = read() }
+            guard let now, now != wanted, abs(now - wanted) < abs(held - wanted), !stopped(), write() else { return true }
+            held = now
+        }
+        return true
+    }
+
     // The AX handles are retained only for CFEqual checks. Each write resolves
     // the numeric control again under the server's mutation claim.
     struct EditCell: @unchecked Sendable {
@@ -2077,7 +2092,11 @@ extension EventListReadbackCollector {
         }
 
         func submit() -> Bool {
-            AXHelpers.setAttribute(control, kAXValueAttribute, desired)
+            EventListReadbackCollector.stepToward(desired.int64Value, read: {
+                (AXHelpers.getValue(control) as? NSNumber)?.int64Value
+            }, write: {
+                AXHelpers.setAttribute(control, kAXValueAttribute, desired)
+            }, pause: { Thread.sleep(forTimeInterval: 0.01) }, stopped: { Task.isCancelled })
         }
 
         func witnessed(_ edit: NoteEdit) -> Bool {

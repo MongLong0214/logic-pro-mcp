@@ -311,9 +311,12 @@ def snapshot(bundle):
 
 
 def press(it, menus, titles, identifier):
-    menu, = [m for m in it.ax.children(it.get(it.app(), "AXMenuBar")) if it.get(m, "AXTitle") in menus]
-    item, = [k for child in it.ax.children(menu) for k in it.ax.children(child)
-             if it.get(k, "AXTitle") in titles and it.get(k, "AXIdentifier") == identifier]
+    # 13.0.1 has the Color window under View only.
+    menu = [m for m in it.ax.children(it.get(it.app(), "AXMenuBar")) if it.get(m, "AXTitle") in menus]
+    item = [k for m in menu for child in it.ax.children(m) for k in it.ax.children(child)
+            if it.get(k, "AXTitle") in titles and it.get(k, "AXIdentifier") == identifier][:1]
+    require(item, f"no menu item {titles} in {menus}")
+    item, = item
     require(it.front() == it.L.LOGIC_BUNDLE and it.get(item, "AXEnabled")
             and it.ax.perform(item, "AXPress") == 0, f"menu failed {titles}")
 
@@ -340,7 +343,8 @@ def verify_change(before, after, dirty):
 
 def show_colors(it):
     require(it.front() == it.L.LOGIC_BUNDLE and not document(it), "not clean before opening Color window")
-    press(it, it.L.label("windowMenuBar")[1], it.L.label("trackColorWindow")[1], "globalMenuItemCall:")
+    press(it, it.L.label("viewMenuBar")[1] + it.L.label("windowMenuBar")[1],
+          it.L.label("colorsWindowMenuItem")[1] + it.L.label("trackColorWindow")[1], "globalMenuItemCall:")
 
 
 def swatch(it, opened, index, selected):
