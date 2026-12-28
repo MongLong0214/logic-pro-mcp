@@ -1184,3 +1184,19 @@ struct EventListStepwiseWriteTests {
         #expect(writes == 3 && value == 97)
     }
 }
+
+@Suite("#303: which row an undo may take")
+struct EventListRowIdentityTests {
+    @Test("a list drawn anew is judged by its notes; a single replaced row is refused")
+    func rebuiltListOrReplacedRow() {
+        let ax = FakeAXRuntimeBuilder()
+        let old = (1...3).map { ax.element($0) }, new = (11...13).map { ax.element($0) }
+        typealias Cell = EventListReadbackCollector.EditCell
+        #expect(Cell.sameRow(old[1], among: old, as: old[1], among: old))
+        // Another note was put in before it: the same row, further down.
+        #expect(Cell.sameRow(old[1], among: old, as: old[1], among: [old[0], new[0], old[1], old[2]]))
+        #expect(Cell.sameRow(old[1], among: old, as: new[1], among: new))
+        #expect(!Cell.sameRow(old[1], among: old, as: new[1], among: [old[0], new[1], old[2]]))
+        #expect(!Cell.sameRow(old[1], among: old, as: old[0], among: old))
+    }
+}

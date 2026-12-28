@@ -2077,6 +2077,8 @@ extension EventListReadbackCollector {
     struct EditCell: @unchecked Sendable {
         let table: AXUIElement
         let row: AXUIElement
+        /// Every row of the table when this cell was read.
+        let rows: [AXUIElement]
         let index: Int
         let original: NSNumber
         let desired: NSNumber
@@ -2088,7 +2090,15 @@ extension EventListReadbackCollector {
         }
 
         func sameEvent(_ other: Self) -> Bool {
-            CFEqual(table, other.table) && CFEqual(row, other.row)
+            CFEqual(table, other.table) && Self.sameRow(row, among: rows, as: other.row, among: other.rows)
+        }
+
+        /// Selecting the region again makes Logic draw every row anew (13.0.1), so no row held before is left. Then the
+        /// notes themselves have to prove the event, which `NoteEdit.inverse` does. A row that went while others stayed
+        /// was replaced.
+        static func sameRow(_ held: AXUIElement, among before: [AXUIElement],
+                            as now: AXUIElement, among after: [AXUIElement]) -> Bool {
+            CFEqual(held, now) || !before.contains { old in after.contains { CFEqual(old, $0) } }
         }
 
         func submit() -> Bool {
@@ -2193,7 +2203,7 @@ extension EventListReadbackCollector {
             guard let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute),
                   selection.count == 1, CFEqual(selection[0], rows[index]) else { throw stale }
         }
-        return (edit, EditCell(table: table, row: rows[index], index: index, original: original,
+        return (edit, EditCell(table: table, row: rows[index], rows: rows, index: index, original: original,
                                desired: new, control: control))
     }
 }
