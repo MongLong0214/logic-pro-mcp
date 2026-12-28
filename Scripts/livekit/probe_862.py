@@ -281,13 +281,15 @@ def undo_title(it):
 
 
 def sort_by_name(it):
+    # Track Name leaves the order alone in Logic 13 (astra/sort2.log, no Undo
+    # entry). Instrument Name sorts by the names shown in the headers.
     # Live.press_menu discards AXPress status. Record it alongside the actual
     # menu titles, enablement and focus, then judge the effect on the rail.
     window = owned(it)
     raised = it.ax.perform(window, "AXRaise")
     node = it.get(it.app(), "AXMenuBar")
     path = []
-    for key in ("trackMenuBar", "sortTracksByMenuItem", "sortTracksByTrackNameMenuItem"):
+    for key in ("trackMenuBar", "sortTracksByMenuItem", "sortTracksByInstrumentNameMenuItem"):
         menus = [node] if not path else it.ax.children(node)
         items = [child for menu in menus for child in it.ax.children(menu)]
         hits = [e for e in items if it.get(e, "AXTitle") and it.L.matches(it.get(e, "AXTitle"), key)]
@@ -309,15 +311,15 @@ def sort_by_name(it):
 def peer_evidence(it, index):
     if type(index) is not int or index < 0:
         return None
-    rows = list(it.named_strips(it.mixer_area()))
+    area = it.mixer_area()
+    rows = list(it.named_strips(area))
     if index >= len(rows):
         return dict(index=index, count=len(rows))
     name, row = rows[index]
     groups = [(it.get(group, "AXDescription"),
-               [it.get(child, "AXDescription") for child in it.ax.children(group)
-                if it.get(child, "AXRole") == "AXButton"])
+               [(it.get(child, "AXRole"), it.get(child, "AXDescription")) for child in it.ax.children(group)])
               for group in it.ax.children(row) if it.get(group, "AXRole") == "AXGroup"]
-    return dict(index=index, name=name, groups=groups,
+    return dict(index=index, name=name, groups=groups, frame=it.ax.frame(row), viewport=it.ax.frame(area),
                 windows=[it.get(w, "AXTitle") for w in it.get(it.app(), "AXWindows") or []])
 
 
@@ -429,7 +431,7 @@ def main():
 
     for sig in (signal.SIGALRM, signal.SIGINT, signal.SIGTERM):
         signal.signal(sig, stop)
-    signal.alarm(530)
+    signal.alarm(900)
     try:
         count = subprocess.run(["osascript", "-e", 'if application "Logic Pro" is running then tell application "Logic Pro" to get count of documents'],
                                check=True, capture_output=True, text=True, timeout=15)

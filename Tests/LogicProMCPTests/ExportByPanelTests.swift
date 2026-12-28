@@ -178,8 +178,11 @@ struct ExportByPanelTests {
             reader = try ExportCapture(pid: getpid(), resuming: kept)
         }
         let ours = kind == "converted" || kind == "resumed"
-        #expect((reader.closedFiles() != nil) == ours)
-        guard ours, let file = reader.closedFiles()?.first else { return }
+        guard ours else {
+            #expect(reader.closedFiles() == nil)
+            return
+        }
+        let file = try #require(reader.closedFiles()?.first)
         let revision = try #require(ExportStaging.identity(file))
         try reader.deliver(file, to: place.target, revision: revision)
         #expect(ExportStaging.identity(place.target) == revision)

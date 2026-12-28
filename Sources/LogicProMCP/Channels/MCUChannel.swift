@@ -1272,17 +1272,7 @@ actor MCUChannel: Channel {
                     guard let slots = AccessibilityChannel.verifiedInsertSlots(in: row, runtime: .production) else {
                         throw PeerFailure(position: index, detail: "insert census unread")
                     }
-                    func inventory() -> String {
-                        slots.map { "\($0.index)=\($0.name ?? String(describing: $0.readStatus))" }.joined(separator: ", ")
-                    }
-                    guard slots.allSatisfy({ $0.readStatus == .empty || $0.readStatus == .occupiedReadable }) else {
-                        throw PeerFailure(position: index, detail: "unread insert: " + inventory())
-                    }
-                    guard slots.contains(where: { $0.name.flatMap(VerifiedPluginCatalog.pluginID(forObservedName:)) == eqID }) else { continue }
-                    guard let slot = slots.first, slot.index == 0,
-                          slot.name.flatMap(VerifiedPluginCatalog.pluginID(forObservedName:)) == eqID else {
-                        throw PeerFailure(position: index, detail: "EQ outside insert 0: " + inventory())
-                    }
+                    guard let slot = try peerEQ(slots, position: index) else { continue }
                     guard case .success(.some(let name)) = AXPluginInstanceIdentity.stripNameResult(row, runtime: .production)
                     else { throw PeerFailure(position: index, detail: "strip name unread") }
                     guard await front() else { throw PeerFailure(position: index, detail: "front document changed") }
@@ -1317,6 +1307,27 @@ actor MCUChannel: Channel {
                       CFEqual(live.window, held.window), CFEqual(live.owner, held.mixer) else { return nil }
                 return Membership(headers: flags.indices.filter { flags[$0] }, strips: live.selected)
             })
+        }
+
+        /// The peer's Channel EQ, nil only when every insert is known not to be one. The
+        /// surface names no track on its EQ page: an unnamed insert could be the EQ it edits
+        /// with the same gain, so it refuses.
+        static func peerEQ(_ slots: [AXLogicProElements.PluginInsertSlot],
+                           position: Int) throws -> AXLogicProElements.PluginInsertSlot? {
+            func inventory() -> String {
+                slots.map { "\($0.index)=\($0.name ?? String(describing: $0.readStatus))" }.joined(separator: ", ")
+            }
+            func isEQ(_ slot: AXLogicProElements.PluginInsertSlot) -> Bool {
+                slot.name.flatMap(VerifiedPluginCatalog.pluginID(forObservedName:)) == eqID
+            }
+            guard slots.allSatisfy({ $0.readStatus == .empty || $0.readStatus == .occupiedReadable }) else {
+                throw PeerFailure(position: position, detail: "unread insert: " + inventory())
+            }
+            guard slots.contains(where: isEQ) else { return nil }
+            guard let slot = slots.first, slot.index == 0, isEQ(slot) else {
+                throw PeerFailure(position: position, detail: "EQ outside insert 0: " + inventory())
+            }
+            return slot
         }
 
         // An equal title is never an editor address. Open exactly one physical
