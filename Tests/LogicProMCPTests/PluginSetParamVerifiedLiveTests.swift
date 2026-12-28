@@ -9268,8 +9268,10 @@ private func chromaVerbDryParams(_ value: String) -> [String: String] {
     #expect(result["state"] as? String == "B", "\(result)")
     #expect(result["reason"] as? String == "readback_mismatch")
     #expect(result["observed_normalized"] as? Double == 100)
-    #expect(result["write_attempted"] as? Bool == true)
-    #expect(result["parameter_left_changed"] as? Bool == false)
+    let writeAttempted = try #require(result["write_attempted"] as? Bool)
+    #expect(writeAttempted)
+    let parameterLeftChanged = try #require(result["parameter_left_changed"] as? Bool)
+    #expect(!parameterLeftChanged)
     #expect(fixture.currentPluginViewTitle == "편집기")
     let b = fixture.builder
     let writes = fixture.axActions.value.filter { $0.name == (kAXValueAttribute as String) }.map(\.element)
@@ -9317,7 +9319,8 @@ func controlsViewSliderIsNotWrittenWhenItsTargetChangesBeforeTheWrite(_ loss: Sl
     #expect(changed.value)
     #expect(result["state"] as? String == "C", "\(result)")
     #expect(result["error"] as? String == "window_identity_unresolved")
-    #expect(result["write_attempted"] as? Bool == false)
+    let writeAttempted = try #require(result["write_attempted"] as? Bool)
+    #expect(!writeAttempted)
     #expect(sliderWrites(fixture).isEmpty)
 }
 
@@ -9334,7 +9337,8 @@ func controlsViewSliderIsStateBWhenItsTargetChangesAfterTheWrite(_ loss: SliderT
     #expect(changed.value)
     #expect(result["state"] as? String == "B", "\(result)")
     #expect(result["reason"] as? String == "readback_unavailable")
-    #expect(result["write_attempted"] as? Bool == true)
+    let writeAttempted = try #require(result["write_attempted"] as? Bool)
+    #expect(writeAttempted)
     #expect(result["parameter_left_changed"] is NSNull)
     #expect(sliderWrites(fixture) == [fixture.builder.elementID(fixture.builder.element(299_602))])
 }
@@ -9353,9 +9357,11 @@ func controlsViewSliderCheckThatFailsWithoutAWriteIsStateC(_ change: String, _ e
 
     #expect(changed.value)
     #expect(result["state"] as? String == "C", "\(result)")
-    #expect(result["success"] as? Bool == false)
+    let success = try #require(result["success"] as? Bool)
+    #expect(!success)
     #expect(result["error"] as? String == error)
-    #expect(result["write_attempted"] as? Bool == false)
+    let writeAttempted = try #require(result["write_attempted"] as? Bool)
+    #expect(!writeAttempted)
     #expect(sliderWrites(fixture).isEmpty)
 }
 
@@ -9368,7 +9374,8 @@ func controlsViewSliderCheckThatFailsWithoutAWriteIsStateC(_ change: String, _ e
     #expect(result["state"] as? String == "C", "\(result)")
     #expect(result["error"] as? String == "readback_unavailable")
     #expect(result["before_normalized"] as? Double == 100)
-    #expect(result["write_attempted"] as? Bool == false)
+    let writeAttempted = try #require(result["write_attempted"] as? Bool)
+    #expect(!writeAttempted)
     #expect(sliderWrites(fixture).isEmpty)
     #expect(fixture.currentPluginViewTitle == "편집기")
 }

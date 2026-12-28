@@ -5449,13 +5449,12 @@ extension AccessibilityChannel {
             "requested_normalized": requested,
             "raw_unit": "raw_ax_value",
         ]
-        func refusal(_ error: HonestContract.FailureError, attempted: String, observed: String,
-                     writeAttempted: Bool = false) -> ChannelResult {
+        func refusal(_ error: HonestContract.FailureError, attempted: String, observed: String) -> ChannelResult {
             var extras = base
             extras["what_was_attempted"] = attempted
             extras["what_was_observed"] = observed
             extras["safe_to_retry"] = false
-            extras["write_attempted"] = writeAttempted
+            extras["write_attempted"] = false
             return .error(stateCWithPluginViewRestoration(error, extras))
         }
         let unwrittenCheck = "re-read the display slider, which already held the requested value"
