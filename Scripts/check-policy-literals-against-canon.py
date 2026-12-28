@@ -340,7 +340,9 @@ def later_strings(literals, app=None):
         return set()
     with open(path, encoding="utf-8") as handle:
         records = json.load(handle)
-    pinned = canon.load_manifest()["logic"]
+    pinned = canon.load_manifest().get("logic")
+    if not pinned:
+        return set()
     index = canon.load_index("strings")
     digests = {canon.digest(text): text for text in literals}
     found = set()
