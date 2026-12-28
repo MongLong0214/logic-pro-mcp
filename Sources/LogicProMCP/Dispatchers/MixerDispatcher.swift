@@ -521,10 +521,9 @@ struct MixerDispatcher: OperationTraceDispatching {
                             "human_dependent_transitions": 0,
                         ])))
                 }
-                // Logic 13 answers the choice by drawing the strip anew, and only this pair finds it again.
-                if destination != expected, pair == nil {
+                if case .bus = destination, destination != expected, pair == nil {
                     return toolTextResult(.error(HonestContract.encodeStateC(error: .staleSnapshot,
-                        hint: "The changed Send's retained original-header association was unavailable; "
+                        hint: "The changed existing-bus Send's retained original-header association was unavailable; "
                             + "this MCP request terminated before writing.",
                         extras: [
                             "operation": operation,
