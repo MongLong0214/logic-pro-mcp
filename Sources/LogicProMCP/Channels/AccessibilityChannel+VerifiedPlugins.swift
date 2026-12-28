@@ -2416,21 +2416,26 @@ extension AccessibilityChannel {
         pluginPopupMenuCleaner: PluginPopupMenuCleaner = livePluginPopupMenuCleaner,
         incrementWalkBudget: Int = ChannelEQBandCatalog.incrementWalkBudget
     ) async -> ChannelResult {
-        await defaultVerifiedParameterWrite(
-            operation: "logic_plugins.set_eq_band_verified",
-            params: params,
-            selector: .channelEQ(
-                bandName: params["band"] ?? "",
-                parameterName: params["parameter"] ?? ""
-            ),
-            runtime: runtime,
-            frontDocumentPath: frontDocumentPath,
-            entryLookup: entryLookup,
-            paramAliasLookup: VerifiedPluginCatalog.canonicalParamKey,
-            pluginWindowOpener: pluginWindowOpener,
-            pluginPopupMenuCleaner: pluginPopupMenuCleaner,
-            incrementWalkBudget: incrementWalkBudget
-        )
+        // The Order of a cut band is a menu in the Controls view, so only that one still needs the Editor view.
+        let byRow = ControlSelection.backgroundTrackWrite(runtime)
+            && params["parameter"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "order"
+        return await AXLogicProElements.$findsSlidersByRow.withValue(byRow) {
+            await defaultVerifiedParameterWrite(
+                operation: "logic_plugins.set_eq_band_verified",
+                params: params,
+                selector: .channelEQ(
+                    bandName: params["band"] ?? "",
+                    parameterName: params["parameter"] ?? ""
+                ),
+                runtime: runtime,
+                frontDocumentPath: frontDocumentPath,
+                entryLookup: entryLookup,
+                paramAliasLookup: VerifiedPluginCatalog.canonicalParamKey,
+                pluginWindowOpener: pluginWindowOpener,
+                pluginPopupMenuCleaner: pluginPopupMenuCleaner,
+                incrementWalkBudget: incrementWalkBudget
+            )
+        }
     }
 
     private enum VerifiedParameterSelector {
@@ -3091,14 +3096,16 @@ extension AccessibilityChannel {
             guard let count = logicOwnedPopupMenuWindowCount(runtime: runtime) else { return .popupCountUnavailable }
             return count == 0 ? .noPopupObserved : .couldNotDismiss(initialPopupCount: count, remainingPopupCount: count)
         }
-        let result = await performVerifiedParameterAccess(
-            operation: operation, referenceParams: params, track: track, insert: insert,
-            pluginID: pluginID, paramKey: "low_shelf_frequency", paramAlias: "eight_band_state",
-            access: .readEQState(contextIsCurrent: contextIsCurrent),
-            writeMethod: "ax_slider_axvalue", runtime: runtime,
-            entryLookup: VerifiedPluginCatalog.productionEntryLookup,
-            pluginWindowOpener: pluginWindowOpener, pluginPopupMenuCleaner: popupCheck
-        )
+        let result = await AXLogicProElements.$findsSlidersByRow.withValue(ControlSelection.backgroundTrackWrite(runtime)) {
+            await performVerifiedParameterAccess(
+                operation: operation, referenceParams: params, track: track, insert: insert,
+                pluginID: pluginID, paramKey: "low_shelf_frequency", paramAlias: "eight_band_state",
+                access: .readEQState(contextIsCurrent: contextIsCurrent),
+                writeMethod: "ax_slider_axvalue", runtime: runtime,
+                entryLookup: VerifiedPluginCatalog.productionEntryLookup,
+                pluginWindowOpener: pluginWindowOpener, pluginPopupMenuCleaner: popupCheck
+            )
+        }
         guard contextIsCurrent() else {
             return parameterReadContextFailure(result, error: .projectIdentityMismatch, operation: operation, failure: .finalProject)
         }
@@ -3851,7 +3858,9 @@ extension AccessibilityChannel {
         let duplicatedPluginInstance = conflictingInsertIndices.count > 1
         let trackName = target.trackName
         if !duplicatedPluginInstance, pluginWindowOpener == nil, ControlSelection.backgroundTrackWrite(runtime) {
-            let needed: ControlsViewBooleanParameterWriter.PluginWindowView = usesControlsView || access.isEQStateRead ? .controls : .editor
+            // An EQ command reads and writes in the view that is shown.
+            let needed: ControlsViewBooleanParameterWriter.PluginWindowView? = AXLogicProElements.findsSlidersByRow ? nil
+                : usesControlsView || access.isEQStateRead ? .controls : .editor
             switch await reopenPluginWindowBehind(
                 slot: slots[insert].element, pluginID: pluginID, trackName: trackName, axDescription: axDescription,
                 matchingObservedPluginName: matchesTargetBoundObservedPluginName, needing: needed,
@@ -4493,9 +4502,10 @@ extension AccessibilityChannel {
                 safeToRetry: false
             ))
         }
-        let requiredView: ControlsViewBooleanParameterWriter.PluginWindowView = (usesControlsView || access.isEQStateRead)
-            ? .controls
-            : .editor
+        let shownView = AXLogicProElements.findsSlidersByRow
+            ? ControlsViewBooleanParameterWriter.behindLook(at: window, runtime: runtime.ax)?.view : nil
+        let requiredView: ControlsViewBooleanParameterWriter.PluginWindowView = shownView
+            ?? (usesControlsView || access.isEQStateRead ? .controls : .editor)
         // Logic can replace the editor's AX window/switcher during a View
         // re-render. Rebind only when the already identity-verified editor is
         // uniquely recoverable; a same-track duplicate remains ambiguous rather
@@ -4827,7 +4837,7 @@ extension AccessibilityChannel {
                 ) == nil
             }
             var extras = ChannelEQControlsStateReader.collect(
-                in: window, runtime: runtime.ax, contextIsCurrent: instanceIsCurrent
+                in: window, view: requiredView, runtime: runtime.ax, contextIsCurrent: instanceIsCurrent
             )
             extras["operation"] = operation
             extras["target_identity"] = identity
@@ -5211,13 +5221,15 @@ extension AccessibilityChannel {
         // Identity traversal can itself outlive the previous equality
         // check. Conclude it with one native read of both properties of
         // this receiver. Separate final reads would reopen the same gap.
+        // A slider found by its row has no description; sliderTargetIsCurrent() has just found it by that row again.
+        let byRow = AXLogicProElements.findsSlidersByRow && requiredView == .controls
         func heldSliderValue() -> Double? {
             guard pluginOperationIsCurrent(),
                   let initial = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax),
                   initial.isFinite, sliderTargetIsCurrent(),
-                  let raw = pluginControlSample(slider, checking: kAXDescriptionAttribute as String,
+                  let raw = pluginControlSample(slider, checking: (byRow ? kAXRoleAttribute : kAXDescriptionAttribute) as String,
                     runtime: runtime.ax, matches: { label in
-                        label.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(
+                        byRow ? label == kAXSliderRole as String : label.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(
                             axDescription.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
                     }),
                   let current = finiteNumericValue(raw), current == initial else { return nil }
@@ -6340,7 +6352,7 @@ extension AccessibilityChannel {
     /// one of the two is needed, the window is closed and opened again behind, in the view and the place it had.
     private static func reopenPluginWindowBehind(
         slot: AXUIElement, pluginID: String, trackName: String, axDescription: String, matchingObservedPluginName: Bool,
-        needing needed: ControlsViewBooleanParameterWriter.PluginWindowView, switches: Bool,
+        needing needed: ControlsViewBooleanParameterWriter.PluginWindowView?, switches: Bool,
         runtime: AXLogicProElements.Runtime
     ) async -> ReopenedWindow {
         let ax = runtime.ax
@@ -6352,7 +6364,7 @@ extension AccessibilityChannel {
             return window
         }
         guard let window = match(), let look = ControlsViewBooleanParameterWriter.behindLook(at: window, runtime: ax),
-              look.view != needed || (switches && !look.switchesReadable) else { return .notNeeded }
+              look.view != needed ?? look.view || (switches && !look.switchesReadable) else { return .notNeeded }
         let place = AXHelpers.getPosition(window, runtime: ax)
         guard pluginOperationIsCurrent(),
               let close: AXUIElement = AXHelpers.getAttribute(window, kAXCloseButtonAttribute as String, runtime: ax),
@@ -6375,7 +6387,7 @@ extension AccessibilityChannel {
             var point = place
             if let value = AXValueCreate(.cgPoint, &point) { _ = AXHelpers.setAttribute(opened, kAXPositionAttribute as String, value, runtime: ax) }
         }
-        Log.info("Plug-in window opened again behind the front application: view=\(look.view.rawValue) needed=\(needed.rawValue) switches_readable=\(look.switchesReadable)", subsystem: "ax")
+        Log.info("Plug-in window opened again behind the front application: view=\(look.view.rawValue) needed=\(needed?.rawValue ?? "any") switches_readable=\(look.switchesReadable)", subsystem: "ax")
         return .reopened
     }
 
