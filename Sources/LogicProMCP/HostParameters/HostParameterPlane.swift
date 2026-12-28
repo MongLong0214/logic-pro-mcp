@@ -37,6 +37,23 @@ enum RaumMix {
     static let build = "sha256:3b892e9f7376b81564bff6ec2360a20a9911303a3e318727586f6071d870fe15"
 
     static let buildEvidence = "Registered AU aufx/Ni$Q/-NI- and installed Raum 1.3.7 bundle and SHA-256 agree. Logic does not expose the loaded binary of this insert."
+    static let mappedBuildEvidence = "The AU registry has no entry. The installed Raum 1.3.7 bundle and SHA-256 agree, and the process that owns the plug-in window maps that exact file (device and inode)."
+
+    /// Which proof established the running build. The registry answers first; the mapped file decides only
+    /// when the registry has no entry for the unit. The Info.plist alone is never a proof.
+    enum BuildProof: String, Sendable {
+        case registry = "registered_au_and_installed_bundle_sha256"
+        case mappedFile = "mapped_file_and_installed_bundle_sha256"
+
+        var evidence: String { self == .registry ? RaumMix.buildEvidence : RaumMix.mappedBuildEvidence }
+    }
+
+    struct Failure: Error, Equatable { let reason: String }
+    struct Host: Equatable { let owner: pid_t; let proof: BuildProof }
+
+    /// One file-backed mapping of a process.
+    struct MappedFile: Hashable, Sendable { let path: String; let device: UInt32; let inode: UInt64 }
+    typealias MappedFileReader = (pid_t) -> [MappedFile]?
 
     enum Registration {
         case missing, ambiguous, unreadable(OSStatus), found(UInt32)
@@ -69,46 +86,130 @@ enum RaumMix {
     }
 
     static func matches(info: [String: Any], digest: String, registeredVersion: UInt32?) -> Bool {
-        guard registeredVersion == 66311, digest == build,
+        registeredVersion == 66311 && bundleMatches(info: info, digest: digest)
+    }
+
+    static func bundleMatches(info: [String: Any], digest: String) -> Bool {
+        guard digest == build,
               info["CFBundleIdentifier"] as? String == "com.native-instruments.Raum.component",
               info["CFBundleVersion"] as? String == "1.3.7",
               let units = info["AudioComponents"] as? [[String: Any]], units.count == 1,
               let unit = units.first else { return false }
-        return unit["type"] as? String == "aufx" && unit["manufacturer"] as? String == "-NI-"
-            && unit["subtype"] as? String == "Ni$Q" && unit["version"] as? Int == 66311
+        return declaresUnit(info) && unit["version"] as? Int == 66311
     }
 
-    // Logic owns its Controls view. The PID binds the physical AX endpoints,
-    // while the system registration and installed bundle establish the build.
+    static func declaresUnit(_ info: [String: Any]) -> Bool {
+        (info["AudioComponents"] as? [[String: Any]] ?? []).contains {
+            $0["type"] as? String == "aufx" && $0["manufacturer"] as? String == "-NI-"
+                && $0["subtype"] as? String == "Ni$Q"
+        }
+    }
+
+    /// Decides which proof names the running build. `image` is the installed file whose SHA-256 the manifest
+    /// names (real path, device, inode). Pure: the process reader and the bundle census are injected.
+    static func buildProof(registration: Registration, owner: pid_t, image: MappedFile, bundlePath: String,
+                           mapped: MappedFileReader, declaringBundles: () -> Int) -> Result<BuildProof, Failure> {
+        switch registration {
+        case .found(66311): return .success(.registry)
+        case .found, .ambiguous, .unreadable: return .failure(Failure(reason: registration.refusal ?? "au_registration_unreadable"))
+        case .missing: break
+        }
+        func refused(_ why: String) -> Result<BuildProof, Failure> {
+            .failure(Failure(reason: "au_registration_missing_and_mapped_file_\(why)"))
+        }
+        guard let files = mapped(owner) else { return refused("process_unreadable") }
+        // Code only: a picture or font of the bundle may be mapped beside it and says nothing about the build.
+        let inBundle = Set(files.filter { $0.path.hasPrefix(bundlePath + "/Contents/MacOS/") })
+        guard !inBundle.isEmpty else { return refused("nothing_mapped") }
+        guard inBundle.count == 1, let file = inBundle.first else { return refused("several_files_mapped") }
+        guard file.path == image.path else { return refused("other_path") }
+        guard file.device == image.device, file.inode == image.inode else { return refused("other_inode") }
+        guard declaringBundles() == 1 else { return refused("several_bundles_declare_unit") }
+        return .success(.mappedFile)
+    }
+
+    /// Mapped vnodes of `pid` through PROC_PIDREGIONPATHINFO (same user, no root). Bounded in regions and
+    /// time; a walk that does not reach the end of the address space is unreadable, never partial.
+    static func liveMappedFiles(_ pid: pid_t) -> [MappedFile]? {
+        var info = proc_regionwithpathinfo()
+        let size = Int32(MemoryLayout<proc_regionwithpathinfo>.size)
+        let deadline = DispatchTime.now() + .seconds(2)
+        var address: UInt64 = 0
+        var found = Set<MappedFile>()
+        for regions in 0..<200_000 {
+            guard DispatchTime.now() < deadline else { return nil }
+            let got = proc_pidinfo(pid, PROC_PIDREGIONPATHINFO, address, &info, size)
+            if got == 0 { return regions > 0 ? Array(found) : nil }
+            guard got == size else { return nil }
+            let path = withUnsafeBytes(of: info.prp_vip.vip_path) {
+                String(cString: $0.bindMemory(to: CChar.self).baseAddress!)
+            }
+            if !path.isEmpty {
+                found.insert(MappedFile(path: path, device: info.prp_vip.vip_vi.vi_stat.vst_dev,
+                                        inode: info.prp_vip.vip_vi.vi_stat.vst_ino))
+            }
+            let end = info.prp_prinfo.pri_address &+ info.prp_prinfo.pri_size
+            guard end > address else { return nil }
+            address = end
+        }
+        return nil
+    }
+
+    /// Installed bundles (system and user) whose Info.plist declares aufx/Ni$Q/-NI-.
+    static func liveDeclaringBundles() -> Int {
+        let roots = ["/Library/Audio/Plug-Ins/Components",
+                     NSHomeDirectory() + "/Library/Audio/Plug-Ins/Components"]
+        return roots.reduce(0) { count, root in
+            let names = (try? FileManager.default.contentsOfDirectory(atPath: root)) ?? []
+            return count + names.filter { $0.hasSuffix(".component") }.filter {
+                guard let data = FileManager.default.contents(atPath: root + "/" + $0 + "/Contents/Info.plist"),
+                      let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+                else { return false }
+                return declaresUnit(info)
+            }.count
+        }
+    }
+
+    // Logic owns its Controls view. The PID binds the physical AX endpoints; the installed bundle and either
+    // the registry or the file mapped by that PID establish the build.
     static func host(of window: AXUIElement, table: AXUIElement, slider: AXUIElement,
-                     registeredVersion: UInt32?) -> pid_t? {
+                     registration: Registration, mapped: MappedFileReader = RaumMix.liveMappedFiles,
+                     declaringBundles: () -> Int = RaumMix.liveDeclaringBundles) -> Result<Host, Failure> {
+        let unconfirmed = Failure(reason: "registered_build_or_controls_owner_unconfirmed")
+        switch registration {
+        case .missing, .found(66311): break
+        default: return .failure(Failure(reason: registration.refusal ?? "au_registration_unreadable"))
+        }
         var logic: pid_t = 0, owner: pid_t = 0, tableOwner: pid_t = 0
-        guard registeredVersion == 66311,
-              AXUIElementGetPid(window, &logic) == .success, logic > 0,
+        guard AXUIElementGetPid(window, &logic) == .success, logic > 0,
               AXUIElementGetPid(slider, &owner) == .success, owner > 0,
-              AXUIElementGetPid(table, &tableOwner) == .success, tableOwner == owner else { return nil }
+              AXUIElementGetPid(table, &tableOwner) == .success, tableOwner == owner else { return .failure(unconfirmed) }
         if owner != logic {
             guard TCCResponsibility.responsiblePID(for: owner) == logic,
                   let path = TCCResponsibility.executablePath(of: owner),
-                  path.hasPrefix("/System/Library/"), path.contains("/AUHostingService") else { return nil }
+                  path.hasPrefix("/System/Library/"), path.contains("/AUHostingService") else { return .failure(unconfirmed) }
         }
-        let contents = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/Components/Raum.component/Contents")
+        let bundle = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/Components/Raum.component")
+        let contents = bundle.appendingPathComponent("Contents")
         let image = contents.appendingPathComponent("MacOS/Raum")
         var file = stat()
         guard stat(image.path, &file) == 0,
               let plist = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
               let info = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
               let bytes = try? Data(contentsOf: image, options: .mappedIfSafe),
-              matches(info: info, digest: "sha256:" + SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined(),
-                      registeredVersion: registeredVersion)
-        else { return nil }
+              bundleMatches(info: info, digest: "sha256:" + SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined())
+        else { return .failure(unconfirmed) }
 
         var final = stat()
         guard stat(image.path, &final) == 0,
               file.st_dev == final.st_dev, file.st_ino == final.st_ino,
               file.st_ctimespec.tv_sec == final.st_ctimespec.tv_sec,
-              file.st_ctimespec.tv_nsec == final.st_ctimespec.tv_nsec else { return nil }
-        return owner
+              file.st_ctimespec.tv_nsec == final.st_ctimespec.tv_nsec else { return .failure(unconfirmed) }
+        let installed = MappedFile(path: image.resolvingSymlinksInPath().path,
+                                   device: UInt32(bitPattern: file.st_dev), inode: file.st_ino)
+        return buildProof(registration: registration, owner: owner, image: installed,
+                          bundlePath: bundle.resolvingSymlinksInPath().path, mapped: mapped,
+                          declaringBundles: declaringBundles).map { Host(owner: owner, proof: $0) }
     }
 
     // Retain the endpoints, not their hashes. A replacement with identical
