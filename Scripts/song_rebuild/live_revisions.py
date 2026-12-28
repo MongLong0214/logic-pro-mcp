@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np, soundfile as sf
 from Scripts.score_rebuild import exchange, locales, logic, proof, unattended as u
 from Scripts.score_rebuild.storage import Refuse, private_dir, read_json, require
-import edits, renders
+import edits, owner_away, renders
 
 
 PORTS = ('testMIDIPortManagerProductionRuntimeSmoke', 'testMIDIEngineProductionRuntimeStartStopSmoke', 'testCGEventProductionRuntimeSmoke')
@@ -28,6 +28,7 @@ def unit_tests_may_run():
 
 def session(build, work=None):
     """One attempt in the build's Host folder; work(session, ...) replaces the building of the project."""
+    owner_away.apply()
     folder = private_dir(private_dir(private_dir(build / 'Host') / 'arrangement') / str(time.time_ns())); before = u._work
     try:
         if work:u._work = work
