@@ -1242,6 +1242,8 @@ actor MCUChannel: Channel {
         let peers: @Sendable (Double) async throws -> [Double]
         let selected: @Sendable () async -> Bool
         let read: @Sendable () async -> Double?
+        /// Why the last `read` gave nothing.
+        var readFailure: @Sendable () -> String? = { nil }
 
         let front: @Sendable () async -> Bool
         let originalSelected: @Sendable () async -> Bool
@@ -1269,7 +1271,8 @@ actor MCUChannel: Channel {
                       let current = slot(fresh) else { return false }
                 return CFEqual(current, insert.element)
             }
-            return PluginTarget(name: held.trackName, otherNames: names, peers: { baseline in
+            let reading = Reading()
+            var target = PluginTarget(name: held.trackName, otherNames: names, peers: { baseline in
                 guard bound(true), let current = renewed(held) else {
                     throw PeerFailure(position: nil, detail: "target binding changed before peer scan")
                 }
@@ -1298,10 +1301,22 @@ actor MCUChannel: Channel {
             }, selected: {
                 bound(true)
             }, read: {
-                guard bound(false), let fresh = renewed(held),
-                      let value = try? gain(fresh.strip, name: held.trackName, insert: insert.element, position: fresh.mixerStripIndex),
-                      bound(false) else { return nil }
-                return value
+                reading.failure = "strip, insert or names changed before the reading"
+                guard bound(false), let fresh = renewed(held) else { return nil }
+                do {
+                    // The first reading demands that no editor of this EQ is open. One that is open later is
+                    // Logic's own, opened with the EQ assignment: read it and close it like ours.
+                    let value = try gain(fresh.strip, name: held.trackName, insert: insert.element,
+                                         position: fresh.mixerStripIndex, adoptingOpenEditor: reading.sawNoEditor)
+                    reading.sawNoEditor = true
+                    reading.failure = "strip, insert or names changed during the reading"
+                    guard bound(false) else { return nil }
+                    reading.failure = nil
+                    return value
+                } catch {
+                    reading.failure = (error as? PeerFailure)?.detail ?? "\(error)"
+                    return nil
+                }
             }, front: front, originalSelected: {
                 guard let current = renewed(start) else { return false }
                 return census(current, path: path, selected: true) == originNames
@@ -1318,6 +1333,15 @@ actor MCUChannel: Channel {
                       CFEqual(live.window, held.window), CFEqual(live.owner, held.mixer) else { return nil }
                 return Membership(headers: flags.indices.filter { flags[$0] }, strips: live.selected)
             })
+            target.readFailure = { reading.failure }
+            return target
+        }
+
+        private final class Reading: @unchecked Sendable {
+            private let lock = NSLock()
+            private var seen = false, why: String?
+            var sawNoEditor: Bool { get { lock.withLock { seen } } set { lock.withLock { seen = newValue } } }
+            var failure: String? { get { lock.withLock { why } } set { lock.withLock { why = newValue } } }
         }
 
         /// Gives every strip of this project's Mixer the insert names the peer scan needs.
@@ -1360,7 +1384,8 @@ actor MCUChannel: Channel {
 
         // An equal title is never an editor address. Open exactly one physical
         // insert with no matching editor present and observe its new window.
-        private static func gain(_ row: AXUIElement, name: String, insert: AXUIElement, position: Int) throws -> Double {
+        private static func gain(_ row: AXUIElement, name: String, insert: AXUIElement, position: Int,
+                                 adoptingOpenEditor: Bool = false) throws -> Double {
             func failed(_ detail: String) -> PeerFailure { PeerFailure(position: position, detail: detail) }
             func editors() -> [AXUIElement]? {
                 try? AXLogicProElements.matchingPluginEditorWindows(
@@ -1370,20 +1395,25 @@ actor MCUChannel: Channel {
                 .filter { $0.rank == 0 }
             guard controls.count == 1 else { throw failed("open controls: \(controls.count)") }
             guard let existing = editors() else { throw failed("editor census unread") }
-            guard existing.isEmpty else { throw failed("matching editors already open: \(existing.count)") }
+            guard existing.isEmpty || (adoptingOpenEditor && existing.count == 1) else {
+                throw failed("matching editors already open: \(existing.count)")
+            }
             guard let baseline = AccessibilityChannel.insertEditorWindowBaseline(runtime: .production)
             else { throw failed("window baseline unread") }
             guard let openingSlot = slotElement(row), CFEqual(openingSlot, insert) else { throw failed("opening slot changed") }
             guard ChannelRouter.mcuUsePermitted else { throw failed("MCU permission lost before editor open") }
             guard OperationTraceContext.admitPhysicalEffect() else { throw failed("editor open not admitted") }
-            guard AXHelpers.performAction(controls[0].element, kAXPressAction as String) else { throw failed("editor AXPress failed") }
-            var editor: AXUIElement?
-            guard ReadbackPoll.until(bound: 900_000, step: 25_000, confirm: false, check: {
-                guard let matches = editors(), matches.count == 1,
-                      !baseline.windows.contains(where: { CFEqual($0, matches[0]) }) else { return false }
-                editor = matches[0]
-                return true
-            }), let editor else { throw failed("no unique new EQ editor") }
+            var editor: AXUIElement? = existing.first
+            if editor == nil {
+                guard AXHelpers.performAction(controls[0].element, kAXPressAction as String) else { throw failed("editor AXPress failed") }
+                _ = ReadbackPoll.until(bound: 900_000, step: 25_000, confirm: false, check: {
+                    guard let matches = editors(), matches.count == 1,
+                          !baseline.windows.contains(where: { CFEqual($0, matches[0]) }) else { return false }
+                    editor = matches[0]
+                    return true
+                })
+            }
+            guard let editor else { throw failed("no unique new EQ editor") }
             var raw: Double?
             _ = ReadbackPoll.until(bound: 500_000, step: 25_000, confirm: false, check: {
                 guard let slider = AXLogicProElements.pluginWindowSlider(in: editor, axDescription: "Peak 1 Gain"),
@@ -1906,7 +1936,7 @@ actor MCUChannel: Channel {
             guard await target.front() else { return "front document" }
             guard await target.selected() else { return "selected channel" }
             let now = await target.read()
-            guard now == before else { return "gain read as \(now.map { "\($0)" } ?? "nothing") after the page opened" }
+            guard now == before else { return "gain after the page opened: \(now.map { "\($0)" } ?? target.readFailure() ?? "nothing")" }
             guard await target.selected(), await target.front() else { return "selected channel after the gain" }
             guard assignmentDigits == Self.eqChannelDigits, redraw?.text(0..<56) == page.row,
                   redraw?.text(gainRange) == gainCell else { return "EQ page (\(assignmentSeen()))" }

@@ -512,7 +512,7 @@ def main():
                  lambda log: "connected LogicProMCP-MCU-Internal" in log)
         wait_for("initial debug MCU LCD packet",
                  lambda: [line for line in (out / "server.stderr").read_text().splitlines()
-                          if line.startswith("LCD862 ")])
+                          if line.startswith("LCD862 ")], limit=25)
         prepare(it)
         originals = {i: gain(it, i) for i in (17, 18)}
         for point in POINTS:
