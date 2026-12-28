@@ -1304,7 +1304,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                       let new = try? JSONSerialization.jsonObject(with: newData) as? [String: Any] else { continue }
                                 let keys = Set(old.keys).union(new.keys).filter {
                                     (old[$0] as? NSObject)?.isEqual(new[$0]) != true
-                                }.sorted()
+                                }.sorted().map { key in
+                                    let shown = [old, new].map { $0[key] == nil ? "none" : ($0[key] as? String).map(Self.isGenericSlotCaption) == true ? "generic" : "read" }
+                                    return "\(key)(\(shown[0])>\(shown[1]))"
+                                }
                                 changedFields.append("\(index):\(keys.joined(separator: ","))")
                             }
                         }
@@ -1798,6 +1801,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 mixerOwners: lookup.binding?.owners ?? []))
     }
 
+    private static func isGenericSlotCaption(_ name: String) -> Bool {
+        [AXLocalePolicy.audioPluginSlotLabel, AXLocalePolicy.unassignedInputSlotLabel,
+         AXLocalePolicy.outputPopupOutputSubmenuTitle, AXLocalePolicy.sendButtonPlaceholder].contains { $0.matches(name, mode: .exact) }
+    }
+
     /// Only unknown, unrequested routing displays may gain information. Callers
     /// retain complete native custody and corroborate the result with a second
     /// fresh read; this comparison grants no binding or mutation authority.
@@ -1827,6 +1835,18 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                let newOutput = new.output, OutputAssignment.observed(slotLabel: newOutput) != nil {
                 comparable.output = old.output
                 comparable.outputObservation = old.outputObservation
+            }
+            // The same strip outside the view names its inserts only once Logic draws it (LB-204). A row with a slot's
+            // generic caption may get any value or go; every named insert stays, in its order.
+            if comparable.input != new.input || comparable.output != new.output {
+                var rest = new.plugins[...]
+                let named = old.plugins.filter { !isGenericSlotCaption($0.name) }
+                if named.count < old.plugins.count, named.allSatisfy({ insert in
+                    guard let at = rest.firstIndex(where: { $0.name.utf8.elementsEqual(insert.name.utf8) && $0.isBypassed == insert.isBypassed })
+                    else { return false }
+                    rest = rest[(at + 1)...]
+                    return true
+                }) { comparable.plugins = old.plugins }
             }
             guard (try? encoder.encode(comparable)) == oldBytes else { return false }
             refined = true
