@@ -643,7 +643,7 @@ extension OSCChannel {
                                         "status": record.written.isEmpty ? "unchanged" : "applied"]
             let message = HonestContract.encodeV2StateA(extras: [
                 "operation": operation, "idempotency_key": key, "plan_digest": digest, "entries": [entry],
-                "build_evidence": RaumMix.buildEvidence, "unread_peer_rows": data.unread,
+                "build_evidence": data.evidence, "unread_peer_rows": data.unread,
                 "unread_peer_reason": data.unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                 "provider": "controls_view_ax", "written_count": record.written.count,
                 "write_attempted": !record.written.isEmpty, "target_identity": data.identity,
@@ -836,18 +836,20 @@ extension OSCChannel {
     }
 
     static func raumReceipt(_ result: ChannelResult, ref: String, value: Int)
-        -> (before: Int, item: WrittenParameter, identity: [String: Any], unread: [Int])? {
+        -> (before: Int, item: WrittenParameter, identity: [String: Any], unread: [Int], evidence: String)? {
         guard result.isSuccess,
               let body = try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any],
               body["build_fingerprint"] as? String == RaumMix.build, body["unit"] as? String == "%",
               body["param"] as? String == ref, body["observed"] as? Int == value,
               let identity = body["target_identity"] as? [String: Any],
               let before = body["before"] as? Int, RaumMix.raw(percent: Double(before)) != nil,
-              body["write_attempted"] as? Bool == (before != value) else { return nil }
+              body["write_attempted"] as? Bool == (before != value),
+              let evidence = body["build_evidence"] as? String,
+              [RaumMix.buildEvidence, RaumMix.mappedBuildEvidence].contains(evidence) else { return nil }
         let item = WrittenParameter(param: ref, position: 8, name: "Mix",
                                     before: .init(control: Double(before)/100, display: "\(before).0 %"),
                                     after: .init(control: Double(value)/100, display: "\(value).0 %"))
-        return (before, item, identity, body["unread_peer_rows"] as? [Int] ?? [])
+        return (before, item, identity, body["unread_peer_rows"] as? [Int] ?? [], evidence)
     }
 
     private static func raumFailure(_ operation: String, _ result: ChannelResult) -> ChannelResult {
@@ -1012,7 +1014,7 @@ extension OSCChannel {
             applied[key] = record
             return .success(HonestContract.encodeV2StateA(extras: [
                 "operation": operation, "idempotency_key": key, "write_attempted": true,
-                "build_evidence": RaumMix.buildEvidence, "unread_peer_rows": receipt.unread,
+                "build_evidence": receipt.evidence, "unread_peer_rows": receipt.unread,
                 "unread_peer_reason": receipt.unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                 "target_identity": receipt.identity, "provider": "controls_view_ax",
                 "restoration": ["outcome": "fully_restored", "entries": [
