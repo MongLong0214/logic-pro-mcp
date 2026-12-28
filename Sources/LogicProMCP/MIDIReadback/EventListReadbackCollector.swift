@@ -2014,14 +2014,14 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
 }
 
 extension EventListReadbackCollector {
-    // Logic 13.0/7801 exposes a MIDI 2.0 velocity in the high 16 bits.
-    // Expand the seven-bit value around the exact midpoint, repeating the
-    // lower six bits above it. Readback still uses AXValueDescription.
-    static func velocityControlValue(_ velocity: UInt8) -> UInt32 {
-        let value = UInt32(velocity)
-        let low = value & 63
-        let extra: UInt32 = value > 64 ? (low << 3) | (low >> 3) : 0
-        return ((value << 9) | extra) << 16
+    /// The control value Logic arrives at when `value` becomes `desired`. A velocity is a MIDI 2.0 number in the high
+    /// 16 bits and its step is one MIDI 1.0 unit, 1 << 25; Logic keeps the lower bits (13.0.1: 100 is 0xC924, and 91
+    /// reached from it 0xB724). nil when the control does not show `value` in these units.
+    static func controlValue(from original: NSNumber, value: UInt8, to desired: UInt8, pitch: Bool) -> NSNumber? {
+        let unit: Int64 = pitch ? 1 : 1 << 25
+        guard let raw = Int64(exactly: original.doubleValue), raw >= 0, raw / unit == Int64(value),
+              !pitch || raw == Int64(value) else { return nil }
+        return NSNumber(value: raw + (Int64(desired) - Int64(value)) * unit)
     }
 
     struct EditView: @unchecked Sendable {
@@ -2197,8 +2197,6 @@ extension EventListReadbackCollector {
         guard rows.indices.contains(index), visible.members.contains(rows[index]),
               SavedEventTiming.canCalibrate(read.rawRows, index: index, after: edit.change.after) else { throw stale }
         var selectedControl: (AXUIElement, NSNumber)?
-        var encodingMatches = true
-        var donor: NSNumber?
         for (i, row) in rows.enumerated() where visible.members.contains(row) {
             var field: AXUIElement?
             guard try readRow(row, index: i, headers: context.headers, fields: &fields, runtime: ax,
@@ -2207,19 +2205,14 @@ extension EventListReadbackCollector {
                   let raw = AXHelpers.getValue(child, runtime: ax) as? NSNumber,
                   CFGetTypeID(raw) != CFBooleanGetTypeID(), raw.doubleValue.isFinite else { throw stale }
             let value = edit.pitchEdit ? snapshot.notes[i].pitch : snapshot.notes[i].velocity
-            let encoded = edit.pitchEdit ? UInt32(value) : velocityControlValue(value)
-            encodingMatches = encodingMatches && raw.doubleValue == Double(encoded)
-            if value == desired {
-                guard donor == nil || donor == raw else { throw stale }
-                donor = raw
-            }
+            // Never extrapolate an encoding contradicted by any row in this observation.
+            guard controlValue(from: raw, value: value, to: value, pitch: edit.pitchEdit) != nil else { throw stale }
             if i == index { selectedControl = (child, raw) }
         }
         guard let (control, original) = selectedControl else { throw stale }
-        let encoded = edit.pitchEdit ? UInt32(desired) : velocityControlValue(desired)
-        // An exact same-value control also supplies the units directly. Never
-        // extrapolate an encoding contradicted by any row in this observation.
-        guard let new = restoreValue ?? donor ?? (encodingMatches ? NSNumber(value: encoded) : nil),
+        guard let new = restoreValue ?? controlValue(from: original,
+                  value: edit.pitchEdit ? snapshot.notes[index].pitch : snapshot.notes[index].velocity,
+                  to: desired, pitch: edit.pitchEdit),
               new != original, target.currentForEdit(clean: true), forwardActionPermitted(),
               let currentTab = try? findEventTab(in: window, runtime: ax), CFEqual(tab, currentTab),
               (try? checkedState(of: currentTab, runtime: ax)) == true,
