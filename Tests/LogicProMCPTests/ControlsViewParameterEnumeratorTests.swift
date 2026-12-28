@@ -1606,6 +1606,24 @@ struct RaumMixTests {
         #expect(RaumMix.Registration.missing.refusal == "au_registration_missing")
     }
 
+    @Test func unitHostsOfThisLogicCountAndOneUnreadableHostRefuses() {
+        let other = RaumMix.MappedFile(path: Self.image.path, device: Self.image.device, inode: 9)
+        let maps: [pid_t: [RaumMix.MappedFile]] = [1: [], 2: [Self.image], 3: [other]]
+        func files(_ hosts: [pid_t]?) -> [RaumMix.MappedFile]? {
+            RaumMix.hostedFiles(1, hosts: { _ in hosts }, read: { maps[$0] })
+        }
+        #expect(proof(.missing, mapped: files([2])).0 == .success(.mappedFile))
+        let prefix = "au_registration_missing_and_mapped_file_"
+        let refusals: [([pid_t]?, String)] = [([], "nothing_mapped"), ([2, 3], "several_files_mapped"),
+                                              ([2, 4], "process_unreadable"), (nil, "process_unreadable")]
+        for (hosts, why) in refusals {
+            #expect(proof(.missing, mapped: files(hosts)).0 == .failure(.init(reason: prefix + why)))
+        }
+        #expect(RaumMix.isUnitHost("/System/Library/Frameworks/AudioToolbox.framework/XPCServices/AUHostingServiceXPC_arrow.xpc/Contents/MacOS/AUHostingServiceXPC_arrow"))
+        #expect(!RaumMix.isUnitHost("/Users/x/AUHostingServiceXPC_arrow"))
+        #expect(RaumMix.liveUnitHosts(getpid()) == [])
+    }
+
     @Test func liveReaderSeesItsOwnExecutableByPathDeviceAndInode() throws {
         let files = try #require(RaumMix.liveMappedFiles(getpid()))
         let exe = try #require(Bundle.main.executablePath ?? CommandLine.arguments.first)

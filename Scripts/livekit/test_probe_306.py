@@ -10,7 +10,11 @@ LSOF = f"p77\nf5\nn{IMAGE}\nD0x1000012\ni4242\nf6\nn/usr/lib/libc.dylib\nD0x1000
 
 class ProofTests(unittest.TestCase):
     def mapped(self, text=LSOF):
-        return probe.mapped_in_bundle(77, run=lambda *a, **k: SimpleNamespace(stdout=text))
+        return probe.mapped_in_bundle([77, 78], run=lambda *a, **k: SimpleNamespace(stdout=text))
+
+    def test_only_apples_unit_hosts_count(self):
+        rows = "  5 /System/Library/Frameworks/X/AUHostingServiceXPC_arrow\n  6 /tmp/AUHostingServiceXPC_arrow\n 7 /sbin/launchd\n"
+        self.assertEqual(probe.unit_hosts(run=lambda *a, **k: SimpleNamespace(stdout=rows)), [5])
 
     def test_lsof_is_filtered_to_the_bundle(self):
         self.assertEqual(self.mapped(), [(str(IMAGE), 0x1000012, 4242)])

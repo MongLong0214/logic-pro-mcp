@@ -105,9 +105,16 @@ def parse_lsof(text):
     return [(r["n"], int(r["D"], 16) if "D" in r else None, int(r["i"]) if "i" in r else None) for r in rows]
 
 
-def mapped_in_bundle(pid, run=subprocess.run):
-    """What the owner process maps from the Raum bundle, read with lsof and not with the product's reader."""
-    out = run(["/usr/sbin/lsof", "-a", "-p", str(pid), "-d", "txt", "-FnDi"], capture_output=True,
+def unit_hosts(run=subprocess.run):
+    """Apple's Audio Unit hosts: Logic 13.0.1 draws the Controls view itself and runs the unit in one of these."""
+    rows = run(["/bin/ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10).stdout.splitlines()
+    return [int(row.split(None, 1)[0]) for row in rows
+            if row.split(None, 1)[1].startswith("/System/Library/") and "/AUHostingService" in row]
+
+
+def mapped_in_bundle(pids, run=subprocess.run):
+    """What these processes map from the Raum bundle, read with lsof and not with the product's reader."""
+    out = run(["/usr/sbin/lsof", "-a", "-p", ",".join(map(str, pids)), "-d", "txt", "-FnDi"], capture_output=True,
               text=True, timeout=20, errors="replace").stdout
     return sorted({row for row in parse_lsof(out) if row[0].startswith(str(BUNDLE) + "/Contents/MacOS/")})
 
@@ -444,8 +451,9 @@ def measure(it, passed, reasons):
             if reply.get("mix_parameter_ref"):
                 require(reported == registered, ("AU registration mismatch", registered, reported))
                 image = BUNDLE / "Contents/MacOS/Raum"
-                mapped = mapped_in_bundle(owner_pid[0]) if owner_pid else []
-                it.note(owner_pid=owner_pid[0] if owner_pid else None, mapped_in_bundle=mapped)
+                hosts = unit_hosts()
+                mapped = mapped_in_bundle(owner_pid + hosts) if owner_pid else []
+                it.note(owner_pid=owner_pid[0] if owner_pid else None, unit_hosts=hosts, mapped_in_bundle=mapped)
                 require(proof_agrees(claimed, registered, mapped, image.resolve(), image.stat()),
                         ("product proof not seen by the probe", claimed, registered, mapped))
             else:
