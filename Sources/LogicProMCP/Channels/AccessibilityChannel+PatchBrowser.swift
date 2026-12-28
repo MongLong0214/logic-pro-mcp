@@ -389,12 +389,10 @@ extension AccessibilityChannel {
             let closed = await close()
             return refuse(.libraryPanelUnavailable, "Logic's Browser did not show its list", ["browser_restored": closed])
         }
-        guard browser.replaces == true else {
-            let closed = await close()
-            // Not switched here: it is the user's setting for the whole Browser, and off means that selecting a
-            // patch must not replace his sound.
-            return refuse(.unsupportedState, "the Browser's \"replace on selection\" is off or could not be read, and Logic then loads nothing when a patch is selected. Switch it on in the Browser", ["browser_restored": closed])
-        }
+        // Not switched here: it is the user's setting, and off means that selecting a patch must not replace his
+        // sound. Logic 13.0.1 keeps it per category (off in All, on in Instruments), so it counts where the patch
+        // is selected: Instruments for the lookup by name, the category that is shown for the search.
+        let replaceOff = "the Browser's \"replace on selection\" is off or could not be read, and Logic then loads nothing when a patch is selected. Switch it on in the Browser"
         func settingButton(_ strip: AXUIElement) -> String? {
             let ax = runtime.ax
             let settings = AXHelpers.getChildren(strip, runtime: ax).filter { button in
@@ -575,6 +573,7 @@ extension AccessibilityChannel {
                 break sortedLookup
             }
             mark("sort_selected")
+            guard await waitForEffect(0.5, { browser.replaces == true }) else { return await stop(replaceOff, .unsupportedState) }
             var count = 0
             var ascending = true
             func permitted() -> Bool { !Task.isCancelled && !AXHelpers.requestDeadlineReached }
@@ -706,6 +705,10 @@ extension AccessibilityChannel {
         }
         extras["lookup_method"] = "browser_search"
         let scrollVerified = extras["scroll_unreadable"] == nil
+        guard browser.replaces == true else {
+            let closed = await close()
+            return refuse(.unsupportedState, replaceOff, ["browser_restored": closed && scrollVerified])
+        }
         let originalCount = browser.rows.count
         guard originalCount > 0 else {
             let closed = await close()

@@ -1880,8 +1880,9 @@ actor OSCChannel: Channel {
     /// `mustMove`: the press is known to change what Logic shows, so it is waited for longer.
     ///
     /// Logic drops its surface page when it comes to the front and ignores presses until a page is
-    /// sent again; an ignored press never lands later (LB-50). A press that had to move, or any
-    /// press after such a switch, is therefore repeated once after sending the page.
+    /// sent again; an ignored press never lands later (LB-50). A press that had to move, any press after
+    /// such a switch, and a parameter page step are therefore repeated once after sending the page: 13.0.1
+    /// ignored one page step while Logic stayed in front (#955), and a step past the last page moves nothing.
     func press(_ address: String, onPage: Int, waitingFor: String, readOnPage: Int,
                mustMove: Bool = false) async -> UInt64? {
         await showPage(onPage)
@@ -1892,7 +1893,7 @@ actor OSCChannel: Channel {
             : waitingFor == "/3/page#" ? writeAnswerMs : host.echoTimeoutMs
         var (answered, pressedAt) = await pressOnce(address, onPage: onPage, waitingFor: waitingFor, readOnPage: readOnPage,
                                                     after: mark, timeoutMs: echoWait)
-        if !answered, mustMove || (!logicWasFrontAtPage && logicIsFront()) {
+        if !answered, mustMove || waitingFor == "/3/page#" || (!logicWasFrontAtPage && logicIsFront()) {
             await showPage(onPage, force: true)
             // Whatever the page brought in belongs to the first press: it had landed after all.
             answered = (await link.latest(waitingFor)?.sequence ?? 0) > mark

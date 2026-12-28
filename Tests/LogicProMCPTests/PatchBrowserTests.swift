@@ -34,6 +34,8 @@ struct PatchBrowserTests {
         var transientCounts: [Int] = []
         var rejectConfirm = false
         var onSearch: ((Logic) -> Void)?
+        /// 13.0.1 keeps the replace switch per category: a press on one of these shows its own value.
+        var categories: [(box: AXUIElement, replaces: Bool)] = []
         var onResultsRead: ((Logic) -> Void)?
         var onRemove: ((Logic) -> Void)?
         var loads = true, userNamed = false, menuWasOpened = false, strip = ["Studio Grand", "EQ"]
@@ -139,6 +141,12 @@ struct PatchBrowserTests {
                 }
                 b.setAttribute(element, attribute, value); return true
             }, performActionHandler: { [self] element, action in
+                if let pressed = categories.first(where: { CFEqual($0.box, element) }), action == "AXPress" {
+                    for category in categories { b.setAttribute(category.box, kAXValueAttribute, CFEqual(category.box, element) ? 1 : 0) }
+                    replaces = pressed.replaces
+                    b.setAttribute(toggle, kAXValueAttribute, NSNumber(value: replaces ? 1 : 0))
+                    return true
+                }
                 if CFEqual(element, toggle), action == "AXPress" {
                     replaces.toggle()
                     b.setAttribute(toggle, kAXValueAttribute, NSNumber(value: replaces ? 1 : 0))
@@ -441,7 +449,7 @@ struct PatchBrowserTests {
         #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
     }
 
-    @Test(arguments: ["ordinary", "unreadScroll", "twoChips", "chipRedraw", "concurrentSearch", "retained", "mixerOnly", "noSetting", "wrongSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
+    @Test(arguments: ["ordinary", "allCategory", "instrumentsOff", "unreadScroll", "twoChips", "chipRedraw", "concurrentSearch", "retained", "mixerOnly", "noSetting", "wrongSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
     func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
         let logic = Logic()
         logic.shown = true
@@ -499,6 +507,16 @@ struct PatchBrowserTests {
         b.setAttribute(e(37), "AXVerticalScrollBar", e(38))
         if mode != "unreadScroll" { b.setAttribute(e(38), kAXValueAttribute, 0.3) }
         logic.sortedMode = mode
+        if mode == "allCategory" || mode == "instrumentsOff" {
+            b.setAttribute(e(31), kAXValueAttribute, 0)
+            b.setAttribute(e(45), kAXRoleAttribute, "AXCheckBox")
+            b.setAttribute(e(45), kAXDescriptionAttribute, "All")
+            b.setAttribute(e(45), kAXValueAttribute, 1)
+            b.setChildren(logic.panel, [logic.toggle, logic.field, e(30), e(45), e(31), logic.table])
+            logic.categories = [(e(45), mode == "instrumentsOff"), (e(31), mode == "allCategory")]
+            logic.replaces = mode == "instrumentsOff"
+            b.setAttribute(logic.toggle, kAXValueAttribute, NSNumber(value: logic.replaces ? 1 : 0))
+        }
         if mode == "twoChips" {
             logic.priorChip = true
             logic.secondChip = true
@@ -559,7 +577,14 @@ struct PatchBrowserTests {
             if mode == "chipRedraw" { #expect(answer["scroll_unreadable"] == nil) }
         }
         #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
+        if !logic.categories.isEmpty {
+            #expect(b.attributeValue(e(45), kAXValueAttribute as String) as? Int == 1)
+            #expect(logic.replaces == (mode == "instrumentsOff"))
+        }
         switch mode {
+        case "instrumentsOff":
+            #expect(answer["error"] as? String == "unsupported_state")
+            #expect(logic.selections == 0)
         case "noSetting", "wrongSetting":
             #expect(logic.tracks[1] == "Sub Bass")
             #expect(answer["state"] as? String == "B")
