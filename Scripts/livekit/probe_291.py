@@ -834,6 +834,11 @@ def unreadable_after(it, info, results):
     # Keep the exact AX caption for the new physical route after decoding it independently.
     current, = [s for s in observed if s["name"] == info["source"]]
     expected = [dict(s, output=current["output"]) if s["name"] == info["source"] else s for s in baseline]
+    # The first strip sent to Output 3-4 gives the Mixer one strip of that name (LB-233); every other one is compared.
+    held = {s["name"] for s in baseline}
+    made = [s["name"] for s in observed if s["name"] not in held]
+    require(len(made) <= 1 and all(re.fullmatch(r"\D+3-4", name or "") for name in made), made)
+    observed = [s for s in observed if s["name"] in held]
     require(output(it) == PAIR and stopped_after_loss(terminal, observed, expected)
             and send_settings(it, STEREO) == ("post_fader", STEREO) and not it.popup_windows(),
             [output(it), current["sends"], terminal.get("saga_state"), terminal.get("steps")])
