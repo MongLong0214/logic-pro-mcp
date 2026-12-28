@@ -168,6 +168,25 @@ struct Issue291DrawnRoutesTests {
         #expect(fresh.selectionAssociations.allSatisfy { pair in f.strips.contains { CFEqual($0, pair.strip.strip) } })
     }
 
+    /// 13.0.1, 12-29: selecting the track drew two strips at the edge of the view in the middle of an inspection.
+    @Test("A strip that is drawn during the inspection may name its inserts, and no named insert may change",
+          arguments: ["drawn", "renamed", "gone", "bypassed", "only_inserts"])
+    func drawnStripNamesItsInserts(change: String) {
+        let b = FakeAXRuntimeBuilder()
+        let owner = AXMixerStripBinding.Binding(window: b.element(1), mixer: b.element(2), strip: b.element(3), document: "file:///tmp/A.logicx/")
+        var before = ChannelStripState(trackIndex: 0)
+        before.physicalBinding = owner
+        before.output = change == "only_inserts" ? "Stereo Output" : "output"
+        before.plugins = [.init(index: 0, name: "audio plug-in", isBypassed: false), .init(index: 1, name: "Gain", isBypassed: false)]
+        var after = before
+        after.output = "Stereo Output"
+        after.plugins = [.init(index: 0, name: "Channel EQ", isBypassed: true),
+                         .init(index: 1, name: change == "renamed" ? "Compressor" : "Gain", isBypassed: change == "bypassed")]
+        if change == "gone" { after.plugins.removeLast() }
+        #expect(Channel.onlyPeerDisplaysBecameReadable(before: [before], after: [after], protecting: []) == (change == "drawn"))
+        #expect(!Channel.onlyPeerDisplaysBecameReadable(before: [before], after: [after], protecting: [owner]))
+    }
+
     @Test("The caption of an undrawn output slot is no destination",
           arguments: [("output", true), ("Output", true), ("Output 3-4", false), ("Stereo Out", false), ("Bus 1", false)])
     func genericCaption(label: String, generic: Bool) {
