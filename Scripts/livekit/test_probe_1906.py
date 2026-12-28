@@ -359,9 +359,12 @@ class BackgroundTests(TestCase):
 
     def test_parameter_editor_retries_inert_press_and_reuses_one_window(self):
         from types import SimpleNamespace
-        for op, plugin, label, value in (("plugins.get_param_verified", "Compressor", "Threshold", 38),
-                                         ("plugins.get_channel_eq_state_verified", "Channel EQ", "Peak 1 Gain", 3)):
-            with self.subTest(plugin=plugin), patch("probe_1921.owned"), patch("probe_1921.first_strip", return_value="strip"), \
+        for op, plugin, label, value, back in (
+                ("plugins.get_param_verified", "Compressor", "Threshold", 38, None),
+                ("plugins.get_channel_eq_state_verified", "Channel EQ", "Peak 1 Gain", 3, None),
+                ("plugins.get_channel_eq_state_verified", "Channel EQ", "Peak 1 Gain", 3, (5, 6)),
+                ("plugins.get_channel_eq_state_verified", "Channel EQ", "Peak 1 Gain", 3, (50, 6))):
+            with self.subTest(plugin=plugin, back=back), patch("probe_1921.owned"), patch("probe_1921.first_strip", return_value="strip"), \
                     patch.object(probe.time, "sleep"), patch.object(probe.time, "monotonic", side_effect=range(0, 100, 3)):
                 it = self.it
                 it.app = lambda: "app"
@@ -383,11 +386,24 @@ class BackgroundTests(TestCase):
                     calls.append(key)
                     if calls == ["open", "open"]:
                         self.fields["app"]["AXWindows"].append("editor")
-                    elif key == "close":
-                        self.fields["app"]["AXWindows"].remove("editor")
+                    elif key.startswith("close"):
+                        self.fields["app"]["AXWindows"].pop()
                     return 0
                 it.ax.perform = press
-                with it.parameter_editor(op):
-                    self.assertEqual(it.read_parameter(), value)
-                    self.assertEqual(it.read_parameter(), value)
-                self.assertEqual(calls, ["open", "open", "close"])
+                places = {"editor": (5, 6, 700, 500), "again": (*(back or ()), 700, 500)}
+                it.ax.frame = places.get
+                def used():
+                    with it.parameter_editor(op):
+                        self.assertEqual(it.read_parameter(), value)
+                        if back:
+                            # The server closed the window and opened it again behind the front application.
+                            self.tree["again"] = self.tree["editor"]
+                            self.fields["again"] = dict(AXCloseButton="close again")
+                            self.fields["app"]["AXWindows"][:] = ["tracks", "again"]
+                        self.assertEqual(it.read_parameter(), value)
+                if back == (50, 6):
+                    with self.assertRaisesRegex(ValueError, "came back otherwise"):
+                        used()
+                    continue
+                used()
+                self.assertEqual(calls, ["open", "open", "close again" if back else "close"])
