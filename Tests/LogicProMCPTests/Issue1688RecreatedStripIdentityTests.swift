@@ -245,10 +245,26 @@ struct Issue1688RecreatedStripIdentityTests {
     /// #971, Logic 13.0.1, 12-28: reading an Input menu made Logic replace 28 of 37 strip elements.
     /// The names came from the inspection; two of the strips share one name.
     @Test(arguments: ["redrawn", "unnamed_custody", "renamed", "removed", "added", "moved", "document",
-                      "not_our_menu", "before_our_press"])
+                      "not_our_menu", "before_our_press", "redrawn_focus_on_mixer_group"])
     func onlyTheSameStripsDrawnAgainKeepTheHeldProof(change: String) throws {
         let f = try Self.railFocusedFixture()
         defer { f.removeBundle() }
+        // #291, 13.0.1, 12-29: with the focus on the Mixer's group the focus check asks the selected strip for its role.
+        let groupFocus = change == "redrawn_focus_on_mixer_group"
+        if groupFocus {
+            let b = f.builder, pane = b.element(1_997_000)
+            b.setRole(pane, kAXGroupRole as String); b.setAttribute(pane, kAXDescriptionAttribute as String, "Mixer")
+            b.setAttribute(pane, kAXWindowAttribute as String, f.window)
+            b.setRole(f.mixer, kAXLayoutAreaRole as String); b.setAttribute(f.mixer, kAXDescriptionAttribute as String, "Mixer")
+            b.setChildren(pane, [f.mixer])
+            b.setChildren(f.window, b.makeAXRuntime().children(f.window).map { CFEqual($0, f.mixer) ? pane : $0 })
+            b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+            b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, pane)
+            f.routingReadResult = { element, attribute in
+                CFEqual(element, pane) && ["AXValue", "AXSelectedText", "AXNumberOfCharacters", "AXInsertionPointLineNumber"].contains(attribute)
+                    ? .failure(.init(raw: AXError.attributeUnsupported.rawValue)) : nil
+            }
+        }
         let nameKey = kAXValueAttribute as String
         f.builder.setAttribute(f.builder.element(f.nameFieldID(3)), nameKey, "Twin")
         f.builder.setAttribute(f.builder.element(f.nameFieldID(4)), nameKey, "Twin")
@@ -265,7 +281,7 @@ struct Issue1688RecreatedStripIdentityTests {
             ownsGate: { gate.stillOwns(claim) })) {
             let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
                 logic: f.logic(), expectedProject: nil, requiresProjectReference: false,
-                allowsSelectedChildRailEntry: true))
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: groupFocus))
             func binding(_ strip: AXUIElement) -> AXMixerStripBinding.Binding {
                 .init(window: f.window, mixer: f.mixer, strip: strip, document: held.document)
             }
@@ -286,6 +302,7 @@ struct Issue1688RecreatedStripIdentityTests {
                 for i in f.strips.indices {
                     Self.recreate(f, strip: i, id: 1_995_000 + i * 10,
                                   name: change == "renamed" && i == 2 ? "Another" : names[i])
+                    if groupFocus { f.builder.removeAttribute(f.strips[i], kAXRoleAttribute as String) }
                 }
             }
             var live = f.builder.makeAXRuntime().children(f.mixer)
@@ -301,9 +318,9 @@ struct Issue1688RecreatedStripIdentityTests {
             if change == "document" {
                 f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Other.logicx")
             }
-            let agrees: Bool = held.permitsRead() == (change == "redrawn")
+            let agrees: Bool = held.permitsRead() == change.hasPrefix("redrawn")
             #expect(agrees, "\(change)")
-            if change == "redrawn" {
+            if change.hasPrefix("redrawn") {
                 #expect(held.readOriginalMixerIndex(for: binding(f.strips[1])) == nil, "a retired binding is not rebound")
                 #expect(held.readOriginalMixerIndex(for: binding(live[4])) == 4)
             }
