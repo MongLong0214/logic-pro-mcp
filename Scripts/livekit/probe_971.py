@@ -6,7 +6,7 @@ import uuid
 
 from session_fixture import rail_access, select_track, wait_for
 
-from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, reply_summary, restored_baseline, run
+from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, reply_summary, restored_baseline, run, same_population
 
 
 def repair(it, check, info):
@@ -78,7 +78,7 @@ def wrong_route(it, check, info):
         else:
             call(it, "project.apply_session_repair", params)
         after = observe(it)
-        check(point, after == dict(before, strips=expected), after["strips"])
+        check(point, same_population(dict(before, strips=expected), after, changed={source}), after["strips"])
 
 
 def tracks_group(it, window):

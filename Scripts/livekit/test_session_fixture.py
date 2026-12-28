@@ -22,6 +22,24 @@ class SessionFixtureTests(unittest.TestCase):
         self.assertFalse(restored_baseline(drawn, dict(strips=[dict(stack, automation="write")])))
         self.assertFalse(restored_baseline(before, dict(strips=[dict(stack, automation="read", volume="-3 dB")])))
 
+    def test_route_check_ignores_only_unread_peer_values(self):
+        # 13.0.1, 12-28: after the approved route, Stereo Out and Master lost only `automation`.
+        from probe_967 import same_population
+        source = dict(name="Session 004", output=dict(kind="bus", number=1), automation="read")
+        outs = [dict(name=n, output=dict(kind="stereo_output"), automation="read") for n in ("Stereo Out", "Master")]
+        before = dict(tracks=["Session 004"], selected=[0], mixer=[0], strips=[source] + outs)
+        expected = dict(before, strips=[dict(source, output=dict(kind="stereo_output"))] + outs)
+        undrawn = [{k: v for k, v in s.items() if k != "automation"} for s in outs]
+        self.assertTrue(same_population(expected, dict(expected, strips=expected["strips"][:1] + undrawn), {0}))
+        self.assertFalse(same_population(expected, before, {0}), "the changed strip is strict")
+        unread_source = {k: v for k, v in expected["strips"][0].items() if k != "automation"}
+        self.assertFalse(same_population(expected, dict(expected, strips=[unread_source] + outs), {0}))
+        moved = [outs[0], dict(outs[1], automation="write")]
+        self.assertFalse(same_population(expected, dict(expected, strips=expected["strips"][:1] + moved), {0}),
+                         "a value read on both sides still has to match")
+        self.assertFalse(same_population(expected, dict(expected, strips=expected["strips"][:2]), {0}))
+        self.assertFalse(same_population(expected, dict(expected, selected=[1]), {0}))
+
     def test_redraw_reads_real_peer_output_after_placeholder(self):
         import probe_967 as probe
         live = Mock()

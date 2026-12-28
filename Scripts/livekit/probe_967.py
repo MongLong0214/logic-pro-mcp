@@ -200,6 +200,17 @@ def collision(it, check, info):
     check("competitor_inverse", restored_baseline(before, restored), "host undo did not restore the baseline")
 
 
+def same_population(expected, actual, changed=()):
+    """Logic does not draw the controls of strips outside the view: after a route change Stereo Out
+    and Master lost only `automation` (13.0.1, 12-28). A key missing on one side of a strip other
+    than the changed ones is unread, not a change. A value read on both sides must match, and a
+    changed strip is compared strictly, as is everything outside the strips."""
+    old, new = expected["strips"], actual["strips"]
+    return (dict(expected, strips=None) == dict(actual, strips=None) and len(old) == len(new)
+            and all(a == b if i in changed else all(a[k] == b[k] for k in a.keys() & b.keys())
+                    for i, (a, b) in enumerate(zip(old, new))))
+
+
 def restored_baseline(before, restored):
     # A stack off the edge can first expose automation after Undo. Compare
     # every observed value, including loss of any previously readable mode.
@@ -397,12 +408,13 @@ def lifecycle(it, check, info, with_name=False):
         shared = observe(it)
         expected = list(after["strips"])
         expected[peer] = dict(expected[peer], output=route)
-        check("reuse", shared == dict(after, strips=expected), "second source did not reuse the return")
+        check("reuse", same_population(dict(after, strips=expected), shared, changed={peer}),
+              "second source did not reuse the return")
         owned(it)
         _, refused = it.call("mixer.remove_aux_bus_verified", removal)
         check("foreign_consumer", refused and observe(it) == shared, "shared return was not protected")
         call(it, "mixer.remove_aux_bus_verified", dict(receipt=other["receipt"], confirmed=True))
-        check("unlink_only", observe(it) == after, "second unlink changed another route")
+        check("unlink_only", same_population(after, observe(it), changed={peer}), "second unlink changed another route")
     call(it, "mixer.remove_aux_bus_verified", removal)
     restored = observe_redraw(it)
     check("owned_inverse", restored_baseline(before, restored), "baseline not restored")
