@@ -1168,8 +1168,8 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
 
     /// A reason written as a code, such as `saved_inventory_mismatch: routing`. Anything else, a name or a path, is left out.
     private static func codeSummary(_ value: Any?) -> String? {
-        guard let text = value as? String, (1...80).contains(text.utf8.count),
-              text.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || [95, 58, 32].contains($0) }) else { return nil }
+        guard let text = value as? String,
+              text.range(of: "^[a-z0-9_]{1,60}(: [a-z0-9_]{1,40})?$", options: .regularExpression) != nil else { return nil }
         return text
     }
 
