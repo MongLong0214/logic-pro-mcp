@@ -221,7 +221,8 @@ actor StateCache {
         for section in SessionPopulationObservation.watchedSections where now.versions[section] != prior.versions[section] {
             guard let start = prior.versions[section], start.projectEpoch == now.versions[section]?.projectEpoch,
                   start.sectionRevision >= lastContentChange[section, default: 0],
-                  section != .tracks || start.sectionRevision >= lastTrackSelectionChange else {
+                  section != .tracks || start.sectionRevision >= lastTrackSelectionChange
+                      || Self.sameSelection(capture.tracks, tracks) else {
                 if section == .tracks {
                     let delta = Self.trackDifference(capture.tracks, tracks)
                     Log.info("Inspection changed section=tracks writer=\(trackRevisionWriter) content_revision=\(lastTrackContentChange) selection_revision=\(lastTrackSelectionChange) delta=\(delta)", subsystem: "poller")
@@ -579,7 +580,9 @@ actor StateCache {
         var expected = before.versions
         if let start = expected[.tracks], let end = current.versions[.tracks],
            start.projectEpoch == end.projectEpoch, start.sectionRevision >= lastTrackContentChange,
-           start.sectionRevision >= lastTrackSelectionChange || (request?.allowUINavigation == true
+           start.sectionRevision >= lastTrackSelectionChange
+               || Self.sameSelection(population.hasCapturedTrackExposure ? population.restoredTracks : population.tracks, tracks)
+               || (request?.allowUINavigation == true
                && population.uiEffects.navigationPerformed
                && population.uiEffects.attempted.contains(where: { ["track_selection", "mixer_selection"].contains($0) })) {
             expected[.tracks] = end
@@ -750,6 +753,13 @@ actor StateCache {
     private var lastContentChange: [CacheSectionID: UInt64] = [:]
     private var lastTrackContentChange: UInt64 { lastContentChange[.tracks, default: 0] }
     private var lastTrackSelectionChange: UInt64 = 0
+
+    /// The surface repeats a selection when Logic gets round to it, seconds after a command put it back.
+    /// An echo that names what the reading itself saw is no change of the session.
+    private static func sameSelection(_ read: [TrackState]?, _ cached: [TrackState]) -> Bool {
+        guard let read else { return false }
+        return read.map(\.isSelected) == cached.map(\.isSelected)
+    }
 
     private static func sameTrackContent(_ a: TrackState, _ b: TrackState) -> Bool {
         guard a.id == b.id, a.name.utf8.elementsEqual(b.name.utf8), a.type == b.type,
