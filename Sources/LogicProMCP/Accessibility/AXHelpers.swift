@@ -749,6 +749,15 @@ enum AXHelpers {
             : .failure(.statusUnavailable)
     }
 
+    /// AXPress on a control that opens a menu. Logic answers it only when the messaging time runs out (-25204),
+    /// while the menu is there after 0.06 s and stays (LB-213): the ordinary wait cost a session inspection 9 of
+    /// 32 s. The answer says nothing about the menu either way; the caller looks for it.
+    static func pressOpeningMenu(_ element: AXUIElement, runtime: Runtime = .production) -> Result<Void, AXActionError> {
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        defer { AXUIElementSetMessagingTimeout(element, 0) }
+        return performActionResult(element, kAXPressAction as String, runtime: runtime)
+    }
+
     /// Enumerate the named actions that an element currently advertises.
     static func getActionNames(_ element: AXUIElement, runtime: Runtime = .production) -> [String] {
         runtime.actionNames(element)

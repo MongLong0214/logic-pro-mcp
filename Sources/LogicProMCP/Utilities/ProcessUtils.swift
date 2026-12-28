@@ -13,9 +13,7 @@ enum ProcessUtils {
         let logicProBundleURL: @Sendable () -> URL?
 
         static let production = Runtime(
-            logicProPID: {
-                ProcessUtils.logicProApp()?.processIdentifier
-            },
+            logicProPID: { ProcessUtils.recentLogicProPID() },
             fallbackLogicProPID: {
                 // #1683: in-process checks only. The old last step ran `osascript` against
                 // System Events, which every caller hit whenever Logic was closed (the idle
@@ -73,6 +71,19 @@ enum ProcessUtils {
     private static let minimumCPUSampleUptimeSec: TimeInterval = 1.0
     private static let subprocessTimeout: TimeInterval = 1.0
     private static let pidCacheTTL: TimeInterval = 0.5
+    /// One session inspection asks some thousand times which process Logic is, and the application registry
+    /// takes about a millisecond each time (12-28: 3 of 32 s). An answer holds for a quarter of a second while that
+    /// process lives.
+    private static let recentPIDLock = NSLock()
+    nonisolated(unsafe) private static var recentPID: (value: pid_t, until: ContinuousClock.Instant)?
+    static func recentLogicProPID() -> pid_t? {
+        let now = ContinuousClock.now
+        if let held = recentPIDLock.withLock({ recentPID }), held.until > now, pidIsAlive(held.value) { return held.value }
+        let pid = logicProApp()?.processIdentifier
+        recentPIDLock.withLock { recentPID = pid.map { ($0, now + .milliseconds(250)) } }
+        return pid
+    }
+
     private static let pidCacheLock = NSLock()
     nonisolated(unsafe) private static var pidProcessListCache: TimedPIDCache?
 

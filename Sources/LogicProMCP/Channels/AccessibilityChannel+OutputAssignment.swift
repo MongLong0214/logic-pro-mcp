@@ -419,7 +419,7 @@ extension AccessibilityChannel {
                 return refusal(.staleTargetReference, "The No Output source changed during final acquisition reads; nothing was pressed.")
             }
         }
-        _ = AXHelpers.performAction(slotButton, kAXPressAction, runtime: runtime.ax)
+        _ = AXHelpers.pressOpeningMenu(slotButton, runtime: runtime.ax)
         var opened = await newPopupMenus(in: mixer, excluding: menusBefore, timing: timing, runtime: runtime.ax)
         if before == .noOutput, opened.isEmpty, let physical,
            let app = AXLogicProElements.appRoot(runtime: runtime), physical.currentIndex(runtime: runtime) == index,

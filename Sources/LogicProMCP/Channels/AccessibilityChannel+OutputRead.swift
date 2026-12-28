@@ -1588,7 +1588,7 @@ extension AccessibilityChannel {
         if sendReplacement != nil { OperationTraceContext.traceMenuProbe("send_open") }
         #endif
         if inputBusOnly { ownInputMenu?.press() }
-        let press = AXHelpers.performActionResult(slot, kAXPressAction as String, runtime: runtime.ax)
+        let press = AXHelpers.pressOpeningMenu(slot, runtime: runtime.ax)
         #if FAULT_TEST_SEAM
         if sendReplacement != nil { OperationTraceContext.traceMenuProbe("send_open_return") }
         #endif
