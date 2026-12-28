@@ -2889,7 +2889,22 @@ extension AccessibilityChannel {
             }
         }
 
-        private func namedStrip(for index: Int) -> AXUIElement? {
+        /// The headers whose names the given strips carry, each name unique on both sides. Nomination only.
+        private func uniquelyNamedHeaders(of peers: [AXUIElement]) -> [(index: Int, strip: AXUIElement)] {
+            guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return [] }
+            let outer = AXHelpers.HelpReadGuard.current
+            return AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { outer?.stopped == true })) {
+                guard let (names, labels) = censusNames() else { return [] }
+                return peers.compactMap { peer in
+                    guard let place = strips.firstIndex(where: { CFEqual($0, peer) }), let label = labels[place],
+                          labels.filter({ $0 == label }).count == 1 else { return nil }
+                    let owners = names.indices.filter { names[$0].utf8.elementsEqual(label.utf8) }
+                    return owners.count == 1 ? (owners[0], peer) : nil
+                }
+            }
+        }
+
+        private func censusNames() -> (names: [String], labels: [String?])? {
             var names: [String] = []
             for header in headers {
                 guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
@@ -2902,6 +2917,11 @@ extension AccessibilityChannel {
                 else { return nil }
                 labels.append(label)
             }
+            return (names, labels)
+        }
+
+        private func namedStrip(for index: Int) -> AXUIElement? {
+            guard let (names, labels) = censusNames() else { return nil }
             return Self.allViewCandidate(index: index, tracks: names, strips: labels, input: { _ in nil })
                 .map { strips[$0] }
         }
@@ -3681,6 +3701,17 @@ extension AccessibilityChannel {
             // Checked input renewal needs a new reciprocal challenge in the
             // same All view. Nominations do not grant a new pair.
             var proposals = routingCandidates ?? [:]
+            if let observingPeerStrips, proposals.isEmpty {
+                // Mixer order is not track order (Logic 13.0.1): the first header tried with the first requested strip
+                // selected that strip's own header, and the walk ended there. The names only say which header to try
+                // with which strip; the reciprocal selection below is still the proof.
+                for (index, strip) in uniquelyNamedHeaders(of: observingPeerStrips.map(\.strip)).reversed()
+                where eligibleChallenges.contains(index) {
+                    proposals[index] = strip
+                    eligibleChallenges.removeAll { $0 == index }
+                    eligibleChallenges.insert(index, at: 0)
+                }
+            }
             let allView = allHeldHeaders && (challengePopulation?.mixerPresentation?.mode == "all"
                 || routingCandidates != nil)
             if reportCandidates == nil, allView, let population = challengePopulation {

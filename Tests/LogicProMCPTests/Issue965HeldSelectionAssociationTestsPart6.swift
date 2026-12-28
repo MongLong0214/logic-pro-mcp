@@ -2149,6 +2149,49 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    /// 13.0.1, 12-29, 32 tracks: the receiver of a bus stood on track 7. The walk began at track 0, tried the receiver's
+    /// strip there, track 7 was selected, and the walk ended without a pair.
+    @Test("291: a requested strip is tried with the track of its own name, in any Mixer order")
+    func requestedStripIsTriedWithItsOwnTrack() async throws {
+        let f = try Fixture(withViewport: true, fourTracks: true)
+        let owner = [1, 0, 3, 2], names = ["A", "B", "C", "D"]   // the track of every strip
+        for (index, header) in f.headers.enumerated() {
+            f.builder.setAttribute(header, kAXTitleAttribute as String, names[index])
+        }
+        for (index, strip) in f.strips.enumerated() {
+            let field = try #require(f.builder.makeAXRuntime().children(strip).first)
+            f.builder.setAttribute(field, kAXValueAttribute as String, names[owner[index]])
+        }
+        f.fault = "no_op"
+        f.builder.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        f.mixerSelection = { candidate in
+            guard let strip = f.strips.firstIndex(where: { CFEqual($0, candidate) }) else { return false }
+            for (index, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, index == owner[strip])
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+            return true
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let association = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
+            let requested = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
+                strip: f.strips[2], document: association.document)
+            let pairs = await association.observe(referenceIsCurrent: { true }, stoppingWhen: { false },
+                allHeldHeaders: true, observingPeerStrips: [requested])
+            let written = f.mixerSelectionWrites.map { write in f.strips.firstIndex { CFEqual($0, write) } ?? -1 }
+            #expect(written == [2, 1], "Only the requested strip and the way back")
+            #expect(pairs.contains { CFEqual($0.track.header, f.headers[3]) && CFEqual($0.strip.strip, f.strips[2]) })
+            #expect(association.effects.restoration == "restored")
+        }
+    }
+
     @Test("A false Mixer setter acknowledgement with an exact effect is inverted without publishing a pair")
     func mixerSelectedChildrenFalseAcknowledgementStillRestoresItsExactEffect() async throws {
         let f = try Fixture(withViewport: true)
