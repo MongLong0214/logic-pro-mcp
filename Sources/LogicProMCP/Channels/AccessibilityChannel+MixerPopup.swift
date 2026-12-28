@@ -59,7 +59,8 @@ extension AccessibilityChannel {
             }
             guard !Task.isCancelled else { return nil }
             // Answers -25204 although the menu opens; the menu is looked for, not the answer.
-            _ = AXHelpers.performAction(control, action, runtime: runtime)
+            if action == kAXPressAction as String { _ = AXHelpers.pressOpeningMenu(control, runtime: runtime) }
+            else { _ = AXHelpers.performAction(control, action, runtime: runtime) }
             let found: AXUIElement? = await AccessibilityChannel.poll(timing.popup, every: timing.poll) {
                 guard let open = observedMenus(in: hosts, runtime: runtime), open.count == 1 else { return nil }
                 return open[0]

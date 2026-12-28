@@ -65,8 +65,9 @@ struct Issue291InputAssignmentTests {
     }
 
     /// #971, Logic 13.0.1, 12-28: strip 1 belonged to track 29. A renewal that names no peers
-    /// walked on to a strip of another header and lost the source; one that names it does not.
-    @Test("A source renewal asks for its own header, not for every header in an unordered Mixer",
+    /// walked on to a strip of another header and lost the source. It tries the strip with the
+    /// name of the header first now, so it finds the source either way; one that names it needs two selections.
+    @Test("A source renewal finds its strip in an unordered Mixer",
           arguments: [false, true])
     func sourceRenewalDoesNotWalkAnUnorderedMixer(everyHeader: Bool) async throws {
         let f = try Issue965HeldSelectionAssociationTests.Fixture(withViewport: true, fourTracks: true)
@@ -103,13 +104,9 @@ struct Issue291InputAssignmentTests {
             let result = await AccessibilityChannel.renewSourceThroughOriginalHeader(source, original: source.strip,
                 runtime: runtime, sourceDisposition: .survivingOriginal,
                 observingPeerHeaders: everyHeader ? nil : [source.track])
-            if everyHeader {
-                #expect(result.source == nil)
-            } else {
-                let renewed = try #require(result.source, "\(result.effects)")
-                #expect(renewed.pair.strip.matches(source.strip))
-                #expect(f.mixerSelectionWrites.count == 2)
-            }
+            let renewed = try #require(result.source, "\(result.effects)")
+            #expect(renewed.pair.strip.matches(source.strip))
+            if !everyHeader { #expect(f.mixerSelectionWrites.count == 2) }
             #expect(result.effects.restoration == "restored")
         }
     }

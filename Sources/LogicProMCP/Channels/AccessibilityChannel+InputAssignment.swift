@@ -342,7 +342,7 @@ extension AccessibilityChannel {
         #if FAULT_TEST_SEAM
         OperationTraceContext.traceMenuProbe("input_popup")
         #endif
-        let press = AXHelpers.performActionResult(heldInput.control, kAXPressAction as String, runtime: runtime.ax)
+        let press = AXHelpers.pressOpeningMenu(heldInput.control, runtime: runtime.ax)
         let pressSucceeded: Bool
         if case .success = press { pressSucceeded = true } else { pressSucceeded = false }
         extras["popup_press_succeeded"] = pressSucceeded
