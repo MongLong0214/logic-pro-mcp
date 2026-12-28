@@ -591,6 +591,7 @@ struct Issue1094QuantizeSafetyRegressionTests {
     @Test(arguments: ["separator", "enabled", "identified"])
     func onlyADisabledItemWithoutANameIsASeparator(_ kind: String) async throws {
         let f = QuantizeSafetyFixture(titles: ["Off", "", "1/8 Note", "1/16 Note"])
+        f.b.removeAttribute(f.items[1], "AXIdentifier")
         f.b.setAttribute(f.items[1], kAXEnabledAttribute as String, kind == "enabled")
         if kind == "identified" { f.b.setAttribute(f.items[1], "AXIdentifier", "1/32 Note") }
         let result = await f.run()
