@@ -750,7 +750,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
             // Hide View keeps the expanded report ordinals but renews only the
             // surviving headers. A row hidden again has no target to associate.
             if !gaps.isEmpty, let population, population.stable, population.hasCapturedTrackExposure,
-               population.uiEffects.restoration == "restored",
+               population.uiEffects.projectStateRestored,
                let restored = population.restoredTracks, !restored.isEmpty,
                report.associations.rows?.count == restored.count {
                 let survivors = capture.tracks.compactMap(\.physicalBinding)

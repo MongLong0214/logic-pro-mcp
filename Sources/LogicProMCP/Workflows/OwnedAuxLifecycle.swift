@@ -1645,7 +1645,7 @@ enum OwnedAuxLifecycle {
         waitForNextSample: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .milliseconds(100)) }
     ) -> Context? {
         guard population.stable, population.hiddenTracksShown == true,
-              population.uiEffects.restoration == "restored",
+              population.uiEffects.projectStateRestored,
               population.mixerPresentation?.mode == "all",
               let filters = population.mixerPresentation?.typeFilters,
               ["audio", "instrument", "aux", "bus", "input", "output", "master_vca", "midi"].allSatisfy({ filters[$0] == .some(true) }),

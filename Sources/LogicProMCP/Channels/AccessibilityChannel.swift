@@ -517,6 +517,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             association = candidate
             readFocusScope?.retainAssociation(candidate)
         }
+        let originalMixerLayout = request.allowUINavigation ? association?.mixerLayout() : nil
         if !request.allowUINavigation, request.needsTracks, !request.needsStrips,
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime) {
             readFocusScope?.retainPassiveMixer(in: window, logic: runtime.logicRuntime)
@@ -1452,6 +1453,15 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 let currentDocument = regionOnly ? regionSelection?.current(runtime.logicRuntime) : false
                 if currentDocument != true || request.scope != .wholeProject
                     || (!request.nameAssociationsOnly && Set(request.domains) != Set([.tracks, .strips, .associations])) {
+                    population.stable = false
+                }
+            }
+            if population.stable, population.uiEffects.navigationPerformed, let association, let originalMixerLayout {
+                var firstStripIsAudio = false
+                if let source = population.strips?.first?.inputObservation?.source,
+                   case .physical = InputAssignment.classifiedMenuTitle(source) { firstStripIsAudio = true }
+                if await !association.settleMixerScroll(from: originalMixerLayout, firstStripIsAudio: firstStripIsAudio,
+                    effects: &population.uiEffects, referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop) {
                     population.stable = false
                 }
             }

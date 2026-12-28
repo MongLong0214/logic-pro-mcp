@@ -41,6 +41,24 @@ class Probe291Tests(unittest.TestCase):
         self.assertEqual(notes[-1]["selected_after"], [5])
         self.assertIs(probe.inspect_graph(it, "population32"), report)
 
+    def test_only_the_reported_sideways_move_is_accepted(self):
+        before = [("A", (0.0, 325.0, 73.0, 738.0), False), ("B", (73.0, 325.0, 73.0, 738.0), True)]
+        moved = [("A", (-85.0, 325.0, 73.0, 738.0), False), ("B", (-12.0, 325.0, 73.0, 738.0), True)]
+        effects = dict(restoration="partially_restored", changed=["mixer_selection", "mixer_horizontal_viewport"],
+                       mixer_origin_before=[0, 325], mixer_origin_after=[-85, 325])
+        self.assertTrue(probe.layout_kept(before, moved, effects))
+        self.assertTrue(probe.layout_kept(before, before, dict(restoration="restored")))
+        # The run of 12-28 10:18: moved by 85, reported as restored.
+        self.assertFalse(probe.layout_kept(before, moved, dict(restoration="restored", changed=["viewport"])))
+        self.assertFalse(probe.layout_kept(before, before, effects))
+        for change in (dict(mixer_origin_after=[-84, 325]), dict(mixer_origin_before=[1, 325]), dict(changed=[]),
+                       dict(reason="keyboard_focus_not_restored"), dict(restoration="not_restored")):
+            self.assertFalse(probe.layout_kept(before, moved, {**effects, **change}), change)
+        a, b = moved
+        for after in ([a, ("B", (-13.0, 325.0, 73.0, 738.0), True)], [a, ("B", (-12.0, 326.0, 73.0, 738.0), True)],
+                      [a, ("B", b[1], False)], [a, ("C", b[1], True)], [a]):
+            self.assertFalse(probe.layout_kept(before, after, effects), after)
+
     def test_graph_reference_requires_unique_current_named_row(self):
         source = dict(name="Session 001", mixer_strip_ref="mix_source")
         moved = dict(name="Session 001", reason="live_population_moved")
