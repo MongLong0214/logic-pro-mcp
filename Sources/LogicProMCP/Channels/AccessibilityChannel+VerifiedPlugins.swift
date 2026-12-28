@@ -3850,6 +3850,22 @@ extension AccessibilityChannel {
         }
         let duplicatedPluginInstance = conflictingInsertIndices.count > 1
         let trackName = target.trackName
+        if !duplicatedPluginInstance, pluginWindowOpener == nil, ControlSelection.backgroundTrackWrite(runtime) {
+            let needed: ControlsViewBooleanParameterWriter.PluginWindowView = usesControlsView || access.isEQStateRead ? .controls : .editor
+            switch await reopenPluginWindowBehind(
+                slot: slots[insert].element, pluginID: pluginID, trackName: trackName, axDescription: axDescription,
+                matchingObservedPluginName: matchesTargetBoundObservedPluginName, needing: needed,
+                switches: controlsViewCheckbox || access.isEQStateRead, runtime: runtime) {
+            case .notNeeded, .reopened: break
+            case .refused(let observed, let closed):
+                return .error(HonestContract.encodeV2StateC(error: .pluginViewNotConfirmed, extras: [
+                    "operation": operation, "target_identity": identity, "param": paramAlias,
+                    "what_was_attempted": "open the plug-in window again behind the application in front",
+                    "what_was_observed": observed, "plugin_window_left_closed": closed,
+                    "safe_to_retry": true, "write_attempted": false,
+                ]))
+            }
+        }
         var constructedWindow: AXUIElementSendable?
         // Set immediately after the target-slot press observes windows. It is
         // deliberately outside the success-only branch: a hidden sibling can
@@ -6312,6 +6328,55 @@ extension AccessibilityChannel {
             )
         }
         return nil
+    }
+
+    private enum ReopenedWindow {
+        case notNeeded, reopened
+        case refused(String, closed: Bool)
+    }
+
+    /// A plug-in window that was opened while Logic was in front brings Logic to the front again when its View menu is
+    /// pressed from behind, and its switches show no state there. One opened from behind does neither (LB-226). So where
+    /// one of the two is needed, the window is closed and opened again behind, in the view and the place it had.
+    private static func reopenPluginWindowBehind(
+        slot: AXUIElement, pluginID: String, trackName: String, axDescription: String, matchingObservedPluginName: Bool,
+        needing needed: ControlsViewBooleanParameterWriter.PluginWindowView, switches: Bool,
+        runtime: AXLogicProElements.Runtime
+    ) async -> ReopenedWindow {
+        let ax = runtime.ax
+        func match() -> AXUIElement? {
+            guard case .unique(let window) = AXLogicProElements.pluginWindowMatch(
+                forTrackName: trackName, matchingPluginID: pluginID,
+                matchingObservedPluginName: matchingObservedPluginName ? pluginID : nil,
+                matchingSliderDescription: axDescription, requiringMatchingSlider: false, runtime: runtime) else { return nil }
+            return window
+        }
+        guard let window = match(), let look = ControlsViewBooleanParameterWriter.behindLook(at: window, runtime: ax),
+              look.view != needed || (switches && !look.switchesReadable) else { return .notNeeded }
+        let place = AXHelpers.getPosition(window, runtime: ax)
+        guard pluginOperationIsCurrent(),
+              let close: AXUIElement = AXHelpers.getAttribute(window, kAXCloseButtonAttribute as String, runtime: ax),
+              AXHelpers.performAction(close, kAXPressAction as String, runtime: ax),
+              await poll(2, every: 0.03, { () -> Bool? in match() == nil ? true : nil }) == true else {
+            return .refused("the plug-in window that was opened in front could not be closed", closed: false)
+        }
+        guard let opened = await openPluginWindowFromTargetSlot(
+            slot, pluginID: pluginID, trackName: trackName, axDescription: axDescription,
+            matchingObservedPluginName: matchingObservedPluginName, runtime: runtime,
+            allowingChanges: { _ in pluginOperationIsCurrent() }, contextIsCurrent: { pluginOperationIsCurrent() },
+            observedAfterPress: { _ in })?.element ?? match() else {
+            return .refused("the plug-in window was closed and did not open again", closed: true)
+        }
+        if let now = ControlsViewBooleanParameterWriter.behindLook(at: opened, runtime: ax), now.view != look.view,
+           case .refused = ControlsViewBooleanParameterWriter.prepareView(look.view, in: opened, runtime: ax) {
+            return .refused("the plug-in window opened again in another view", closed: false)
+        }
+        if let place, AXHelpers.getPosition(opened, runtime: ax) != place {
+            var point = place
+            if let value = AXValueCreate(.cgPoint, &point) { _ = AXHelpers.setAttribute(opened, kAXPositionAttribute as String, value, runtime: ax) }
+        }
+        Log.info("Plug-in window opened again behind the front application: view=\(look.view.rawValue) needed=\(needed.rawValue) switches_readable=\(look.switchesReadable)", subsystem: "ax")
+        return .reopened
     }
 
     private static func openPluginWindowFromTargetSlot(
