@@ -318,6 +318,7 @@ actor MCUChannel: Channel {
         pluginTarget: @escaping @Sendable (Int, String, Int) -> PluginTarget? = PluginTarget.live,
         // Scrolls Logic's Mixer, so only the server passes the live one.
         drawMixer: @escaping @Sendable (String) async -> AccessibilityChannel.MixerDraw? = { _ in nil },
+        mixerOrigin: @escaping @Sendable () -> [Double]? = { nil },
         mmcSend: (@Sendable ([UInt8]) async -> Bool)? = nil,
         sleep: @escaping @Sendable (Duration) async -> Void = { duration in
             try? await Task.sleep(for: duration)
@@ -327,6 +328,7 @@ actor MCUChannel: Channel {
         self.stripNames = stripNames
         self.pluginTarget = pluginTarget
         self.drawMixer = drawMixer
+        self.mixerOrigin = mixerOrigin
         self.mmcSend = mmcSend
         self.transport = transport
         self.cache = cache
@@ -1373,6 +1375,15 @@ actor MCUChannel: Channel {
             }, runtime: .production)
         }
 
+        /// Where the Mixer stands: the origin of its first strip.
+        static func mixerOrigin() -> [Double]? {
+            guard let mixer = AccessibilityChannel.mixerWithoutRevealForInventory(
+                runtime: .production, revealRequested: false)?.mixer,
+                let first = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer)?.strips.first,
+                let frame = AXLogicProElements.elementFrame(first, runtime: AXHelpers.Runtime.production) else { return nil }
+            return [Double(frame.minX), Double(frame.minY)]
+        }
+
         /// The peer's Channel EQ, nil only when every insert is known not to be one. The
         /// surface names no track on its EQ page: an unnamed insert could be the EQ it edits
         /// with the same gain, so it refuses.
@@ -1589,6 +1600,7 @@ actor MCUChannel: Channel {
     private var redraw: PluginRedraw?
     private let pluginTarget: @Sendable (Int, String, Int) -> PluginTarget?
     private let drawMixer: @Sendable (String) async -> AccessibilityChannel.MixerDraw?
+    private let mixerOrigin: @Sendable () -> [Double]?
     private var mixerDraw: AccessibilityChannel.MixerDraw?
 
     private func drawUnreadStrips(_ path: String) async {
@@ -1736,6 +1748,7 @@ actor MCUChannel: Channel {
 
         return await withBankExclusion {
             self.mixerDraw = nil
+            let stood = self.mixerOrigin()
             await self.drawUnreadStrips(path)
             guard let select = self.axReadback?.selectTrack, let original = await self.axReadback?.readSelectedTrack(),
                   let target = self.pluginTarget(track, path, original),
@@ -1774,6 +1787,11 @@ actor MCUChannel: Channel {
             guard var body = decodedJSONObject(result.message) else { return result }
             body["selection_restored"] = restored
             body["selection_before"] = original
+            // Logic scrolls the Mixer by itself to show a strip that is selected (13.0.1), and nothing takes it back
+            // to any place but its two ends. So the answer says where it stands now.
+            if let stood, let stands = self.mixerOrigin(), stands != stood || self.mixerDraw != nil {
+                self.mixerDraw = .init(before: stood, after: stands, restored: stands == stood)
+            }
             body.merge(self.mixerDraw?.fields ?? [:]) { _, new in new }
             if !restored, moved, landing != Membership(headers: [track], strips: [target.mixerPosition]) {
                 let now = await target.membership()

@@ -487,6 +487,35 @@ extension MCUBankPublicPathTests {
         #expect(body["mixer_origin_after"] as? [Double] == (restored ? nil : [-610, 356]))
     }
 
+    /// Logic scrolled the Mixer by itself to show the selected strip; the answer did not say so (13.0.1, 12-28).
+    @Test(arguments: [true, false])
+    func ownScrollOfLogicIsReported(moves: Bool) async throws {
+        let surface = PluginSurface862(.none), cache = StateCache(), looks = DrawnMixer()
+        let channel = MCUChannel(transport: surface, cache: cache, axReadback: .init(
+            readSelectedTrack: { await surface.header },
+            selectTrack: { await surface.select($0) ? .success(HonestContract.encodeStateA()) : .notSent("AX refused") }
+        ), pluginTarget: { _, _, _ in
+            .init(name: "PianoA", otherNames: [], peers: { _ in [230] },
+               selected: { await surface.selected() }, read: { await surface.reading() },
+               front: { await surface.front() }, originalSelected: { await surface.originalSelected() },
+               restore: { await surface.restore() }, mixerPosition: 18, membership: { await surface.membership() })
+        }, mixerOrigin: {
+            looks.call()
+            return looks.count == 1 || !moves ? [-245, 350] : [47, 350]
+        }, sleep: { await surface.tick($0) })
+        await surface.attach(channel)
+        let router = ChannelRouter()
+        await router.register(channel)
+        let body = try envelope(await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: "set_param_verified",
+            params: ["track": .int(18), "insert": .int(0), "plugin": .string("Channel EQ"), "param": .string("peak_1_gain"),
+                     "value": .int(241), "unit": .string("mcu_raw_ax_value"), "mode": .string("duplicate_applyback"),
+                     "project_expected_path": .string("/tmp/862.logicx")], router: router, cache: cache))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["mixer_scroll_restored"] as? Bool == (moves ? false : nil))
+        #expect(body["mixer_origin_before"] as? [Double] == (moves ? [-245, 350] : nil))
+        #expect(body["mixer_origin_after"] as? [Double] == (moves ? [47, 350] : nil))
+    }
+
     // Shapes and positions of the 12-28 dump, cut to five strips in a view of three.
     @Test(arguments: ["left", "right", "middle", "visible", "refused", "never", "foreign_home"])
     func mixerStripsAreDrawnAtBothEndsAndReturned(_ mode: String) async throws {

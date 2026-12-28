@@ -653,6 +653,7 @@ actor LogicProServer {
             stripNames: { AXLogicProElements.trackNames() },
             selectBinding: MCUChannel.SelectBinding.live,
             drawMixer: { await MCUChannel.PluginTarget.draw(path: $0) },
+            mixerOrigin: { MCUChannel.PluginTarget.mixerOrigin() },
             mmcSend: { bytes in
                 do { try await midiEngine.sendSysEx(bytes); return true } catch { return false }
             }
