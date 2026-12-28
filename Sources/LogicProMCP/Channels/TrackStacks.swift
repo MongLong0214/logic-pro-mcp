@@ -828,6 +828,10 @@ enum TrackStackEngine {
         }
         checks.report(into: &body)
         guard checks.failed.isEmpty else {
+            let fields = Dictionary(grouping: checks.failed, by: { $0["field"] ?? "" })
+            Log.info("Created stack differs: " + fields.sorted { $0.key < $1.key }.prefix(6).map { field, rows in
+                "\(field) x\(rows.count) \(rows[0]["before"]?.prefix(60) ?? "") -> \(rows[0]["after"]?.prefix(60) ?? "")"
+            }.joined(separator: "; "), subsystem: "ax")
             return stateC(.readbackMismatch, reason: "created_stack_mismatch",
                           hint: "The created stack differs from the requested result. See failed_checks.",
                           action: action, written: true, residual: after.json, extras: body)
