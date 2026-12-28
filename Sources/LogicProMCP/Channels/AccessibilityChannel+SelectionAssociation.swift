@@ -315,6 +315,15 @@ extension AccessibilityChannel {
             // The existing foreground AX probe requires this CLI process's
             // window-server connection; a missing/foreign PID still refuses.
             _ = logic.onScreenWindowList()
+            var step = "window"
+            func at(_ next: String) -> Bool { step = next; return true }
+            func refuse() {
+                let focus: AXUIElement? = AXLogicProElements.appRoot(runtime: logic)
+                    .flatMap { AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: logic.ax) }
+                let path = focus.flatMap { Self.path($0, to: window, ax: logic.ax) } ?? []
+                Log.info("association_refusal reason=view_not_held step=\(step) focus=\(path.map { AXHelpers.getRole($0, runtime: logic.ax) ?? "?" }) "
+                    + "inspector=\(Self.isInspectorStrip(path, ax: logic.ax)) retained_mixer=\(retainedMixerSource != nil)", subsystem: "ax")
+            }
             guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   let pid = logic.logicProPID(), let app = AXLogicProElements.appRoot(runtime: logic),
                   let title = AXHelpers.getTitle(window, runtime: logic.ax),
@@ -326,8 +335,10 @@ extension AccessibilityChannel {
                   !requiresProjectReference || (
                     expectedProject?.projectName?.utf8.elementsEqual(AccessibilityChannel.projectName(fromWindowTitle: title).utf8) == true
                     && expectedProject?.projectFilePath?.utf8.elementsEqual(url.path.utf8) == true),
+                  at("track_rail"),
                   let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: logic),
                   let railPath = Self.path(rail, to: window, ax: logic.ax),
+                  at("track_headers"),
                   case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: logic),
                   headers.count > 1,
                   retainedTrackBindings.map({ bindings in
@@ -337,29 +348,34 @@ extension AccessibilityChannel {
                               && (binding.exposure?.isCurrent ?? true)
                       }
                   }) ?? true,
+                  at("one_selected_track"),
                   let selected = Self.exclusiveIndex(headers, ax: logic.ax),
+                  at("keyboard_focus"),
                   let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: logic.ax),
                   retainedHeaderFocus.map({ CFEqual($0.focus, focus) && CFEqual($0.window, window)
                       && CFEqual($0.rail, rail) && CFEqual($0.header, headers[selected]) && $0.permits() }) ?? true,
+                  at("mixer_of_focus"),
                   let entry = Self.entryMixer(focus: focus, window: window, railPath: railPath,
                     allowsMixerGroupEntry: allowsMixerGroupEntry,
                     logic: logic, allowsSelectedChildRailEntry: allowsSelectedChildRailEntry,
-                    retainedHeaderFocus: retainedHeaderFocus, retainedMixer: retainedMixerSource?.mixer) else { return nil }
+                    retainedHeaderFocus: retainedHeaderFocus, retainedMixer: retainedMixerSource?.mixer) else { refuse(); return nil }
             let mixer = entry.mixer
-            guard let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax),
+            guard at("mixer_strips"), let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax),
                   entry.groupPath != nil || enumeration.strips.filter({ CFEqual($0, focus) }).count == 1
                     || (allowsSelectedChildRailEntry && (railPath.contains { CFEqual($0, focus) }
                         || retainedHeaderFocus != nil)),
                   let path = Self.path(mixer, to: window, ax: logic.ax),
+                  at("viewport"),
                   let viewport = Self.viewport(window, ax: logic.ax),
                   let viewportPaths = Self.viewportPaths(viewport, window: window, ax: logic.ax),
+                  at("transport"),
                   let activity = try? AXLogicProElements.observedTransportActivity(in: window, runtime: logic,
                     checking: { try SessionPopulationObservation.requireOwnedAcquisition() }),
                   !activity.isPlaying, !activity.isRecording,
                   let playPath = Self.path(activity.play, to: window, ax: logic.ax),
                   let recordPath = Self.path(activity.record, to: window, ax: logic.ax),
                   playPath.contains(where: { CFEqual($0, activity.controlBar) }),
-                  recordPath.contains(where: { CFEqual($0, activity.controlBar) }) else { return nil }
+                  recordPath.contains(where: { CFEqual($0, activity.controlBar) }) else { refuse(); return nil }
             self.requiresFrontmost = requiresFrontmost
             self.logic = logic; self.app = app; self.pid = pid; self.window = window
             self.title = title; self.document = document; self.rail = rail; self.railPath = railPath; self.headers = headers
