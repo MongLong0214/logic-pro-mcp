@@ -280,6 +280,7 @@ extension AccessibilityChannel {
 
     // Comparison only. Never use a clipped strip to identify the source, a
     // receiver, or a free bus. Keep the current send rows (including padding).
+    // A new Aux outside the view counts only with the input it showed when it was drawn.
     struct AuxPeers {
         var rows: [Int: (element: AXUIElement, baseline: AuxBus.Strip)] = [:]
         var valid = true
@@ -290,6 +291,17 @@ extension AccessibilityChannel {
                   AXLocalePolicy.outputPopupOutputSubmenuTitle.matches(label, mode: .exact),
                   row.sends?.isEmpty == false, row.occupiedSends.isEmpty, row.knobs.isEmpty else { return false }
             return true
+        }
+
+        /// The one place whose removal leaves the names as they were; nil when none or several do.
+        static func insertedRow(_ now: [String?], _ before: [String?]) -> Int? {
+            guard now.count == before.count + 1 else { return nil }
+            let places = now.indices.filter { place in
+                var rest = now
+                rest.remove(at: place)
+                return rest == before
+            }
+            return places.count == 1 ? places[0] : nil
         }
 
         func routingIn(_ whole: WholeMixer, _ ax: AXHelpers.Runtime) -> [AuxBus.Strip]? {
@@ -338,13 +350,17 @@ extension AccessibilityChannel {
             return false
         }
         guard !clipped.isEmpty else { return peers }
-        var inserted: Int?
+        var inserted: Int?, undrawn: Int?
         if inserting {
             let readers = rows.indices.filter { i in
                 busNumber(feeding: AXLogicProElements.inputSlotReading(in: rows[i], runtime: ax)) == bus
             }
-            guard readers.count == 1 else { return peers }
-            inserted = readers[0]
+            if readers.count == 1 { inserted = readers[0] }
+            else if readers.isEmpty, let place = AuxPeers.insertedRow(rows.map { routing(of: $0, runtime: ax).name }, expected.map(\.name)),
+                    clipped.contains(place), AuxPeers.placeholder(routing(of: rows[place], runtime: ax)) {
+                // The new Aux stands outside the view and shows no input until it is drawn (13.0.1, 12-28).
+                inserted = place; undrawn = place
+            } else { return peers }
         }
         for i in clipped where i != inserted {
             let old = i - (inserted.map { $0 < i } == true ? 1 : 0)
@@ -354,7 +370,7 @@ extension AccessibilityChannel {
                   row.identifier == expected[old].identifier, row.sameSends(as: expected[old]) else { continue }
             peers.rows[i] = (rows[i], expected[old])
         }
-        guard !peers.rows.isEmpty,
+        guard !peers.rows.isEmpty || undrawn != nil,
               let selected: [AXUIElement] = AXHelpers.getAttribute(active.mixer, kAXSelectedChildrenAttribute as String, runtime: ax)
         else { return AuxPeers() }
 
@@ -394,7 +410,36 @@ extension AccessibilityChannel {
             return (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
         }
         var unread = Set(peers.rows.keys).subtracting(newlyClipped)
+        if let undrawn { unread.insert(undrawn) }
         var moved = false
+        /// Takes what this end of the Mixer shows. Nil while something is still unread.
+        func readShown() -> Bool? {
+            guard held() else { return false }
+            if let undrawn, unread.contains(undrawn) {
+                let read = routing(of: rows[undrawn], runtime: ax)
+                if read.inputBus == bus {
+                    peers.rows[undrawn] = (rows[undrawn], read)
+                    unread.remove(undrawn)
+                } else if read.input != .unreadable {
+                    peers.valid = false
+                    extras["changed_peer"] = undrawn
+                    return false
+                }
+            }
+            for (i, peer) in peers.rows where i != undrawn {
+                let read = routing(of: peer.element, runtime: ax)
+                if AuxPeers.placeholder(read), read.name == peer.baseline.name,
+                   read.identifier == peer.baseline.identifier { continue }
+                if read != peer.baseline {
+                    peers.valid = false
+                    extras["changed_peer"] = i
+                    return false
+                }
+                peers.rows[i] = (peer.element, read)
+                unread.remove(i)
+            }
+            return unread.isEmpty ? true : nil
+        }
         func visit() async -> Bool {
             var stage = "initial"
             defer {
@@ -424,48 +469,38 @@ extension AccessibilityChannel {
                 moved = true
                 _ = AXHelpers.performAction(leaf, kAXPressAction as String, runtime: ax)
                 guard await menu.close(chosen: true, timing: timing, runtime: ax) else { return false }
-                if step == 0 {
-                    _ = await poll(timing.popup, every: timing.poll) { () -> Bool? in
-                        guard held() else { return false }
-                        for (i, peer) in peers.rows {
-                            let read = routing(of: peer.element, runtime: ax)
-                            if AuxPeers.placeholder(read), read.name == peer.baseline.name,
-                               read.identifier == peer.baseline.identifier { continue }
-                            if read != peer.baseline {
-                                peers.valid = false
-                                extras["changed_peer"] = i
-                                return false
-                            }
-                            peers.rows[i] = (peer.element, read)
-                            unread.remove(i)
-                        }
-                        return unread.isEmpty ? true : nil
-                    }
+                if step == 0 || undrawn.map(unread.contains) == true {
+                    _ = await poll(timing.popup, every: timing.poll, readShown)
                 }
             }
             stage = "restore"
             guard held(), current() else { return false }
             var attempted = false
             let restored = await poll(timing.popup, every: timing.poll) { () -> Bool? in
+                guard let now: [AXUIElement] = AXHelpers.getAttribute(active.mixer, kAXSelectedChildrenAttribute as String, runtime: ax)
+                else { return nil }
+                guard now.elementsEqual(selected, by: { CFEqual($0, $1) }) else {
+                    if !attempted, held(), current() {
+                        attempted = true
+                        _ = AXHelpers.setAttribute(active.mixer, kAXSelectedChildrenAttribute as String, selected as CFArray, runtime: ax)
+                    }
+                    return nil
+                }
                 guard let rect = AXLogicProElements.elementFrame(first, runtime: ax),
                       rect.minY == frame.minY, rect.minX == frame.minX + shift,
-                      shift == 0 || rows.last.flatMap({ AXLogicProElements.elementFrame($0, runtime: ax) })?.maxX == outputEdge,
-                      let now: [AXUIElement] = AXHelpers.getAttribute(active.mixer, kAXSelectedChildrenAttribute as String, runtime: ax)
+                      shift == 0 || rows.last.flatMap({ AXLogicProElements.elementFrame($0, runtime: ax) })?.maxX == outputEdge
                 else { return nil }
-                if now.elementsEqual(selected, by: { CFEqual($0, $1) }) { return true }
-                if !attempted, held(), current() {
-                    attempted = true
-                    _ = AXHelpers.setAttribute(active.mixer, kAXSelectedChildrenAttribute as String, selected as CFArray, runtime: ax)
-                }
-                return nil
+                return true
             }
             stage = "complete"
             return restored == true
         }
         let restored = await visit()
         extras["mixer_scroll_restored"] = restored
+        // Scroll To reaches only the two ends of the Mixer, so a place between them cannot be brought back. That is
+        // where the Mixer stands, not what the routes are: it is reported and does not make a read route doubtful.
         if moved && !restored {
-            peers.valid = false
+            if !held() { peers.valid = false }
             extras["mixer_origin_before"] = [Double(frame.minX), Double(frame.minY)]
             if let end = AXLogicProElements.elementFrame(first, runtime: ax) {
                 extras["mixer_origin_after"] = [Double(end.minX), Double(end.minY)]
@@ -869,8 +904,7 @@ extension AccessibilityChannel {
                     let stable = last != nil && last == previous
                     extras["landing_stable"] = stable
                     if !peers.valid {
-                        extras["landing_failure"] = extras["mixer_scroll_restored"] as? Bool == false
-                            ? "mixer_scroll_not_restored" : "source_or_peer_mismatch"
+                        extras["landing_failure"] = "source_or_peer_mismatch"
                     } else if let last {
                         if !stable { extras["landing_failure"] = "no_two_equal_reads" }
                         else if last.count != before.count + (creating ? 1 : 0) { extras["landing_failure"] = "strip_count" }

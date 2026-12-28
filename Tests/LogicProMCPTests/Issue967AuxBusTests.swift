@@ -86,6 +86,9 @@ private final class FakeMixer: @unchecked Sendable {
     var insertPresses = 0
     private var clipped: [(item: AXUIElement, input: AXUIElement, output: AXUIElement)] = []
     private var redrawProfile: String?
+    /// The new Aux right of the view: a generic caption until Scroll To Outputs has shown it.
+    private var newAux: (input: AXUIElement, output: AXUIElement)?
+    private var newAuxDrawn = false
 
     private var anchored: Bool { redrawProfile?.hasPrefix("anchor") == true }
 
@@ -111,6 +114,11 @@ private final class FakeMixer: @unchecked Sendable {
                 if self.anchored {
                     let origin = self.strips.count == 34 ? -523 : -450
                     self.positionBank(audio ? 0 : origin - (profile == "anchor_change" ? 1 : 0))
+                }
+                if !audio, let new = self.newAux, let strip = self.strips.first(where: { $0.input?.hasPrefix("버스") == true }) {
+                    self.newAuxDrawn = true
+                    self.b.setAttribute(new.input, kAXDescriptionAttribute as String, strip.input ?? "")
+                    self.b.setAttribute(new.output, kAXDescriptionAttribute as String, strip.output ?? "")
                 }
                 for (i, row) in self.clipped.enumerated() {
                     let visible = audio && profile != "unread"
@@ -370,6 +378,15 @@ private final class FakeMixer: @unchecked Sendable {
                         b.setAttribute(item, kAXPositionAttribute as String, axPoint(CGFloat((index - 5) * 73), 300))
                         b.setAttribute(item, kAXSizeAttribute as String, axSize(73, 700))
                         if index < 5 {
+                            b.setAttribute(slot, kAXDescriptionAttribute as String, "")
+                            b.setAttribute(output, kAXDescriptionAttribute as String, "output")
+                        }
+                    }
+                    if clipping, redrawProfile == "new_undrawn", input.hasPrefix("버스"), let output = children.last {
+                        newAux = (slot, output)
+                        b.setAttribute(item, kAXPositionAttribute as String, axPoint(1950, 300))
+                        b.setAttribute(item, kAXSizeAttribute as String, axSize(73, 700))
+                        if !newAuxDrawn {
                             b.setAttribute(slot, kAXDescriptionAttribute as String, "")
                             b.setAttribute(output, kAXDescriptionAttribute as String, "output")
                         }
@@ -1098,7 +1115,10 @@ struct Issue967AuxBusTests {
         }
     }
 
-    @Test(arguments: ["restored", "anchor", "anchor_change", "unread", "unread_after_unlink", "drawn_change", "exposed_change"])
+    /// new_undrawn: the Aux Logic made stood right of the view and read as "input" and "output" (13.0.1, 12-28), so
+    /// nothing was scrolled and a finished connection was answered as unknown.
+    /// anchor_change: the Mixer cannot be scrolled back to where it stood; the answer says so and the route counts.
+    @Test(arguments: ["restored", "new_undrawn", "anchor", "anchor_change", "unread", "unread_after_unlink", "drawn_change", "exposed_change"])
     func creationRereadsClippedPeerAfterRedraw(profile: String) async throws {
         let names = (1...32).map { "오디오 \($0)" }
         let rows = names.map { FakeMixer.Strip(name: $0, input: "입력 1", output: "스테레오 출력") }
@@ -1107,14 +1127,11 @@ struct Issue967AuxBusTests {
         f.select(24)
         f.simulateClippedRedraw(profile)
         let made = try await ensure(f, journal, ["track": "24", "bus": "7", "name": "Session Room", "level_db": "-6.0"])
-        let changed = profile.hasSuffix("_change")
-        if profile == "anchor_change" {
-            #expect(made["landing_failure"] as? String == "mixer_scroll_not_restored")
-            #expect(made["strip_count_after"] as? Int == 34)
-        }
-        if profile == "anchor" {
+        let changed = ["drawn_change", "exposed_change"].contains(profile)
+        if profile.hasPrefix("anchor") {
             let restored = try #require(made["mixer_scroll_restored"] as? Bool)
-            #expect(restored)
+            #expect(restored == (profile == "anchor"))
+            #expect((made["mixer_origin_after"] != nil) == (profile == "anchor_change"))
         }
         let visits = f.pressed.filter { ["Audio", "Outputs"].contains($0) }
         #expect(visits == (changed ? ["Audio", "Outputs"] : ["Audio", "Outputs", "Audio", "Outputs"]))
