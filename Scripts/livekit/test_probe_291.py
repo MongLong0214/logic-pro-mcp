@@ -204,6 +204,13 @@ class Probe291Tests(unittest.TestCase):
         for steps in ([], [row, row], [dict(row, result={})], [dict(row, evidence={})]):
             self.assertFalse(probe.stopped_after_loss(dict(result, steps=steps), before, before))
 
+    def test_a_strip_is_read_when_it_has_come_to_rest(self):
+        reads = iter([[None], ["Input 1"], ["Input 1"]])
+        self.assertEqual(probe.settled(lambda: next(reads), pause=0), ["Input 1"])
+        count = iter(range(10 ** 9))
+        with self.assertRaises(RuntimeError):
+            probe.settled(lambda: next(count), limit=0.01, pause=0)
+
     def test_an_insert_may_get_its_name_and_nothing_else_may_change(self):
         def strips(**changes):
             return [dict(dict(name="A", input=None, inserts=[["audio plug-in", False], ["Gain", True]]), **changes)]
