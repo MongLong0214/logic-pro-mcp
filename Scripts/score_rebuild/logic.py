@@ -1605,7 +1605,7 @@ class Session(UI):
             self.focus(lane)
             exchange.focus_ok(self, lane)
             details = list(exchange.deep(self, exchange.inspector(self)))
-            labels = [self.v(e, "Value") for e, role in details if role == "AXStaticText"]
+            labels = exchange.texts(self, details)
             ensure(lane in labels and title in labels, "wrong inspector")
             strip = one([e for e, role in details if role == "AXLayoutItem" and title in self.desc(e)],
                         "instrument strip")
