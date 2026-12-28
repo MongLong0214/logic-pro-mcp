@@ -238,6 +238,8 @@ actor LiveNoteTransform {
                     entry.phase = prefix + "_ownership_unconfirmed"
                 } else if restoring {
                     entry.phase = "restored"
+                    if let selected = after.soleSelectedIndex, observed.notes.indices.contains(selected),
+                       observed.notes[selected] == edit.change.after { view.restoreSelection(afterEditing: selected) }
                 } else if let selected = after.soleSelectedIndex, observed.notes.indices.contains(selected),
                           renewed.selectedAfterRead(at: selected), observed.notes[selected] == edit.change.after {
                     entry.phase = "applied"

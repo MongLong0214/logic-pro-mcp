@@ -2756,6 +2756,14 @@ import Testing
         #expect(!original.matches(redrawn(0, 1, 0, rows: new)))
         #expect(!original.matches(redrawn(0, 0, 1, rows: new)))
         #expect(!original.matches(redrawn(0, 0, 0, rows: new + [f.builder.element(91_003)])))
+
+        // An undo that selected the edited row gives the first row back; anything else is left alone.
+        #expect(original.selectionToRestore(in: redrawn(1, 0, 0, rows: new), afterEditing: 1).map { $0.count == 1 && CFEqual($0[0], new[0]) } == true)
+        #expect(original.selectionToRestore(in: redrawn(1, 0, 0, rows: new), afterEditing: 0) == nil)
+        #expect(original.selectionToRestore(in: redrawn(1, 0, 1, rows: new), afterEditing: 1) == nil)
+        #expect(original.selectionToRestore(in: redrawn(0, 0, 0, rows: new), afterEditing: 0) == nil)
+        let none = View(window: f.app, table: f.table, focus: f.rows[0], selected: [], visible: [f.rows[0]], rows: f.rows)
+        #expect(none.selectionToRestore(in: view(1, 0, 0), afterEditing: 1)?.isEmpty == true)
     }
 
     @Test func boundVirtualNotesCanPageWithoutInferringMissingFlagValues() throws {
