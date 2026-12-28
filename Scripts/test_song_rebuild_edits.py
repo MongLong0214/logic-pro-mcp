@@ -74,6 +74,12 @@ class Edits(Case):
         """The last bass note of the second chorus (bar 9 as Logic counts)."""
         a, b, k, v = self.lines['bass'].rows[-1]; return dict(region=self.lines['bass'].region, bar=9, beat=(a - self.score.clock.bars[8]) / 960 + 1, pitch=k), (a, b, k, v)
 
+    def test_smart_controls_table_is_no_effect(self):
+        for table in (b'bplist00 NSKeyedArchiver kSavedValueFloatKey', b'NSKeyedArchiver IdentityIndexLookup'):
+            self.assertTrue(project_edits.smart_controls(table))
+        for sound in (b'GAMETSPP Channel EQ', b'NSKeyedArchiver Track Settings', b'kSavedValueFloatKey'):
+            self.assertFalse(project_edits.smart_controls(sound))
+
     def test_sampler_payload_is_bound_to_donor_and_untouched_slot(self):
         import struct
         def file(path,values):
