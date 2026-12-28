@@ -187,7 +187,14 @@ actor LiveNoteTransform {
                   request: entry.request, inverse: inverse, restoreValue: restoring ? entry.cell.original : nil),
               restoring ? (entry.cell.sameEvent(cell) && cell.original == entry.cell.desired) :
                   (entry.cell.sameSelection(cell) && validateApply(plan: entry.edit.plan, currentSnapshot: fresh).isEmpty)
-        else { return reply(restoring ? "inverse_conflict" : "stale_plan", key: key, error: true) }
+        else {
+            let now = try? EventListReadbackCollector.editCell(read: read, target: target,
+                request: entry.request, inverse: inverse, restoreValue: restoring ? entry.cell.original : nil).1
+            Log.info("Note edit refused: \(action) attempt=\(entry.attempt != nil) inverse=\(inverse != nil) cell=\(now != nil) "
+                + "table=\(now.map { CFEqual($0.table, entry.cell.table) } as Any) row=\(now.map { CFEqual($0.row, entry.cell.row) } as Any) "
+                + "index=\(entry.cell.index)->\(now?.index as Any) value=\(entry.cell.desired)->\(now?.original as Any)", subsystem: "midi")
+            return reply(restoring ? "inverse_conflict" : "stale_plan", key: key, error: true)
+        }
 
         let commit = CommittedNoteEdit(edit)
         guard await cache.currentProjectIdentity() == project,

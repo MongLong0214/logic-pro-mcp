@@ -1108,10 +1108,11 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
         switch state {
         case .stateA, .stateB:
             let verified = object["verified"] as? Bool
+            let seen = state == .stateB ? (object["observation"] as? String).map { " observation=\($0)" } ?? "" : ""
             return StepResult(
                 state: state,
                 writeBoundaryCrossed: true,
-                detail: "\(operationID.rawValue): verified=\(verified.map(String.init) ?? "unknown")"
+                detail: "\(operationID.rawValue): verified=\(verified.map(String.init) ?? "unknown")\(seen)"
             )
         case .stateC:
             let error = object["error"] as? String
