@@ -3354,6 +3354,27 @@ extension AccessibilityChannel {
                 }
             }
         }
+        // A Mixer-only receiver has no header to renew it. Its read scope can have bound the
+        // redraw that this menu caused; the receiver is then the strip at its place there.
+        var redrawnReceiver: AXMixerStripBinding.Binding?
+        if inputBusOnly, !sourceAfter, originalAssociation == nil, originalInputFocusCurrent,
+           !refreshingOriginalSourceAfterCleanup, dataOwned, checkedEvidenceAgrees,
+           let scope = readingOriginalScope, !originalSourcePresent(), !interrupted(), scope.permitsRead() {
+            let owner = scope.successor(of: physical)
+            if !owner.matches(physical), popupAbsenceObserved() {
+                let input = AXLogicProElements.inputSlotRead(in: owner.strip, runtime: runtime.ax)
+                if case .source(let label) = input.reading, let control = input.control,
+                   label.utf8.elementsEqual(originalLabel.utf8), owner.currentIndex(in: scope) != nil {
+                    redrawnReceiver = owner
+                    inputSlot = .init(owner: owner, control: control, source: label)
+                    sourceAfter = true
+                    closed = true
+                    extras["popup_menu_state"] = "closed"
+                    extras["source_renewal"] = "redrawn_census"
+                    extras["reference_reread_required"] = true
+                }
+            }
+        }
         var inputTransportReceipt: [String: Any] = [
             "held_transport_captured": routingTransport != nil,
             "held_transport_matched": false,
@@ -3495,6 +3516,7 @@ extension AccessibilityChannel {
         inputTransportReceipt["held_transport_matched"] = heldTransportStillMatches
         if heldTransportStillMatches {
             let retainedSourceStillCurrent = inputRenewal.map { $0.permits(runtime: runtime) }
+                ?? redrawnReceiver.map { owner in readingOriginalScope.map { owner.currentIndex(in: $0) != nil } == true }
                 ?? sourceFactsCurrent(afterMenu: true)
             sourceAfter = sourceAfter && retainedSourceStillCurrent
             if !sourceAfter {

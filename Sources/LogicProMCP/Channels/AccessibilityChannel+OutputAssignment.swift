@@ -895,9 +895,29 @@ extension AccessibilityChannel {
                       observation.permitsOwnedPopupRead(ownedPopup, nativeSource: pair.strip),
                       originalWindowCurrent() else { return false }
             }
+            // The proof above may itself have bound a redraw. This pair is then the retired one.
+            guard !usesOriginalHeaderScope || (observation.strips.indices.contains(index)
+                && CFEqual(observation.strips[index], pair.strip.strip)) else { return false }
             guard runtime.logicProPID() == observation.pid, runtime.focusedApplicationPID() == observation.pid,
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
             return true
+        }
+
+        /// This renewal, or the same one over a redraw its scope has bound: the source and every
+        /// observed peer at their new elements. nil when neither is proved. Routes and the other
+        /// facts are not part of it; the caller's footprint compares them with the capture.
+        func current(runtime: AXLogicProElements.Runtime) -> OriginalHeaderSourceRenewal? {
+            if permits(runtime: runtime) { return self }
+            func following(_ held: HeldSelectionAssociation.Pair) -> HeldSelectionAssociation.Pair {
+                .init(track: held.track, strip: observation.successor(of: held.strip), source: held.source)
+            }
+            let next = following(pair)
+            guard !next.strip.matches(pair.strip) || observedPairs.contains(where: {
+                !following($0).strip.matches($0.strip)
+            }) else { return nil }
+            let renewed = OriginalHeaderSourceRenewal(pair: next, index: index, original: original,
+                originalTrack: originalTrack, observation: observation, observedPairs: observedPairs.map(following))
+            return renewed.permits(runtime: runtime) ? renewed : nil
         }
     }
 
@@ -1061,6 +1081,8 @@ extension AccessibilityChannel {
             }
         }
         let candidates = pairs.filter { $0.track.matches(originalPair.track) }
+        // Later reads use this scope and open menus; the final proof below covers these names.
+        observation.retainCensusLabels()
         guard candidates.count == 1, let pair = candidates.first,
               pairs.filter({ $0.strip.matches(pair.strip) }).count == 1,
               observation.effects.restoration == "restored",

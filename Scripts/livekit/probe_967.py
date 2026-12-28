@@ -111,12 +111,17 @@ class RepairLive(Live):
         return message
 
 
+# DeadlineClass.saga in OperationRegistry.swift: what the server itself allows one apply.
+SAGA_SECONDS = 900
+
+
 def call(it, operation, params):
     owned(it)
     tool, command = operation.split(".")
     front, start = it.front(), time.monotonic()
     result = it.send("tools/call", {"name": "logic_" + tool, "arguments": {
-        "command": command, "params": params}}, limit=240)["result"]
+        "command": command, "params": params}},
+        limit=SAGA_SECONDS + 30 if operation == "project.apply_session_repair" else 240)["result"]
     reply, refused = it.record_reply(operation, params, front, start, result)
     if refused:
         raise RuntimeError(reply_summary(operation, reply))
@@ -444,13 +449,16 @@ def run(points, body, variants=()):
 
     problem = "not reached"
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(540)
+    signal.alarm(120)
     problems = {}
     try:
         project, info = copy_session(folder, args.session)
         it.note(session_fixture=info)
         it.start()
         for scenario, labels, test in runs:
+            # Each scenario has its own limit. One limit for all five ended the last
+            # apply after 18 s, because the four before it had used 520 of 540 s.
+            signal.alarm(SAGA_SECONDS + 120)
             it.last_reply = ""
             if it.osa("get count of documents") != "0":
                 raise RuntimeError("expected all documents closed")
