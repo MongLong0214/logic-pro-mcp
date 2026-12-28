@@ -636,6 +636,24 @@ struct ControlSelectionTests {
         #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [1, 3])
     }
 
+    @Test("1688: under the sheet the held rows and their selection are read, not the whole rail")
+    func heldRowsAreCheckedByElementAndSelection() throws {
+        let f = fixture(.single)
+        let surface = AXTrackStackSurface(runtime: f.runtime)
+        let rows = try #require(surface.rows())
+        #expect(surface.select(rows: [1, 3]))
+        #expect(surface.holds(rows, selected: [1, 3]))
+        #expect(!surface.holds(rows, selected: [1]))
+        #expect(!surface.holds(rows, selected: [0, 1, 3]))
+        #expect(!surface.holds(Array(rows.dropLast()), selected: [1, 3]))
+        var swapped = rows
+        swapped.swapAt(1, 3)
+        #expect(!surface.holds(swapped, selected: [1, 3]))
+        f.b.setAttribute(f.window, kAXDocumentAttribute, "file:///tmp/Other.logicx")
+        let bound = AXTrackStackSurface(runtime: f.runtime, project: (f.window, "file:///tmp/Fix1600.logicx"))
+        #expect(!bound.holds(rows, selected: [1, 3]))
+    }
+
     @Test("969: same indices in a replacement project cannot certify selection")
     func stackSelectionLosesProject() {
         let f = fixture(.single)

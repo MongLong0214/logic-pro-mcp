@@ -114,6 +114,8 @@ protocol TrackStackSurface {
     func toggleDisclosure(row: Int, restoring original: [TrackStackRow]?) -> Bool
     /// Make exactly these visible rows the selection, through the Mixer.
     func select(rows: [Int]) -> Bool
+    /// The rail still has exactly these rows and exactly `selected` of them is selected.
+    func holds(_ rows: [TrackStackRow], selected: [Int]) -> Bool
     func pressCreateTrackStack() -> Bool
     /// The Create Track Stack sheet: choose the kind and confirm it reads chosen.
     func chooseInSheet(_ kind: TrackStackKind) -> Bool
@@ -127,6 +129,11 @@ protocol TrackStackSurface {
 
 extension TrackStackSurface {
     func completePopulation(_ rows: [TrackStackRow]) -> Bool { populationFailure(rows) == nil }
+
+    func holds(_ rows: [TrackStackRow], selected: [Int]) -> Bool {
+        guard let now = self.rows(), now.elementsEqual(rows, by: { $0.stillBound(to: $1) }) else { return false }
+        return now.indices.allSatisfy { now[$0].selected == selected.contains($0) }
+    }
 }
 
 /// A stack's main track and its direct members, in track order.
@@ -684,13 +691,10 @@ enum TrackStackEngine {
             return stateC(.readbackMismatch, reason: "track_order_changed", hint: "The original track list changed before selection.",
                           action: action, written: false)
         }
-        func stillSelected() -> Bool {
-            guard let now = surface.rows(), now.elementsEqual(initial, by: { $0.stillBound(to: $1) }) else { return false }
-            return now.indices.allSatisfy { now[$0].selected == rows.contains($0) }
-        }
         func restoreSelection() {
             let original = initial.indices.filter { initial[$0].selected == true }
-            guard !original.isEmpty, initial.allSatisfy({ $0.selected != nil }), stillSelected() else { return }
+            guard !original.isEmpty, initial.allSatisfy({ $0.selected != nil }),
+                  surface.holds(initial, selected: rows) else { return }
             _ = surface.select(rows: original)
         }
         guard surface.completePopulation(initial), surface.select(rows: rows) else {
@@ -712,7 +716,8 @@ enum TrackStackEngine {
                           hint: "Track > Create Track Stack… did not open its sheet; nothing was created.",
                           action: action, written: true, residual: residualRows(surface))
         }
-        guard surface.chooseInSheet(kind), stillSelected(), surface.completePopulation(initial), surface.pressSheetCreate() else {
+        // The population was complete right before the sheet, which is modal for this window.
+        guard surface.chooseInSheet(kind), surface.holds(initial, selected: rows), surface.pressSheetCreate() else {
             _ = surface.pressSheetCancel()
             let closed = surface.wait(2) { !surface.sheetIsOpen() }
             if closed { restoreSelection() }
@@ -1138,6 +1143,20 @@ struct AXTrackStackSurface: TrackStackSurface {
             out.append(row)
         }
         return out
+    }
+
+    /// While Logic shows a sheet every Accessibility answer takes 6 ms instead of 0.03 (13.0.1, 30 tracks): a whole
+    /// reading of the rail then costs a second per track. The elements and their selection are what can have changed.
+    func holds(_ rows: [TrackStackRow], selected: [Int]) -> Bool {
+        let held = rows.compactMap { $0.binding?.header }
+        guard window() != nil, held.count == rows.count, let first = held.first,
+              let rail: AXUIElement = AXHelpers.getAttribute(first, kAXParentAttribute as String, runtime: ax),
+              case .success(let children) = AXHelpers.childrenResult(rail, runtime: ax) else { return false }
+        let live = children.filter { child in
+            held.contains { CFEqual($0, child) } || [nil, kAXLayoutItemRole as String].contains(AXHelpers.getRole(child, runtime: ax))
+        }
+        return live.elementsEqual(held, by: { CFEqual($0, $1) })
+            && held.indices.allSatisfy { AXValueExtractors.extractSelectedState(held[$0], runtime: ax) == selected.contains($0) }
     }
 
     private static let createdFolders = TrackFolderReceipts()
