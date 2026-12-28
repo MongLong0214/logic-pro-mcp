@@ -7,7 +7,7 @@ import hashlib
 from pathlib import Path
 import time
 
-from probe_970 import checkpoint, diagnostic, data, document, edit, require, run, saved_rows, project, stopped
+from probe_970 import checkpoint, diagnostic, data, document, edit, require, run, saved_rows, project, snapshot, stopped
 
 
 def receipt(steps, statuses, expected):
