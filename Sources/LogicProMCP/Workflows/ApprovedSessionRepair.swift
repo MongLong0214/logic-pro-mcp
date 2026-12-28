@@ -4767,20 +4767,27 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     // A digest proves the last save, never a color in a dirty document.
     // This final save is part of the confirmed mixed plan, never a read command.
     func finalColorsMatch(router: ChannelRouter) async -> Bool {
-        guard !colorGoals.isEmpty else { return true }
+        guard let why = await finalColorFault(router: router) else { return true }
+        Log.info("Final colours not proved: \(why)", subsystem: "saga")
+        return false
+    }
+
+    private func finalColorFault(router: ChannelRouter) async -> String? {
+        guard !colorGoals.isEmpty else { return nil }
         guard let path = renameCapture?.project.filePath,
               let doc = SavedTrackColor.Reader.live.document(), doc.path == path,
               await cache.currentProjectIdentity()?.epoch == cacheProjectEpoch,
-              await registry.currentProjectEpoch == registryProjectEpoch else { return false }
+              await registry.currentProjectEpoch == registryProjectEpoch else { return "project" }
         if doc.modified {
             guard !nameExecutions.isEmpty || layoutChanged, ExactTrackNameAdapter.operationPermitted(),
                   !Task.isCancelled, await journal.record(for: plan.idempotencyKey) != .cancellationRequested,
                   let file = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)),
                   let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == savedDigest,
-                  await OfflineProjectEditor.Session.live(router: router).save(path) else { return false }
+                  await OfflineProjectEditor.Session.live(router: router).save(path) else { return "save" }
         }
-        guard let current = try? SavedTrackColor.Reader.live.read(path) else { return false }
-        guard let capture = renameCapture, let issued = capture.issued else { return false }
+        let current: SavedTrackColor.Snapshot
+        do { current = try SavedTrackColor.Reader.live.read(path) } catch { return "saved file: \(error)" }
+        guard let capture = renameCapture, let issued = capture.issued else { return "capture" }
         let order = sortedOrder ?? capture.tracks.compactMap { issued.byTrackIndex[$0.id]?.rawValue }
         let originals = Dictionary(uniqueKeysWithValues: capture.tracks.compactMap { row -> (String, String)? in
             guard let ref = issued.byTrackIndex[row.id] else { return nil }
@@ -4794,46 +4801,55 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         for (i, ref) in order.enumerated() {
             if headers.contains(i) { cursor += 1 }
             guard current.rows.indices.contains(cursor), let name = originals[ref],
-                  current.rows[cursor].name.utf8.elementsEqual(name.utf8) else { return false }
+                  current.rows[cursor].name.utf8.elementsEqual(name.utf8) else {
+                return "row \(cursor) of \(current.rows.count) is not track \(i) of \(order.count)"
+            }
             cursor += 1
         }
-        guard cursor == current.rows.count else { return false }
+        guard cursor == current.rows.count else { return "rows \(cursor) of \(current.rows.count)" }
         let byRow = Dictionary(grouping: current.rows.indices, by: { Data(current.rows[$0].rowID).base64EncodedString() })
         for goal in colorGoals.values {
             guard let uuid = goal.reading.row_uuid, let matches = byRow[uuid], matches.count == 1,
-                  let index = matches.first else { return false }
+                  let index = matches.first else { return "row identity of a coloured track" }
             let live = current.reading(index)
             guard live.known, live.object_uuid == goal.reading.object_uuid,
-                  live.strip == goal.reading.strip, live.palette_index == goal.after else { return false }
+                  live.strip == goal.reading.strip, live.palette_index == goal.after else {
+                return "colour of row \(index): known=\(live.known) object=\(live.object_uuid == goal.reading.object_uuid) "
+                    + "strip=\(live.strip ?? "nil")/\(goal.reading.strip ?? "nil") palette=\(live.palette_index as Any)/\(goal.after)"
+            }
         }
-        return (try? SavedTrackColor.Reader.live.check(path)) != nil
+        return (try? SavedTrackColor.Reader.live.check(path)) != nil ? nil : "document changed"
     }
 
     func nameGoalEvidence(requiringMixerGoal: Bool = false, afterExecution: Bool = false) async -> [[String: Any]]? {
         if layoutChanged {
+            func unproved(_ why: String) -> [[String: Any]]? {
+                Log.info("Final layout not proved: \(why)", subsystem: "saga")
+                return nil
+            }
             verifiedLayoutSnapshot = nil
             guard let snapshot = layoutSnapshot, await registry.currentSnapshot == snapshot,
                   let live = readLayout(), let capture = renameCapture,
                   await cache.currentProjectIdentity()?.epoch == cacheProjectEpoch,
-                  await registry.currentProjectEpoch == registryProjectEpoch else { return nil }
+                  await registry.currentProjectEpoch == registryProjectEpoch else { return unproved("project or list") }
             let order = sortedOrder
                 ?? capture.tracks.compactMap { capture.issued?.byTrackIndex[$0.id]?.rawValue }
             if !colorGoals.isEmpty {
                 guard writtenColors.count == colorWriteCount, let path = capture.project.filePath,
                       let file = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)),
                       let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == savedDigest
-                else { return nil }
+                else { return unproved("saved file") }
             }
             guard Set(live.groups.keys) == createdStacks, live.order == order, !afterExecution || live.groups.count == layoutSteps.filter({ $0.operationID == .tracksStack }).count
-            else { return nil }
+            else { return unproved("order=\(live.order == order) stacks=\(live.groups.count)/\(createdStacks.count)") }
             if let verifiedMixer {
                 var restoration = AccessibilityChannel.StackRestoration()
                 guard let first = capture.tracks.first?.physicalBinding,
                       let fresh = await AccessibilityChannel.stackDrawing(first.runtime, owner: first.window,
                           restoration: &restoration), restoration.restored,
-                      fresh.routes == verifiedMixer.routes, fresh.follows(verifiedMixer) else { return nil }
+                      fresh.routes == verifiedMixer.routes, fresh.follows(verifiedMixer) else { return unproved("mixer") }
             }
-            guard await registry.currentSnapshot == snapshot else { return nil }
+            guard await registry.currentSnapshot == snapshot else { return unproved("references") }
             verifiedLayoutSnapshot = snapshot
             return nameGoals.map { ["target_ref": $0.reference.rawValue, "name": $0.name] }
         }
