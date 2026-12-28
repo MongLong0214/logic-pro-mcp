@@ -225,6 +225,19 @@ class Probe291Tests(unittest.TestCase):
             self.assertTrue(changes(after))
         self.assertTrue(changes(strips(), strips(inserts=[["Compressor", False], ["Gain", True]])))
 
+    def test_only_a_strip_out_of_view_may_become_known(self):
+        blank = [dict(name="A", input=None, output={"text": "output"}, inserts=[])]
+        drawn = [dict(name="A", input={"text": "Input 1"}, output={"kind": "stereo_output"}, inserts=[], automation="read")]
+
+        def changes(before, after, hidden):
+            return probe.population_changes(before, after, lambda _: False, hidden)
+
+        self.assertEqual(changes(blank, drawn, {0}), [])
+        self.assertTrue(changes(blank, drawn, set()))
+        self.assertTrue(changes(drawn, blank, {0}))
+        self.assertTrue(changes(drawn, [dict(drawn[0], input={"text": "Input 2"})], {0}))
+        self.assertTrue(changes(drawn, [dict(drawn[0], output={"kind": "bus", "number": 5})], {0}))
+
 
 if __name__ == "__main__":
     unittest.main()
