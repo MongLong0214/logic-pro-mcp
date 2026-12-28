@@ -204,6 +204,20 @@ class Probe291Tests(unittest.TestCase):
         for steps in ([], [row, row], [dict(row, result={})], [dict(row, evidence={})]):
             self.assertFalse(probe.stopped_after_loss(dict(result, steps=steps), before, before))
 
+    def test_an_insert_may_get_its_name_and_nothing_else_may_change(self):
+        def strips(**changes):
+            return [dict(dict(name="A", input=None, inserts=[["audio plug-in", False], ["Gain", True]]), **changes)]
+
+        def changes(after, before=None):
+            return probe.population_changes(before or strips(), after, lambda text: text == "audio plug-in")
+
+        self.assertEqual(changes(strips()), [])
+        self.assertEqual(changes(strips(inserts=[["Compressor", False], ["Gain", True]])), [])
+        for after in (strips(inserts=[["Compressor", True], ["Gain", True]]), strips(input="Bus 5"),
+                      strips(inserts=[["audio plug-in", False], ["EQ", True]]), strips(inserts=[["Gain", True]]), []):
+            self.assertTrue(changes(after))
+        self.assertTrue(changes(strips(), strips(inserts=[["Compressor", False], ["Gain", True]])))
+
 
 if __name__ == "__main__":
     unittest.main()

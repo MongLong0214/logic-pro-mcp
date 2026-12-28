@@ -93,6 +93,20 @@ def layout_kept(before, after, effects):
             == [(name, tuple(frame), mark) for name, frame, mark in after])
 
 
+def population_changes(before, after, undrawn):
+    """Strips that differ. Logic names an insert when it first draws the strip (#862), so a name may appear, not go."""
+    def rest(row):
+        return {key: value for key, value in row.items() if key != "inserts"}
+
+    def kept(old, new):
+        return len(old) == len(new) and all(a == b or (undrawn(a[0]) and a[1] == b[1]) for a, b in zip(old, new))
+
+    if len(before) != len(after):
+        return [f"{len(before)} -> {len(after)} strips"]
+    return [[i, a, b] for i, (a, b) in enumerate(zip(before, after))
+            if rest(a) != rest(b) or not kept(a["inserts"], b["inserts"])]
+
+
 def inspect_graph(it, point):
     owned(it)
     selected, before = it.read_tracks_selected(), graph_layout(it)
@@ -495,8 +509,10 @@ def exercise(it, results, info):
     original = it.strips()
     report = inspect_graph(it, "population32")
     rows = report["strips"]["rows"]
-    require(it.read_tracks() == tracks and it.strips() == original
-            and sorted(r["name"] for r in rows) == sorted(r["name"] for r in original), "hidden Mixer population changed")
+    changes = population_changes(original, it.strips(), lambda text: it.L.matches(text, "audioPluginSlotLabel"))
+    require(it.read_tracks() == tracks and not changes
+            and sorted(r["name"] for r in rows) == sorted(r["name"] for r in original),
+            f"hidden Mixer population changed: {changes}")
     for name in info["hidden"]:
         graph_reference(rows, name)
     shared = saved[info["shared_indices"][0]]
