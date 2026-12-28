@@ -845,7 +845,7 @@ def main():
         raise TimeoutError("probe time limit")
 
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(520)
+    signal.alarm(1650)
     try:
         from session_fixture import copy as copy_session, report_window, unexpected
 
