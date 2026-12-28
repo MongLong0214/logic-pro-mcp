@@ -175,6 +175,23 @@ def check_coverage(score, before, base, recover, plan):
         raise ValueError("missing_attack_accepted")
 
 
+def placed(row):
+    """A row of the marker list up to the name: the position and the name."""
+    return row[:next(i for i, cell in enumerate(row) if cell[0] == "AXCell" and len(cell) > 1) + 1]
+
+
+def marker_ticks(raw):
+    """Where the markers stand in a MIDI file Logic exported."""
+    found = []
+    for track in mido.MidiFile(file=io.BytesIO(raw)).tracks:
+        tick = 0
+        for event in track:
+            tick += event.time
+            if event.type == "marker":
+                found.append((tick, event.text))
+    return sorted(found)
+
+
 def alignment(s, live, folder, score, recover, passed):
     from Scripts.score_project import populated as project, package
     from Scripts.score_rebuild import locales
@@ -229,7 +246,10 @@ def alignment(s, live, folder, score, recover, passed):
         now = locales.read_headers(s), locales.positions(s)
         s.trace("layout", headers=headers, headers_now=now[0], markers=markers, markers_now=now[1])
         require(now[0] == headers, "headers_changed")
-        require(now[1] == markers, "markers_changed")
+        # The last cell is the length up to the next marker or the end, in bars: three bars of 4/4 are four of 6/8.
+        require([placed(row) for row in now[1]] == [placed(row) for row in markers]
+                and marker_ticks(after) == marker_ticks(before) != [], "markers_changed")
+        markers = now[1]
         s.close()
         saved = s.music_reader(output)
         original = s.binding_copy.music
