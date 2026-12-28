@@ -598,6 +598,38 @@ class SessionFixtureTests(unittest.TestCase):
         focus.assert_called_once()
         self.assertEqual(calls.call_args.args[2]["snapshot_id"], "fresh")
 
+    def plan_after_a_sort(self, replies):
+        import probe_971 as probe
+        live = Mock(copy="/private/Flat.logicx")
+        names = ["B", "A"]
+        live.read_tracks.return_value = names
+        live.ax.walk.return_value = [("hide", 0)]
+        live.get.side_effect = lambda e, k: {"AXRole": "AXCheckBox", "AXValue": 1, "AXDescription": "Hide"}[k]
+        full = dict(snapshot_id="saved", project=dict(project_ref="project"),
+                    tracks=dict(rows=[dict(name=n, track_ref=n) for n in names]))
+        unsaved = dict(full, snapshot_id="unsaved", tracks=dict(full["tracks"], next_step="Save the project."))
+        with patch.object(probe, "owned"), patch.object(probe, "rail_access"), \
+                patch.object(probe, "observe", return_value=dict(tracks=names)), \
+                patch.object(probe, "call", side_effect=[dict(full=full, unsaved=unsaved).get(r, r) if isinstance(r, str)
+                                                         else r for r in replies]) as calls, \
+                self.assertRaises(RuntimeError) as raised:
+            probe.presentation(live, Mock(), dict(flat_names=names))
+        return [c.args[1:] for c in calls.call_args_list], str(raised.exception)
+
+    def test_an_unsaved_order_is_saved_once_as_the_server_asks(self):
+        stop = RuntimeError("at preview")
+        saved = dict(verified=True, unsaved_changes=False)
+        calls, _ = self.plan_after_a_sort(["unsaved", saved, "full", stop])
+        self.assertEqual([c[0] for c in calls], ["project.inspect_session", "project.save",
+                                                 "project.inspect_session", "project.plan_session_repair"])
+        self.assertEqual(calls[1][1], dict(path="/private/Flat.logicx"))
+        self.assertEqual(calls[3][1]["snapshot_id"], "saved")
+        calls, _ = self.plan_after_a_sort(["full", stop])
+        self.assertNotIn("project.save", [c[0] for c in calls])
+        calls, error = self.plan_after_a_sort(["unsaved", dict(verified=True, unsaved_changes=True)])
+        self.assertIn("not saved", error)
+        self.assertEqual(len(calls), 2)
+
     def test_sort_requests_visibility_without_setting_rail_focus(self):
         import probe_971 as probe
         live = Mock()

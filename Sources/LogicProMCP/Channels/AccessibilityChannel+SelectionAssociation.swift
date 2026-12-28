@@ -2270,9 +2270,12 @@ extension AccessibilityChannel {
         /// The installed Scroll To menu exposes existing physical rows without
         /// selecting a channel, synthesizing keys or changing a routing value.
         /// Success still requires the exact original layout and native census.
+        /// `drawingAll`: a strip that Logic made new has no insert names before it was once in
+        /// view (LB-204). The Mixer then has to visit both ends before it returns.
         func recoverMixerReadability(
             restoring original: MixerViewportGeometry,
             onlyLeaf: String? = nil,
+            drawingAll: Bool = false,
             referenceIsCurrent: @Sendable () async -> Bool,
             stoppingWhen stop: @Sendable () -> Bool
         ) async -> Bool {
@@ -2393,7 +2396,9 @@ extension AccessibilityChannel {
                 AXHelpers.getPosition(mixer, runtime: logic.ax).map { first.minX < $0.x }
             } == true
             var outputPosition: CGFloat?
-            for (name, labels) in [("output", AXLocalePolicy.mixerScrollToOutputsMenuItem), ("audio", AXLocalePolicy.mixerTypeFilterAudio)]
+            let ends = Self.scrollEnds(drawingAll: drawingAll, clippedStart: clippedStart)
+            for (name, labels) in ends.map({ ($0, $0 == "output" ? AXLocalePolicy.mixerScrollToOutputsMenuItem
+                                                                 : AXLocalePolicy.mixerTypeFilterAudio) })
                 where onlyLeaf == nil || onlyLeaf == name {
                 recoveryStage = name + "_view_action"
                 guard childMenus(view)?.isEmpty == true,
@@ -2447,7 +2452,8 @@ extension AccessibilityChannel {
                 effects.changed.append("mixer_scroll_to_" + name)
                 // A wide All view may have started at Outputs with no exposed
                 // scrollbar. Audio would undo this exact return to the saved bank.
-                if onlyLeaf != nil || (name == "output" && original.horizontal == nil && (displaced || clippedStart)) {
+                if onlyLeaf != nil || (name == "output" && original.horizontal == nil && (displaced || clippedStart)
+                    && (!drawingAll || name == ends.last)) {
                     // Menu dismissal can precede the strip redraw. Do not issue
                     // another scroll until the saved geometry has had time to land.
                     let end = ContinuousClock.now.advanced(by: .milliseconds(250))
@@ -2533,6 +2539,12 @@ extension AccessibilityChannel {
             effects.restoration = "restored"
             recovered = true
             return true
+        }
+
+        /// Outputs, then Audio. A Mixer that already stands at Outputs does not move for the first
+        /// one, so to draw its other end it goes to Audio and then comes back.
+        static func scrollEnds(drawingAll: Bool, clippedStart: Bool) -> [String] {
+            drawingAll && clippedStart ? ["audio", "output"] : ["output", "audio"]
         }
 
         var hasPassiveMixerGroup: Bool { mixerGroupPath != nil }
