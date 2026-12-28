@@ -139,8 +139,9 @@ class FastRunTests(unittest.TestCase):
                     text="Automation (Logic Pro): NOT VERIFIABLE (Logic Pro not running)"),False),
                 ("system.health",dict(logic_pro_running=False,logic_pro_has_document=False),False),
                 ("project.is_running",dict(value=False),False),
-                ("edit.toggle_step_input",dict(state="C",error="channels_exhausted",operation="edit.toggle_step_input",
-                    last_error="Channel Accessibility: Logic Pro is not running",write_attempted=False),True)):
+                ("edit.toggle_step_input",dict(state="C",error="unsupported_state",operation="edit.toggle_step_input",
+                    write_attempted=False,dialog_presence_reason="app_root_unresolvable",
+                    refusal_names_an_actual_dialog=False),True)):
             self.assertTrue(R.stopped_negative(op,reply,error))
             self.assertFalse(R.stopped_negative(op,{},error))
             self.assertFalse(R.stopped_negative(op,reply,not error))
@@ -191,6 +192,11 @@ class FastRunTests(unittest.TestCase):
             self.assertTrue(R.modal_refusal(row,reply))
             for change in (dict(operation="edit.cut"),dict(hint=""),dict(write_attempted=True)):
                 self.assertFalse(R.modal_refusal(row,dict(reply,**change)))
+            shared = dict(operation=op,error="unsupported_state",write_attempted=False,
+                          failure_stage="preflight_blocking_dialog",refusal_names_an_actual_dialog=True)
+            self.assertTrue(R.modal_refusal(row,shared))
+            for change in (dict(operation="edit.cut"),dict(refusal_names_an_actual_dialog=False)):
+                self.assertFalse(R.modal_refusal(row,dict(shared,**change)))
 
     def test_unreadable_session_baseline_never_opens_a_project(self):
         args = SimpleNamespace(binary="test", behind=False, typing=False, limit=600, release=False)

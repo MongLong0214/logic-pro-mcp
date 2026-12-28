@@ -705,9 +705,11 @@ STOPPED = {"project.is_running", "system.health", "system.permissions", "edit.to
 
 def stopped_negative(op, answer, refused):
     if op == "edit.toggle_step_input":
-        return (refused and answer.get("state") == "C" and answer.get("error") == "channels_exhausted"
+        # The server's shared dialog check answers first: without a running Logic there is no application to ask.
+        return (refused and answer.get("state") == "C" and answer.get("error") == "unsupported_state"
                 and answer.get("operation") == op and answer.get("write_attempted") is False
-                and answer.get("last_error") == "Channel Accessibility: Logic Pro is not running")
+                and answer.get("dialog_presence_reason") == "app_root_unresolvable"
+                and answer.get("refusal_names_an_actual_dialog") is False)
     if refused:
         return False
     if op == "project.is_running":
@@ -770,7 +772,8 @@ def modal_refusal(row, refusal):
         return any(f.get("id") == "export_blocked_by_modal_dialog" and f.get("severity") == "blocker"
                    and f.get("provenance") == "ax_live" and "blocking_dialog_present=true" in f["evidence"]["values"]
                    for f in refusal.get("findings", []))
-    if row["op"] in EDIT_DIALOG:
+    # The server's own check answers first for the edit tool; the channel's answer is for a dialog that came later.
+    if row["op"] in EDIT_DIALOG and refusal.get("failure_stage") != "preflight_blocking_dialog":
         op = row["op"]
         return (refusal.get("operation") == op and refusal.get("state") == "C"
                 and refusal.get("write_attempted") is False
@@ -2686,17 +2689,23 @@ RunLoop.main.run()
         if self.overlays():
             raise RuntimeError("unexpected overlay before control bar customization")
         strings = self.ui_strings()
-        view, = [e for e in self.ax.children(self.get(self.app(), "AXMenuBar"))
-                 if self.L.matches(self.get(e, "AXTitle"), "viewMenuBar")]
-        item, = [e for menu in self.ax.children(view) for e in self.ax.children(menu)
-                 if self.get(e, "AXTitle") == strings["Customize Control Bar and Display…"]]
+        def item():
+            view, = [e for e in self.ax.children(self.get(self.app(), "AXMenuBar"))
+                     if self.L.matches(self.get(e, "AXTitle"), "viewMenuBar")]
+            found, = [e for menu in self.ax.children(view) for e in self.ax.children(menu)
+                      if self.get(e, "AXTitle") == strings["Customize Control Bar and Display…"]]
+            return found
         prior = self.get(self.app(), "AXWindows")
         if not prior or window not in prior:
             raise RuntimeError("cannot identify original control bar window")
         def opened():
             return [w for w in self.get(self.app(), "AXWindows") or [] if w not in prior] + list(self.get(window, "AXSheets") or [])
-        self.ax.perform(item, "AXPress")
-        dialogs = wait_for(opened, bool, 3)
+        # A press on a menu item whose menu was never opened can answer 0 and do nothing; nothing is shown then, so it is repeated once.
+        for _ in range(2):
+            self.ax.perform(item(), "AXPress")
+            dialogs = wait_for(opened, bool, 3)
+            if dialogs:
+                break
         if len(dialogs) != 1:
             raise RuntimeError(f"expected one customization dialog, saw {[self.get(w,'AXTitle') for w in dialogs]}")
         dialog, = dialogs

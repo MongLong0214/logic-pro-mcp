@@ -83,13 +83,15 @@ def mute_value(value):
     raise RuntimeError(f"unknown mixer mute value {value!r}")
 
 
-def new_track(before, after, selected, prior_headers, headers):
+def new_track(before, after, selected, prior_headers, headers, prior_selected=()):
     index, = selected
     require(len(after) == len(before) + 1 and 0 <= index < len(after) and after[index]
             and after[:index] + after[index + 1:] == before, "new instrument track not uniquely selected")
     if after.count(after[index]) > 1:
-        # Logic may create a second Deluxe Classic. Never infer its identity from the name.
-        require(len(headers) == len(after) and headers[index] not in prior_headers
+        # Logic may create a second Deluxe Classic. Never infer its identity from the name. It puts a new track below
+        # the selected one and selects it, so a selection that went one row down names it, also when every header
+        # was drawn again.
+        require(list(prior_selected) == [index - 1] or len(headers) == len(after) and headers[index] not in prior_headers
                 and headers[:index] + headers[index + 1:] == prior_headers, "new header identity unproved")
     return index
 
@@ -348,7 +350,8 @@ def attempt(it, stamp, name, path, resolve, expected, observe):
     owned(it)
     element = resolve()
     before = observe()
-    require(it.get(element, "AXEnabled") == 1, f"{name} disabled, value {before}")
+    # Mixer strips read AXEnabled false always and work all the same (LB-190): the value read back decides.
+    require(it.get(element, "AXEnabled") == 1 or name.startswith("mixer_"), f"{name} disabled, value {before}")
     require(before is not None and before != expected, f"{name} unsafe initial state {before}")
     caps = capabilities(it, element)
     if path == "AXPress":
@@ -455,7 +458,7 @@ def toggle_trial(it, driver, stamp, name, path, resolve, observe, target):
 
     def element():
         refs.append(resolve())
-        require(it.get(refs[-1], "AXEnabled") == 1, "toggle disabled")
+        require(it.get(refs[-1], "AXEnabled") == 1 or name in ("mixer_mute", "eq_bypass"), "toggle disabled")
         return objc.pyobjc_id(refs[-1])
 
     def check():
@@ -623,9 +626,11 @@ def target_matches(read, params, observed):
         if len(observed) != 1:
             return False
         row, = observed
-        title = params["root"] + " " + params["quality"]
+        def spoken(note):
+            return re.sub(r"^([A-G])b$", r"\1 flat", note.replace("#", " sharp"))
+        title = spoken(params["root"]) + " " + params["quality"]
         if params.get("bass"):
-            title += "/" + params["bass"]
+            title += "/" + spoken(params["bass"])
         if len(row) == 3:
             return (row[0] == params["bar"] and row[1] == params.get("beat", 1)
                     and row[2].casefold() == title.casefold())
@@ -881,13 +886,18 @@ def view_kind(labels, value, title, tables, rows, described):
     require(len(names) <= 1, f"conflicting view labels {names}")
     if tables == 1 and rows and "Editor" not in names:
         return "Controls"
-    if not tables and not rows and described and "Controls" not in names:
+    # On 13.0.1 the switch shows the zoom ("100%"), and an Editor drawn as one picture has no slider of its own.
+    zoom = any(isinstance(text, str) and re.fullmatch(r"\d+\s?%", text) for text in (value, title))
+    if not tables and not rows and (described or zoom) and "Controls" not in names:
         return "Editor"
     raise RuntimeError(f"unknown editor view value={value!r} title={title!r} tables={tables} rows={rows} sliders={described}")
 
 
 @contextmanager
-def controls_view(it, window):
+def controls_view(it, window, spec=None, locale=None):
+    if spec is not None and shows(it, window, spec, locale):
+        yield
+        return
     def inspect():
         nodes = [(e, it.get(e, "AXRole")) for e, _ in it.ax.walk(window, 12)]
         buttons = [e for e, role in nodes if role == "AXMenuButton"]
@@ -927,7 +937,7 @@ def controls_view(it, window):
 
 
 @contextmanager
-def editor(it, plugin):
+def editor(it, plugin, spec=None, locale=None):
     """Borrow an existing exact slot or install one on the disposable first audio track."""
     def slots():
         strips = ([first_strip(it)] if plugin != "Sampler" else
@@ -960,7 +970,7 @@ def editor(it, plugin):
                    and not it.get(w, "AXModal") and not it.get(w, "AXDocument")]
         require(any(it.get(e, "AXValue") == plugin for e, _ in it.ax.walk(opened, 5)
                     if it.get(e, "AXRole") == "AXStaticText"), "unexpected editor")
-        with controls_view(it, opened):
+        with controls_view(it, opened, spec, locale):
             yield opened
     finally:
         if opened is not None:
@@ -972,6 +982,12 @@ def editor(it, plugin):
             owned(it)
             it.call("mixer.remove_plugin", dict(track=0, slot=1, plugin_name=plugin, confirmed=True))
             require(it.strip(first_strip(it))["inserts"] == original, "original inserts not restored")
+
+
+def shows(it, window, spec, locale):
+    """The view that is open already names this control, so nothing has to be switched."""
+    return sum(it.get(e, "AXRole") == spec["role"] and it.get(e, "AXDescription") == spec.get("description", spec.get("label"))
+               for e, _ in it.ax.walk(window, 12)) == 1 and not spec.get("description_regex")
 
 
 def parameter(it, window, spec, locale):
@@ -1012,7 +1028,7 @@ def parameter(it, window, spec, locale):
 
 
 def room_trial(it, stamp, key, spec):
-    with it.mixer_for_read(), editor(it, spec["scope"]) as window:
+    with it.mixer_for_read(), editor(it, spec["scope"], spec, stamp["locale"]) as window:
         def resolve():
             return parameter(it, window, spec, stamp["locale"])
         def select(value):
@@ -1035,7 +1051,7 @@ def room_trial(it, stamp, key, spec):
 
 
 def slider_trial(it, stamp, key, spec):
-    with it.mixer_for_read(), (nullcontext(first_strip(it)) if key == "mixer_fader" else editor(it, spec["scope"])) as window:
+    with it.mixer_for_read(), (nullcontext(first_strip(it)) if key == "mixer_fader" else editor(it, spec["scope"], spec, stamp["locale"])) as window:
         def resolve():
             return parameter(it, window, spec, stamp["locale"])
 
@@ -1090,7 +1106,7 @@ def reopen_fixture(it):
 def sampler_fixture(it, stamp, trial):
     from Scripts.score_rebuild.exchange import patch
     before = it.read_tracks()
-    prior_headers = it.headers()
+    prior_headers, prior_selected = it.headers(), it.read_tracks_selected()
     require(before and all(before) and patch not in before, "ambiguous instrument baseline")
     owned(it)
     it.call("tracks.create_instrument")
@@ -1099,7 +1115,7 @@ def sampler_fixture(it, stamp, trial):
     headers = it.headers()
     it.note(control="sampler-fixture", before=before, after=names, selected=selected,
             new_headers=[i for i, h in enumerate(headers) if h not in prior_headers])
-    index = new_track(before, names, selected, prior_headers, headers)
+    index = new_track(before, names, selected, prior_headers, headers, prior_selected)
     owned(it)
     it.call("tracks.set_instrument", dict(index=index, expected_name=names[index], category="Bass", preset=patch))
     expected = names[:index] + [patch] + names[index + 1:]
