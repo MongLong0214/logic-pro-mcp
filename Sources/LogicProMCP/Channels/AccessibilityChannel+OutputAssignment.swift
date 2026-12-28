@@ -259,8 +259,18 @@ extension AccessibilityChannel {
 
         var originalReceivers: [AXUIElement] = []
         if case .bus(let number) = destination {
-            switch busCheck(into: number, from: index, strips: strips, runtime: runtime.ax, previous: originalReceivers,
-                        report: { mergeDependencies($0, into: &extras) }) {
+            var dependencies: [String: Any] = [:]
+            var decision = busCheck(into: number, from: index, strips: strips, runtime: runtime.ax, previous: originalReceivers,
+                                    report: { mergeDependencies($0, into: &dependencies) })
+            // The receiver can be a strip that Logic has not drawn yet. Show the hidden strips once, then ask again.
+            if case .refused = decision, let physical, let draw = await drawPeersForBus(of: physical, runtime: runtime) {
+                extras.merge(draw.fields) { _, new in new }
+                dependencies = [:]
+                decision = busCheck(into: number, from: index, strips: strips, runtime: runtime.ax, previous: originalReceivers,
+                                    report: { mergeDependencies($0, into: &dependencies) })
+            }
+            mergeDependencies(dependencies, into: &extras)
+            switch decision {
             case .receivers(let receivers):
                 originalReceivers = receivers.map { strips[$0] }
                 extras["bus_receivers"] = receivers

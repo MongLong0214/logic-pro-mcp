@@ -336,6 +336,9 @@ enum RoutingGraphPublication {
             ))
         }
 
+        if let left = capture.freshPopulation?.uncheckedRoutingMenus, left > 0 {
+            mainOutput.partial("\(left) routing menus were not opened or not read; those strips have a slot label, no checked edge")
+        }
         let checkedMainOutputObserved = edges.contains { $0.provenance == .axOutputMenuCheckmark }
         // Missing Arrange attribution still limits coverage, but cannot erase
         // an actually observed physical-source edge. No complete claim follows.

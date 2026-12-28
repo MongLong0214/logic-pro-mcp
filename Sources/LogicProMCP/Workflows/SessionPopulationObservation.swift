@@ -74,6 +74,8 @@ enum SessionPopulationObservation {
         var checkedOutputs: [HeldCheckedOutput] = []
         var checkedInputs: [HeldCheckedInput] = []
         var routingFormats: [AccessibilityChannel.RoutingFormat] = []
+        /// Routing menus of readable slots that gave no checked value: not opened in time, or not read.
+        var uncheckedRoutingMenus = 0
     }
 
     struct HeldCheckedInput: Sendable {
@@ -1515,12 +1517,14 @@ enum SessionPopulationObservation {
                                      expectedCount: stripsCoverage == .complete ? capture.freshPopulation?.ownedMixerSelectedPopulation?.count : nil,
                                      populationEndSource: stripsCoverage == .complete ? "ax_owned_mixer_select_all" : nil),
             rows: capture.channelStrips.enumerated().map { row, strip in
-                StripRow(
+                // "output" is the caption of a slot Logic has not drawn: no destination was observed.
+                let undrawnOutput = strip.output.map(AccessibilityChannel.isGenericOutputCaption) == true
+                return StripRow(
                     stripIndex: strip.trackIndex,
                     name: strip.name,
                     nameReadError: strip.nameReadError,
-                    output: strip.output,
-                    outputObservation: strip.outputObservation,
+                    output: undrawnOutput ? nil : strip.output,
+                    outputObservation: undrawnOutput ? .init(state: .unreadable, destination: nil) : strip.outputObservation,
                     input: strip.input,
                     inputObservation: strip.inputObservation,
                     pluginCount: !request.domains.contains(.strips) && strip.pluginsSource == nil

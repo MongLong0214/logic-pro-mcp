@@ -238,6 +238,57 @@ class Probe291Tests(unittest.TestCase):
         self.assertTrue(changes(drawn, [dict(drawn[0], input={"text": "Input 2"})], {0}))
         self.assertTrue(changes(drawn, [dict(drawn[0], output={"kind": "bus", "number": 5})], {0}))
 
+    @patch.object(probe, "settled", side_effect=lambda read: read())
+    @patch.object(probe, "strip", return_value="source")
+    def test_hidden_undrawn_strips_are_drawn_before_a_comparison(self, strip, settled):
+        def fixture(drawn, visible):
+            state, scrolls, notes = dict(drawn=drawn), [], []
+
+            def scroll(it, end):
+                scrolls.append(end)
+                state["drawn"] = True
+
+            row = lambda: dict(output=dict(kind="stereo_output") if state["drawn"] else dict(text="output"))
+            frames = dict(area=(0, 0, 100, 10), source=(10 if visible else 80, 0, 73, 10))
+            it = SimpleNamespace(L=SimpleNamespace(matches=lambda text, key: text == "output"), mixer_area=lambda: "area",
+                                 strips=lambda: [row()], ax=SimpleNamespace(frame=frames.get), note=lambda **k: notes.append(k))
+            with patch.object(probe, "scroll_mixer", scroll), \
+                    patch.object(probe, "graph_layout", return_value=[("A", (90, 0, 73, 10), False)]):
+                return probe.drawn_strips(it), scrolls, notes
+
+        both = ["mixerScrollToOutputsMenuItem", "mixerTypeFilterAudio"]
+        shown = [dict(output=dict(kind="stereo_output"))]
+        self.assertEqual(fixture(True, True), (shown, [], []))
+        self.assertEqual(fixture(False, True), (shown, both, [dict(drawn=[0], still_undrawn=[])]))
+        self.assertEqual(fixture(False, False)[1], both + both[:1])
+
+    @patch.object(probe, "owned")
+    def test_scroll_presses_the_leaf_of_the_mixers_own_view_menu(self, owned):
+        nodes = dict(area=dict(AXParent="pane"), bar=dict(AXRole="AXGroup", AXParent="pane"),
+                     view=dict(AXRole="AXMenuButton", AXTitle="viewMenuBar", AXParent="bar"),
+                     edit=dict(AXRole="AXMenuButton", AXTitle="Edit", AXParent="bar"),
+                     menu=dict(AXRole="AXMenu"), scroll=dict(AXTitle="mixerScrollToMenuItem"), sub=dict(AXRole="AXMenu"),
+                     leaf=dict(AXTitle="mixerTypeFilterAudio"), other=dict(AXTitle="mixerScrollToOutputsMenuItem"))
+        for complete in (True, False):
+            actions, state = [], dict(open=False)
+
+            def perform(node, action):
+                actions.append((node, action))
+                state["open"] = node == "view"
+
+            tree = dict(menu=["scroll"], scroll=["sub"], sub=["other", "leaf"] if complete else ["other"])
+            it = SimpleNamespace(mixer_area=lambda: "area", get=lambda n, k: nodes[n].get(k),
+                L=SimpleNamespace(matches=lambda a, b: a == b), popup_windows=lambda: [],
+                ax=SimpleNamespace(walk=lambda *_: [("bar", 1), ("edit", 2), ("view", 2)], perform=perform,
+                                   children=lambda n: (["menu"] if state["open"] else []) if n == "view" else tree.get(n, [])))
+            if complete:
+                probe.scroll_mixer(it, "mixerTypeFilterAudio")
+                self.assertEqual(actions, [("view", "AXPress"), ("leaf", "AXPress")])
+            else:
+                with self.assertRaises(ValueError):
+                    probe.scroll_mixer(it, "mixerTypeFilterAudio")
+                self.assertEqual(actions, [("view", "AXPress"), ("menu", "AXCancel")])
+
 
 if __name__ == "__main__":
     unittest.main()

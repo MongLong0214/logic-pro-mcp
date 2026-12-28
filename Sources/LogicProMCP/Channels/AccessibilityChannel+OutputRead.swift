@@ -1459,7 +1459,14 @@ extension AccessibilityChannel {
         }
         // The last focus read can itself observe a project transition. Renew
         // original source/document custody afterward, before any menu action.
-        if let (error, hint, facts) = sendBusFailure() {
+        var busFailure = sendBusFailure()
+        // The receiver can be a strip that Logic has not drawn yet. Show the hidden strips once, then ask again.
+        if busFailure != nil, let draw = await drawPeersForBus(of: physical, runtime: runtime) {
+            extras["strips_with_input_not_read"] = nil
+            extras.merge(draw.fields) { _, new in new }
+            busFailure = sendBusFailure()
+        }
+        if let (error, hint, facts) = busFailure {
             extras.merge(facts) { _, new in new }
             return refuse(error, hint + "; nothing was pressed.")
         }
