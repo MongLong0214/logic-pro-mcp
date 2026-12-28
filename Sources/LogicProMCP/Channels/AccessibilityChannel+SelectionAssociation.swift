@@ -206,6 +206,13 @@ extension AccessibilityChannel {
             if labels.count == strips.count { censusLabels = labels }
         }
 
+        /// The caller proves this census right after, so the names belong to these elements.
+        func retainCensusLabels() {
+            guard censusLabels == nil else { return }
+            let labels = AXMixerStripBinding.stripLabels(strips, runtime: logic.ax)
+            if labels.count == strips.count { censusLabels = labels }
+        }
+
         func retainCensusLabels(from prior: HeldSelectionAssociation) {
             guard censusLabels == nil, let labels = prior.censusLabels, CFEqual(prior.window, window),
                   CFEqual(prior.mixer, mixer), prior.document.utf8.elementsEqual(document.utf8),
@@ -215,9 +222,15 @@ extension AccessibilityChannel {
 
         // owned() has proved this app, window, document, rail and Mixer path before the
         // strips, and reads the document again after them. A strip binding held outside
-        // keeps its retired element, so it still has to be renewed before any use.
-        private func adoptRedrawnCensus(_ current: [AXUIElement]) {
-            guard let censusLabels, AXMixerStripBinding.isRedraw(current, of: strips, labels: censusLabels,
+        // keeps its retired element, so it still has to be renewed before any use:
+        // see successor(of:) and OriginalHeaderSourceRenewal.current(runtime:).
+        // One redraw per complete proof, and none while a menu is still open.
+        private var redrawAwaitsProof = false
+        private func adoptRedrawnCensus(_ current: [AXUIElement], ownedPopup: AXUIElement?) {
+            guard let censusLabels, !redrawAwaitsProof, ownedPopup == nil,
+                  AccessibilityChannel.checkedOutputPopupMenus(in: mixer, runtime: logic.ax)?.isEmpty == true,
+                  logic.onScreenWindowList().map({ LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 }) == true,
+                  AXMixerStripBinding.isRedraw(current, of: strips, labels: censusLabels,
                 runtime: logic.ax) else { return }
             let replaced = strips.indices.filter { !CFEqual(strips[$0], current[$0]) }
             retiredStrips += replaced.map { (element: strips[$0], index: $0) }
@@ -226,7 +239,19 @@ extension AccessibilityChannel {
             originalSelectedChild = originalSelectedChild.map(renewed)
             expectedSelectedChild = expectedSelectedChild.map(renewed)
             mixerSelectionByHeader = mixerSelectionByHeader.mapValues(renewed)
+            redrawAwaitsProof = true
             Log.info("Held Mixer census redrawn: count=\(strips.count), replaced=\(replaced), names and order equal", subsystem: "ax")
+        }
+
+        var hasRetiredStrips: Bool { !retiredStrips.isEmpty }
+
+        /// The binding of the same held strip after an adopted redraw, or the binding itself.
+        /// It reads nothing; the caller proves the result against this scope before using it.
+        func successor(of binding: AXMixerStripBinding.Binding) -> AXMixerStripBinding.Binding {
+            guard CFEqual(binding.window, window), CFEqual(binding.mixer, mixer),
+                  binding.document.utf8.elementsEqual(document.utf8),
+                  !strips.contains(where: { CFEqual($0, binding.strip) }) else { return binding }
+            return .init(window: window, mixer: mixer, strip: renewed(binding.strip), document: document)
         }
 
         private func beginDiagnosticStep(_ step: String) {
@@ -785,7 +810,7 @@ extension AccessibilityChannel {
                         return false
                     }
                     if !Self.same(strips, current.strips) { adoptSelectedStrip(current.strips) }
-                    if !Self.same(strips, current.strips) { adoptRedrawnCensus(current.strips) }
+                    if !Self.same(strips, current.strips) { adoptRedrawnCensus(current.strips, ownedPopup: ownedPopup) }
                     guard Self.same(strips, current.strips) else {
                         let missing = strips.indices.filter { index in
                             !current.strips.contains { CFEqual(strips[index], $0) }
@@ -1088,6 +1113,7 @@ extension AccessibilityChannel {
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
                 lost = true; return nil
             }
+            redrawAwaitsProof = false
             let matching = current.strips.indices.filter { CFEqual(current.strips[$0], binding.strip) }
             return matching.count == 1 ? matching[0] : nil
         }
@@ -1166,7 +1192,9 @@ extension AccessibilityChannel {
             markEntry("entry_ownership")
             guard owned() else { return false }
             markEntry("entry_final_selection_focus")
-            return passiveReadEnds()
+            guard passiveReadEnds() else { return false }
+            redrawAwaitsProof = false
+            return true
         }
 
         private func passiveReadBegins() -> Bool {

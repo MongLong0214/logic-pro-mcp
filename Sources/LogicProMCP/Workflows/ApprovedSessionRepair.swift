@@ -1765,6 +1765,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               CFEqual(proof.headers[proof.originalIndex], originalPair.track.header),
               CFEqual(proof.mixer, originalPair.strip.mixer), proof.document.utf8.elementsEqual(document.utf8),
               proof.permitsRead() else { return nil }
+        proof.retainCensusLabels(task.capture.channelStrips)
+        proof.retainCensusLabels()
         var pair = originalPair
         var renewal: AccessibilityChannel.OriginalHeaderSourceRenewal?
         var roster = priorSource
@@ -1779,11 +1781,36 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             pair = primary.pair; renewal = primary; roster = primary
             return true
         }
+        // The read scope may have bound a redraw. Then the source, its peers and the native
+        // controls are new, and the renewed footprint below compares every route and value.
+        func followRedraw() -> Bool {
+            let scope = roster?.observation ?? proof
+            guard scope.hasRetiredStrips else { return true }
+            let next: AccessibilityChannel.OriginalHeaderSourceRenewal?
+            if let roster {
+                guard let current = roster.current(runtime: runtime) else { return false }
+                if current === roster { return true }
+                next = current.sourceForOriginalHeader(originalPair, runtime: runtime)
+            } else {
+                let held = AccessibilityChannel.HeldSelectionAssociation.Pair(track: pair.track,
+                    strip: proof.successor(of: pair.strip), source: pair.source)
+                guard let index = held.strip.currentIndex(in: proof) else { return false }
+                let current = AccessibilityChannel.OriginalHeaderSourceRenewal(pair: held, index: index,
+                    original: originalPair.strip, originalTrack: originalPair.track, observation: proof,
+                    observedPairs: [held])
+                next = current.permits(runtime: runtime) ? current : nil
+            }
+            guard let next else { return false }
+            pair = next.pair; renewal = next; roster = next
+            return true
+        }
         func sourceCurrent() -> Bool {
             do { try SessionPopulationObservation.requireOwnedAcquisition() }
             catch { sourceCheckpoint = "acquisition:\(error)"; return false }
             sourceCheckpoint = "source_header"
             guard pair.track.currentIndex(in: roster?.observation ?? proof) != nil else { return false }
+            sourceCheckpoint = "source_redraw"
+            guard followRedraw() else { return false }
             sourceCheckpoint = "source_strip"
             guard pair.strip.currentIndex(in: roster?.observation ?? proof) != nil else { return false }
             sourceCheckpoint = "complete_population"
@@ -1870,20 +1897,21 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 for receiver in task.capture.channelStrips {
                     guard let slot = receiver.inputSlotBinding, !slot.owner.matches(task.pair.strip),
                           RoutingGraphPublication.classifyOutputLabel(slot.source).0 == .bus,
-                          RoutingGraphPublication.classifyOutputLabel(slot.source).1 == bus,
-                          slot.owner.currentIndex(runtime: runtime) != nil else { continue }
+                          RoutingGraphPublication.classifyOutputLabel(slot.source).1 == bus else { continue }
+                    let owner = (roster?.observation ?? proof).successor(of: slot.owner)
+                    guard owner.currentIndex(runtime: runtime) != nil else { continue }
                     // Keep a current roster pair for this exact native owner
                     // before deduplicating candidates. Its input read can retire
                     // it even when the selected capture never associated it.
-                    let observed = roster?.observedPairs.filter { $0.strip.matches(slot.owner) } ?? []
+                    let observed = roster?.observedPairs.filter { $0.strip.matches(owner) } ?? []
                     guard observed.count <= 1 else { return nil }
                     let prior = observed.first
                         ?? task.capture.freshPopulation?.selectionAssociations.first { $0.strip.matches(slot.owner) }
                     stage = "receiver_\(bus)_captured_control"
-                    let native = AXLogicProElements.inputSlotRead(in: slot.owner.strip, runtime: runtime.ax)
+                    let native = AXLogicProElements.inputSlotRead(in: owner.strip, runtime: runtime.ax)
                     guard case .source(let label) = native.reading, label.utf8.elementsEqual(slot.source.utf8),
                           let nativeControl = native.control else { return nil }
-                    candidates.append((prior, .init(owner: slot.owner, control: nativeControl, source: label)))
+                    candidates.append((prior, .init(owner: owner, control: nativeControl, source: label)))
                 }
                 var inputPeerHeaders = candidates.compactMap { $0.0?.track }
                 if let roster {
@@ -1942,7 +1970,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                               read.inputSlot?.owner.matches(observed.pair.strip) == true else { return nil }
                     } else {
                         stage = "receiver_\(bus)_control"
-                        guard Self.checkedInputAgrees(read.inputSlot, with: currentSlot) else { return nil }
+                        guard Self.checkedInputAgrees(read.inputSlot, with: .init(
+                            owner: inputReadScope.successor(of: currentSlot.owner),
+                            control: currentSlot.control, source: currentSlot.source)) else { return nil }
                     }
                     stage = "receiver_\(bus)_source_bookend"
                     guard sourceCurrent() else { return nil }
@@ -3382,10 +3412,15 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 guard Self.checkedInputAgrees(read.inputSlot, with: current) else { return false }
             }
         }
+        func follow(_ current: AccessibilityChannel.OriginalHeaderSourceRenewal) {
+            guard current !== outputRenewal else { return }
+            outputPair = current.pair; outputRenewal = current; outputProof = current.observation
+        }
         for bus in task.prerequisiteBuses {
             // A checked input excursion can retire the full native census. Each
             // distinct Bus uses the latest actual original-header observation.
-            guard var roster = outputRenewal, roster.permits(runtime: runtime) else { return false }
+            guard var roster = outputRenewal?.current(runtime: runtime) else { return false }
+            follow(roster)
             var receiverVerified = false
             for initialReceiver in roster.observedPairs {
                 var receiver = initialReceiver
@@ -3534,7 +3569,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             if !receiverVerified {
                 let slots = task.capture.channelStrips.compactMap(\.inputSlotBinding).filter { slot in
                     !slot.owner.matches(task.pair.strip) && AuxBus.number(slot.source) == bus
-                }
+                }.map { AXMixerInputSlotBinding(owner: roster.observation.successor(of: $0.owner),
+                                                control: $0.control, source: $0.source) }
                 guard slots.count == 1, let slot = slots.first,
                       !roster.observedPairs.contains(where: { $0.strip.matches(slot.owner) }),
                       slot.owner.currentIndex(runtime: runtime) != nil, roster.permits(runtime: runtime)
@@ -3569,9 +3605,15 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     return false
                 }
                 guard read.assignment == .bus(bus) else { return receiverFailure("receiver_checkmark") }
-                guard Self.checkedInputAgrees(read.inputSlot, with: slot) else { return receiverFailure("receiver_slot") }
-                guard slot.owner.currentIndex(runtime: runtime) != nil else { return receiverFailure("receiver_owner") }
-                guard roster.permits(runtime: runtime) else { return receiverFailure("receiver_source_custody") }
+                // The menu may have made Logic draw every strip again: renew the source first,
+                // then look for the receiver at its place in the same proved census.
+                guard let renewed = roster.current(runtime: runtime) else { return receiverFailure("receiver_source_custody") }
+                roster = renewed
+                follow(renewed)
+                let owner = scope.successor(of: slot.owner)
+                guard Self.checkedInputAgrees(read.inputSlot, with: .init(owner: owner, control: slot.control,
+                    source: slot.source)) else { return receiverFailure("receiver_slot") }
+                guard owner.currentIndex(runtime: runtime) != nil else { return receiverFailure("receiver_owner") }
                 guard await projectIsCurrent(allowPendingCancellation: true) else { return receiverFailure("receiver_project") }
             }
         }

@@ -523,6 +523,18 @@ class SessionFixtureTests(unittest.TestCase):
             self.assertEqual(probe.seed_wrong_send(it, dict(buses=[1, 2])), 2)
         read.assert_called_once_with(it, "whole_project")
 
+    def test_the_probe_waits_as_long_as_the_server_allows_a_saga(self):
+        import probe_967 as probe
+        source = (Path(__file__).parents[2] / "Sources/LogicProMCP/Server/OperationRegistry.swift").read_text()
+        self.assertIn(f"case .saga: {probe.SAGA_SECONDS}\n", source)
+        live = Mock()
+        live.send.return_value = {"result": {}}
+        live.record_reply.return_value = ({}, False)
+        with patch.object(probe, "owned"):
+            for operation, enough in (("project.apply_session_repair", True), ("project.inspect_session", False)):
+                probe.call(live, operation, {})
+                self.assertEqual(live.send.call_args.kwargs["limit"] > probe.SAGA_SECONDS, enough)
+
     def focus_live(self, lands=True, group_role="AXGroup"):
         live = Mock()
         live.L.LOGIC_BUNDLE = live.front.return_value = "logic"
