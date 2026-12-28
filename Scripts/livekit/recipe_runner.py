@@ -940,6 +940,7 @@ class Live:
         import logic_live_ax as L
         import AppKit
         self.L, self.AppKit, self.ax, self.out, self.behind = L, AppKit, L.AX(), out, behind
+        self.apart = False  # set per row; a probe that calls the readings without a row has a project window
         self.labels = json.loads(LEDGER.read_text())["labels"]
         self.record = open(out / "records.jsonl", "w", encoding="utf-8")
         self.binary, self.server, self.number, self.names, self.held = binary, None, 0, {}, None
