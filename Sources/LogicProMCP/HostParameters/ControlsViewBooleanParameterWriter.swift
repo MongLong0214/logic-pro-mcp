@@ -686,10 +686,11 @@ enum ControlsViewBooleanParameterWriter {
                     if before {
                         let afterStructure = controlsTableEvidence(in: window, runtime: runtime)
                         if case .noTable = afterStructure, witness(.editor) { return .success(.editor) }
+                        noteUnconfirmedBoundView("editor second_structure=\(afterStructure)")
                         // A proven structural change during our view selection
                         // is not a failed attribute read. Wait for a stable view.
-                        if case .controls = afterStructure, witness(.editor) { return .success(nil) }
-                        noteUnconfirmedBoundView("editor second_structure=\(afterStructure)")
+                        // Logic can show the table before its rows (2026-12-28, Tape Delay).
+                        if afterStructure != .noTable, witness(.editor) { return .success(nil) }
                     } else {
                         noteUnconfirmedBoundView("editor header_witness=false")
                     }
@@ -714,6 +715,8 @@ enum ControlsViewBooleanParameterWriter {
                 case .unconfirmed, .rowsUnreadable, .settling:
                     let shape = viewStructureObservation(in: window, waitedMilliseconds: 0, runtime: runtime)
                     noteUnconfirmedBoundView("unconfirmed tables=\(shape.tableCount) rows=\(shape.rowCount)")
+                    // Half a table beside sliders that no longer answer: the same change, seen a moment later.
+                    if witness(.editor) { return .success(nil) }
                 }
             }
             return .failure(error)
