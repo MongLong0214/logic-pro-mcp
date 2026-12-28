@@ -452,8 +452,8 @@ def measure(it, passed, reasons):
                 require(reported == registered, ("AU registration mismatch", registered, reported))
                 image = BUNDLE / "Contents/MacOS/Raum"
                 hosts = unit_hosts()
-                mapped = mapped_in_bundle(owner_pid + hosts) if owner_pid else []
-                it.note(owner_pid=owner_pid[0] if owner_pid else None, unit_hosts=hosts, mapped_in_bundle=mapped)
+                mapped = mapped_in_bundle([pid for _, pid in owner_pid] + hosts) if owner_pid else []
+                it.note(owner_pid=owner_pid[0][1] if owner_pid else None, unit_hosts=hosts, mapped_in_bundle=mapped)
                 require(proof_agrees(claimed, registered, mapped, image.resolve(), image.stat()),
                         ("product proof not seen by the probe", claimed, registered, mapped))
             else:
