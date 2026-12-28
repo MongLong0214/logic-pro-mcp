@@ -318,11 +318,15 @@ extension AccessibilityChannel {
             var step = "window"
             func at(_ next: String) -> Bool { step = next; return true }
             func refuse() {
-                let focus: AXUIElement? = AXLogicProElements.appRoot(runtime: logic)
-                    .flatMap { AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: logic.ax) }
-                let path = focus.flatMap { Self.path($0, to: window, ax: logic.ax) } ?? []
-                Log.info("association_refusal reason=view_not_held step=\(step) focus=\(path.map { AXHelpers.getRole($0, runtime: logic.ax) ?? "?" }) "
-                    + "inspector=\(Self.isInspectorStrip(path, ax: logic.ax)) retained_mixer=\(retainedMixerSource != nil)", subsystem: "ax")
+                // For the log only: it must not read Help, which can move the focus.
+                let outer = AXHelpers.HelpReadGuard.current
+                AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { outer?.stopped == true })) {
+                    let focus: AXUIElement? = AXLogicProElements.appRoot(runtime: logic)
+                        .flatMap { AXHelpers.getAttribute($0, kAXFocusedUIElementAttribute as String, runtime: logic.ax) }
+                    let path = focus.flatMap { Self.path($0, to: window, ax: logic.ax) } ?? []
+                    Log.info("association_refusal reason=view_not_held step=\(step) focus=\(path.map { AXHelpers.getRole($0, runtime: logic.ax) ?? "?" }) "
+                        + "retained_mixer=\(retainedMixerSource != nil)", subsystem: "ax")
+                }
             }
             guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   let pid = logic.logicProPID(), let app = AXLogicProElements.appRoot(runtime: logic),
