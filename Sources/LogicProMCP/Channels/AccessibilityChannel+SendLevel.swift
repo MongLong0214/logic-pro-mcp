@@ -118,7 +118,8 @@ extension AccessibilityChannel {
             guard let pair = AXMixerStripBinding.outputAssociation, pair.strip.matches(physical),
                   let snapshot = await readSendBypassSnapshot(ordinal: ordinal, runtime: runtime), snapshot.slots == after,
                   let observation = HeldSelectionAssociation(window: pair.strip.window, logic: runtime,
-                    expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true) else {
+                    expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                    allowsMixerGroupEntry: true, retainedMixerSource: pair.strip) else {
                 return unverified(.readbackUnavailable, "The level is set, but the evidence for undoing it was not complete.")
             }
             let peers = snapshot.population.compactMap { AXLogicProElements.sendSlotObservations(in: $0, runtime: runtime.ax) }

@@ -121,7 +121,8 @@ final class InputBusSagaAdapter: @unchecked Sendable {
             guard pair.strip.matches(original.strip),
                   let held = AccessibilityChannel.HeldSelectionAssociation(window: pair.track.window,
                     logic: runtime, expectedProject: nil, requiresProjectReference: false,
-                    allowsSelectedChildRailEntry: true) else { return false }
+                    allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
+                    retainedMixerSource: pair.strip) else { return false }
             proof = held
         }
         guard CFEqual(proof.window, pair.track.window), CFEqual(proof.window, pair.strip.window),

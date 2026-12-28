@@ -126,22 +126,27 @@ enum SavedTrackColor {
     // Compare the projected edit with the reopened bytes. Region placements
     // and their sequence headers include colour fields unknown to the name reader.
     static func verifies(_ before: Snapshot, _ after: Snapshot, index: Int, color: Int) throws -> Bool {
+        try difference(before, after, index: index, color: color) == nil
+    }
+
+    /// What else than the colour differs between the two saved states, by name.
+    static func difference(_ before: Snapshot, _ after: Snapshot, index: Int, color: Int) throws -> String? {
         let original = before.reading(index), current = after.reading(index)
         guard before.bundleID == after.bundleID, before.rows.count == after.rows.count,
               zip(before.rows, after.rows).allSatisfy({ $0.rowID == $1.rowID && $0.uuid == $1.uuid }),
               original.known, current.known, original.object_uuid == current.object_uuid,
               original.row_uuid == current.row_uuid, current.palette_index == color,
-              let channel = original.strip, channel == current.strip else { return false }
+              let channel = original.strip, channel == current.strip else { return "track_identity" }
         var expected = before.data
         try expected.setTrackColour(channel, color)
-        func inventory(_ d: LogicProjectData) -> [Data] {
+        func inventory(_ d: LogicProjectData) -> [(kind: String, bytes: Data)] {
             var items = d.trackObjects().map { o in
-                Data(o.uuid + [UInt8(o.colour)] + Array((o.name ?? "").utf8))
+                (kind: "track_object", bytes: Data(o.uuid + [UInt8(o.colour)] + Array((o.name ?? "").utf8)))
             }
 
             for send in d.sendsByOwner().values.flatMap({ $0 }).sorted(by: { $0.record.start < $1.record.start }) {
                 let start = send.record.payload + LogicProjectData.Send.destUUIDAt
-                items.append(Data(d.bytes[start..<(start + 16)]))
+                items.append(("send", Data(d.bytes[start..<(start + 16)])))
             }
             // Empty or unsupported MIDI placements can be absent from regions().
             // Compare their entry bytes and linked sequence headers too.
@@ -149,7 +154,7 @@ enum SavedTrackColor {
             for sequence in d.sequences() {
                 for event in d.events(of: sequence.events) where event.lines.count >= 4 &&
                     (event.type == LogicProjectData.Regions.audioEntry || event.type == LogicProjectData.Regions.midiEntry) {
-                    items.append(Data(d.bytes[event.head..<(event.head + 80)]))
+                    items.append(("placement", Data(d.bytes[event.head..<(event.head + 80)])))
                     if event.type == LogicProjectData.Regions.midiEntry {
                         placed.insert(LogicProjectData.u32(d.bytes, event.head + LogicProjectData.Regions.slotAt))
                     }
@@ -157,13 +162,23 @@ enum SavedTrackColor {
             }
             for record in d.records where record.tag == LogicProjectData.Audio.regionTag ||
                 (record.tag == "qeSM" && placed.contains(LogicProjectData.u16(d.bytes, record.start + LogicProjectData.Markers.slotAt))) {
-                items.append(Data(d.bytes[record.payload..<record.end]))
+                items.append((record.tag == "qeSM" ? "sequence_header" : "audio_region", Data(d.bytes[record.payload..<record.end])))
             }
             return items
         }
-        return try OfflineOrganize.rows(expected) == after.rows && inventory(expected) == inventory(after.data)
-            && expected.routedChannels() == after.data.routedChannels()
-            && OfflineProjectEditor.state(expected) == OfflineProjectEditor.state(after.data)
+        guard try OfflineOrganize.rows(expected) == after.rows else { return "track_rows" }
+        let old = inventory(expected), new = inventory(after.data)
+        guard old.map(\.kind) == new.map(\.kind) else { return "inventory_count" }
+        if let i = old.indices.first(where: { old[$0].bytes != new[$0].bytes }) {
+            let a = Array(old[i].bytes), b = Array(new[i].bytes)
+            let at = zip(a, b).enumerated().filter { $0.element.0 != $0.element.1 }.map(\.offset)
+            Log.info("Saved colour check: \(old[i].kind) \(i) length \(a.count)->\(b.count) bytes "
+                + at.prefix(12).map { "\($0):\(String(a[$0], radix: 16))->\(String(b[$0], radix: 16))" }.joined(separator: " "), subsystem: "project")
+            return old[i].kind
+        }
+        guard expected.routedChannels() == after.data.routedChannels() else { return "routing" }
+        guard OfflineProjectEditor.state(expected) == OfflineProjectEditor.state(after.data) else { return "project_state" }
+        return nil
     }
 }
 
@@ -222,7 +237,9 @@ extension SavedTrackColor {
                 guard await save(path) else { throw Failure("save_unconfirmed") }
                 let after = try reader.read(path)
                 observed = after.reading(index).palette_index
-                guard try verifies(before, after, index: index, color: color) else { throw Failure("saved_inventory_mismatch") }
+                if let changed = try difference(before, after, index: index, color: color) {
+                    throw Failure("saved_inventory_mismatch: " + changed)
+                }
                 return Outcome(verified: true, attempted: true, reason: "saved_project", observed: observed, digest: after.sha)
             } catch {
                 return Outcome(verified: false, attempted: attempted, reason: String(describing: error), observed: observed)

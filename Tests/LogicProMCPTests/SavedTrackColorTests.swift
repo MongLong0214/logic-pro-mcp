@@ -266,7 +266,7 @@ struct SavedTrackColorTests {
         switch fault {
         case "recolour":
             #expect(doc.saves == 1 && outcome.observed == 75)
-            #expect(outcome.reason == "saved_inventory_mismatch")
+            #expect(outcome.reason.hasPrefix("saved_inventory_mismatch: "))
             let refused = await doc.write(target, 73, 81)
             #expect(!refused.attempted && doc.saves == 1)
             #expect(try doc.reader.read(doc.url.path).reading(0).palette_index == 75)
@@ -407,6 +407,6 @@ struct SavedTrackColorTests {
         doc.inert = false
         doc.peer = true
         let peer = await doc.write(before.reading(0), 81, 73)
-        #expect(peer.reason == "saved_inventory_mismatch" && !peer.verified && doc.saves == 1)
+        #expect(peer.reason.hasPrefix("saved_inventory_mismatch: ") && !peer.verified && doc.saves == 1)
     }
 }
