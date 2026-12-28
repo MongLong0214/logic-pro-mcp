@@ -120,8 +120,15 @@ extension AccessibilityChannel {
         private let mixerGroupPath: [AXUIElement]?
         private let originalHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus?
         private let retainedTrackBindings: [AXTrackBinding.Binding]?
+        /// Where custody ended, for the log line of `lost`.
+        private var lossLine: UInt?
+        private func lose(_ line: UInt = #line) -> Bool {
+            lossLine = lossLine ?? line
+            lost = true
+            return false
+        }
         private var lost = false {
-            didSet { if lost, !oldValue { logRefusal("association_custody_lost") } }
+            didSet { if lost, !oldValue { logRefusal("association_custody_lost" + (lossLine.map { " at=\($0)" } ?? "")) } }
         }
         private var preparedPopulationFocusRestorationPending = false
         private var preparedPopulationFocusIsActive = false
@@ -862,7 +869,7 @@ extension AccessibilityChannel {
                   applicationIsCurrent(),
                   let currentApp = AXLogicProElements.appRoot(runtime: logic), CFEqual(app, currentApp) else {
                 Log.info("Held association ownership refused: process or acquisition (already_lost=\(lost), logic_pid=\(logic.logicProPID() == pid), focused_pid=\(logic.focusedApplicationPID().map { "\($0)" } ?? "unread"), acquired=\((try? SessionPopulationObservation.requireOwnedAcquisition()) != nil))", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             let application = AXHelpers.getNonHelpAttributes(app,
                 [kAXFrontmostAttribute, kAXWindowsAttribute, kAXMainWindowAttribute, kAXFocusedWindowAttribute] as [String],
@@ -882,7 +889,7 @@ extension AccessibilityChannel {
                     }
                 }.joined(separator: ",")
                 Log.info("Held association ownership refused: application window attributes [\(states)]", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             let main = unsafeBitCast(mainValue, to: AXUIElement.self)
             let focusedWindowMatches: Bool
@@ -908,7 +915,7 @@ extension AccessibilityChannel {
                 case .success(.some(let value)): focusedReading = "type:\(CFGetTypeID(value))"
                 }
                 Log.info("Held association ownership refused: window/dialog (main=\(CFEqual(main, window)), focused=\(focusedWindowMatches), reading=\(focusedReading))", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             func refuseWindowScope(_ checkpoint: String) -> Bool {
                 let acquisition: String
@@ -928,19 +935,19 @@ extension AccessibilityChannel {
             guard !dialogReason.isBlocked else { return refuseWindowScope("dialog_" + dialogReason.rawValue) }
             guard railMatches() else {
                 Log.info("Held association ownership refused: original rail census", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             guard let currentPath = Self.path(mixer, to: window, ax: logic.ax), Self.same(path, currentPath) else {
                 Log.info("Held association ownership refused: original Mixer path", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             guard stripCustodyMatches() else {
                 Log.info("Held association ownership refused: original Mixer strip census", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             guard !checkingStoppedTransport || stoppedTransportPathsMatch() else {
                 Log.info("Held association ownership refused: original transport path/value", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             guard case .success(.some(let finalDocument)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
                   document.utf8.elementsEqual(finalDocument.utf8), logic.logicProPID() == pid,
@@ -1220,7 +1227,7 @@ extension AccessibilityChannel {
         private func passiveReadBegins() -> Bool {
             guard !lost, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex else {
-                lost = true; return false
+                return lose()
             }
             markEntry("entry_focus")
             return passiveFocusMatches()
@@ -1230,14 +1237,14 @@ extension AccessibilityChannel {
             guard Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex,
                   let final: AXUIElement = AXHelpers.getAttribute(app,
                     kAXFocusedUIElementAttribute as String, runtime: logic.ax) else {
-                lost = true; return false
+                return lose()
             }
             // An acknowledged AXFocused request may land after the passive
             // witness began. It grants no read permission, but the exact
             // retained selected child still owns a cleanup inverse.
             if unobservedPreparedSelectedFocusMatches(final) { return false }
             guard CFEqual(final, expectedFocus), selectedChildCustodyMatches() else {
-                lost = true; return false
+                return lose()
             }
             return true
         }
@@ -1274,7 +1281,7 @@ extension AccessibilityChannel {
                 guard originalRailFocus != nil else { return true }
                 guard let expectedSelectedChild, case .observed(let child) = selectedChildRead(),
                       CFEqual(child, expectedSelectedChild),
-                      Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex else { lost = true; return false }
+                      Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex else { return lose() }
                 return true
             }
             // This is not a general editor exemption or a new association. Keep
@@ -1287,7 +1294,7 @@ extension AccessibilityChannel {
                   let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: logic.ax)
             else {
                 Log.info("Input popup ownership refused: original selection/root/focus", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             stage = "original_passive_metadata"
             guard passiveAssociationFocusMatches(expectedFocus), heldRailChildMatches() else {
@@ -1305,7 +1312,7 @@ extension AccessibilityChannel {
                       CFEqual(final, expectedFocus), heldRailChildMatches(), passiveAssociationFocusMatches(expectedFocus),
                       let afterChild: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: logic.ax),
                       CFEqual(afterChild, expectedFocus),
-                      nativeSource == nil || popupMatches() else { lost = true; return false }
+                      nativeSource == nil || popupMatches() else { return lose() }
                 accepted = true
                 return true
             }
@@ -1318,15 +1325,15 @@ extension AccessibilityChannel {
                 // an arbitrary application or ordinary menu gains no exemption.
                 stage = "native_application_focus"
                 guard AccessibilityChannel.checkedOutputPopupMenus(in: mixer, runtime: logic.ax)?.isEmpty == true,
-                      popupMatches() else { lost = true; return false }
+                      popupMatches() else { return lose() }
             } else {
                 guard focusRole == kAXTextFieldRole as String,
                       case .success(let rows) = AXHelpers.childrenResult(root, runtime: logic.ax),
                       let parent: AXUIElement = AXHelpers.getAttribute(focus, kAXParentAttribute as String, runtime: logic.ax)
-                else { lost = true; return false }
+                else { return lose() }
                 if CFEqual(parent, root) {
                     stage = "direct_search_field_membership"
-                    guard rows.filter({ CFEqual($0, focus) }).count == 1 else { lost = true; return false }
+                    guard rows.filter({ CFEqual($0, focus) }).count == 1 else { return lose() }
                 } else {
                     stage = "nested_search_field_membership"
                     guard rows.filter({ CFEqual($0, parent) }).count == 1,
@@ -1335,7 +1342,7 @@ extension AccessibilityChannel {
                           let parentRoot: AXUIElement = AXHelpers.getAttribute(parent, kAXParentAttribute as String, runtime: logic.ax),
                           CFEqual(parentRoot, root),
                           case .success(let children) = AXHelpers.childrenResult(parent, runtime: logic.ax),
-                          children.filter({ CFEqual($0, focus) }).count == 1 else { lost = true; return false }
+                          children.filter({ CFEqual($0, focus) }).count == 1 else { return lose() }
                 }
             }
             stage = "search_field_popup_bookend"
@@ -1343,7 +1350,7 @@ extension AccessibilityChannel {
                   let final: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: logic.ax),
                   CFEqual(final, focus) else {
                 Log.info("Input popup ownership refused: reciprocal focus/root", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             stage = "complete_native_ownership"
             guard owned(ownedPopup: root, nativeOutputSource: nativeSource) else {
@@ -1358,7 +1365,7 @@ extension AccessibilityChannel {
                   logic.focusedApplicationPID() == pid,
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   let afterChild: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: logic.ax),
-                  CFEqual(afterChild, focus) else { lost = true; return false }
+                  CFEqual(afterChild, focus) else { return lose() }
             accepted = true
             return true
         }
@@ -1371,7 +1378,7 @@ extension AccessibilityChannel {
             // endpoint from foreign focus. Both refuse the read, but only the
             // latter retires cleanup custody.
             guard passiveFocusMatches() else { return false }
-            guard owned(checkingAssociation: false) else { lost = true; return false }
+            guard owned(checkingAssociation: false) else { return lose() }
             // Fresh final values from this original app, not owned()'s earlier
             // sample. Help still asks the complete proof before every real read.
             let finalApp = AXHelpers.getNonHelpAttributes(app,
@@ -1380,7 +1387,7 @@ extension AccessibilityChannel {
             guard case .success(.some(let rawFocus)) = finalApp[0], CFGetTypeID(rawFocus) == AXUIElementGetTypeID(),
                   case .success(.some(let rawMain)) = finalApp[1], CFGetTypeID(rawMain) == AXUIElementGetTypeID(),
                   case .success(.some(let rawWindow)) = finalApp[2], CFGetTypeID(rawWindow) == AXUIElementGetTypeID() else {
-                lost = true; return false
+                return lose()
             }
             let final = unsafeBitCast(rawFocus, to: AXUIElement.self)
             let main = unsafeBitCast(rawMain, to: AXUIElement.self)
@@ -1392,7 +1399,7 @@ extension AccessibilityChannel {
                   CFEqual(focusedWindow, window),
                   case .success(.some(let finalDocument)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: logic),
                   document.utf8.elementsEqual(finalDocument.utf8), logic.logicProPID() == pid,
-                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { lost = true; return false }
+                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return lose() }
             return true
         }
 
@@ -1400,12 +1407,12 @@ extension AccessibilityChannel {
             guard !lost, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
                   let focus: AXUIElement = AXHelpers.getAttribute(app,
                     kAXFocusedUIElementAttribute as String, runtime: logic.ax) else {
-                lost = true; return false
+                return lose()
             }
             if unobservedPreparedSelectedFocusMatches(focus) { return false }
             guard CFEqual(focus, expectedFocus) else {
                 Log.info("Held association ownership refused: focus moved (to_held_strip=\(strips.firstIndex { CFEqual($0, focus) } ?? -1), to_window=\(CFEqual(focus, window)))", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             return passiveAssociationFocusMatches(focus)
         }
@@ -1434,7 +1441,7 @@ extension AccessibilityChannel {
                       let currentPath = Self.path(rail, to: window, ax: logic.ax),
                       Self.same(railPath, currentPath),
                       currentPath.contains(where: { CFEqual($0, focus) }) else {
-                    lost = true; return false
+                    return lose()
                 }
                 return true
             }
@@ -1443,21 +1450,21 @@ extension AccessibilityChannel {
                 // nonediting physical custody. Full rail/selection/relationship
                 // ownership still governs every challenge and its inverse.
                 guard originalRailFocus.map({ CFEqual($0, focus) }) == true,
-                      expectedSelectedChild != nil, originalHeaderFocus.permits() else { lost = true; return false }
+                      expectedSelectedChild != nil, originalHeaderFocus.permits() else { return lose() }
                 return true
             }
             if let mixerGroupPath, CFEqual(focus, originalFocus),
                AXHelpers.getRole(focus, runtime: logic.ax) == kAXLayoutItemRole as String {
                 guard expectedSelectedChild != nil, let current = Self.path(focus, to: window, ax: logic.ax),
                       Self.same(current, mixerGroupPath), Self.isInspectorStrip(current, ax: logic.ax)
-                else { lost = true; return false }
+                else { return lose() }
                 return passiveStripFieldsMatch(focus)
             }
             guard let originalRailFocus, CFEqual(focus, originalRailFocus), expectedSelectedChild != nil,
                   let role = AXHelpers.getRole(focus, runtime: logic.ax),
                   [kAXGroupRole as String, kAXListRole as String, kAXLayoutAreaRole as String].contains(role),
                   AXHelpers.isAttributeSettable(focus, kAXValueAttribute as String, runtime: logic.ax) == false
-            else { lost = true; return false }
+            else { return lose() }
             if let mixerGroupPath {
                 markEntry("entry_mixer_group_renewal")
                 guard CFEqual(focus, originalFocus), let child = expectedSelectedChild,
@@ -1465,10 +1472,10 @@ extension AccessibilityChannel {
                       let current = Self.path(focus, to: window, ax: logic.ax), Self.same(current, mixerGroupPath),
                       let currentRail = Self.path(rail, to: window, ax: logic.ax), Self.same(currentRail, railPath),
                       let area = Self.passiveMixerArea(current, railPath: currentRail, window: window, ax: logic.ax),
-                      CFEqual(area, mixer) else { lost = true; return false }
+                      CFEqual(area, mixer) else { return lose() }
             } else {
                 guard let currentPath = Self.path(rail, to: window, ax: logic.ax), Self.same(railPath, currentPath),
-                      currentPath.contains(where: { CFEqual($0, focus) }) else { lost = true; return false }
+                      currentPath.contains(where: { CFEqual($0, focus) }) else { return lose() }
             }
             let attributes = [kAXValueAttribute, kAXSelectedTextAttribute,
                               kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute] as [String]
@@ -1478,14 +1485,14 @@ extension AccessibilityChannel {
             // no zero-insertion/editor exception and no settable focus cleanup.
             for (attribute, reading) in zip(attributes, readings) {
                 if entryCheckpoint != nil { markEntry("entry_container_" + attribute) }
-                guard case .failure(let error) = reading, error.isDefinitiveAbsence else { lost = true; return false }
+                guard case .failure(let error) = reading, error.isDefinitiveAbsence else { return lose() }
             }
             return true
         }
 
         private func passiveStripMatches(_ focus: AXUIElement) -> Bool {
             markEntry("entry_strip_membership")
-            guard strips.filter({ CFEqual($0, focus) }).count == 1 else { lost = true; return false }
+            guard strips.filter({ CFEqual($0, focus) }).count == 1 else { return lose() }
             return passiveStripFieldsMatch(focus)
         }
 
@@ -1496,11 +1503,11 @@ extension AccessibilityChannel {
                 let live = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax)?.strips
                 Log.info("Focused strip refused: role=\(role) held=\(strips.firstIndex { CFEqual($0, focus) } ?? -1) "
                     + "live=\(live?.firstIndex { CFEqual($0, focus) } ?? -1) of \(live?.count ?? -1)", subsystem: "ax")
-                lost = true; return false
+                return lose()
             }
             markEntry("entry_strip_value_settable")
             guard AXHelpers.isAttributeSettable(focus, kAXValueAttribute as String, runtime: logic.ax) == false
-            else { lost = true; return false }
+            else { return lose() }
             let attributes = [kAXValueAttribute, kAXSelectedTextAttribute,
                               kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute] as [String]
             let readings = AXHelpers.getNonHelpAttributes(focus, attributes, runtime: logic.ax,
@@ -1512,8 +1519,8 @@ extension AccessibilityChannel {
                 case .success(.some(let value)):
                     guard attribute == kAXNumberOfCharactersAttribute as String || attribute == kAXInsertionPointLineNumberAttribute as String,
                           CFGetTypeID(value) == CFNumberGetTypeID(), let number = value as? NSNumber,
-                          number.doubleValue == 0 else { lost = true; return false }
-                default: lost = true; return false
+                          number.doubleValue == 0 else { return lose() }
+                default: return lose()
                 }
             }
             return true
@@ -1819,7 +1826,7 @@ extension AccessibilityChannel {
                   Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex,
                   let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
                     runtime: logic.ax), CFEqual(focus, expectedFocus), passiveAssociationFocusMatches(focus),
-                  railMetadataRetainsStripCustody() else { lost = true; return false }
+                  railMetadataRetainsStripCustody() else { return lose() }
             markEntry("entry_final_window")
             // One fresh same-app window decision; retain the preceding rail
             // renewal and the following document/PID bookends independently.
@@ -1835,7 +1842,7 @@ extension AccessibilityChannel {
                   // retained child is not permission for a later foreign focus.
                   let afterWindow: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
                     runtime: logic.ax), CFEqual(afterWindow, expectedFocus) else {
-                lost = true; return false
+                return lose()
             }
             return true
         }
@@ -2175,14 +2182,14 @@ extension AccessibilityChannel {
 
         private func retainMixerViewportAfterOwnedAction() -> Bool {
             guard expectedMixerViewport != nil else { return true }
-            guard let current = observedMixerViewportGeometry() else { lost = true; return false }
+            guard let current = observedMixerViewportGeometry() else { return lose() }
             expectedMixerViewport = current
             return true
         }
 
         private func retainMixerViewportAfterOwnedRestore(of control: AXUIElement, value: Double) -> Bool {
             guard let expected = expectedMixerViewport else { return true }
-            guard let current = observedMixerViewportGeometry() else { lost = true; return false }
+            guard let current = observedMixerViewportGeometry() else { return lose() }
             let horizontal = expected.horizontal.map { CFEqual($0.control, control) } ?? false
             let vertical = expected.vertical.map { CFEqual($0.control, control) } ?? false
             func positionMatches(_ before: MixerViewportPosition?, _ after: MixerViewportPosition?) -> Bool {
@@ -2197,13 +2204,13 @@ extension AccessibilityChannel {
             guard positionMatches(expected.horizontal, current.horizontal),
                   positionMatches(expected.vertical, current.vertical),
                   let before = expected.frames.first, let after = current.frames.first else {
-                lost = true; return false
+                return lose()
             }
             let dx = after.minX - before.minX, dy = after.minY - before.minY
             guard dx.isFinite, dy.isFinite, (horizontal || dx == 0), (vertical || dy == 0),
                   zip(expected.frames, current.frames).allSatisfy({ old, new in
                       old.size == new.size && new.minX - old.minX == dx && new.minY - old.minY == dy
-                  }) else { lost = true; return false }
+                  }) else { return lose() }
             // An exposed control can also be found by the native sampler. Only
             // this verified ordinary inverse may advance its native receipt;
             // the other axis and all unrelated positions remain unchanged.
@@ -2789,12 +2796,12 @@ extension AccessibilityChannel {
                 guard let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: logic.ax),
                       strips.filter({ CFEqual($0, focus) }).count == 1
                         || originalRailFocus.map({ CFEqual($0, focus) }) == true else {
-                    lost = true; return false
+                    return lose()
                 }
                 if selectionChanged {
                     var selectedChild: AXUIElement?
                     if precedingSelectedChild != nil {
-                        guard case .observed(let child) = selectedChildRead() else { lost = true; return false }
+                        guard case .observed(let child) = selectedChildRead() else { return lose() }
                         selectedChild = child
                     } else { selectedChild = nil }
                     // Selection and its Mixer relationship can settle on
@@ -2827,7 +2834,7 @@ extension AccessibilityChannel {
                     // preceding focus remains valid when Logic retains it.
                     guard let settledFocus: AXUIElement = AXHelpers.getAttribute(app,
                         kAXFocusedUIElementAttribute as String, runtime: logic.ax) else {
-                        lost = true; return false
+                        return lose()
                     }
                     if !CFEqual(settledFocus, focus) {
                         guard CFEqual(focus, precedingFocus),
@@ -2835,7 +2842,7 @@ extension AccessibilityChannel {
                               case .observed(let currentSelectedChild) = selectedChildRead(),
                               !CFEqual(currentSelectedChild, precedingSelectedChild),
                               CFEqual(settledFocus, currentSelectedChild) else {
-                            lost = true; return false
+                            return lose()
                         }
                         selectedChild = currentSelectedChild
                     } else if let priorChild = selectedChild, let precedingSelectedChild,
@@ -2848,7 +2855,7 @@ extension AccessibilityChannel {
                         guard case .observed(let currentSelectedChild) = selectedChildRead(),
                               CFEqual(currentSelectedChild, priorChild)
                                 || CFEqual(currentSelectedChild, settledFocus) else {
-                            lost = true; return false
+                            return lose()
                         }
                         selectedChild = currentSelectedChild
                     }
@@ -3332,7 +3339,7 @@ extension AccessibilityChannel {
                     }
                     return true
                 }
-                guard CFEqual(focus, precedingFocus), attempt < 2 else { lost = true; return false }
+                guard CFEqual(focus, precedingFocus), attempt < 2 else { return lose() }
                 do { try await Task.sleep(for: .milliseconds(25)) } catch { return false }
             }
             return false
@@ -3496,7 +3503,7 @@ extension AccessibilityChannel {
                         effects.changed.append("keyboard_focus_restoration")
                         break
                     }
-                    guard CFEqual(focus, precedingFocus), attempt < 2 else { lost = true; return false }
+                    guard CFEqual(focus, precedingFocus), attempt < 2 else { return lose() }
                     do { try await Task.sleep(for: .milliseconds(25)) } catch { return false }
                 }
             }
