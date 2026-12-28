@@ -141,8 +141,16 @@ def presentation(it, check, info):
 
     def plan(view=None, prepare_focus=False):
         owned(it)
-        report = call(it, "project.inspect_session", dict(domains=["tracks"], scope="whole_project",
-                      allow_ui_navigation=True))
+        request = dict(domains=["tracks"], scope="whole_project", allow_ui_navigation=True)
+        report = call(it, "project.inspect_session", request)
+        if report["tracks"].get("next_step") == "Save the project.":
+            # A sort leaves the order unsaved, and only the saved order proves the end of
+            # the list. The server names the step and may not save by itself (#971), so the
+            # operator does it, once, on the private copy.
+            saved = call(it, "project.save", dict(path=str(it.copy)))
+            if saved.get("verified") is not True or saved.get("unsaved_changes") is not False:
+                raise RuntimeError(f"private copy not saved: {saved}")
+            report = call(it, "project.inspect_session", request)
         reference = project_reference(report)
         rows = report["tracks"]["rows"]
         if [r["name"] for r in rows] != it.read_tracks() or len(rows) != len(expected):

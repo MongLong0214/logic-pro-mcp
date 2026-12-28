@@ -408,4 +408,34 @@ struct Issue1688RecreatedStripIdentityTests {
         }
         }
     }
+
+    /// #971, 13.0.1, 12-28 03:40:16: strips 0 to 7 were new elements outside the view after a
+    /// redraw, and their inserts had no name yet (LB-204). Only that asks for a drawing visit.
+    @Test(arguments: ["undrawn", "same_element", "never_read", "readable", "renamed", "other_document"])
+    func onlyANewUnreadPeerAsksToBeDrawn(change: String) {
+        let b = FakeAXRuntimeBuilder()
+        func strip(_ element: Int, observed: Bool, name: String = "Peer", document: String = "file:///tmp/A.logicx")
+            -> ChannelStripState {
+            var row = ChannelStripState(trackIndex: 0)
+            row.name = name
+            row.pluginsFullyObserved = observed
+            row.physicalBinding = .init(window: b.element(1), mixer: b.element(2), strip: b.element(element),
+                                        document: document)
+            return row
+        }
+        let captured = strip(3, observed: change != "never_read")
+        let live = strip(change == "same_element" ? 3 : 4, observed: change == "readable",
+                         name: change == "renamed" ? "Other" : "Peer",
+                         document: change == "other_document" ? "file:///tmp/B.logicx" : "file:///tmp/A.logicx")
+        let agrees: Bool = ApprovedSessionRepair.isUndrawnPeer(captured: captured, live: live) == (change == "undrawn")
+        #expect(agrees, "\(change)")
+    }
+
+    /// The Mixer stood at Outputs: going there again draws nothing.
+    @Test func drawingVisitsTheOtherEndFirstAndReturns() {
+        typealias Held = AccessibilityChannel.HeldSelectionAssociation
+        #expect(Held.scrollEnds(drawingAll: true, clippedStart: true) == ["audio", "output"])
+        #expect(Held.scrollEnds(drawingAll: true, clippedStart: false) == ["output", "audio"])
+        #expect(Held.scrollEnds(drawingAll: false, clippedStart: true) == ["output", "audio"])
+    }
 }

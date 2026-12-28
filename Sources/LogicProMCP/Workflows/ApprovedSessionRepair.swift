@@ -940,6 +940,35 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private var outputApplied = false
     private var outputInverseConsumed = false
     private var outputPeerReadbackUnavailable = false
+    private var peersUndrawn = false
+
+    /// A peer that Logic drew again outside the view: its inserts have no name yet and its bypass
+    /// cannot be trusted (LB-204). This asks for one visit of the Mixer's ends, after which every
+    /// name, bypass and route has to read as captured; it accepts no unread value.
+    static func isUndrawnPeer(captured: ChannelStripState, live: ChannelStripState) -> Bool {
+        guard captured.pluginsFullyObserved == true, live.pluginsFullyObserved != true,
+              captured.name == live.name, let old = captured.physicalBinding, let new = live.physicalBinding,
+              CFEqual(old.window, new.window), CFEqual(old.mixer, new.mixer),
+              old.document.utf8.elementsEqual(new.document.utf8) else { return false }
+        return !CFEqual(old.strip, new.strip)
+    }
+
+    /// Draw or re-expose the peers through the given read scope and return to the saved layout.
+    private func exposeUnreadPeers(_ proof: AccessibilityChannel.HeldSelectionAssociation?,
+        restoring geometry: AccessibilityChannel.HeldSelectionAssociation.MixerViewportGeometry?,
+        reference: TargetReference, track: AXTrackBinding.Binding) async -> Bool {
+        guard outputPeerReadbackUnavailable, changedNameGoals.isEmpty || peersUndrawn,
+              let proof, let geometry else { return false }
+        return await proof.recoverMixerReadability(restoring: geometry, drawingAll: peersUndrawn,
+            referenceIsCurrent: { [self] in
+                guard await projectIsCurrent(allowPendingCancellation: true),
+                      let target = await registry.resolve(reference), target.kind == .track,
+                      target.physicalTrack?.matches(track) == true else { return false }
+                return true
+            }, stoppingWhen: {
+                (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
+            })
+    }
     private var outputEffect: AccessibilityChannel.ChangedOutputObservation?
     private var outputRestoredEffect: AccessibilityChannel.ChangedOutputObservation?
     private struct CheckedOutputEffect: @unchecked Sendable {
@@ -2012,11 +2041,21 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                           let captured = OutputAssignment.observed(slotLabel: label) else { return nil }
                     sink = captured
                 }
-                guard
-                      outputFootprintHeld(pair: pair, assignment: sink,
+                func footprint() -> Bool {
+                    outputFootprintHeld(pair: pair, assignment: sink,
                         taskOverride: .init(reference: task.reference, mixerRef: task.mixerRef, pair: task.pair,
                             before: sink, desired: sink, capture: task.capture, handle: task.handle),
-                        ownedSendChange: ownedChange),
+                        ownedSendChange: ownedChange)
+                }
+                if !footprint() {
+                    guard peersUndrawn else { return nil }
+                    stage = "renewed_peer_drawing"
+                    guard await exposeUnreadPeers(renewal.observation, restoring: originalMixerGeometry,
+                        reference: task.reference, track: task.pair.track), sourceCurrent() else { return nil }
+                    stage = "renewed_footprint_after_drawing"
+                    guard footprint() else { return nil }
+                }
+                guard
                       let current = AXLogicProElements.assignedSendMenuControl(in: pair.strip.strip,
                         ordinal: task.ordinal, runtime: runtime.ax),
                       let slots = AXLogicProElements.sendSlotObservations(in: pair.strip.strip, runtime: runtime.ax),
@@ -2901,6 +2940,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                                      ownedSendChange: AccessibilityChannel.ChangedSendObservation? = nil,
                                      ownedSendRemoval: AccessibilityChannel.RemovedSendObservation? = nil) -> Bool {
         outputPeerReadbackUnavailable = false
+        peersUndrawn = false
         var stage = "retained_task", accepted = false
         defer {
             if !accepted { outputReadFailure = ("output_footprint", stage) }
@@ -3001,6 +3041,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard let pan = strips[row].panReadback, pan == task.capture.channelStrips[row].panReadback else { return false }
             stage = "plugins_unread_\(row)"
             guard strips[row].pluginsFullyObserved == true else {
+                if row != index, Self.isUndrawnPeer(captured: task.capture.channelStrips[row], live: strips[row]) {
+                    peersUndrawn = true
+                    outputPeerReadbackUnavailable = true
+                }
                 if taskOverride != nil {
                     Log.info("Canonical Send protected row \(row): volume_read=\(strips[row].volumeReadback != nil),volume_held=\(task.capture.channelStrips[row].volumeReadback != nil),volume_equal=\(strips[row].volumeReadback == task.capture.channelStrips[row].volumeReadback),pan_read=\(strips[row].panReadback != nil),pan_held=\(task.capture.channelStrips[row].panReadback != nil),pan_equal=\(strips[row].panReadback == task.capture.channelStrips[row].panReadback),plugins_read=\(strips[row].pluginsFullyObserved == true)", subsystem: "saga")
                 }
@@ -3267,19 +3311,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         pair: AccessibilityChannel.HeldSelectionAssociation.Pair,
         assignment: OutputAssignment
     ) async -> Bool {
-        guard outputPeerReadbackUnavailable, changedNameGoals.isEmpty,
-              let task = outputTask,
-              let originalMixerGeometry = outputOriginalMixerGeometry,
-              let currentProof = outputProof,
-              await currentProof.recoverMixerReadability(restoring: originalMixerGeometry,
-                referenceIsCurrent: { [self] in
-                    guard await projectIsCurrent(allowPendingCancellation: true),
-                          let target = await registry.resolve(task.reference), target.kind == .track,
-                          target.physicalTrack?.matches(task.pair.track) == true else { return false }
-                    return true
-                }, stoppingWhen: {
-                    (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
-                }) else { return false }
+        guard let task = outputTask,
+              await exposeUnreadPeers(outputProof, restoring: outputOriginalMixerGeometry,
+                reference: task.reference, track: task.pair.track) else { return false }
         return outputFootprintHeld(pair: pair, assignment: assignment)
     }
 
@@ -3716,17 +3750,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         if !outputFootprintHeld(pair: pair, assignment: assignment,
             taskOverride: allocationSend == nil ? nil : task, ownedSendChange: allocationSend) {
             stage = "unavailable_peer_recovery"
-            guard outputPeerReadbackUnavailable, changedNameGoals.isEmpty,
-                  let originalMixerGeometry, let currentProof = outputProof,
-                  await currentProof.recoverMixerReadability(restoring: originalMixerGeometry,
-                    referenceIsCurrent: { [self] in
-                        guard await projectIsCurrent(allowPendingCancellation: true),
-                              let target = await registry.resolve(task.reference), target.kind == .track,
-                              target.physicalTrack?.matches(task.pair.track) == true else { return false }
-                        return true
-                    }, stoppingWhen: {
-                        (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
-                    }) else { return nil }
+            guard await exposeUnreadPeers(outputProof, restoring: originalMixerGeometry,
+                reference: task.reference, track: task.pair.track) else { return nil }
             // Recovery is another causal UI excursion. Its refreshed captions
             // cannot authenticate the checkmark sampled before that excursion.
             outputReadFailure = nil
@@ -3818,18 +3843,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     in: checkedPair.strip.strip, runtime: checkedPair.track.runtime.ax),
                   OutputAssignment.observed(slotLabel: label) == retained.assignment else { return nil }
             if !outputFootprintHeld(pair: checkedPair, assignment: retained.assignment) {
-                guard outputPeerReadbackUnavailable, changedNameGoals.isEmpty,
-                      let originalMixerGeometry = outputOriginalMixerGeometry,
-                      let currentProof = outputProof,
-                      await currentProof.recoverMixerReadability(restoring: originalMixerGeometry,
-                        referenceIsCurrent: { [self] in
-                            guard await projectIsCurrent(allowPendingCancellation: true),
-                                  let target = await registry.resolve(task.reference), target.kind == .track,
-                                  target.physicalTrack?.matches(task.pair.track) == true else { return false }
-                            return true
-                        }, stoppingWhen: {
-                            (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
-                        }) else { return nil }
+                guard await exposeUnreadPeers(outputProof, restoring: outputOriginalMixerGeometry,
+                    reference: task.reference, track: task.pair.track) else { return nil }
                 // Scroll To is a new causal UI excursion. The scalar's earlier
                 // checkmark cannot cross it; reacquire that one leaf only after
                 // the original viewport and protected peers are readable again.
