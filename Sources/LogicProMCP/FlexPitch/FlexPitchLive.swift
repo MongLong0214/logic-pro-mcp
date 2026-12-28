@@ -66,10 +66,20 @@ enum FlexPitchLive {
         return row - 1
     }
 
-    static func observe(_ project: URL, data: LogicProjectData, region: LogicProjectData.RegionEntry) -> String? {
+    struct Unread: Error { let step: String }
+
+    /// Reads the open editor; nothing is pressed, so Logic may stand behind another app. The failure names
+    /// the first thing that did not bind the editor to the saved region.
+    static func observe(_ project: URL, data: LogicProjectData, region: LogicProjectData.RegionEntry) -> Result<String, Unread> {
+        var step = "logic_or_saved_region"
+        let generation = observe(project, data: data, region: region, step: &step)
+        return generation.map(Result.success) ?? .failure(Unread(step: step))
+    }
+
+    private static func observe(_ project: URL, data: LogicProjectData, region: LogicProjectData.RegionEntry,
+                                step: inout String) -> String? {
         let signatures = data.timeSignatures()
-        guard let host = NSWorkspace.shared.frontmostApplication, host.bundleIdentifier == "com.apple.logic10",
-              signatures.count == 1, let bar = signatures.first?.barTicks, bar > 0,
+        guard let logic = ProcessUtils.logicProPID(), signatures.count == 1, let bar = signatures.first?.barTicks, bar > 0,
               region.start >= 38400, (region.start - 38400) % bar == 0,
               let run = try? data.arrangeRun(), !region.name.isEmpty,
               let generation = try? Self.generation(project, data: data, region: region) else { return nil }
@@ -79,16 +89,18 @@ enum FlexPitchLive {
         var end = region.entryHead + 80
         while end + 80 <= data.bytes.count, data.bytes[end+7] == 0xaa { end += 80 }
         let duration = LogicProjectData.u32(data.bytes, end - 80 + 12)
+        step = "region_not_whole_bars"
         guard duration > 0, duration % bar == 0, LogicProjectData.u16(data.bytes, end - 80 + 10) == 0 else { return nil }
         let finish = start + duration / bar
-        let app = AXHelpers.axApp(pid: host.processIdentifier)
+        let app = AXHelpers.axApp(pid: logic)
         let deadline = ContinuousClock.now + .seconds(6)
         func flag(_ e: AXUIElement, _ key: String) -> Bool {
             let value: Bool? = AXHelpers.getAttribute(e, key)
             return value == true
         }
-        func capture() -> Bool {
-            guard host.isActive, !Task.isCancelled,
+        func capture(_ step: inout String) -> Bool {
+            step = "tracks_and_editor_windows"
+            guard ProcessUtils.logicProPID() == logic, !Task.isCancelled,
                   let windows: [AXUIElement] = AXHelpers.getAttribute(app, "AXWindows"), windows.count == 2,
                   let editor = windows.first(where: { flag($0, "AXMain") }),
                   let arrange = windows.first(where: { !CFEqual($0, editor) }) else { return false }
@@ -96,6 +108,7 @@ enum FlexPitchLive {
                 guard let doc: String = AXHelpers.getAttribute(window, "AXDocument"),
                       let url = URL(string: doc), url.isFileURL, OfflineProjectEditor.canonical(url).path == project.path else { return false }
             }
+            step = "unsaved_changes"
             guard let close: AXUIElement = AXHelpers.getAttribute(arrange, "AXCloseButton"),
                   let dirty: Bool = AXHelpers.getAttribute(close, "AXEdited"), !dirty else { return false }
             var count = 0
@@ -115,7 +128,9 @@ enum FlexPitchLive {
                 return true
             }
             var main = [AXUIElement](), edit = [AXUIElement]()
+            step = "window_contents"
             guard walk(arrange, 0, &main), walk(editor, 0, &edit) else { return false }
+            step = "selected_track"
             let rails = main.filter { AXHelpers.getRole($0) == "AXGroup" && AXLocalePolicy.trackHeadersDescription.matches(AXHelpers.getDescription($0)) }
             let contents = main.filter { AXHelpers.getRole($0) == "AXGroup" && AXLocalePolicy.trackContentExplicit.matches(AXHelpers.getDescription($0)) }
             guard contents.count == 1, let content = contents.first, rails.count == 1, let rail = rails.first,
@@ -127,6 +142,7 @@ enum FlexPitchLive {
                   headers.filter({ AXHelpers.getDescription($0) == label }).count == 1
             else { return false }
             for (pane, rows) in [main, edit].enumerated() {
+                step = pane == 0 ? "region_in_tracks" : "region_in_editor"
                 let clips = rows.filter { AXHelpers.getRole($0) == "AXLayoutItem" && AXHelpers.getDescription($0) == region.name }
                 guard clips.count == 1, let clip = clips.first, flag(clip, "AXSelected"),
                       let lane: AXUIElement = AXHelpers.getAttribute(clip, "AXParent"),
@@ -144,10 +160,13 @@ enum FlexPitchLive {
                 }
                 if pane == 1 {
                     let legends = rows.filter { AXHelpers.getRole($0) == "AXStaticText" }.compactMap { AXHelpers.getDescription($0) }
+                    step = "track_name_in_editor"
                     guard editorBinds(header: label, others: headers.compactMap { AXHelpers.getDescription($0) }, legends: legends) else { return false }
                 }
+                step = pane == 0 ? "region_bars_in_tracks" : "region_bars_in_editor"
                 guard AXLocalePolicy.matchesFlexRegionHelp(help, start: start, finish: finish) else { return false }
             }
+            step = "flex_pitch_mode"
             let modes = edit.filter { AXHelpers.getRole($0) == "AXPopUpButton" && (AXHelpers.getAttribute($0, "AXValue") as String?) == "Flex Pitch" }
             let shows = edit.filter { e in
                 guard AXHelpers.getRole(e) == "AXCheckBox", let help = AXHelpers.getHelp(e) else { return false }
@@ -155,9 +174,11 @@ enum FlexPitchLive {
             }
             guard let clean: Bool = AXHelpers.getAttribute(close, "AXEdited"), !clean else { return false }
             return modes.count == 1 && shows.count == 1 && flag(modes[0], "AXEnabled") &&
-                flag(shows[0], "AXEnabled") && flag(shows[0], "AXValue") && host.isActive && ContinuousClock.now < deadline
+                flag(shows[0], "AXEnabled") && flag(shows[0], "AXValue") && ContinuousClock.now < deadline
         }
-        guard capture(), capture(), (try? Self.generation(project, data: data, region: region)) == generation,
+        guard capture(&step), capture(&step) else { return nil }
+        step = "saved_file_changed"
+        guard (try? Self.generation(project, data: data, region: region)) == generation,
               (try? OfflineProjectEditor.load(project).bytes) == data.bytes else { return nil }
         return generation
     }

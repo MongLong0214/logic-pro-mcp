@@ -527,15 +527,18 @@ enum OfflineProjectEditor {
                     }
                 }
                 o["flex_analysis_status"] = issue == nil ? "saved" : (issue == "no_saved_analysis" ? "absent" : "partial")
-                if issue == nil, let project, let generation = FlexPitchLive.observe(project, data: data, region: r) {
-                    for i in rows.indices {
-                        if let saved = rows[i]["saved_note_ref"] as? String {
-                            rows[i]["note_ref"] = FlexPitchLive.token(generation, saved)
+                if issue == nil, let project {
+                    switch FlexPitchLive.observe(project, data: data, region: r) {
+                    case .success(let generation):
+                        for i in rows.indices {
+                            if let saved = rows[i]["saved_note_ref"] as? String {
+                                rows[i]["note_ref"] = FlexPitchLive.token(generation, saved)
+                            }
                         }
+                        o["flex_analysis_status"] = "editor_bound"
+                    case .failure(let unread):
+                        o["flex_editor_unread"] = "No stable clean editor and packaged media binding for this saved region (\(unread.step))"
                     }
-                    o["flex_analysis_status"] = "editor_bound"
-                } else if issue == nil, project != nil {
-                    o["flex_editor_unread"] = "No stable clean editor and packaged media binding for this saved region"
                 }
                 o["flex_notes"] = rows
             }

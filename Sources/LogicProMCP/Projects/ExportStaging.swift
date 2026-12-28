@@ -296,7 +296,8 @@ final class ExportCapture: @unchecked Sendable {
         var info = stat()
         guard let began, lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
               info.st_nlink == 1, info.st_uid == getuid() else { return false }
-        return Double(info.st_birthtimespec.tv_sec) + Double(info.st_birthtimespec.tv_nsec) / 1e9 >= began
+        // Logic gives the converted file a birth time in whole seconds: 11:39:21.0 for one begun at 11:39:21.4.
+        return Double(info.st_birthtimespec.tv_sec) >= began.rounded(.down)
     }
 
     var description: String {
