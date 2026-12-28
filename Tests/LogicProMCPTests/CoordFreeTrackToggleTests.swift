@@ -978,7 +978,8 @@ struct CoordFreeTrackToggleTests {
         let result = await channel.execute(operation: "track.set_arm", params: ["index": "0", "enabled": "true"])
         let body = try #require(object(result.message))
         #expect(body["arm_error"] as? String == "no_record_button_on_track")
-        #expect(body["write_attempted"] as? Bool == false)
+        let writeAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!writeAttempted)
         #expect(try #require(body["hint"] as? String).contains("audio device"))
         #expect(key.flaggedKeyEvents.isEmpty)
     }

@@ -4976,7 +4976,7 @@ extension AccessibilityChannel {
         // let `select` through rule out an editor, a sheet and a menu, the Tracks area is given the focus.
         // The ordinary reading then decides, for the press and for the key.
         if refusal.extras["focus_guard"] as? String == "focus_unreadable", runtime.usesMixerSelection,
-           readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: true) == .notTextEditing,
+           [.noFocus, .notTextEditing].contains(readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: true)),
            focusTracksArea(runtime) != nil {
             return textEditorFocusedRefusal(runtime: runtime)
         }
