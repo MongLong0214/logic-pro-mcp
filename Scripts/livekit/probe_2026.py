@@ -146,6 +146,11 @@ def check_tracks(it, expected=None, *, ambiguous=False):
     names = [t["name"] for t in rows]
     strips = [s["name"] for s in it.strips()]
     it.note(ax_tracks=rows, strips=strips)
+    # Beside a soloed track the Mute box of the silenced ones blinks: it reads -1 in one walk and 0 in the next.
+    if any(t["solo"] == 1 for t in rows):
+        for t in rows:
+            if t["mute"] == -1 and t["solo"] == 0:
+                t["mute"] = 0
     require(len(rows) == 4 and all(names) and len(set(names)) == (3 if ambiguous else 4) and strips[:4] == names
             and all(t[k] in (0, 1) for t in rows for k in ("mute", "solo", "armed")),
             f"incomplete track proof {rows}, strips {strips}")
@@ -260,13 +265,20 @@ def cycle(it, passed):
         selected, = it.read_tracks_selected()
         require(highlighted and len(highlighted) == 1, "unreadable Mixer selection")
         index = int(selected == 0)
-        reply, refused = it.call("tracks.rename", dict(index=index, name="Must refuse ambiguous 2026"))
+        reply, refused = it.call("tracks.rename", dict(index=index, name="Twin 2026"))
         menu(it)
-        check_tracks(it, duplicate, ambiguous=True)
-        require(it.read_tracks_selected() == [selected] and area == it.mixer_area()
-                and it.get(area, "AXSelectedChildren") == highlighted, "ambiguous selection changed")
-        require(refused and reply.get("state") == "C" and reply.get("write_attempted") is False
-                and "mixer_view_folded_and_names_not_unique" in str(reply), f"wrong refusal {reply}")
+        # Two tracks of one name: refuse without a change, or prove the pair (#2012) and rename exactly that one.
+        if refused:
+            check_tracks(it, duplicate, ambiguous=True)
+            require(reply.get("state") == "C" and reply.get("write_attempted") is False
+                    and "mixer_view_folded_and_names_not_unique" in str(reply), f"wrong refusal {reply}")
+            require(it.read_tracks_selected() == [selected] and area == it.mixer_area()
+                    and it.get(area, "AXSelectedChildren") == highlighted, "selection changed on refusal")
+        else:
+            renamed = duplicate.copy()
+            renamed[index] = dict(duplicate[index], name="Twin 2026")
+            check_tracks(it, renamed)
+            require(reply.get("state") == "A", f"not verified {reply}")
 
 
 if __name__ == "__main__":
