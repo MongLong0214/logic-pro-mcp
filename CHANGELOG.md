@@ -18,6 +18,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 - `set_param_verified` writes `dry`, `wet`, `predelay`, `decay_time`, `size`, `density` and `distance` of ChromaVerb, and `dry`, `wet`, `feedback`, `low_cut`, `high_cut`, `flutter_rate` and `flutter_intensity` of Tape Delay, in whole steps of Logic's own slider. They were read-only (#1939). Ran on Logic Pro 13.0 (7801) in fr-FR, macOS 27.0. Logic 13.0.1 and Logic 12.4 not run.
 
+- A parameter write no longer refuses now and then with `window_identity_unresolved` because one read failed while Logic redrew the plug-in window. A write that is refused after it opened that window closes it again, if it still shows the same track and plug-in. It stayed open and made later writes refuse. Ran on Logic Pro 13.0 (7801) in fr-FR, macOS 27.0. Logic 13.0.1 and Logic 12.4 not run.
+
 ---
 
 ## [3.23.2] — 2026-12-28
