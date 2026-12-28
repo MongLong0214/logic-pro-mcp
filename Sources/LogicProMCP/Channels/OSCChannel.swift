@@ -1214,15 +1214,18 @@ actor OSCChannel: Channel {
 
     /// Makes Logic send the shown parameter page again, whole: focusing an empty insert slot blanks
     /// every name and value, and the plug-in comes back on the page it was left on (LB-57). False
-    /// when the strip has no empty slot or Logic did not answer.
+    /// when the strip has no empty slot or Logic did not answer. Logic sends the name of a slot only when it
+    /// changes, so an empty slot may never have been reported (LB-211): such a one is tried when none is known
+    /// to be empty, and the blank page that must follow is the proof.
     func refreshPage() async -> Bool {
         guard let insert = focusedInsert, let name = await latestText("/3/pluginname") else { return false }
         let page = await latestNumber("/3/page#")
-        var empty: Int?
-        for slot in 0..<Self.insertSlotCount where slot != insert && empty == nil {
-            if await link.latest("/3/insertname\(slot + 1)") != nil, await latestText("/3/insertname\(slot + 1)") == nil { empty = slot }
+        var known: Int?, unreported: Int?
+        for slot in 0..<Self.insertSlotCount where slot != insert && known == nil {
+            if await link.latest("/3/insertname\(slot + 1)") == nil { unreported = unreported ?? slot }
+            else if await latestText("/3/insertname\(slot + 1)") == nil { known = slot }
         }
-        guard let empty else { return false }
+        guard let empty = known ?? unreported else { return false }
         focusPressed = true
         guard await press(Self.insertEditAddress(empty), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3, mustMove: true) != nil
         else { return false }

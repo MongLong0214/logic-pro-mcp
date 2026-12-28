@@ -204,7 +204,7 @@ struct PatchBrowserTests {
                     if self.sortedMode == "wrongSetting" { return "Studio Grand" }
                     if let ready = self.settingReady, ContinuousClock.now < ready { return "Studio Grand" }
                     return self.strip.first
-                }, readMixerSetting: { _ in self.sortedMode == "mixerOnly" ? self.strip.first : nil }, seconds: sortedMode == "slow" ? 3 : 0.1)
+                }, readMixerSetting: { _ in self.sortedMode == "mixerOnly" ? self.strip.first : nil }, seconds: sortedMode == "slow" ? 3 : 0.1, rebuild: 0.1)
             return sharedJSONObject(result.message) ?? [:]
         }
     }
