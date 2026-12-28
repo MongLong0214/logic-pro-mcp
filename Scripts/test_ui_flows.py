@@ -651,5 +651,27 @@ class UiFlowsTests(unittest.TestCase):
             self.assertNotIn('"바이패스"', source, name)
 
 
+    def test_capability_answers_from_the_registry_not_from_error_codes(self):
+        def element(set_rc, writable, action_rc=0):
+            ax = type("AX", (), {})()
+            ax.f = {"AXUIElementCopyActionNames": lambda e, _: (action_rc, ["AXPress"] if action_rc == 0 else None),
+                    "AXUIElementIsAttributeSettable": lambda e, a, _: (set_rc, writable)}
+            return type("It", (), {"ax": ax})()
+        # -25205 (no AXValue attribute) means not writable; any other error proves nothing.
+        self.assertIs(probe.capabilities(element(-25205, None), object())["settable"], False)
+        self.assertIsNone(probe.capabilities(element(-25200, None), object())["settable"])
+        pressed = probe.press_roles(probe.census_selectors("en-US")[1])
+        self.assertIn("AXButton", pressed)
+        self.assertNotIn("AXTextField", pressed)
+        field = dict(role="AXTextField", actions=None, settable=False)
+        self.assertFalse(probe.capability_unknown(field, pressed))
+        self.assertTrue(probe.capability_unknown(dict(field, role="AXButton"), pressed))
+        self.assertTrue(probe.capability_unknown(dict(field, settable=None), pressed))
+
+    def test_levels_read_without_unit(self):
+        self.assertTrue(probe.target_matches("send0_level", {"level_db": "-6"}, "-6"))
+        self.assertFalse(probe.target_matches("send0_level", {"level_db": "-6"}, "-∞"))
+
+
 if __name__ == "__main__":
     unittest.main()
