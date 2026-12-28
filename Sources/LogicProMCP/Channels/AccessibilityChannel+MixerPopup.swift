@@ -249,7 +249,12 @@ extension AccessibilityChannel {
                 }
                 return found
             }
-            guard menus()?.isEmpty == true, !AXHelpers.controlLookupStopped,
+            // A menu of the command before can still be closing.
+            guard ReadbackPoll.until(bound: 600_000, step: 20_000, confirm: false, check: { menus()?.isEmpty == true }) else {
+                Log.info("Folded Mixer menu not opened: another menu is open or unread", subsystem: "ax")
+                return nil
+            }
+            guard !AXHelpers.controlLookupStopped,
                   OperationTraceContext.canPrepareMenu, OperationTraceContext.admitPhysicalEffect() else { return nil }
             OperationTraceContext.current?.reserveMenuCleanup?()
             _ = ax.performAction(button, kAXPressAction as String)
@@ -264,7 +269,18 @@ extension AccessibilityChannel {
                 // A late popup still belongs to this press. Only dismiss it.
                 guard timely || ReadbackPoll.until(bound: 2_200_000, step: 20_000, confirm: false, check: arrived),
                       let menu = owned else { return nil }
-                let state = timely ? read(menu, visibleMode: visibleMode, ax: ax)?.state : nil
+                var state: State?
+                // The menu can be there before its rows are (13.0.1, second Browser load in a row).
+                if timely {
+                    _ = ReadbackPoll.until(bound: 400_000, step: 20_000, confirm: false) {
+                        state = read(menu, visibleMode: visibleMode, ax: ax)?.state
+                        return state != nil
+                    }
+                }
+                if state == nil {
+                    let rows = AXHelpers.getChildren(menu, runtime: ax).count
+                    Log.info("Folded Mixer menu not read: timely=\(timely) rows=\(rows)", subsystem: "ax")
+                }
                 // No new forward effect is admitted here. Cancel only the exact
                 // menu acquired above, even after the mutation deadline.
                 guard OperationTraceContext.current?.ownsGate() != false else { return nil }

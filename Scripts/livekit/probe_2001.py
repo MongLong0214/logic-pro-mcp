@@ -232,7 +232,10 @@ cases = ("front", "away", "between", "cancel_settings", "cancel_panel", "cancel_
 
 
 def withheld(reply, attached):
-    return (attached and reply.get("state") == "C" and reply.get("failure_stage") == "unexpected_sheet"
+    # The sheet is seen itself, or by the confirm button that it switches off.
+    named = reply.get("failure_stage") == "unexpected_sheet" or (
+        reply.get("failure_stage") == "confirm_button_off" and "sheet was left open" in reply.get("hint", ""))
+    return (attached and reply.get("state") == "C" and named
             and reply.get("safe_to_retry") is False and reply.get("write_attempted") is False)
 
 
@@ -245,7 +248,10 @@ def bounce(it, check):
     logic = it.app()
     read = open_outputs(it.L.logic_pid(), "LPM-")
     remembered = set()
-    for case in cases:
+    todo, tries = list(cases), {}
+    while todo:
+        case = todo.pop(0)
+        tries[case] = tries.get(case, 0) + 1
         it.bring(it.L.LOGIC_BUNDLE)
         it.ready()
         if it.dialog_window() is not None or read():
@@ -253,7 +259,7 @@ def bounce(it, check):
         baseline = list(it.get(logic, "AXWindows") or [])
         if not baseline:
             raise RuntimeError("unreadable window baseline")
-        dest = it.out / case
+        dest = it.out / (case if tries[case] == 1 else f"{case}-{tries[case]}")
         dest.mkdir()
         target = dest / "Focus.wav"
         logger = K.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
@@ -378,7 +384,12 @@ def bounce(it, check):
             evidence = dict(case=case, name=name, sources=list(map(str, seen)), extra=left, keys=keys, active=active,
                             cancelled=sent, files=list(map(str, files)), valid=valid, sheet=sheet, reply=message)
             it.note(**evidence)
-            check(case, ok, evidence)
+            # A bounce takes 3 s now. When it was over before the probe could step in, the case is not measured yet.
+            missed = (case.startswith("cancel_") and not sent) or (case in ("away", "between") and not active)
+            if missed and not ok and valid and clean and tries[case] < 6:
+                todo.insert(0, case)
+            else:
+                check(case, ok, evidence)
         finally:
             logger.close()
             it.bring(it.L.LOGIC_BUNDLE)
