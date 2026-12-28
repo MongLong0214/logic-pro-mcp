@@ -1244,6 +1244,9 @@ actor MCUChannel: Channel {
         let read: @Sendable () async -> Double?
         /// Why the last `read` gave nothing.
         var readFailure: @Sendable () -> String? = { nil }
+        /// Closes the EQ window that Logic opened with the EQ assignment. Closing it takes the surface back
+        /// to Pan (13.0.1), so it stays open until the edit has been read back.
+        var closeOpenedEditor: @Sendable () async -> Void = {}
 
         let front: @Sendable () async -> Bool
         let originalSelected: @Sendable () async -> Bool
@@ -1305,9 +1308,10 @@ actor MCUChannel: Channel {
                 guard bound(false), let fresh = renewed(held) else { return nil }
                 do {
                     // The first reading demands that no editor of this EQ is open. One that is open later is
-                    // Logic's own, opened with the EQ assignment: read it and close it like ours.
+                    // Logic's own, opened with the EQ assignment: read it and leave it to closeOpenedEditor.
                     let value = try gain(fresh.strip, name: held.trackName, insert: insert.element,
-                                         position: fresh.mixerStripIndex, adoptingOpenEditor: reading.sawNoEditor)
+                                         position: fresh.mixerStripIndex, adoptingOpenEditor: reading.sawNoEditor,
+                                         adopted: { reading.adoptedEditor = true })
                     reading.sawNoEditor = true
                     reading.failure = "strip, insert or names changed during the reading"
                     guard bound(false) else { return nil }
@@ -1334,12 +1338,20 @@ actor MCUChannel: Channel {
                 return Membership(headers: flags.indices.filter { flags[$0] }, strips: live.selected)
             })
             target.readFailure = { reading.failure }
+            target.closeOpenedEditor = {
+                guard reading.adoptedEditor, ChannelRouter.mcuUsePermitted,
+                      let editors = try? AXLogicProElements.matchingPluginEditorWindows(forTrackName: held.trackName,
+                        matchingPluginID: eqID, requireUnambiguousCensus: true).get(), editors.count == 1,
+                      let close: AXUIElement = AXHelpers.getAttribute(editors[0], kAXCloseButtonAttribute as String) else { return }
+                _ = AXHelpers.performAction(close, kAXPressAction as String)
+            }
             return target
         }
 
         private final class Reading: @unchecked Sendable {
             private let lock = NSLock()
-            private var seen = false, why: String?
+            private var seen = false, adopted = false, why: String?
+            var adoptedEditor: Bool { get { lock.withLock { adopted } } set { lock.withLock { adopted = newValue } } }
             var sawNoEditor: Bool { get { lock.withLock { seen } } set { lock.withLock { seen = newValue } } }
             var failure: String? { get { lock.withLock { why } } set { lock.withLock { why = newValue } } }
         }
@@ -1385,7 +1397,7 @@ actor MCUChannel: Channel {
         // An equal title is never an editor address. Open exactly one physical
         // insert with no matching editor present and observe its new window.
         private static func gain(_ row: AXUIElement, name: String, insert: AXUIElement, position: Int,
-                                 adoptingOpenEditor: Bool = false) throws -> Double {
+                                 adoptingOpenEditor: Bool = false, adopted: () -> Void = {}) throws -> Double {
             func failed(_ detail: String) -> PeerFailure { PeerFailure(position: position, detail: detail) }
             func editors() -> [AXUIElement]? {
                 try? AXLogicProElements.matchingPluginEditorWindows(
@@ -1423,6 +1435,11 @@ actor MCUChannel: Channel {
             })
             guard let closingSlot = slotElement(row), CFEqual(closingSlot, insert) else { throw failed("closing slot changed") }
             guard let matches = editors(), matches.count == 1, CFEqual(matches[0], editor) else { throw failed("editor identity changed") }
+            if !existing.isEmpty {
+                adopted()
+                guard let raw, raw.rounded() == raw, (0...480).contains(raw) else { throw failed("invalid Peak 1 Gain: \(String(describing: raw))") }
+                return raw
+            }
             guard let close: AXUIElement = AXHelpers.getAttribute(editor, kAXCloseButtonAttribute as String),
                   AXHelpers.performAction(close, kAXPressAction as String) else { throw failed("editor close failed") }
             guard ReadbackPoll.until(bound: 600_000, step: 25_000, confirm: false, check: { editors()?.isEmpty == true })
@@ -1731,6 +1748,7 @@ actor MCUChannel: Channel {
             let result = await self.editEQ(track: track, path: path, target: target, value: value, select: select, landing: &landing)
             let moved = self.redraw != nil
             self.redraw = nil
+            await target.closeOpenedEditor()
             var restored = false
             var reselected = false
             if await target.front() {
