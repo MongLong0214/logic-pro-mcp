@@ -510,9 +510,10 @@ extension AccessibilityChannel {
             return same(census.strips, [path[0]])
         }
 
-        // The unique Mixer pane/toolbar or the passive legend beside the held Tracks rail.
-        // The focused group is never a strip witness. Require a reciprocal child
-        // from the sibling layout area and preserve this path on every renewal.
+        // The unique Mixer pane or toolbar, or a group beside the held Tracks rail: its legend, or the Tracks
+        // contents, which take the focus with a click into the empty Tracks area. The focused group is never
+        // a strip witness. Require a reciprocal child from the sibling layout area and preserve this path on
+        // every renewal.
         private static func passiveMixerArea(_ groupPath: [AXUIElement], railPath: [AXUIElement],
                                              window: AXUIElement,
                                              ax: AXHelpers.Runtime) -> AXUIElement? {
@@ -520,32 +521,23 @@ extension AccessibilityChannel {
                 AXHelpers.getRole(element, runtime: ax) == role
                     && AXLocalePolicy.mixerNamedElement.containsNormalized(AXHelpers.getDescription(element, runtime: ax))
             }
-            // The ruler/legend split and the rail/content split share an
-            // outer split (Logic 13). Require both reciprocal paths. Depth alone
-            // cannot distinguish this from an inspector or a different editor.
-            let legend = groupPath.count == 6
-            if legend {
-                let split = groupPath[1]
-                guard AXHelpers.getRole(split, runtime: ax) == kAXSplitGroupRole as String,
-                      AXHelpers.getRole(groupPath[2], runtime: ax) == kAXSplitGroupRole as String,
-                      let i = railPath.firstIndex(where: { CFEqual($0, groupPath[2]) }), i >= 2,
-                      !CFEqual(railPath[i - 1], split),
-                      AXHelpers.getRole(railPath[i - 1], runtime: ax) == kAXSplitGroupRole as String,
-                      AXHelpers.getRole(railPath[i - 2], runtime: ax) == kAXScrollAreaRole as String,
-                      same(Array(railPath[i...]), Array(groupPath.dropFirst(2))),
-                      case .success(let siblings) = AXHelpers.childrenResult(split, runtime: ax),
-                      siblings.allSatisfy({ AXHelpers.getRole($0, runtime: ax) != nil }),
-                      same(siblings.filter { AXHelpers.getRole($0, runtime: ax) == kAXGroupRole as String },
-                           [groupPath[0]]) else { return nil }
-            }
-            guard legend || groupPath.count == 2 || groupPath.count == 3,
-                  case .success(let roots) = AXHelpers.childrenResult(window, runtime: ax) else { return nil }
+            guard case .success(let roots) = AXHelpers.childrenResult(window, runtime: ax) else { return nil }
             let panes = roots.filter { named($0, kAXGroupRole as String) }
-            guard panes.count == 1, let pane = panes.first, legend || CFEqual(pane, groupPath[groupPath.count - 2]),
+            guard panes.count == 1, let pane = panes.first,
                   case .success(let children) = AXHelpers.childrenResult(pane, runtime: ax) else { return nil }
-            if groupPath.count == 3 {
-                let toolbars = children.filter { named($0, kAXGroupRole as String) }
-                guard toolbars.count == 1, let toolbar = toolbars.first, CFEqual(toolbar, groupPath[0]) else { return nil }
+            if groupPath.contains(where: { CFEqual($0, pane) }) {
+                guard groupPath.count == 2 || groupPath.count == 3,
+                      CFEqual(pane, groupPath[groupPath.count - 2]) else { return nil }
+                if groupPath.count == 3 {
+                    let toolbars = children.filter { named($0, kAXGroupRole as String) }
+                    guard toolbars.count == 1, let toolbar = toolbars.first, CFEqual(toolbar, groupPath[0]) else { return nil }
+                }
+            } else {
+                // The nearest element both paths share has to be a split view: the two stand side by side in it.
+                guard let i = groupPath.firstIndex(where: { item in railPath.contains { CFEqual($0, item) } }), i > 0,
+                      let k = railPath.firstIndex(where: { CFEqual($0, groupPath[i]) }), k > 0,
+                      AXHelpers.getRole(groupPath[i], runtime: ax) == kAXSplitGroupRole as String,
+                      same(Array(groupPath[i...]), Array(railPath[k...])) else { return nil }
             }
             let areas = children.filter { named($0, kAXLayoutAreaRole as String) }
             guard areas.count == 1, let area = areas.first,

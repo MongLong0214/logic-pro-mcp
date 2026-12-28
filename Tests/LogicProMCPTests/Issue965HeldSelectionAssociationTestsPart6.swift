@@ -37,7 +37,7 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("A selected open stack keeps its physical Mixer relationship across strip orders",
-          arguments: ["strip", "pane", "toolbar", "legend", "document", "selection", "child", "foreign", "scroll", "duplicate"], [false, true])
+          arguments: ["strip", "pane", "toolbar", "legend", "contents", "stranger", "document", "selection", "child", "foreign", "scroll", "duplicate"], [false, true])
     func openStackMixerCustody(profile: String, allView: Bool) async throws {
         let fallback = profile == "scroll" || profile == "duplicate"
         let f = try Fixture(withViewport: fallback)
@@ -64,7 +64,7 @@ extension Issue965HeldSelectionAssociationTests {
         b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
         if profile != "strip" {
             let group = profile == "pane" || fallback ? pane : toolbar
-            if profile == "legend" {
+            if ["legend", "contents", "stranger"].contains(profile) {
                 let chain = (0..<5).map { b.element(1_965_900 + $0) }
                 let roles = ["AXGroup", "AXGroup", "AXSplitGroup", "AXSplitGroup", "AXScrollArea"]
                 for (element, role) in zip(chain, roles) { b.setRole(element, role) }
@@ -74,10 +74,20 @@ extension Issue965HeldSelectionAssociationTests {
                 b.setRole(railSplit, "AXSplitGroup")
                 b.setChildren(chain[2], [chain[3], railSplit])
                 b.setChildren(railSplit, [chain[4]])
-                b.setChildren(chain[3], [group])
                 b.setChildren(chain[4], [f.rail])
                 b.setChildren(pane, [f.mixer])
-                b.setAttribute(group, kAXDescriptionAttribute as String, "트랙 범례")
+                if profile == "legend" {
+                    b.setChildren(chain[3], [group])
+                    b.setAttribute(group, kAXDescriptionAttribute as String, "트랙 범례")
+                } else {
+                    // 13.0.1, 2026-12-28: the focus stood on the contents right after opening, and no track got its strip.
+                    let scroll = b.element(1_965_907)
+                    b.setRole(scroll, "AXScrollArea")
+                    b.setChildren(scroll, [group])
+                    b.setChildren(profile == "contents" ? railSplit : f.window,
+                        profile == "contents" ? [chain[4], scroll] : [chain[0], pane, b.element(1_965_720), scroll])
+                    b.setAttribute(group, kAXDescriptionAttribute as String, "트랙 콘텐츠")
+                }
             }
             if profile == "foreign" { b.setAttribute(group, kAXDescriptionAttribute as String, "Other") }
             b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, group)
@@ -123,7 +133,7 @@ extension Issue965HeldSelectionAssociationTests {
             let candidate = AccessibilityChannel.HeldSelectionAssociation(window: f.window, logic: f.logic(),
                 expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
                 allowsMixerGroupEntry: true)
-            if profile == "foreign" {
+            if profile == "foreign" || profile == "stranger" {
                 #expect(candidate == nil)
                 return
             }
