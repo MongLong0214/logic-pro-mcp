@@ -2701,18 +2701,16 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         func held(_ row: TrackState) -> AXUIElement? {
             issued.byTrackIndex[row.id].flatMap { renewedHeaders[$0.rawValue] } ?? row.physicalBinding?.header
         }
-        // After a sort or a stack Logic draws rows anew, some of them later than the command's own check (13.0.1). A held
-        // row that is gone from the list is then found by its approved name, if no other track has that name. The order
-        // of the whole list is compared by the caller.
-        let shown = live.entries.compactMap { $0.row.binding?.header }
+        // After a sort or a stack Logic draws rows anew, some of them later than the command's own check, and an element
+        // that was held for one track can then stand for another one (13.0.1, LB-227). So an element counts only while it
+        // shows its track's approved name; otherwise the row is the one track with the row's name. The caller compares
+        // the order of the whole list.
         let names = capture.tracks.map { row in issued.byTrackIndex[row.id].map { expectedName(row, $0) } ?? row.name }
         func track(of row: TrackStackRow, header: AXUIElement) -> Int? {
-            if let i = capture.tracks.firstIndex(where: { held($0).map { CFEqual($0, header) } == true }) { return i }
-            guard layoutChanged else { return nil }
             let same = names.indices.filter { names[$0].utf8.elementsEqual(row.name.utf8) }
-            guard same.count == 1, let old = held(capture.tracks[same[0]]),
-                  !shown.contains(where: { CFEqual($0, old) }) else { return nil }
-            return same[0]
+            let element = capture.tracks.firstIndex { held($0).map { CFEqual($0, header) } == true }
+            guard layoutChanged, element.map({ !same.contains($0) }) ?? true else { return element }
+            return same.count == 1 ? same[0] : nil
         }
         var order: [String] = [], entries: [String: Int] = [:], groups: [String: TrackStackNode] = [:]
         for (position, entry) in live.entries.enumerated() where entry.row.isStackHeader != true {
