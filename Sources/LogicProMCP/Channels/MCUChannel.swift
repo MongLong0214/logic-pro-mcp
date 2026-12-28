@@ -1901,13 +1901,25 @@ actor MCUChannel: Channel {
               Double(controllerRaw) == before else {
             return Self.pluginRefusal("Fresh EQ page and unique AX gain did not agree (AX \(before), LCD \(redraw?.text(gainRange) ?? "unread"), \(assignmentSeen()))")
         }
-        guard await target.front(), ChannelRouter.mcuUsePermitted, await target.selected(),
-              await target.read() == before, await target.selected(), await target.front(),
-              assignmentDigits == Self.eqChannelDigits, redraw?.text(0..<56) == page.row,
-              redraw?.text(gainRange) == gainCell, feedbackIngressSnapshot() == ingress,
-              ChannelRouter.mcuUsePermitted,
+        // The last proof before the turn, in this order. The answer names what was not proved.
+        func unproved() async -> String? {
+            guard await target.front() else { return "front document" }
+            guard await target.selected() else { return "selected channel" }
+            let now = await target.read()
+            guard now == before else { return "gain read as \(now.map { "\($0)" } ?? "nothing") after the page opened" }
+            guard await target.selected(), await target.front() else { return "selected channel after the gain" }
+            guard assignmentDigits == Self.eqChannelDigits, redraw?.text(0..<56) == page.row,
+                  redraw?.text(gainRange) == gainCell else { return "EQ page (\(assignmentSeen()))" }
+            guard feedbackIngressSnapshot() == ingress else { return "display messages were lost" }
+            return nil
+        }
+        guard ChannelRouter.mcuUsePermitted else { return Self.pluginRefusal("Control surface use is not permitted now") }
+        if let missing = await unproved() {
+            return Self.pluginRefusal("Channel EQ edit page or physical channel not proved: \(missing)")
+        }
+        guard ChannelRouter.mcuUsePermitted,
               await sendCommand(MCUProtocol.encodeVPot(strip: page.cell, direction: value > before ? .clockwise : .counterClockwise))
-        else { return Self.pluginRefusal("Channel EQ edit page or physical channel not proved") }
+        else { return Self.pluginRefusal("The EQ turn was not sent") }
         await sleep(.milliseconds(250))
         let observed: Double?
         if await target.front() { observed = await target.read() } else { observed = nil }
