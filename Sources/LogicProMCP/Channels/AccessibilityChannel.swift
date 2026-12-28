@@ -1122,7 +1122,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     population.uncheckedRoutingMenus = uncheckedMenus
                     guard population.stable, population.uiEffects.attempted.contains("routing_popup") else { return population }
                     var held = renewCensus(census)
-                    if held, Self.routesFaded(since: rows, owners: census.owners, in: census.scope.mixer,
+                    if held, Self.routesFaded(since: rows, strips: census.owners.map(\.strip), in: census.scope.mixer,
                                               runtime: runtime.logicRuntime.ax) {
                         noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
                             referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
@@ -1191,6 +1191,15 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     return restored
                 }
                 if population.stable, !checked.isEmpty || !checkedInputs.isEmpty {
+                    // The menus above can have made Logic draw the strips anew: one outside the view then shows no
+                    // route any more, and the reading below would take that for a change (LB-204).
+                    if request.allowUINavigation, let target = MixerDrawTarget(runtime: runtime.logicRuntime),
+                       let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
+                           in: target.mixer, runtime: runtime.logicRuntime.ax)?.strips,
+                       Self.routesFaded(since: population.strips ?? [], strips: strips, in: target.mixer, runtime: runtime.logicRuntime.ax) {
+                        noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
+                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
+                    }
                     let boundary = renewals.isEmpty
                         ? population.associationReadbackBoundary : await associationReadbackBoundary()
                     var current = try await readExposedSessionPopulation(request: request, fileReader: fileReader,
