@@ -111,6 +111,12 @@ def inspector(s):
     return root
 
 
+def texts(s, details):
+    """The texts of the Inspector. On 13.0.1 the headers of the Region and the Track box are buttons with their texts inside."""
+    return ([s.v(e, "Value") for e, role in details if role == "AXStaticText"]
+            + [s.v(t, "Value") for e, role in details if role == "AXButton" for t in s.find(e, "StaticText", depth=1)])
+
+
 def slots(s):
     root = inspector(s)
     groups = []
@@ -149,9 +155,7 @@ def verify_strip(s, k, name, levels=None):
     header = headers(s)[k]
     ensure("‘" + name + "’" in header, "header " + header + " vs " + name)
     details = list(deep(s, inspector(s)))
-    # On 13.0.1 the headers of the Region and the Track box are buttons, and their texts stand inside them.
-    names = [s.v(e, "Value") for e, role in details if role == "AXStaticText"]
-    names += [s.v(t, "Value") for e, role in details if role == "AXButton" for t in s.find(e, "StaticText", depth=1)]
+    names = texts(s, details)
     ensure(name in names and k in names, "independent strip labels " + str(names[:7]))
     items = [e for e, role in details if role == "AXLayoutItem"]
     # Strip preset and current plug-in setting have distinct identities.
@@ -636,7 +640,7 @@ def readings(s, w, key, voice):
     else:
         ensure("‘" + voice + "’" in headers(s)[key], "changed header")
         details = list(deep(s, inspector(s)))
-        labels = [s.v(e, "Value") for e, r in details if r == "AXStaticText"]
+        labels = texts(s, details)
         ensure(key in labels and voice in labels, "missing track and exact program")
         plug = {
             s.v(e, "Description") or s.v(e, "Title"): e
