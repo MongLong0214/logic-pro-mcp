@@ -72,13 +72,18 @@ def measure(it):
     require(10 <= height < 12 and abs(top-y-h) <= 1 and abs(left-x) <= 2 and abs(width-w) <= 2,
             'no unique clipped append row')
     with it.popup(stub, area) as menu:
-        plugin, = [e for e, _ in it.ax.walk(menu, 8) if it.get(e, 'AXRole') == 'AXMenuItem'
-                   and it.get(e, 'AXTitle') == 'ChromaVerb' and it.ax.children(e)]
+        # A plug-in used lately is listed twice: under Recent and in its category.
+        plugin = [e for e, _ in it.ax.walk(menu, 8) if it.get(e, 'AXRole') == 'AXMenuItem'
+                  and it.get(e, 'AXTitle') == 'ChromaVerb' and it.ax.children(e)][-1]
         leaf = it.control(plugin, 'AXMenuItem', 'pluginFormatStereo', 'Title')
         require(chain() == (before, stubs) and stub in it.ax.children(strip) and it.get(leaf, 'AXEnabled') and not it.ax.children(leaf), 'target changed')
         it.press(leaf)
     def appended(rows):
-        return bool(rows and rows[:-1] == before and rows[-1]['name'] == 'ChromaVerb')
+        # A strip that grows by a row can move all its rows up together (13.0.1).
+        if not rows or len(rows) != len(before) + 1 or rows[-1]['name'] != 'ChromaVerb':
+            return False
+        shift = before[0]['y'] - rows[0]['y']
+        return [dict(row, y=row['y'] + shift) for row in rows[:-1]] == before
     after = wait_for(lambda: chain()[0], appended, 5)
     require(appended(after), 'append or prior chain unverified')
     return dict(host, measurement='trailing-row-append', before=before, after=after,

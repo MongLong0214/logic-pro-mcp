@@ -59,6 +59,11 @@ struct LogicVersionTests {
         let appended = [first, last]
         #expect(covers(appended))
         #expect(!covers([last]))
+        // 13.0.1, 2026-12-28: a strip of three rows grew by one, and all of them stood 21 points higher.
+        let grown = [Slot(name: "Compressor", x: 0, y: -21, width: 80, height: 16, bypassValue: false),
+                     Slot(name: "ChromaVerb", x: 0, y: -5, width: 80, height: 16, bypassValue: false)]
+        #expect(covers(grown))
+        #expect(!covers([grown[0], last, last]))
         let changed = Slot(name: "Compressor", x: 0, y: 0, width: 80, height: 16, bypassValue: true)
         #expect(!covers([changed, last]))
         #expect(!covers(appended, build: "7900"))
