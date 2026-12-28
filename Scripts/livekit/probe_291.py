@@ -844,10 +844,15 @@ def unreadable_after(it, info, results):
     made = [s["name"] for s in observed if s["name"] not in held]
     require(len(made) <= 1 and all(re.fullmatch(r"\D+3-4", name or "") for name in made), made)
     observed = [s for s in observed if s["name"] in held]
+    changed = {b["name"] for a, b in zip(expected, observed) if a != b}
+    for name, element in it.named_strips(it.mixer_area()) if changed else []:
+        if name in changed:
+            it.note(changed_strip=name, frame=it.ax.frame(element), out_of_view=out_of_view(it, it.ax.frame(element)), controls=[
+                {key: it.get(child, key) for key in ("AXRole", "AXDescription", "AXTitle", "AXValue")} for child in it.ax.children(element)])
     require(output(it) == PAIR and stopped_after_loss(terminal, observed, expected)
             and send_settings(it, STEREO) == ("post_fader", STEREO) and not it.popup_windows(),
             [output(it), send_settings(it, STEREO), it.popup_windows(), terminal.get("saga_state"), len(terminal.get("steps") or []),
-             [{key: [a.get(key), b.get(key)] for key in {*a, *b} if a.get(key) != b.get(key)}
+             [dict({key: [a.get(key), b.get(key)] for key in {*a, *b} if a.get(key) != b.get(key)}, of=a["name"])
               for a, b in zip(expected, observed) if a != b][:4], len(expected), len(observed)])
 
 
