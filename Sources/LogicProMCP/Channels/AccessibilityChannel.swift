@@ -3415,8 +3415,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
             return before?.reportingChange(to: pluginSelection(), in: result) ?? result
         case "plugin.set_eq_band_verified":
-            return await AccessibilityChannel.defaultSetEQBandVerified(
+            let before = pluginSelection()
+            let result = await AccessibilityChannel.defaultSetEQBandVerified(
                 params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
+            return before?.reportingChange(to: pluginSelection(), in: result) ?? result
         case "plugin.insert_verified":
             return await AccessibilityChannel.defaultInsertVerified(
                 params: params, runtime: runtime.logicRuntime,
