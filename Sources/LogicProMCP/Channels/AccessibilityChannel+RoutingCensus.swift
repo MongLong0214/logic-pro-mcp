@@ -89,16 +89,16 @@ extension AccessibilityChannel {
 
     /// Whether a route that `rows` showed is no longer readable on the strip at the same place now. Only a
     /// strip outside the view can lose it.
-    static func routesFaded(since rows: [ChannelStripState], owners: [AXMixerStripBinding.Binding],
+    static func routesFaded(since rows: [ChannelStripState], strips: [AXUIElement],
                             in mixer: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
-        guard let view = AXLogicProElements.elementFrame(mixer, runtime: runtime) else { return false }
-        return zip(rows, owners).contains { row, owner in
-            guard let frame = AXLogicProElements.elementFrame(owner.strip, runtime: runtime),
+        guard rows.count == strips.count, let view = AXLogicProElements.elementFrame(mixer, runtime: runtime) else { return false }
+        return zip(rows, strips).contains { row, strip in
+            guard let frame = AXLogicProElements.elementFrame(strip, runtime: runtime),
                   frame.minX < view.minX || frame.maxX > view.maxX else { return false }
             if let label = row.output, !isGenericOutputCaption(label),
-               AXLogicProElements.outputSlotReading(in: owner.strip, runtime: runtime) != .destination(label) { return true }
+               AXLogicProElements.outputSlotReading(in: strip, runtime: runtime) != .destination(label) { return true }
             if let source = row.input,
-               AXLogicProElements.inputSlotReading(in: owner.strip, runtime: runtime) != .source(source) { return true }
+               AXLogicProElements.inputSlotReading(in: strip, runtime: runtime) != .source(source) { return true }
             return false
         }
     }
