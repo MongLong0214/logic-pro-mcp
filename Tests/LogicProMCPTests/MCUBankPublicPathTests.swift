@@ -1,4 +1,4 @@
-import ApplicationServices
+@preconcurrency import ApplicationServices
 import Foundation
 import MCP
 import Testing
@@ -380,6 +380,108 @@ extension MCUBankPublicPathTests {
         #expect(!MCUChannel.PluginTarget.sameChannel(held, binding(row: 60005, header: 60006)))
         #expect(!MCUChannel.PluginTarget.sameChannel(held, binding(row: 60005, window: 60007)))
         #expect(!MCUChannel.PluginTarget.sameChannel(held, binding(row: 60005, index: 17)))
+    }
+
+    private final class DrawnMixer: @unchecked Sendable {
+        private let lock = NSLock()
+        private var calls = 0
+        func call() { lock.withLock { calls += 1 } }
+        var count: Int { lock.withLock { calls } }
+    }
+
+    // The scroll makes the peers readable; one still unread refuses. Either way the reply says
+    // whether the Mixer stands where it stood.
+    @Test(arguments: [true, false], [true, false])
+    func undrawnPeersAreDrawnBeforeTheScan(named: Bool, restored: Bool) async throws {
+        let surface = PluginSurface862(.none), cache = StateCache(), drawn = DrawnMixer()
+        let channel = MCUChannel(transport: surface, cache: cache, axReadback: .init(
+            readSelectedTrack: { await surface.header },
+            selectTrack: { await surface.select($0) ? .success(HonestContract.encodeStateA()) : .notSent("AX refused") }
+        ), pluginTarget: { _, _, _ in
+            .init(name: "PianoA", otherNames: [], peers: { _ in
+                guard named, drawn.count > 0 else {
+                    throw MCUChannel.PluginTarget.PeerFailure(position: 24, detail: "unread insert: 0=occupiedUnreadable")
+                }
+                return [230]
+            }, selected: { await surface.selected() }, read: { await surface.reading() },
+               front: { await surface.front() }, originalSelected: { await surface.originalSelected() },
+               restore: { await surface.restore() }, mixerPosition: 18, membership: { await surface.membership() })
+        }, drawMixer: { path in
+            #expect(path == "/tmp/862.logicx")
+            drawn.call()
+            // The first call scrolled. By the second everything is named and nothing moves.
+            return drawn.count == 1 ? .init(before: [92, 356], after: [restored ? 92 : -610, 356], restored: restored) : nil
+        }, sleep: { await surface.tick($0) })
+        await surface.attach(channel)
+        let router = ChannelRouter()
+        await router.register(channel)
+        let result = await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: "set_param_verified",
+            params: ["track": .int(18), "insert": .int(0), "plugin": .string("Channel EQ"), "param": .string("peak_1_gain"),
+                     "value": .int(241), "unit": .string("mcu_raw_ax_value"), "mode": .string("duplicate_applyback"),
+                     "project_expected_path": .string("/tmp/862.logicx")], router: router, cache: cache)
+        let body = try envelope(result)
+        #expect(drawn.count == 2)
+        #expect(body["state"] as? String == (named ? "A" : "C"), "\(body)")
+        #expect(await surface.parameterMessages.count == (named ? 1 : 0))
+        if !named { #expect(body["peer_mixer_index"] as? Int == 24) }
+        let back = try #require(body["mixer_scroll_restored"] as? Bool)
+        #expect(restored ? back : !back)
+        #expect(body["mixer_origin_before"] as? [Double] == (restored ? nil : [92, 356]))
+        #expect(body["mixer_origin_after"] as? [Double] == (restored ? nil : [-610, 356]))
+    }
+
+    // Shapes and positions of the 12-28 dump, cut to five strips in a view of three.
+    @Test(arguments: ["left", "right", "middle", "visible", "refused", "never", "foreign_home"])
+    func mixerStripsAreDrawnAtBothEndsAndReturned(_ mode: String) async throws {
+        let b = FakeAXRuntimeBuilder(), mixer = b.element(1), pane = b.element(2), bar = b.element(3), view = b.element(4)
+        let root = b.element(5), scroll = b.element(6), sub = b.element(7), outputs = b.element(8), audio = b.element(9)
+        let strips = (0..<5).map { b.element(20 + $0) }
+        for node in [mixer, pane, bar] { b.setRole(node, kAXGroupRole as String) }
+        for strip in strips { b.setRole(strip, kAXLayoutItemRole as String) }
+        for (node, role, title) in [(view, kAXMenuButtonRole, AXLocalePolicy.viewMenuBar.canonical), (root, kAXMenuRole, ""),
+            (scroll, kAXMenuItemRole, AXLocalePolicy.mixerScrollToMenuItem.canonical), (sub, kAXMenuRole, ""),
+            (outputs, kAXMenuItemRole, AXLocalePolicy.mixerScrollToOutputsMenuItem.canonical),
+            (audio, kAXMenuItemRole, AXLocalePolicy.mixerTypeFilterAudio.canonical)] {
+            b.setRole(node, role as String)
+            b.setAttribute(node, kAXTitleAttribute as String, title)
+            b.setAttribute(node, kAXEnabledAttribute as String, true)
+        }
+        b.setChildren(mixer, strips); b.setChildren(bar, [view]); b.setChildren(pane, [bar, mixer])
+        b.setChildren(sub, [outputs, audio]); b.setChildren(scroll, [sub]); b.setChildren(root, [scroll])
+        b.setFrame(mixer, x: 0, y: 356, width: mode == "visible" ? 500 : 300, height: 707)
+        let place: @Sendable (CGFloat) -> Void = { x in
+            for (i, strip) in strips.enumerated() { b.setFrame(strip, x: x + CGFloat(i) * 100, y: 356, width: 100, height: 707) }
+        }
+        let start: CGFloat = mode == "right" ? -200 : (mode == "middle" ? -100 : 0)
+        place(start)
+        let drawn = DrawnMixer()
+        let ax = b.makeAXRuntime(setAttributeHandler: nil, performActionHandler: { element, _ in
+            if CFEqual(element, view) { b.setChildren(view, [root]) }
+            if CFEqual(element, outputs) { place(-200) }
+            if CFEqual(element, audio) { place(0) }
+            if !CFEqual(element, view) { b.setChildren(view, []) }
+            if CFEqual(element, outputs) || CFEqual(element, audio) { drawn.call() }
+            return true
+        })
+        let result = await AccessibilityChannel.drawMixerStrips(mixer, unread: { mode == "never" || drawn.count == 0 },
+            permitted: { homeward in mode != "refused" && !(mode == "foreign_home" && homeward) }, runtime: ax, timing: .init(popup: 0.05, landing: 0.05, poll: 0.001))
+        let pressed = b.allActionCalls.map(\.elementID).filter { [b.elementID(outputs), b.elementID(audio)].contains($0) }
+        switch mode {
+        case "visible", "refused":
+            #expect(result == nil)
+            #expect(pressed.isEmpty)
+        case "left", "never":
+            #expect(result == .init(before: [0, 356], after: [0, 356], restored: true))
+            #expect(pressed == [b.elementID(outputs), b.elementID(audio)])
+        case "right":
+            #expect(result == .init(before: [-200, 356], after: [-200, 356], restored: true))
+            #expect(pressed == [b.elementID(audio), b.elementID(outputs)])
+        case "middle":
+            #expect(result == .init(before: [-100, 356], after: [-200, 356], restored: false))
+        default:
+            #expect(result == .init(before: [0, 356], after: [-200, 356], restored: false))
+            #expect(pressed == [b.elementID(outputs)])
+        }
     }
 
     // Live 12-28: strip 24 published "audio plug-in" for an occupied insert. It could be an EQ
