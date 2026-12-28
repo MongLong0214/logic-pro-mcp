@@ -689,6 +689,9 @@ extension AccessibilityChannel {
             if role == kAXMenuRole as String { return }
             guard !nodes.contains(where: { CFEqual($0, node) }) else { throw quantizeFailure("census_bound") }
             nodes.append(node)
+            // Neither the arrangement nor the Inspector lies in a table. With the Event List open its
+            // cells answer AXChildren with -25200, and quantize refused for them (13.0.1, 2026-12-28).
+            if AXHelpers.contentTableRoles.contains(role) { return }
             // Text-field editor children are not arrangement/inspector authority; their lazy AX
             // children are not used to infer a complete region set or discover the grid button.
             if role == kAXTextFieldRole as String { return }
