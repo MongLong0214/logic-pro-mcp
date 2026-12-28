@@ -1522,7 +1522,8 @@ extension AccessibilityChannel {
         if sendReplacement?.destination != nil, assigned != nil,
            let pair = AXMixerStripBinding.outputAssociation, pair.strip.matches(physical),
            let proof = HeldSelectionAssociation(window: physical.window, logic: runtime,
-                expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true),
+                expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                allowsMixerGroupEntry: true, retainedMixerSource: physical),
            CFEqual(proof.mixer, physical.mixer), proof.document.utf8.elementsEqual(physical.document.utf8),
            proof.headers.filter({ CFEqual($0, pair.track.header) }).count == 1 {
             // Presentation restoration duty only, sampled before our popup.

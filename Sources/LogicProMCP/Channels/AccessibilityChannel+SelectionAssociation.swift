@@ -2872,6 +2872,14 @@ extension AccessibilityChannel {
         /// the headers and among the strips and every name reads. Nomination only.
         private func uniquelyNamedStrip(for index: Int) -> AXUIElement? {
             guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
+            // Reading Help can move the focus in the middle of the walk. A name that needs it nominates nothing.
+            let outer = AXHelpers.HelpReadGuard.current
+            return AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { outer?.stopped == true })) {
+                namedStrip(for: index)
+            }
+        }
+
+        private func namedStrip(for index: Int) -> AXUIElement? {
             var names: [String] = []
             for header in headers {
                 guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(

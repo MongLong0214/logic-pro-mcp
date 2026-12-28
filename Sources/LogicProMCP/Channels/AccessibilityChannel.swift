@@ -1593,7 +1593,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         window: association.window, logic: runtime.logicRuntime,
                         expectedProject: navigationProject,
                         requiresProjectReference: request.projectRef != nil,
-                        allowsSelectedChildRailEntry: true),
+                        allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true),
                    restoredTracks.count == renewed.headers.count,
                    zip(restoredTracks, renewed.headers).allSatisfy({ row, header in
                         row.physicalBinding.map {
