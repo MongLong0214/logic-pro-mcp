@@ -1156,7 +1156,14 @@ struct AXTrackStackSurface: TrackStackSurface {
 
     func routes(for rail: [TrackStackRow], range: Range<Int>) -> [AuxBus.Strip]? {
         guard let mixer = mixerStrips(matching: rail) else { return nil }
-        let routes = mixer.strips[range].map { AccessibilityChannel.routing(of: $0, runtime: ax) }
+        let routes = mixer.strips[range].map { strip -> AuxBus.Strip in
+            var route = AccessibilityChannel.routing(of: strip, runtime: ax)
+            // A strip that Logic has not drawn yet, as after a sort, says "output" there (LB-204). That is no destination.
+            if case .destination(let label) = route.output, AccessibilityChannel.isGenericOutputCaption(label) {
+                route.output = .unreadable
+            }
+            return route
+        }
         guard let fresh = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer.mixer, runtime: ax),
               fresh.strips.elementsEqual(mixer.strips, by: { CFEqual($0, $1) }) else { return nil }
         return routes
