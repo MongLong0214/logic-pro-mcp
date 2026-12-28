@@ -148,8 +148,14 @@ def verify_strip(s, k, name, levels=None):
     focus_ok(s, k)
     header = headers(s)[k]
     ensure("‘" + name + "’" in header, "header " + header + " vs " + name)
-    details = list(deep(s, inspector(s)))
-    names = [s.v(e, "Value") for e, role in details if role == "AXStaticText"]
+    # Right after a patch was loaded the Inspector is drawn anew and shows no text for a moment (13.0.1).
+    end = time.monotonic() + 5
+    while True:
+        details = list(deep(s, inspector(s)))
+        names = [s.v(e, "Value") for e, role in details if role == "AXStaticText"]
+        if name in names and k in names or time.monotonic() > end:
+            break
+        time.sleep(.2)
     ensure(name in names and k in names, "independent strip labels " + str(names[:7]))
     items = [e for e, role in details if role == "AXLayoutItem"]
     # Strip preset and current plug-in setting have distinct identities.
