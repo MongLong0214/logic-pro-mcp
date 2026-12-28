@@ -921,10 +921,37 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     self.eq_editor = editor
                     self.note(point=op, editor_reopened=True)
 
+                def again():
+                    """A window that was opened in front and was behind once shows no state on its switches any more, also
+                    in front (LB-226): close it and open it again, with Logic in front."""
+                    nonlocal editor
+                    owned(self)
+                    self.ax.perform(self.get(editor, "AXCloseButton"), "AXPress")
+                    def closed():
+                        if editor in windows():
+                            raise ValueError(f"{plugin} editor did not close")
+                    self.settle_parameter(closed)
+                    button, = [b for g in self.ax.children(first_strip(self)) if self.get(g, "AXDescription") == plugin
+                               for b in self.ax.children(g) if self.L.matches(self.get(b, "AXDescription"), "pluginSlotOpenControl")]
+                    self.ax.perform(button, "AXPress")
+                    def opened():
+                        fresh, = [w for w in windows() if w not in before and not self.get(w, "AXDocument")]
+                        return fresh
+                    editor = self.eq_editor = self.settle_parameter(opened)
+                    if self.settle_parameter(current_view) != "Controls":
+                        raise ValueError(f"{plugin} editor opened in another view")
+                    self.note(point=op, editor_opened_again=True)
+
                 def read():
                     renew()
                     if controls:
-                        return self.eq_gain(editor)  # all 32 fields, as the recipes of both EQ commands compare them
+                        try:
+                            return self.eq_gain(editor)  # all 32 fields, as the recipes of both EQ commands compare them
+                        except ValueError as error:
+                            if "On/Off" not in str(error) or self.front() != self.L.LOGIC_BUNDLE:
+                                raise
+                        again()
+                        return self.eq_gain(editor)
                     slider = parameter(self, editor, {"role": "AXSlider", "description": label}, None)
                     if plugin == "Channel EQ":
                         return db(self.get(slider, "AXValueDescription"))
