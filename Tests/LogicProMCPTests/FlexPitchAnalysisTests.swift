@@ -118,6 +118,18 @@ import Testing
         #expect(hz(swept { 220 * (1 + 0.003 * sine(5.5, $0)) }) != nil)
         #expect(hz(swept { 220 * (1 + 0.02 * sine(5.5, $0)) }) == nil)
         #expect(hz(swept { 220 * pow(2, $0 / 6) }) == nil)
+        // A splice near the end is no other note; one in the middle, or one that takes a third, is no single note.
+        func spliced(at: Double, for length: Double) -> [Float] {
+            var seed: UInt32 = 7
+            return make { (t: Double) -> Double in
+                seed = seed &* 1664525 &+ 1013904223
+                return t >= at && t < at + length ? Double(seed) / Double(UInt32.max) * 2 - 1 : sine(246.8, t)
+            }
+        }
+        let shifted = try #require(hz(spliced(at: 0.43, for: 0.02)))
+        #expect(abs(shifted - 246.8) < 0.2)
+        #expect(hz(spliced(at: 0.24, for: 0.02)) == nil)
+        #expect(hz(spliced(at: 0.33, for: 0.17)) == nil)
         // Clipping and pitches outside the range.
         #expect(hz(make { (t: Double) -> Double in max(-0.3, min(0.3, 3.6 * sine(220, t))) * 4 / 3 }) == nil)
         #expect(hz(make { sine(1100, $0) }) == nil)

@@ -3,7 +3,9 @@ import Foundation
 
 /// Fundamental of one sustained, monophonic note: McLeod normalized square
 /// difference per 80 ms window, parabolic sub-sample peak, 80...1000 Hz, clarity
-/// >= 0.93, equal pitch (10 cents) over every window. Silence, noise, clipping,
+/// >= 0.93, equal pitch (10 cents) over every window. Windows without a clear
+/// period are left out at the two ends only, up to 30% together: a pitch shift
+/// ends a note with a splice (13.0.1, 0.44 s into a 0.55 s note). Silence, noise, clipping,
 /// glides, vibrato wider than 10 cents and two voices read as nil. The common
 /// period of a chord (440 and 660 Hz repeat 220 times a second) carries no energy
 /// of its own, so a period without a fundamental is refused: a note whose
@@ -27,22 +29,30 @@ struct FlexPitchTone: Encodable {
         let width = Int(rate * 0.08), edge = Int(rate * 0.03)
         let last = end - edge - width + 1
         guard last >= start + edge + width else { return nil }
-        var pitches = [Double](), minimum = 1.0
+        var readings = [(hz: Double, clarity: Double)?]()
         for at in Array(stride(from: start + edge, to: last, by: width / 2)) + [last] {
             guard !Task.isCancelled else { return nil }
-            let raw = samples[at..<(at + width)].map(Double.init)
-            let peak = raw.map(abs).max() ?? 0
-            guard raw.reduce(0, { $0 + $1 * $1 }) / Double(width) >= 0.0001,
-                  Double(raw.filter { abs($0) >= 0.999 * peak }.count) <= 0.06 * Double(width) else { return nil }
-            let mean = raw.reduce(0, +) / Double(width)
-            let centred = raw.map { $0 - mean }
-            guard let found = period(centred, rate: rate), (80...1000).contains(found.hz),
-                  share(of: found.hz, in: centred, rate: rate) >= fundamental else { return nil }
-            minimum = min(minimum, found.clarity)
-            pitches.append(found.hz)
+            readings.append(window(samples[at..<(at + width)].map(Double.init), rate: rate))
         }
+        guard let first = readings.firstIndex(where: { $0 != nil }), let final = readings.lastIndex(where: { $0 != nil })
+        else { return nil }
+        let clear = readings[first...final].compactMap { $0 }
+        guard clear.count == final - first + 1, clear.count >= 3, 10 * clear.count >= 7 * readings.count else { return nil }
+        let pitches = clear.map(\.hz), minimum = clear.map(\.clarity).min() ?? 0
         guard let low = pitches.min(), let high = pitches.max(), 1200 * log2(high / low) <= 10 else { return nil }
         return Self(hz: pitches.reduce(0, +) / Double(pitches.count), minimumFit: minimum, windows: pitches.count)
+    }
+
+    /// The pitch of one window; nil when it is quiet, clipped, without a clear period or without a fundamental.
+    private static func window(_ raw: [Double], rate: Double) -> (hz: Double, clarity: Double)? {
+        let width = raw.count, peak = raw.map(abs).max() ?? 0
+        guard raw.reduce(0, { $0 + $1 * $1 }) / Double(width) >= 0.0001,
+              Double(raw.filter { abs($0) >= 0.999 * peak }.count) <= 0.06 * Double(width) else { return nil }
+        let mean = raw.reduce(0, +) / Double(width)
+        let centred = raw.map { $0 - mean }
+        guard let found = period(centred, rate: rate), (80...1000).contains(found.hz),
+              share(of: found.hz, in: centred, rate: rate) >= fundamental else { return nil }
+        return found
     }
 
     /// Part of the power that lies at `hz`, under a Hann window so that neighbours do not leak in.
