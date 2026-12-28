@@ -342,6 +342,7 @@ def run(points=(), continuation=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--limit", type=int, default=520, help="seconds for all points")
     args = parser.parse_args()
     points = ("audio-grid", "coverage", "reopened-events", *points, "originals-and-restoration")
     from Scripts.score_rebuild.logic import failure
@@ -357,7 +358,7 @@ def run(points=(), continuation=None):
         raise TimeoutError("probe_timeout")
 
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(520)
+    signal.alarm(args.limit)
     try:
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
         class ProbeLive(Live):
