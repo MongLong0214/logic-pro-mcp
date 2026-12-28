@@ -22,6 +22,45 @@ struct TempoMapAXTests {
         #expect(event.smpte == "01:00:00:00.00")
     }
 
+    @Test("a decimal comma reads as the same tempo", arguments: [("120,0000", 120.0), ("97,5000", 97.5), ("97.5000", 97.5)])
+    func decimalCommaIsRead(shown: String, expected: Double) throws {
+        let fixture = TempoListFixture(tempo: expected)
+        fixture.showTempo(as: shown)
+
+        let snapshot = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+
+        #expect(snapshot.events.map(\.tempo) == [expected])
+    }
+
+    @Test("set_tempo finds the digits when the segment labels hold a nonbreaking space", arguments: [" ", "\u{00A0}"])
+    func segmentLabelsMayHoldANonbreakingSpace(space: String) throws {
+        let b = FakeAXRuntimeBuilder()
+        let group = b.element(95_000)
+        let digits = (0..<7).map { index in
+            let digit = b.element(95_001 + index)
+            b.setRole(digit, kAXSliderRole as String)
+            b.setAttribute(digit, kAXDescriptionAttribute as String, "Segment\(space)\(index)")
+            return digit
+        }
+        b.setChildren(group, digits)
+
+        let found = try #require(TempoMapAX.tempoSegments(group, runtime: b.makeAXRuntime()))
+
+        #expect(found.count == 7)
+        b.setAttribute(digits[2], kAXDescriptionAttribute as String, "Segment\(space)9")
+        #expect(TempoMapAX.tempoSegments(group, runtime: b.makeAXRuntime()) == nil)
+    }
+
+    @Test("a tempo with two separators is still refused", arguments: ["1.120,0000", "1,120.0000", "120,,0", "120,0,0"])
+    func groupedTempoIsRefused(shown: String) {
+        let fixture = TempoListFixture(tempo: 120)
+        fixture.showTempo(as: shown)
+
+        #expect(throws: TempoMapAX.ReadRefusal.invalidTempo(row: 0, description: shown)) {
+            _ = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+        }
+    }
+
     @Test("the item-count witness rejects a shorter Tempo List row collection")
     func eventCountDisagreementRefusesIncompleteRead() {
         let fixture = TempoListFixture(tempo: 120, reportedCountText: "2개의 이벤트")
@@ -1402,6 +1441,12 @@ private final class TempoListFixture: @unchecked Sendable {
     struct WitnessPair {
         let rowVisible: Bool
         let reportedCountText: String
+    }
+
+    /// Puts Logic's own spelling of the tempo in the row, such as a decimal comma.
+    func showTempo(as text: String) {
+        guard let activeTempoGroup else { return }
+        builder.setAttribute(activeTempoGroup, kAXDescriptionAttribute as String, text)
     }
 
     let builder = FakeAXRuntimeBuilder()
