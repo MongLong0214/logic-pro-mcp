@@ -145,6 +145,8 @@ import Testing
         #expect(Set(locales).count == 10)
         for locale in locales {
             #expect(registry.permitsEventList(version: "13.0", build: "7801", locale: locale))
+            #expect(registry.permitsEventList(version: "13.0.1", build: "7801.111.1", locale: locale))
+            #expect(!registry.permitsEventList(version: "13.0.1", build: "7801", locale: locale))
             #expect(!registry.permitsEventList(version: "13.0", build: "7802", locale: locale))
             #expect(!registry.permitsEventList(version: "13.1", build: "7801", locale: locale))
         }
