@@ -152,14 +152,14 @@ struct ExportByPanelTests {
 
     /// LB-203, Logic 13.0.1: the file under the name was 2011087775 while Logic wrote and 2011087778
     /// afterwards, and the export ended as `result_incomplete`.
-    @Test(arguments: ["converted", "older", "linked", "resumed", "record without a start"])
+    @Test(arguments: ["converted", "whole second", "older", "linked", "resumed", "record without a start"])
     func theFileThatLogicPutsInPlaceAtTheEndIsTheResult(_ kind: String) throws {
         let place = try Place()
         defer { place.scratch.remove() }
         let manager = FileManager.default, other = place.foreign + "/other.wav"
         if kind == "older" {
             ExportPanelLogicModel.writePCM(other, seconds: 1, rate: 48000, bits: 24)
-            Thread.sleep(forTimeInterval: 0.05)
+            try manager.setAttributes([.creationDate: Date(timeIntervalSinceNow: -5)], ofItemAtPath: other)
         }
         let capture = try ExportCapture(pid: getpid())
         let path = place.foreign + "/" + capture.token + ".wav"
@@ -169,6 +169,10 @@ struct ExportByPanelTests {
         let source = try #require(capture.snapshot())
         try handle.close()
         if kind != "older" { ExportPanelLogicModel.writePCM(other, seconds: 1, rate: 48000, bits: 24) }
+        if kind == "whole second" {
+            let began = try #require(source.began)
+            try manager.setAttributes([.creationDate: Date(timeIntervalSince1970: began.rounded(.down))], ofItemAtPath: other)
+        }
         #expect(rename(other, path) == 0)
         if kind == "linked" { try manager.linkItem(atPath: path, toPath: place.foreign + "/second.wav") }
         var reader = capture
@@ -177,7 +181,7 @@ struct ExportByPanelTests {
                 directory: source.directory, began: kind == "resumed" ? source.began : nil)
             reader = try ExportCapture(pid: getpid(), resuming: kept)
         }
-        let ours = kind == "converted" || kind == "resumed"
+        let ours = ["converted", "whole second", "resumed"].contains(kind)
         guard ours else {
             #expect(reader.closedFiles() == nil)
             return
