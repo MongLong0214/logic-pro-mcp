@@ -3482,10 +3482,10 @@ RunLoop.main.run()
         elif r["op"] == "plugins.undo_parameters_verified":
             back = after == flat_eq and self.read_eq_gain() == flat_eq
         elif what == "eq_gain" and r["undo"]:
-            changed, again, now = eq_change(before,after,expect["eq_gain"]), self.read_eq_gain(), self.whole()
-            if not changed or again != after or now != expected_view:
+            moved, again, now = eq_change(before,after,expect["eq_gain"]), self.read_eq_gain(), self.whole()
+            if not moved or again != after or now != expected_view:
                 differs = [k for k in set(expected_view) | set(now) if expected_view.get(k) != now.get(k)]
-                return wrong, [f"unproved EQ inverse: changed={changed} read_again={again == after} view={differs}"], before, after
+                return wrong, [f"unproved EQ inverse: changed={moved} read_again={again == after} view={differs}"], before, after
             step, = r["undo"]
             inverse, denied = self.call(step["call"], fill(step["params"],self.names))
             back = not denied and inverse.get("state") == "A" and self.settle(what, lambda x:x==before) == before
