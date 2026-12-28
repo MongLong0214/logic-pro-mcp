@@ -68,6 +68,8 @@ struct MCUProtocol {
 
         // Modifier: held while another button is pressed
         case shift = 0x46
+        // Held while a V-Pot turns: high resolution (Apple, Control Surfaces Support guide)
+        case cmdAlt = 0x49
 
         /// Whether this function uses strip offset (0-7)
         var isStripRelative: Bool {

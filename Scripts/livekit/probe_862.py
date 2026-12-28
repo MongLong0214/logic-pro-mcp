@@ -411,7 +411,7 @@ def exercise(it, point, target):
     expected = dict(before)
     select = f"90{24+cell:02X}7F"
     presses = [m for m in wire if m in pots or (m.startswith("90") and m.endswith("7F")
-               and (24 <= int(m[2:4], 16) < 40 or m[2:4] in ("2F", "2B", "2C", "62", "63")))]
+               and (24 <= int(m[2:4], 16) < 40 or m[2:4] in ("2F", "2B", "2C", "49", "62", "63")))]
     walk = ["902F7F", "902F7F", select]
     if point in ("ambiguous-prefix", "wrong-cell"):
         ok = (bool(progressed) and refused and reply.get("error") == "target_identity_mismatch"
@@ -423,14 +423,14 @@ def exercise(it, point, target):
                   else banks[1][2] == "StdGrn" != names[18][:6])
     else:
         expected[target] = wanted
-        # EQ up to three times, the cursor up to four, one turn, and no V-Pot press.
-        walked = re.fullmatch(r"((?:902C7F){1,3})((?:90627F|90637F){0,4})B01([0-7])(01|41)", "".join(presses[3:]))
+        # EQ up to three times, the cursor up to four, one turn with CMD/ALT held, and no V-Pot press.
+        walked = re.fullmatch(r"((?:902C7F){1,3})((?:90627F|90637F){0,4})90497FB01([0-7])(01|41)", "".join(presses[3:]))
         gain_cells = [i for i in range(8) if (page or "")[i*7:i*7+6] == "Pea1Ga"]
         ok = (bool(progressed) and not refused and reply.get("state") == "A"
               and reply.get("lcd_name_matches") is (not point.startswith("twin-") and point != "undo-stale")
               and raw == before[target] and list(before.values()).count(raw) == 1
               and presses[:3] == walk and walked is not None and gain_cells == [int(walked[3])]
-              and walked[4] == ("01" if wanted > before[target] else "41"))
+              and walked[4] == ("01" if wanted > before[target] else "41") and wire.count("904900") == 1)
         if point.startswith("twin-"):
             ok = ok and names[17] == names[18] and before[17] != before[18]
     seen = dict(hint=hint, peer=peer, before=before, after=after, selection_restored=restored, midi=wire,

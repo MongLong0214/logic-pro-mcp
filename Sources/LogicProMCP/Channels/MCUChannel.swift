@@ -634,7 +634,7 @@ actor MCUChannel: Channel {
     private func sendCommand(_ bytes: [UInt8]) async -> Bool {
         guard OperationTraceContext.admitPhysicalEffect() else { return false }
         #if FAULT_TEST_SEAM
-        if captureLCD, bytes.count == 3, bytes[0] == 0xB0, (0x10...0x17).contains(bytes[1]) {
+        if captureLCD, bytes.count == 9, bytes[3] == 0xB0, (0x10...0x17).contains(bytes[4]) {
             FileHandle.standardError.write(Data("TURN862\n".utf8))
         }
         #endif
@@ -1966,7 +1966,11 @@ actor MCUChannel: Channel {
             return Self.pluginRefusal("Channel EQ edit page or physical channel not proved: \(missing)")
         }
         guard ChannelRouter.mcuUsePermitted,
-              await sendCommand(MCUProtocol.encodeVPot(strip: page.cell, direction: value > before ? .clockwise : .counterClockwise))
+              // One detent moves the gain by 0.3 dB, with CMD/ALT held by one step. The button goes down and up in
+              // the same packet as the turn, so it cannot stay held on its own.
+              await sendCommand(MCUProtocol.encodeButton(.cmdAlt, on: true)
+                  + MCUProtocol.encodeVPot(strip: page.cell, direction: value > before ? .clockwise : .counterClockwise)
+                  + MCUProtocol.encodeButton(.cmdAlt, on: false))
         else { return Self.pluginRefusal("The EQ turn was not sent") }
         await sleep(.milliseconds(250))
         let observed: Double?
