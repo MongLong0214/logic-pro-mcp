@@ -605,6 +605,7 @@ extension AccessibilityChannel {
         var countAfter: Int?
         var populationAfter: [AXUIElement]?
         var changedRenewal: OriginalHeaderSourceRenewal?
+        var readSource: AXMixerStripBinding.Binding?
         var attemptedAssociation = false
         var stage = "strips"
         func slotLabel(_ source: AXUIElement) -> String? {
@@ -664,6 +665,7 @@ extension AccessibilityChannel {
                     }
                     if let source, CFEqual(enumeration.strips[index], source.strip) {
                         afterLabel = slotLabel(enumeration.strips[index])
+                        readSource = source
                         if source.currentIndex(runtime: runtime) != index { afterLabel = nil; stage = "strip_identity" }
                     }
                 } else if let current = AXPluginTrackBinding.requestedStrip(track: requestedIndex, mixer: mixer, runtime: runtime) {
@@ -755,7 +757,9 @@ extension AccessibilityChannel {
             extras["hint"] = "The output was verified, but its exact changed native source/control effect could not be retained for the owning Saga."
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
         }
-        if let owner = currentPair?.strip ?? physical, CFEqual(owner.strip, populationAfter[finalIndex]),
+        // Logic often draws a new strip after the change. The inverse belongs to the strip the output was read back from.
+        if let owner = changedRenewal?.pair.strip ?? readSource ?? currentPair?.strip ?? physical,
+           CFEqual(owner.strip, populationAfter[finalIndex]),
            let control = AXLogicProElements.outputSlotButton(in: owner.strip, runtime: runtime.ax) {
             extras["inverse"] = RoutingInverse(command: "set_output_verified", owner: owner,
                 before: before, after: destination, control: control).issue()

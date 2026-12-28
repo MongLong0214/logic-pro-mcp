@@ -1150,8 +1150,21 @@ func unreadPeerAllowsPhysicalOutputReadback() async throws {
     let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
     #expect(body["state"] as? String == "A", "\(body)")
     #expect(body["source_renewal"] as? String == "original_selected_header_and_mixer_child")
+    #expect((body["inverse"] as? [String: Any])?["command"] as? String == "set_output_verified")
     #expect(body["dependency_check"] as? String == "unverified")
     #expect(fixture.presses == [fixture.id(fixture.outputButton), fixture.id(fixture.busOne)])
+}
+
+@Test("A strip that Logic drew again after the change keeps its inverse, and the inverse goes back")
+func redrawnStripKeepsItsInverse() async throws {
+    let fixture = R2Fixture(.init())
+    let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
+    #expect(fixture.stripsReplaced > 0)
+    #expect(body["state"] as? String == "A", "\(body)")
+    #expect(body["source_renewal"] as? String == "unique_strip_name_and_position", "\(body)")
+    let inverse = try #require(body["inverse"] as? [String: Any], "\(body)")
+    #expect(inverse["command"] as? String == "set_output_verified")
+    #expect((inverse["params"] as? [String: Any])?["inverse_id"] as? String != nil)
 }
 
 @Test func unreadReceiverMayReturnToInputBus() async throws {
