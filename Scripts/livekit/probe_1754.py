@@ -36,22 +36,12 @@ def cold(s, live):
     require(not s.own and not s.windows() and not s.policy and not s.output and not s.collection
             and live.read_document_count() == 0, "unsafe_restart")
     import live_revisions
-    from AppKit import NSRunningApplication
-    from Foundation import NSDate, NSRunLoop
     from Scripts.verify.live import cfbridge
     from Scripts.score_rebuild import logic
     logic.check_lock()
     old = s.pid
-    live_revisions.restart()
+    app = live_revisions.restart()
     logic.check_lock()
-
-    def running():
-        # Right after a start the launch services can have no answer about Logic for a moment (LB-230).
-        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.1))
-        found = NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10")
-        return found if len(found) == 1 else None
-
-    app = logic.wait(running, "Logic after its restart", 20)[0]
     pid = app.processIdentifier()
     require(pid != old and live.read_document_count() == 0, "unsafe_restart")
     logic.preflight(pid)

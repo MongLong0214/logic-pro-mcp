@@ -73,15 +73,32 @@ end tell'''
 def restart():
     """Quit Logic, which has no document open, and start it again."""
     from AppKit import NSRunningApplication
-    running = lambda: list(NSRunningApplication.runningApplicationsWithBundleIdentifier_('com.apple.logic10')); old = running()[0].processIdentifier()
+    from Foundation import NSDate, NSRunLoop
+
+    def running():
+        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.1))
+        return list(NSRunningApplication.runningApplicationsWithBundleIdentifier_('com.apple.logic10'))
+
+    def answered(end, why):
+        # The launch services can have no answer about a running Logic for a moment (LB-230), so an empty list proves nothing.
+        while not (found := running()):require(time.monotonic() < end, why); time.sleep(.5)
+        return found[0]
+
+    def alive(pid):
+        try:os.kill(pid, 0)
+        except ProcessLookupError:return False
+        return True
+
+    old = answered(time.monotonic() + 20, 'logic_not_running').processIdentifier()
     subprocess.run(['osascript', '-e', 'tell application "Logic Pro" to quit'], timeout=30, check=True); end = time.monotonic() + 60
-    while running():require(time.monotonic() < end, 'logic_did_not_quit'); time.sleep(1)
+    while alive(old):require(time.monotonic() < end, 'logic_did_not_quit'); time.sleep(1)
     time.sleep(3); subprocess.run(['open', '-a', 'Logic Pro'], timeout=30, check=True); end = time.monotonic() + 90
-    while not (running() and running()[0].isFinishedLaunching()):require(time.monotonic() < end, 'logic_did_not_start'); time.sleep(1)
-    require(running()[0].processIdentifier() != old, 'same_logic'); end = time.monotonic() + 60; clear = 0
+    while not answered(end, 'logic_did_not_start').isFinishedLaunching():require(time.monotonic() < end, 'logic_did_not_start'); time.sleep(1)
+    pid = answered(end, 'logic_did_not_start').processIdentifier(); require(pid != old, 'same_logic'); end = time.monotonic() + 60; clear = 0
     while clear < 4:      # a fresh Logic opens its project chooser after a while: close that window, by its own button, and no other
         require(time.monotonic() < end, 'start_window_stays'); time.sleep(3)
         left = subprocess.run(['osascript', '-e', CHOOSER], capture_output=True, text=True, timeout=30, check=True).stdout.strip(); clear = clear + 1 if left == '0' else 0
+    return answered(time.monotonic() + 20, 'logic_did_not_start')
 
 
 def matrix(build, existing=None):
