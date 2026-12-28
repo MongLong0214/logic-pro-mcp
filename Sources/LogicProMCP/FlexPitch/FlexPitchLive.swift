@@ -150,8 +150,10 @@ enum FlexPitchLive {
                       AXHelpers.getChildren(lane).contains(where: { CFEqual($0, clip) }),
                       let help = AXHelpers.getHelp(clip) else { return false }
                 if pane == 0 {
-                    guard let parent: AXUIElement = AXHelpers.getAttribute(lane, "AXParent"),
-                          CFEqual(content, parent) else { return false }
+                    // With the editor window in front 13.0.1 names no parent for the lane; the content's children do.
+                    let parent: AXUIElement? = AXHelpers.getAttribute(lane, "AXParent")
+                    guard parent.map({ CFEqual(content, $0) }) ?? true,
+                          AXHelpers.getChildren(content).contains(where: { CFEqual($0, lane) }) else { return false }
                     for area in AXHelpers.getChildren(content) where AXHelpers.getRole(area) == "AXLayoutArea" {
                         for item in AXHelpers.getChildren(area) where AXHelpers.getRole(item) == "AXLayoutItem" && !CFEqual(item, clip) {
                             guard let selected: Bool = AXHelpers.getAttribute(item, "AXSelected"), !selected else { return false }
