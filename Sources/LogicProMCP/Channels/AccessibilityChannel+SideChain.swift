@@ -213,13 +213,20 @@ extension AccessibilityChannel {
             func receiverCurrent() -> Bool {
                 insertCurrent() && popUp().map { CFEqual($0, selector) } == true
             }
-            func reacquireSelector(afterChoice: Bool = false) -> Bool {
-                // Logic can leave the popup title stale. The checked entry in
-                // this insert's menu is the source witness, including on replay.
+            func reacquireSelector(afterChoice: Bool = false, checked: String? = nil) -> Bool {
+                // Logic can leave the popup title stale and bring it up to date later (13.0.1). The checked entry in
+                // this insert's menu is the source witness, including on replay: `checked` is its title.
                 guard let current = routingControlAfterMenu(ownerCurrent: insertCurrent,
                     resolve: popUp, endpointMatches: { control in
                         let label: String? = AXHelpers.getAttribute(control, kAXValueAttribute as String, runtime: ax)
-                        guard scanningAllowed(), afterChoice || label == selectorLabel else { return false }
+                        guard scanningAllowed() else { return false }
+                        if !afterChoice, label != selectorLabel {
+                            let shown = label?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                            guard let checked, SideChainSource.caption(shown, names: checked) else {
+                                Log.info("Side chain selector refused: caption changed and does not name the checked source", subsystem: "ax")
+                                return false
+                            }
+                        }
                         selectorLabel = label
                         return true
                     }) else { return false }
@@ -248,7 +255,7 @@ extension AccessibilityChannel {
             extras["before"] = before.source?.json ?? ["title": before.title]
             extras["verify_source"] = "ax_side_chain_menu_checkmark"
             guard writing, let wanted else {
-                guard await first.popup.close(timing: timing, runtime: ax), reacquireSelector() else {
+                guard await first.popup.close(timing: timing, runtime: ax), reacquireSelector(checked: before.title) else {
                     return await done(refuse(.readbackUnavailable, "The selector did not survive menu cleanup."))
                 }
                 extras["source"] = extras.removeValue(forKey: "before")
@@ -269,7 +276,7 @@ extension AccessibilityChannel {
             }
             if let expected, before.source != expected { return await leave(.staleSnapshot, "The side chain does not stand at expected_current.") }
             if before.source == wanted {
-                guard await first.popup.close(timing: timing, runtime: ax), reacquireSelector() else {
+                guard await first.popup.close(timing: timing, runtime: ax), reacquireSelector(checked: before.title) else {
                     return await done(refuse(.readbackUnavailable, "The selector did not survive menu cleanup."))
                 }
                 extras.merge(["changed": false, "after": wanted.json]) { $1 }
@@ -334,8 +341,8 @@ extension AccessibilityChannel {
             let restore = original.matches(in: second.entries)
             let reversible = restore.count == 1 && second.entries[restore[0]].title.utf8.elementsEqual(before.title.utf8)
                 && AXHelpers.getAttribute(second.items[restore[0]], kAXEnabledAttribute as String, runtime: ax) as Bool? == true
-            guard await second.popup.close(timing: timing, runtime: ax), reacquireSelector(),
-                  let after = SideChainSource.current(in: second.entries),
+            guard let after = SideChainSource.current(in: second.entries),
+                  await second.popup.close(timing: timing, runtime: ax), reacquireSelector(checked: after.title),
                   let actual = after.source, actual.matches(in: second.entries).count == 1 else {
                 return await uncertain("The original selector or its unique checked source was lost.")
             }

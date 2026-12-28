@@ -2344,6 +2344,19 @@ struct Issue291SideChainTests {
         #expect(try await run(f, ["plugin_name": "Limiter", "source": "none"])["error"] as? String == "target_plugin_mismatch")
     }
 
+    /// #291, 13.0.1, 2026-12-28: after a named track was chosen the pop-up said "Internal" for a while, then its new source.
+    @Test func aCaptionThatCameLateNamesTheCheckedEntry() {
+        let title = "오디오 1 (Audio 1)  (오디오 1)"
+        for caption in [title, "오디오 1", "Audio 1", "오디오 1 (Audio 1)", "오디오…"] {
+            #expect(SideChainSource.caption(caption, names: title), "\(caption)")
+        }
+        for caption in ["", "Internal", "오디오", "오디오 10", "Audio", "…", "(Audio 1"] {
+            #expect(!SideChainSource.caption(caption, names: title), "\(caption)")
+        }
+        #expect(!SideChainSource.caption("Vox 1", names: "Vox 10 (Audio 10)"))
+        #expect(SideChainSource.caption("Vox (dry)", names: "Vox (dry) (Audio 3)"))
+    }
+
     @Test func titlesAreReadAsLogicWritesThem() {
         #expect(SideChainSource.read("오디오 1 (Audio 1)  (오디오 1)") == .track("오디오 1"))
         #expect(SideChainSource.read("Vox (dry) (Audio 3)") == .track("Vox (dry)"))
