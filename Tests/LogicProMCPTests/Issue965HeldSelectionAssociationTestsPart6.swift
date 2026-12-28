@@ -1319,6 +1319,18 @@ extension Issue965HeldSelectionAssociationTests {
                 row.name = tracks[i].name
                 return row
             }
+            // A write renews a strip it already holds. With the Inspector focused every send change was refused
+            // here (13.0.1, 2026-12-28), although the inspection before it had read the same view.
+            let renewed = AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false,
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true, retainedMixerSource: rows[0].physicalBinding)
+            #expect(renewed.map { CFEqual($0.mixer, f.mixer) } == true)
+            b.setChildren(inspector, [focus, b.element(1_688_804)])
+            b.setRole(b.element(1_688_804), kAXLayoutItemRole as String)
+            #expect(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
+                logic: f.logic(), expectedProject: nil, requiresProjectReference: false,
+                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true, retainedMixerSource: rows[0].physicalBinding) == nil)
+            b.setChildren(inspector, [focus])
             let population = SessionPopulationObservation.FreshPopulation(project: nil, tracks: boundTracks,
                 strips: rows, fileTrackCount: 4, beganAt: Date(), endedAt: Date(), stable: true)
             var ordered = population

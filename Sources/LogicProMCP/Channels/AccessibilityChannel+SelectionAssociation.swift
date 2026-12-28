@@ -455,8 +455,14 @@ extension AccessibilityChannel {
                 // Popup renewal must keep the exact parent without touching Help
                 // on unrelated or retired controls during the handoff.
                 if let retainedMixer {
-                    guard CFEqual(parent, retainedMixer) else { return nil }
-                    return (retainedMixer, nil)
+                    if CFEqual(parent, retainedMixer) { return (retainedMixer, nil) }
+                    // The Inspector can hold keyboard focus here as in the discovery
+                    // below: a passive focus witness beside the Mixer already held.
+                    guard allowsMixerGroupEntry, allowsSelectedChildRailEntry,
+                          let focusPath = Self.path(focus, to: window, ax: logic.ax),
+                          Self.isInspectorStrip(focusPath, ax: logic.ax),
+                          Self.path(retainedMixer, to: window, ax: logic.ax) != nil else { return nil }
+                    return (retainedMixer, focusPath)
                 }
                 guard allowsMixerGroupEntry else { return (parent, nil) }
                 guard let parentRole = AXHelpers.getRole(parent, runtime: logic.ax) else { return nil }
