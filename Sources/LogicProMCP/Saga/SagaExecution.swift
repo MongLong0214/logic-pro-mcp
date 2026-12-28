@@ -1108,7 +1108,7 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
         switch state {
         case .stateA, .stateB:
             let verified = object["verified"] as? Bool
-            let seen = state == .stateB ? (object["observation"] as? String).map { " observation=\($0)" } ?? "" : ""
+            let seen = state == .stateB ? codeSummary(object["observation"]).map { " observation=\($0)" } ?? "" : ""
             return StepResult(
                 state: state,
                 writeBoundaryCrossed: true,
@@ -1123,6 +1123,7 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
                     object: object
                 ),
                 detail: "\(operationID.rawValue): error=\(safeErrorSummary(error))"
+                    + (codeSummary(object["reason"]).map { " reason=\($0)" } ?? "")
             )
         }
     }
@@ -1163,6 +1164,13 @@ struct ProductionSagaStepExecutor: SagaStepExecutor {
         default:
             true
         }
+    }
+
+    /// A reason written as a code, such as `saved_inventory_mismatch: routing`. Anything else, a name or a path, is left out.
+    private static func codeSummary(_ value: Any?) -> String? {
+        guard let text = value as? String, (1...80).contains(text.utf8.count),
+              text.utf8.allSatisfy({ (97...122).contains($0) || (48...57).contains($0) || [95, 58, 32].contains($0) }) else { return nil }
+        return text
     }
 
     private static func safeErrorSummary(_ error: String?) -> String {

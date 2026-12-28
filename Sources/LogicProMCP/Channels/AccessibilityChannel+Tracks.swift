@@ -1920,7 +1920,12 @@ extension AccessibilityChannel {
         var savedHeaders: [AXUIElement]?
         let page = singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled })
         let edited = original == nil ? SavedTrackRail.edited(window, runtime.ax) : nil
-        let verifySaved = original?.savedHeaders != nil || edited == false
+        // The saved file cannot prove the list between two steps of a repair: its renames are not saved yet (#1688).
+        // The repair holds every row of the list it captured, and the same rows are the same list.
+        let repaired = original == nil && ApprovedSessionRepair.current?.sortLeafHeaders.map { held in
+            held.count == headers.count && zip(held, headers).allSatisfy { CFEqual($0, $1) }
+        } == true
+        let verifySaved = original?.savedHeaders != nil || edited == false || repaired
         func missingOrder(_ shown: Bool?) -> StrictTrackSortStateRead {
             if shown == false { return .populationGap(.hidden) }
             if edited == true { return .populationGap(.save) }
@@ -1949,8 +1954,12 @@ extension AccessibilityChannel {
                         else { return false }
                     } else {
                         if page != nil && shown == true { return true }
-                        guard verifySaved, SavedTrackRail.matchesRail(headers, in: window, document: document,
-                            runtime: runtime, expectedNames: observed) else { return false }
+                        if repaired {
+                            guard headers.allSatisfy({ readTrackHideButton($0, in: window, runtime: runtime) != true }) else { return false }
+                        } else {
+                            guard verifySaved, SavedTrackRail.matchesRail(headers, in: window, document: document,
+                                runtime: runtime, expectedNames: observed) else { return false }
+                        }
                     }
                     savedHeaders = headers
                     return true
@@ -1972,7 +1981,7 @@ extension AccessibilityChannel {
                       let rail: AXUIElement = AXHelpers.getAttribute(first, kAXParentAttribute as String, runtime: runtime.ax),
                       SavedTrackRail.holds(headers, on: rail, ax: runtime.ax),
                       AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown != false,
-                      original != nil || SavedTrackRail.edited(window, runtime.ax) == false
+                      original != nil || repaired || SavedTrackRail.edited(window, runtime.ax) == false
                 else { return original == nil ? .unavailable : .unreadable(stage: "saved_track_rail", status: "unavailable") }
             }
         } else {
