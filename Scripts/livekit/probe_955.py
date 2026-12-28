@@ -56,7 +56,7 @@ def cancel_partial(it, ref, changes, before, after, slider=None):
                                               "params": {"requestId": request, "reason": "probe"}}) + "\n")
             it.server.stdin.flush()
             if slider is not None:
-                it.ax.perform(slider, "AXIncrement")
+                slider(True)
             it.note(cancel_sent=request, monotonic_ns=time.monotonic_ns(), trigger=events[first:])
             reply = it.receive(request)
             sent = [line for line in trace(it)[mark:] if re.search(r" T /3/par\d+ ", line)]
@@ -109,10 +109,23 @@ def cancel_with_edit(it, check):
         time.sleep(.1)
     editor, = editors()
     try:
-        slider, = [e for e, _ in it.ax.walk(editor, 12) if it.get(e, "AXRole") == "AXSlider"
-                   and it.get(e, "AXDescription") == "Threshold"]
-        initial = it.get(slider, "AXValue")
-        require(initial is not None, "Threshold unreadable")
+        def slider(step=False):
+            """The Threshold value; with step, after a user's step on it. The refresh of a page opens the window anew
+            (13.0.1), so the slider is looked up each time."""
+            end, status = time.monotonic() + 3, None
+            while time.monotonic() < end:
+                for window in editors():
+                    for e in [e for e, _ in it.ax.walk(window, 12) if it.get(e, "AXRole") == "AXSlider"
+                              and it.get(e, "AXDescription") == "Threshold"]:
+                        status = it.ax.perform(e, "AXIncrement") if step else 0
+                        value = it.get(e, "AXValue")
+                        if status == 0 and value is not None:
+                            if step:
+                                it.note(user_step=value)
+                            return value
+                time.sleep(.02)
+            raise RuntimeError(f"no Threshold slider answered, last status {status}")
+        initial = slider()
         mark, receipt = cancel_partial(it, ref, changes, before, after, slider)
         traffic = trace(it)[mark:]
         first = next(i for i, line in enumerate(traffic) if " T /3/par4 " in line)
@@ -127,13 +140,13 @@ def cancel_with_edit(it, check):
             if row["param"] == "Thrs":
                 require((row["control_before"], row["before"]) == before["Thrs"]
                         and (row["control_after"], row["after"]) == restored["Thrs"], (row, before["Thrs"], restored["Thrs"]))
-        final = it.get(slider, "AXValue")
+        final = slider()
         check("cancel-with-edit", final is not None and float(final) > float(initial)
               and edit != before["Thrs"][1]
               and restored == dict(before, Thrs=restored["Thrs"]), (edit, restored))
     finally:
-        if editor in editors():
-            it.ax.perform(it.get(editor, "AXCloseButton"), "AXPress")
+        for window in editors():
+            it.ax.perform(it.get(window, "AXCloseButton"), "AXPress")
 
 
 def reset_reference(it):

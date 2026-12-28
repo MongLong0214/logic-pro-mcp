@@ -291,7 +291,8 @@ class BrowserProbes(unittest.TestCase):
         before = dict(settings=["Vintage Upright", "Old"], strip=1, rows=["Vintage Upright"])
         after = dict(settings=["Vintage Upright"] * 2)
         self.assertFalse(patches.retained_load(before, after, [], dict(state="A", verified=True)))
-        for sample, ok in ((before["settings"], False), (after["settings"], True),
+        # The old value alone passes: Logic draws the strip again with the load and the samples miss the new one.
+        for sample, ok in ((before["settings"], True), (after["settings"], True),
                            (["Vintage Upright", "Other"], False), (["Wrong", "Old"], False)):
             self.assertEqual(patches.retained_load(before, after, [sample] if sample == before["settings"] else [sample, after["settings"]], dict(state="A", verified=True)), ok)
 
