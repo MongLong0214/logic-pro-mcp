@@ -346,7 +346,7 @@ extension AccessibilityChannel {
         }
         extras["inverse"] = RoutingInverse(command: "set_send_output_verified", owner: source.pair.strip,
             before: nil, after: .stereoOutput, control: final.list, sendOrdinal: final.ordinal,
-            inverseState: .init(footprint: finalSlots, nonRoutingChecks: checks)).issue()
+            inverseState: .init(footprint: finalSlots, nonRoutingChecks: checks), runtime: runtime.ax).issue()
         return .init(result: .success(HonestContract.encodeStateA(extras: extras)), assignment: .stereoOutput,
             sendNonRoutingChecks: checks)
     }

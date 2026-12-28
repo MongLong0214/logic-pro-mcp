@@ -15,6 +15,9 @@ extension AccessibilityChannel {
 
     // Replays still require a fresh physical reference. The receipt narrows it
     // to the original checked after-state and may be presented only once.
+    // Logic draws the strips again at any time, also for a mere inspection
+    // (13.0.1, LB-204): then the strip at the same place of the same whole order
+    // of names is the changed one, and the writer compares its value as ever.
     struct RoutingInverse: @unchecked Sendable {
         private static let receipts = RoutingReceipts<RoutingInverse>()
         let command: String
@@ -24,6 +27,26 @@ extension AccessibilityChannel {
         let control: AXUIElement
         var sendOrdinal: Int? = nil
         var inverseState: SendRemovalSagaAdapter.RequiredBeforeState? = nil
+        private(set) var census: (strips: [AXUIElement], labels: [String])? = nil
+
+        init(command: String, owner: AXMixerStripBinding.Binding, before: OutputAssignment?, after: OutputAssignment,
+             control: AXUIElement, sendOrdinal: Int? = nil,
+             inverseState: SendRemovalSagaAdapter.RequiredBeforeState? = nil, runtime: AXHelpers.Runtime) {
+            self.command = command; self.owner = owner; self.before = before; self.after = after
+            self.control = control; self.sendOrdinal = sendOrdinal; self.inverseState = inverseState
+            if let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: owner.mixer, runtime: runtime)?.strips {
+                let labels = AXMixerStripBinding.stripLabels(strips, runtime: runtime)
+                if labels.count == strips.count { census = (strips, labels) }
+            }
+        }
+
+        private func redrawn(as live: AXMixerStripBinding.Binding, runtime: AXHelpers.Runtime) -> Bool {
+            guard CFEqual(owner.window, live.window), owner.document.utf8.elementsEqual(live.document.utf8), let census,
+                  let place = census.strips.firstIndex(where: { CFEqual($0, owner.strip) }),
+                  let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: live.mixer, runtime: runtime)?.strips,
+                  strips.indices.contains(place), CFEqual(strips[place], live.strip) else { return false }
+            return AXMixerStripBinding.isRedraw(strips, of: census.strips, labels: census.labels, runtime: runtime)
+        }
 
         func issue() -> [String: Any] {
             var params: [String: Any] = ["inverse_id": Self.receipts.issue(self),
@@ -37,7 +60,7 @@ extension AccessibilityChannel {
                             runtime: AXHelpers.Runtime, retain: (SendRemovalSagaAdapter.RequiredBeforeState) -> Void = { _ in }) -> Bool {
             guard let id = params["inverse_id"] else { return true }
             guard let receipt = receipts.take(id), receipt.command == command, let owner,
-                  receipt.owner.matches(owner), params["allow_create_aux"] == nil,
+                  receipt.owner.matches(owner) || receipt.redrawn(as: owner, runtime: runtime), params["allow_create_aux"] == nil,
                   params["expected_current"] == receipt.after.token,
                   params["destination"] == (receipt.before?.token ?? "no_send") else { return false }
             if let ordinal = receipt.sendOrdinal {
@@ -45,6 +68,7 @@ extension AccessibilityChannel {
                 retain(state)
                 return params["send_ordinal"].flatMap(Int.init) == ordinal
             }
+            if !receipt.owner.matches(owner) { return true }
             let live = command == "set_output_verified"
                 ? AXLogicProElements.outputSlotButton(in: owner.strip, runtime: runtime)
                 : AXLogicProElements.inputSlotRead(in: owner.strip, runtime: runtime).control
@@ -3119,7 +3143,7 @@ extension AccessibilityChannel {
                 if !auxExpected, request.modeChange == nil, let old = request.expected, let new = after.assignment {
                     extras["inverse"] = RoutingInverse(command: "set_send_output_verified", owner: renewedOwner,
                         before: old, after: new, control: final.control.list, sendOrdinal: final.control.ordinal,
-                        inverseState: .init(footprint: final.slots, nonRoutingChecks: sendChecks)).issue()
+                        inverseState: .init(footprint: final.slots, nonRoutingChecks: sendChecks), runtime: runtime.ax).issue()
                 }
                 return .init(result: .success(HonestContract.encodeStateA(extras: extras)),
                     assignment: after.assignment, sendNonRoutingChecks: after.sendNonRoutingChecks,
@@ -3170,7 +3194,7 @@ extension AccessibilityChannel {
             if request.modeChange == nil, let old = request.expected, let new = request.destination {
                 extras["inverse"] = RoutingInverse(command: "set_send_output_verified", owner: physical,
                     before: old, after: new, control: finalControl.list, sendOrdinal: finalControl.ordinal,
-                    inverseState: .init(footprint: slotsAfter, nonRoutingChecks: sendChecks)).issue()
+                    inverseState: .init(footprint: slotsAfter, nonRoutingChecks: sendChecks), runtime: runtime.ax).issue()
             }
             return .init(result: .success(HonestContract.encodeStateA(extras: extras)), assignment: request.destination,
                 sendNonRoutingChecks: after.sendNonRoutingChecks)

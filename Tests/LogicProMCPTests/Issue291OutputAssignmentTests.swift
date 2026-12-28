@@ -376,6 +376,12 @@ private final class R2Fixture: @unchecked Sendable {
         replacedStrips += 1
     }
 
+    /// Logic drew the source again after its change was read back, as an inspection makes it do.
+    func redrawSource(moved: Bool = false) {
+        replaceAudioStrip(output: options.language.bus(1))
+        if moved { strips.swapAt(0, 2) }
+    }
+
     /// Not a measured host transition: these two synthetic races keep the strip count and
     /// Aux 1 receiver unchanged while invalidating the source binding acquired before the opener.
     /// This is separate from the measured post-terminal replacement and its counter above.
@@ -1165,6 +1171,23 @@ func redrawnStripKeepsItsInverse() async throws {
     let inverse = try #require(body["inverse"] as? [String: Any], "\(body)")
     #expect(inverse["command"] as? String == "set_output_verified")
     #expect((inverse["params"] as? [String: Any])?["inverse_id"] as? String != nil)
+}
+
+/// An inspection between a change and its undo draws every strip again (13.0.1, 12-28): the undo was refused.
+@Test("The inverse follows a strip drawn again at its place, and no other", arguments: ["redrawn", "moved", "neighbour"])
+func inverseFollowsARedraw(_ change: String) async throws {
+    let fixture = R2Fixture(.init())
+    let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
+    let params = try #require((body["inverse"] as? [String: Any])?["params"] as? [String: Any], "\(body)")
+    let token = try #require(params["inverse_id"] as? String)
+    fixture.redrawSource(moved: change == "moved")
+    let place = ["redrawn": 0, "moved": 2, "neighbour": 1][change]!
+    let owner = AXMixerStripBinding.Binding(window: fixture.window, mixer: fixture.mixer, strip: fixture.strips[place],
+                                            document: "file:///tmp/R2.logicx")
+    let permitted = AccessibilityChannel.RoutingInverse.permits(
+        ["inverse_id": token, "expected_current": "bus:1", "destination": "stereo_output"],
+        command: "set_output_verified", owner: owner, runtime: fixture.runtime.ax)
+    #expect(permitted == (change == "redrawn"))
 }
 
 @Test func unreadReceiverMayReturnToInputBus() async throws {
