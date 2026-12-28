@@ -14,6 +14,18 @@ import Testing
         #expect(FlexPitchLive.headerIndex([96, 96, 80], object: 96, row: 1, headerCount: 2) == nil)
     }
 
+    @Test func editorBindsByTrackNameNotLaneLabel() {
+        // Measured 13.0.1: header "Track 4 “Audio 3”", editor lane "Track 1 “Audio 1”", legend "Audio 3".
+        let headers = ["Track 1 “Audio 1”", "Track 2 “Audio 2”", "Track 4 “Audio 3”"]
+        #expect(FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: ["Audio 3", "All regions selected (1)"]))
+        // Counterexamples: the edited region lies on another track, no or two legends, a twin name among headers.
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: ["Audio 1"]))
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: []))
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: ["Audio 3", "Audio 3"]))
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers + ["Track 5 “Audio 3”"], legends: ["Audio 3"]))
+        #expect(!FlexPitchLive.editorBinds(header: "Track 4", others: ["Track 4"], legends: ["Track 4"]))
+    }
+
     @Test func flexRenderUsesObservedBounceOrigin() {
         func offset(_ origin: String?) -> Int? {
             FlexPitchTone.renderOffset(start: 103200, origin: origin, barTicks: 3840, bpm: 120)
@@ -46,7 +58,9 @@ import Testing
         }
         let measured = try #require(FlexPitchTone.measure(fixture, rate: 48000))
         #expect(abs(measured.hz - 220) < 0.1)
-        #expect(FlexPitchTone.measure(zip(a, tone(880)).map(+), rate: 48000) == nil)
+        // Changed from the fixed-signal rule: a voice an octave above shares the
+        // period, so it reads as the one note at the lower fundamental.
+        #expect(try #require(FlexPitchTone.measure(zip(a, tone(880)).map(+), rate: 48000)).hz.distance(to: 440) < 0.5)
         var seed: UInt32 = 1
         let noise = a.map { _ -> Float in
             seed = seed &* 1664525 &+ 1013904223
@@ -56,6 +70,49 @@ import Testing
                     Array(a.prefix(1000)), zip(a, noise).map({ $0 + 0.3 * $1 })] {
             #expect(FlexPitchTone.measure(bad, rate: 48000) == nil)
         }
+    }
+
+    @Test func readsGeneralMonophonicNotesWithoutOctaveErrors() throws {
+        func make(_ f: (Double) -> Double) -> [Float] { (0..<24000).map { Float(0.25 * f(Double($0) / 48000)) } }
+        func partials(_ f0: Double, _ hs: [Int]) -> [Float] {
+            let raw = make { t in hs.map { sin(2 * .pi * f0 * Double($0) * t + 0.3 * Double($0)) / Double($0) }.reduce(0, +) }
+            let peak = raw.map(abs).max() ?? 1
+            return raw.map { $0 / peak * 0.25 }
+        }
+        for hz in [82.4, 110, 220, 440, 659.255, 880, 998] {
+            let r = try #require(FlexPitchTone.measure(make { sin(2 * .pi * hz * $0) }, rate: 48000))
+            #expect(abs(r.hz - hz) < 0.1 && r.minimumFit > 0.99)
+        }
+        for hz in [110.0, 220, 440] {
+            let saw = make { 2 * (hz * $0).truncatingRemainder(dividingBy: 1) - 1 }
+            #expect(abs(try #require(FlexPitchTone.measure(saw, rate: 48000)).hz - hz) < 0.5)
+        }
+        #expect(abs(try #require(FlexPitchTone.measure(partials(220, [1, 2, 3]), rate: 48000)).hz - 220) < 0.1)
+        #expect(abs(try #require(FlexPitchTone.measure(partials(220, [1, 2]), rate: 48000)).hz - 220) < 0.1)
+        // A period without energy of its own: a chord (just and tempered fifth, fourth, thirds, also of rich
+        // voices) or a note without its fundamental. Neither may be read as a low note.
+        for other in [660.0, 659.255, 586.67, 550, 554.365, 528] {
+            #expect(FlexPitchTone.measure(make { 0.8 * sin(2 * .pi * 440 * $0) + 0.8 * sin(2 * .pi * other * $0) }, rate: 48000) == nil)
+        }
+        #expect(FlexPitchTone.measure(partials(220, [2, 3, 4, 6, 8, 9]), rate: 48000) == nil)
+        #expect(FlexPitchTone.measure(partials(220, [2, 3, 4, 5]), rate: 48000) == nil)
+        // Vibrato of 0.3% (5 cents) is one pitch; 2% and a glide are not.
+        func swept(_ depth: Double) -> [Float] {
+            var phase = 0.0
+            return (0..<24000).map { i in
+                phase += 2 * .pi * 220 * (1 + depth * sin(2 * .pi * 5.5 * Double(i) / 48000)) / 48000
+                return Float(0.25 * sin(phase))
+            }
+        }
+        #expect(FlexPitchTone.measure(swept(0.003), rate: 48000) != nil)
+        #expect(FlexPitchTone.measure(swept(0.02), rate: 48000) == nil)
+        var glide = 0.0
+        #expect(FlexPitchTone.measure(make { t in glide += 2 * .pi * 220 * pow(2, t / 6) / 48000; return sin(glide) }, rate: 48000) == nil)
+        // Two voices with unrelated fundamentals, clipping, out-of-range pitch.
+        #expect(FlexPitchTone.measure(make { 0.8 * sin(2 * .pi * 440 * $0) + 0.8 * sin(2 * .pi * 466.16 * $0) }, rate: 48000) == nil)
+        #expect(FlexPitchTone.measure(make { max(-0.3, min(0.3, 3.6 * sin(2 * .pi * 220 * $0))) * 4 / 3 }, rate: 48000) == nil)
+        #expect(FlexPitchTone.measure(make { sin(2 * .pi * 1100 * $0) }, rate: 48000) == nil)
+        #expect(FlexPitchTone.measure(make { sin(2 * .pi * 70 * $0) }, rate: 48000) == nil)
     }
 
     @Test func comparesRenderedPitchSeparatelyFromDominantBin() throws {
