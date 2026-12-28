@@ -417,7 +417,10 @@ def check_writes(it, target, rows, results, foreign_edit):
                                               confirmed=True, save=True), "wrong inverse")
         expected = [dict(r) for r in before]
         expected[target]["color"] = new
-        require(actual == expected and prior == current, "peer, routing, region or identity changed")
+        moved = [(k, *a) for k, one, two in (("before", prior, current), ("after", current, prior))
+                 for a in one if a not in two]
+        require(actual == expected and prior == current,
+                f"peer, routing, region or identity changed: tracks {[r for r in actual if r not in expected]} records {str(moved)[:1500]}")
         return actual
 
     def blocked(old, new):

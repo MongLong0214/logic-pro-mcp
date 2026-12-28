@@ -2794,31 +2794,39 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     static func proveMixerTarget(_ pair: HeldSelectionAssociation.Pair,
                                  runtime: AXLogicProElements.Runtime) async
         -> (pair: HeldSelectionAssociation.Pair?, effects: SessionPopulationObservation.UIEffects) {
-        let refused: (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) = (nil, .init())
+        func refused(_ reason: String) -> (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) {
+            var effects = SessionPopulationObservation.UIEffects()
+            effects.reason = reason
+            return (nil, effects)
+        }
         guard let held = HeldSelectionAssociation(window: pair.strip.window, logic: runtime,
             expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
-            allowsMixerGroupEntry: true, retainedMixerSource: pair.strip, requiresFrontmost: false),
-            let i = pair.track.currentIndex(in: held), let j = pair.strip.currentIndex(in: held),
-            case .observed(let child) = AXMixerStripBinding.selectedChildRead(of: held.mixer,
-                census: held.strips, runtime: runtime.ax, permittingRead: { held.permitsRead() }),
-            CFEqual(child, pair.strip.strip) == (i == held.originalIndex),
-            OperationTraceContext.canPrepareMenu else { return refused }
+            allowsMixerGroupEntry: true, retainedMixerSource: pair.strip, requiresFrontmost: false)
+        else { return refused("track_mixer_view_not_held") }
+        guard let i = pair.track.currentIndex(in: held), let j = pair.strip.currentIndex(in: held)
+        else { return refused("target_not_in_view") }
+        guard case .observed(let child) = AXMixerStripBinding.selectedChildRead(of: held.mixer,
+                census: held.strips, runtime: runtime.ax, permittingRead: { held.permitsRead() })
+        else { return refused("mixer_selection_unreadable") }
+        guard CFEqual(child, pair.strip.strip) == (i == held.originalIndex)
+        else { return refused("mixer_and_track_selection_differ") }
+        guard OperationTraceContext.canPrepareMenu else { return refused("operation_ended") }
         var names: [String] = [], labels: [String] = []
         for header in held.headers {
             guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax),
-                  !name.isEmpty else { return refused }
+                  !name.isEmpty else { return refused("track_name_unreadable") }
             names.append(name)
         }
         for strip in held.strips {
             guard case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime.ax)
-            else { return refused }
+            else { return refused("strip_name_unreadable") }
             labels.append(label)
         }
         let original = names[held.originalIndex]
         guard let start = held.strips.firstIndex(where: { CFEqual($0, child) }),
               labels[start].utf8.elementsEqual(original.utf8),
               names.filter({ $0 == original }).count == 1 || labels.filter({ $0 == original }).count > 1
-        else { return refused }
+        else { return refused("selected_strip_name_differs") }
         var candidates: [Int: Set<Int>] = [:]
         var fallback = Set<Int>()
         if i != held.originalIndex { candidates[j] = [i] }
@@ -2831,10 +2839,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             }
         }
         let regions = ControlSelection.RegionLoan()
-        guard !candidates.isEmpty, regions.observe(runtime)?.document == held.document,
+        guard !candidates.isEmpty else { return refused("no_other_strip_to_compare") }
+        guard regions.observe(runtime)?.document == held.document,
               case .observed(let current) = AXMixerStripBinding.selectedChildRead(of: held.mixer,
                 census: held.strips, runtime: runtime.ax, permittingRead: { held.permitsRead() }),
-              CFEqual(current, child), held.permitsRead(), OperationTraceContext.canPrepareMenu else { return refused }
+              CFEqual(current, child), held.permitsRead(), OperationTraceContext.canPrepareMenu else { return refused("region_selection_or_mixer_changed") }
         regions.capture(runtime)
         let cancelled = SagaAbandonFlag()
         let plan = candidates, deferred = fallback

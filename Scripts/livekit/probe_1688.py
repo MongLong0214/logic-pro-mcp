@@ -5,6 +5,7 @@ The 100x figure is the manual time needed for that speedup.
 """
 import hashlib
 from pathlib import Path
+import shutil
 import time
 
 from probe_970 import checkpoint, diagnostic, data, document, edit, require, run, saved_rows, project, snapshot, stopped
@@ -381,6 +382,16 @@ ALL = POINTS + LIVE + ("interruption",)
 def live_fixture(it, source, size):
     # Independent native inverse: ascending physical audio channels. Two interleaved
     # groups have a known lexical permutation before any live preview is requested.
+    # The recipe fixture has a region on an instrument track, and an offline delete takes empty tracks only.
+    with project(it, it.seed, "Empty"):
+        tracks = it.read_tracks()
+        it.steps([{"regions": "first"}], {})
+        require(it.read_regions_selected() == 1, "fixture region not selected")
+        it.call("edit.delete")
+        require(not it.regions() and it.read_tracks() == tracks, "fixture region not removed")
+        it.save_rail(force=True)
+        source = it.work / "Empty.logicx"
+        shutil.copytree(it.copy, source)
     rows = saved_rows(data(source))
     remove = [dict(field="track_delete", channel=r["channel"]) for r in rows if r["channel"].startswith("Inst ")]
     if remove:
