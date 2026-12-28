@@ -745,7 +745,8 @@ def handler_negative(op, reply, refused):
     if op == "project.get_regions":
         return (reply.get("state") == "C" and reply.get("operation") == "region.get_regions"
                 and reply.get("error") == "channels_exhausted"
-                and reply.get("last_error") == "Cannot locate Logic Pro main window")
+                # For a moment after the last project closed Logic still names a window, without its tracks (12-29).
+                and str(reply.get("last_error")).startswith(("Cannot locate Logic Pro main window", "Track Content group not found")))
     if reply.get("state") != "C":
         return False
     if op == "edit.read_chords":
@@ -3714,6 +3715,9 @@ RunLoop.main.run()
                 wrong.append("missing duplicate rename")
             if self.whole() != duplicates or not self.edit_undo("tracks",original,limit=2):
                 return wrong, ["duplicate fixture moved"], before, after
+            if self.read_tracks_selected() != end_view["tracks_selected"]:   # Undo of a rename selects the track it renamed
+                selected, = end_view["tracks_selected"]
+                self.call("tracks.select", {"index": selected})
             self.restore_selection(end_view)
             left = self.whole()
             if left != end_view:
