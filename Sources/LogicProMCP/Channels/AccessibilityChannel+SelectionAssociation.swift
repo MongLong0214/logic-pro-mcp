@@ -252,6 +252,18 @@ extension AccessibilityChannel {
             Log.info("Held Mixer census redrawn: count=\(strips.count), replaced=\(replaced), names and order equal", subsystem: "ax")
         }
 
+        /// With the focus on the Mixer's group the focus check asks the selected strip for its role. Closing our own Input
+        /// menu can have retired that strip, and the check then ended custody before owned() could take the new
+        /// elements over (13.0.1: every second input menu of a session). The complete proof follows in permitsRead().
+        private func adoptOwnRedraw() {
+            guard !lost, mixerGroupPath != nil, let child = expectedSelectedChild,
+                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                  AXHelpers.getRole(child, runtime: logic.ax) == nil,
+                  let live = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax)?.strips
+            else { return }
+            adoptRedrawnCensus(live, ownedPopup: nil)
+        }
+
         var hasRetiredStrips: Bool { !retiredStrips.isEmpty }
 
         /// The binding of the same held strip after an adopted redraw, or the binding itself.
@@ -1215,6 +1227,7 @@ extension AccessibilityChannel {
             // after their bookend, rather than repeating the same population census
             // twice for every caller's guarded AX read. Selection writes also
             // require the final scoped action boundary in select().
+            adoptOwnRedraw()
             guard passiveReadBegins() else { return false }
             markEntry("entry_ownership")
             guard owned() else { return false }
