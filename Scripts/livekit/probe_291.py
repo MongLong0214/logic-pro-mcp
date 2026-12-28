@@ -106,7 +106,7 @@ def settled(read, limit=6, pause=0.6):
         now, reads = read(), reads + 1
         if now == last:
             return now
-        moved = [(i, a, b) for i, (a, b) in enumerate(zip(last, now)) if a != b][:3] or [len(last), len(now)]
+        moved = [pair for pair in zip(last, now) if pair[0] != pair[1]][:3] if isinstance(now, list) else (last, now)
         last = now
     raise RuntimeError(f"the Mixer did not come to rest: {reads} reads in {time.monotonic() - start:.1f} s, last change {moved}")
 
