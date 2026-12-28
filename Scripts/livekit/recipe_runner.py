@@ -3409,8 +3409,13 @@ RunLoop.main.run()
             if ([t["name"] for t in initial] != self.read_tracks() or initial[2]["color"] != 9
                     or self.read_tracks_selected() != [2]):
                 raise RuntimeError("unexpected saved color target")
-            report, denied = self.call("project.inspect_session", {"scope":"whole_project","domains":["tracks","color"]})
-            target, = [t for t in report["tracks"]["rows"] if t["track_index"] == 2 and t["name"] == initial[2]["name"]]
+            # Within a few seconds after the project was opened again the report can say "unstable" and give no references yet.
+            for wait in (0, 1.5, 3):
+                time.sleep(wait)
+                report, denied = self.call("project.inspect_session", {"scope":"whole_project","domains":["tracks","color"]})
+                target, = [t for t in report["tracks"]["rows"] if t["track_index"] == 2 and t["name"] == initial[2]["name"]]
+                if denied or target.get("track_ref"):
+                    break
             if denied or not target.get("track_ref"):
                 raise RuntimeError("no bound color target")
             expected = [dict(t) for t in initial]
