@@ -182,12 +182,13 @@ def scroll_mixer(it, end):
 
 
 def drawn_strips(it):
-    """Every strip, after Logic has drawn the hidden ones that show no route yet (LB-204). Ends with the source in view."""
+    """Every strip, after Logic has drawn the hidden ones that show no route or no automation mode yet (LB-204; after the
+    Mixer was hidden and shown one strip of 33 read no mode, 12-29). Ends with the source in view."""
     def unread():
         generic = lambda text: it.L.matches(text, "outputPopupOutputSubmenuTitle")
         frames = [frame for _, frame, _ in graph_layout(it)]
         return [i for i, (row, frame) in enumerate(zip(it.strips(), frames)) if out_of_view(it, frame)
-                and generic((row["output"] or {}).get("text", ""))]
+                and (generic((row["output"] or {}).get("text", "")) or row.get("automation", "") is None)]
 
     before = settled(unread)
     if before:
