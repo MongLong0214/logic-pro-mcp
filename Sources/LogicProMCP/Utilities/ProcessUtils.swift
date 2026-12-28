@@ -27,6 +27,7 @@ enum ProcessUtils {
                     || ProcessUtils.logicProPIDViaProcessList() != nil
             },
             activateLogicPro: {
+                AXHelpers.trace("activate Logic")
                 guard let app = ProcessUtils.logicProApp() else {
                     return ProcessUtils.activateLogicProViaAppleScript()
                 }
