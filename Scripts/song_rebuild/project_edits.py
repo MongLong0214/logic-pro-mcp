@@ -5,8 +5,9 @@ request: {"base": sha256 of the ProjectData the caller looked at (optional),
           "edits": [{"region": "Bass Line", "bar": 17, "beat": 4, "pitch": 43, "set": {"pitch": 45, "length": 1.5}},
                     {"track": "Keys 2", "set": {"instrument": "Keys"}}]}
 Bars, beats and set are those of edits.py: wanted values, nothing relative. A request the project already holds writes nothing and says so."""
-import shutil, tempfile, hashlib, json, os, queue, struct, subprocess, sys, threading, time
+import shutil, tempfile, hashlib, json, os, plistlib, queue, re, struct, subprocess, sys, threading, time
 from pathlib import Path
+from urllib.parse import unquote
 from Scripts.score_rebuild.beat import PPQ
 from Scripts.score_rebuild.storage import require, digest, read_json, put_json
 import edits as revision
@@ -147,6 +148,80 @@ def smart_controls(payload):
     return b'NSKeyedArchiver' in payload and (b'kSavedValueFloatKey' in payload or b'IdentityIndexLookup' in payload)
 
 
+def archives(payload):
+    """(start, end, content) of every property list inside a unit."""
+    found, at = [], payload.find(b'bplist00')
+    while at >= 0:
+        for end in range(at + 40, len(payload) + 1):
+            tail = payload[end-32:end]
+            count, top, table = struct.unpack('>QQQ', tail[8:])
+            if (tail[:5] == bytes(5) and tail[6] in (1,2,3,4) and tail[7] in (1,2,4) and 0 <= top < count
+                    and table + count * tail[6] == end - 32 - at):
+                break
+        else:require(False, 'incomplete_sampler')
+        found.append((at, end, plistlib.loads(payload[at:end], fmt=plistlib.FMT_BINARY)))
+        at = payload.find(b'bplist00', end)
+    return found
+
+
+def archived(content):
+    """What a keyed archive says, whichever way its objects are shared and numbered."""
+    if '$objects' not in content:return content
+    objects = content['$objects']
+
+    def read(value, depth=0):
+        require(depth < 60, 'incomplete_sampler')
+        if isinstance(value, plistlib.UID):return read(objects[value.data], depth + 1)
+        if isinstance(value, dict):return {k: read(v, depth + 1) for k, v in value.items()}
+        if isinstance(value, list):return [read(v, depth + 1) for v in value]
+        return value
+    return read(content['$top'])
+
+
+RELISTED = {336, 342, 349, 498}         # parameter numbers 13.0.1 adds to a Sampler's list when it saves it again
+
+
+def sampler_state(payload, package):
+    """A Sampler unit without what Logic 13.0.1 writes anew when it saves an unchanged copy (LB-234): where the samples of
+    the own package stand (path, URL, bookmark), lengths, marks of the running instrument and four listed numbers."""
+    require(payload[120:128] == b'Sampler\0', 'unknown_sampler')
+
+    def own(text, slash=b'/'):
+        head, mark, rest = text.partition(slash + package.encode() + slash)
+        return b'package:/' + rest if mark else text
+
+    def relisted(raw):
+        """The list of numbers stands behind the last sample's record, in whole words, and zeros fill its place."""
+        start = max(m.end() for m in re.finditer(rb'TBOS(?=[^\0])', raw)); start += -start % 4
+        words = [raw[k:k+4] for k in range(start, len(raw), 4)]
+        listed = [k for k, w in enumerate(words) if len(w) == 4 and struct.unpack('<I', w)[0] in RELISTED]
+        kept = [w for k, w in enumerate(words) if k not in listed]
+        if listed:
+            free = next(k for k in range(listed[-1] - len(listed) + 1, len(kept)) if kept[k:k+8] == [bytes(4)] * 8)
+            kept[free:free] = [bytes(4)] * len(listed)
+        return raw[:start] + b''.join(kept)
+
+    lists, parts, at = archives(payload), [], 0
+    if not lists:return payload          # no instrument is loaded: there is no sample to stand anywhere
+    for start, end, content in lists:
+        raw = bytearray(payload[at:start])
+        require(len(raw) >= 80 and struct.unpack_from('<I', raw, len(raw)-80)[0] == end - start, 'incomplete_sampler')
+        raw[-80:-76] = bytes(4)
+        if not at:raw[76:80] = bytes(4)
+        for m in re.finditer(b'MELC', bytes(raw)):
+            raw[m.start()+16:m.start()+24], raw[m.start()+40:m.start()+44] = bytes(8), bytes(4)
+        for m in re.finditer(rb'TBOS(?=[^\0])', bytes(raw)):raw[m.start()-4] &= ~0x24
+        raw = relisted(bytes(raw)) if not at else bytes(raw).lstrip(b'\0')
+        parts.append(re.sub(rb'/[^\0]*\0+', lambda m: own(m[0].rstrip(b'\0')) + b'\0', raw))
+        content = archived(content)
+        if 'CFileRef_URL' in content:
+            content = dict(content, CFileRef_URL=own(unquote(content['CFileRef_URL']).encode()), CFileRef_Bookmark=None)
+        parts.append(repr(content).encode())
+        at = end
+    require(at == len(payload), 'incomplete_sampler')
+    return b'\n'.join(parts)
+
+
 def effects(project, donors=None, *, by_owner=False, strips=None):
     """Expected AU payload at each owner and slot, substituting only explicit donors."""
     d = data(project).read_bytes()
@@ -163,10 +238,11 @@ def effects(project, donors=None, *, by_owner=False, strips=None):
             labels[owner]=p
         if d[at:at+4]==b'UCuA' and not smart_controls(p):
             slot = d[at+14:at+20]
-            payload = hashlib.sha256(p).digest()
+            sampler = p[120:128] == b'Sampler\0'
+            payload = hashlib.sha256(sampler_state(p, Path(project).name) if sampler else p).digest()
             if by_owner:
                 result.append((slot,payload))
-            elif p[120:128]==b'Sampler\0':
+            elif sampler:
                 require(owner not in patches,'ambiguous_sampler')
                 patches[owner]=(slot,payload)
             else:result.append((slot,payload))
