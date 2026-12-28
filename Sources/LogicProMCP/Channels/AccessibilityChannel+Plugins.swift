@@ -278,12 +278,14 @@ extension AccessibilityChannel {
                   census.unreadableChildren == 0, census.strips.indices.contains(position) else { return nil }
             return census.strips
         }
-        let population = PluginDrawing.read(mixer, runtime: runtime)
+        func populationDiffers(_ why: String) { Log.info("Insert population differs: \(why)", subsystem: "ax") }
+        let population = PluginDrawing.read(mixer, runtime: runtime, onRefusal: populationDiffers)
         func samePopulation(_ current: [AXUIElement]) -> Bool {
             guard let population else { return current.elementsEqual(strips, by: { CFEqual($0, $1) }) }
             guard CFEqual(population.window, window),
                   population.drawing.elements.elementsEqual(strips, by: { CFEqual($0, $1) }),
-                  let next = population.after(position: position, slot: slotIndex, runtime: runtime),
+                  let next = population.after(position: position, slot: slotIndex, runtime: runtime,
+                                              onRefusal: populationDiffers),
                   next.drawing.elements.elementsEqual(current, by: { CFEqual($0, $1) }),
                   let name = next.chains[position][slotIndex]?.name else { return false }
             return spec.matches(name)

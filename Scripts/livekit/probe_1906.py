@@ -1384,7 +1384,7 @@ def run(args, results, *, deadline=None, watch=True):
                                      b"".join(b"MTrk" + struct.pack(">I", len(p)) + p for p in parts))
         (out / "single.mid").write_bytes(b"MThd" + struct.pack(">IHHH", 6, 0, 1, 480)
                                          + b"MTrk" + struct.pack(">I", len(parts[0])) + parts[0])
-        it.names.update(copy=str(it.copy), saved=str(out / "Saved.logicx"), midi_in=str(out / "in.mid"),
+        it.names.update(copy=str(it.copy), saved=str(out / "Saved.logicx"), second=str(out / "Second.logicx"), midi_in=str(out / "in.mid"),
                         midi_out=str(out / "out.mid"), tone=tone(out / "tone.wav", (1000, 16000)))
         opened = True
         it.open_copy()
