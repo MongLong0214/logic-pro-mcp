@@ -569,6 +569,23 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.runtime.ax.children(f.app).isEmpty)
     }
 
+    /// Read on Logic 13.0.1 with the Event List open: eight cells of its table answer AXChildren with -25200.
+    @Test(arguments: [kAXTableRole as String, kAXOutlineRole as String, kAXGroupRole as String])
+    func anUnreadableCellInATableIsNotTheArrangement(_ role: String) async throws {
+        let f = QuantizeSafetyFixture()
+        let list = f.b.element(109_700), row = f.b.element(109_701), cell = f.b.element(109_702)
+        for (element, name) in [(list, role), (row, kAXRowRole as String), (cell, kAXCellRole as String)] {
+            f.b.setRole(element, name)
+        }
+        f.b.setChildren(list, [row]); f.b.setChildren(row, [cell])
+        f.b.setChildren(f.window, f.runtime.ax.children(f.window) + [list])
+        f.failingChildren = cell
+        let result = await f.run()
+        // Anywhere else an element that does not read still stops the command.
+        #expect(result.isSuccess == (role != kAXGroupRole as String), "\(result.message)")
+        #expect(f.leafPresses == (role != kAXGroupRole as String ? 1 : 0))
+    }
+
     /// The server slept from before the menu appeared until after the deadline: the loop has ended,
     /// the menu stands open. It is ours and it is closed.
     @Test func aMenuThatAppearsDuringTheLastPauseIsClosed() async throws {
