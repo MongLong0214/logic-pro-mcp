@@ -97,7 +97,10 @@ struct PatchBrowser {
     // The More menu also contains a Name item under Show Columns.
     // Only inspect direct children of Sort By.
     enum SortError: Error { case ambiguousTarget }
-    func sort(_ more: AXUIElement, app: AXUIElement, window: AXUIElement, to desired: Sort? = nil) async throws -> Sort? {
+    /// The sort that is shown, and whether an item was pressed to come nearer to `desired` (Name when nil). Logic
+    /// builds the list and the More button anew after a press, so the caller takes both again before the next look.
+    func sort(_ more: AXUIElement, app: AXUIElement, window: AXUIElement,
+              to desired: Sort? = nil) async throws -> (found: Sort, pressed: Bool)? {
         func children(_ e: AXUIElement) -> [AXUIElement] { AXHelpers.getChildren(e, runtime: runtime) }
         let known = [AXLocalePolicy.patchBrowserName, AXLocalePolicy.patchBrowserRelevance,
                      AXLocalePolicy.patchBrowserAscending, AXLocalePolicy.patchBrowserDescending]
@@ -119,7 +122,7 @@ struct PatchBrowser {
             let mark: String? = AXHelpers.getAttribute(e, "AXMenuItemMarkChar", runtime: runtime)
             return !(mark ?? "").isEmpty
         }
-        for _ in 0..<4 {
+        do {
             let began = ProcessInfo.processInfo.systemUptime
             guard press(more) else {
                 Log.info("patch_sort more_press_failed", subsystem: "ax")
@@ -178,7 +181,7 @@ struct PatchBrowser {
                 let next = current.key != target.key ? target.key : target.direction
                 if next == nil || current == target || (desired == nil && current.key == AXLocalePolicy.patchBrowserName.canonical) {
                     guard AXHelpers.performAction(root, "AXCancel", runtime: runtime) else { return nil }
-                    return current
+                    return (current, false)
                 }
                 let candidates = items.filter { title($0) == next }
                 guard candidates.count <= 1 else {
@@ -187,15 +190,12 @@ struct PatchBrowser {
                 }
                 if let chosen = candidates.first,
                    AXHelpers.getAttribute(chosen, "AXEnabled", runtime: runtime) as Bool? == true, press(chosen) {
-                    if desired == nil { return current }
-                    try? await Task.sleep(for: .milliseconds(60))
-                    continue
+                    return (current, true)
                 }
             }
             _ = AXHelpers.performAction(root, "AXCancel", runtime: runtime)
             return nil
         }
-        return nil
     }
 
     var rows: [AXUIElement] { AXHelpers.getAttribute(table, kAXRowsAttribute as String, runtime: runtime) ?? [] }
@@ -298,7 +298,8 @@ extension AccessibilityChannel {
         ranges: PatchBrowser.Rows = .live,
         readSetting: ((String) -> String?)? = nil,
         readMixerSetting: ((String) -> String?)? = nil,
-        seconds: Double = 10
+        seconds: Double = 10,
+        rebuild: Double = 1.5
     ) async -> ChannelResult {
         let operation = "track.set_instrument"
         let started = ProcessInfo.processInfo.systemUptime
@@ -478,18 +479,32 @@ extension AccessibilityChannel {
                 return scroll.flatMap { AXHelpers.getAttribute($0, "AXVerticalScrollBar", runtime: ax) }
             }
             var bar = scrollBar()
-            /// Logic 13.0.1 builds the More button and the table anew for every category (LB-212). What was held
-            /// is dead then: take both again once two looks agree on them.
+            /// Logic 13.0.1 builds the More button and the table anew after a press on a category or a sort, about
+            /// half a second later (LB-212). Until then the old ones still answer, and afterwards they are dead: wait
+            /// for the new ones, and take them once two looks agree. An older panel keeps its table; then the wait ends.
             func renew() async -> Bool {
+                let held = table, end = ContinuousClock.now + .seconds(rebuild)
                 var last: AXUIElement?
-                return await waitForEffect(2) {
+                return await waitForEffect(rebuild + 2) {
                     guard let fresh = PatchBrowser(in: window, runtime: ax), let button = fresh.more,
                           ranges.count(fresh.table) > 0 else { last = nil; return false }
+                    if CFEqual(fresh.table, held), ContinuousClock.now < end { return false }
                     defer { last = fresh.table }
                     guard let last, CFEqual(last, fresh.table) else { return false }
                     browser = fresh; more = button; table = fresh.table; bar = scrollBar()
                     return true
                 }
+            }
+            /// Name when nil. The sort that was found first, once the wanted one reads back; nil when it does not.
+            func setSort(app: AXUIElement, to desired: PatchBrowser.Sort? = nil) async throws -> PatchBrowser.Sort? {
+                var first: PatchBrowser.Sort?
+                for _ in 0..<4 {
+                    guard let look = try await browser.sort(more, app: app, window: window, to: desired) else { return nil }
+                    first = first ?? look.found
+                    guard look.pressed else { return desired == nil ? first : look.found }
+                    guard await renew() else { return nil }
+                }
+                return nil
             }
             func position() -> NSNumber? { bar.flatMap { AXHelpers.getAttribute($0, "AXValue", runtime: ax) } }
             var offset = position()
@@ -514,7 +529,7 @@ extension AccessibilityChannel {
                 var failed: [String] = scrollUnreadable ? ["scroll_unreadable"] : []
                 if extras["replace_unrestored"] != nil { failed.append("replace") }
                 if let saved {
-                    if saved.key != AXLocalePolicy.patchBrowserName.canonical, (try? await browser.sort(more, app: app, window: window, to: saved)) != saved { failed.append("sort_or_direction") }
+                    if saved.key != AXLocalePolicy.patchBrowserName.canonical, (try? await setSort(app: app, to: saved)) != saved { failed.append("sort_or_direction") }
                 } else if !forFallback { failed.append("sort_unverified") }
                 if switched && PatchBrowser.number(category, runtime: ax) != 1 {
                     _ = browser.press(category)
@@ -571,7 +586,7 @@ extension AccessibilityChannel {
             if switched, !(await renew()) { return await stop("Instruments table unavailable") }
             mark("filters_clear")
             do {
-                saved = try await browser.sort(more, app: app, window: window)
+                saved = try await setSort(app: app)
             } catch {
                 return await stop("Ambiguous Browser sort menu", .ambiguousTargetName)
             }

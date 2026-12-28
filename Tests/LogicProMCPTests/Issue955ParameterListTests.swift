@@ -16,7 +16,7 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     let insert: String
     let parameters: [Parameter]
     private(set) var selected: Int
-    private var focused = 0
+    private(set) var focused = 0
     private(set) var page = 1
     private(set) var moves: [String] = []
     private var shown = 1
@@ -60,6 +60,9 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var silentEdit = false
     func dropAdvance() { dropPage = true }
     func ignoreNextStep() { ignoredSteps = 1 }
+    /// Logic sends the name of an insert slot only when it changes: an empty slot may never have been sent.
+    private var reportedSlots = 12
+    func reportOnlySlots(_ count: Int) { reportedSlots = count }
     func editOverlap(at index: Int = 5) { overlapEdit = index }
     func editAfterRead() { silentEdit = true }
     func resumeFeedback() { mute = false; muteAt = nil }
@@ -117,7 +120,7 @@ private actor PluginPagesSurface: OSCSurfaceLink {
         guard shown == 3 else { return }
         emit("/3/trackname", .string(tracks[selected]))
         emit("/3/track#", .string(String(selected + 1)))
-        for slot in 1...12 { emit("/3/insertname\(slot)", .string(slot == 1 ? insert : "")) }
+        for slot in 1...reportedSlots { emit("/3/insertname\(slot)", .string(slot == 1 ? insert : "")) }
         emit("/3/pluginname", .string(focused == 0 ? insert + " (s/s)" : ""))
         emit("/3/page#", .string(String(page)))
         for slot in 1...16 {
@@ -262,6 +265,15 @@ struct Issue955ParameterListTests {
         let pending = await channel.feedbackPending
         if silent { #expect(pending) } else { #expect(!pending) }
         #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("A page is refreshed over an empty slot that Logic never reported")
+    func refreshOverAnUnreportedSlot() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        await fake.reportOnlySlots(1)
+        let read = body(await listChannel(fake).execute(operation: "plugin.get_parameters_verified", params: request("Phat FX")))
+        #expect(read["state"] as? String == "A", "\(read)")
+        #expect(await fake.focused == 0)
     }
 
     /// 13.0.1 ignored one page step while it stayed in front; the page after it was never read.
