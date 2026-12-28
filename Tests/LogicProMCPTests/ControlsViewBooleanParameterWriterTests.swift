@@ -700,6 +700,39 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(fixture.builder.actionCalls.isEmpty)
     }
 
+    /// 2026-12-28, Tape Delay on 13.0.1: the table stood in the window before it had rows, and the read was refused.
+    @Test(arguments: [1, 3])
+    func aTableWithoutRowsYetIsWaitedFor(_ emptyReads: Int) {
+        let fixture = viewFixture(entry: .editor, title: "50%", behavior: .neverChanges,
+            menuRevealAfterPolls: 0, readFailure: .sliderDescription,
+            additionalSliderDescriptionFailure: true, viewSettleDelay: 0)
+        let rows: [AXUIElement] = (fixture.builder.attributeValue(fixture.controlsTable, kAXRowsAttribute as String) as? [AXUIElement]) ?? []
+        #expect(!rows.isEmpty)
+        var shown = 0
+        let result = ControlsViewBooleanParameterWriter.prepareView(
+            .controls, in: fixture.window, confirmationTimeout: 1,
+            headerBoundUndescribedView: { _ in
+                guard fixture.controlsSelections.value == 1 else { return true }
+                shown += 1
+                if shown == 1 {
+                    fixture.builder.setAttribute(fixture.controlsTable, kAXRowsAttribute as String, [AXUIElement]())
+                    fixture.builder.setChildren(fixture.controlsTable, [])
+                    fixture.builder.setChildren(fixture.window,
+                        [fixture.originalSwitcher, fixture.builder.element(916), fixture.controlsTable])
+                    fixture.builder.setAttribute(fixture.originalSwitcher, kAXTitleAttribute as String, "컨트롤")
+                } else if shown > 2 * emptyReads {
+                    fixture.builder.setAttribute(fixture.controlsTable, kAXRowsAttribute as String, rows)
+                    fixture.builder.setChildren(fixture.controlsTable, rows)
+                }
+                return true
+            }, runtime: fixture.runtime)
+        let ready: Bool
+        if case .ready = result { ready = true } else { ready = false }
+        #expect(ready, "\(result)")
+        #expect(shown > 2 * emptyReads)
+        #expect(fixture.controlsSelections.value == 1)
+    }
+
     @Test(arguments: [false, true])
     func boundViewStructuralTransitionIsUnconfirmedUntilStable(_ afterSelection: Bool) {
         let fixture = viewFixture(entry: .editor, title: "50%", behavior: .neverChanges,
