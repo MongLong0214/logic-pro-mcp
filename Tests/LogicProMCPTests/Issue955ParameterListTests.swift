@@ -55,9 +55,11 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var unreadOnSecond: String?
     func dropDisplayOnSecondPage(_ name: String) { unreadOnSecond = name }
     private var dropPage = false
+    private var ignoredSteps = 0
     private var overlapEdit: Int?
     private var silentEdit = false
     func dropAdvance() { dropPage = true }
+    func ignoreNextStep() { ignoredSteps = 1 }
     func editOverlap(at index: Int = 5) { overlapEdit = index }
     func editAfterRead() { silentEdit = true }
     func resumeFeedback() { mute = false; muteAt = nil }
@@ -189,6 +191,7 @@ private actor PluginPagesSurface: OSCSurfaceLink {
         case "/3/track-": selected = max(0, selected - 1); focused = 0; page = 1
         case "/3/page+":
             if dropPage { return true }
+            if ignoredSteps > 0 { ignoredSteps -= 1; return true }
             if let index = overlapEdit { steps[selected][index] = 7; overlapEdit = nil }
             page = min(pageCount, page + 1)
         case "/3/page-": page = max(1, page - 1)
@@ -259,6 +262,17 @@ struct Issue955ParameterListTests {
         let pending = await channel.feedbackPending
         if silent { #expect(pending) } else { #expect(!pending) }
         #expect(await fake.writes.isEmpty)
+    }
+
+    /// 13.0.1 ignored one page step while it stayed in front; the page after it was never read.
+    @Test("A page step that Logic ignores once is repeated, and every parameter is read")
+    func ignoredPageStepIsRepeated() async throws {
+        let fake = PluginPagesSurface(insert: "Phat FX", parameters: unknownPlugin)
+        let channel = listChannel(fake)
+        await fake.ignoreNextStep()
+        let read = body(await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX")))
+        #expect(read["state"] as? String == "A", "\(read)")
+        #expect(await fake.moves.filter { $0 == "/3/page+" }.count >= 2)
     }
 
     @Test("A complete read does not replay a proved round trip to its original track or page")
