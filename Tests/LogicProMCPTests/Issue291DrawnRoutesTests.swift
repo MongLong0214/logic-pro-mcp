@@ -148,6 +148,7 @@ struct Issue291DrawnRoutesTests {
         b.setRole(f.mixer, kAXLayoutAreaRole as String); b.setAttribute(f.mixer, kAXDescriptionAttribute as String, "Mixer")
         b.setChildren(toolbar, []); b.setChildren(pane, [toolbar, f.mixer])
         b.setChildren(f.window, [f.rail, pane, b.element(1_965_720), f.scroll])
+        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
         b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, pane)
         f.routingRead = { element, attribute in
             if CFEqual(element, f.app), attribute == kAXFocusedUIElementAttribute as String {
