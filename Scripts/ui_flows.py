@@ -661,6 +661,7 @@ MarkerDelete nav.delete_marker inventory.table targetRow control entry menu
 MarkerListRestoration nav.release_marker_list main focusedWindow focusedElement button
 MarkerNaming nav.rename_marker editor button bar mainBefore item field
 Mixer mixer.get_state arrangeWindow
+MixerDraw plugin.set_param_verified leaf
 MixerName mixer.get_channel_strip editor
 MixerPopup track.select button
 MixerPopup mixer.set_send_output_verified,mixer.set_input_bus_verified,mixer.set_send_mode_verified control menu found[0] item current.mixer
