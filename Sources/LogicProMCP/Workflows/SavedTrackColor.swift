@@ -87,7 +87,13 @@ enum SavedTrackColor {
             let sha = OfflineOrganize.sha256(data.bytes)
             guard let rail = names(), rail.count == rows.count, rows.indices.allSatisfy({ i in
                 rail[i]?.utf8.elementsEqual(rows[i].name.utf8) == true
-            }) else { throw Failure("rail_mismatch") }
+            }) else {
+                let live = names() ?? [:]
+                let first = rows.indices.first { live[$0]?.utf8.elementsEqual(rows[$0].name.utf8) != true }
+                Log.info("Saved rows differ from the track list: \(live.count) live, \(rows.count) saved, first at \(first ?? -1) "
+                    + "saved_unnamed=\(first.map { rows[$0].name.isEmpty } ?? false)", subsystem: "project")
+                throw Failure("rail_mismatch")
+            }
             guard names() == rail, try OfflineProjectEditor.itemID(bundle, directory: true) == bundleID,
                   try OfflineProjectEditor.projectDataURL(bundle) == url,
                   try Stamp(url) == stamp, try OfflineOrganize.sha256(Array(Data(contentsOf: url))) == sha,

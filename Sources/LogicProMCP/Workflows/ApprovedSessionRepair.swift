@@ -2670,6 +2670,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
     private var verifiedMixer: AuxBus.Drawing?
     private var createdStacks = Set<String>()
+    /// The whole list as the final layout check read it, with the rows of closed stacks.
+    private var finalStructure: TrackStackStructure?
     private var folderReceipts: [TargetReference: UUID] = [:]
 
     private struct LayoutRead {
@@ -4785,8 +4787,15 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == savedDigest,
                   await OfflineProjectEditor.Session.live(router: router).save(path) else { return "save" }
         }
+        // The visible rail leaves out the rows of a closed stack; the saved file has them all.
+        var reader = SavedTrackColor.Reader.live
+        if layoutChanged {
+            guard let entries = finalStructure?.entries else { return "layout" }
+            let names = Dictionary(uniqueKeysWithValues: entries.enumerated().map { ($0.offset, $0.element.row.name) })
+            reader = .init(document: reader.document, names: { names })
+        }
         let current: SavedTrackColor.Snapshot
-        do { current = try SavedTrackColor.Reader.live.read(path) } catch { return "saved file: \(error)" }
+        do { current = try reader.read(path) } catch { return "saved file: \(error)" }
         guard let capture = renameCapture, let issued = capture.issued else { return "capture" }
         let order = sortedOrder ?? capture.tracks.compactMap { issued.byTrackIndex[$0.id]?.rawValue }
         let originals = Dictionary(uniqueKeysWithValues: capture.tracks.compactMap { row -> (String, String)? in
@@ -4850,6 +4859,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                       fresh.routes == verifiedMixer.routes, fresh.follows(verifiedMixer) else { return unproved("mixer") }
             }
             guard await registry.currentSnapshot == snapshot else { return unproved("references") }
+            finalStructure = live.structure
             verifiedLayoutSnapshot = snapshot
             return nameGoals.map { ["target_ref": $0.reference.rawValue, "name": $0.name] }
         }
