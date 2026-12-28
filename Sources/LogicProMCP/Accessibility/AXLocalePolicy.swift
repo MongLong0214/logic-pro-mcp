@@ -4498,6 +4498,19 @@ enum AXLocalePolicy {
         ]
     )
 
+    /// The word before the ports on a strip's output slot once a physical pair is chosen: the menu entry and the new
+    /// Mixer strip say `Output 3-4`, the slot says `Out 3-4`. Read by `OutputAssignment.pairPorts(ofRuntimeLabel:)`.
+    static let outputSlotShortTitle = LabelSet(
+        canonical: "Out",
+        variants: ["출력", "アウト", "Salida", "Sortie", "In uscita", "出", "縮小"],
+        rationale: "The short form of a physical output pair on a channel strip's output slot, measured live on"
+            + " Logic Pro 13.0.1 (en) on 2026-12-29 as `Out 3-4` after Output > Output 3-4 was chosen. The other"
+            + " locales are Logic.framework's `Out` row; German and Portuguese ship the English value. Only a pair of"
+            + " ports after it is read, so the word alone never names a destination. Checked offline by"
+            + " Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Out#value"
+    )
+
     static let showMixerMenuPath = MenuPath(bar: viewMenuBar, item: showMixerMenuItem)
     static let showStepInputKeyboardMenuPath = MenuPath(
         bar: windowMenuBar,
@@ -5056,6 +5069,7 @@ enum AXLocalePolicy {
         regionHelpKeyword,
         outputPopupBusSubmenuTitle,
         outputPopupOutputSubmenuTitle,
+        outputSlotShortTitle,
         quantizeModePopupValue,
         quantizeGridWholeNote,
         quantizeGridHalfNote,

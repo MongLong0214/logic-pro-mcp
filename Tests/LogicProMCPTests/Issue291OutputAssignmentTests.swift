@@ -734,6 +734,9 @@ func outputAssignmentReadsSlotDescriptions(_ language: R2PopupLanguage) {
     #expect(OutputAssignment.observed(slotLabel: language.noOutput) == .noOutput)
     #expect(OutputAssignment.observed(slotLabel: language.bus(1)) == .bus(1))
     #expect(OutputAssignment.observed(slotLabel: language.pair34) == .physical(3, 4))
+    // 13.0.1, 12-29: the slot itself says `Out 3-4`, the menu and the new strip `Output 3-4`.
+    #expect(OutputAssignment.observed(slotLabel: "Out 3-4") == .physical(3, 4))
+    #expect(OutputAssignment.observed(slotLabel: "Out") == nil && OutputAssignment.observed(slotLabel: "Outer 3-4") == nil)
     // A mono entry is not a pair, and a submenu title alone is nothing.
     #expect(OutputAssignment.observed(slotLabel: language.monoEntries[0]) == nil)
     #expect(OutputAssignment.observed(slotLabel: language.outputSubmenu) == nil)
