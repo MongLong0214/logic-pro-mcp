@@ -424,12 +424,23 @@ extension AccessibilityChannel {
                     try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs))
                 } while Date() < end
             }
-            guard checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax)?.isEmpty == true,
-                  let windows = runtime.onScreenWindowList(),
-                  LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 else {
-                return ["popup_menu_state": popupOwned() ? "not_restored" : "custody_lost"]
+            // The choice makes Logic draw the strips again, and one read of the Mixer's children can fail meanwhile
+            // (13.0.1, 12-29: 1 of 2 changes of an input). A failed read says nothing about the menu, so it is taken
+            // again within the same limit. Only the held menu may still be there; nothing is pressed.
+            let end = Date().addingTimeInterval(waitForSelfClose ? Double(timing.popupCloseTimeoutMs) / 1_000 : 0)
+            var reread = false
+            while true {
+                let menus = checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax)
+                if menus?.isEmpty == true, let windows = runtime.onScreenWindowList(),
+                   LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 {
+                    return reread ? ["popup_menu_state": "closed"] : result
+                }
+                guard menus?.allSatisfy({ CFEqual($0, root) }) ?? true, timing.pollIntervalMs > 0,
+                      !Task.isCancelled, Date() < end else { break }
+                reread = true
+                try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs))
             }
-            return result
+            return ["popup_menu_state": popupOwned() ? "not_restored" : "custody_lost"]
         }
         func refuseAndClose(_ error: HonestContract.FailureError, _ hint: String) async -> ChannelResult {
             // The request deadline cannot revoke the exact-root dismissal.

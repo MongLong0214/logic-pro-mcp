@@ -169,6 +169,17 @@ extension AccessibilityChannel {
         return occupied.count == 1 ? occupied[0] : nil
     }
 
+    /// Where the source sat before the press, to aim the Mixer challenge after a redraw. Without it the
+    /// challenge writes the first strip that no other header claims, which can belong to another track, and
+    /// the renewal cannot prove the source. It only orders that write: every proof of the renewal still holds.
+    static func mixerAim(original: AXMixerStripBinding.Binding, population: [AXUIElement],
+                         census: [AXUIElement]) -> AXMixerStripBinding.Binding? {
+        guard census.count == population.count,
+              let index = population.firstIndex(where: { CFEqual($0, original.strip) }) else { return nil }
+        let strip = census.contains { CFEqual($0, original.strip) } ? original.strip : census[index]
+        return .init(window: original.window, mixer: original.mixer, strip: strip, document: original.document)
+    }
+
     /// A complete singleton occupied→empty transition under one owned leaf.
     /// No old slot ordinal is rebound and no inverse is inferred from this receipt.
     static func finishSendRemoval(original: AXMixerStripBinding.Binding, formats: RouteFormats?, before: [SendSlotObservation],
@@ -194,7 +205,8 @@ extension AccessibilityChannel {
         // a surviving source must still be that exact original CF/path.
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false,
-            sourceDisposition: originalCount == 1 ? .survivingOriginal : .retiredOriginal, observingPeerHeaders: [])
+            sourceDisposition: originalCount == 1 ? .survivingOriginal : .retiredOriginal, observingPeerHeaders: [],
+            prioritizingMixerStrip: mixerAim(original: original, population: population, census: census))
         extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
             "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
             "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]
@@ -257,12 +269,9 @@ extension AccessibilityChannel {
         }
         // The final peer check requires the source in its old physical slot.
         // Use that slot only to aim the Mixer challenge after a redraw.
-        guard census.count == population.count,
-              let index = population.firstIndex(where: { CFEqual($0, original.strip) }) else {
+        guard let hint = mixerAim(original: original, population: population, census: census) else {
             return uncertain("Fresh creation lost its physical source census.")
         }
-        let hint = AXMixerStripBinding.Binding(window: original.window, mixer: original.mixer,
-            strip: surviving == 1 ? original.strip : census[index], document: original.document)
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false, sourceDisposition: surviving == 0 ? .retiredOriginal : .survivingOriginal,
             observingPeerHeaders: [], prioritizingMixerStrip: hint)

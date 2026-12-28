@@ -855,7 +855,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             let logicProHasWindow = ProcessUtils.hasVisibleWindow()
             let livenessReading = Self.healthLiveness(logicLiveness())
             let logicProProjectChooserVisible = projectChooserVisible()
-            let logicProHasDocument = logicProProjectChooserVisible
+            let logicProHasDocument = logicProProjectChooserVisible || !logicObservation.running
                 ? false
                 : await cache.getHasDocument()
             let health = HealthResponse(

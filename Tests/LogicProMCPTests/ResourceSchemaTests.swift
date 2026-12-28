@@ -537,6 +537,22 @@ func testHealthResponseProcessFields() async {
     #expect((uptimeSec ?? -1) >= 0)
 }
 
+/// 13.0.1, 12-29: with Logic stopped, health said `logic_pro_running: false` and `logic_pro_has_document: true`.
+@Test(processInspectionUnavailableInSandbox)
+func testHealthOfAStoppedLogicHasNoDocument() async throws {
+    let result = await SystemDispatcher.handle(
+        command: "health", params: [:], router: ChannelRouter(), cache: StateCache(),
+        logicHealthObservation: {
+            .init(running: false, version: "unknown", bundleID: "unknown", variant: .unknown, uiLocale: "unknown",
+                  processMetadataResolved: false, variants: [])
+        },
+        projectChooserVisible: { false }
+    )
+    let json = try #require(sharedJSONObject(toolText(result)))
+    #expect(json["logic_pro_running"] as? Bool == false)
+    #expect(json["logic_pro_has_document"] as? Bool == false)
+}
+
 @Test(processInspectionUnavailableInSandbox)
 func testHealthResponseIncludesExactProjectChooserObservation() async throws {
     let cache = StateCache()
