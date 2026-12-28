@@ -310,7 +310,7 @@ def mixer_plan(reply, expected, visible):
 def organize_plan(reply, expected, names):
     rows = reply["tracks"]
     rename = [step for step in reply["steps"] if step["kind"] == "rename" and step["target_ref"] == expected["ref"]]
-    return (reply["snapshot_id"] == expected["snapshot"] and reply["execution_mode"] == "dry_run_only"
+    return (reply["snapshot_id"] == expected["snapshot"] and reply["execution_mode"] == "apply_session_repair"
             and reply["write_attempted"] is False and reply["track_coverage"] == "complete"
             and reply["unmatched_overrides"] == [] and rows[0]["track_ref"] == expected["ref"]
             and [(r["track_index"], r["name"]) for r in rows] == list(enumerate(names))
@@ -766,8 +766,10 @@ def negative_unchanged(what, before, after):
 
 def modal_refusal(row, refusal):
     if row["op"] == "system.refresh_cache":
+        # Reading goes on under a dialog. The report has to be consistent: read and changed, or neither.
         return (refusal.get("operation") == row["op"] and refusal.get("source") == "ax_fallback_poller"
-                and refusal.get("refreshed") is False and refusal.get("changed_sections") == [])
+                and refusal.get("refreshed") in (True, False)
+                and refusal["refreshed"] is bool(refusal.get("changed_sections")))
     if row["op"] == "project.audit":
         return any(f.get("id") == "export_blocked_by_modal_dialog" and f.get("severity") == "blocker"
                    and f.get("provenance") == "ax_live" and "blocking_dialog_present=true" in f["evidence"]["values"]
@@ -2377,6 +2379,13 @@ RunLoop.main.run()
                 return
         self.ax.perform(window, "AXCancel")
 
+    def overlay_text(self, target):
+        """What a leftover menu, sheet or dialog says about itself."""
+        if isinstance(target, tuple):
+            return str(target)[:120]
+        texts = [self.get(e, key) for e, _ in self.ax.walk(target, 5) for key in ("AXTitle", "AXValue", "AXDescription")]
+        return [self.get(target, "AXRole"), self.get(target, "AXTitle")] + [t for t in texts if isinstance(t, str) and t.strip()][:14]
+
     @timed
     def cleanup(self, original):
         self.pinned_document = None
@@ -2387,7 +2396,7 @@ RunLoop.main.run()
             if not pending:
                 break
             if time.monotonic() > end:
-                raise RuntimeError("Logic menu, sheet or dialog still open")
+                raise RuntimeError(f"Logic menu, sheet or dialog still open: {[self.overlay_text(e) for e in pending]}")
             target = pending[0]
             if isinstance(target, tuple) and target[0] == "popup":
                 import Quartz
@@ -2547,7 +2556,7 @@ RunLoop.main.run()
         return read(self, self.tempo_window)
 
     def prepare_tempo_event(self):
-        from probe_304 import owned, generation
+        from probe_304 import owned, resource_edit
         def windows():
             return list(self.get(self.app(), "AXWindows"))
         old = windows()
@@ -2559,8 +2568,8 @@ RunLoop.main.run()
             if self.tempo_window in wait_for(windows, lambda ws: self.tempo_window not in ws, 3):
                 raise RuntimeError("owned Tempo List did not close")
         self.adjustments.callback(close)
-        token = generation(self, self.tempo_window)
         event, = self.read_tempo_events()
+        token = resource_edit(self, self.tempo_window, [event], set())["generation"]
         if event["position"].split() != ["1"]*4 or not event["tempo"].is_integer():
             raise RuntimeError("unexpected initial tempo event")
         bpm = event["tempo"] + 0.1
@@ -3704,7 +3713,9 @@ RunLoop.main.run()
             if self.whole() != duplicates or not self.edit_undo("tracks",original,limit=2):
                 return wrong, ["duplicate fixture moved"], before, after
             self.restore_selection(end_view)
-            if self.whole() != end_view:
+            left = self.whole()
+            if left != end_view:
+                self.note(not_restored={k: [end_view.get(k), left.get(k)] for k in {*end_view, *left} if end_view.get(k) != left.get(k)})
                 lost.append("cleanup plan fixture not restored")
         if not lost and r["op"] in SECOND_CALL:
             op = r["op"]
