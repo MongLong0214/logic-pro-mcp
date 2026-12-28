@@ -37,7 +37,7 @@ enum RaumMix {
     static let build = "sha256:3b892e9f7376b81564bff6ec2360a20a9911303a3e318727586f6071d870fe15"
 
     static let buildEvidence = "Registered AU aufx/Ni$Q/-NI- and installed Raum 1.3.7 bundle and SHA-256 agree. Logic does not expose the loaded binary of this insert."
-    static let mappedBuildEvidence = "The AU registry has no entry. The installed Raum 1.3.7 bundle and SHA-256 agree, and the process that owns the plug-in window maps that exact file (device and inode)."
+    static let mappedBuildEvidence = "The AU registry has no entry. The installed Raum 1.3.7 bundle and SHA-256 agree, and the Audio Unit processes of this Logic map that exact file (device and inode) and no other build."
 
     /// Which proof established the running build. The registry answers first; the mapped file decides only
     /// when the registry has no entry for the unit. The Info.plist alone is never a proof.
@@ -155,6 +155,38 @@ enum RaumMix {
         return nil
     }
 
+    /// Logic 13.0.1 draws the Controls view itself and runs the unit in Apple's AUHostingServiceXPC_arrow
+    /// (12-28). When Logic owns the view, every such host this Logic answers for counts, and Logic too.
+    static func hostedFiles(_ owner: pid_t, hosts: (pid_t) -> [pid_t]?, read: MappedFileReader) -> [MappedFile]? {
+        guard let hosts = hosts(owner) else { return nil }
+        var found = Set<MappedFile>()
+        for pid in [owner] + hosts {
+            guard let files = read(pid) else { return nil }
+            found.formUnion(files)
+        }
+        return Array(found)
+    }
+
+    static func isUnitHost(_ path: String) -> Bool {
+        path.hasPrefix("/System/Library/") && path.contains("/AUHostingService")
+    }
+
+    static func liveUnitHosts(_ logic: pid_t) -> [pid_t]? {
+        let capacity = proc_listallpids(nil, 0)
+        guard capacity > 0 else { return nil }
+        var pids = [pid_t](repeating: 0, count: Int(capacity) + 64)
+        let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+        guard count > 0, Int(count) < pids.count else { return nil }
+        return pids.prefix(Int(count)).filter { pid in
+            guard pid > 0, pid != logic, let path = TCCResponsibility.executablePath(of: pid), isUnitHost(path) else { return false }
+            return TCCResponsibility.responsiblePID(for: pid) == logic
+        }
+    }
+
+    static func liveHostedFiles(_ owner: pid_t) -> [MappedFile]? {
+        hostedFiles(owner, hosts: liveUnitHosts, read: liveMappedFiles)
+    }
+
     /// Installed bundles (system and user) whose Info.plist declares aufx/Ni$Q/-NI-.
     static func liveDeclaringBundles() -> Int {
         let roots = ["/Library/Audio/Plug-Ins/Components",
@@ -171,9 +203,9 @@ enum RaumMix {
     }
 
     // Logic owns its Controls view. The PID binds the physical AX endpoints; the installed bundle and either
-    // the registry or the file mapped by that PID establish the build.
+    // the registry or the file its Audio Unit processes map establish the build.
     static func host(of window: AXUIElement, table: AXUIElement, slider: AXUIElement,
-                     registration: Registration, mapped: MappedFileReader = RaumMix.liveMappedFiles,
+                     registration: Registration, mapped: MappedFileReader = RaumMix.liveHostedFiles,
                      declaringBundles: () -> Int = RaumMix.liveDeclaringBundles) -> Result<Host, Failure> {
         let unconfirmed = Failure(reason: "registered_build_or_controls_owner_unconfirmed")
         switch registration {
@@ -187,7 +219,7 @@ enum RaumMix {
         if owner != logic {
             guard TCCResponsibility.responsiblePID(for: owner) == logic,
                   let path = TCCResponsibility.executablePath(of: owner),
-                  path.hasPrefix("/System/Library/"), path.contains("/AUHostingService") else { return .failure(unconfirmed) }
+                  isUnitHost(path) else { return .failure(unconfirmed) }
         }
         let bundle = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/Components/Raum.component")
         let contents = bundle.appendingPathComponent("Contents")
