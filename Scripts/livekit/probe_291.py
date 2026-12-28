@@ -27,6 +27,7 @@ POINTS = ("population32", "input-change", "input-restore", "receiver-graph",
           "send-add-inverse", "send-recreate", "send-change", "send-graph", "send-restore", "send-remove",
           "sidechain-change", "sidechain-restore", "cancel", "physical-output",
           "physical-restore", "unreadable-after", "cleanup")
+TAIL = POINTS[POINTS.index("send-remove"):]
 
 # What a slot is called before Logic has drawn its strip (LB-204).
 GENERIC_SLOTS = ("audioPluginSlotLabel", "unassignedInputSlotLabel", "outputPopupOutputSubmenuTitle", "sendButtonPlaceholder")
@@ -97,15 +98,17 @@ def layout_kept(before, after, effects):
 
 
 def settled(read, limit=6, pause=0.6):
-    """The first reading that two reads, a pause apart, agree on."""
-    end, last = time.monotonic() + limit, read()
-    while time.monotonic() < end:
+    """The first reading that two reads, a pause apart, agree on. One read of a large Mixer can take longer than the
+    whole limit, so four are always taken."""
+    start, last, reads = time.monotonic(), read(), 1
+    while reads < 4 or time.monotonic() - start < limit:
         time.sleep(pause)
-        now = read()
+        now, reads = read(), reads + 1
         if now == last:
             return now
+        moved = [(i, a, b) for i, (a, b) in enumerate(zip(last, now)) if a != b][:3] or [len(last), len(now)]
         last = now
-    raise RuntimeError("the Mixer did not come to rest")
+    raise RuntimeError(f"the Mixer did not come to rest: {reads} reads in {time.monotonic() - start:.1f} s, last change {moved}")
 
 
 def population_changes(before, after, undrawn, hidden=()):
@@ -598,33 +601,35 @@ def exercise(it, results, info):
     it.note(saved_selection=it.read_tracks_selected())
     require(select_track(it, info["source"]) == visible_source and it.read_tracks() == tracks,
             "hidden rail changed during source selection")
-    # Selecting a track redraws its strip; for a moment it shows no slots.
-    original, hidden = settled(it.strips), outside_view(it)
-    report = inspect_graph(it, "population32")
-    rows = report["strips"]["rows"]
-    after = settled(it.strips)
-    changes = population_changes(original, after, lambda text: any(it.L.matches(text, key) for key in GENERIC_SLOTS), hidden)
-    it.note(population_changes=changes, hidden=sorted(hidden), highlighted=[mark for _, _, mark in graph_layout(it)].index(True))
-    require(it.read_tracks() == tracks and not changes
-            and sorted(r["name"] for r in rows) == sorted(r["name"] for r in original),
-            f"hidden Mixer population changed: {changes}")
-    for name in info["hidden"]:
-        graph_reference(rows, name)
-    shared = saved[info["shared_indices"][0]]
-    aliases = [r["mixer_strip_ref"] for r in report["associations"]["rows"]
-               if tracks[r["track_index"]] == shared]
-    # Pairing tracks with strips is #965 and #2012. Here a pair that is reported must be right, and one left out admitted.
-    require(set(aliases) <= {graph_reference(rows, shared)}
-            and (len(aliases) == 2 or report["associations"]["coverage"] == "partial"), [shared, aliases])
-    for name, number in info["returns"].items():
-        # Before the inspection these strips can be undrawn and show nothing, so read them after it.
-        shown = [r["input"] for r in after if r["name"] == name]
-        require(shown == [dict(kind="bus", number=number)], [name, "strip", shown])
-        edges = [e for e in report["routing"]["edges"] if e["kind"] == "inputAssignment"]
-        require(graph_reference(rows, name) in [e["destination"] for e in edges if e["source"] == f"bus_{number}"],
-                [name, "edges", [e["source"] for e in edges], [r.get("input") for r in rows if r.get("name") == name]])
+    if not it.tail:
+        # Selecting a track redraws its strip; for a moment it shows no slots.
+        original, hidden = settled(it.strips), outside_view(it)
+        report = inspect_graph(it, "population32")
+        rows = report["strips"]["rows"]
+        after = settled(it.strips)
+        changes = population_changes(original, after, lambda text: any(it.L.matches(text, key) for key in GENERIC_SLOTS), hidden)
+        it.note(population_changes=changes, hidden=sorted(hidden), highlighted=[mark for _, _, mark in graph_layout(it)].index(True))
+        require(it.read_tracks() == tracks and not changes
+                and sorted(r["name"] for r in rows) == sorted(r["name"] for r in original),
+                f"hidden Mixer population changed: {changes}")
+        for name in info["hidden"]:
+            graph_reference(rows, name)
+        shared = saved[info["shared_indices"][0]]
+        aliases = [r["mixer_strip_ref"] for r in report["associations"]["rows"]
+                   if tracks[r["track_index"]] == shared]
+        # Pairing tracks with strips is #965 and #2012. Here a pair that is reported must be right, and one left out admitted.
+        require(set(aliases) <= {graph_reference(rows, shared)}
+                and (len(aliases) == 2 or report["associations"]["coverage"] == "partial"), [shared, aliases])
+        for name, number in info["returns"].items():
+            # Before the inspection these strips can be undrawn and show nothing, so read them after it.
+            shown = [r["input"] for r in after if r["name"] == name]
+            require(shown == [dict(kind="bus", number=number)], [name, "strip", shown])
+            edges = [e for e in report["routing"]["edges"] if e["kind"] == "inputAssignment"]
+            require(graph_reference(rows, name) in [e["destination"] for e in edges if e["source"] == f"bus_{number}"],
+                    [name, "edges", [e["source"] for e in edges], [r.get("input") for r in rows if r.get("name") == name]])
     tracks = reveal_headers(it, saved)
-    check("population32", tracks == saved, [visible, tracks])
+    if not it.tail:
+        check("population32", tracks == saved, [visible, tracks])
     source, peer = (tracks.index(info[key]) for key in ("source", "peer"))
     it.names.update(track0=info["source"], track1=info["peer"])
     select_mode(it, "mixerPresentationAll")
@@ -639,43 +644,44 @@ def exercise(it, results, info):
     prepare_peer_input(it, tracks.index(it.names["track1"]))
     it.names["track1"] = info["peer"]
     prepare_peer_input(it, peer)
-    inverse = write("input-change", "set_input_bus_verified", dict(target_ref=reference(peer),
-                    replace_existing=True, expected_current=BUS, destination=OTHER),
-                    lambda: it.read_strip(1, "input"), OTHER)
-    replay("input-restore", inverse, "set_input_bus_verified", peer, lambda: it.read_strip(1, "input"), BUS)
-    reveal_headers(it, info["visible"], show=False)
-    graph("receiver-graph")
-    reveal_headers(it, saved)
-    inverse = route("bus-output", STEREO, BUS)
-    graph("bus-graph")
-    replay("bus-restore", inverse, "set_output_verified", source, lambda: output(it), STEREO)
+    if not it.tail:
+        inverse = write("input-change", "set_input_bus_verified", dict(target_ref=reference(peer),
+                        replace_existing=True, expected_current=BUS, destination=OTHER),
+                        lambda: it.read_strip(1, "input"), OTHER)
+        replay("input-restore", inverse, "set_input_bus_verified", peer, lambda: it.read_strip(1, "input"), BUS)
+        reveal_headers(it, info["visible"], show=False)
+        graph("receiver-graph")
+        reveal_headers(it, saved)
+        inverse = route("bus-output", STEREO, BUS)
+        graph("bus-graph")
+        replay("bus-restore", inverse, "set_output_verified", source, lambda: output(it), STEREO)
 
-    def setup_output(old, new):
+        def setup_output(old, new):
+            ref = reference(source)
+            owned(it)
+            result, refused = it.call("mixer.set_output_verified", dict(target_ref=ref, expected_current=old, destination=new))
+            require(not refused and result.get("state") == "A" and output(it) == new, [result.get("error"), output(it)])
+            return result.get("inverse")
+
+        third = dict(kind="bus", number=info["buses"][0])
+        require(third not in (BUS, STEREO), third)
+        stale = setup_output(STEREO, BUS)
+        setup_output(BUS, third)
+        replay("foreign-edit", stale, "set_output_verified", source, lambda: output(it), third, stale=True)
+        setup_output(third, STEREO)
+
+        created = send("send-add", EMPTY, STEREO)
+        replay("send-add-inverse", created, "set_send_output_verified", source, lambda: empty_sends(it), [])
+        # Changing a destination can retire a created control. Exercise the creation
+        # inverse before separately exercising destination replacement.
+        send("send-recreate", EMPTY, STEREO)
+        changed = send("send-change", STEREO, BUS)
+        graph("send-graph")
+        replay("send-restore", changed, "set_send_output_verified", source,
+               lambda: it.read_strip(0, "sends"), [[STEREO, False]])
         ref = reference(source)
-        owned(it)
-        result, refused = it.call("mixer.set_output_verified", dict(target_ref=ref, expected_current=old, destination=new))
-        require(not refused and result.get("state") == "A" and output(it) == new, [result.get("error"), output(it)])
-        return result.get("inverse")
-
-    third = dict(kind="bus", number=info["buses"][0])
-    require(third not in (BUS, STEREO), third)
-    stale = setup_output(STEREO, BUS)
-    setup_output(BUS, third)
-    replay("foreign-edit", stale, "set_output_verified", source, lambda: output(it), third, stale=True)
-    setup_output(third, STEREO)
-
-    created = send("send-add", EMPTY, STEREO)
-    replay("send-add-inverse", created, "set_send_output_verified", source, lambda: empty_sends(it), [])
-    # Changing a destination can retire a created control. Exercise the creation
-    # inverse before separately exercising destination replacement.
-    send("send-recreate", EMPTY, STEREO)
-    changed = send("send-change", STEREO, BUS)
-    graph("send-graph")
-    replay("send-restore", changed, "set_send_output_verified", source,
-           lambda: it.read_strip(0, "sends"), [[STEREO, False]])
-    ref = reference(source)
-    write("send-remove", "set_send_output_verified", dict(target_ref=ref, ordinal=send_ordinal(it, it.send_slots),
-          expected_current=STEREO, replace_existing=True, destination=EMPTY), lambda: empty_sends(it), [])
+        write("send-remove", "set_send_output_verified", dict(target_ref=ref, ordinal=send_ordinal(it, it.send_slots),
+              expected_current=STEREO, replace_existing=True, destination=EMPTY), lambda: empty_sends(it), [])
 
     results["send-remove"] = "removal compensation pending"
     inserts = it.read_strip(0, "inserts")
@@ -833,6 +839,7 @@ def main():
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--session", type=Path, help="session_build cache directory")
+    parser.add_argument("--tail", action="store_true", help="only the points from the side chain on")
     args = parser.parse_args()
     results = {}
     failure = "not reached"
@@ -851,6 +858,7 @@ def main():
 
         args.out.mkdir(parents=True)
         it = RoutingLive(args.binary, args.out, False)
+        it.tail = args.tail
         require(it.L.logic_pid() and it.osa("get count of documents") == "0", "need empty running Logic")
         it.start()
         folder = args.out.resolve() / "fixture"
@@ -913,15 +921,16 @@ def main():
             results["cleanup"] = location(error)
         signal.alarm(0)
     passed = 0
-    for point in POINTS:
+    points = [p for p in POINTS if not args.tail or p in TAIL]
+    for point in points:
         problem = results.get(point, failure)
         if problem is None:
             passed += 1
             print("PASS", point)
         else:
             print("FAIL", point, " ".join(problem.split())[:350])
-    print(f"RESULT {passed}/{len(POINTS)}")
-    return int(passed != len(POINTS))
+    print(f"RESULT {passed}/{len(points)}")
+    return int(passed != len(points))
 
 
 if __name__ == "__main__":
