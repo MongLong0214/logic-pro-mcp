@@ -1679,6 +1679,22 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(await f.verify(2) == .verified)
     }
 
+    /// 13.0.1, 12-28: the refusal said only that the selections could not be verified.
+    @Test(arguments: [true, false])
+    func aRefusalNamesTheSwitchedOffStripType(_ off: Bool) async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2, filtersOff: off ? [7] : [])
+        f.version = "13.0.1"
+        let result = await f.publicSelect(0)
+        guard off else { #expect(channelResultIsVerified(result)); return }
+        let body = try #require(decodedJSONObject(result.message))
+        #expect(body["error"] as? String == "selection_not_exclusive")
+        #expect(body["mixer_refusal"] as? String == "mixer_type_filter_off")
+        let hint = try #require(body["hint"] as? String)
+        #expect(hint.contains("Switch every type on"))
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(f.events.isEmpty)
+    }
+
     /// After the write, only the SAME retained header counts: a new element in its row does not.
     /// The original strip is written back, and the attempt is still a failure.
     @Test func aRecycledTargetRowIsNotTakenForTheRetainedHeader() async {
