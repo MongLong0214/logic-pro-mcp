@@ -244,7 +244,8 @@ struct Issue1688RecreatedStripIdentityTests {
 
     /// #971, Logic 13.0.1, 12-28: reading an Input menu made Logic replace 28 of 37 strip elements.
     /// The names came from the inspection; two of the strips share one name.
-    @Test(arguments: ["redrawn", "unnamed_custody", "renamed", "removed", "added", "moved", "document"])
+    @Test(arguments: ["redrawn", "unnamed_custody", "renamed", "removed", "added", "moved", "document",
+                      "not_our_menu", "before_our_press"])
     func onlyTheSameStripsDrawnAgainKeepTheHeldProof(change: String) throws {
         let f = try Self.railFocusedFixture()
         defer { f.removeBundle() }
@@ -256,6 +257,10 @@ struct Issue1688RecreatedStripIdentityTests {
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "project.apply_session_repair"))
         defer { gate.release(claim) }
+        // A redraw between a write and its reading is an exact copy too; only its cause differs.
+        let menu = AccessibilityChannel.OwnInputMenu()
+        if change != "before_our_press" { menu.press() }
+        try AccessibilityChannel.$ownInputMenu.withValue(change == "not_our_menu" ? nil : menu) {
         try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
             ownsGate: { gate.stillOwns(claim) })) {
             let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
@@ -303,6 +308,7 @@ struct Issue1688RecreatedStripIdentityTests {
                 #expect(held.readOriginalMixerIndex(for: binding(live[4])) == 4)
             }
         }
+        }
     }
 
     /// #971: between two complete proofs one Help read asks for this witness, not for a census.
@@ -335,13 +341,17 @@ struct Issue1688RecreatedStripIdentityTests {
 
     /// #971, 13.0.1, 12-28 02:55 and 02:56: closing a receiver's Input menu replaced 28 and 29 of
     /// 37 strips, once the receiver among them. Everything built on the old elements follows once.
-    @Test(arguments: ["redrawn", "menu_open", "twice_without_proof", "renamed"])
+    @Test(arguments: ["redrawn", "menu_open", "twice_without_proof", "renamed", "not_our_menu"])
     func aRenewalFollowsOneProvedRedraw(change: String) throws {
         let f = try Self.railFocusedFixture()
         defer { f.removeBundle() }
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "project.apply_session_repair"))
         defer { gate.release(claim) }
+        // A redraw between a write and its reading is an exact copy too; only its cause differs.
+        let menu = AccessibilityChannel.OwnInputMenu()
+        if change != "before_our_press" { menu.press() }
+        try AccessibilityChannel.$ownInputMenu.withValue(change == "not_our_menu" ? nil : menu) {
         try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
             ownsGate: { gate.stillOwns(claim) })) {
             let logic = f.logic()
@@ -395,6 +405,7 @@ struct Issue1688RecreatedStripIdentityTests {
             #expect(next.original.matches(source.strip) && next.pair.track.matches(source.track))
             #expect(CFEqual(scope.successor(of: binding(f.strips[5])).strip, live[5]))
             #expect(next.current(runtime: logic) === next)
+        }
         }
     }
 }

@@ -224,10 +224,12 @@ extension AccessibilityChannel {
         // strips, and reads the document again after them. A strip binding held outside
         // keeps its retired element, so it still has to be renewed before any use:
         // see successor(of:) and OriginalHeaderSourceRenewal.current(runtime:).
-        // One redraw per complete proof, and none while a menu is still open.
+        // One redraw per complete proof, only the one our own Input reading caused, and none
+        // while its menu is still open.
         private var redrawAwaitsProof = false
         private func adoptRedrawnCensus(_ current: [AXUIElement], ownedPopup: AXUIElement?) {
             guard let censusLabels, !redrawAwaitsProof, ownedPopup == nil,
+                  AccessibilityChannel.ownInputMenu?.pressed == true,
                   AccessibilityChannel.checkedOutputPopupMenus(in: mixer, runtime: logic.ax)?.isEmpty == true,
                   logic.onScreenWindowList().map({ LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 }) == true,
                   AXMixerStripBinding.isRedraw(current, of: strips, labels: censusLabels,

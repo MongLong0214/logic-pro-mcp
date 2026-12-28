@@ -919,6 +919,18 @@ extension AccessibilityChannel {
         return (slots, control)
     }
 
+    /// One checked Input reading. Opening and closing its menu makes Logic draw strips again, so
+    /// from the press to the return a held census may bind the same strips' new elements. The
+    /// elements of any other redraw look the same: nothing but its cause tells it from another
+    /// writer's change, so outside this reading, above all after a write, it stays a refusal.
+    final class OwnInputMenu: @unchecked Sendable {
+        private let lock = NSLock()
+        private var open = false
+        var pressed: Bool { lock.withLock { open } }
+        func press() { lock.withLock { open = true } }
+    }
+    @TaskLocal static var ownInputMenu: OwnInputMenu?
+
     /// Typed input evidence from the same owned reader, never from a wire receipt.
     static func getInputBusObservation(runtime: AXLogicProElements.Runtime,
         timing: OutputAssignmentTiming? = nil,
@@ -931,15 +943,17 @@ extension AccessibilityChannel {
         readingOriginalScope: HeldSelectionAssociation? = nil,
         recoveringRetiredFocusFrom focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil
     ) async -> CheckedOutputReading {
-        await getCheckedRoutingDestination(params: [:], sendOrdinal: nil, inputBusOnly: true,
-            runtime: runtime, timing: timing, restoringMixerGeometry: restoringMixerGeometry,
-            observingPopupFocus: observingPopupFocus,
-            observingRenewedFocus: observingRenewedFocus,
-            requiringOriginalInputControl: requiringOriginalInputControl,
-            refreshingOriginalSourceAfterCleanup: refreshingOriginalSourceAfterCleanup,
-            observingPeerHeaders: observingPeerHeaders,
-            readingOriginalScope: readingOriginalScope,
-            recoveringRetiredFocusFrom: focusBaseline)
+        await $ownInputMenu.withValue(OwnInputMenu()) {
+            await getCheckedRoutingDestination(params: [:], sendOrdinal: nil, inputBusOnly: true,
+                runtime: runtime, timing: timing, restoringMixerGeometry: restoringMixerGeometry,
+                observingPopupFocus: observingPopupFocus,
+                observingRenewedFocus: observingRenewedFocus,
+                requiringOriginalInputControl: requiringOriginalInputControl,
+                refreshingOriginalSourceAfterCleanup: refreshingOriginalSourceAfterCleanup,
+                observingPeerHeaders: observingPeerHeaders,
+                readingOriginalScope: readingOriginalScope,
+                recoveringRetiredFocusFrom: focusBaseline)
+        }
     }
 
     static func getCheckedInputObservation(runtime: AXLogicProElements.Runtime,
@@ -952,14 +966,16 @@ extension AccessibilityChannel {
         readingOriginalScope: HeldSelectionAssociation? = nil,
         recoveringRetiredFocusFrom focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil
     ) async -> CheckedOutputReading {
-        await getCheckedRoutingDestination(params: [:], sendOrdinal: nil, inputBusOnly: true,
-            includingNonBusInputs: true, runtime: runtime, timing: timing,
-            restoringMixerGeometry: restoringMixerGeometry,
-            observingPopupFocus: observingPopupFocus, observingRenewedFocus: observingRenewedFocus,
-            refreshingOriginalSourceAfterCleanup: refreshingOriginalSourceAfterCleanup,
-            observingPeerHeaders: observingPeerHeaders,
-            readingOriginalScope: readingOriginalScope,
-            recoveringRetiredFocusFrom: focusBaseline)
+        await $ownInputMenu.withValue(OwnInputMenu()) {
+            await getCheckedRoutingDestination(params: [:], sendOrdinal: nil, inputBusOnly: true,
+                includingNonBusInputs: true, runtime: runtime, timing: timing,
+                restoringMixerGeometry: restoringMixerGeometry,
+                observingPopupFocus: observingPopupFocus, observingRenewedFocus: observingRenewedFocus,
+                refreshingOriginalSourceAfterCleanup: refreshingOriginalSourceAfterCleanup,
+                observingPeerHeaders: observingPeerHeaders,
+                readingOriginalScope: readingOriginalScope,
+                recoveringRetiredFocusFrom: focusBaseline)
+        }
     }
 
     /// Shares the exact owned reader; wire receipt decoding never supplies graph identity.
@@ -1538,6 +1554,7 @@ extension AccessibilityChannel {
         #if FAULT_TEST_SEAM
         if sendReplacement != nil { OperationTraceContext.traceMenuProbe("send_open") }
         #endif
+        if inputBusOnly { ownInputMenu?.press() }
         let press = AXHelpers.performActionResult(slot, kAXPressAction as String, runtime: runtime.ax)
         #if FAULT_TEST_SEAM
         if sendReplacement != nil { OperationTraceContext.traceMenuProbe("send_open_return") }
