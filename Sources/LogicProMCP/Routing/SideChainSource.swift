@@ -43,6 +43,25 @@ enum SideChainSource: Equatable, Sendable {
         }
     }
 
+    /// Whether the pop-up's caption is the menu's entry `title`, such as "Vox (Audio 1)  (Audio 1)": the whole entry, its
+    /// name or a part in brackets, or its beginning cut short with an ellipsis. "Vox 1" is not "Vox 10 (Audio 10)".
+    static func caption(_ caption: String, names title: String) -> Bool {
+        guard !caption.isEmpty else { return false }
+        if caption.hasSuffix("…") {
+            let head = caption.dropLast().trimmingCharacters(in: .whitespaces)
+            return !head.isEmpty && title.hasPrefix(head)
+        }
+        var from = title.startIndex
+        while let found = title.range(of: caption, range: from..<title.endIndex) {
+            let before = title[..<found.lowerBound], after = title[found.upperBound...]
+            if before.isEmpty || before.hasSuffix("("), after.isEmpty || after.hasPrefix(")") || after.hasPrefix(" (") || after.hasPrefix("  (") {
+                return true
+            }
+            from = title.index(after: found.lowerBound)
+        }
+        return false
+    }
+
     static func parse(_ value: Value) -> (value: SideChainSource?, problem: String?) {
         guard let object = value.objectValue, let kind = object["kind"]?.stringValue else { return (nil, "expected \(shape)") }
         let fields = Set(object.keys).subtracting(["kind"])
