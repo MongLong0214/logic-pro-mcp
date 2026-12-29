@@ -2581,10 +2581,17 @@ extension AccessibilityChannel {
                 guard (0...1).contains(value) else { return nil }
                 return b.with(value: value)
             }
+            let wayBack = inferredHorizontal()
+            if onlyLeaf == nil, original.horizontal == nil, wayBack == nil, !landed(final) {
+                let ends = [firstEnd, final].map { end in
+                    "x=\(end?.frames.first?.minX.description ?? "unread") bar=\(end?.horizontal?.value.description ?? "unread")"
+                }
+                Log.info("Owned Mixer way back unknown: \(ends.joined(separator: ", "))", subsystem: "ax")
+            }
             // Scroll To may also reset the omitted native vertical bar.
             // Restore Y first so an owned two-axis displacement can then restore X.
             for horizontal in [false, true] {
-                let beforePosition = horizontal ? (original.horizontal ?? inferredHorizontal()) : original.vertical
+                let beforePosition = horizontal ? (original.horizontal ?? wayBack) : original.vertical
                 let afterPosition = horizontal ? final.horizontal : final.vertical
                 guard let before = beforePosition, let after = afterPosition,
                       before.value != after.value else { continue }
