@@ -177,7 +177,7 @@ extension AccessibilityChannel {
     /// precision Logic exposes. Never assume a meter or a number of ticks per division.
     private static func placementFailure(
         _ command: RegionEditCommand, before: RegionScene, after: RegionScene,
-        playhead: [Int]?, copied: [RegionScene.Region]?, extras: inout [String: Any]
+        playhead: [Int]?, selectedTracks: [Int]?, copied: [RegionScene.Region]?, extras: inout [String: Any]
     ) -> HonestContract.UncertainReason? {
         typealias Located = (region: RegionScene.Region, span: RegionSpan)
         func locate(_ regions: [RegionScene.Region]) -> [Located]? {
@@ -190,6 +190,8 @@ extension AccessibilityChannel {
         }
         func text(_ parts: [Int]) -> String { parts.map(String.init).joined(separator: ".") }
         func distance(_ a: [Int], _ b: [Int]) -> [Int] { zip(a, b).map { $0 - $1 } }
+        // Bars can be counted without the meter only between places at the same beat, division and tick.
+        func sameBeat(_ a: [Int], _ b: [Int]) -> Bool { a.dropFirst().elementsEqual(b.dropFirst()) }
         if let playhead { extras["playhead"] = text(playhead) }
         guard var added = locate(RegionScene.subtract(before.regions, from: after.regions)),
               let earliest = added.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) })
@@ -204,22 +206,38 @@ extension AccessibilityChannel {
             guard let copied else { return nil }
             guard copied.count == added.count else { return .readbackMismatch }
             guard let originals = locate(copied),
-                  let origin = originals.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) })
+                  let origin = originals.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) }),
+                  originals.count == 1 || sameBeat(origin, earliest)
             else { return .readbackUnavailable }
+            // Measured on 13.0.1 (2026-12-29): regions of one track go to the selected track, regions of several
+            // tracks go to the tracks they were copied from, whatever is selected.
+            var target: Int?
+            if Set(copied.map(\.track)).count == 1 {
+                guard let selectedTracks, selectedTracks.count == 1 else { return .readbackUnavailable }
+                target = selectedTracks[0]
+            }
             for old in originals {
                 guard let i = added.firstIndex(where: { new in
-                    old.region.track == new.region.track && old.region.name == new.region.name
+                    (target ?? old.region.track) == new.region.track && old.region.name == new.region.name
                         && distance(old.span.start, origin) == distance(new.span.start, earliest)
                         && distance(old.span.end, origin) == distance(new.span.end, earliest)
                 }) else { return .readbackMismatch }
                 added.remove(at: i)
             }
         case .duplicate:
-            guard before.selected.count == 1, let old = regionSpan(fromHelp: before.selected[0].help)
-            else { return .readbackUnavailable }
-            let new = added[0].span
-            guard new.start == old.end, distance(new.end, new.start) == distance(old.end, old.start)
-            else { return .readbackMismatch }
+            // Measured on 13.0.1 (2026-12-29): every copy moves by the length of the whole selection.
+            guard let originals = locate(before.selected),
+                  let start = originals.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) }),
+                  let end = originals.map({ $0.span.end }).max(by: { $0.lexicographicallyPrecedes($1) }),
+                  originals.count == 1 || sameBeat(start, end) else { return .readbackUnavailable }
+            let shift = distance(end, start)
+            for old in originals {
+                guard let i = added.firstIndex(where: { new in
+                    old.region.track == new.region.track && distance(new.span.start, old.span.start) == shift
+                        && distance(new.span.end, new.span.start) == distance(old.span.end, old.span.start)
+                }) else { return .readbackMismatch }
+                added.remove(at: i)
+            }
         case .join:
             guard let originals = locate(before.selected),
                   let start = originals.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) }),
@@ -445,6 +463,7 @@ extension AccessibilityChannel {
         }
         if let (error, hint) = move?.refusal(before, in: window, runtime) { return refuse(error, hint) }
         let playhead = command == .paste || command == .split ? editPlayhead(runtime) : nil
+        let selectedTracks = command == .paste ? AXLogicProElements.selectedTrackIndices(runtime: runtime) : nil
         // Reading every region takes time, and the menu item acts on the pane that has the focus now.
         guard tracksAreaHasFocus(tracksArea, runtime) else {
             return refuse(.unsupportedState, "the focus left the Tracks area while the regions were read")
@@ -472,7 +491,7 @@ extension AccessibilityChannel {
         if landed, let after {
             if command == .copy { regionClipboard.remember(before.selected, count: copyCount) }
             if [.paste, .split, .join, .duplicate].contains(command) {
-                if let reason = placementFailure(command, before: before, after: after, playhead: playhead,
+                if let reason = placementFailure(command, before: before, after: after, playhead: playhead, selectedTracks: selectedTracks,
                     copied: regionClipboard.regions(at: clipboard), extras: &extras) {
                     extras["safe_to_retry"] = false
                     return .success(HonestContract.encodeStateB(reason: reason, extras: extras))
