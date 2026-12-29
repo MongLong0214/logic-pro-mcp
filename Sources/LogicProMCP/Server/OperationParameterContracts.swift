@@ -439,9 +439,10 @@ extension OperationRegistry {
             // logic_tracks
             "tracks.set_color_verified": .init(params: [
                 "target_ref": .enforced(.string, .string("trk_00000000-0000-0000-0000-000000000002")),
+                "colors": .enforced(.array, .array([.object(["target_ref": .string("trk_1"), "color": .int(73), "expected_before": .int(81)])])),
                 "project_ref": projectRef, "color": index(73), "expected_before": index(81),
                 "confirmed": .enforced(.boolean, .bool(true)), "save": .enforced(.boolean, .bool(true)),
-            ], required: [["target_ref"], ["color"], ["expected_before"], ["confirmed"], ["save"]]),
+            ], required: [["target_ref+color+expected_before", "colors"], ["confirmed"], ["save"]]),
             "tracks.select": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "name": .unconstrained("read as text, and not read at all when an index is given", sample: .string("Track 1")),
@@ -502,7 +503,9 @@ extension OperationRegistry {
                 "confirmed": .unconstrained("read only after expected_order resolves to live tracks"),
             ], required: [["criterion"], ["expected_order"]]),
             "tracks.stack": .init(params: [
-                "action": .enforced(.string, .string("read"), allowed: ["read", "create", "flatten"]),
+                "action": .enforced(.string, .string("read"), allowed: ["read", "create", "flatten", "move"]),
+                "name": .enforced(.string, .string("Vocals")),
+                "after_index": index(0), "confirmed": .enforced(.boolean, .bool(true)),
                 "kind": .enforced(.string, .string("folder"), allowed: ["folder", "summing"]),
                 "indices": .enforced(.array, .array([.int(0), .int(1)])),
                 "stack_index": index(0),

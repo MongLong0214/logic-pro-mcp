@@ -55,6 +55,8 @@ import Testing
         var zeroControls: String?        // this stack header exposes no channel controls
         var unreadControls: String?      // a child role of this row does not read
         var noEffectOnce: String?        // the first press of this stack's switch does nothing
+        var playing = false
+        func stopped() -> Bool { !playing }
         var log: [String] = []
 
         init(_ names: [String]) {
@@ -757,19 +759,143 @@ import Testing
 
     // MARK: Review #1734 blockers
 
-    @Test("STACK-1: create and flatten refuse names that occur twice, before any change")
-    func ambiguousNamesRefused() throws {
+    @Test func membershipOrderAndRollback() throws {
+        let logic = FakeLogic(["X", "A", "B", "C", "D"])
+        #expect(TrackStackEngine.create(logic, kind: .folder, indices: [1, 2]).isSuccess)
+        let structure = try TrackStackEngine.readStructure(logic).get()
+        func change(_ positions: [Int], adding: Bool = true) -> TrackStackEngine.FolderChange? {
+            TrackStackEngine.folderChange(in: structure, header: 1, positions: positions, adding: adding,
+                stopped: true, color: 45, automation: .read, hasPoints: false)
+        }
+        let addition = try #require(change([5, 4]))
+        #expect(addition.members == [2, 3, 4, 5])
+        #expect(change([0])?.members == [0, 2, 3])
+        let already = try #require(change([2]))
+        #expect(already.unchanged)
+        let removal = try #require(change([2], adding: false))
+        #expect(removal.order == [0, 3, 2, 4, 5])
+        #expect(removal.recovery(from: removal.order) == [[0, 2]])
+        #expect(change([2, 3], adding: false) == nil)
+        #expect(change([5], adding: false) == nil)
+    }
+
+    @Test func membershipNeedsAReadableUnautomatedFolder() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        #expect(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
+        let structure = try TrackStackEngine.readStructure(logic).get()
+        func allowed(_ s: TrackStackStructure, stopped: Bool = true, color: Int? = 45,
+                     mode: AutomationMode? = .read, points: Bool? = false) -> Bool {
+            TrackStackEngine.folderChange(in: s, header: 0, positions: [3], adding: true, stopped: stopped,
+                                         color: color, automation: mode, hasPoints: points) != nil
+        }
+        #expect(allowed(structure))
+        #expect(!allowed(structure, stopped: false))
+        #expect(!allowed(structure, mode: .touch))
+        #expect(!allowed(structure, mode: nil))
+        #expect(!allowed(structure, points: true))
+        #expect(!allowed(structure, points: nil))
+        #expect(!allowed(structure, color: nil))
+        var s = structure
+        s.entries[0].row.levelDB = nil
+        #expect(!allowed(s))
+        s = structure
+        s.entries[3].parent = 2
+        #expect(!allowed(s))
+        s = structure
+        s.entries[1].row.isStackHeader = true
+        #expect(!allowed(s))
+        s = structure
+        s.stacks[0].kind = .summing
+        #expect(!allowed(s))
+    }
+
+    @Test(arguments: [true, false])
+    func namingAStack(accepted: Bool) async throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1], name: "").isSuccess)
+        #expect(logic.log.isEmpty)
+        let result = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1], name: "보컬")
+        let named = await TrackStackEngine.nameCreated(result, on: logic, name: "보컬") { index, name in
+            if accepted { logic.visible[index].name = name }
+            return accepted
+        }
+        #expect(Self.json(named)["state"] as? String == (accepted ? "A" : "B"))
+        if !accepted { #expect(Self.json(named)["reason"] as? String == "stack_not_named") }
+        #expect(logic.visible[0].name == (accepted ? "보컬" : "Sub 1"))
+        #expect(TrackStackEngine.flatten(logic, index: 0).isSuccess)
+    }
+
+    @Test func everyOrderWithFixedFirst() throws {
+        let start = Array(0..<5)
+        func visit(_ prefix: [Int], _ remaining: [Int]) throws {
+            if !remaining.isEmpty {
+                for i in remaining { try visit(prefix + [i], remaining.filter { $0 != i }) }
+                return
+            }
+            let passes = try #require(TrackStackEngine.passes(from: start, to: prefix))
+            #expect(passes.count <= 4)
+            var order = start
+            for pass in passes {
+                #expect(order.filter(pass.contains) == pass)
+                order = TrackStackEngine.gathered(order, pass: pass)
+            }
+            #expect(order == prefix)
+        }
+        try visit([0], [1, 2, 3, 4])
+        #expect(TrackStackEngine.passes(from: [0, 1], to: [1, 0]) == nil)
+        #expect(TrackStackEngine.moving(start, indices: [4, 2], after: 0) == [0, 2, 4, 1, 3])
+    }
+
+    @Test func moveAndRestore() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let order = [0, 1, 3, 2]
+        for expected in [["A", "B", "D", "C"], ["A", "B", "C", "D"]] {
+            let rows = try #require(logic.rows())
+            let moved = TrackStackEngine.move(logic, from: rows, to: order)
+            #expect(channelResultIsVerified(moved))
+            #expect(logic.visible.map(\.name) == expected)
+        }
+    }
+
+    @Test func stopInsidePass() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let rows = try #require(logic.rows())
+        logic.playing = true
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
+        #expect(!TrackStackEngine.move(logic, from: rows, to: [0, 1, 3, 2]).isSuccess)
+        #expect(logic.log.isEmpty)
+        logic.playing = false
+        let result = TrackStackEngine.move(logic, from: rows, to: [0, 1, 3, 2]) { logic.node("Sub 1") == nil }
+        #expect(Self.json(result)["remaining_folder"] as? String == "Sub 1")
+        logic.playing = true
+        #expect(!TrackStackEngine.flatten(logic, index: 1).isSuccess)
+    }
+
+    @Test(arguments: [[0, 2], [0, 1], [1, 3]])
+    func twinsByPosition(indices: [Int]) throws {
+        let logic = FakeLogic(["X", "B", "X", "C"])
+        let original = logic.visible
+        #expect(TrackStackEngine.create(logic, kind: .folder, indices: indices).isSuccess)
+        let header = try #require(logic.node("Sub 1"))
+        #expect(header.children.map(ObjectIdentifier.init) == indices.map { ObjectIdentifier(original[$0]) })
+        #expect(TrackStackEngine.flatten(logic, index: indices[0]).isSuccess)
+        let order = Array(0..<indices[0]) + indices + (indices[0]..<4).filter { !indices.contains($0) }
+        #expect(logic.visible.map(ObjectIdentifier.init) == order.map { ObjectIdentifier(original[$0]) })
+    }
+
+    @Test func orderedTwinsNeedTheMatchingMixerChild() {
+        typealias Held = AccessibilityChannel.HeldSelectionAssociation
+        let headers = ["X", "X", "Y"]
+        #expect(Held.reportMatches(headers: headers, strips: headers, mode: "tracks", selected: 1, child: 1,
+                                   ordered: true) == [0: 0, 1: 1, 2: 2])
+        #expect(Held.reportMatches(headers: headers, strips: headers, mode: "tracks", selected: 1, child: 0,
+                                   ordered: true) == nil)
+    }
+
+    @Test func unreadTwinRefused() {
         let logic = FakeLogic(["X", "B", "X"])
-        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [2, 1]))
-        #expect(body["reason"] as? String == "ambiguous_track_names")
-        #expect(!(try #require(body["write_attempted"] as? Bool)))
-        let other = FakeLogic(["A", "B", "C"])
-        _ = TrackStackEngine.create(other, kind: .folder, indices: [0, 1])   // Sub 1 > A, B ; C
-        other.node("C")!.name = "A"                                          // now A occurs twice
-        other.log.removeAll()
-        let flat = Self.json(TrackStackEngine.flatten(other, index: 0))
-        #expect(flat["reason"] as? String == "ambiguous_track_names")
-        #expect(other.log.isEmpty)
+        logic.unknownHeader = "X"
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
         #expect(logic.log.isEmpty)
     }
 

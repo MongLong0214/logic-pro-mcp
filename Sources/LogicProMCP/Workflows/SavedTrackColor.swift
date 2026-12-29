@@ -44,15 +44,28 @@ enum SavedTrackColor {
         let sha: String
         let rows: [OfflineOrganize.Row]
 
+        let visible: [Int]
+        let rail: [SavedTrackRail.Row]
+
+        func hidden(_ reading: Reading) -> Bool {
+            guard let id = reading.row_uuid else { return false }
+            return rows.enumerated().contains { !visible.contains($0.offset) && Data($0.element.rowID).base64EncodedString() == id }
+        }
+
         func reading(_ index: Int) -> Reading {
+            guard visible.indices.contains(index) else { return .unknown("row_missing") }
+            return savedReading(visible[index])
+        }
+
+        func savedReading(_ index: Int) -> Reading {
             guard rows.indices.contains(index) else { return .unknown("row_missing") }
             let row = rows[index]
-            guard let label = row.channel, let uuid = row.uuid, let color = row.color,
+            guard let label = row.channel, let uuid = row.uuid, uuid.contains(where: { $0 != 0 }), let color = row.color,
                   data.routedChannels().filter({ $0.own == uuid }).count == 1,
                   row.rowID.contains(where: { $0 != 0 }),
-                  rows.filter({ $0.rowID == row.rowID || $0.uuid == uuid || $0.name == row.name }).count == 1,
+                  rows.filter({ $0.rowID == row.rowID || $0.uuid == uuid }).count == 1,
                   let object = try? data.trackObject(forChannel: label), object.uuid == uuid,
-                  object.name == row.name, object.colour == color else { return .unknown("ambiguous_track_object") }
+                  object.name?.utf8.elementsEqual(row.name.utf8) == true, object.colour == color else { return .unknown("ambiguous_track_object") }
             return Reading(known: true, source: "saved_project", palette_index: color, strip: label,
                            object_uuid: Data(uuid).base64EncodedString(), row_uuid: Data(row.rowID).base64EncodedString())
         }
@@ -60,7 +73,7 @@ enum SavedTrackColor {
 
     struct Reader: Sendable {
         let document: @Sendable () -> (path: String, modified: Bool)?
-        let names: @Sendable () -> [Int: String]?
+        let headers: @Sendable () -> [SavedTrackRail.Row]?
 
         func check(_ path: String, dirty: Bool = false) throws {
             guard let observed = document() else { throw Failure("modified_unreadable") }
@@ -85,22 +98,18 @@ enum SavedTrackColor {
             }
             let rows = try OfflineOrganize.rows(data)
             let sha = OfflineOrganize.sha256(data.bytes)
-            guard let rail = names(), rail.count == rows.count, rows.indices.allSatisfy({ i in
-                rail[i]?.utf8.elementsEqual(rows[i].name.utf8) == true
-            }) else {
-                let live = names() ?? [:]
-                let first = rows.indices.first { live[$0]?.utf8.elementsEqual(rows[$0].name.utf8) != true }
-                Log.info("Saved rows differ from the track list: \(live.count) live, \(rows.count) saved, first at \(first ?? -1) "
-                    + "saved_unnamed=\(first.map { rows[$0].name.isEmpty } ?? false)", subsystem: "project")
+            let layout = SavedTrackRail.layout(data.arrangeRows(run))
+            guard let rail = headers(), let visible = SavedTrackRail.visibleRows(saved: layout, live: rail) else {
                 throw Failure("rail_mismatch")
             }
-            guard names() == rail, try OfflineProjectEditor.itemID(bundle, directory: true) == bundleID,
+            guard let again = headers(), again == rail, SavedTrackRail.visibleRows(saved: layout, live: again) == visible,
+                  try OfflineProjectEditor.itemID(bundle, directory: true) == bundleID,
                   try OfflineProjectEditor.projectDataURL(bundle) == url,
                   try Stamp(url) == stamp, try OfflineOrganize.sha256(Array(Data(contentsOf: url))) == sha,
                   try Stamp(url) == stamp else { throw Failure("project_moved") }
             try check(path)
             guard try Stamp(url) == stamp else { throw Failure("project_moved") }
-            return Snapshot(data: data, bundleID: bundleID, stamp: stamp, sha: sha, rows: rows)
+            return Snapshot(data: data, bundleID: bundleID, stamp: stamp, sha: sha, rows: rows, visible: visible, rail: rail)
         }
 
         static let live = Reader(document: {
@@ -126,7 +135,17 @@ enum SavedTrackColor {
             var path = String(fields[1])
             if path.hasSuffix("/") { path.removeLast() }
             return (path, modified)
-        }, names: { AXLogicProElements.trackNames() })
+        }, headers: {
+            let headers = AXLogicProElements.allTrackHeaders()
+            var rows: [SavedTrackRail.Row] = []
+            for header in headers {
+                guard !AXHelpers.walkStopped,
+                      case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: .production) else { return nil }
+                let stack = AXValueExtractors.extractTrackStackState(from: header)
+                rows.append(.init(name: name, isStackHeader: stack.isStackHeader, collapsed: stack.collapsed))
+            }
+            return AXHelpers.walkStopped ? nil : rows
+        })
     }
 
     // Compare the projected edit with the reopened bytes. Region placements
@@ -145,15 +164,20 @@ enum SavedTrackColor {
 
     /// What else than the colour differs between the two saved states, by name.
     static func difference(_ before: Snapshot, _ after: Snapshot, index: Int, color: Int) throws -> String? {
-        let original = before.reading(index), current = after.reading(index)
-        guard before.bundleID == after.bundleID, before.rows.count == after.rows.count,
-              zip(before.rows, after.rows).allSatisfy({ $0.rowID == $1.rowID && $0.uuid == $1.uuid }),
-              original.known, current.known, original.object_uuid == current.object_uuid,
-              original.row_uuid == current.row_uuid,
-              let channel = original.strip, channel == current.strip else { return "track_identity" }
-        guard current.palette_index == color else { return "color_not_applied" }
+        try difference(before, after, colors: [index: color])
+    }
+
+    static func difference(_ before: Snapshot, _ after: Snapshot, colors: [Int: Int]) throws -> String? {
+        guard before.bundleID == after.bundleID, before.visible == after.visible, before.rail == after.rail,
+              before.rows.count == after.rows.count,
+              zip(before.rows, after.rows).allSatisfy({ $0.rowID == $1.rowID && $0.uuid == $1.uuid }) else { return "track_identity" }
         var expected = before.data
-        try expected.setTrackColour(channel, color)
+        for (index, color) in colors {
+            let original = before.reading(index), current = after.reading(index)
+            guard original.known, current.known, let channel = original.strip, channel == current.strip else { return "track_identity" }
+            guard current.palette_index == color else { return "color_not_applied" }
+            if original.palette_index != color { try expected.setTrackColour(channel, color) }
+        }
         func inventory(_ d: LogicProjectData) -> [(kind: String, bytes: Data)] {
             var items = d.trackObjects().map { o in
                 (kind: "track_object", bytes: Data(o.uuid + [UInt8(o.colour)] + Array((o.name ?? "").utf8)))
@@ -203,7 +227,7 @@ enum SavedTrackColor {
 extension SavedTrackColor {
     struct Writer {
         let reader: Reader
-        let select: @Sendable () async -> Bool
+        let select: @Sendable ([Int]) async -> Bool
         let selected: @Sendable () -> [Int]?
         let press: (Int, () throws -> Void, () -> Void) throws -> Void
         let save: @Sendable (String) async -> Bool
@@ -216,58 +240,102 @@ extension SavedTrackColor {
             let reason: String
             let observed: Int?
             var digest: String? = nil
+            var observations: [Int: Int] = [:]
+            var invalid: [Int] = []
+            var saves = 0
+            var lastSelection: [Int] = []
+        }
+
+        struct Entry: Sendable {
+            let index: Int
+            let name: String
+            let binding: Reading
+            let expected: Int
+            let color: Int
         }
 
         func apply(path: String, index: Int, name: String, binding: Reading, expected: Int, color: Int, expectedDigest: String? = nil) async -> Outcome {
-            var attempted = false
-            var observed: Int?
+            await apply(path: path, entries: [.init(index: index, name: name, binding: binding, expected: expected, color: color)],
+                        expectedDigest: expectedDigest)
+        }
+
+        func apply(path: String, entries: [Entry], expectedDigest: String? = nil) async -> Outcome {
+            var attempted = false, saves = 0
+            var observations: [Int: Int] = [:], invalid: [Int] = [], selection: [Int] = []
+            func result(_ verified: Bool, _ reason: String, digest: String? = nil) -> Outcome {
+                Outcome(verified: verified, attempted: attempted, reason: reason,
+                    observed: entries.first.flatMap { observations[$0.index] }, digest: digest,
+                    observations: observations, invalid: invalid, saves: saves, lastSelection: selection)
+            }
             do {
+                guard !entries.isEmpty else { throw Failure("invalid_count") }
                 let before = try reader.read(path)
                 guard expectedDigest == nil || expectedDigest == before.sha else { throw Failure("project_moved") }
-                let target = before.reading(index)
-                guard binding.known, target.known, target.object_uuid == binding.object_uuid,
-                      target.row_uuid == binding.row_uuid, target.strip == binding.strip,
-                      before.rows[index].name.utf8.elementsEqual(name.utf8) else { throw Failure("target_changed") }
-                observed = target.palette_index
-                guard observed == expected else { throw Failure("expected_before_mismatch") }
-                guard SavedTrackColor.palettePosition(color) != nil, SavedTrackColor.palettePosition(expected) != nil, color != expected else {
-                    throw Failure("need_distinct_palette_indices")
+                var colors: [Int: Int] = [:], groups: [Int: [Int]] = [:]
+                var problem: String?
+                for (position, entry) in entries.enumerated() {
+                    let index = entry.index, binding = entry.binding, target = before.reading(index)
+                    observations[index] = target.palette_index
+                    if before.hidden(binding) { problem = "Open the stack" }
+                    else if !binding.known || !target.known || target.object_uuid != binding.object_uuid ||
+                        target.row_uuid != binding.row_uuid || target.strip != binding.strip ||
+                        !before.rail[index].name.utf8.elementsEqual(entry.name.utf8) { problem = "target_changed" }
+                    else if target.palette_index != entry.expected { problem = "expected_before_mismatch" }
+                    else if colors[index] != nil || palettePosition(entry.color) == nil || palettePosition(entry.expected) == nil {
+                        problem = "invalid_color_entry"
+                    } else {
+                        colors[index] = entry.color
+                        if entry.expected != entry.color { groups[entry.color, default: []].append(index) }
+                        continue
+                    }
+                    invalid.append(position)
                 }
-                guard !Task.isCancelled, await select() else { throw Failure("selection_failed") }
-                // The palette colours the selected regions, of whatever track, and then not the track (13.0.1).
-                guard let cleared = clearRegions() else { throw Failure("region_selection_not_cleared") }
-                if cleared {
-                    guard !Task.isCancelled, await select(), clearRegions() == false else { throw Failure("selection_failed") }
-                }
-                func unchanged() throws {
+                if let problem { throw Failure(problem) }
+                if groups.isEmpty { return result(true, "saved_project", digest: before.sha) }
+                func unchanged(_ wanted: [Int]) throws {
                     let file = try OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path))
-                    guard !Task.isCancelled, reader.names()?[index]?.utf8.elementsEqual(name.utf8) == true,
+                    guard !Task.isCancelled, reader.headers() == before.rail,
                           try OfflineProjectEditor.itemID(URL(fileURLWithPath: path), directory: true) == before.bundleID,
                           try Stamp(file) == before.stamp,
                           try OfflineOrganize.sha256(Array(Data(contentsOf: file))) == before.sha,
-                          try Stamp(file) == before.stamp, selected() == [index] else { throw Failure("selection_or_file_changed") }
+                          try Stamp(file) == before.stamp, selected() == wanted else { throw Failure("selection_or_file_changed") }
                 }
-                try unchanged()
-                try reader.check(path)
-                try press(color, {
-                    try reader.check(path)
-                    try unchanged()
-                }, {
-                    attempted = true
-                    observed = nil
-                })
-                try unchanged()
-                try reader.check(path, dirty: true)
+                for color in groups.keys.sorted() {
+                    guard let wanted = groups[color]?.sorted() else { throw Failure("invalid_color_entry") }
+                    try Task.checkCancellation()
+                    try reader.check(path, dirty: attempted)
+                    if !selection.isEmpty { try unchanged(selection) }
+                    guard await select(wanted) else { throw Failure("selection_failed") }
+                    selection = wanted
+                    guard let cleared = clearRegions() else { throw Failure("region_selection_not_cleared") }
+                    if cleared {
+                        guard !Task.isCancelled, await select(wanted), clearRegions() == false else { throw Failure("selection_failed") }
+                    }
+                    try unchanged(wanted)
+                    try press(color, {
+                        try reader.check(path, dirty: attempted)
+                        try unchanged(wanted)
+                    }, {
+                        attempted = true
+                        for index in wanted { observations[index] = nil }
+                    })
+                    try unchanged(wanted)
+                    try reader.check(path, dirty: true)
+                }
                 try Task.checkCancellation()
+                saves += 1
                 guard await save(path) else { throw Failure("save_unconfirmed") }
                 let after = try reader.read(path)
-                observed = after.reading(index).palette_index
-                if let changed = try difference(before, after, index: index, color: color) {
+                for index in colors.keys {
+                    let reading = after.reading(index)
+                    observations[index] = reading.row_uuid == before.reading(index).row_uuid ? reading.palette_index : nil
+                }
+                if let changed = try difference(before, after, colors: colors) {
                     throw Failure("saved_inventory_mismatch: " + changed)
                 }
-                return Outcome(verified: true, attempted: true, reason: "saved_project", observed: observed, digest: after.sha)
+                return result(true, "saved_project", digest: after.sha)
             } catch {
-                return Outcome(verified: false, attempted: attempted, reason: String(describing: error), observed: observed)
+                return result(false, String(describing: error))
             }
         }
     }

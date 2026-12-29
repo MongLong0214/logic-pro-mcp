@@ -1703,11 +1703,13 @@ enum SessionPopulationObservation {
                 guard !moved, capture.freshPopulation?.stable == true, !capture.projectFileNotBound,
                       let path = capture.project.filePath else { throw SavedTrackColor.Failure("unbound_or_moved") }
                 let saved = try colorReader.read(path)
-                guard saved.rows.count == allRows.count, allRows.enumerated().allSatisfy({ index, row in
-                    row.trackIndex == index && row.name.utf8.elementsEqual(saved.rows[index].name.utf8)
+                let unfolded = saved.rows.count == allRows.count
+                let indices = unfolded ? Array(saved.rows.indices) : saved.visible
+                guard indices.count == allRows.count, allRows.enumerated().allSatisfy({ index, row in
+                    row.trackIndex == index && row.name.utf8.elementsEqual(saved.rows[indices[index]].name.utf8)
                 }) else { throw SavedTrackColor.Failure("rail_mismatch") }
                 for i in tracks.rows.indices {
-                    tracks.rows[i].color = saved.reading(tracks.rows[i].trackIndex)
+                    tracks.rows[i].color = saved.savedReading(indices[tracks.rows[i].trackIndex])
                 }
             } catch {
                 for i in tracks.rows.indices { tracks.rows[i].color = .unknown(String(describing: error)) }

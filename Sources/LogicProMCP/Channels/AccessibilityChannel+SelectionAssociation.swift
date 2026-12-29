@@ -3641,19 +3641,25 @@ extension AccessibilityChannel {
             guard population.mixerPresentation?.mode == "tracks", let tracks = population.tracks,
                   population.fileTrackCount == tracks.count, population.trackGap == nil,
                   let rows = population.strips, rows.count >= tracks.count,
-                  Set(rows.compactMap(\.name)).count == rows.count,
+                  rows.allSatisfy({ $0.name?.isEmpty == false }),
                   tracks.indices.allSatisfy({ i in
                       tracks[i].isStackHeader == false && tracks[i].name.utf8.elementsEqual((rows[i].name ?? "").utf8)
-                  }), let pairs = reportPairs(population), pairs.count == tracks.count else { return nil }
+                  }), let pairs = reportPairs(population, ordered: true), pairs.count == tracks.count else { return nil }
             return pairs.map { Pair(track: $0.track, strip: $0.strip, source: "held_unique_order_selected_child") }
         }
 
         // Bracketed and shared labels are nominations only. A public report
         // takes just the unique anchors, then challenges unresolved children.
         static func reportMatches(headers: [String], strips: [String], mode: String,
-                                  selected: Int, child: Int, navigating: Bool = false, anchorsOnly: Bool = false) -> [Int: Int]? {
+                                  selected: Int, child: Int, navigating: Bool = false, anchorsOnly: Bool = false, ordered: Bool = false) -> [Int: Int]? {
             guard ["all", "tracks"].contains(mode), headers.indices.contains(selected),
                   strips.indices.contains(child), !headers.contains(""), !strips.contains("") else { return nil }
+            if ordered {
+                guard mode == "tracks", selected == child, strips.count >= headers.count,
+                      headers.indices.allSatisfy({ headers[$0].utf8.elementsEqual(strips[$0].utf8) }),
+                      strips.dropFirst(headers.count).allSatisfy({ !headers.contains($0) }) else { return nil }
+                return Dictionary(uniqueKeysWithValues: headers.indices.map { ($0, $0) })
+            }
             let rail = Dictionary(grouping: headers.indices, by: { Array(headers[$0].utf8) })
             let mixer = Dictionary(grouping: strips.indices, by: { Array(strips[$0].utf8) })
             var anchors: [Int: Int] = [:]
@@ -3687,7 +3693,7 @@ extension AccessibilityChannel {
         }
 
         func reportPairs(_ population: SessionPopulationObservation.FreshPopulation,
-                         navigating: Bool = false, anchorsOnly: Bool = false) -> [Pair]? {
+                         navigating: Bool = false, anchorsOnly: Bool = false, ordered: Bool = false) -> [Pair]? {
             guard population.stable, let mode = population.mixerPresentation?.mode,
                   let tracks = population.tracks, tracks.count == headers.count,
                   let rows = population.strips, rows.count == strips.count,
@@ -3706,7 +3712,7 @@ extension AccessibilityChannel {
                           && owner.document.utf8.elementsEqual(document.utf8)
                   }),
                   let matches = Self.reportMatches(headers: tracks.map(\.name), strips: rows.map { $0.name ?? "" },
-                      mode: mode, selected: originalIndex, child: selected, navigating: navigating, anchorsOnly: anchorsOnly),
+                      mode: mode, selected: originalIndex, child: selected, navigating: navigating, anchorsOnly: anchorsOnly, ordered: ordered),
                   permitsRead(), case .observed(let end) = selectedChildRead(), CFEqual(end, child)
             else { return nil }
             var pairs: [Pair] = []

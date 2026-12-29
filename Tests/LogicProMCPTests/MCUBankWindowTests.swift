@@ -1083,6 +1083,7 @@ extension MCUStripIdentityTests {
     @Test func addressedStacksDoNotInheritTheSelection() {
         #expect(!ChannelRouter.inheritsSelection("track.stack", ["action": "read"]))
         #expect(!ChannelRouter.inheritsSelection("track.stack", ["action": "create", "indices": "1,2"]))
+        #expect(!ChannelRouter.inheritsSelection("track.stack", ["action": "move", "indices": "2", "after_index": "0"]))
         #expect(!ChannelRouter.inheritsSelection("track.stack", ["action": "flatten", "stack_index": "3"]))
         #expect(ChannelRouter.inheritsSelection("track.stack", ["action": "flatten", "indices": "3"]))
     }

@@ -92,6 +92,7 @@ actor ChannelRouter {
             switch params["action"] {
             case "read": return false
             case "create": return params["indices"]?.isEmpty != false
+            case "move": return params["indices"]?.isEmpty != false || params["after_index"] == nil
             case "flatten": return params["stack_index"]?.isEmpty != false
             default: return true
             }
@@ -600,7 +601,7 @@ actor ChannelRouter {
             return result
         }
         if operation == "track.select" || operation == "track.rename" ||
-            (operation == "track.stack" && params["action"] == "create") ||
+            (operation == "track.stack" && (params["action"] == "create" || params["action"] == "move")) ||
             (chain.contains(.osc) && channels[.osc] != nil),
            let runtime = (channels[.accessibility] as? AccessibilityChannel)?.selectionRuntime {
             return await ControlSelection.withRegions(nil, operation: operation, runtime: runtime) {

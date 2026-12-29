@@ -276,13 +276,6 @@ def measure(it, passed, errors, summing):
 
     initial, strips = verify("baseline", list(range(4)))
     if not summing:
-        try:
-            surface = observe_move_surface(it, initial)
-            errors["L2-anchor-move"] = "no qualified mover, observed " + json.dumps(surface, ensure_ascii=False)
-        except TimeoutError:
-            raise
-        except Exception as error:
-            errors["L2-anchor-move"] = failure(it, error)
         point = "observed-routes-and-regions"
 
         retained = []
@@ -404,6 +397,80 @@ def mixer_phase(it, phase, passed, errors):
         raise failure_in_phase
 
 
+def named(it):
+    from measure_969_moves import observe
+    from probe_970 import project, stopped
+    with project(it, it.seed, "Named"):
+        rows, *_ = observe(it, "before-naming")
+        stopped(it)
+        it.call("tracks.stack", dict(action="create", kind="folder", indices=[0, 1], name="보컬"))
+        after, names, *_ = observe(it, "named")
+        require(names[0] == after[0]["name"] == "보컬" and after[1:] ==
+                [dict(row, depth=int(i < 2)) for i, row in enumerate(rows)], "wrong header or members")
+
+
+def membership(it):
+    from measure_969_moves import observe
+    from probe_970 import document, project, stopped
+    with project(it, it.seed, "Membership"):
+        select_mode(it, "mixerPresentationTracks")
+        rows, _, routes, inventory, _ = observe(it, "initial")
+        stopped(it)
+        it.call("tracks.stack", dict(action="create", kind="folder", indices=[0, 1], name="Room"))
+        grouped, names, *_ = observe(it, "initial-folder")
+        require(len(names) == 3 and grouped[0]["name"] == "Room", names)
+        stopped(it)
+        it.call("mixer.set_volume", dict(track=0, level_db="-6.0"))
+        it.call("tracks.mute", dict(index=0, enabled=True))
+        observe(it, "level-and-mute")
+        it.call("system.refresh_cache")
+        report, _ = it.call("project.inspect_session", dict(scope="whole_project", domains=["tracks", "color"]))
+        ref = report["tracks"]["rows"][0]["track_ref"]
+        it.call("tracks.set_color_verified", dict(target_ref=ref, expected_before=grouped[0]["color"],
+                                                color=45, confirmed=True, save=True))
+
+        def check(stage, order, count):
+            current, _, new_routes, seen, strips = observe(it, stage)
+            require(current[0]["name"] == "Room" and current[0]["color"] == 45 and
+                    decibels(strips[0]["volume"]) == -6 and it.get(it.mute_box(0), "AXValue") == 1, "header changed")
+            require(current[1:] == [dict(rows[i], depth=int(j < count)) for j, i in enumerate(order)], current)
+            require(all(new_routes.get(k) == v for k, v in routes.items()) and not (inventory - seen),
+                    "lost routing or regions")
+            return current[0]["row_uuid"]
+
+        previous = check("ready", range(4), 2)
+        for action, indices, order, count in (("add", [2, 1], range(4), 4), ("remove", [2, 4], [0, 2, 1, 3], 2)):
+            if action == "remove" and len(it.read_tracks()) == 1:
+                disclose(it, 0, "Room")
+                require(len(it.settle("tracks", lambda x: len(x) == 5)) == 5, "cannot see members")
+            stopped(it)
+            result, refused = it.call("tracks.stack", dict(action=action, stack_index=0, indices=indices,
+                                                          confirmed=True, save=True))
+            require(not document(it), "unsaved membership")
+            uid = check(action, order, count)
+            require(uid != previous and not refused and result.get("header_replaced") is True, "header not replaced")
+            previous = uid
+
+
+def anchor_move(it, size):
+    from measure_969_moves import observe
+    from probe_970 import data, edit, project, saved_rows, stopped
+    from probe_1688 import fixture_edits
+    source = it.seed if size == 4 else edit(it, it.seed, "Thirty", fixture_edits(saved_rows(data(it.seed)), size))
+    with project(it, source, f"Move-{size}"):
+        select_mode(it, "mixerPresentationTracks")
+        rows, names, routes, inventory, _ = observe(it, "before-move")
+        require(len(rows) == len(names) == size, names)
+        stopped(it)
+        reply, refused = it.call("tracks.stack", dict(action="move", indices=[size-1], after_index=1, confirmed=True))
+        after, live, current, seen, strips = observe(it, "after-move")
+        order = [0, 1, size-1] + list(range(2, size-1))
+        require(after == [rows[i] for i in order] and live == [names[i] for i in order], "move order")
+        require(all(current.get(k) == v for k, v in routes.items()) and not (inventory - seen), "routes or inventory lost")
+        require(not refused and reply.get("passes") and "leftover_strips" in reply, "missing pass receipt")
+        require(all(k[0] == b"OCuA" or isinstance(k[0], int) for k in seen - inventory), "new region or send")
+
+
 def run(args, passed, errors):
     out = args.out.resolve()
     out.mkdir(parents=True)
@@ -419,12 +486,37 @@ def run(args, passed, errors):
         opened = True
         it.pinned_document = str(it.copy)
         phases = [
+            ("twins", ["twins"]),
+            ("named", ["named"]),
+            ("membership", ["membership"]),
             ("legend", ["hidden-track-legend"]),
             ("folder", ["L3-exact-folder-members", "folder-round-trip", "observed-routes-and-regions"]),
             ("summing", ["L3-one-summing-return"]),
-            ("header-menu", ["L2-anchor-move"]),
+            ("move", ["L2-anchor-move"]),
         ]
         for phase, points in phases:
+            if phase in ("twins", "move", "named", "membership"):
+                from measure_969_moves import twins
+                it.work = out
+                it.seed = FIXTURE
+                if not it.server:
+                    it.start()
+                original_copy = it.copy
+                try:
+                    if phase != "move":
+                        {"twins": twins, "named": named, "membership": membership}[phase](it)
+                    else:
+                        for size in (4, 30):
+                            anchor_move(it, size)
+                    passed.add(points[0])
+                except TimeoutError:
+                    raise
+                except Exception as error:
+                    errors[points[0]] = str(error)
+                finally:
+                    it.copy = original_copy
+                    it.pinned_document = str(it.copy)
+                continue
             it.held = None
             subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
             it.bring(it.L.LOGIC_BUNDLE)
@@ -434,10 +526,6 @@ def run(args, passed, errors):
             try:
                 if phase == "legend":
                     observe_legend(it, passed)
-                elif phase == "header-menu":
-                    with it.mixer_for_read():
-                        detail = observe_header_menu(it)
-                    errors[points[0]] = errors.get(points[0], "no qualified mover") + "; " + detail
                 else:
                     if not it.server:
                         it.start()
@@ -482,7 +570,7 @@ def main():
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    points = ("hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "L4-owned-inverse", "folder-round-trip",
+    points = ("twins", "named", "membership", "hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "L4-owned-inverse", "folder-round-trip",
               "observed-routes-and-regions", "L3-one-summing-return", "cleanup")
     passed, errors = set(), {}
 
@@ -501,12 +589,9 @@ def main():
         reason = " ".join(f"{type(error).__name__} {error}".split())
     finally:
         signal.alarm(0)
-    blocked = {"L2-anchor-move": "native capability observations incomplete, no qualified mover",
-               "L4-owned-inverse": "blocked, folder round trip is not caller-owned compensation"}
+    blocked = {"L4-owned-inverse": "blocked, folder round trip is not caller-owned compensation"}
     for point in points:
         reason_seen = errors.get(point, blocked.get(point, reason))
-        if point == "L2-anchor-move":
-            reason_seen += ". For an exact track order in a closed project copy, use offline_edit (mode organize)."
         reason_seen = " ".join(reason_seen.splitlines())
         print(f"PASS {point}" if point in passed else f"FAIL {point} {reason_seen}")
     print(f"RESULT {len(passed)}/{len(points)}")
