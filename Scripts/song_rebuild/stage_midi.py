@@ -13,6 +13,15 @@ HERE=Path(__file__).resolve().parent
 ONE_SHOT_KEY=dict(drums=38,percussion=39)  # GM snare / hand clap; any other family: middle C (60)
 GAP=.06    # s: no two flux onsets closer than a 1/32 note at 125 BPM
 SHOT=.25   # s: one-shot length cap
+NO_NOTES='no_transcribable_notes'
+
+def marker_path(midi):
+    return midi.with_name(midi.name+'-untranscribable.json')
+
+def write_untranscribable(midi,parts):
+    marker=marker_path(midi)
+    if parts:marker.write_text(json.dumps(dict(reason=NO_NOTES,parts=parts)))
+    else:marker.unlink(missing_ok=True)
 
 def write(path,name,ch,notes):
     mf=mido.MidiFile(ticks_per_beat=960);tr=mido.MidiTrack();mf.tracks.append(tr)
@@ -75,4 +84,4 @@ if __name__=='__main__':
         if not rows:
             empty.append(part.name);print(part.name,part.role,'no_transcribable_notes: muted, still scored',flush=True);continue
         write(out/(part.name+'.mid'),part.name,9 if part.role in UNPITCHED else 0,rows);print(part.name,part.role,how,len(rows),flush=True)
-    if empty:out.with_name(out.name+'-untranscribable.json').write_text(json.dumps(dict(reason='no_transcribable_notes',parts=empty)))
+    write_untranscribable(out,empty)

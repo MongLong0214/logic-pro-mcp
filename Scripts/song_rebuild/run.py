@@ -9,10 +9,16 @@ env=dict(os.environ,PYTHONPATH=f"{V}:{P}:{V}/Scripts",LPM_LOGIC_LANE='lane-1749'
          LOGIC_LOCK=str(C/'logic.lock'),LPM_LIVE_LOCK=str(C/'lpm-live.lock'),LPM_LOGIC_RUN=str(C/'logic-run.sh'),HEAVY_MAX_GB='8',LPM_OWNER_AWAY=os.environ.get('LPM_OWNER_AWAY','1'),OPENBLAS_NUM_THREADS='1')
 sys.path[:0]=env['PYTHONPATH'].split(':')  # this process imports the same modules as its children, whatever the caller's environment
 song,out=Path(sys.argv[1]).resolve(),Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True);env['PIPE_MIDI']=str(out/'MIDI')
-for k in ('LPM_MIDI_ASIS','LPM_MIDI_BANKS','LPM_MIDI_UNFITTED'):env.pop(k,None)  # this run's MIDI folder decides these, never the caller
+for k in ('LPM_MIDI_ASIS','LPM_MIDI_BANKS','LPM_MIDI_UNFITTED','LPM_MIDI_PROGRAMS'):env.pop(k,None)  # this run's MIDI folder decides these, never the caller
 if len(sys.argv)>3:  # as-is MIDI input (e.g. note-fit output): imported unchanged, no refine/regularize/expression rewrite
     import shutil
-    if not (out/'MIDI').exists():shutil.copytree(Path(sys.argv[3]).resolve(),out/'MIDI')
+    if not (out/'MIDI').exists():
+        from stage_midi import marker_path
+        source=Path(sys.argv[3]).resolve()
+        shutil.copytree(source,out/'MIDI')
+        marker=marker_path(out/'MIDI')
+        if marker_path(source).exists():shutil.copyfile(marker_path(source),marker)
+        else:marker.unlink(missing_ok=True)
     env['LPM_MIDI_ASIS']='1'
     # The build whose banks the as-is notes were fitted on (<midi_dir>/banks-from, written by stage_notefit): render on those banks.
     # Bars are cut on that build's notes, so without a known original the run could not be judged: stop before Logic opens.
@@ -20,6 +26,7 @@ if len(sys.argv)>3:  # as-is MIDI input (e.g. note-fit output): imported unchang
     env['LPM_MIDI_BANKS']=(out/'MIDI'/'banks-from').read_text().strip()
     from common import made_as_is
     if made_as_is(env['LPM_MIDI_BANKS']):raise SystemExit(f"original notes unknown: {env['LPM_MIDI_BANKS']} was itself made from as-is notes")
+    if (out/'MIDI'/'programs').exists():env['LPM_MIDI_PROGRAMS']=str(out/'MIDI'/'programs')  # programs that came with the notes (stage_notes)
     if (out/'MIDI'/'unfitted.json').exists():env['LPM_MIDI_UNFITTED']=','.join(json.loads((out/'MIDI'/'unfitted.json').read_text()))
 def sh(*a,check=True):
     print('$',' '.join(map(str,a)),flush=True);r=subprocess.run(list(map(str,a)),cwd=V,env=env)
@@ -50,6 +57,7 @@ if rel.exists():
 if env.get('LPM_MIDI_UNFITTED') and env.get('LPM_MIDI_BANKS'):
     from common import UNTOUCHED,untouched_parts
     p0=json.loads((out/'plan-0.json').read_text());keep=untouched_parts(folder,Path(env['LPM_MIDI_BANKS']),env['LPM_MIDI_UNFITTED'].split(','))
+    if set(keep)!=set(env['LPM_MIDI_UNFITTED'].split(',')):raise SystemExit('a retained part differs from the first version')
     print('unfitted parts left untouched:',keep,flush=True)
     if any(p0[r]!=UNTOUCHED for r in keep if r in p0):(out/'plan-0.json').write_text(json.dumps({r:dict(UNTOUCHED) if r in keep else q for r,q in p0.items()},indent=1))
 # 3 live FX + automatic level/headroom convergence
