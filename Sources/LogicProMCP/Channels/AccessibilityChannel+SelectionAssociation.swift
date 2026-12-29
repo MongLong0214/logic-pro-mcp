@@ -2479,6 +2479,7 @@ extension AccessibilityChannel {
                 AXHelpers.getPosition(mixer, runtime: logic.ax).map { first.minX < $0.x }
             } == true
             var outputPosition: CGFloat?
+            var firstEnd: MixerViewportGeometry?
             let ends = Self.scrollEnds(drawingAll: drawingAll, clippedStart: clippedStart)
             for (name, labels) in ends.map({ ($0, $0 == "output" ? AXLocalePolicy.mixerScrollToOutputsMenuItem
                                                                  : AXLocalePolicy.mixerTypeFilterAudio) })
@@ -2544,6 +2545,7 @@ extension AccessibilityChannel {
                     repeat {
                         guard !stop(), scopeHeld(), await referenceIsCurrent() else { return false }
                         let observed = observedMixerViewportGeometry()
+                        if name == ends.first { firstEnd = observed }
                         outputPosition = observed?.frames.first?.minX
                         if observed.map(landed) == true {
                             returned = true
@@ -2553,15 +2555,34 @@ extension AccessibilityChannel {
                         do { try await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) } catch { return false }
                     } while true
                     if returned { break }
+                } else if onlyLeaf == nil, original.horizontal == nil, name == ends.first {
+                    firstEnd = observedMixerViewportGeometry()
                 }
             }
             recoveryStage = "final_geometry_read"
             guard var final = observedMixerViewportGeometry() else { return false }
-            // Scroll To may also reset the omitted native vertical bar. Restore
-            // only sampled original controls; coordinates never drive an action.
+            // A fading bar gives us no saved value. Interpolate only within two owned
+            // scrolls of the same row, in either menu order. Outputs need not be 1.
+            func inferredHorizontal() -> MixerViewportPosition? {
+                guard onlyLeaf == nil, original.horizontal == nil, let firstEnd,
+                      !firstEnd.conflictingHorizontalControl, !final.conflictingHorizontalControl,
+                      let a = firstEnd.horizontal, let b = final.horizontal, a.sameControlAndLayout(as: b),
+                      a.value == 0 || b.value == 0, a.value != b.value,
+                      let x = original.frames.first?.minX, let start = firstEnd.frames.first?.minX,
+                      let finish = final.frames.first?.minX, start != finish, x != finish,
+                      (start < finish) == (a.value > b.value), (min(start, finish)...max(start, finish)).contains(x),
+                      zip(firstEnd.frames, original.frames).allSatisfy({ sample, saved in
+                          sample.size == saved.size && sample.minY == saved.minY && sample.minX - saved.minX == start - x
+                      }) else { return nil }
+                let (zero, other, scale) = a.value == 0 ? (start, finish, b.value) : (finish, start, a.value)
+                let value = scale * Double((zero - x) / (zero - other))
+                guard (0...1).contains(value) else { return nil }
+                return b.with(value: value)
+            }
+            // Scroll To may also reset the omitted native vertical bar.
             // Restore Y first so an owned two-axis displacement can then restore X.
             for horizontal in [false, true] {
-                let beforePosition = horizontal ? original.horizontal : original.vertical
+                let beforePosition = horizontal ? (original.horizontal ?? inferredHorizontal()) : original.vertical
                 let afterPosition = horizontal ? final.horizontal : final.vertical
                 guard let before = beforePosition, let after = afterPosition,
                       before.value != after.value else { continue }
@@ -2580,17 +2601,21 @@ extension AccessibilityChannel {
                 }), await referenceIsCurrent(),
                       let deciding = observedMixerViewportGeometry(), deciding.hasSameViewportPosition(as: final),
                       // The bar that is written has to be read in this very moment; one that faded is not written.
-                      MixerViewportGeometry.samePosition(horizontal ? deciding.horizontal : deciding.vertical, after),
+                      let live = horizontal ? deciding.horizontal : deciding.vertical,
+                      MixerViewportGeometry.samePosition(live, after),
                       childMenus(view)?.isEmpty == true, scopeHeld(),
                       !stop(),
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
                 let effect = horizontal ? "mixer_horizontal_viewport" : "mixer_vertical_viewport"
                 effects.attempted.append(effect)
-                let accepted = AXHelpers.setAttribute(before.control, kAXValueAttribute as String,
+                let accepted = AXHelpers.setAttribute(live.control, kAXValueAttribute as String,
                     NSNumber(value: before.value), runtime: logic.ax)
                 guard let restored = observedMixerViewportGeometry(),
                       let position = horizontal ? restored.horizontal : restored.vertical,
-                      accepted, position.sameControlAndLayout(as: before), position.value == before.value,
+                      accepted, position.sameControlAndLayout(as: before),
+                      // AX can store the interpolated Double as a Float. Strip coordinates remain exact.
+                      (horizontal && original.horizontal == nil
+                          ? Float(position.value) == Float(before.value) : position.value == before.value),
                       MixerViewportGeometry.agrees(horizontal ? restored.vertical : restored.horizontal,
                           horizontal ? final.vertical : final.horizontal),
                       zip(zip(original.frames, final.frames), restored.frames).allSatisfy({ prior, current in
