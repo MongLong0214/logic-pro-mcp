@@ -303,6 +303,13 @@ enum TempoMapAX {
         return try stableSnapshot(in: window, runtime: runtime.ax)
     }
 
+    /// One reading, for the write path: its settle loop has the deadline and the retries.
+    private static func readOnce(in window: AXUIElement, localeIdentifier: String?,
+                                 runtime: AXLogicProElements.Runtime) throws -> Snapshot {
+        try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
+        return try inventory(in: window, runtime: runtime.ax).snapshot
+    }
+
     /// Reads an already-open Tempo List without relying on an unmeasured window title. A candidate
     /// must structurally contain the measured table and count witness; zero or multiple candidates
     /// refuse rather than choosing by window order.
@@ -569,7 +576,7 @@ enum TempoMapAX {
     }
 
     // The list can replace its rows between AXRows and AXCells. Discard
-    // both passes together. Write convergence has its own deadline and retries.
+    // both passes together.
     private static func stableSnapshot(in window: AXUIElement, runtime: AXHelpers.Runtime) throws -> Snapshot {
         let deadline = ContinuousClock.now.advanced(by: .seconds(1))
         while true {
@@ -1265,7 +1272,7 @@ enum TempoMapAX {
         var firstPoll = true
         while clock.now() < deadline {
             do {
-                let reread = try read(
+                let reread = try readOnce(
                     in: window,
                     localeIdentifier: localeIdentifier,
                     runtime: runtime
@@ -1363,7 +1370,7 @@ enum TempoMapAX {
         let current: Event
         let observedUnrelatedEvents: [UnrelatedEventWitness]
         do {
-            let snapshot = try read(
+            let snapshot = try readOnce(
                 in: window,
                 localeIdentifier: localeIdentifier,
                 runtime: runtime
