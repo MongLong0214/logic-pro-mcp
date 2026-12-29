@@ -223,6 +223,26 @@ enum ExactTrackNameAdapter {
         return .init(pair: mirror.pair, trackName: proof.written, stripName: name)
     }
 
+    // Carry the original writer's authority across a topology generation.
+    // A new observation alone can never create an inverse.
+    static func rebinding(_ proof: OwnedInverse, from old: OrderedBatch, to batch: OrderedBatch,
+                          index: Int, rows: [TrackState], origin: AXTrackBinding.Binding,
+                          project: TargetReference, target: TargetReference, strip: TargetReference,
+                          snapshot: TargetRegistrySnapshot) -> OwnedInverse? {
+        guard old.captureID == batch.captureID, old.pairs.indices.contains(index),
+              batch.pairs.indices.contains(index), rows.count == batch.pairs.count,
+              let effect = recordedNameEffect(proof), effect.matches(old.pairs[index]),
+              effect.trackName.utf8.elementsEqual(rows[index].name.utf8),
+              batch.strips[index].name?.utf8.elementsEqual(effect.stripName.utf8) == true else { return nil }
+        let mirror = CoupledMirror(pair: batch.pairs[index], reference: strip, snapshot: snapshot,
+            preservedTracks: rows.enumerated().compactMap { $0.offset == index ? nil : $0.element },
+            preservedStrips: batch.strips.enumerated().compactMap { $0.offset == index ? nil : $0.element },
+            retainedStripName: effect.stripName)
+        return OwnedInverse(project: project, target: target, before: proof.before, written: proof.written,
+            registry: proof.registry, cache: proof.cache, mirror: mirror, selectionOrigin: origin,
+            stripBefore: proof.stripBefore, restoresMixerFocus: proof.restoresMixerFocus)
+    }
+
     struct Receipt: Sendable {
         let status: Status
         let before: String?
@@ -487,8 +507,7 @@ enum ExactTrackNameAdapter {
         }
     }
 
-    // Scoped to a single admitted forward operation between whole-rail proofs.
-    // A receipt never carries the shortcut into an inverse or a different plan.
+    // Scoped to a single admitted operation between whole-rail proofs.
     @TaskLocal static var orderedBatch: OrderedBatch?
 
     // A shortened display is never identity. Require the complete expected
@@ -520,7 +539,7 @@ enum ExactTrackNameAdapter {
         let rail: AXUIElement
         fileprivate let captureID: String
         private let stripOffsets: [Int]
-        private let nameFields: [AXUIElement?]
+        private var nameFields: [AXUIElement?]
         private let pid: pid_t
         private(set) var pairs: [AccessibilityChannel.HeldSelectionAssociation.Pair]
         private(set) var strips: [ChannelStripState]
@@ -561,41 +580,56 @@ enum ExactTrackNameAdapter {
             return CFEqual(mixer, first.strip.mixer)
         }
 
-        // LB-172. Only the completed colour selection may replace these witnesses.
-        // Keep the original registry bindings and publish the whole census atomically.
-        func afterColors(_ capture: SessionPopulationObservation.Capture) -> Self? {
+        // LB-172, LB-227. Colors retain the headers. Only the verified return
+        // of the entire layout can supply replacement headers in capture order.
+        func renewed(_ capture: SessionPopulationObservation.Capture, restoredHeaders: [AXUIElement]? = nil,
+                     written: [Int: (track: String, strip: String)] = [:]) -> Self? {
             func refuse(_ check: String) -> Self? {
-                Log.info("Name batch after colors refused: \(check)", subsystem: "ax")
+                Log.info("Name batch renewal refused: \(check)", subsystem: "ax")
                 return nil
             }
-            guard captureID == capture.captureID, let first = pairs.first, heldHeaders(for: first.track) != nil,
-                  capture.tracks.count == pairs.count else { return refuse("header order") }
+            guard captureID == capture.captureID, let first = pairs.first,
+                  capture.tracks.count == pairs.count else { return refuse("capture") }
             let runtime = first.track.runtime
+            var next = self
+            if let headers = restoredHeaders {
+                guard headers.count == pairs.count, written.keys.allSatisfy({ pairs.indices.contains($0) }),
+                      let current = AXLogicProElements.uniqueTrackHeaderRail(in: first.track.window, runtime: runtime),
+                      CFEqual(current, rail) else { return refuse("header rail") }
+                for i in pairs.indices {
+                    let track = AXTrackBinding.Binding(window: first.track.window, header: headers[i],
+                        document: first.track.document, runtime: runtime,
+                        observedStackHeader: capture.tracks[i].isStackHeader, observedHeaders: headers)
+                    next.pairs[i] = .init(track: track, strip: pairs[i].strip, source: pairs[i].source)
+                    next.nameFields[i] = AXLogicProElements.trackNameField(in: headers[i], runtime: runtime)
+                }
+            } else if !written.isEmpty { return refuse("missing restored headers") }
+            guard next.heldHeaders(for: next.pairs[0].track) != nil else { return refuse("header order") }
             guard case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: first.track.window, runtime: runtime),
                   CFEqual(mixer, first.strip.mixer) else { return refuse("Mixer owner") }
             guard let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax),
                   census.strips.count == strips.count else { return refuse("strip census") }
-            var next = self
             for (i, live) in census.strips.enumerated() {
                 guard operationPermitted(), let old = strips[i].physicalBinding, CFEqual(old.mixer, mixer),
                       CFEqual(old.window, first.track.window), old.document.utf8.elementsEqual(first.track.document.utf8),
                       census.strips.filter({ CFEqual($0, live) }).count == 1,
                       !strips.indices.contains(where: { j in j != i && strips[j].physicalBinding.map { CFEqual($0.strip, live) } == true })
                 else { return refuse("strip owner or order at \(i)") }
-                guard let expected = strips[i].name,
+                guard let expected = written[i]?.strip ?? strips[i].name,
                       case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(live, runtime: runtime.ax, batching: true),
                       stripMatches(label, expected: expected, strip: live, runtime: runtime.ax)
                 else { return refuse("strip name at \(i)") }
                 let binding = AXMixerStripBinding.Binding(window: old.window, mixer: mixer, strip: live, document: old.document)
+                next.strips[i].name = expected
                 next.strips[i].physicalBinding = binding
                 if pairs.indices.contains(i) {
-                    let pair = pairs[i]
-                    guard headerMatches(pair, allowed: [capture.tracks[i].name]) else { return refuse("header name at \(i)") }
+                    let pair = next.pairs[i]
+                    guard next.headerMatches(pair, allowed: [written[i]?.track ?? capture.tracks[i].name]) else { return refuse("header name at \(i)") }
                     next.pairs[i] = .init(track: pair.track, strip: binding, source: pair.source)
                     guard next.holds(next.pairs[i]) else { return refuse("header or strip position at \(i)") }
                 }
             }
-            guard originalOwnersHeld(first.track),
+            guard next.originalOwnersHeld(next.pairs[0].track),
                   let end = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax),
                   end.strips.elementsEqual(census.strips, by: { CFEqual($0, $1) }) else { return refuse("closing census") }
             return next
