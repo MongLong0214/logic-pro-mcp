@@ -979,11 +979,6 @@ extension AccessibilityChannel {
         }
     }
 
-    /// Shared physical observation only: callers retain their own slot/readback contract.
-    /// A successful inverse and original header CF are required; no reference is rebound.
-    /// `observingPeerHeaders` names the other tracks whose strips the caller needs as well. Nil walks over every
-    /// track: 24 s with 32 tracks, and it ends at the first one that shares its name (13.0.1). Writers need only
-    /// their own source and pass an empty list.
     /// Where the Mixer stands before a write opens its menu. Logic draws the strips again after the press and can move them
     /// by a strip while it does (13.0.1, 30 tracks, 12-29), so a place read later is not the one to come back to.
     static func mixerGeometry(beforeWriteOn physical: AXMixerStripBinding.Binding, pair: HeldSelectionAssociation.Pair?,
@@ -1007,6 +1002,11 @@ extension AccessibilityChannel {
                 "reason": effects.reason as Any? ?? (isKnown ? NSNull() : "association_mixer_viewport_baseline_unavailable")]
     }
 
+    /// Shared physical observation only: callers retain their own slot/readback contract.
+    /// A successful inverse and original header CF are required; no reference is rebound.
+    /// `observingPeerHeaders` names the other tracks whose strips the caller needs as well. Nil walks over every
+    /// track: 24 s with 32 tracks, and it ends at the first one that shares its name (13.0.1). Writers need only
+    /// their own source and pass an empty list.
     static func renewSourceThroughOriginalHeader(
         _ originalPair: HeldSelectionAssociation.Pair, original: AXMixerStripBinding.Binding,
         runtime: AXLogicProElements.Runtime, selectedHeaderRequired: Bool = true,
