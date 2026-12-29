@@ -816,6 +816,7 @@ struct OperationRegistryTests {
         ("project.inspect_session", "inspect_session", .readOnly, .medium, .none),
         ("project.cleanup_apply", "cleanup_apply", .mutating, .medium, .readbackRequired),
         ("project.offline_read", "offline_read", .readOnly, .short, .none),
+        ("project.tempo_mode", "tempo_mode", .mutating, .long, .readbackRequired),
         ("project.set_tempo_event", "set_tempo_event", .mutating, .long, .readbackRequired),
         ("project.offline_edit", "offline_edit", .mutating, .long, .readbackRequired),
     ]
@@ -828,6 +829,7 @@ struct OperationRegistryTests {
         ("logic_project", "save", .l1),
         ("logic_project", "launch", .l1),
         ("logic_project", "cleanup_apply", .l1),
+        ("logic_project", "tempo_mode", .l1),
         ("logic_project", "set_tempo_event", .l1),
         ("logic_project", "offline_edit", .l1),
         ("logic_project", "apply_session_repair", .l1),
@@ -897,6 +899,7 @@ struct OperationRegistryTests {
             .map(\.command))
         #expect(expected == Set([
             "new", "open", "save", "save_as", "close", "bounce", "launch", "quit",
+            "tempo_mode",
             "set_tempo_event",
             "export_run", "export_resume", "cleanup_apply", "apply_session_repair", "offline_edit",
         ]))

@@ -9,18 +9,25 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 190, "unmeasured": 1, "retired": 1, "not_measured_on_current": 377},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 193, "unmeasured": 1, "retired": 1, "not_measured_on_current": 377},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 2, "retired": 1, "not_measured_on_current": 378},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 2, "retired": 1, "not_measured_on_current": 377},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 2, "retired": 1, "not_measured_on_current": 378},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 3, "retired": 1, "not_measured_on_current": 378},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 11, "retired": 1, "not_measured_on_current": 378},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 10, "retired": 1, "not_measured_on_current": 378},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 2, "retired": 1, "not_measured_on_current": 378},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 209, "unmeasured": 13, "retired": 1, "not_measured_on_current": 378}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 190, "unmeasured": 7, "retired": 1, "not_measured_on_current": 383},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 193, "unmeasured": 7, "retired": 1, "not_measured_on_current": 383},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 8, "retired": 1, "not_measured_on_current": 384},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 8, "retired": 1, "not_measured_on_current": 383},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 8, "retired": 1, "not_measured_on_current": 384},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 9, "retired": 1, "not_measured_on_current": 384},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 17, "retired": 1, "not_measured_on_current": 384},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 16, "retired": 1, "not_measured_on_current": 384},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 8, "retired": 1, "not_measured_on_current": 384},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 209, "unmeasured": 19, "retired": 1, "not_measured_on_current": 384}
  },
  "labels": {
+  "adaptProjectTempo": {
+   "canonical": "Adapt Project Tempo",
+   "variants": ["프로젝트 템포 조정", "プロジェクトテンポを調整", "Projekttempo anpassen", "Adaptar tempo del proyecto", "Adapter le tempo du projet", "Adatta il ritmo del progetto", "Adaptar Andamento do Projeto", "调整项目速度", "調整計畫案拍速"],
+   "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
   "allMIDITracksAsMIDIFileMenuItem": {
    "canonical": "All MIDI Tracks as MIDI File…",
    "variants": ["모든 MIDI 트랙을 MIDI 파일로…", "すべてのMIDIトラックをMIDIファイルとして…", "Alle MIDI-Spuren als MIDI-Datei …", "Todas las pistas MIDI como archivo MIDI…", "Toutes les pistes MIDI en fichiers MIDI…", "Tutte le tracce MIDI come file MIDI…", "Todas as Pistas de MIDI como Arquivo de MIDI…", "所有 MIDI 轨道为 MIDI 文件…", "將所有 MIDI 音軌轉換為 MIDI 檔案⋯"],
@@ -165,6 +172,13 @@
    "match": "contains",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
+  },
+  "automaticProjectTempo": {
+   "canonical": "Automatic",
+   "variants": ["자동", "自動", "Automatisch", "Automático", "Automatique", "Automatico", "自动"],
+   "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "automationModeContext": {
    "canonical": "automation",
@@ -2053,6 +2067,13 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
    "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "zh-CN": "superseded"}
+  },
+  "keepProjectTempo": {
+   "canonical": "Keep Project Tempo",
+   "variants": ["프로젝트 템포 유지", "プロジェクトテンポを保持", "Projekttempo beibehalten", "Conservar tempo del proyecto", "Garder le tempo du projet", "Mantieni il ritmo del progetto", "Manter Andamento do Projeto", "保留项目速度", "保留計畫案拍速"],
+   "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "keyCommandsControlSurfaceColumnTitle": {
    "canonical": "Control Surface",
@@ -4178,6 +4199,20 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:new from template", "ko-KR": "strings:ko:ships_up_to_case:프로젝트 선택", "ja-JP": "strings:ja:ships_up_to_case:プロジェクトを選択", "de-DE": "strings:de:ships_up_to_case:Wähle ein Projekt aus", "es-ES": "strings:es:ships_up_to_case:Seleccionar un proyecto", "fr-FR": "strings:fr:ships_up_to_case:Choisir un projet", "it-IT": "strings:it:ships_up_to_case:Scegli un progetto", "pt-BR": "strings:pt:ships_up_to_case:Escolha um projeto", "zh-CN": "strings:zh_CN:ships_up_to_case:选取项目", "zh-TW": "strings:zh_TW:ships_up_to_case:選擇計畫案"}
   },
+  "projectSettingsMenuItem": {
+   "canonical": "Project Settings",
+   "variants": ["프로젝트 설정", "プロジェクト設定", "Projekteinstellungen", "Ajustes del proyecto", "Réglages du projet", "Impostazioni progetto", "Ajustes do projeto", "项目设置", "計畫案設定"],
+   "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "projectTempoModeLabel": {
+   "canonical": "Project Tempo Mode:",
+   "variants": ["프로젝트 템포 모드:", "“プロジェクトテンポ”モード:", "Projekttempomodus:", "Modo de tempo del proyecto:", "Mode Tempo du projet :", "Modalità ritmo progetto:", "Modo de andamento do projeto:", "项目速度模式：", "計畫案拍速模式："],
+   "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
   "quantizeGridEighthNote": {
    "canonical": "1/8 Note",
    "variants": ["8분음표", "1/8 -音符", "Corchea", "Nota da 1/8", "Colcheia", "1/8 音符", "8 分音符"],
@@ -4971,6 +5006,13 @@
    "coverage_logic_build": {"fr-FR": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"fr-FR": "8572e9086e7225cf6e95cbf8f3aefafec48abe7ddbe2a06fa72ec42616eefe28", "pt-BR": "ac478d1fffefd14f61aea580df8112c7d2b3a7b113ca2e987aa1ee54ada09a82"},
    "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
+  },
+  "smartTempoSettingsMenuItem": {
+   "canonical": "Smart Tempo…",
+   "variants": ["스마트 템포…", "スマートテンポ…", "Smart Tempo …", "Tempo inteligente…", "Ritmo smart…", "Andamento Inteligente…", "智能速度…", "智慧拍速⋯", "Smart Tempo", "스마트 템포", "スマートテンポ", "Tempo inteligente", "Ritmo smart", "Andamento Inteligente", "智能速度", "智慧拍速"],
+   "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "sortTracksByAudioChannelMenuItem": {
    "canonical": "오디오 채널",

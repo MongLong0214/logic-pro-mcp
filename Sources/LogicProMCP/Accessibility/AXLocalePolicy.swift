@@ -609,6 +609,49 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Event%20Position%20and%20Length%20as%20Time#value"
     )
 
+    static let projectSettingsMenuItem = LabelSet(
+        canonical: "Project Settings",
+        variants: ["프로젝트 설정", "プロジェクト設定", "Projekteinstellungen", "Ajustes del proyecto", "Réglages du projet", "Impostazioni progetto", "Ajustes do projeto", "项目设置", "計畫案設定"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Project%20Settings#value"
+    )
+
+    static let smartTempoSettingsMenuItem = LabelSet(
+        canonical: "Smart Tempo…",
+        variants: ["스마트 템포…", "スマートテンポ…", "Smart Tempo …", "Tempo inteligente…", "Ritmo smart…", "Andamento Inteligente…", "智能速度…", "智慧拍速⋯", "Smart Tempo", "스마트 템포", "スマートテンポ", "Tempo inteligente", "Ritmo smart", "Andamento Inteligente", "智能速度", "智慧拍速"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Smart%20Tempo%E2%80%A6#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Smart%20Tempo#value"]
+    )
+
+    static let projectTempoModeLabel = LabelSet(
+        canonical: "Project Tempo Mode:",
+        variants: ["프로젝트 템포 모드:", "“プロジェクトテンポ”モード:", "Projekttempomodus:", "Modo de tempo del proyecto:", "Mode Tempo du projet :", "Modalità ritmo progetto:", "Modo de andamento do projeto:", "项目速度模式：", "計畫案拍速模式："],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100213.title#value"
+    )
+
+    static let keepProjectTempo = LabelSet(
+        canonical: "Keep Project Tempo",
+        variants: ["프로젝트 템포 유지", "プロジェクトテンポを保持", "Projekttempo beibehalten", "Conservar tempo del proyecto", "Garder le tempo du projet", "Mantieni il ritmo del progetto", "Manter Andamento do Projeto", "保留项目速度", "保留計畫案拍速"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100219.title#value"
+    )
+
+    static let adaptProjectTempo = LabelSet(
+        canonical: "Adapt Project Tempo",
+        variants: ["프로젝트 템포 조정", "プロジェクトテンポを調整", "Projekttempo anpassen", "Adaptar tempo del proyecto", "Adapter le tempo du projet", "Adatta il ritmo del progetto", "Adaptar Andamento do Projeto", "调整项目速度", "調整計畫案拍速"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100233.title#value"
+    )
+
+    static let automaticProjectTempo = LabelSet(
+        canonical: "Automatic",
+        variants: ["자동", "自動", "Automatisch", "Automático", "Automatique", "Automatico", "自动"],
+        rationale: "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100234.title#value"
+    )
+
     static let fileMenuBar = LabelSet(
         canonical: "File",
         variants: ["파일", "ファイル", "Ablage", "Archivo", "Fichier", "Arquivo", "文件", "檔案"],
@@ -4804,6 +4847,12 @@ enum AXLocalePolicy {
         eventListColumnTrack,
         eventListColumnLength,
         eventPositionAsTimeMenuItem,
+        projectSettingsMenuItem,
+        smartTempoSettingsMenuItem,
+        projectTempoModeLabel,
+        keepProjectTempo,
+        adaptProjectTempo,
+        automaticProjectTempo,
         fileMenuBar,
         newProjectMenuItem,
         projectChooserWindowTitle,

@@ -43,7 +43,7 @@ def label(row):
 
 
 def flex(row):
-    return bool(re.search(r"flex\s*(?:&|and)\s*follow", label(row), re.I))
+    return bool(re.search(r"flex\s*(?:&|and)\s*(?:follow|smart tempo)", label(row), re.I))
 
 
 def control(rows, surface):
@@ -463,7 +463,7 @@ class Measure(Live):
                 signal.alarm(0)
 
 
-def main():
+def main(measure=Measure):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--out", required=True, type=Path)
@@ -474,7 +474,7 @@ def main():
     require(all(p not in (out, *out.parents) for p in (audio, FIXTURE.resolve())), "output inside fixture")
     out.mkdir(parents=True, exist_ok=True)
     require(not any(out.iterdir()), "use empty output directory")
-    it = Measure(args.binary, out, False)
+    it = measure(args.binary, out, False)
 
     def stop(*_):
         raise TimeoutError("measurement deadline")

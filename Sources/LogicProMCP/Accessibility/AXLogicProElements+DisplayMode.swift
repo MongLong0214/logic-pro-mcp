@@ -487,7 +487,10 @@ enum ControlBarDisplayMode {
               let size: CGSize = AXHelpers.getSize(popup, runtime: runtime) else { return nil }
         var pid: pid_t = 0
         guard AXUIElementGetPid(popup, &pid) == .success else { return nil }
-        let point = CGPoint(x: position.x + 20, y: position.y + size.height + 20)
+        // Smart Tempo aligns the checked row over the button. With Automatic
+        // checked, even one pixel below the button is outside that menu.
+        let offset = AXHelpers.getIdentifier(popup, runtime: runtime) == ProjectTempoMode.popupIdentifier ? size.height / 2 : size.height + 20
+        let point = CGPoint(x: position.x + 20, y: position.y + offset)
         guard case .success(let hit?) = hitTest(runtime.axApp(pid), point) else { return nil }
         var element = hit
         for _ in 0..<4 {
@@ -559,7 +562,7 @@ enum ControlBarDisplayMode {
 
     /// Opens the popup and proves the complete bounded menu before returning any write authority.
     /// An unreadable role/title/enabled/checkmark or subtree cancels the owned menu and refuses.
-    private static func openMenu(in popup: AXUIElement, runtime: AXHelpers.Runtime) -> MenuAcquisition {
+    private static func openMenu(in popup: AXUIElement, runtime: AXHelpers.Runtime, press: Bool = false) -> MenuAcquisition {
         guard let baseline = observedMenus(under: popup, runtime: runtime) else {
             return .unsettled("display_mode_menu_baseline_unreadable")
         }
@@ -570,7 +573,14 @@ enum ControlBarDisplayMode {
         guard runtime.popupWindowsClear(popup) || waitForMenuClosure(under: popup, runtime: runtime) else {
             return .unsettled("display_mode_menu_not_closed")
         }
-        let acknowledged = AXHelpers.performAction(popup, kAXShowMenuAction as String, runtime: runtime)
+        let acknowledged: Bool
+        if press {
+            // The menu itself proves opening even if AXPress times out (LB-213).
+            _ = AXHelpers.pressOpeningMenu(popup, runtime: runtime)
+            acknowledged = true
+        } else {
+            acknowledged = AXHelpers.performAction(popup, kAXShowMenuAction as String, runtime: runtime)
+        }
         guard let menu = waitForMenu(under: popup, runtime: runtime) else {
             guard let after = observedMenus(under: popup, runtime: runtime) else {
                 return .unsettled("display_mode_menu_state_unverified")
@@ -635,6 +645,31 @@ enum ControlBarDisplayMode {
                 : .unsettled("display_mode_menu_not_closed")
         }
         return .observed(MenuObservation(menu: menu, items: items, selectedTitle: selected[0].title))
+    }
+
+    /// The Smart Tempo popup also exposes one checkmark. Use the same full
+    /// menu census and ownership checks, with its measured AXPress opener.
+    static func chooseTempoMode(
+        in popup: AXUIElement, from initial: ProjectTempoMode, to requested: ProjectTempoMode,
+        runtime: AXHelpers.Runtime, permitted: () -> Bool
+    ) -> Bool {
+        guard case .observed(let observation) = openMenu(in: popup, runtime: runtime, press: true) else { return false }
+        defer {
+            if !waitForMenuClosure(under: popup, runtime: runtime) {
+                _ = cancel(observation.menu, under: popup, runtime: runtime)
+            }
+        }
+        let modes = observation.items.compactMap { ProjectTempoMode.displayed($0.title) }
+        guard observation.items.count == 3, Set(modes) == Set(ProjectTempoMode.allCases),
+              ProjectTempoMode.displayed(observation.selectedTitle) == initial,
+              let item = observation.items.first(where: { ProjectTempoMode.displayed($0.title) == requested }),
+              item.enabled, permitted(), let current = currentMenu(under: popup, runtime: runtime),
+              CFEqual(current, observation.menu), !Task.isCancelled else { return false }
+        var attempted = false
+        _ = AXHelpers.performActionResult(item.element, kAXPressAction as String, runtime: runtime) {
+            attempted = true
+        }
+        return attempted
     }
 
     private static func actionAvailable(_ action: String, on element: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {

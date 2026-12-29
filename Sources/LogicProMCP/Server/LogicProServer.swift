@@ -1060,7 +1060,7 @@ actor LogicProServer {
     /// Mutations that make one bounded change and read it back. Their deadline admits effects
     /// rather than abandoning them: recording and saga lifecycles keep their own semantics.
     static let singleStepMutations: Set<OperationID> = [
-        .transportSetTempo, .projectSetTempoEvent, .mixerSetVolume, .mixerSetPan,
+        .transportSetTempo, .projectTempoMode, .projectSetTempoEvent, .mixerSetVolume, .mixerSetPan,
         .tracksMute, .tracksSolo, .tracksArm, .tracksRename,
     ]
 
@@ -1406,7 +1406,7 @@ actor LogicProServer {
             [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate].contains($0.id)
         } ?? false
         let organize = tool == "logic_project" && command == "offline_edit" && commandParams["organize_plan"] != nil
-        let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent || operationID == .projectBounce
+        let forwardsCallerCancellation = organize || operationID == .projectTempoMode || operationID == .projectSetTempoEvent || operationID == .projectBounce
             || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             // OSC stops between rows and shields the inverse of an interrupted apply.
             || operationID == .pluginsApplyParametersVerified || operationID == .pluginsUndoParametersVerified

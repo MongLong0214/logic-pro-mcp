@@ -550,6 +550,7 @@ enum WorkflowSkillCatalog {
             "is_running", "get_regions",
             "export_plan", "export_run", "export_resume",
             "audit", "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply", "organize_plan", "launch", "quit",
+            "tempo_mode",
             "set_tempo_event",
             "offline_read", "offline_edit",
         ],

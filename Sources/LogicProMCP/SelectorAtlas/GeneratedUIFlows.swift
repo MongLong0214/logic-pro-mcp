@@ -443,6 +443,9 @@ extension UIFlow {
         "project.get_info": [
             "Accessibility"
         ],
+        "project.tempo_mode": [
+            "Accessibility"
+        ],
         "project.set_tempo_event": [
             "Accessibility"
         ],

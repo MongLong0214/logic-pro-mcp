@@ -147,6 +147,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `save` | `path`: scalar, `project_ref` | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `save_as` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 | `set_tempo_event` | `bpm`: number, `confirmed`: boolean, `events`: array, `generation`: string, `path`: string, `position`: string | `generation`; `path`; `position`; `events`; `bpm`; `confirmed` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
+| `tempo_mode` | `confirmed`: boolean, `mode`: string (keep, adapt, automatic) | if `confirmed`: `mode`; if `mode`: `confirmed` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 
 ## `logic_system`
 

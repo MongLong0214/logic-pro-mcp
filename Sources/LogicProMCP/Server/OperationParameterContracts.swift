@@ -706,6 +706,10 @@ extension OperationRegistry {
                 "midi_region": .unconstrained("a unique MIDI region name to export; needs midi_destination", sample: .string("Beat A")),
                 "midi_destination": .unconstrained("a new absolute .mid path; needs midi_region", sample: .string("/tmp/lpm-1906.mid")),
             ], required: [["path"]], dependentRequired: ["midi_region": ["midi_destination"], "midi_destination": ["midi_region"]]),
+            "project.tempo_mode": .init(params: [
+                "mode": .enforced(.string, .string("adapt"), allowed: ProjectTempoMode.allCases.map(\.parameter)),
+                "confirmed": .enforced(.boolean, .bool(true)),
+            ], required: [], dependentRequired: ["mode": ["confirmed"], "confirmed": ["mode"]]),
             "project.set_tempo_event": .init(params: [
                 "generation": .enforced(.string, .string("tempo_probe")),
                 "path": .enforced(.string, .string("/tmp/Tempo.logicx")),
