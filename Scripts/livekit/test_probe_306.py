@@ -33,5 +33,41 @@ class ProofTests(unittest.TestCase):
         self.assertFalse(probe.proof_agrees(None, 66311, self.mapped(), IMAGE, STAT))
 
 
+class CandidateTests(unittest.TestCase):
+    def test_remove_uses_physical_slot_and_requires_one_match(self):
+        from measure_306_candidates import remove_candidate
+        calls = []
+        rows = [dict(name="Vinyl", occupied=True, read_status="ok", insert=3)]
+
+        def call(op, params):
+            calls.append((op, params))
+            return {"plugins": rows}, False
+
+        it = SimpleNamespace(call=call)
+        remove_candidate(it, "Vinyl")
+        self.assertEqual(calls[-1], ("mixer.remove_plugin", dict(track=0, slot=3, plugin_name="Vinyl", confirmed=True)))
+        rows.append(dict(rows[0], insert=0))
+        with self.assertRaises(ValueError):
+            remove_candidate(it, "Vinyl")
+        self.assertEqual(calls[-1][0], "plugins.get_inventory")
+
+    def test_measured_displays_and_registration(self):
+        vinyl, trash = probe.UNITS["Vinyl"], probe.UNITS["Trash"]
+        self.assertEqual([vinyl.display(n) for n in [300, 299, 125, 375]], ["+0.00", "-0.10", "-17.5", "+7.50"])
+        self.assertEqual([trash.display(n) for n in [100, 99, 25, 75]], ["100.0", "99.0", "25.0", "75.0"])
+        for spec in (vinyl, trash):
+            self.assertTrue(probe.proof_agrees(probe.REGISTRY_PROOF, spec.component, [], IMAGE, STAT, spec.component))
+            self.assertFalse(probe.proof_agrees(probe.REGISTRY_PROOF, 66311, [], IMAGE, STAT, spec.component))
+
+    def test_step_and_two_distinct_values_restore_at_both_limits(self):
+        from measure_306_candidates import targets
+        for start in (0, 1, 50, 100):
+            step, back, first, second, restored = targets(0, 100, start)
+            self.assertEqual(abs(step-start), 1)
+            self.assertEqual((back, restored), (start, start))
+            self.assertEqual(len({start, step, first, second}), 4)
+        self.assertEqual(targets(None, 100, 0), [])
+
+
 if __name__ == "__main__":
     unittest.main()

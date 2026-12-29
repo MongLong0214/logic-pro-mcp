@@ -22,7 +22,9 @@ extension ResourceHandlers {
         router: ChannelRouter,
         targetRegistry: TargetRegistry? = nil,
         fileReader: LogicProjectFileReader.Runtime = .unavailable,
-        populateColdTracks: (@Sendable () async -> Void)? = nil
+        populateColdTracks: (@Sendable () async -> Void)? = nil,
+        populateColdMixer: (@Sendable () async -> Void)? = nil,
+        countsAsAccess: Bool = true
     ) async throws -> ReadResource.Result {
         // Health must be side-effect free so the resource stays aligned with the tool contract.
         if uri == "logic://system/health" {
@@ -38,7 +40,7 @@ extension ResourceHandlers {
             ])
         }
 
-        await cache.recordToolAccess()
+        if countsAsAccess { await cache.recordToolAccess() }
 
         if uri == "logic://stock-plugins" || uri.hasPrefix("logic://stock-plugins/") || uri.hasPrefix("logic://stock-plugins?") {
             return try readStockPluginResource(uri: uri)
@@ -77,8 +79,15 @@ extension ResourceHandlers {
                 }
             }
             if let index = Int(remainder) {
-                return try await readTrack(at: index, cache: cache, uri: uri)
+                return try await readTracks(cache: cache, uri: uri, targetRegistry: targetRegistry,
+                    fileReader: fileReader, index: index, populateColdTracks: populateColdTracks)
             }
+        }
+
+        if let populateColdMixer,
+           uri == "logic://mixer" || (uri.hasPrefix("logic://mixer/") && Int(uri.dropFirst("logic://mixer/".count)) != nil),
+           isPastLiveBound(await cache.mixerFetchedAt) {
+            await populateColdMixer()
         }
 
         // logic://mixer/{strip} — individual channel strip by index.
@@ -116,14 +125,12 @@ extension ResourceHandlers {
             // the background poller, whose guards still apply, and waits for its next track
             // commit; if none lands within the caller's bound, the old snapshot is answered as
             // `source: cache`.
-            if let populateColdTracks, isPastLiveBound(await cache.tracksFetchedAt) {
-                await populateColdTracks()
-            }
             return try await readTracks(
                 cache: cache,
                 uri: uri,
                 targetRegistry: targetRegistry,
-                fileReader: fileReader
+                fileReader: fileReader,
+                populateColdTracks: populateColdTracks
             )
 
         case "logic://mixer":
@@ -133,6 +140,13 @@ extension ResourceHandlers {
             return try await readMarkers(cache: cache, uri: uri)
 
         case "logic://project/info":
+            if let populateColdTracks {
+                let snapshot = await cache.auditSnapshot()
+                let stamp = snapshot.project.lastUpdated
+                if isPastLiveBound(stamp > .distantPast ? stamp : snapshot.projectFetchedAt) {
+                    await populateColdTracks()
+                }
+            }
             return try await readProjectInfo(
                 cache: cache,
                 uri: uri,

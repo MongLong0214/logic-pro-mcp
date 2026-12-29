@@ -6,13 +6,80 @@ import MCP
 
 @Suite("Issue1688 organize dry-run plan")
 struct Issue1688OrganizePlanTests {
+    @Test func groupPreferences() throws {
+        let options = try OfflineOrganize.parseOptions(["group_order": .array([.string("drums")]),
+            "group_colors": .object(["vocals": .int(11), "other": .int(96), "drums": .string("yellow")])])
+        let overrides = try #require(SessionOrganizePlanner.parseOverrides(.array([
+            .object(["target_ref": .string("trk_0"), "color": .int(45)])])))
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p",
+            inputs: [input(0, "Kick"), input(1, "Vox"), input(2, "Take")], overrides: overrides, options: options)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["color"] as? Int } == [45, 11, 96])
+        #expect(options.groupOrder.prefix(3) == [.drums, .vocals, .bass])
+        for invalid in [Value.int(0), .int(97), .double(1.5)] {
+            #expect(SessionOrganizePlanner.parseOverrides(.array([
+                .object(["target_ref": .string("trk_0"), "color": invalid])])) == nil)
+        }
+    }
+
+    @Test func excludesRequireUniqueKnownReferencesWithoutOverrides() async throws {
+        let fixture = try await Self.labelledInspection()
+        let ref = Value.string(try #require(fixture.refs.first))
+        for list in [[ref, ref], [.string("trk_missing")], [ref]] {
+            let args: [String: Value] = ["snapshot_id": .string(fixture.snapshot), "exclude": .array(list),
+                "overrides": .array(list == [ref] ? [.object(["target_ref": ref, "name": .string("Kick")])] : [])]
+            let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan", params: args, router: ChannelRouter(),
+                    cache: fixture.cache, targetRegistry: fixture.registry)
+            }
+            let answer = try #require(sharedJSONObject(sharedToolText(result)))
+            #expect(answer["error"] as? String == "invalid_params")
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func secondPlanPreservesOldStack(folded: Bool) throws {
+        var member = input(1, "Bass_01.wav")
+        member.inStack = true
+        let header = input(0, "Bass", .unknown, stack: true)
+        let rows = folded ? [header] : [header, member]
+        var plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p", inputs: rows, overrides: [])
+        SessionOrganizePlanner.preview(&plan, changesOnly: true, expires: 60)
+        #expect(plan["execution_mode"] as? String == "no_changes")
+        #expect(plan["apply"] == nil)
+        let changed = try #require(plan["tracks"] as? [[String: Any]])
+        #expect(changed.isEmpty)
+    }
+
+    @Test func memberOnlyReceivesExplicitFields() throws {
+        var member = input(0, "Kick_1.wav")
+        member.inStack = true
+        #expect(SessionOrganizePlanner.excludedReason(member) == "existing_stack_member")
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p", inputs: [member, input(1, "Kick_2")],
+            overrides: [.init(targetRef: "trk_0", group: .drums, name: "Kick")], exclude: ["trk_1"])
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["kind"] as? String } == ["rename"])
+        let rows = try #require(plan["tracks"] as? [[String: Any]])
+        #expect(rows.last?["excluded"] as? String == "excluded_by_request")
+    }
+
+    @Test func temporaryFolderPreview() {
+        let inputs = [input(0, "A"), input(1, "B"), input(2, "C"), input(3, "D")]
+        var steps: [[String: Any]] = [["kind": "move"]]
+        let desired = ["trk_0", "trk_1", "trk_3", "trk_2"]
+        let plan = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs, desired: desired, summing: false)
+        #expect(plan.order == desired)
+        #expect(plan.actions.first?.objectValue?["tracks"] == .array([.string("trk_1"), .string("trk_3")]))
+        #expect(steps.first?["via"] as? String == "temporary_folder")
+    }
+
     @Test(arguments: [true, false])
     func nativeSortAndStackFollowTheExactPreview(summing: Bool) throws {
         let tracks = [input(0, "Cello"), input(1, "Alto"), input(2, "Bass")]
         let members = ["trk_1", "trk_2"]
         let initial: [[String: Any]] = [
             ["kind": "move", "executable": false],
-            ["kind": "stack", "members": members, "executable": false]]
+            ["kind": "stack", "group": "vocals", "members": members, "executable": false]]
         var steps = initial
         let sorted = members + ["trk_0"]
         let plan = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: tracks, desired: sorted, summing: summing, inverse: .audioChannel)
@@ -25,6 +92,8 @@ struct Issue1688OrganizePlanTests {
         #expect(plan.actions.compactMap { $0.objectValue?["kind"]?.stringValue } == ["sort", "stack"])
         let stack = try #require(plan.actions.last?.objectValue)
         #expect(stack["stack"] == .string(summing ? "summing" : "folder"))
+        #expect(stack["name"] == .string("Vocals"))
+        #expect(steps.last?["name"] as? String == "Vocals")
         #expect(stack["members"] == .array(members.map(Value.string)))
         #expect(stack["parent_before"] == .string("root"))
         #expect(stack["parent_after"] == stack["id"])
@@ -39,8 +108,31 @@ struct Issue1688OrganizePlanTests {
         blocked[1]["members"] = ["trk_0", "trk_2"]
         let arbitrary = SessionOrganizePlanner.nativeLayout(steps: &blocked, inputs: tracks,
             desired: ["trk_2", "trk_1", "trk_0"], summing: summing)
-        #expect(arbitrary.actions.isEmpty)
-        #expect(blocked[1]["reason"] as? String == "deferred_969_noncontiguous_members")
+        #expect(arbitrary.actions.count == 1)
+        #expect(arbitrary.order == ["trk_0", "trk_2", "trk_1"])
+    }
+
+    @Test func headerNameChangesApprovalDigest() throws {
+        let naming = #"{"steps":[],"executable":true}"#
+        func digest(_ title: String) throws -> String {
+            let layout = Value.object(["kind": .string("stack"), "name": .string(title)])
+            return try SessionOrganizePlanner.includingColors([], layout: [layout], in: naming).digest
+        }
+        let first = try digest("Vocals")
+        let second = try digest("Drums")
+        #expect(first != second)
+    }
+
+    @Test func oneColorStepCarriesEveryReference() throws {
+        let naming = #"{"steps":[],"executable":true}"#
+        let changes: [Value] = ["a", "b"].map { ref in
+            .object(["target_ref": .string(ref), "before": .object(["color": .int(81)]), "after": .object(["color": .int(11)])])
+        }
+        let plan = try SessionOrganizePlanner.includingColors(changes, in: naming)
+        let body = try #require(try JSONDecoder().decode(Value.self, from: Data(plan.json.utf8)).objectValue)
+        let steps = try #require(body["steps"]?.arrayValue)
+        #expect(steps.count == 1)
+        #expect(steps.first?.objectValue?["colors"] == .array(changes))
     }
 
     @Test func paletteSaveIsPartOfTheApprovedDigest() throws {
@@ -92,6 +184,42 @@ struct Issue1688OrganizePlanTests {
                             expectedInverse: .init(operationID: .tracksStack, valueParameter: "grouped"))
         #expect(ApprovedSessionRepair.stepBudget(step) == 2 * DeadlineClass.medium.seconds)
         #expect(ApprovedSessionRepair.stepBudget(step) > ApprovedSessionRepair.nameStepBudget)
+    }
+
+    @Test func finalNameClassifiesWithoutAutomaticCleaning() throws {
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: [input(0, "Audio 14"), input(1, "Kick_1.wav")],
+            overrides: [.init(targetRef: "trk_0", group: nil, name: "Lead Vox")], cleanNames: false)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["to"] as? String } == ["Lead Vox"])
+        #expect(steps.first { $0["color"] != nil }?["color"] as? String == "red")
+    }
+
+    @Test func conflictingSureSignsNeedAnOverride() throws {
+        var track = input(0, "Bass_1.wav")
+        track.evidence = [.init(signal: "patch", value: "Bass", group: .bass, sure: true),
+                          .init(signal: "session_player_region", value: "Piano", group: .keys, sure: true)]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: [track], overrides: [])
+        let row = try #require((plan["tracks"] as? [[String: Any]])?.first)
+        let disagree = try #require(row["disagree"] as? Bool)
+        #expect(disagree)
+        #expect((plan["steps"] as? [[String: Any]])?.count == 0)
+        let resolved = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: [track],
+            overrides: [.init(targetRef: "trk_0", group: .keys, name: nil)])
+        #expect((resolved["tracks"] as? [[String: Any]])?.first?["group"] as? String == "keys")
+    }
+
+    @Test func duplicatesUseFinalNamesIncludingStackHeaders() {
+        let inputs = [input(0, "Bass"), input(1, "Kick"), input(2, "Pad"), input(3, "Pad"),
+                      input(4, "Vox.wav"), input(5, "Folder", stack: true)]
+        for name in ["Kick", "Vox", "Folder"] {
+            let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: inputs,
+                overrides: [.init(targetRef: "trk_0", group: nil, name: name)])
+            #expect((plan["duplicate_names"] as? [[String: Any]])?.first?["name"] as? String == name)
+        }
+        let swap = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: inputs,
+            overrides: [.init(targetRef: "trk_0", group: nil, name: "Kick"), .init(targetRef: "trk_1", group: nil, name: "Bass")])
+        #expect(swap["duplicate_names"] == nil)
     }
 
     @Test func savedEvidenceWinsOverEditableName() throws {
@@ -270,17 +398,16 @@ struct Issue1688OrganizePlanTests {
         #expect(plan["planned_order"] as? [String] == ["trk_3", "trk_1", "trk_2", "trk_4", "trk_0"])
     }
 
-    @Test("a stack header or unread stack state withholds every move")
-    func stacksWithholdMoves() {
-        for stack in [true, nil] as [Bool?] {
-            let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
-                inputs: [input(0, "Bass"), input(1, "Vox"), input(2, "Group", stack: stack)], overrides: [])
-            let steps = plan["steps"] as? [[String: Any]] ?? []
-            #expect(!steps.contains { $0["kind"] as? String == "move" })
-            #expect(plan["moves_withheld"] is String)
-            let actual = replay(["trk_0", "trk_1"], steps)
-            #expect(plan["planned_order"] as? [String] == actual)
-        }
+    @Test func gathersAroundPreservedRows() throws {
+        let inputs = [input(0, "Kick"), input(1, "Vocals", .unknown, stack: true), input(2, "Return", .aux),
+                      input(3, "Mystery", .unknown), input(4, "Snare"), input(5, "Vox"), input(6, "Vox 2")]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p", inputs: inputs, overrides: [])
+        var steps = try #require(plan["steps"] as? [[String: Any]])
+        let layout = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs,
+            desired: try #require(plan["planned_order"] as? [String]), summing: false)
+        #expect(layout.order == ["trk_0", "trk_4", "trk_1", "trk_2", "trk_3", "trk_5", "trk_6"])
+        #expect(layout.actions.compactMap { $0.objectValue?["name"]?.stringValue } == ["Drums"])
+        #expect(SessionOrganizePlanner.excludedReason(inputs[1]) == "stack_header_preserved")
     }
 
     @Test func overridesCannotGrantEligibility() throws {
@@ -327,6 +454,58 @@ struct Issue1688OrganizePlanTests {
         f.builder.setChildren(label, [])
         let strip = f.strips[index], children = f.builder.makeAXRuntime().children(strip)
         f.builder.setChildren(strip, first ? [label] + children : children + [label])
+    }
+
+    @Test func captureCurrentUsesSameRetainedInspection() async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        let cache = StateCache(), registry = TargetRegistry(), gate = LogicMutationGate()
+        let poller = StatePoller(axChannel: f.channel(), cache: cache,
+            runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing }))
+        let args: [String: Value] = ["capture_current": .bool(true)]
+        let response = await LogicProServer.runWithDeadline(tool: "logic_project", command: "organize_plan",
+            commandParams: args, mutationGate: gate) {
+            await FeatureFlags.withAdr002TargetRefForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan", params: args,
+                    router: ChannelRouter(), cache: cache, targetRegistry: registry,
+                    acquireSessionPopulation: { request in
+                        let c = try await poller.acquireSessionPopulation(request: request, targetRegistry: registry)
+                        var population = c.freshPopulation
+                        population?.savedArrangeTypes = Array(repeating: .audio, count: c.tracks.count)
+                        return .init(before: c.before, after: c.after, projectEpoch: c.projectEpoch, project: c.project,
+                            tracks: c.tracks, tracksFetchedAt: c.tracksFetchedAt, channelStrips: c.channelStrips,
+                            mixerFetchedAt: c.mixerFetchedAt, fileTrackCount: c.fileTrackCount,
+                            projectFileNotBound: c.projectFileNotBound, requestedProjectMatches: c.requestedProjectMatches,
+                            referencesEnabled: c.referencesEnabled, targetSnapshot: c.targetSnapshot, issued: c.issued,
+                            projectIssuance: c.projectIssuance, beganAt: c.beganAt, endedAt: c.endedAt,
+                            freshPopulation: population, mixerReferences: c.mixerReferences)
+                    })
+            }
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(response)))
+        let snapshot = try #require(body["snapshot_id"] as? String)
+        let again = try await Self.organize(snapshot, overrides: [], cache: cache, registry: registry)
+        let steps = try #require(body["steps"] as? NSArray)
+        let repeated = try #require(again["steps"] as? NSArray)
+        #expect(steps == repeated)
+    }
+
+    @Test(arguments: ["snapshot_id", "path", "false", "failure", "cancel"])
+    func captureCurrentRejectsAmbiguityAndReportsInspectionFailure(_ fault: String) async throws {
+        var args: [String: Value] = ["capture_current": .bool(fault != "false")]
+        if ["snapshot_id", "path"].contains(fault) { args[fault] = .string("invalid") }
+        let params = args
+        let response = await Task {
+            if fault == "cancel" { withUnsafeCurrentTask { $0?.cancel() } }
+            return await ProjectDispatcher.handle(command: "organize_plan", params: params,
+                router: ChannelRouter(), cache: StateCache())
+        }.value
+        let body = try #require(sharedJSONObject(sharedToolText(response)))
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!attempted)
+        if ["failure", "cancel"].contains(fault) {
+            #expect(body["stage"] as? String == "inspection")
+            if fault == "cancel" { #expect(body["error"] as? String == "cancelled") }
+        } else { #expect(body["error"] as? String == "invalid_params") }
     }
 
     private static func organize(_ snapshot: String, overrides: [Value], cache: StateCache,
@@ -654,7 +833,7 @@ struct Issue1688OrganizePlanTests {
             #expect(stored == .retained)
         }
         #expect(try await reason("s0") == "evicted")
-        clock.instant = clock.instant.advanced(by: .seconds(61))
+        clock.instant = clock.instant.advanced(by: StateCache.sessionCaptureLifetime)
         #expect(await cache.retainedSessionReport(id: "s1") == nil)
         #expect(try await reason("s1") == "expired")
         _ = await cache.storeSessionReport(id: "other", json: "{}", capturedEpoch: epoch, capturedPath: path)
@@ -727,6 +906,43 @@ struct Issue1688OrganizePlanTests {
                              ["id": "third", "status": "not_run"]])
     }
 
+    @Test func matchingColorsAloneOfferNoApply() throws {
+        var plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: [input(0, "Kick")], overrides: [])
+        var steps = try #require(plan["steps"] as? [[String: Any]])
+        try #require(steps.count == 1)
+        #expect(!SessionOrganizePlanner.isColorKeep(steps[0]))
+        steps[0]["before"] = 77
+        steps[0]["after"] = 77
+        steps.removeAll(where: SessionOrganizePlanner.isColorKeep)
+        plan["steps"] = steps
+        SessionOrganizePlanner.preview(&plan, changesOnly: true, expires: 599)
+        #expect(steps.isEmpty)
+        #expect(plan["execution_mode"] as? String == "no_changes")
+        #expect(plan["apply"] == nil)
+        #expect((plan["summary"] as? [String: Int])?["kept"] == 1)
+        #expect((plan["tracks"] as? [[String: Any]])?.count == 0)
+    }
+
+    @Test func previewCountsEachChangedTrackOnceAndExplainsTheRest() throws {
+        var conflict = input(4, "Take")
+        conflict.evidence = [.init(signal: "patch", value: "Bass", group: .bass, sure: true),
+                             .init(signal: "instrument", value: "Piano", group: .keys, sure: true)]
+        var plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
+            inputs: [input(0, "Audio 1"), input(1, "Kick.wav"), input(2, "Aux", .aux), input(3, "Bass"), conflict],
+            overrides: [])
+        plan["steps"] = (plan["steps"] as? [[String: Any]])?.filter { $0["target_ref"] as? String == "trk_1" }
+        SessionOrganizePlanner.preview(&plan, changesOnly: false, expires: 588)
+        let rows = try #require(plan["tracks"] as? [[String: Any]])
+        #expect(rows.first?["track_ref"] as? String == "trk_1")
+        #expect(rows.compactMap { $0["left_alone"] as? String } ==
+            ["no sign of a kind", "aux_or_bus_preserved", "already right", "signs disagree"])
+        #expect(plan["summary"] as? [String: Int] == ["tracks": 5, "changed": 1, "kept": 2,
+            "unclassified": 2, "blocked": 0, "new_stacks": 0, "new_buses": 0])
+        #expect(plan["expires_in_seconds"] as? Int == 588)
+        SessionOrganizePlanner.preview(&plan, changesOnly: true, expires: 587)
+        #expect((plan["tracks"] as? [[String: Any]])?.count == 1)
+    }
+
     @Test func alreadyCleanNamingPlanDoesNotRequireAnApply() async throws {
         let f = try await Self.labelledInspection()
         let args: [String: Value] = ["snapshot_id": .string(f.snapshot), "steps": .array([.string("name")])]
@@ -735,6 +951,8 @@ struct Issue1688OrganizePlanTests {
                                            cache: f.cache, targetRegistry: f.registry)
         }
         let reply = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(reply["apply"] == nil)
+        #expect((reply["summary"] as? [String: Int])?["changed"] == 0)
         #expect(reply["execution_mode"] as? String == "no_changes")
         let steps = try #require(reply["steps"] as? [Any])
         #expect(steps.isEmpty)
@@ -742,12 +960,12 @@ struct Issue1688OrganizePlanTests {
         #expect(!wrote)
     }
 
-    @Test func namingRefusalIdentifiesTheBlockedTrack() throws {
+    @Test func unknownTypeLeavesPeersEligible() throws {
         let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "project",
             inputs: [input(0, "Kick_01.wav"), input(1, "Track 2", .unknown)], overrides: [])
-        let reason = try #require(SessionOrganizePlanner.namingFailure(plan))
-        #expect(reason.contains("Track 2"))
-        #expect(reason.contains("track_type_unverified"))
+        #expect(SessionOrganizePlanner.namingFailure(plan) == nil)
+        let rows = try #require(plan["tracks"] as? [[String: Any]])
+        #expect(rows.last?["excluded"] as? String == "track_type_unverified")
     }
 
     @Test func savedTypesUseTheJoinedChannelInsteadOfDisplayNames() throws {
@@ -912,7 +1130,9 @@ struct Issue1688OrganizePlanTests {
         let id = try #require(plan["plan_id"] as? String)
         let digest = try #require(plan["digest"] as? String)
         let retained = await f.cache.retainedRepairPlan(id: id, digest: digest)
-        #expect(retained == sharedToolText(result))
+        let original = try #require(retained.flatMap(sharedJSONObject))
+        #expect(original["digest"] as? String == digest)
+        #expect(plan["summary"] != nil && original["summary"] == nil)
     }
 
     @Test func stackPreviewRequiresFlatCoverage() throws {

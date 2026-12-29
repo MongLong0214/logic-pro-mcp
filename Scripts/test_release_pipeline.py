@@ -1720,7 +1720,8 @@ class ResumeTests(unittest.TestCase):
         c = ctx("v1.2.0")
         clone = c.work / "site"
         (clone / "app/content").mkdir(parents=True)
-        (clone / "app/content/product-facts.ts").write_text("import './release-facts.json'")
+        notes = clone / "app/content/release-facts.json"
+        notes.write_text('{"version":"1.2.0","fix":"keep me"}')
         commands = []
 
         def git_call(args, cwd, check=True):
@@ -1728,13 +1729,26 @@ class ResumeTests(unittest.TestCase):
             return cp(0, "")  # status --porcelain: nothing to commit, the facts were committed and pushed already
 
         shown = iter([False, True])
-        with mock.patch.object(P, "site_shows", side_effect=lambda v: next(shown)), mock.patch.object(P, "main_file", return_value=CHANGELOG), \
+        with mock.patch.object(P, "site_shows", side_effect=lambda v: next(shown)), mock.patch.object(P, "worktree", return_value=contextlib.nullcontext(REPO)), \
                 mock.patch.object(P, "git", git_call), mock.patch.object(P, "poll", lambda what, probe, **kw: probe()), \
                 mock.patch.object(P, "run", side_effect=lambda argv, **kw: commands.append(argv[0]) or cp(0)):
             status, detail = P.stage_site(c)
         self.assertEqual(status, "done", detail)
         self.assertNotIn("commit", commands)
         self.assertIn("vercel", commands)
+        self.assertEqual(notes.read_text(), '{"version":"1.2.0","fix":"keep me"}')
+        surface = json.loads((notes.parent / "surface-facts.json").read_text())
+        self.assertEqual(surface, dict(version=c.ver, **P.release_notes.surface_counts(REPO)))
+
+    def test_old_site_notes_stop_before_writing(self):
+        c = ctx()
+        content = c.work / "site/app/content"
+        content.mkdir(parents=True)
+        (content / "release-facts.json").write_text('{"version":"1.0.0"}')
+        with mock.patch.object(P, "site_shows", return_value=False), mock.patch.object(P, "git"):
+            with self.assertRaisesRegex(P.Stop, "site-needs-release-notes"):
+                P.stage_site(c)
+        self.assertFalse((content / "surface-facts.json").exists())
 
 
 class StageStateTests(unittest.TestCase):

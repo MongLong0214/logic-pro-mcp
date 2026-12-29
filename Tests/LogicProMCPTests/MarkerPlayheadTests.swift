@@ -37,6 +37,7 @@ import Testing
 
         private func transport() -> TransportState {
             var state = TransportState()
+            state.lastUpdated = Date()
             state.isPlaying = playing
             state.positionReadback = TransportPositionReadback(value: playhead, observedComponents: [.bar, .beat])
             return state

@@ -114,7 +114,7 @@ extension ResourceHandlers {
                 errorCode: HonestContract.stateCErrorCode(result.message) ?? "live_transport_read_failed"
             )
         }
-        guard let state = decodeTransportState(result.message) else {
+        guard let state = decodeTransportState(result.message), state.lastUpdated > .distantPast else {
             return LiveTransportStateReadback(
                 state: nil,
                 errorCode: "undecodable_live_transport_state"
@@ -234,8 +234,13 @@ extension ResourceHandlers {
         cache: StateCache,
         uri: String,
         targetRegistry: TargetRegistry? = nil,
-        fileReader: LogicProjectFileReader.Runtime
+        fileReader: LogicProjectFileReader.Runtime,
+        index: Int? = nil,
+        populateColdTracks: (@Sendable () async -> Void)? = nil
     ) async throws -> ReadResource.Result {
+        if let populateColdTracks, isPastLiveBound(await cache.tracksFetchedAt) {
+            await populateColdTracks()
+        }
         if await cache.railIdentityUncertain { return staleResource(uri) }
         let targetSnapshot: TargetRegistrySnapshot?
         if FeatureFlags.adr002TargetRef, let targetRegistry {
@@ -274,6 +279,7 @@ extension ResourceHandlers {
                         id: idx,
                         name: "Track \(idx + 1)",
                         type: .unknown,
+                        selectionUnread: true,
                         placeholder: true
                     )
                 }
@@ -285,30 +291,27 @@ extension ResourceHandlers {
             }
         }
 
+        if let index, !tracksOut.indices.contains(index) {
+            return missingTrack(at: index, tracks: tracksOut, uri: uri)
+        }
+        var references: [TargetReference?] = Array(repeating: nil, count: tracksOut.count)
+        if observedLive, let targetRegistry, let targetSnapshot {
+            guard let issued = await TrackReferenceIssuance.issue(
+                for: tracksOut, registry: targetRegistry, snapshot: targetSnapshot
+            ) else { return staleResource(uri) }
+            references = issued.byRow
+        }
+        func row(_ i: Int) -> [String: Any] {
+            var object = jsonObject(tracksOut[i]) as? [String: Any] ?? [:]
+            object["track_ref"] = references[i]?.rawValue
+            return object
+        }
+        let single = index.map(row)
         let body: String
-        if FeatureFlags.adr002TargetRef, let targetRegistry, let targetSnapshot {
-            // Only rows observed live carry an identity; the file-count tiers synthesise names.
-            var references: [TargetReference?] = Array(repeating: nil, count: tracksOut.count)
-            if observedLive {
-                guard let issued = await TrackReferenceIssuance.issue(
-                    for: tracksOut,
-                    registry: targetRegistry,
-                    snapshot: targetSnapshot
-                ) else {
-                    return staleResource(uri)
-                }
-                references = issued.byRow
-            }
-            var payload: [[String: Any]] = []
-            payload.reserveCapacity(tracksOut.count)
-            for (track, reference) in zip(tracksOut, references) {
-                var object = jsonObject(track) as? [String: Any] ?? [:]
-                if let reference {
-                    object["track_ref"] = reference.rawValue
-                }
-                payload.append(object)
-            }
-            body = encodeJSONObject(payload)
+        if let single {
+            body = encodeJSONObject(single)
+        } else if targetSnapshot != nil {
+            body = encodeJSONObject(tracksOut.indices.map(row))
         } else {
             body = encodeJSON(tracksOut)
         }
@@ -363,6 +366,14 @@ extension ResourceHandlers {
                 bodyJSON: body
             )) { _, new in new }
         }
+        if let single {
+            let (age, iso) = cacheEnvelope(fetchedAt: cacheFetchedAt, now: now)
+            extras["cache_age_sec"] = age
+            extras["fetched_at"] = iso
+            extras["ax_occluded"] = axOccluded
+            let json = encodeJSONObject(single.merging(extras) { field, _ in field })
+            return .init(contents: [.text(json, uri: uri, mimeType: "application/json")])
+        }
         let json = wrapWithCacheEnvelope(
             bodyJSON: body,
             fetchedAt: cacheFetchedAt,
@@ -415,15 +426,7 @@ extension ResourceHandlers {
         )
     }
 
-    static func readTrack(at index: Int, cache: StateCache, uri: String) async throws -> ReadResource.Result {
-        let tracks = await cache.getTracks()
-        if tracks.indices.contains(index) {
-            let track = tracks[index]
-            let json = encodeJSON(track)
-            return ReadResource.Result(
-                contents: [.text(json, uri: uri, mimeType: "application/json")]
-            )
-        }
+    private static func missingTrack(at index: Int, tracks: [TrackState], uri: String) -> ReadResource.Result {
         // Tracks are positionally indexed (`getTrack(at:)` uses `tracks.indices`),
         // so the valid set is 0..<count.
         let collapsedStacks = collapsedTrackStacks(in: tracks)
@@ -612,19 +615,7 @@ extension ResourceHandlers {
         let cacheFresh = projectFetchedAt > .distantPast || cached.lastUpdated > .distantPast
         let transportFresh = cachedTransport.lastUpdated > .distantPast
 
-        // Per-field merge: the existing AX `defaultGetProjectInfo`
-        // populates ONLY `name` + `lastUpdated`; tempo / timeSignature /
-        // trackCount stay at struct defaults (120, "4/4", 0). A whole-record
-        // "cache fresh wins" rule would therefore mask the file's correct
-        // values whenever the poller has run at least once. Instead, we:
-        //   1. Start with cached values (preserves the AX-only `name`).
-        //   2. Fill tempo from live transport when available.
-        //   3. Fill sample-rate from saved metadata only; otherwise unknown (nil).
-        //   4. Fill trackCount from the trusted live track cache when
-        //      ProjectInfo itself is still at its default count.
-        //   5. Fill any remaining defaults from file metadata.
-        //   6. `source` is "ax_live"/"cache" if any non-default field came
-        //      from cache; otherwise "project_file"; otherwise "default".
+        // Fill missing observations from live transport, trusted tracks, then saved metadata.
         // The project identity read is intentionally performed for every
         // resource request.  A live AX cache entry must never mask the exact
         // on-disk document path: clients use this path as their write boundary.
@@ -643,7 +634,7 @@ extension ResourceHandlers {
         var info = cacheFresh ? cached : ProjectInfo()
 
         var fileContributed = false
-        var cacheContributedLive = false
+        var cacheContributedLive = info.unsavedChanges != nil
         // #1565: when the cached record was observed, not when it was committed. The AX reader
         // stamps `lastUpdated` at the title read; the poller may await a document-path lookup
         // before committing, so the commit time can be seconds later. The commit time stands in
@@ -654,11 +645,11 @@ extension ResourceHandlers {
         var cacheContributionDates: [Date] = []
 
         // tempo
-        if cacheFresh && cached.tempo != 120.0 {
+        if cacheFresh && cached.tempo != nil {
             cacheContributedLive = true
             if let date = cachedProjectReferenceDate { cacheContributionDates.append(date) }
-        } else if transportFresh {
-            info.tempo = cachedTransport.tempo
+        } else if transportFresh, let tempo = cachedTransport.observedTempo {
+            info.tempo = tempo
             cacheContributedLive = true
             cacheContributionDates.append(cachedTransport.lastUpdated)
         } else if let tempo = metadata?.tempo {
@@ -669,10 +660,8 @@ extension ResourceHandlers {
             info.sampleRate = sampleRate
             fileContributed = true
         }
-        // Otherwise unknown: the transport value is the struct default (nothing
-        // measures it live), so it must not be reported as the project's rate.
         // timeSignature
-        if cacheFresh && cached.timeSignature != "4/4" {
+        if cacheFresh && cached.timeSignature != nil {
             cacheContributedLive = true
             if let date = cachedProjectReferenceDate { cacheContributionDates.append(date) }
         } else if let tsig = metadata?.timeSignatureString {
@@ -680,7 +669,7 @@ extension ResourceHandlers {
             fileContributed = true
         }
         // trackCount
-        if cacheFresh && cached.trackCount != 0 {
+        if cacheFresh && cached.trackCount != nil {
             cacheContributedLive = true
             if let date = cachedProjectReferenceDate { cacheContributionDates.append(date) }
         } else if let trackCount = trustedLiveTrackCount(cachedTracks, fetchedAt: tracksFetchedAt) {
@@ -853,22 +842,28 @@ extension ResourceHandlers {
         router: ChannelRouter,
         uri: String
     ) async throws -> ReadResource.Result {
-        // The regions read returns an empty array for an index with no regions —
-        // already a classifiable empty-state — and its live-route "no JSON-RPC
-        // response" hang is bounded by the resource-read deadline (#199), NOT by a
-        // track-count short-circuit: the cache can hold regions for a track whose
-        // header isn't in the track array, so track_count is not a reliable
-        // existence proxy here.
-        let observedProject = await cache.currentProjectIdentity()
-        if case .success(let payload) = await router.route(operation: "region.get_regions"),
-           let inventory = try? RegionInfo.decodeInventoryPayload(payload) {
-            _ = await cache.updateRegions(
-                inventory.regions.map { $0.asRegionState() },
-                complete: inventory.isComplete,
-                ifCurrent: observedProject
-            )
+        func unavailable(_ reason: String) -> ReadResource.Result {
+            let body = HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "Retry with all track headers in view.",
+                extras: ["reason": reason, "write_attempted": false])
+            return .init(contents: [.text(body, uri: uri, mimeType: "application/json")])
         }
-        let regions = await cache.getRegions().filter { $0.trackIndex == index }
+        let epoch = await cache.currentVersion(for: .tracks).projectEpoch
+        let project = await cache.currentProjectIdentity()
+        let result = await router.route(operation: "region.get_regions")
+        guard await cache.currentVersion(for: .tracks).projectEpoch == epoch,
+              await cache.currentProjectIdentity() == project,
+              !(await cache.railIdentityUncertain) else { return staleResource(uri) }
+        guard case .success(let payload) = result,
+              let inventory = try? RegionInfo.decodeInventoryPayload(payload) else {
+            return unavailable("region_read_failed")
+        }
+        let rows = inventory.regions.map { $0.asRegionState() }
+        guard await cache.updateRegions(rows, complete: inventory.isComplete, ifCurrent: project, expectedEpoch: epoch) else {
+            return staleResource(uri)
+        }
+        let regions = rows.filter { $0.trackIndex == index }
+        guard inventory.isComplete || !regions.isEmpty else { return unavailable("track_may_be_out_of_view") }
         let json = encodeJSON(regions)
         return ReadResource.Result(
             contents: [.text(json, uri: uri, mimeType: "application/json")]

@@ -11,6 +11,31 @@ import Testing
 @Suite("Issue778 region bar parsing across locales")
 struct Issue778RegionBarsLocaleTests {
 
+    @Test func spansKeepBothBeatsInEveryLanguage() throws {
+        let bars = [AXLocalePolicy.positionBars.canonical] + AXLocalePolicy.positionBars.variants
+        let beats = [AXLocalePolicy.positionBeats.canonical] + AXLocalePolicy.positionBeats.variants
+        for (i, template) in AXLocalePolicy.regionBarsSentence.labels.enumerated() {
+            func position(_ bar: Int, _ beat: Int) -> String {
+                bars[i].replacingOccurrences(of: "%@", with: String(bar)) + " "
+                    + beats[i].replacingOccurrences(of: "%@", with: String(beat))
+            }
+            let parts = template.components(separatedBy: "%@")
+            let help = parts[0] + position(2, 3) + parts[1] + position(4, 2) + parts[2]
+            let span = try #require(AccessibilityChannel.regionSpan(fromHelp: help), "\(help)")
+            #expect(span.start == [2, 3, 1, 1])
+            #expect(span.end == [4, 2, 1, 1])
+        }
+    }
+
+    @Test func spansRequireUnitsAndKeepDivisionsAndTicks() throws {
+        let help = "Region starts at 1 bar 2 beats 3 divisions 41 ticks and ends at 1 bar 3 beats."
+        let span = try #require(AccessibilityChannel.regionSpan(fromHelp: help))
+        #expect(span.start == [1, 2, 3, 41])
+        #expect(span.end == [1, 3, 1, 1])
+        #expect(AccessibilityChannel.regionSpan(fromHelp: "Region starts at 1 bar and ends at 2") == nil)
+        #expect(AccessibilityChannel.regionSpan(fromHelp: "Region starts at 1 bar 2 unknown and ends at 2 bars") == nil)
+    }
+
     /// From the ja-JP arrange-regions census of 2026-09-05. Note the units are mixed in Logic's own
     /// sentence — `1 bar ` in ASCII beside `2 小節` in Japanese — which is why the pattern anchors
     /// on the two position nouns rather than on a unit word.

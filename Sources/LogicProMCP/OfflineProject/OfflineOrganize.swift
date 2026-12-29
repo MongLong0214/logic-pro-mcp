@@ -87,10 +87,11 @@ enum OfflineOrganize {
         }
     }
 
-    /// The kind the evidence, highest rank first, gives: the first that is sure decides. With nothing
+    /// The kind the evidence, highest rank first, gives: all sure signs must agree. With nothing
     /// sure all of it must agree.
     static func decide(_ evidence: [Evidence]) -> Evidence? {
-        if let sure = evidence.first(where: \.sure) { return sure }
+        let sure = evidence.filter(\.sure)
+        if let first = sure.first { return sure.allSatisfy { $0.group == first.group } ? first : nil }
         return Set(evidence.map(\.group)).count == 1 ? evidence.first : nil
     }
 
@@ -102,7 +103,7 @@ enum OfflineOrganize {
             found.append(Evidence(signal: "patch", value: "\(patch.folder)/\(patch.name)", group: g.group, sure: g.sure))
         }
         let kinds = players.compactMap { p in group(ofPlayer: p).map { (p, $0) } }
-        if let first = kinds.first, Set(kinds.map(\.1)).count == 1 {
+        for first in kinds {
             found.append(Evidence(signal: "session_player_region", value: first.0, group: first.1, sure: true))
         }
         if let instrument, let g = instrumentGroup[instrument] {
@@ -132,6 +133,17 @@ enum OfflineOrganize {
         var steps = Set(StepKind.allCases)
         /// Summing stacks in place of folder stacks.
         var summing = false
+        var exclude: Set<String> = []
+        var groupOrder = SessionOrganizePlanner.Group.allCases
+        var groupColors: [SessionOrganizePlanner.Group: Int] = [:]
+
+        var palette: [String: Int] {
+            var result = SessionOrganizePlanner.groupColor.reduce(into: [String: Int]()) { colors, pair in
+                colors[pair.key.rawValue] = paletteIndex[pair.value]
+            }
+            for (group, color) in groupColors { result[group.rawValue] = color }
+            return result
+        }
     }
 
     /// A row of the arrange list as the plan or a readback shows it.
@@ -199,23 +211,51 @@ enum OfflineOrganize {
 
     // MARK: - Parameters
 
-    static let optionKeys: Set<String> = ["overrides", "order", "steps", "stack_type"]
+    static let optionKeys: Set<String> = ["group_colors", "group_order", "exclude", "overrides", "order", "steps", "stack_type"]
+
+    static func paletteNumber(_ value: Value) -> Int? {
+        switch value {
+        case .int(let index) where (1...96).contains(index): return index
+        case .string(let name): return paletteIndex[name]
+        default: return nil
+        }
+    }
 
     static func parseOptions(_ params: [String: Value]) throws -> Options {
         func strings(_ key: String) throws -> [String]? {
             guard let value = params[key] else { return nil }
-            guard case .array(let items) = value, !items.isEmpty else { throw failure("\(key) must be a non-empty array of texts") }
+            guard case .array(let items) = value, key == "exclude" || key == "group_order" || !items.isEmpty else { throw failure("\(key) must be a non-empty array of texts") }
             let texts = items.compactMap(\.stringValue)
             guard texts.count == items.count, Set(texts).count == texts.count else { throw failure("\(key) must hold different texts") }
             return texts
         }
         var options = Options()
+        options.exclude = Set(try strings("exclude") ?? [])
+        guard options.exclude.count <= 256 else { throw failure("exclude takes at most 256 entries") }
         if let names = try strings("steps") {
             let kinds = names.compactMap(StepKind.init(rawValue:))
             guard kinds.count == names.count else {
                 throw failure("steps takes \(StepKind.allCases.map(\.rawValue).joined(separator: ", "))")
             }
             options.steps = Set(kinds)
+        }
+        if let names = try strings("group_order") {
+            let groups = names.compactMap(SessionOrganizePlanner.Group.init(rawValue:))
+            guard options.steps.contains(.order), groups.count == names.count, !groups.contains(.other) else {
+                throw failure("group_order needs the order step and known groups except other")
+            }
+            options.groupOrder = groups + options.groupOrder.filter { !groups.contains($0) }
+        }
+        if let value = params["group_colors"] {
+            guard options.steps.contains(.color), case .object(let colors) = value else {
+                throw failure("group_colors needs the color step and an object of palette colors")
+            }
+            for (key, value) in colors {
+                guard let group = SessionOrganizePlanner.Group(rawValue: key), let index = paletteNumber(value) else {
+                    throw failure("Use a known group and a palette name or number from 1 to 96")
+                }
+                options.groupColors[group] = index
+            }
         }
         if let value = params["stack_type"] {
             guard ["folder", "summing"].contains(value.stringValue), options.steps.contains(.stack) else {
@@ -230,7 +270,7 @@ enum OfflineOrganize {
             for entry in entries {
                 guard case .object(let o) = entry, Set(o.keys).isSubset(of: ["channel", "group", "name", "color"]),
                       let channel = o["channel"]?.stringValue, !channel.isEmpty, o.count > 1,
-                      !options.overrides.contains(where: { $0.channel == channel }) else {
+                      !options.exclude.contains(channel), !options.overrides.contains(where: { $0.channel == channel }) else {
                     throw failure("each override is {channel, group?, name?, color?} with at least one of the last three, once per channel")
                 }
                 var group: SessionOrganizePlanner.Group?
@@ -362,6 +402,8 @@ enum OfflineOrganize {
         let arrange = Array(list.dropLast())
         let stacks = LogicProjectData.trackStacks(list)
         let headers = Set(stacks.map(\.objectID))
+        let titles = Set(arrange.filter { $0.depth == 0 && headers.contains($0.objectID) }.compactMap(\.name))
+        let existing = Set(stackName.compactMap { titles.contains($0.value) ? $0.key : nil })
         let overrides = Dictionary(options.overrides.map { ($0.channel, $0) }, uniquingKeysWith: { a, _ in a })
         let identities = instruments(original)
         let channels = original.channels(), regions = original.regions()
@@ -379,6 +421,10 @@ enum OfflineOrganize {
         }
 
         var tracks: [Track] = [], trackJSON: [Value] = [], leftAlone: [Value] = [], unclassified = 0
+        guard options.exclude.isSubset(of: addressable) else { throw failure("exclude contains an unknown channel") }
+        var assigned = Set(options.overrides.compactMap(\.name))
+        var finalNames: [String: String] = [:]
+        var cleanups: [String: SessionOrganizePlanner.CleanedName] = [:]
         for (index, row) in arrange.enumerated() {
             if let hits = objects[row.objectID], hits.count > 1 {
                 leftAlone.append(.object(["row": .int(index + 1), "name": .null, "channel": .null,
@@ -391,6 +437,8 @@ enum OfflineOrganize {
                                           "channel": row.label.map(Value.string) ?? .null, "reason": .string(reason)]))
             }
             guard let label = row.label, addressable.contains(label) else { leave("no channel of its own could be read for this row"); continue }
+            if options.exclude.contains(label) { leave("excluded_by_request"); continue }
+            if row.depth > 0 && overrides[label] == nil { leave("existing_stack_member"); continue }
             if headers.contains(row.objectID) { leave("existing stack: kept with everything in it"); continue }
             guard let type = trackType(forChannel: label) else {
                 leave("not an audio or software instrument track"); continue
@@ -402,7 +450,10 @@ enum OfflineOrganize {
             let unread: Value = type == .softwareInstrument && codes == nil
                 ? .string("no unique instrument slot with consistent component codes") : .null
             let mine = regions.filter { $0.trackObject == row.objectID }
-            let evidence = Self.evidence(name: name, type: type, patch: owner.flatMap { patches[$0] },
+            let others = arrange.filter { $0.label != label }.compactMap(\.name).map(SessionOrganizePlanner.cleanName)
+            let cleaned = SessionOrganizePlanner.clean(name, taken: assigned.union(others))
+            let candidate = overrides[label]?.name ?? (row.depth == 0 && options.steps.contains(.name) ? cleaned.name : name)
+            let evidence = Self.evidence(name: candidate, type: type, patch: owner.flatMap { patches[$0] },
                                          players: mine.compactMap { $0.kind == .audio ? nil : players[$0.slot] }, instrument: instrument)
             let decided = type == .softwareInstrument && !evidence.contains(where: { $0.sure }) ? nil : decide(evidence)
             let group: SessionOrganizePlanner.Group, signal: String
@@ -410,9 +461,13 @@ enum OfflineOrganize {
             if signal == SessionOrganizePlanner.Signal.none.rawValue {
                 unclassified += 1
                 let said = evidence.map { "\($0.signal) \"\($0.value)\" says \($0.group.rawValue)" }.joined(separator: ", ")
-                leave((said.isEmpty ? "kind not recognized" : "nothing sure speaks for a kind, and what there is disagrees (\(said))")
+                leave((said.isEmpty ? "kind not recognized" : "signs disagree (\(said))")
                     + ": no automatic changes; explicit overrides and order still apply")
             }
+            let final = overrides[label]?.name ?? (signal == "none" ? name : candidate)
+            finalNames[label] = final
+            cleanups[label] = cleaned
+            assigned.insert(final)
             let color = try original.trackObject(forChannel: label).colour
             tracks.append(Track(channel: label, name: name, color: color, topLevel: row.depth == 0, classified: signal != "none", group: group))
             trackJSON.append(.object(["row": .int(index + 1), "channel": .string(label), "name": .string(name),
@@ -449,39 +504,30 @@ enum OfflineOrganize {
                               operations: all, reason: reason))
         }
 
-        if options.steps.contains(.name) {
-            var assigned = Set(options.overrides.compactMap(\.name))
-            var used = arrange.compactMap(\.name)
-            for t in tracks {
-                let others = arrange.filter { $0.label != t.channel }.compactMap(\.name).map(SessionOrganizePlanner.cleanName)
-                let cleaned = SessionOrganizePlanner.clean(t.name, taken: assigned.union(others))
-                let given = overrides[t.channel]?.name
-                let name = given ?? (t.classified ? cleaned.name : t.name)
-                assigned.insert(name)
-                if given == nil, let reason = cleaned.left {
-                    leftAlone.append(.object(["name": .string(t.name), "channel": .string(t.channel), "reason": .string(reason)]))
-                }
-                guard !name.isEmpty, !name.utf8.elementsEqual(t.name.utf8) else { continue }
-                let detail: [String: Value] = ["from": .string(t.name), "to": .string(name),
-                                               "rules": .array((given != nil ? ["override"] : cleaned.rules).map(Value.string))]
-                if given == nil, used.contains(name) {
-                    steps.append(Step(id: "name-\(steps.count + 1)", kind: .name, channels: [t.channel], detail: detail, operations: [],
-                                      reason: "another track already has this name"))
-                    continue
-                }
-                used.append(name)
-                add(.name, [t.channel], detail, [.trackName(channel: t.channel, name: name)])
+        if let conflict = SessionOrganizePlanner.duplicates(arrange.enumerated().map { index, row in
+            let name = row.name ?? ""
+            return (row.label ?? "row_\(index + 1)", name, row.label.flatMap { finalNames[$0] } ?? name)
+        }) { throw conflict }
+        for t in tracks {
+            guard let name = finalNames[t.channel], let cleaned = cleanups[t.channel] else { continue }
+            let given = overrides[t.channel]?.name
+            if t.topLevel, options.steps.contains(.name), given == nil, let reason = cleaned.left {
+                leftAlone.append(.object(["name": .string(t.name), "channel": .string(t.channel), "reason": .string(reason)]))
             }
+            guard !name.isEmpty, !name.utf8.elementsEqual(t.name.utf8) else { continue }
+            let detail: [String: Value] = ["from": .string(t.name), "to": .string(name),
+                                           "rules": .array((given != nil ? ["override"] : cleaned.rules).map(Value.string))]
+            add(.name, [t.channel], detail, [.trackName(channel: t.channel, name: name)])
         }
-        func groupColor(_ g: SessionOrganizePlanner.Group) -> Int? { SessionOrganizePlanner.groupColor[g].flatMap { paletteIndex[$0] } }
+        let palette = options.palette
         if options.steps.contains(.color) {
             for t in tracks {
-                guard let color = overrides[t.channel]?.color ?? groupColor(t.group), color != t.color else { continue }
+                guard let color = overrides[t.channel]?.color ?? (t.topLevel ? palette[t.group.rawValue] : nil), color != t.color else { continue }
                 add(.color, [t.channel], ["from": .int(t.color), "to": .int(color)], [.trackColour(channel: t.channel, index: color)])
             }
         }
         if options.steps.contains(.order) {
-            let rank = SessionOrganizePlanner.Group.allCases
+            let rank = options.groupOrder
             // Every set of rows under one parent, in list order: nil is the top level.
             var parent: [Int: Int] = [:]
             for s in stacks { for key in s.members { parent[key] = s.objectID } }
@@ -491,10 +537,10 @@ enum OfflineOrganize {
                 let siblings = arrange.filter { parent[$0.key] == p && (p != nil || $0.depth == 0) }
                 let wanted: [Int]
                 if let order = options.order {
-                    wanted = order.compactMap { label in siblings.firstIndex { $0.label == label } }
+                    wanted = order.filter { !options.exclude.contains($0) }.compactMap { label in siblings.firstIndex { $0.label == label } }
                 } else if p == nil {
                     let place = Dictionary(tracks.map { ($0.channel, $0.group) }, uniquingKeysWith: { a, _ in a })
-                    wanted = siblings.indices.filter { place[siblings[$0].label ?? ""].map { $0 != .other } ?? false }.sorted { a, b in
+                    wanted = siblings.indices.filter { place[siblings[$0].label ?? ""].map { $0 != .other && !existing.contains($0) } ?? false }.sorted { a, b in
                         let x = rank.firstIndex(of: place[siblings[a].label!]!)!, y = rank.firstIndex(of: place[siblings[b].label!]!)!
                         return x == y ? a < b : x < y
                     }
@@ -512,16 +558,11 @@ enum OfflineOrganize {
             }
         }
         if options.steps.contains(.stack) {
-            for g in SessionOrganizePlanner.Group.allCases {
+            for g in options.groupOrder where !existing.contains(g) {
                 guard let title = stackName[g] else { continue }
                 let members = tracks.filter { $0.topLevel && $0.group == g }.map(\.channel)
                 guard members.count > 1 else { continue }
                 var detail: [String: Value] = ["name": .string(title), "stack": .string(options.summing ? "summing" : "folder")]
-                if stacks.contains(where: { s in s.depth == 0 && arrange.contains { $0.objectID == s.objectID && $0.name == title } }) {
-                    steps.append(Step(id: "stack-\(steps.count + 1)", kind: .stack, channels: members, detail: detail, operations: [],
-                                      reason: "a stack named \(title) is there already, and a track cannot be put into an existing stack"))
-                    continue
-                }
                 let before = Set(((try? rows(data)) ?? []).compactMap(\.channel))
                 if options.summing {
                     // The members play through the stack's strip: what each fed before is told.
@@ -529,7 +570,7 @@ enum OfflineOrganize {
                     detail["members_output_before"] = .object(Dictionary(outputs.map { ($0.0, .string($0.1)) }, uniquingKeysWith: { a, _ in a }))
                 }
                 add(.stack, members, detail, [.trackStack(name: title, members: members, summing: options.summing)]) { made in
-                    guard options.steps.contains(.color), let color = groupColor(g),
+                    guard options.steps.contains(.color), let color = palette[g.rawValue],
                           let header = ((try? rows(made)) ?? []).compactMap(\.channel).first(where: { !before.contains($0) }) else { return [] }
                     return [.trackColour(channel: header, index: color)]
                 }
@@ -549,9 +590,12 @@ enum OfflineOrganize {
             body["source"] = .string(source)
             body["bundle_identity"] = try identity(source)
         }
+        body["group_order"] = .array(options.groupOrder.map { .string($0.rawValue) })
+        body["group_colors"] = .object(palette.mapValues(Value.int))
         body["options"] = .object([
             "steps": .array(options.steps.map(\.rawValue).sorted().map(Value.string)),
             "summing": .bool(options.summing),
+            "exclude": .array(options.exclude.sorted().map(Value.string)),
             "order": options.order.map { .array($0.map(Value.string)) } ?? .null,
             "overrides": .array(options.overrides.map { item in
                 .object(["channel": .string(item.channel), "name": item.name.map(Value.string) ?? .null,
@@ -596,10 +640,43 @@ enum OfflineOrganize {
     }
 
     /// `organize_plan { path }`: the dry run, with the object `offline_edit` takes to apply it.
-    static func dryRun(path: String, params: [String: Value]) throws -> [String: Value] {
+    static func dryRun(path: String, params: [String: Value], changesOnly: Bool = false) throws -> [String: Value] {
         let options = try parseOptions(params)
         let (_, plan) = try loadPlan(path, options: options)
         var json = plan.json
+        let possible = plan.steps.filter { $0.reason == nil }
+        let changed = Set(possible.flatMap(\.channels))
+        let blocked = Set(plan.steps.filter { $0.reason != nil }.flatMap(\.channels)).subtracting(changed)
+        let stacks = possible.filter { $0.kind == .stack }.count
+        var first: [Value] = [], rest: [Value] = []
+        var unknown = 0
+        let excluded = json["left_alone"]?.arrayValue ?? []
+        var rows = (json["tracks"]?.arrayValue ?? []).compactMap(\.objectValue)
+        let known = Set(rows.compactMap { $0["row"]?.intValue })
+        for case .object(var row) in excluded {
+            guard let number = row["row"]?.intValue, !known.contains(number) else { continue }
+            row["left_alone"] = row["reason"]
+            rows.append(row)
+        }
+        for var row in rows.sorted(by: { ($0["row"]?.intValue ?? 0) < ($1["row"]?.intValue ?? 0) }) {
+            let channel = row["channel"]?.stringValue ?? ""
+            if changed.contains(channel) { first.append(.object(row)); continue }
+            if blocked.contains(channel) {
+                row["left_alone"] = .string(plan.steps.first { $0.channels.contains(channel) }?.reason ?? "blocked")
+            } else if row["signal"] == .string("none") {
+                unknown += 1
+                row["left_alone"] = .string(row["disagree"] == .bool(true) ? "signs disagree" : "no sign of a kind")
+            } else if row["left_alone"] == nil { row["left_alone"] = .string("already right") }
+            rest.append(.object(row))
+        }
+        json["tracks"] = .array(changesOnly ? first : first + rest)
+        json["summary"] = .object(["tracks": .int(rows.count), "changed": .int(first.count),
+            "kept": .int(rest.count - unknown - blocked.count), "unclassified": .int(unknown),
+            "blocked": .int(blocked.count), "new_stacks": .int(stacks), "new_buses": .int(options.summing ? stacks : 0)])
+        if plan.steps.isEmpty {
+            json["execution_mode"] = .string("no_changes")
+            return json
+        }
         var apply = params.filter { optionKeys.contains($0.key) }
         apply["digest"] = .string(plan.digest)
         json["apply"] = .object(["mode": .string("organize"), "source": .string(path), "organize_plan": .object(apply)])

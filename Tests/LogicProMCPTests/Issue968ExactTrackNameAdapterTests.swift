@@ -2099,6 +2099,51 @@ struct Issue968ExactTrackNameAdapterTests {
         }
     }
 
+    @Test(arguments: ["ok", "disk", "save", "color"])
+    func restoredNamesRequireVerifiedColorGeneration(_ fault: String) async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try SavedTrackColorTests.Document(dir)
+        let target = try doc.reader.read(doc.url.path).reading(0)
+        let written = await doc.write(target, 81, 73)
+        let expected = try #require(written.digest)
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = ExactNameFixture("Target")
+            _ = f.appendTrack(name: "Control", selected: false)
+            let (project, ref) = try await f.prepare(typedProducer: true)
+            let applied = await f.apply(project: project, target: ref, before: "Target", after: "Voice")
+            let restored = await f.inverse(try #require(applied.inverse))
+            #expect(restored.status == .applied)
+            #expect(f.writes == ["Voice", "Target"])
+        }
+        let file = try OfflineProjectEditor.projectDataURL(doc.url)
+        func recolor() throws {
+            var data = try LogicProjectData(bytes: Array(Data(contentsOf: file)))
+            try data.setTrackColour("Audio 1", 75)
+            try Data(data.bytes).write(to: file)
+        }
+        if fault == "disk" { try recolor() }
+        doc.dirty = true
+        let (saved, digest) = await ApprovedSessionRepair.restoredColorDigest(
+            path: doc.url.path, expected: expected, reader: doc.reader, save: { _ in
+                #expect(fault != "disk")
+                if fault == "save" { return false }
+                if fault == "color" {
+                    do { try recolor() }
+                    catch { Issue.record("\(error)"); return false }
+                }
+                doc.dirty = false
+                return true
+            }, colorsMatch: { $0.reading(0).palette_index == 73 && $0.reading(1).palette_index == 81 })
+        #expect(saved == (fault == "ok" || fault == "color"))
+        if let digest {
+            let inverse = await doc.write(target, 73, 81, digest: digest)
+            #expect(inverse.verified)
+            #expect(try doc.reader.read(doc.url.path).rows.map(\.name) == ["Target", "Control"])
+        }
+        #expect(doc.selections == (fault == "ok" ? 2 : 1))
+    }
+
     @Test func canonicalNameJournalCancellationUsesTheSameOwnedInverseAndReplay() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {

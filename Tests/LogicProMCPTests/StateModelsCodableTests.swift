@@ -37,9 +37,55 @@ struct StateModelsCodableTests {
 
     private func string(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
 
+    @Test func onlyObservedValuesReachTheWire() throws {
+        func object(_ value: some Encodable) throws -> [String: Any] {
+            let data = try encoder().encode(value)
+            return try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let partial = try JSONDecoder().decode(TransportState.self, from: Data(#"{"lastUpdated":42,"isPlaying":false}"#.utf8))
+        #expect(partial.lastUpdated == .distantPast)
+        let cold = try object(TransportState())
+        for key in ["isPlaying", "isRecording", "tempo", "position", "timePosition", "isCycleEnabled", "sampleRate"] {
+            #expect(cold[key] == nil)
+        }
+        let read = try object(TransportState(observedCycleEnabled: false, observedTempo: 120,
+            positionReadback: .init(value: "1.1.1.1", observedComponents: TransportPositionComponent.allCases),
+            timePosition: "00:00:00.000", lastUpdated: Date()))
+        for key in ["isPlaying", "isRecording", "isCycleEnabled"] {
+            let value = try #require(read[key] as? Bool)
+            #expect(!value)
+        }
+        #expect(read["tempo"] as? Double == 120)
+        #expect(read["position"] as? String == "1.1.1.1")
+        #expect(read["timePosition"] as? String == "00:00:00.000")
+        #expect(read["sampleRate"] == nil)
+        var track = TrackState(id: 0, name: "Bass", type: .audio, selectionUnread: true, panObserved: false)
+        let row = try object(track)
+        for key in ["isSelected", "pan", "automationMode"] { #expect(row[key] == nil) }
+        try assertRoundTrips(track, "unread")
+        track.selectionUnread = false
+        track.panObserved = true
+        track.automationMode = .off
+        let known = try object(track)
+        let selected = try #require(known["isSelected"] as? Bool)
+        #expect(!selected)
+        #expect(known["pan"] as? Double == 0)
+        #expect(known["automationMode"] as? String == "off")
+        let strip = try object(ChannelStripState(trackIndex: 0))
+        #expect(strip["eqEnabled"] == nil)
+        #expect(strip["pan"] == nil)
+        let centred = try object(ChannelStripState(trackIndex: 0, pan: 0))
+        #expect(centred["pan"] as? Double == 0)
+        let info = try object(ProjectInfo())
+        for key in ["tempo", "timeSignature", "trackCount", "bitDepth"] { #expect(info[key] == nil) }
+    }
+
     @Test func transportStateRoundTrips() throws {
         try assertRoundTrips(
-            TransportState(isPlaying: true, isRecording: false, tempo: 128.5, position: "5.2.1.1"),
+            TransportState(isPlaying: true, isRecording: false, observedCycleEnabled: false,
+                tempo: 128.5, observedTempo: 128.5, position: "5.2.1.1",
+                positionReadback: .init(value: "5.2.1.1", observedComponents: TransportPositionComponent.allCases),
+                lastUpdated: Date()),
             "TransportState"
         )
     }

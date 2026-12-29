@@ -349,3 +349,13 @@ func testFeedbackSelectionCannotPreserveAXReadProvenance(on: Bool) async throws 
     let track0Soloed = try #require(tracks[0].isSoloed)
     #expect(!track0Soloed)
 }
+
+@Test(arguments: [false, true])
+func feedbackReplacesUnreadSelection(on: Bool) async throws {
+    let cache = StateCache()
+    await cache.updateTracks([TrackState(id: 0, name: "Bass", type: .audio, selectionUnread: true)])
+    await MCUFeedbackParser(cache: cache).handle(.noteOn(channel: 0, note: 0x18, velocity: on ? 127 : 0))
+    let track = try #require(await cache.getTracks().first)
+    #expect(!track.selectionUnread)
+    #expect(track.isSelected == on)
+}

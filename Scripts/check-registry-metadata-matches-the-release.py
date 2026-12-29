@@ -40,6 +40,8 @@ import os
 import re
 import sys
 
+import release_notes
+
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 #: `LPM_SERVER_JSON` and `LPM_FORMULA_PATH` exist for the self-test, and specifically so it can
 #: drive main() -- the ENTRY POINT -- at a tree that should fail. Without them every case could
@@ -73,6 +75,14 @@ def check(server_json_path: str = SERVER_JSON, formula_path: str = FORMULA) -> l
     except (OSError, ValueError) as exc:
         return [f"could not read server.json: {exc}"]
 
+    try:
+        counts = release_notes.surface_counts(release_notes.ROOT)
+    except (OSError, ValueError) as error:
+        return [f"Cannot read surface counts: {error}"]
+    capabilities = (doc.get("_meta", {}).get(PUBLISHER) or {}).get("capabilities", {})
+    for key in release_notes.REGISTRY_COUNTS:
+        if not isinstance(capabilities, dict) or capabilities.get(key) != counts[key]:
+            problems.append(f"server.json capabilities.{key} must be {counts[key]}")
     declared = doc.get("version")
     if declared != expected:
         problems.append(f"server.json declares version {declared!r}; the Formula says {expected!r}. "

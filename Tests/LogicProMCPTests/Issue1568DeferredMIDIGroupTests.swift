@@ -49,28 +49,35 @@ private actor Issue1568MIDIProbe: Channel {
     private(set) var stops = 0
     private let order: Issue1568StartOrder?
     private let startBarrier: Issue1568StartBarrier?
+    private let held: Bool
     private var startFailuresRemaining: Int
 
     init(
         _ id: ChannelID,
         order: Issue1568StartOrder? = nil,
         startBarrier: Issue1568StartBarrier? = nil,
-        startFailures: Int = 0
+        startFailures: Int = 0, held: Bool = false
     ) {
         self.id = id
         self.order = order
         self.startBarrier = startBarrier
+        self.held = held
         self.startFailuresRemaining = startFailures
     }
 
     func start() async throws {
         starts += 1
-        if starts == 1 {
+        if starts == (held ? 2 : 1) {
             await startBarrier?.pause()
         }
         await order?.append(id)
         if startFailuresRemaining > 0 {
             startFailuresRemaining -= 1
+            if held {
+                if id == .coreMIDI { throw MIDIEngineError.ownershipLockHeld(name: "fixture") }
+                throw MIDIPortError.foreignEndpointConflict(
+                    name: "fixture", census: .init(endpointCount: 1, hasForeignEndpoint: true))
+            }
             throw Issue1568StartError.failed
         }
     }
@@ -344,4 +351,50 @@ private actor Issue1568MIDIProbe: Channel {
     #expect(await keyCommands.healthChecks == 0)
     #expect(await scripter.healthChecks == 0)
     #expect(await coreMIDI.healthChecks == 0)
+}
+
+@Test func issue2057RetryOnlyHeldChannelsOnDemand() async throws {
+    let router = ChannelRouter()
+    let core = Issue1568MIDIProbe(.coreMIDI, startFailures: 1, held: true)
+    let key = Issue1568MIDIProbe(.midiKeyCommands, startFailures: 1, held: true)
+    let running = Issue1568MIDIProbe(.scripter)
+    for channel in [core, key, running] { await router.register(channel) }
+    _ = await router.startAll()
+    let first = await router.route(operation: "midi.send_note")
+    let attempted = try #require(sharedJSONObject(first.message)?["write_attempted"] as? Bool)
+    #expect(!attempted)
+    let health = await router.healthReport()
+    let entry = try #require(health[.coreMIDI])
+    #expect(entry.detail.contains("held by another server"))
+    #expect(await core.starts == 1)
+    #expect(await core.executions == 0)
+    #expect((await router.route(operation: "midi.send_note")).isSuccess)
+    #expect((await router.route(operation: "midi.send_cc.keycmd")).isSuccess)
+    #expect(await core.starts == 2)
+    #expect(await core.executions == 1)
+    #expect(await key.starts == 2)
+    #expect(await running.starts == 1)
+}
+
+@Test func issue2057ShutdownDrainsRetry() async throws {
+    let router = ChannelRouter()
+    let barrier = Issue1568StartBarrier()
+    let core = Issue1568MIDIProbe(.coreMIDI, startBarrier: barrier, startFailures: 1, held: true)
+    await router.register(core)
+    _ = await router.startAll()
+    _ = await router.route(operation: "midi.send_note")
+    let retry = Task { await router.route(operation: "midi.send_note") }
+    let limit = ContinuousClock.now + .seconds(1)
+    while !(await barrier.entered), ContinuousClock.now < limit {
+        try await Task.sleep(for: .milliseconds(1))
+    }
+    #expect(await barrier.entered)
+    let shutdown = Task { await router.stopAll() }
+    try await Task.sleep(for: .milliseconds(10))
+    #expect(await core.stops == 0)
+    await barrier.release()
+    await shutdown.value
+    #expect(!(await retry.value).isSuccess)
+    #expect(await core.executions == 0)
+    #expect(await core.stops == 1)
 }

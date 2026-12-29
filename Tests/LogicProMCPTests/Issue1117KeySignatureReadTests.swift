@@ -83,7 +83,7 @@ private func keyStateJSON(_ state: TransportState) throws -> [String: Any] {
 }
 
 private func keyStatePayload(_ key: String?) throws -> Data {
-    var json = try keyStateJSON(TransportState())
+    var json = try keyStateJSON(TransportState(lastUpdated: Date()))
     json["lastUpdated"] = "2026-09-12T00:00:00Z"
     if let key { json["keySignature"] = key }
     return try JSONSerialization.data(withJSONObject: json)

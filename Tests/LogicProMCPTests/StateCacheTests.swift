@@ -185,3 +185,29 @@ import Testing
     #expect(!repeated)
     #expect(afterRepeated == afterFirst)
 }
+
+@Test func railMarkChangesWithoutInvalidatingInspection() async throws {
+    let cache = StateCache()
+    let window = FakeAXRuntimeBuilder().element(1)
+    let rows = [TrackState(id: 0, name: "Bass", type: .audio)]
+    let saved = AccessibilityChannel.RailDocument(window: window, path: "/tmp/Song.logicx",
+        rawDocument: nil, name: "Song", unsavedChanges: false)
+    func apply(_ rail: AccessibilityChannel.RailDocument) async {
+        let tracks = await cache.currentVersion(for: .tracks)
+        let project = await cache.currentVersion(for: .project)
+        _ = await cache.applyRail(rows, document: rail, tracksVersion: tracks, projectVersion: project)
+    }
+    await apply(saved)
+    let capture = await SessionPopulationObservation.capture(cache: cache, targetRegistry: nil, fileReader: .unavailable)
+    for mark in [true, false, nil] as [Bool?] {
+        var rail = saved
+        rail.unsavedChanges = mark
+        await apply(rail)
+        #expect(await cache.inspectionIsCurrent(capture))
+        let result = try await ResourceHandlers.read(uri: "logic://project/info", cache: cache, router: ChannelRouter())
+        let envelope = try #require(sharedJSONObject(sharedResourceText(result)))
+        let data = try #require(envelope["data"] as? [String: Any])
+        #expect(data["unsavedChanges"] as? Bool == mark)
+        #expect(data.keys.contains("unsavedChanges") == (mark != nil))
+    }
+}

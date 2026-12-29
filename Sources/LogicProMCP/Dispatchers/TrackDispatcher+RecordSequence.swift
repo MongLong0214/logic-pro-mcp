@@ -188,7 +188,7 @@ extension TrackDispatcher {
         }
 
         let project = await cache.getProject()
-        let cacheTempo = project.tempo > 0 ? project.tempo : 120.0
+        let cacheTempo = project.tempo.flatMap { $0 > 0 ? $0 : nil } ?? 120.0
         let tempo = requestedTempo ?? cacheTempo
         // T3 — strict whole-parse-fail. The previous silent-skip parser left
         // callers unable to distinguish "user typed garbage" from "all

@@ -314,7 +314,7 @@ struct Issue966RetainedPlanTests {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let clock = RepairPlanTestClock()
             let (cache, registry, snapshot, _) = try await fixture(clock: clock)
-            clock.advance(.seconds(50))
+            clock.advance(.seconds(StateCache.sessionCaptureLifetimeSeconds - 10))
             let original = await plan(["snapshot_id": .string(snapshot), "policy": policy()], cache: cache, registry: registry)
             let body = try #require(sharedJSONObject(sharedToolText(original)))
             let id = try #require(body["plan_id"] as? String)

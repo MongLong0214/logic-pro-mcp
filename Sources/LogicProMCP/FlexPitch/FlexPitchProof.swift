@@ -48,6 +48,13 @@ struct FlexPitchProof: Equatable, Sendable {
         let ticksPerSecond = (tempo?.bpm ?? 0) * 960 / 60
         var start = 0
         let count = Int(Double(n.frames) * 48000 / rate)
+        if delta == nil {
+            guard tempo?.eventCount == 1, ticksPerSecond >= 1, ticksPerSecond.isFinite,
+                  let origin = Int(exactly: (Double(r.start - 38400) * 48000 / ticksPerSecond).rounded()),
+                  origin >= 0 else { return savedOnly("Cannot locate the region at constant tempo") }
+            return Self(region: region, number: n.number, reference: reference, pitch: n.pitch,
+                        delta: nil, start: origin, count: 0, media: media)
+        }
         if let delta {
             guard tempo?.eventCount == 1, ticksPerSecond >= 1, ticksPerSecond.isFinite else {
                 return savedOnly("Cannot establish one constant tempo for the render interval")
@@ -94,7 +101,7 @@ struct FlexPitchProof: Equatable, Sendable {
         }
     }
 
-    func measure(_ target: URL, expected: LogicProjectData, session: OfflineProjectEditor.Session) async throws -> Double? {
+    func measure(_ target: URL, expected: LogicProjectData, session: OfflineProjectEditor.Session) async throws -> FlexPitchTone.Render {
         let failure = LogicProjectData.Failure.outOfRange("could not verify the isolated Flex render or close its project")
         try checkCopy(target, expected: expected)
         guard let bounce = session.flexBounce, await session.openDocuments() == [] else { throw failure }
@@ -118,6 +125,6 @@ struct FlexPitchProof: Equatable, Sendable {
         }
         try checkCopy(target, expected: expected)
         try Task.checkCancellation()
-        return render.hz
+        return render
     }
 }

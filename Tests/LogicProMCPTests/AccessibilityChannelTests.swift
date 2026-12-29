@@ -1808,10 +1808,12 @@ func midiImportKeepsBothAXRegionsBeyondWindowWithoutScrolling(vertical: Bool) as
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     let state = try decoder.decode(TransportState.self, from: Data(result.message.utf8))
-    #expect(state.isCycleEnabled)
+    // Two controls of the bar answer to Cycle and disagree, so its state is not a reading (#2053).
+    #expect(state.observedCycleEnabled == nil)
+    #expect(!result.message.contains("isCycleEnabled"))
     let metronomeEnabled = try #require(state.isMetronomeEnabled)
     #expect(metronomeEnabled)
-    #expect(state.tempo == 127.0)
+    #expect(state.observedTempo == 127.0)
 }
 
 @Test func issue1058MetronomeReadDistinguishesAbsentUnreadableAndObservedValues() async throws {

@@ -461,3 +461,121 @@ extension FlexPitchAnalysisTests {
         #expect(notes.last?.shift == 2)
     }
 }
+
+extension FlexPitchAnalysisTests {
+    private func signal(_ span: Range<Int>, gain: Double = 0,
+                        pitch: (Double) -> Double = { _ in 69 }) -> FlexNoteSound.Audio {
+        var samples = [Float](repeating: 0, count: max(24000, span.upperBound + 2400))
+        var phase = 0.0
+        for i in span {
+            let t = Double(i - span.lowerBound) / 48000
+            phase += 2 * .pi * 440 * pow(2, (pitch(t) - 69) / 12) / 48000
+            samples[i] = Float(0.3 * pow(10, gain / 20) * sin(phase))
+        }
+        return .init(left: samples, right: samples, region: 0)
+    }
+
+    @Test func noteLevelAndUnrelatedStereoSamples() throws {
+        let span = 2400..<12000
+        let a = signal(span), b = signal(span, gain: -6)
+        let plan = FlexNoteSound(before: span, after: span, change: .gain(-6))
+        let result = try #require(try plan.compare(a, b))
+        let db = try #require(result["delta_db"] as? Double)
+        #expect(abs(db + 6) < 0.01)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, signal(span, gain: -5.4)) }
+        var right = b.right
+        right[16000] = 0.1
+        let other = FlexNoteSound.Audio(left: b.left, right: right, region: 0)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, other) }
+    }
+
+    @Test func audibleEdgesAndSplit() throws {
+        let a = 2400..<16800, b = 3840..<15600
+        let plain = signal(a), moved = signal(b)
+        let timing = FlexNoteSound(before: a, after: b, change: .timing)
+        let reading = try #require(FlexNoteSound.measure(moved.left, near: b))
+        #expect(abs(reading.edges.lowerBound - b.lowerBound) < 10)
+        #expect(abs(reading.edges.upperBound - b.upperBound) < 10)
+        #expect(try timing.compare(plain, moved) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try timing.compare(plain, plain) }
+        let stepped = signal(a) { $0 < 0.15 ? 69 : 69.5 }
+        let split = FlexNoteSound(before: a, after: a, change: .boundary(split: true, at: 9600))
+        let join = FlexNoteSound(before: a, after: a, change: .boundary(split: false, at: 9600))
+        #expect(try split.compare(plain, stepped) != nil)
+        #expect(try join.compare(stepped, plain) != nil)
+        #expect(try split.compare(plain, plain) == nil)
+    }
+
+    @Test func localPitchTracksVibratoAndDrift() throws {
+        let span = 2400..<16800
+        let plain = signal(span)
+        let vibrato = signal(span) { 69 + 0.35 * sin(2 * .pi * 5 * $0) }
+        let reading = try #require(FlexNoteSound.measure(vibrato.left, near: span))
+        for (i, p) in reading.pitch.enumerated() {
+            let t = 0.035 + Double(i) * 0.005
+            #expect(abs(p - 69 - 0.35 * sin(2 * .pi * 5 * t)) < 0.05)
+        }
+        let flat = FlexNoteSound(before: span, after: span, change: .vibrato(from: 1, to: 0))
+        #expect(try flat.compare(vibrato, plain) != nil)
+        let drift = FlexNoteSound(before: span, after: span, change: .drift(start: true, by: 0.6))
+        let falling = signal(span) { 69 + 0.6 * (1 - $0 / 0.3) }
+        #expect(try drift.compare(plain, falling) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try drift.compare(falling, plain) }
+        let second = signal(span) { _ in 76 }
+        let chord = zip(plain.left, second.left).map { $0 + $1 }
+        #expect(FlexNoteSound.measure(chord, near: span) == nil)
+        #expect(FlexNoteSound.measure(Array(repeating: 0, count: 24000), near: span) == nil)
+    }
+
+    @Test func formantExplainsSavedOnlyResult() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let source = try Base.makeProject(in: dir, bytes: Fixture.flexed().bytes)
+        _ = OfflineProjectEditor.read(path: source.path)
+        let request = try OfflineProjectEditor.parse([
+            "confirmed": true, "source": source.path, "destination": dir.appendingPathComponent("Formant.logicx").path,
+            "edits": [["field":"flex_notes", "region":"#1", "note":2, "change":["formant":50]]]
+        ])
+        let result = await OfflineProjectEditor.run(request, session: Base.FakeLogic().session())
+        #expect(result.json["state"] as? String == "B")
+        let reason = try #require(result.json["flex_render_unread"] as? String)
+        #expect(reason.contains("timbre"))
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func liveGainNeedsTwoMatchingBounces() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        typealias Audio = Issue1906OfflineRegionsTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let data = try Fixture.installing([(Fixture.one, 69), (Fixture.two, 61), (Fixture.three, 64),
+                                           (Fixture.end, 0)], in: LogicProjectData(bytes: Audio.audioProjectBytes()))
+        let source = OfflineProjectEditor.canonical(try Base.makeProject(in: dir, bytes: data.bytes))
+        let media = source.appendingPathComponent("Media/Audio Files")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        try Data(Audio.wav(frames: 88200)).write(to: media.appendingPathComponent("tone.wav"))
+        let r = try data.regionEntry("#1")
+        let generation = try FlexPitchLive.generation(source, data: data, region: r)
+        let saved = data.savedFlexReference(data.savedFlexRegion(r), note: try Fixture.flex(data)[0])
+        let token = FlexPitchLive.token(generation, saved)
+        let request = try OfflineProjectEditor.parse([
+            "confirmed": true, "source": source.path, "destination": dir.appendingPathComponent("Gain.logicx").path,
+            "edits": [["field":"flex_notes", "region":"#1", "note_ref":token, "change":["gain_db":-6]]]
+        ])
+        let logic = Base.FakeLogic()
+        var session = logic.session()
+        let before = signal(2508..<28800), after = signal(2508..<28800, gain: -6)
+        session.flexBounce = { _, start, count in
+            guard start == 0, count == 0 else { return nil }
+            return .init(hz: nil, audio: logic.log.contains("save") ? after : before)
+        }
+        let result = await OfflineProjectEditor.run(request, session: session)
+        #expect(result.json["state"] as? String == "A", "\(result.json)")
+        let receipt = try #require(result.json["flex_render"] as? [String: Any])
+        let db = try #require(receipt["delta_db"] as? Double)
+        #expect(abs(db + 6) < 0.01)
+        #expect(logic.log == ["open", "close", "open", "save", "close", "open", "save", "close", "open", "close"])
+    }
+}

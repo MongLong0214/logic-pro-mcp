@@ -36,6 +36,7 @@ enum SessionPopulationObservation {
         /// A held all-shown page or the clean saved order of the entire rail.
         /// Requires an independent bound count for complete whole-population coverage.
         var populationEndSource: String? = nil
+        var savedDepths: [Int]? = nil
         var savedArrangeTypes: [TrackType]? = nil
         var savedArrangeDigest: String? = nil
         var audioOrder = false
@@ -1390,7 +1391,8 @@ enum SessionPopulationObservation {
             if capture.endedAt.timeIntervalSince(capture.tracksFetchedAt) > ProjectSessionAudit.staleThresholdSeconds {
                 tracksReasons.append(.trackCacheStale)
             }
-            if !collapsedStackRows.isEmpty && !selectedMembershipObserved {
+            let explained = request.nameAssociationsOnly && capture.freshPopulation?.savedDepths?.count == live.count
+            if !collapsedStackRows.isEmpty && !selectedMembershipObserved && !explained {
                 tracksReasons.append(.collapsedTrackStack)
             }
             if capture.freshPopulation?.hiddenTracksShown == false && !selectedMembershipObserved {
@@ -1405,7 +1407,7 @@ enum SessionPopulationObservation {
             } else if let expected = capture.fileTrackCount {
                 // The clean saved order is independent of the Hide control.
                 // Neither a cached count nor an unread control supplies it.
-                if expected != live.count { tracksReasons.append(.trackReadbackGap) }
+                if expected != live.count && !explained { tracksReasons.append(.trackReadbackGap) }
                 else if capture.freshPopulation?.populationEndSource != "ax_all_shown_single_page"
                     && capture.freshPopulation?.populationEndSource != SavedTrackRail.source {
                     tracksReasons.append(.countIsTheOnlyEndWitness)
@@ -1703,11 +1705,13 @@ enum SessionPopulationObservation {
                 guard !moved, capture.freshPopulation?.stable == true, !capture.projectFileNotBound,
                       let path = capture.project.filePath else { throw SavedTrackColor.Failure("unbound_or_moved") }
                 let saved = try colorReader.read(path)
-                guard saved.rows.count == allRows.count, allRows.enumerated().allSatisfy({ index, row in
-                    row.trackIndex == index && row.name.utf8.elementsEqual(saved.rows[index].name.utf8)
+                let unfolded = saved.rows.count == allRows.count
+                let indices = unfolded ? Array(saved.rows.indices) : saved.visible
+                guard indices.count == allRows.count, allRows.enumerated().allSatisfy({ index, row in
+                    row.trackIndex == index && row.name.utf8.elementsEqual(saved.rows[indices[index]].name.utf8)
                 }) else { throw SavedTrackColor.Failure("rail_mismatch") }
                 for i in tracks.rows.indices {
-                    tracks.rows[i].color = saved.reading(tracks.rows[i].trackIndex)
+                    tracks.rows[i].color = saved.savedReading(indices[tracks.rows[i].trackIndex])
                 }
             } catch {
                 for i in tracks.rows.indices { tracks.rows[i].color = .unknown(String(describing: error)) }

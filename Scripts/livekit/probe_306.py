@@ -9,12 +9,13 @@ import shutil
 import signal
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from probe_299 import failure, start_surface
 from recipe_runner import FIXTURE, Live
 
-POINTS = ("build", "insert", "manifest", "forward",
+POINTS = ("build", "insert", "wrong-fingerprint", "manifest", "forward",
           "reverse", "repeat", "restored", "missing-page", "duplicates", "batch-undo", "cleanup")
 BUILD = "sha256:3b892e9f7376b81564bff6ec2360a20a9911303a3e318727586f6071d870fe15"
 LABELS = ["Sync", "Predelay", "-", "-", "Feedback", "Low Cut", "High Cut", "Mix",
@@ -59,11 +60,11 @@ def close_copy(it):
     wait(lambda: it.osa("get count of documents") == "0")
 
 
-def registered_version(it):
+def registered_version(it, codes=("aufx", "Ni$Q", "-NI-")):
     # Query the registry without creating a second Audio Unit instance.
     audio = ctypes.CDLL("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
     word = ctypes.c_uint32
-    desc = (word * 5)(*[int.from_bytes(code, "big") for code in (b"aufx", b"Ni$Q", b"-NI-")], 0, 0)
+    desc = (word * 5)(*[int.from_bytes(code.encode("ascii"), "big") for code in codes], 0, 0)
     find = audio.AudioComponentFindNext
     find.restype = ctypes.c_void_p
     find.argtypes = [ctypes.c_void_p, ctypes.POINTER(word)]
@@ -78,13 +79,57 @@ def registered_version(it):
             version = word()
             status = audio.AudioComponentGetVersion(ctypes.c_void_p(entry), ctypes.byref(version))
             readings.append(dict(osstatus=status, version=version.value if status == 0 else None))
-    it.note(au_query=["aufx", "Ni$Q", "-NI-"], exact_count=count(desc),
+    it.note(au_query=list(codes), exact_count=count(desc),
             registry_count=count((word * 5)()), first_two=readings,
             repeated_handle=bool(second and second == component))
     return readings[0]["version"] if len(readings) == 1 else None
 
 
 BUNDLE = Path("/Library/Audio/Plug-Ins/Components/Raum.component")
+
+
+@dataclass(frozen=True)
+class Unit:
+    maker: str
+    bundle: Path
+    version: str
+    codes: tuple
+    component: int
+    digest: str
+    signature: str
+    label: str
+    index: int
+    key: str
+    unit: str
+    scale: int
+    offset: int
+    start: float
+    first: float
+    second: float
+
+    def value(self, raw):
+        return (raw - self.offset) / self.scale
+
+    def display(self, raw):
+        value = self.value(raw)
+        if self.unit == "dB":
+            return f"{value:+.2f}" if abs(value) < 10 else f"{value:+.1f}"
+        return f"{value:.1f}" + (" %" if self.key == "mix" else "")
+
+
+UNITS = {
+    "Raum": Unit("Native Instruments", BUNDLE, "1.3.7", ("aufx", "Ni$Q", "-NI-"), 66311, BUILD,
+                 "", "Mix", 7, "mix", "%", 100, 0, 50, 80, 50),
+    "Vinyl": Unit("iZotope", BUNDLE.with_name("iZVinylAUHook.component"), "1.13.0.605", ("aufx", "Vnyl", "iZtp"), 68864,
+                  "sha256:1b2e9fec5a7f57edc3bc0a7f1eb38ecf745429a30fc82ccfdb7d849ccb7443c6",
+                  "559e160bbefd326ba3ee436b927944e022b97867e7ec17bc9c09f7d87cc46650",
+                  "Input Gain", 1, "input_gain", "dB", 10, 300, 0, -17.5, 7.5),
+    "Trash": Unit("iZotope", BUNDLE.with_name("iZTrashAUHook.component"), "1.3.0.1012", ("aufx", "Trsh", "iZtp"), 66304,
+                  "sha256:7e29c0a0c15a834e9efc5d5b07047319e7fd25f70b51c8d3e0884a60b5c6675b",
+                  "d54d6c9f045991035758c54e487ff3f5f8bb91dac62c33e6b085052eadeaed26",
+                  "Global Mix", 2, "global_mix", "%", 1, 0, 100, 25, 75),
+}
+
 REGISTRY_PROOF = "registered_au_and_installed_bundle_sha256"
 MAPPED_PROOF = "mapped_file_and_installed_bundle_sha256"
 
@@ -113,17 +158,17 @@ def unit_hosts(run=subprocess.run):
             if row.split(None, 1)[1].startswith("/System/Library/") and "/AUHostingService" in row]
 
 
-def mapped_in_bundle(pids, run=subprocess.run):
-    """What these processes map from the Raum bundle, read with lsof and not with the product's reader."""
+def mapped_in_bundle(pids, run=subprocess.run, bundle=BUNDLE):
+    """What these processes map from the selected bundle, read with lsof and not with the product's reader."""
     out = run(["/usr/sbin/lsof", "-a", "-p", ",".join(map(str, pids)), "-d", "txt", "-FnDi"], capture_output=True,
               text=True, timeout=20, errors="replace").stdout
-    return sorted({row for row in parse_lsof(out) if row[0].startswith(str(BUNDLE) + "/Contents/MacOS/")})
+    return sorted({row for row in parse_lsof(out) if row[0].startswith(str(bundle) + "/Contents/MacOS/")})
 
 
-def proof_agrees(claimed, registered, mapped, image, installed):
+def proof_agrees(claimed, registered, mapped, image, installed, version=66311):
     """The product's claimed proof must be one this probe sees too. image is the installed file's path, installed its stat."""
     if claimed == REGISTRY_PROOF:
-        return registered == 66311
+        return registered == version
     if claimed == MAPPED_PROOF:
         return (registered is None and len(mapped) == 1 and mapped[0][0] == str(image)
                 and mapped[0][2] == installed.st_ino
@@ -131,7 +176,7 @@ def proof_agrees(claimed, registered, mapped, image, installed):
     return False
 
 
-def log_auval(it):
+def log_auval(it, plugin, subtype):
     # Compare the live process registry with the system tool. Never grant
     # write permission from its output or instantiate a separate plug-in.
     try:
@@ -139,18 +184,21 @@ def log_auval(it):
                                 text=True, errors="replace")
         lines = result.stdout.splitlines()
         it.note(auval_exit=result.returncode, auval_lines=len(lines), auval_stderr=result.stderr[:500],
-                raum_entries=[s for s in lines if "raum" in s.lower() or "Ni$Q" in s])
+                entries=[s for s in lines if plugin.lower() in s.lower() or subtype in s])
     except (OSError, subprocess.TimeoutExpired) as exc:
         it.note(auval_unread=failure(exc, it))
 
 
-def check_manifest(reply, sample):
+def check_manifest(reply, sample, spec):
     raw, values, labels = sample
     rows = reply["row_observations"]
-    require(len(rows) == len(values) == len(LABELS) and reply.get("mix_percent") == raw/100, reply)
+    field = spec.key + ("_db" if spec.unit == "dB" else "_percent")
+    require(len(rows) == len(values) and reply.get(field) == spec.value(raw), reply)
+    if spec.signature:
+        require(reply.get("ui_signature_fingerprint") == spec.signature, reply)
     for index, (row, controls) in enumerate(zip(rows, values)):
         observed = [c for c in controls if c[0] != "AXValueIndicator"]
-        require(row["row_index"] == index and str(row["observed_label"]).rstrip(":") == labels[index]
+        require(row["row_index"] == index and (row["observed_label"] or "").strip().rstrip(":") == (labels[index] or "")
                 and row["control_roles"] == sorted(c[0] for c in observed)
                 and row["control_values"] == [c[1] for c in observed], (index, row, controls))
         raw_value = observed[0][1] if len(observed) == 1 else None
@@ -159,7 +207,7 @@ def check_manifest(reply, sample):
                 (index, row, controls))
 
 
-def measure(it, passed, reasons):
+def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", inspect=None, check_windows=None, remove=None):
     def attempt(point, action):
         try:
             result = action()
@@ -224,10 +272,10 @@ def measure(it, passed, reasons):
                 items = children(menu)
                 titles = [get(c, "AXTitle") for c in items]
                 if insert and i + 1 == len(path):
-                    # R11 track 0 is mono. Use only a format offered by Raum.
-                    it.note(raum_formats=[describe(c) for c in items])
+                    # R11 track 0 is mono. Use only a format offered by this unit.
+                    it.note(unit_formats=[describe(c) for c in items])
                     names = next((group for group in names if any(t in group for t in titles)), [])
-                    require(names, ("no supported Raum format", titles))
+                    require(names, ("no supported format", titles))
                 it.note(wanted=names, available=titles)
                 hits = [c for c in items if role(c) == "AXMenuItem" and get(c, "AXTitle") in names]
                 require(len(hits) == 1, ("expected one menu item", names, "observed", titles))
@@ -262,6 +310,9 @@ def measure(it, passed, reasons):
         # view() can confirm that result after closure. Never retry the press.
         if insert:
             require(not remained, ("popup remained after selection", titles))
+        # A modal unit window can block Apple events. Census it first.
+        if check_windows:
+            editor()
         owned()
 
     owned()
@@ -281,7 +332,7 @@ def measure(it, passed, reasons):
     area, = it.project_mixers(it.window())
     candidate = target_strip()
     original = it.strip(candidate)["inserts"]
-    require(all(s[0] and s[0] != "Raum" for s in original), original)
+    require(all(s[0] and s[0] != plugin for s in original), original)
 
     def selected():
         return (it.read_tracks_selected() == [0] and list(it.project_mixers(it.window())) == [area]
@@ -297,7 +348,7 @@ def measure(it, passed, reasons):
     strip = target_strip()
     it.note(selected_project=it.window_evidence())
 
-    def insert_raum(expected):
+    def insert_unit(expected):
         owned()
         require(selected() and target_strip() == strip and it.strip(strip)["inserts"] == expected, "insert chain changed")
         parts = children(strip)
@@ -317,21 +368,39 @@ def measure(it, passed, reasons):
         require(rows and all(b[0] - a[0] >= 1 for a, b in zip(rows, rows[1:])),
                 ("no unambiguous full-size Audio FX slot", frames))
         formats = [it.L.label(k)[1] for k in ("pluginFormatStereo", "pluginFormatMonoToStereo", "pluginFormatMono")]
-        choose(rows[0][1], [it.L.label("pluginMenuAudioUnits")[1], ["Native Instruments"], ["Raum"],
+        choose(rows[0][1], [it.L.label("pluginMenuAudioUnits")[1], [maker], [plugin],
                             formats], expected=expected)
         it.note(after_insert=it.strip(strip), windows=[describe(w) for w in get(it.app(), "AXWindows") or []])
 
-    insert_raum(original)
+    prior_windows = list(get(it.app(), "AXWindows") or [])
 
     def editor():
         windows = [w for w in get(it.app(), "AXWindows") or [] if get(w, "AXTitle") == name and
-                   any(role(c) == "AXStaticText" and get(c, "AXValue") == "Raum" for c in children(w))]
+                   any(role(c) == "AXStaticText" and get(c, "AXValue") == plugin for c in children(w))]
         require(len(windows) <= 1, "duplicate editor")
+        if check_windows:
+            check_windows(prior_windows + windows)
         return windows[0] if windows else None
 
+    insert_unit(original)
+    if inspect and not editor():
+        time.sleep(1)
+        if not editor():
+            owned()
+            require(selected() and target_strip() == strip, "slot changed")
+            button, = [b for group in children(strip) if role(group) == "AXGroup"
+                       and get(group, "AXDescription") == plugin for b in children(group)
+                       if role(b) == "AXButton" and matches(get(b, "AXDescription"), "pluginSlotOpenControl")]
+            if not editor():
+                press(button)
     window = wait(editor, 25)
     slots = it.strip(strip)["inserts"]
-    require([s for s in slots if s[0] != "Raum"] == original and len(slots) == len(original)+1, slots)
+    require(len(slots) == len(original)+1, slots)
+    # Capture a shortened Mixer label only after picking the exact menu
+    # leaf and seeing the full editor title on this single new insert.
+    slot, = [i for i, (label, _) in enumerate(slots) if slots[:i]+slots[i+1:] == original
+             and (label == plugin or (inspect and label and len(label) >= 10 and plugin.startswith(label)))]
+    slot_name = slots[slot][0]
     passed.add("insert")
 
     def view(controls):
@@ -339,10 +408,15 @@ def measure(it, passed, reasons):
             return [e for e in children(window) if role(e) == "AXMenuButton"
                     and matches(get(e, "AXDescription"), "pluginWindowViewSwitcher")]
 
-        if bool(below(window, "AXTable")) != controls:
+        if inspect:
+            switch, = switches()
+            showing = matches(get(switch, "AXTitle"), "pluginWindowControlsViewMenuItem")
+        else:
+            showing = bool(below(window, "AXTable"))
+        if showing != controls:
             switch, = switches()
             choose(switch, [it.L.label("pluginWindowControlsViewMenuItem")[1] if controls else
-                            ["Raum"] + it.L.label("pluginWindowEditorViewMenuItem")[1]])
+                            [plugin] + it.L.label("pluginWindowEditorViewMenuItem")[1]])
 
         observed = {}
 
@@ -355,7 +429,7 @@ def measure(it, passed, reasons):
                 return False
             if controls:
                 return matches(titles[0], "pluginWindowControlsViewMenuItem")
-            return titles[0] == "Raum" or matches(titles[0], "pluginWindowEditorViewMenuItem")
+            return titles[0] == plugin or matches(titles[0], "pluginWindowEditorViewMenuItem")
 
         try:
             wait(view_confirmed)
@@ -364,6 +438,29 @@ def measure(it, passed, reasons):
         finally:
             it.note(**observed)
 
+    if inspect:
+        def checked_table():
+            require(editor() == window, "editor changed")
+            owned()
+            require(selected() and target_strip() == strip
+                    and it.strip(strip)["inserts"] == slots, "candidate changed")
+            table, = below(window, "AXTable")
+            return table
+
+        view(True)
+        try:
+            inspect(checked_table, slot_name)
+        finally:
+            checked_table()
+            press(get(window, "AXCloseButton"))
+            wait(lambda: editor() is None)
+            owned()
+            require(selected() and target_strip() == strip and it.strip(strip)["inserts"] == slots, "slot changed")
+            remove(it, slot_name)
+            wait(lambda: it.strip(target_strip())["inserts"] == original)
+        return
+
+    spec = UNITS[plugin]
     owner_pid = []
 
     def log_owners(table=None, row=None):
@@ -399,29 +496,32 @@ def measure(it, passed, reasons):
         it.note(ax_rows=len(rows), direct_rows=len(direct), same_order=rows == direct)
         values, labels = [], []
         for row in rows:
-            text, = below(row, "AXStaticText")
-            label = str(get(text, "AXValue")).strip()
-            labels.append(label.rstrip(":"))
-            if labels[-1] == "Mix":
+            texts = below(row, "AXStaticText")
+            label = get(texts[0], "AXValue") if len(texts) == 1 else None
+            labels.append(str(label).strip().rstrip(":") if label is not None else None)
+            if labels[-1] == spec.label:
                 log_owners(table, row)
             controls = [(role(c), get(c, "AXValue"), get(c, "AXValueDescription"))
                         for c, _ in it.ax.walk(row, 8)
-                        if role(c) in ("AXSlider", "AXValueIndicator", "AXCheckBox", "AXPopUpButton")]
+                        if role(c) in ("AXSlider", "AXValueIndicator", "AXCheckBox", "AXPopUpButton", "AXRadioButton")]
             it.note(row=labels[-1], raw_label=label, controls=controls)
-            require(controls and all(c[1] is not None for c in controls), (labels[-1], controls))
+            if not spec.signature or labels[-1] == spec.label:
+                require(controls and all(c[1] is not None for c in controls), (labels[-1], controls))
             values.append(controls)
         it.note(labels=labels, values=values)
-        require(labels in (LABELS, TRAILING_LOCK), labels)
-        for i, controls in enumerate(values):
-            roles = sorted(c[0] for c in controls if c[0] != "AXValueIndicator")
-            expected = {"Sync": ["AXCheckBox"], "MixLock": ["AXCheckBox"],
-                        "Freeze": ["AXPopUpButton"]}.get(labels[i], ["AXSlider"]*2)
-            require(roles == expected, (i, controls))
-        mix = values[7]
+        require(labels[spec.index] == spec.label and labels.count(spec.label) == 1, labels)
+        if not spec.signature:
+            require(labels in (LABELS, TRAILING_LOCK), labels)
+            for i, controls in enumerate(values):
+                roles = sorted(c[0] for c in controls if c[0] != "AXValueIndicator")
+                expected = {"Sync": ["AXCheckBox"], "MixLock": ["AXCheckBox"],
+                            "Freeze": ["AXPopUpButton"]}.get(labels[i], ["AXSlider"]*2)
+                require(roles == expected, (i, controls))
+        mix = values[spec.index]
         require(sorted(c[0] for c in mix) == ["AXSlider", "AXSlider", "AXValueIndicator"], mix)
         display, = [c[2] for c in mix if c[2]]
         raw, = {float(c[1]) for c in mix}
-        require(display == f"{raw/100:.1f} %", mix)
+        require(display == spec.display(raw), mix)
         return raw, values, labels
 
     initial_view = bool(below(window, "AXTable"))
@@ -433,51 +533,60 @@ def measure(it, passed, reasons):
         it.call("system.refresh_cache")
         inventory, failed = it.call("plugins.get_inventory", {"track": 0})
         require(not failed, inventory)
-        row, = [s for s in inventory["plugins"] if s.get("name") == "Raum"]
+        row, = [s for s in inventory["plugins"] if s.get("name") == plugin]
         ref = row.get("plugin_insert_ref")
         require(row.get("read_status") == "ok" and row.get("occupied") is True
                 and isinstance(ref, str) and ref.startswith("ins_"), row)
-        target = dict(target_ref=ref, plugin="Raum")
+        target = dict(target_ref=ref, plugin=plugin)
+
+        def wrong_fingerprint():
+            reply, _ = it.call("plugins.get_host_parameter_manifest", dict(
+                target, expected_build_fingerprint="sha256:" + "0"*64))
+            require(sample() == baseline and reply.get("error") == "readback_unavailable"
+                    and reply.get("write_attempted") is False and not reply.get(spec.key + "_parameter_ref"), reply)
+
+        attempt("wrong-fingerprint", wrong_fingerprint)
 
         def manifest():
-            reply, failed = it.call("plugins.get_host_parameter_manifest", dict(target, expected_build_fingerprint=BUILD))
+            reply, failed = it.call("plugins.get_host_parameter_manifest", dict(target, expected_build_fingerprint=spec.digest))
             require(not failed and reply.get("state") == "A" and sample() == baseline, reply)
-            check_manifest(reply, baseline)
-            registered = registered_version(it)
+            check_manifest(reply, baseline, spec)
+            registered = registered_version(it, spec.codes)
             reported = reply.get("registered_component_version")
             claimed = reply.get("build_fingerprint_source")
             it.note(registered_version=registered, reported_version=reported, product_proof=claimed)
-            if registered != 66311 or reported != 66311:
-                log_auval(it)
-            if reply.get("mix_parameter_ref"):
+            if registered != spec.component or reported != spec.component:
+                log_auval(it, plugin, spec.codes[1])
+            if reply.get(spec.key + "_parameter_ref"):
                 require(reported == registered, ("AU registration mismatch", registered, reported))
-                image = BUNDLE / "Contents/MacOS/Raum"
+                contents = spec.bundle / "Contents"
+                image = contents / "MacOS" / plistlib.loads((contents / "Info.plist").read_bytes())["CFBundleExecutable"]
                 hosts = unit_hosts()
-                mapped = mapped_in_bundle([pid for _, pid in owner_pid] + hosts) if owner_pid else []
+                mapped = mapped_in_bundle([pid for _, pid in owner_pid] + hosts, bundle=spec.bundle) if owner_pid else []
                 it.note(owner_pid=owner_pid[0][1] if owner_pid else None, unit_hosts=hosts, mapped_in_bundle=mapped)
-                require(proof_agrees(claimed, registered, mapped, image.resolve(), image.stat()),
+                require(proof_agrees(claimed, registered, mapped, image.resolve(), image.stat(), spec.component),
                         ("product proof not seen by the probe", claimed, registered, mapped))
             else:
                 for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
-                    reasons[point] = reply.get("mix_write_refusal", "no instance-qualified write reference")
-            return reply.get("mix_parameter_ref")
+                    reasons[point] = reply.get(spec.key + "_write_refusal", "no instance-qualified write reference")
+            return reply.get(spec.key + "_parameter_ref")
 
         parameter = attempt("manifest", manifest)
-        key = parameter or "mix@unqualified"
+        key = parameter or spec.key + "@unqualified"
 
         def write(value):
             owned()
             require(target_strip() == strip and it.strip(strip)["inserts"] == slots and editor() == window,
                     "target changed")
-            return it.call("plugins.set_param_verified", dict(target, param=key, unit="%", value=value,
+            return it.call("plugins.set_param_verified", dict(target, param=key, unit=spec.unit, value=value,
                            project_expected_path=str(it.copy), mode="duplicate_applyback"))[0]
 
         def at(value):
             observed = sample()
-            require(observed[2] == baseline[2] and observed[0] == value*100
-                    and observed[1][:7]+observed[1][8:] == baseline[1][:7]+baseline[1][8:],
-                    observed)
-            if value == 50:
+            i = spec.index
+            require(observed[2] == baseline[2] and spec.value(observed[0]) == value
+                    and observed[1][:i]+observed[1][i+1:] == baseline[1][:i]+baseline[1][i+1:], observed)
+            if value == spec.start:
                 require(observed == baseline, observed)
 
         def scalar(prior, value):
@@ -487,32 +596,32 @@ def measure(it, passed, reasons):
             require(reply.get("state") == "A" and reply.get("write_attempted") is True, reply)
 
         def batch_undo():
-            at(50)
-            batch = dict(target_ref=ref, idempotency_key="raum306")
+            at(spec.start)
+            batch = dict(target_ref=ref, idempotency_key=plugin.lower()+"306")
             applied, _ = it.call("plugins.apply_parameters_verified", dict(batch, confirmed=True,
-                                 changes=[dict(param=parameter, unit="%", value=80, expected_before=50)]))
-            at(80)
+                                 changes=[dict(param=parameter, unit=spec.unit, value=spec.first, expected_before=spec.start)]))
+            at(spec.first)
             undone, _ = it.call("plugins.undo_parameters_verified", batch)
-            at(50)
+            at(spec.start)
             require(applied.get("state") == undone.get("state") == "A", (applied, undone))
 
         if not parameter and "manifest" in reasons:
             for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
                 reasons[point] = "manifest prerequisite failed " + reasons["manifest"]
-        if parameter and baseline[0] == 5000:
-            for point, prior, value in [("forward", 50, 80), ("reverse", 80, 50),
-                                        ("repeat", 50, 80), ("restored", 80, 50)]:
+        if parameter and spec.value(baseline[0]) == spec.start:
+            for point, prior, value in [("forward", spec.start, spec.first), ("reverse", spec.first, spec.second),
+                                        ("repeat", spec.second, spec.first), ("restored", spec.first, spec.start)]:
                 attempt(point, lambda: scalar(prior, value))
             attempt("batch-undo", batch_undo)
         elif parameter:
             for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
-                reasons[point] = f"expected 50% initial Mix, observed {baseline[0]/100}%"
+                reasons[point] = f"expected {spec.start} {spec.unit}, observed {spec.value(baseline[0])}"
 
         def missing_page():
             before = sample()
             view(False)
             try:
-                reply = write(80 if before[0] == 5000 else 50)
+                reply = write(spec.first if spec.value(before[0]) == spec.start else spec.start)
                 absent = editor() == window and not below(window, "AXTable")
             finally:
                 view(True)
@@ -531,12 +640,12 @@ def measure(it, passed, reasons):
                 wait(lambda: editor() is None)
 
             close_editor()
-            insert_raum(slots)
+            insert_unit(slots)
             window = wait(editor, 25)
             slots = it.strip(strip)["inserts"]
-            require([s for s in slots if s[0] != "Raum"] == original and len(slots) == len(original)+2, slots)
+            require([s for s in slots if s[0] != plugin] == original and len(slots) == len(original)+2, slots)
             close_editor()
-            buttons = [b for group in children(strip) if role(group) == "AXGroup" and get(group, "AXDescription") == "Raum"
+            buttons = [b for group in children(strip) if role(group) == "AXGroup" and get(group, "AXDescription") == plugin
                        for b in children(group) if role(b) == "AXButton" and matches(get(b, "AXDescription"), "pluginSlotOpenControl")]
             require(len(buttons) == 2 and buttons[0] != buttons[1], "two physical open buttons required")
 
@@ -553,7 +662,7 @@ def measure(it, passed, reasons):
             close_editor()
             second = open_sample(buttons[1])
             require(first == second == baseline, "duplicate defaults differ")
-            reply = write(50 if first[0] == 8000 else 80)
+            reply = write(spec.first)
             require(sample() == second, "second insert changed")
             close_editor()
             require(open_sample(buttons[0]) == first and reply.get("error") == "window_identity_unresolved"
@@ -570,7 +679,9 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--plugin", choices=UNITS, default="Raum")
     args = parser.parse_args()
+    spec = UNITS[args.plugin]
     out = args.out.resolve()
     reasons = {}
     passed, errors = set(), []
@@ -583,17 +694,17 @@ def main():
     signal.alarm(510)
     try:
         out.mkdir(parents=True, exist_ok=False)
-        contents = Path("/Library/Audio/Plug-Ins/Components/Raum.component/Contents")
+        contents = spec.bundle / "Contents"
         info = plistlib.loads((contents / "Info.plist").read_bytes())
-        digest = "sha256:" + hashlib.sha256((contents / "MacOS/Raum").read_bytes()).hexdigest()
+        digest = "sha256:" + hashlib.sha256((contents / "MacOS" / info["CFBundleExecutable"]).read_bytes()).hexdigest()
         unit, = info["AudioComponents"]
-        require((unit["type"], unit["subtype"], unit["manufacturer"]) == ("aufx", "Ni$Q", "-NI-")
-                and info["CFBundleVersion"] == "1.3.7" and unit["version"] == 66311
-                and digest == BUILD, (info["CFBundleVersion"], digest))
+        require((unit["type"], unit["subtype"], unit["manufacturer"]) == spec.codes
+                and info["CFBundleVersion"] == spec.version and unit["version"] == spec.component
+                and digest == spec.digest, (info["CFBundleVersion"], digest))
         passed.add("build")
         it = Live(args.binary, out, False)
         require(it.osa("get count of documents") == "0", "start with Logic running and no open documents")
-        it.copy = out / "Raum306.logicx"
+        it.copy = out / (args.plugin + "306.logicx")
         shutil.copytree(FIXTURE, it.copy)
         opened = True
         subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
@@ -606,7 +717,7 @@ def main():
         start_surface(it)
         with it.mixer_for_read():
             try:
-                measure(it, passed, reasons)
+                measure(it, passed, reasons, maker=spec.maker, plugin=args.plugin)
             except Exception as exc:
                 errors.append(failure(exc, it))
                 it.note(at_failure=it.window_evidence())

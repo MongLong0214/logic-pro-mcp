@@ -8,6 +8,7 @@ import Foundation
 actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    private let regionClipboard = RegionClipboard()
     private var tempoGeneration: TempoGeneration?
     nonisolated var guardsControlWrites: Bool { runtime.observesWriteEffects }
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
@@ -637,6 +638,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         stackNavigation = renewed
                         permitsExpansion = true
                     }
+                }
+                if permitsExpansion, request.nameAssociationsOnly, !candidate.hasPendingHiddenTrackViewExposure {
+                    let rows = candidate.originalHeaders.compactMap { header -> SavedTrackRail.Row? in
+                        guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
+                            from: header, runtime: runtime.logicRuntime.ax) else { return nil }
+                        let state = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.logicRuntime.ax)
+                        return .init(name: name, isStackHeader: state.isStackHeader, collapsed: state.collapsed)
+                    }
+                    if rows.count == candidate.originalHeaders.count,
+                       SavedTrackRail.read(document: candidate.document, window: candidate.window, ax: runtime.logicRuntime.ax,
+                                           reader: fileReader, live: rows) != nil { permitsExpansion = false }
                 }
                 if permitsExpansion {
                     readFocusScope?.retain(expansionCandidate)
@@ -1334,7 +1346,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 let associationStart = ContinuousClock.now
                 if request.scope == .wholeProject, !stackNavigationPerformed, !mixerNavigationPerformed,
                    request.nameAssociationsOnly || Set(request.domains).subtracting([.routing]) == Set([.tracks, .strips, .associations]),
-                   !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population),
+                   !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population, allowingStacks: request.nameAssociationsOnly),
                    await navigationReferenceIsCurrent(), !stop() {
                     population.selectionAssociations = pairs
                 } else if request.inspectionReport, !request.allowUINavigation || request.scope == .wholeProject,
@@ -2254,9 +2266,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             let saved: SavedTrackRail?
             if request.scope == .wholeProject, before.hiddenView?.shown != false,
                let document = before.document, let count = metadata?.trackCount,
-               let tracks = before.tracks, count == tracks.count,
-               tracks.allSatisfy({ $0.isStackHeader == false && $0.hideButtonReadback != true }) {
-                saved = SavedTrackRail.read(document: document, window: window, ax: logic.ax, reader: fileReader)
+               let tracks = before.tracks, tracks.allSatisfy({ $0.hideButtonReadback != true }) {
+                saved = SavedTrackRail.read(document: document, window: window, ax: logic.ax, reader: fileReader,
+                    live: tracks.map { .init(name: $0.name, isStackHeader: $0.isStackHeader, collapsed: $0.stackCollapsed) }, count: count)
             } else { saved = nil }
             try check()
             let first = SessionPopulationObservation.FreshPopulation(
@@ -2323,7 +2335,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     var exact = true
                     for (header, state) in zip(headers, states) {
                         try checkAXRead()
-                        guard state.isStackHeader == false, state.hideButtonReadback != true,
+                        let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: logic.ax)
+                        guard stack.isStackHeader == state.isStackHeader, stack.collapsed == state.stackCollapsed,
+                              state.hideButtonReadback != true,
                               case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: logic.ax),
                               name.utf8.elementsEqual(state.name.utf8) else { exact = false; break }
                     }
@@ -2446,6 +2460,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             mixerOwners: before.mixerOwners) : nil,
                     hiddenTracksShown: stable ? before.hiddenView?.shown : nil,
                     populationEndSource: stable ? endSource : nil,
+                    savedDepths: stable && savedOrderMatches ? saved?.depths : nil,
                     savedArrangeTypes: stable && savedOrderMatches ? saved?.types : nil,
                     savedArrangeDigest: stable && savedOrderMatches ? saved?.sourceDigest : nil,
                     audioOrder: stable && savedOrderMatches && saved?.audioOrder == true,
@@ -2520,7 +2535,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             command, runtime: runtime.logicRuntime,
             processRuntime: .init(logicProPID: live.logicProPID, fallbackLogicProPID: live.fallbackLogicProPID,
                                   logicProRunning: live.logicProRunning, activateLogicPro: runtime.activateLogicPro,
-                                  logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL))
+                                  logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL),
+            regionClipboard: regionClipboard)
     }
 
     nonisolated func execute(operation: String, params: [String: String]) async -> ChannelResult {
@@ -2744,7 +2760,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 return await ControlSelection.protect(.automation, params: params, runtime: runtime.logicRuntime) {
                     await setAutomationMode(params: params, runtime: runtime.logicRuntime)
                 }
-            default: return await trackStack(params: params, runtime: runtime.logicRuntime)
+            default:
+                return await trackStack(params: params, runtime: runtime.logicRuntime, rename: { index, name in
+                    let selected = await ControlSelection.$selectingForRename.withValue(true) {
+                        await runtime.selectTrack(["index": String(index)])
+                    }
+                    guard channelResultIsVerified(selected) else { return false }
+                    return ControlSelection.$pressedTrack.withValue(index) {
+                        channelResultIsVerified(runtime.renameTrack(["index": String(index), "name": name]))
+                    }
+                })
             }
         }
         let logic = runtime.logicRuntime

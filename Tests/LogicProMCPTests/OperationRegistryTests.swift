@@ -3,6 +3,11 @@ import Testing
 
 @Suite("Operation registry", .serialized)
 struct OperationRegistryTests {
+    @Test func organizeCanInspect() throws {
+        let spec = try #require(OperationRegistry.spec(tool: "logic_project", command: "organize_plan"))
+        #expect(spec.allowedParams.contains("capture_current"))
+    }
+
     private static let commands: [(OperationID, String)] = [
         (.transportPlay, "play"),
         (.transportStop, "stop"),

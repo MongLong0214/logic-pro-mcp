@@ -843,6 +843,13 @@ enum SagaWire {
         return storedOutcome(plan: plan, outcome: prior)
     }
 
+    private static func describeRun(_ body: inout [String: Any], finished: Bool = false, resumable: Bool = false) {
+        body["run"] = resumable ? "in_progress" : (finished ? "finished" : "stopped")
+        body["safe_to_retry"] = resumable
+        body["next_action"] = resumable ? "repeat_same_key" : (finished ? "none" : "inspect_and_plan_again")
+        body["view"] = ["selection": "unread", "mixer_visible": "unread"]
+    }
+
     static func storedOutcome(
         plan: SagaPlan,
         outcome: SagaOutcome,
@@ -875,6 +882,7 @@ enum SagaWire {
         if let digest = plan.canonicalDigest { extras["digest"] = digest }
         if let disposition = finalDisposition(plan: plan, outcome: outcome) {
             extras["final_disposition"] = disposition.rawValue
+            describeRun(&extras, finished: disposition == .completedVerified)
         }
         if CompressorParameterSaga.containsPluginSteps(plan) || SelectedEQParameterSaga.contains(plan) {
             extras["plan_hash"] = SagaJournal.planHash(plan)
@@ -906,10 +914,10 @@ enum SagaWire {
 
         // The worker may unwind before the timer runs. Keep its actual evidence
         // without claiming it was abandoned or that a user requested cancellation.
-        if outcome.state == .running, plan.canonicalStepIDs != nil, !outcome.journal.isEmpty,
+        if !deadlineExpired, outcome.state == .running, plan.canonicalStepIDs != nil, !outcome.journal.isEmpty,
            outcome.journal.count < plan.steps.count, plan.steps.allSatisfy({ [.tracksRename, .tracksSetColorVerified, .tracksStack, .tracksSortVerified].contains($0.operationID) }),
            outcome.journal.allSatisfy({ $0.verificationEvidence?.disposition == .applied }) {
-            extras["safe_to_retry"] = true
+            describeRun(&extras, resumable: true)
             extras["write_attempted"] = true
             extras["verified"] = false
             return .init(body: HonestContract.encodeStateC(error: .operationTimeout,
@@ -1045,6 +1053,7 @@ enum SagaWire {
         ]) { _, new in new }
         if let finalDisposition {
             extras["final_disposition"] = finalDisposition.rawValue
+            describeRun(&extras)
         }
         let body = HonestContract.encodeStateC(
             error: .operationTimeout,
@@ -1068,6 +1077,7 @@ enum SagaWire {
         var stored = SagaJournal.StoredOutcome(body: body, isError: result.isError ?? false)
         if let finalDisposition, var object = jsonObject(stored.body) as? [String: Any] {
             object["final_disposition"] = finalDisposition.rawValue
+            describeRun(&object, finished: finalDisposition == .completedVerified)
             stored = SagaJournal.StoredOutcome(
                 body: HonestContract.jsonString(object),
                 isError: stored.isError

@@ -62,7 +62,7 @@ class UiFlowsTests(unittest.TestCase):
                 patch.object(probe, "layout", return_value={}), patch.object(probe, "widths", return_value={}) as resize, \
                 patch.object(probe, "crawl", return_value=([], hits)), patch.object(probe, "reversible") as write:
             it.out = Path(tmp)
-            probe.inspect_fixture(it, old, report, 0, (1, 1), "en-US", host)
+            probe.inspect_fixture(it, old, report, float("inf"), (1, 1), "en-US", host)
             probe.finish(it, results, report)
             self.assertTrue(results["host"])
             resize.assert_called_once()
@@ -572,7 +572,7 @@ class UiFlowsTests(unittest.TestCase):
         self.assertFalse(probe.verified_change({"reply_says": {"success": True}}, 0, 1))
 
     def test_evidence_is_bound_to_control_path_host_and_real_date(self):
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.generate(retain=False)
         sample = dict(logic=ui_flows.LOGIC, locale="ko-KR", date="2026-12-26T01:00:00+00:00",
                       control="track_focus", path="AXPress", verified=True, observed=1, before=0, expected=1)
         ui_flows.apply_evidence(data, [sample])
@@ -584,12 +584,76 @@ class UiFlowsTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ui_flows.validate(data)
 
+    def test_view_cases_bind_only_their_own_routes(self):
+        views = ["view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_automation"]
+        rows = dict(probe.trials(ui_flows.flows(), views))
+        self.assertEqual([rows[k]["params"]["view"] for k in views], ["score","step_editor","automation"])
+        self.assertTrue(probe.recipe_verified(rows[views[0]], {}, False, True))
+        self.assertFalse(probe.recipe_verified(rows[views[1]], {}, False, False))
+
+    def test_channel_order_keeps_both_languages_and_server_together(self):
+        data = ui_flows.generate(retain=False)
+        key = "transport.toggle_cycle"
+        first, other = data["server"]["channels"][key]
+        stamp = dict(control=key, logic=ui_flows.LOGIC, date="2026-12-29T01:00:00+00:00",
+                     locale="ko-KR", before=0, expected=1)
+        ui_flows.apply_evidence(data, [dict(stamp, path=first, observed=0, verified=False),
+                                       dict(stamp, path=other, observed=1, verified=True)])
+        self.assertEqual(data["server"]["channels"][key], [other,first])
+        self.assertEqual(data["server"], ui_flows.server_section(data))
+        for rows in data["locales"].values():
+            self.assertEqual(rows[key]["preferred"][0]["path"], other)
+
+    def test_publish_both_runs_with_failures_and_exclusions(self):
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        host = dict(ui_flows.LOGIC, version="13.0.1")
+        data = ui_flows.generate(retain=False)
+        snapshots = []
+        for locale in ui_flows.LOCALES:
+            stamp = dict(logic=host, locale=locale, date="2026-12-29T01:00:00+00:00")
+            required = {k: [p["path"] for p in ui_flows.plans(row)]
+                        for k, row in data["locales"][locale].items()}
+            outcomes = {k: dict.fromkeys(paths, False) for k, paths in required.items()}
+            outcomes["cycle"]["AXValue"] = True
+            reasons = {"cycle/coordinate_click": "not visible in fixture"}
+            with TemporaryDirectory() as out:
+                it = SimpleNamespace(out=Path(out), required=required,
+                                     atlas_snapshot=dict(stamp, outcomes=outcomes, reasons=reasons))
+                with (it.out / "evidence.jsonl").open("w") as log:
+                    for path, seen in (("AXPress", 0), ("AXValue", 1)):
+                        print(json.dumps(dict(stamp, control="cycle", path=path,
+                                              verified=bool(seen), before=0, expected=1, observed=seen)), file=log)
+                probe.finish(it, {"cleanup": True}, lambda *args: None)
+                snapshots.append(json.loads((it.out / "atlas.json").read_text()))
+        ui_flows.publish(data, snapshots)
+        for rows in data["locales"].values():
+            cycle = rows["cycle"]
+            self.assertEqual([(p["path"], p["state"]) for p in cycle["preferred"]],
+                             [("AXValue","measured"), ("AXPress","failed")])
+            self.assertEqual(cycle["fallback"]["reason"], "not visible in fixture")
+            for row in rows.values():
+                for plan in ui_flows.plans(row):
+                    self.assertIsNotNone(plan["evidence"])
+                    if plan["state"] == "unmeasured":
+                        self.assertTrue(plan["reason"].strip())
+        with self.assertRaises(ValueError):
+            ui_flows.publish(data, [snapshots[0], snapshots[0]])
+        snapshots[-1]["evidence"].pop()
+        with self.assertRaises(ValueError):
+            ui_flows.publish(data, snapshots)
+        cycle["fallback"]["reason"] = ""
+        with self.assertRaises(ValueError):
+            ui_flows.validate(data)
+
     def test_swallowed_press_cannot_be_promoted_by_later_success(self):
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.generate(retain=False)
         sample = dict(logic=ui_flows.LOGIC, locale="ko-KR", date="2026-12-26T01:00:00+00:00",
                       control="track_focus", path="AXPress", verified=True, observed=1, before=0, expected=1)
         ui_flows.apply_evidence(data, [dict(sample, verified=False, observed=0), sample])
-        self.assertEqual(data["locales"]["ko-KR"]["track_focus"]["preferred"][0]["state"], "unmeasured")
+        plan = data["locales"]["ko-KR"]["track_focus"]["preferred"][0]
+        self.assertEqual(plan["state"], "failed")
+        self.assertEqual(plan["evidence"]["observed"], 0)
 
     def test_zero_ax_status_without_a_state_change_is_a_failed_observation(self):
         from tempfile import TemporaryDirectory

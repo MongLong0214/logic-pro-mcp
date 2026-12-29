@@ -52,16 +52,19 @@ func transportCycleEvidenceIsObservedRatherThanTheFalseDefault(shape: String) as
     let envelope = try #require(sharedJSONObject(text))
     let data = try #require(envelope["data"] as? [String: Any])
     let state = try #require(data["state"] as? [String: Any])
-    let legacy = try #require(state["isCycleEnabled"] as? Bool)
-    if shape == "on" { #expect(legacy) } else { #expect(!legacy) }
     if shape == "off" || shape == "on" {
+        let legacy = try #require(state["isCycleEnabled"] as? Bool)
+        #expect(legacy == (shape == "on"))
         let observed = try #require(state["observedCycleEnabled"] as? Bool)
         if shape == "on" { #expect(observed) } else { #expect(!observed) }
-    } else { #expect(!state.keys.contains("observedCycleEnabled")) }
+    } else {
+        #expect(state["isCycleEnabled"] == nil)
+        #expect(state["observedCycleEnabled"] == nil)
+    }
 }
 
 @Test(arguments: ["slow", "unreadable", "missing"])
-func transportResourceCarriesActualTempoWithoutReplacingTheLegacyDefault(shape: String) async throws {
+func transportResourceCarriesActualTempoOnlyWhenRead(shape: String) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(25_570)
     let window = builder.element(25_571)
@@ -94,8 +97,8 @@ func transportResourceCarriesActualTempoWithoutReplacingTheLegacyDefault(shape: 
     let envelope = try #require(sharedJSONObject(text))
     let data = try #require(envelope["data"] as? [String: Any])
     let state = try #require(data["state"] as? [String: Any])
-    #expect(state["tempo"] as? Double == (shape == "slow" ? 20 : 120),
-        "preserve actual tempo where read and the legacy default where it was not read")
+    if shape == "slow" { #expect(state["tempo"] as? Double == 20) }
+    else { #expect(state["tempo"] == nil) }
     if shape == "slow" { #expect(envelope["observed_tempo"] as? Double == 20) }
     else { #expect(!envelope.keys.contains("observed_tempo")) }
 }

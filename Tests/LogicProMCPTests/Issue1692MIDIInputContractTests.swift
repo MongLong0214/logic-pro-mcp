@@ -161,7 +161,7 @@ private func text(_ result: CallTool.Result) -> String {
         let result = await task.value
         #expect(Date().timeIntervalSince(start) < 5, "cancel must cut the 30 s hold short")
         #expect(!result.isSuccess)
-        #expect(result.message.contains("cancelled"))
+        #expect(sharedJSONObject(result.message)?["error"] as? String == "cancelled")
         #expect(sink.messages == [
             [0x90, 60, 100], [0x90, 64, 100], [0x90, 67, 100],
             [0x80, 60, 0], [0x80, 64, 0], [0x80, 67, 0],
@@ -410,6 +410,70 @@ private final class AuthorityFlag: @unchecked Sendable {
 
 /// send_note through the server's deadline runner, which forwards the caller's cancel to the work.
 @Suite("Issue1692 send_note cancellation through the server") struct Issue1692SendNoteCancellationTests {
+    @Test(arguments: [false, true], [0, 2])
+    func cancelSequence(key: Bool, after: Int) async throws {
+        let sink = MIDIWireSink()
+        let router = try await makeRouter(sink)
+        let transport = MockKeyCmdTransport()
+        let channel = MIDIKeyCommandsChannel(transport: transport)
+        try await channel.start()
+        let delay = after == 0 ? 500 : 0
+        let notes = (0..<10).map { "\(60 + $0),\($0 * 500 + delay),2000,64" }.joined(separator: ";")
+        let task = Task {
+            if key {
+                return await channel.execute(operation: "midi.play_sequence.keycmd", params: ["notes": notes]).message
+            }
+            let result = await LogicProServer.runWithDeadline(tool: "logic_midi", command: "play_sequence") {
+                await midi("play_sequence", ["notes": .string(notes)], router)
+            }
+            return text(result)
+        }
+        let deadline = Date().addingTimeInterval(5)
+        while Date() < deadline {
+            let count = key ? await transport.sentBytes.count : sink.messages.count
+            if count >= after { break }
+            try await Task.sleep(for: .milliseconds(1))
+        }
+        if after == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        task.cancel()
+        let message = await task.value
+        let body = try #require(sharedJSONObject(message))
+        #expect(body["error"] as? String == "cancelled")
+        #expect(body["note_on_count"] as? Int == after)
+        #expect(body["note_off_count"] as? Int == after)
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        #expect(attempted == (after > 0))
+        let bytes = key ? await transport.sentBytes : sink.messages
+        let expected: [[UInt8]] = after == 0 ? [] : [[144,60,64], [144,61,64], [128,60,0], [128,61,0]]
+        #expect(bytes == expected)
+    }
+
+    @Test func cancellationDuringFinalHoldLeavesFinishedNotesAlone() async throws {
+        let sink = MIDIWireSink()
+        let router = try await makeRouter(sink)
+        let task = Task { await midi("play_sequence", ["notes": .string("60,0,50,64;61,0,3000,64")], router) }
+        let deadline = Date().addingTimeInterval(2)
+        while sink.messages.count < 3, Date() < deadline { try await Task.sleep(for: .milliseconds(1)) }
+        task.cancel()
+        let result = await task.value
+        #expect(sharedJSONObject(text(result))?["error"] as? String == "cancelled")
+        #expect(sink.messages == [[144, 60, 64], [144, 61, 64], [128, 60, 0], [128, 61, 0]])
+    }
+
+    @Test func failedCancellationOffIsReported() async throws {
+        let sink = MIDIWireSink()
+        sink.failAfter = 1
+        let router = try await makeRouter(sink)
+        let task = Task { await midi("play_sequence", ["notes": .string("60,0,3000")], router) }
+        let deadline = Date().addingTimeInterval(2)
+        while sink.messages.isEmpty, Date() < deadline { try await Task.sleep(for: .milliseconds(1)) }
+        task.cancel()
+        let message = await task.value
+        let body = try #require(sharedJSONObject(text(message)))
+        #expect(body["error"] as? String == "cancelled")
+        #expect(body["note_cleanup_status"] as? String == "send_failed")
+    }
+
     private func serverSendNote(_ router: ChannelRouter) -> Task<CallTool.Result, Never> {
         Task {
             await LogicProServer.runWithDeadline(tool: "logic_midi", command: "send_note") {
@@ -456,7 +520,7 @@ private final class AuthorityFlag: @unchecked Sendable {
         task.cancel()
         let result = await task.value
         #expect(!result.isSuccess)
-        #expect(result.message.contains("cancelled"))
+        #expect(sharedJSONObject(result.message)?["error"] as? String == "cancelled")
         #expect(await transport.sentBytes.count == 2)
     }
 
@@ -491,7 +555,7 @@ private final class AuthorityFlag: @unchecked Sendable {
         let result = await task.value
         #expect(Date().timeIntervalSince(started) < 5, "cancel must cut the 30 s hold short")
         #expect(!result.isSuccess)
-        #expect(result.message.contains("cancelled"))
+        #expect(sharedJSONObject(result.message)?["error"] as? String == "cancelled")
         let sent = await transport.sentBytes
         #expect(sent.count == 6)
         #expect(sent.prefix(3).allSatisfy { $0.first.map { $0 & 0xF0 } == 0x90 })

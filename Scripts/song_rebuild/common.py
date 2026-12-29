@@ -73,6 +73,25 @@ def rows(ref,full,bars,search,mix):
         out.append(r)
     return out,gain
 
+def choice(search, first, fitted):
+    """Compare only the search bars. Equal sums (including two empty sums) preserve the source."""
+    a = sum(first[j]['d0'] for j in search)
+    b = sum(fitted[j]['d0'] for j in search)
+    return dict(search=search, firstD0=float(a), fittedD0=float(b), taken='fitted' if b < a else 'first')
+
+
+def search_choice(search, bars, ref, mix, first, fitted):
+    """Cut and level-match only the requested bars, before any evaluation on the remaining bars."""
+    def measure(sound):
+        if not search:
+            return {}
+        subset = lambda values: [values[j] for j in search]
+        result, _ = rows(subset(ref), sound, subset(bars), range(len(search)), subset(mix))
+        return dict(zip(search, result))
+    base = measure(first)
+    return choice(search, base, base if fitted is first else measure(fitted))
+
+
 def made_as_is(folder):
     """True when any part of this build took its notes as supplied (note-fit output) instead of from the front end."""
     f=Path(folder)/'Score/performance.json';d=read_json(f)
@@ -101,19 +120,28 @@ def aggregate(base,cand,held,quiet,nb,unchanged=()):
     from dv11 import CALC_ERROR
     import math as _m
     from stock_meter import uncertainty
+    # Four December songs set the strictest sound limits predicted to hold for 19 in 20 new songs.
+    # A close first version leaves little error to remove, so only the two gain tests are waived.
+    limits=dict(barDb=10,share=.87,p95=13,median=2,gain=.15,lower=.10,firstShare=.98,firstP95=7)
     matrix=np.zeros((2,nb));errors=[];active=[];ci={}
+    first=[];within=0
     for r in base:
         d=np.array([[x['d0'] for x in tr[r]] for tr in (base,cand)]);matrix[:,held[r]]+=d[:,held[r]]
         ci[r]=uncertainty(d[1,held[r]],d[0,held[r]])['gap']
-        for q,y in zip(quiet[r],cand[r]):
+        for q,x,y in zip(quiet[r],base[r],cand[r]):
+            first.append(x['mean'])
+            if not q and x['mean']<=limits['barDb']:within+=1
             errors.append(y['mean'])
             if not q:active.append(y['mean'])
     idx=((np.random.default_rng(1749).integers(nb,size=(4096,_m.ceil(nb/4),1))+np.arange(4))%nb).reshape(4096,-1)[:,:nb]
     sums=matrix[:,idx].sum(2);lo,hi=np.percentile(1-sums[1]/sums[0],[2.5,97.5])
-    med,p95=np.percentile(errors,[50,95]);n=sum(x<=10 for x in active)
+    med,p95=np.percentile(errors,[50,95]);n=sum(x<=limits['barDb'] for x in active)
     q=dict(median=float(med),p95=float(p95),n=int(n),active=len(active),gain=float(1-matrix[1].sum()/matrix[0].sum()),interval=[float(lo),float(hi)],
            veto=[r for r,v in ci.items() if v[1]<0],family={r:[float(v[0]),float(v[1])] for r,v in ci.items()})
-    level=q['median']<=6 and q['p95']<=18 and q['n']>=.6*q['active'] and q['gain']>=.15 and q['interval'][0]>=.10
+    close=bool(active and within>=limits['firstShare']*len(active) and np.percentile(first,[95])[0]<=limits['firstP95'])
+    q.update(limits=limits,gainWaived=close)
+    level=(q['median']<=limits['median'] and q['p95']<=limits['p95'] and q['n']>=limits['share']*q['active']
+           and (close or (q['gain']>=limits['gain'] and q['interval'][0]>=limits['lower'])))
     q['vetoBefore']=q['veto'];q['veto']=[r for r in q['veto'] if not (r in unchanged and max(map(abs,ci[r]))<=CALC_ERROR)]
     q['passes']=bool(level and not q['veto']);q['passesBefore']=bool(level and not q['vetoBefore'])
     return q

@@ -232,7 +232,7 @@ struct OperationCatalogTests {
         .projectPlanSessionRepair: ["allow_create_aux", "allow_replace_send", "allow_stack_membership_change", "digest", "names", "on_ambiguity", "plan_id", "policy", "snapshot_id"],
         .projectApplySessionRepair: ["confirmed", "digest", "idempotency_key", "plan_id"],
         .projectInspectSession: ["allow_ui_navigation", "domains", "scope", "snapshot_id"],
-        .projectOrganizePlan: ["order", "overrides", "path", "snapshot_id", "stack_type", "steps"],
+        .projectOrganizePlan: ["capture_current", "detail", "order", "overrides", "path", "snapshot_id", "stack_type", "steps"],
         .projectOfflineRead: ["midi_destination", "midi_region", "path"],
         .projectTempoMode: ["confirmed", "mode"],
         .projectSetTempoEvent: ["bpm", "confirmed", "events", "generation", "path", "position"],
