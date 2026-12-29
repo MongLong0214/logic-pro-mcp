@@ -49,8 +49,18 @@ extension AccessibilityChannel {
     private final class OpenedListLedger: @unchecked Sendable {
         private let lock = NSLock()
         private var opened: OpenedMarkerList?
-        func record(_ value: OpenedMarkerList) { lock.withLock { opened = value } }
-        func take() -> OpenedMarkerList? { lock.withLock { let value = opened; opened = nil; return value } }
+        private var openings = 0
+        /// How many lists were opened so far.
+        var count: Int { lock.withLock { openings } }
+        func record(_ value: OpenedMarkerList) { lock.withLock { opened = value; openings += 1 } }
+        /// The list opened after `count` openings; an earlier one stays for the caller that opened it.
+        func take(openedAfter count: Int = -1) -> OpenedMarkerList? {
+            lock.withLock {
+                guard openings > count else { return nil }
+                defer { opened = nil }
+                return opened
+            }
+        }
     }
     private static let openedListLedger = OpenedListLedger()
 
@@ -287,13 +297,15 @@ extension AccessibilityChannel {
     /// Runs a marker operation and, when it opened the Marker List itself (the opener records the
     /// screen it found in the ledger), closes it and restores focus. The outcome is reported in the
     /// response as `marker_list_closed` / `ui_restored`; the operation's own verdict is never
-    /// changed by it. An operation that opened nothing performs no read here.
+    /// changed by it. An operation that opened nothing performs no read here, and leaves alone a list its
+    /// caller opened: naming a new marker closed the list `create_marker` still had to read (#2048).
     static func withMarkerListRestored(
         runtime: AXLogicProElements.Runtime,
         _ operation: () async -> ChannelResult
     ) async -> ChannelResult {
+        let before = openedListLedger.count
         let result = await operation()
-        guard let opened = openedListLedger.take() else { return result }
+        guard let opened = openedListLedger.take(openedAfter: before) else { return result }
         let restoration = await restoreMarkerListOrigin(opened, runtime: runtime)
         var extras: [String: Any] = [
             "marker_list_closed": restoration.closed,

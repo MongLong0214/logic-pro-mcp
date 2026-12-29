@@ -72,6 +72,8 @@ enum AXHelpers {
         let helpReadsAreGuarded: Bool
         /// Injected AX fixtures have no WindowServer unless supplied by the test.
         var popupWindowsClear: @Sendable (AXUIElement) -> Bool
+        /// One Escape to the only pop-up menu of the element's process, for a menu that took AXCancel and stayed open.
+        var escapePopup: @Sendable (AXUIElement) -> Void
 
         /// Explicit memberwise initializer, replacing the compiler-synthesized one so
         /// `childrenResult` can default to `nil`. Every existing construction that omits
@@ -92,7 +94,8 @@ enum AXHelpers {
             elementAtPosition: (@Sendable (AXUIElement, CGPoint) -> Result<AXUIElement?, AXStatusError>)? = nil,
             attributeValuesResult: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXStatusError>)? = nil,
             helpReadsAreGuarded: Bool = false,
-            popupWindowsClear: @escaping @Sendable (AXUIElement) -> Bool = { _ in true }
+            popupWindowsClear: @escaping @Sendable (AXUIElement) -> Bool = { _ in true },
+            escapePopup: @escaping @Sendable (AXUIElement) -> Void = { _ in }
         ) {
             self.axApp = axApp
             self.attributeValue = attributeValue
@@ -110,6 +113,7 @@ enum AXHelpers {
             self.attributeValuesResult = attributeValuesResult
             self.helpReadsAreGuarded = helpReadsAreGuarded
             self.popupWindowsClear = popupWindowsClear
+            self.escapePopup = escapePopup
         }
 
         /// #1565 review: the same runtime, except that once the current task is cancelled no
@@ -181,7 +185,8 @@ enum AXHelpers {
                 childrenResult: childrenResult, attributeValueResult: attributeValueResult,
                 performActionResult: performActionResult, elementAtPosition: elementAtPosition,
                 attributeValuesResult: attributeValuesResult, helpReadsAreGuarded: base.helpReadsAreGuarded,
-                popupWindowsClear: { !stop() && base.popupWindowsClear($0) })
+                popupWindowsClear: { !stop() && base.popupWindowsClear($0) },
+                escapePopup: { if !stop() { base.escapePopup($0) } })
         }
 
         static let production = Runtime(
@@ -298,6 +303,11 @@ enum AXHelpers {
                 guard AXUIElementGetPid(owner, &pid) == .success, pid > 0,
                       let windows = AXLogicProElements.Runtime.liveOnScreenWindowList() else { return false }
                 return LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0
+            },
+            escapePopup: { owner in
+                var pid: pid_t = 0
+                guard AXUIElementGetPid(owner, &pid) == .success, pid > 0 else { return }
+                AccessibilityChannel.PopupWatch.escape(pid)
             }
         )
     }

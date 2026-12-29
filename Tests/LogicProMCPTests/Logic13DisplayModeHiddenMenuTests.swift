@@ -215,6 +215,36 @@ private func expectMenuNotCertifiedClosed(_ result: ControlBarDisplayMode.Switch
     #expect(state.actions.isEmpty)
 }
 
+private final class PopupState: @unchecked Sendable { var windowOpen = true, escapes = 0 }
+
+/// #2048: on macOS 27.2.1 the menu took AXCancel and stayed; Escape closed it.
+@Test(arguments: ["menu_stays", "only_the_window_stays", "escape_does_nothing", "another_menu"])
+func mixerPopupSendsEscapeOnlyToItsOwnMenuThatIgnoredTheCancel(_ situation: String) async {
+    let f = HiddenMenuFixture()
+    let b = f.b, state = f.state, host = f.popup, seen = PopupState()
+    b.setChildren(host, [f.menu])
+    let other = b.element(143_098)
+    b.setRole(other, kAXMenuRole as String)
+    var runtime = b.makeAXRuntime(appElement: f.app, setAttributeHandler: nil, performActionHandler: { _, action in
+        state.actions.append(action)
+        if situation == "only_the_window_stays" { b.setChildren(host, []) }
+        if situation == "another_menu" { b.setChildren(host, [other]) }
+        return true
+    })
+    runtime.popupWindowsClear = { _ in !seen.windowOpen }
+    runtime.escapePopup = { _ in
+        seen.escapes += 1
+        guard situation != "escape_does_nothing" else { return }
+        seen.windowOpen = false
+        b.setChildren(host, [])
+    }
+    let popup = AccessibilityChannel.MixerPopup(menu: f.menu, hosts: [host])
+    let closed = await popup.close(timing: .init(popup: 0.05, poll: 0.001), runtime: runtime)
+    #expect(state.actions == [kAXCancelAction as String])
+    #expect(closed == (situation == "menu_stays" || situation == "only_the_window_stays"))
+    #expect(seen.escapes == (situation == "another_menu" ? 0 : 1))
+}
+
 @Test func displayModeDoesNotPressOrCancelADetachedMenu() {
     let f = HiddenMenuFixture()
     _ = ControlBarDisplayMode.selectBeats(in: f.popup, window: f.window, runtime: f.runtime(replaceMenu: true))
