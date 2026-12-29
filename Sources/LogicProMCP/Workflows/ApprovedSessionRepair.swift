@@ -2869,7 +2869,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             let result = await performSort(step, router: router)
             layoutChanged = sortAttempted
             layoutSnapshot = await registry.currentSnapshot
-            if !forward, channelResultIsVerified(result) { await renewColorTargets(router) }
+            if !forward, toolResultIsVerified(result) { await renewColorTargets(router) }
             return result
         }
         let order = sortedOrder ?? original
