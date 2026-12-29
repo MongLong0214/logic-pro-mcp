@@ -2144,6 +2144,11 @@ RunLoop.main.run()
                     return ref
         raise RuntimeError(f"no uniquely associated strip for {name}{reason}")
 
+    def insert_ref(self, slot):
+        # In the first seconds after a project was reopened the inventory names the plug-ins without their references.
+        row = wait_for(lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][slot], lambda row: row.get("plugin_insert_ref"), 10)
+        return row["plugin_insert_ref"]
+
     def midi_refs(self, index):
         # One coherent binding per request. Undo/import can retire even an
         # unchanged-looking track, so never carry its ref across a write.
@@ -3257,8 +3262,8 @@ RunLoop.main.run()
         self.names.update(regions=[r["name"] for r in regions], project_ref=lambda: self.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks"]})[0]["project"]["project_ref"], track_ref2=lambda: self.track_field(2, "track_ref"),
                           strip0=lambda: self.reference(0), output0=lambda: self.reference(0, require_header=False),
                           send0=self.send_ordinal, send0_level=self.read_send0_level, trace=lambda: self.trace[0],
-                          insert0=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][0]["plugin_insert_ref"], receipt=lambda: self.last["mixer.ensure_aux_bus_verified"]["receipt"],
-                          insert1=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][1]["plugin_insert_ref"],
+                          insert0=lambda: self.insert_ref(0), receipt=lambda: self.last["mixer.ensure_aux_bus_verified"]["receipt"],
+                          insert1=lambda: self.insert_ref(1),
                           dialog=lambda: self.call("system.dialog_state")[0]["dialog_ref"], saga_key=saga_key, saga_last=lambda: key[-1],
                           saga_steps=lambda: [{"operation_id": "tracks.mute", "target_ref": self.track_field(1, "track_ref"), "params": {"enabled": True},
                                                "expected_inverse": {"operation_id": "tracks.mute", "value_parameter": "enabled"}}])
@@ -3449,7 +3454,7 @@ RunLoop.main.run()
             before, view = self.read(what), self.whole()
         if r["op"] == "midi.transform_region":
             from probe_302 import event_table
-            table = event_table(self, 2)
+            table = event_table(self, 3)     # record_sequence keeps its placement controller at 1 1 1 1 in the region
             row, = [item for item in self.get(table, "AXRows")
                     if self.get(self.ax.children(self.ax.children(item)[5])[0], "AXValue") == 60]
             self.ax.set(table, "AXSelectedRows", [row])

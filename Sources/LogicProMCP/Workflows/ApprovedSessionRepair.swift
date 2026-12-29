@@ -2877,13 +2877,16 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let writer = SavedTrackColor.Writer(reader: reader, select: {
             batch.exclusive(goal.track) || batch.select(goal.track, permitting: { batch.exclusive(origin) }, willWrite: {})
         }, selected: { batch.exclusive(goal.track) ? [goal.index] : nil },
-            press: SavedTrackColor.pressSwatch, save: OfflineProjectEditor.Session.live(router: router).save)
+            press: SavedTrackColor.pressSwatch, save: OfflineProjectEditor.Session.live(router: router).save,
+            clearRegions: SavedTrackColor.clearRegionSelection)
+        let regions = ControlSelection.RegionLoan()
+        regions.capture(.production)
         let outcome = await writer.apply(path: path, index: goal.index, name: goal.name, binding: goal.reading,
             expected: restoring ? goal.after : goal.before, color: desired, expectedDigest: digest)
         let returned = batch.exclusive(origin) || (batch.exclusive(goal.track)
             && batch.select(origin, permitting: { batch.exclusive(goal.track) }, willWrite: {}))
-        let extras: [String: Any] = ["write_attempted": outcome.attempted, "observation": outcome.reason,
-            "selection_restoration": returned ? "restored" : "not_restored"]
+        let extras = (["write_attempted": outcome.attempted, "observation": outcome.reason,
+            "selection_restoration": returned ? "restored" : "not_restored"] as [String: Any]).merging(regions.finish()) { _, new in new }
         if outcome.verified, let sha = outcome.digest {
             savedDigest = sha
             if restoring { writtenColors.remove(ref) } else { writtenColors.insert(ref) }

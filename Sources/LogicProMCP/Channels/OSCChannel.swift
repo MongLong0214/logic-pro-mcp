@@ -357,7 +357,13 @@ actor OSCChannel: Channel {
         }
         let editorClosed = await closeOpenedEditors()
         if result.isSuccess, !readOnly {
-            return .success(Self.merging(["editor_window_restored": editorClosed], into: result.message))
+            var facts: [String: Any] = ["editor_window_restored": editorClosed]
+            // A write leaves its target's track selected, like the same write through accessibility, which says so.
+            if surfaceTrackMoved, let before = arrangeBefore, let after = await readArrange(),
+               before.names == after.names, before.selected != after.selected {
+                facts["observed_track_selection"] = ["before": before.selected, "after": after.selected]
+            }
+            return .success(Self.merging(facts, into: result.message))
         }
         if readOnly, result.isSuccess, !undo.isEmpty || originTrackNumber != nil || !editorClosed {
             // A read hands Logic back as it found it even when it succeeds.

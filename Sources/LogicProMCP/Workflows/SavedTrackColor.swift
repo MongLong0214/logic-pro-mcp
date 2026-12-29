@@ -149,8 +149,9 @@ enum SavedTrackColor {
         guard before.bundleID == after.bundleID, before.rows.count == after.rows.count,
               zip(before.rows, after.rows).allSatisfy({ $0.rowID == $1.rowID && $0.uuid == $1.uuid }),
               original.known, current.known, original.object_uuid == current.object_uuid,
-              original.row_uuid == current.row_uuid, current.palette_index == color,
+              original.row_uuid == current.row_uuid,
               let channel = original.strip, channel == current.strip else { return "track_identity" }
+        guard current.palette_index == color else { return "color_not_applied" }
         var expected = before.data
         try expected.setTrackColour(channel, color)
         func inventory(_ d: LogicProjectData) -> [(kind: String, bytes: Data)] {
@@ -204,6 +205,8 @@ extension SavedTrackColor {
         let selected: @Sendable () -> [Int]?
         let press: (Int, () throws -> Void, () -> Void) throws -> Void
         let save: @Sendable (String) async -> Bool
+        /// `clearRegionSelection` in production: false when no region was selected, true when some were and none is now.
+        var clearRegions: () -> Bool? = { false }
 
         struct Outcome {
             let verified: Bool
@@ -229,6 +232,11 @@ extension SavedTrackColor {
                     throw Failure("need_distinct_palette_indices")
                 }
                 guard !Task.isCancelled, await select() else { throw Failure("selection_failed") }
+                // The palette colours the selected regions, of whatever track, and then not the track (13.0.1).
+                guard let cleared = clearRegions() else { throw Failure("region_selection_not_cleared") }
+                if cleared {
+                    guard !Task.isCancelled, await select(), clearRegions() == false else { throw Failure("selection_failed") }
+                }
                 func unchanged() throws {
                     let file = try OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path))
                     guard !Task.isCancelled, reader.names()?[index]?.utf8.elementsEqual(name.utf8) == true,
@@ -264,6 +272,20 @@ extension SavedTrackColor {
 
     // Logic 13's 24 x 4 grid has a separate reset button. The AX child
     // array has no ordering contract. Only accept a complete regular grid.
+    /// Takes every region out of the selection. False when none was selected, nil when the regions cannot be read or one stays.
+    /// The caller holds a `ControlSelection.RegionLoan` that puts the selection back.
+    static func clearRegionSelection() -> Bool? {
+        let runtime = AXLogicProElements.Runtime.production
+        func selected() -> [AXUIElement]? {
+            AccessibilityChannel.regionSelectionReading(runtime: runtime, requireSelectionFlags: true)?.regions.filter(\.selected).map(\.item)
+        }
+        guard let regions = selected() else { return nil }
+        if regions.isEmpty { return false }
+        // Writing true to a selected region takes it out of the selection (AccessibilityChannel+RegionSelectionRestore).
+        for region in regions { _ = AXHelpers.setAttribute(region, kAXSelectedAttribute, kCFBooleanTrue, runtime: runtime.ax) }
+        return ReadbackPoll.until(bound: 400_000, step: 20_000, confirm: false) { selected()?.isEmpty == true } ? true : nil
+    }
+
     static func paletteOrder(_ frames: [CGRect]) -> [Int]? {
         let cells = frames.indices.filter { i in
             let f = frames[i]
