@@ -72,7 +72,9 @@ final class DoctorReads: @unchecked Sendable {
     private var answers: [String: Reading]
     let prepared: DoctorSnapshot?
 
-    init(prepared: DoctorSnapshot? = nil, readings: [String: Reading] = [:]) {
+    init(prepared: DoctorSnapshot? = nil, readings: [String: Reading] = [:],
+         modal: AXLogicProElements.DialogPresenceReason? = nil) {
+        self.modal = modal
         self.prepared = prepared
         self.answers = readings
     }

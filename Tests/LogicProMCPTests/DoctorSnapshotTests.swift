@@ -1,6 +1,20 @@
 import Foundation
+import MCP
 import Testing
 @testable import LogicProMCP
+
+@Test func doctorDispatcherSelectsReport() async {
+    let snapshot = DoctorSnapshot(screen: "Fixture diagnosis.")
+    let report = SetupDoctor.deadlineReport(snapshot)
+    let router = ChannelRouter()
+    let cache = StateCache()
+    let summary = await SystemDispatcher.handle(command: "doctor", params: [:], router: router,
+                                                cache: cache, doctor: { report })
+    let detail = await SystemDispatcher.handle(command: "doctor", params: ["report": .bool(true)],
+                                               router: router, cache: cache, doctor: { report })
+    #expect(sharedToolText(summary) == snapshot.screen)
+    #expect(sharedToolText(detail) == snapshot.markdown)
+}
 
 @Test func doctorClientIdentity() {
     let session = DoctorClient.Session()

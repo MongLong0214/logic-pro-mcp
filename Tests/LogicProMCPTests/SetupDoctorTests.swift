@@ -1347,10 +1347,9 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
         (1079, "text"), (883, "dialog"), (1118, "unknown"), (1984, "unknown"),
         (1384, "unknown"), (1228, "unknown"), (2001, "unknown")
     ]
-    let legacy = SetupDoctor.generate(arguments: ["LogicProMCP", "doctor"], permissionStatus: grantedPermissionStatus(),
-                                      approvals: allApprovals(), runtime: doctorRuntime())
     for (issue, expected) in cases {
-        var checks = legacy.checks
+        var runtime = doctorRuntime()
+        var dialog: AXLogicProElements.DialogPresenceReason = .noBlockingWindow
         var snapshot = DoctorSnapshot(client: .init(name: "Claude Desktop"), principal: "LogicProMCP",
                                       os: "26.3.0", logic: "13.0.1", variant: "desktop",
                                       permissions: ["Accessibility": "granted", "Automation Logic": "granted",
@@ -1390,10 +1389,7 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
             if issue == 1999 || issue == 2000 { reads["Library or Browser"] = .init(outcome: .readable, ms: 55) }
             reads["Track headers"] = .init(outcome: .unknown, ms: 112)
         case 1079: snapshot.observations["Text focus"] = "yes"
-        case 883:
-            checks.append(SetupDoctor.check(id: "logic.blocking_dialog", domain: "logic", status: .fail,
-                                            summary: "secret", evidence: ["dialog_title": "/Users/secret"],
-                                            remediationType: .none))
+        case 883: dialog = .blockingWindowFound
         case 2040:
             snapshot.variant = "creator_studio"
             snapshot.observations["Logic language preference"] = "es"
@@ -1404,8 +1400,22 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
         case 2001: snapshot.observations["Frontmost"] = "another app"
         default: Issue.record("Missing fixture #\(issue)")
         }
-        snapshot.apply(reads)
-        snapshot.diagnose(checks, intended: nil)
+        let version = snapshot.logic
+        runtime.logicApps = { [.init(path: "/Applications/Logic Pro.app", version: version,
+                                     bundleID: ServerConfig.logicProBundleID, readable: true)] }
+        runtime.progress = DoctorReads(prepared: snapshot, readings: reads, modal: dialog)
+        var status = PermissionChecker.PermissionStatus(
+            accessibility: issue != 1655, automationLogicPro: issue != 2051,
+            systemEventsAutomation: .notVerifiable, postEventAccess: issue != 1596 && issue != 1967)
+        status.logicNeedsConsent = issue == 2051
+        let report = SetupDoctor.generate(arguments: ["LogicProMCP", "doctor"],
+                                          permissionStatus: status, approvals: allApprovals(),
+                                          runtime: runtime, client: snapshot.client)
+        snapshot = try #require(report.snapshot)
+        #expect(SetupDoctor.renderHuman(report) == snapshot.screen)
+        #expect(report.clientProfileBasis == "initialize")
+        let expectedClient: SetupDoctor.ClientProfile = issue == 2051 ? .codex : .claudeDesktop
+        #expect(report.clientProfile == expectedClient)
         #expect(snapshot.cause == expected, "#\(issue) — \(snapshot.screen)")
         #expect(snapshot.screen.split(separator: "\n").count <= 12)
         let decoded = try #require(snapshot.markdown.removingPercentEncoding)
