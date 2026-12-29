@@ -104,6 +104,7 @@ extension AccessibilityChannel {
         let viewportPaths: [[AXUIElement]]
         private var expectedViewport: [ViewportControl]
         private var expectedMixerViewport: MixerViewportGeometry?
+        private let stackScroll: StackSelection?
         private var expectedIndex: Int
         private var expectedFocus: AXUIElement
         private var originalSelectedChild: AXUIElement?
@@ -330,7 +331,7 @@ extension AccessibilityChannel {
               retainedTrackBindings: [AXTrackBinding.Binding]? = nil,
               restorationBaseline: HeldSelectionAssociation? = nil,
               retainedMixerSource: AXMixerStripBinding.Binding? = nil,
-              requiresFrontmost: Bool = true) {
+              requiresFrontmost: Bool = true, stackScroll: StackSelection? = nil) {
             // The existing foreground AX probe requires this CLI process's
             // window-server connection; a missing/foreign PID still refuses.
             _ = logic.onScreenWindowList()
@@ -372,7 +373,8 @@ extension AccessibilityChannel {
                       }
                   }) ?? true,
                   at("one_selected_track"),
-                  let selected = Self.exclusiveIndex(headers, ax: logic.ax),
+                  let selected = stackScroll?.rail.selected.firstIndex(of: true) ?? Self.exclusiveIndex(headers, ax: logic.ax),
+                  stackScroll.map({ Self.same($0.rail.headers, headers) }) ?? true,
                   at("keyboard_focus"),
                   let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: logic.ax),
                   retainedHeaderFocus.map({ CFEqual($0.focus, focus) && CFEqual($0.window, window)
@@ -399,6 +401,7 @@ extension AccessibilityChannel {
                   let recordPath = Self.path(activity.record, to: window, ax: logic.ax),
                   playPath.contains(where: { CFEqual($0, activity.controlBar) }),
                   recordPath.contains(where: { CFEqual($0, activity.controlBar) }) else { refuse(); return nil }
+            self.stackScroll = stackScroll
             self.requiresFrontmost = requiresFrontmost
             self.logic = logic; self.app = app; self.pid = pid; self.window = window
             self.title = title; self.document = document; self.rail = rail; self.railPath = railPath; self.headers = headers
@@ -432,7 +435,11 @@ extension AccessibilityChannel {
                       baseline.transport.isPlaying == activity.isPlaying,
                       baseline.transport.isRecording == activity.isRecording else { return nil }
             }
-            if originalRailFocus != nil {
+            if let stackScroll {
+                guard CFEqual(stackScroll.mixer, mixer), Self.same(stackScroll.strips, strips) else { return nil }
+                originalSelectedChild = stackScroll.selected.first
+                expectedSelectedChild = originalSelectedChild
+            } else if originalRailFocus != nil {
                 // A passive rail focus is never a fallback focus/strip pair.
                 // This entry needs this exact Mixer's actual held relationship.
                 guard case .observed(let child) = selectedChildRead() else {
@@ -1237,9 +1244,14 @@ extension AccessibilityChannel {
             return true
         }
 
+        private func passiveSelectionHeld() -> Bool {
+            if let stackScroll { return stackScroll.selectionsMatch(logic) }
+            return Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex
+        }
+
         private func passiveReadBegins() -> Bool {
             guard !lost, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
-                  Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex else {
+                  passiveSelectionHeld() else {
                 return lose()
             }
             markEntry("entry_focus")
@@ -1247,7 +1259,7 @@ extension AccessibilityChannel {
         }
 
         private func passiveReadEnds() -> Bool {
-            guard Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex,
+            guard passiveSelectionHeld(),
                   let final: AXUIElement = AXHelpers.getAttribute(app,
                     kAXFocusedUIElementAttribute as String, runtime: logic.ax) else {
                 return lose()
@@ -1835,9 +1847,11 @@ extension AccessibilityChannel {
         private func selectedChildCustodyMatches() -> Bool {
             guard let expectedSelectedChild else { return true }
             markEntry("entry_selected_child")
-            guard case .observed(let child) = selectedChildRead(), CFEqual(child, expectedSelectedChild),
-                  Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex,
-                  let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
+            if stackScroll == nil {
+                guard case .observed(let child) = selectedChildRead(), CFEqual(child, expectedSelectedChild),
+                      Self.exclusiveIndex(headers, ax: logic.ax) == expectedIndex else { return lose() }
+            }
+            guard let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
                     runtime: logic.ax), CFEqual(focus, expectedFocus), passiveAssociationFocusMatches(focus),
                   railMetadataRetainsStripCustody() else { return lose() }
             markEntry("entry_final_window")
@@ -2866,6 +2880,7 @@ extension AccessibilityChannel {
                             requestedMixerCandidates: [AXUIElement] = [],
                             allView: Bool = false, owners: Set<Int>? = nil, headerOnly: Bool = false, pressHeader: Bool = false,
                             withinBudget: () -> Bool = { true }) async -> Bool {
+            guard stackScroll == nil else { return false }
             let useMixer = !headerOnly && (railSelectionProvenNoEffect || mixerFirst)
             if !useMixer && !pressHeader {
                 beginDiagnosticStep(index == originalIndex ? "inverse_rail_write" : "rail_write")

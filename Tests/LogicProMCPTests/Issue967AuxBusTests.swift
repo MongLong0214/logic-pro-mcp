@@ -86,6 +86,8 @@ private final class FakeMixer: @unchecked Sendable {
     var insertPresses = 0
     private var clipped: [(item: AXUIElement, input: AXUIElement, output: AXUIElement)] = []
     private var redrawProfile: String?
+    private(set) var stackScrolls: [String] = []
+    var neverDraw: String?
     /// The new Aux right of the view: a generic caption until Scroll To Outputs has shown it.
     private var newAux: (input: AXUIElement, output: AXUIElement)?
     private var newAuxDrawn = false
@@ -102,8 +104,9 @@ private final class FakeMixer: @unchecked Sendable {
     func simulateClippedRedraw(_ profile: String) {
         redrawProfile = profile
         if anchored { positionBank(-450) }
+        if profile == "stack" { draw() }
         b.setAttribute(area, kAXPositionAttribute as String, axPoint(0, 300))
-        b.setAttribute(area, kAXSizeAttribute as String, axSize(1903, 700))
+        b.setAttribute(area, kAXSizeAttribute as String, axSize(profile == "stack" ? 1825 : 1903, 700))
         let view = make(kAXMenuButtonRole as String, "View")
         b.setAttribute(view, kAXEnabledAttribute as String, true)
         wideToolbar.append(view)
@@ -111,6 +114,17 @@ private final class FakeMixer: @unchecked Sendable {
         on(view) { [unowned self] _ in
             openMenu(under: view, [("Scroll To", ["Audio", "Outputs"])]) { title in
                 let audio = title == "Audio"
+                if profile == "stack" {
+                    self.stackScrolls.append(title)
+                    self.positionBank(audio ? 0 : (25 - self.strips.count) * 73)
+                    for (offset, row) in self.clipped.enumerated() {
+                        let strip = self.strips[25 + offset]
+                        let shown = !audio && strip.name != self.neverDraw
+                        self.b.setAttribute(row.input, kAXDescriptionAttribute as String, shown ? (strip.input ?? "") : "")
+                        self.b.setAttribute(row.output, kAXDescriptionAttribute as String, shown ? (strip.output ?? "") : "output")
+                    }
+                    return
+                }
                 if self.anchored {
                     let origin = self.strips.count == 34 ? -523 : -450
                     self.positionBank(audio ? 0 : origin - (profile == "anchor_change" ? 1 : 0))
@@ -322,7 +336,7 @@ private final class FakeMixer: @unchecked Sendable {
     }
 
     private func draw() {
-        let clipping = redrawProfile != nil && (strips.count == 34 || !clipped.isEmpty)
+        let clipping = redrawProfile != nil && redrawProfile != "stack" && (strips.count == 34 || !clipped.isEmpty)
         clipped.removeAll()
         elements = strips.indices.map { index in
             let strip = strips[index], item = stripElements[strips[index].identity] ?? make(kAXLayoutItemRole as String, strip.name)
@@ -373,6 +387,11 @@ private final class FakeMixer: @unchecked Sendable {
                 }
                 if let input = strip.input {
                     let slot = make(kAXButtonRole as String, input)
+                    if redrawProfile == "stack", index >= 25, let output = children.last {
+                        clipped.append((item, slot, output))
+                        b.setAttribute(slot, kAXDescriptionAttribute as String, "")
+                        b.setAttribute(output, kAXDescriptionAttribute as String, "output")
+                    }
                     if clipping, index < (anchored ? (strips.count == 34 ? 7 : 6) : 5), let output = children.last {
                         clipped.append((item, slot, output))
                         b.setAttribute(item, kAXPositionAttribute as String, axPoint(CGFloat((index - 5) * 73), 300))
@@ -449,6 +468,7 @@ private final class FakeMixer: @unchecked Sendable {
             return item
         }
         if clipping && anchored { positionBank(-431) }
+        if redrawProfile == "stack" { positionBank(0) }
         b.setChildren(area, redrawOnViewChange && mode == "트랙" ? Array(elements.dropFirst()) : elements)
         // Redraw replaces handles, not the user's selection.
         let held = strips.indices.filter { selectedOwners.contains(strips[$0].identity) }
@@ -668,6 +688,77 @@ private final class FakeMixer: @unchecked Sendable {
 
 @Suite("#967 a track's return: made, found again, taken back", .serialized)
 struct Issue967AuxBusTests {
+    @Test(arguments: ["complete", "unreadBefore", "unreadAfter"])
+    func wideSummingStackReadsEachBoundaryOnce(profile: String) async throws {
+        let names = (1...40).map { "Track \($0)" }
+        let rows = names.map { FakeMixer.Strip(name: $0, input: "입력 1", output: "스테레오 출력") }
+        let f = FakeMixer(tracks: names, strips: rows)
+        f.select(0)
+        f.simulateClippedRedraw("stack")
+        if profile == "unreadBefore" { f.neverDraw = names[32] }
+        var restoration = AccessibilityChannel.StackRestoration()
+        let first = await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+        let trip = ["Outputs", "Audio"]
+        #expect(f.stackScrolls == trip)
+        #expect(restoration.restored)
+        if profile == "unreadBefore" {
+            #expect(first == nil)
+            let reply = restoration.reporting(.error("{}"))
+            let body = try #require(SagaWire.jsonObject(reply.message) as? [String: Any])
+            let unread = try #require(body["strips"] as? [[String: Any]])
+            #expect(unread.compactMap { $0["name"] as? String } == ["Track 33"])
+            #expect(f.routingSelections.isEmpty)
+            return
+        }
+        let before = try #require(first)
+        var created = rows
+        for i in 36..<40 { created[i].output = "버스 7" }
+        created.insert(.init(name: "Sum", input: "버스 7", output: "스테레오 출력"), at: 36)
+        f.strips = created
+        f.tracks = created.map(\.name)
+        f.select(Array(36...40))
+        if profile == "unreadAfter" { f.neverDraw = "Sum" }
+        let second = await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+        if profile == "unreadAfter" {
+            #expect(second == nil)
+            #expect(restoration.unreadStrips.compactMap { $0["name"] as? String } == ["Sum"])
+            #expect(restoration.drawnPeers.rows.isEmpty)
+            #expect(f.stackScrolls == trip + trip)
+            #expect(f.strips.count == 41)
+            return
+        }
+        let after = try #require(second)
+        #expect(AccessibilityChannel.stackReceiver(before: before.routes, after: after.routes, bus: 7,
+            name: "Sum", sources: Array(names.suffix(4))) == 36)
+        #expect(after.follows(before, inserted: 36))
+        #expect(f.stackScrolls == trip + trip)
+        #expect(f.selection == Array(36...40))
+        #expect(f.selectionWrites.isEmpty)
+        let held = try #require(AccessibilityChannel.StackSelection(mixer: f.area, runtime: f.runtime))
+        f.select(Array(36...39))
+        #expect(!held.selectionsMatch(f.runtime))
+        f.select(Array(36...40))
+        var surface = AXTrackStackSurface(runtime: f.runtime)
+        surface.drawnPeers = restoration.drawnPeers
+        let rail = f.tracks.map { TrackStackRow(name: $0, isStackHeader: $0 == "Sum") }
+        let local = try #require(surface.routes(for: rail, range: rail.indices))
+        #expect(local == after.routes)
+        let inverse = await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+        let fresh = try #require(inverse)
+        #expect(fresh.routes == after.routes)
+        #expect(fresh.follows(after))
+        #expect(restoration.restored)
+        #expect(f.stackScrolls == trip + trip + trip)
+        f.strips = rows
+        f.tracks = names
+        f.select(0)
+        let returned = await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+        let restored = try #require(returned)
+        #expect(restored.routes == before.routes)
+        #expect(restored.follows(after, deleted: 36))
+        #expect(f.stackScrolls == trip + trip + trip + trip)
+    }
+
     @Test func allocationUsesOnlyDrawnRoutesFromTheSameStrip() {
         let empty = [SendSlotObservation(ordinal: 0, state: .observedEmpty)]
         let missing = AuxBus.Strip(name: "Peer", input: .unreadable, output: .destination("output"), sends: empty)
@@ -684,6 +775,9 @@ struct Issue967AuxBusTests {
         #expect(peers.rows.isEmpty)
         peers.observeDrawn(shown, at: 1, element: element, original: missing)
         #expect(peers.rows[1]?.baseline.inputBus == 7)
+        #expect(peers.shownRoute(missing, on: element) == shown)
+        #expect(peers.shownRoute(edge, on: element) == edge)
+        #expect(peers.shownRoute(missing, on: FakeAXRuntimeBuilder().element(968)) == missing)
         var changed = shown
         changed.output = .destination("Bus 3")
         peers.observeDrawn(changed, at: 1, element: element, original: missing)
