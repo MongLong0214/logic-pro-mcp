@@ -2135,7 +2135,10 @@ struct Issue968ExactTrackNameAdapterTests {
                 doc.dirty = false
                 return true
             }, colorsMatch: { $0.reading(0).palette_index == 73 && $0.reading(1).palette_index == 81 })
-        #expect(saved == (fault == "ok" || fault == "color"))
+        do {
+            let held = saved == (fault == "ok" || fault == "color")
+            #expect(held)
+        }
         if let digest {
             let inverse = await doc.write(target, 73, 81, digest: digest)
             #expect(inverse.verified)

@@ -442,7 +442,10 @@ private final class AuthorityFlag: @unchecked Sendable {
         #expect(body["note_on_count"] as? Int == after)
         #expect(body["note_off_count"] as? Int == after)
         let attempted = try #require(body["write_attempted"] as? Bool)
-        #expect(attempted == (after > 0))
+        do {
+            let held = attempted == (after > 0)
+            #expect(held)
+        }
         let bytes = key ? await transport.sentBytes : sink.messages
         let expected: [[UInt8]] = after == 0 ? [] : [[144,60,64], [144,61,64], [128,60,0], [128,61,0]]
         #expect(bytes == expected)

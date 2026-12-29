@@ -646,7 +646,10 @@ struct Issue1094QuantizeSafetyRegressionTests {
         } else {
             #expect(rows.compactMap { $0["before"] as? String } == before)
             #expect(rows.compactMap { $0["after"] as? String } == Array(repeating: "1/16 Note", count: 3))
-            #expect(rows.compactMap { $0["changed"] as? Bool } == [true, mode != "already", true])
+            do {
+                let held = rows.compactMap { $0["changed"] as? Bool } == [true, mode != "already", true]
+                #expect(held)
+            }
         }
         #expect(f.leafPresses == (["second", "already"].contains(mode) ? 2 : 3))
     }
@@ -828,6 +831,9 @@ struct Issue1094QuantizeSafetyRegressionTests {
     #expect(f.popupPresses == 0)
     for (i, region) in f.regions.enumerated() {
         let selected = try #require(f.b.attributeValue(region, "AXSelected") as? Bool)
-        #expect(selected == (i < 2))
+        do {
+            let held = selected == (i < 2)
+            #expect(held)
+        }
     }
 }

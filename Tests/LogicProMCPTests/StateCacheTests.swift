@@ -207,7 +207,13 @@ import Testing
         let result = try await ResourceHandlers.read(uri: "logic://project/info", cache: cache, router: ChannelRouter())
         let envelope = try #require(sharedJSONObject(sharedResourceText(result)))
         let data = try #require(envelope["data"] as? [String: Any])
-        #expect(data["unsavedChanges"] as? Bool == mark)
-        #expect(data.keys.contains("unsavedChanges") == (mark != nil))
+        do {
+            let held = data["unsavedChanges"] as? Bool == mark
+            #expect(held)
+        }
+        do {
+            let held = data.keys.contains("unsavedChanges") == (mark != nil)
+            #expect(held)
+        }
     }
 }

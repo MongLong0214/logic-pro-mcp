@@ -4918,7 +4918,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: first.track.window, runtime: first.track.runtime),
               CFEqual(mixer, first.strip.mixer),
               let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: first.track.runtime.ax),
-              census.strips.count == capture.channelStrips.count else { return refused("Mixer") }
+              census.strips.count == capture.channelStrips.count else { return refused("mixer census") }
         var evidence: [[String: Any]] = []
         var samples: [TargetReference: ObservedState] = [:]
         for (i, strip) in capture.channelStrips.enumerated() {

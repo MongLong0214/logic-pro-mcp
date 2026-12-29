@@ -54,7 +54,10 @@ func transportCycleEvidenceIsObservedRatherThanTheFalseDefault(shape: String) as
     let state = try #require(data["state"] as? [String: Any])
     if shape == "off" || shape == "on" {
         let legacy = try #require(state["isCycleEnabled"] as? Bool)
-        #expect(legacy == (shape == "on"))
+        do {
+            let held = legacy == (shape == "on")
+            #expect(held)
+        }
         let observed = try #require(state["observedCycleEnabled"] as? Bool)
         if shape == "on" { #expect(observed) } else { #expect(!observed) }
     } else {

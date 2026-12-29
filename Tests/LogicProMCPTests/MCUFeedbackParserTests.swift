@@ -357,5 +357,8 @@ func feedbackReplacesUnreadSelection(on: Bool) async throws {
     await MCUFeedbackParser(cache: cache).handle(.noteOn(channel: 0, note: 0x18, velocity: on ? 127 : 0))
     let track = try #require(await cache.getTracks().first)
     #expect(!track.selectionUnread)
-    #expect(track.isSelected == on)
+    do {
+        let held = track.isSelected == on
+        #expect(held)
+    }
 }

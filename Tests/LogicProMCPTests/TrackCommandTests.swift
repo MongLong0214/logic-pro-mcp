@@ -184,7 +184,10 @@ struct TrackCommandTests {
         }
         let reply = await rail.duplicate(1, "Bass")
         let verified = try #require(reply["type_verified"] as? Bool)
-        #expect(verified == audio)
+        do {
+            let held = verified == audio
+            #expect(held)
+        }
         #expect(reply["observed_track_type"] as? String == (audio ? "audio" : "unknown"))
     }
 

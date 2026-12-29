@@ -184,11 +184,11 @@ extension FlexPitchTone {
     static func rendered(_ path: String, start: Int, count: Int, router: ChannelRouter) async -> Render? {
         let fm = FileManager.default
         let directory = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        let output = directory.appendingPathComponent("Flex.wav")
+        let output = directory.appendingPathComponent("tone.wav")
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: false)
             let result = await ProjectBounce.run(params: [
-                "output_dir": .string(directory.path), "filename": .string("Flex"), "file_type": .string("wav"),
+                "output_dir": .string(directory.path), "filename": .string("tone"), "file_type": .string("wav"),
                 "bit_depth": .string("24"), "sample_rate": .int(48000), "range": .string("project"),
                 "timeout_seconds": .int(50)
             ], project: path) { params in

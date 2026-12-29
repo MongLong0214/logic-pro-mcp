@@ -200,7 +200,10 @@ import Testing
         #expect(screen.presses == 0)
         #expect(screen.windowCount == 2)
         let released = Self.body(await AccessibilityChannel.releaseMarkerList(runtime: runtime))
-        #expect(released["marker_list_closed"] as? Bool == true, "\(released)")
+        do {
+            let held = released["marker_list_closed"] as? Bool == true
+            #expect(held, "\(released)")
+        }
         #expect(screen.presses == 1)
         #expect(screen.windowCount == 1)
     }

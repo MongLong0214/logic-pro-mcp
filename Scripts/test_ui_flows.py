@@ -607,7 +607,7 @@ class UiFlowsTests(unittest.TestCase):
     def test_publish_both_runs_with_failures_and_exclusions(self):
         from tempfile import TemporaryDirectory
         from types import SimpleNamespace
-        host = dict(ui_flows.LOGIC, version="13.0.1")
+        host = dict(ui_flows.LOGIC, version=ui_flows.DECLARED["version"])
         data = ui_flows.generate(retain=False)
         snapshots = []
         for locale in ui_flows.LOCALES:

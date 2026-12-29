@@ -84,7 +84,10 @@ struct Issue304SmartTempoModeTests {
         for value in [false, true] {
             let result = try await visit(f, ["flex": String(value), "confirmed": "true"])
             #expect(result["state"] as? String == "A")
-            #expect(result["flex"] as? Bool == value)
+            do {
+                let held = result["flex"] as? Bool == value
+                #expect(held)
+            }
             #expect(result["inverse"] as? [String: Bool] == ["flex": !value, "confirmed": true])
         }
         #expect(f.popupPresses == 0)

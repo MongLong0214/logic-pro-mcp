@@ -212,8 +212,14 @@ struct SagaExecutionTests {
         for answer in [stored, SagaWire.duplicateOutcome(stored)] {
             let body = try #require(sharedJSONObject(answer.body))
             let safe = try #require(body["safe_to_retry"] as? Bool)
-            #expect(safe == (kind == "running"))
-            #expect((body["final_disposition"] == nil) == (kind == "running"))
+            do {
+                let held = safe == (kind == "running")
+                #expect(held)
+            }
+            do {
+                let held = (body["final_disposition"] == nil) == (kind == "running")
+                #expect(held)
+            }
             #expect(body["run"] as? String == (safe ? "in_progress" : (kind == "finished" ? "finished" : "stopped")))
             #expect(body["next_action"] as? String == (safe ? "repeat_same_key" : (kind == "finished" ? "none" : "inspect_and_plan_again")))
             if ["running", "expired", "timeout"].contains(kind) { #expect(body["error"] as? String == "operation_timeout") }

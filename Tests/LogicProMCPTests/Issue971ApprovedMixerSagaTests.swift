@@ -56,7 +56,10 @@ struct Issue971ApprovedMixerSagaTests {
         let physical = try #require(await registry.resolve(fresh)?.physicalTrack)
         let originalTrack = try #require(initial.first?.physicalBinding)
         #expect(!CFEqual(physical.header, originalTrack.header))
-        #expect(rows[0].physicalBinding?.matches(physical) ?? false)
+        do {
+            let held = rows[0].physicalBinding?.matches(physical) ?? false
+            #expect(held)
+        }
         let wrong = await ApprovedSessionRepair.restoredReferences(project: project, rows: rows, saved: saved,
             identities: [1: uuid], registry: registry, snapshot: snapshot)
         #expect(wrong == nil)
