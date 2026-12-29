@@ -152,8 +152,17 @@ struct EditDispatcher: OperationTraceDispatching {
                 guard case .bool(true)? = params["confirmed"] else {
                     return toolInvalidParamsResult("confirmed must be true to change region tempo.")
                 }
-                guard params.count == 2, request.count == 1 else {
+                guard request.count == 1 else {
                     return toolInvalidParamsResult("Pass exactly one of flex or smart_tempo.")
+                }
+                if let deletion = params["delete_flex_markers"] {
+                    guard case .bool(let allowed) = deletion, request["smart_tempo"] != nil else {
+                        return toolInvalidParamsResult("delete_flex_markers requires smart_tempo and must be a boolean.")
+                    }
+                    request["delete_flex_markers"] = String(allowed)
+                }
+                guard params.count == request.count + 1 else {
+                    return toolInvalidParamsResult("Unknown region_tempo parameter.")
                 }
                 request["confirmed"] = "true"
             }

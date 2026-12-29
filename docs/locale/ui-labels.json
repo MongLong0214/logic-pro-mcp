@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 1, "retired": 1, "not_measured_on_current": 393},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 209, "unmeasured": 1, "retired": 1, "not_measured_on_current": 393},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 223, "unmeasured": 2, "retired": 1, "not_measured_on_current": 394},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 220, "unmeasured": 2, "retired": 1, "not_measured_on_current": 393},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 220, "unmeasured": 2, "retired": 1, "not_measured_on_current": 394},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 3, "retired": 1, "not_measured_on_current": 394},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 220, "unmeasured": 11, "retired": 1, "not_measured_on_current": 394},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 243, "unmeasured": 10, "retired": 1, "not_measured_on_current": 394},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 394},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 13, "retired": 1, "not_measured_on_current": 394}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 1, "retired": 1, "not_measured_on_current": 394},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 1, "retired": 1, "not_measured_on_current": 394},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 395},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 221, "unmeasured": 2, "retired": 1, "not_measured_on_current": 394},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 221, "unmeasured": 2, "retired": 1, "not_measured_on_current": 395},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 3, "retired": 1, "not_measured_on_current": 395},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 221, "unmeasured": 11, "retired": 1, "not_measured_on_current": 395},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 244, "unmeasured": 10, "retired": 1, "not_measured_on_current": 395},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 2, "retired": 1, "not_measured_on_current": 395},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 13, "retired": 1, "not_measured_on_current": 395}
  },
  "labels": {
   "adaptProjectTempo": {
@@ -1136,6 +1136,14 @@
    "match": "contains",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Start", "ko-KR": "niblabels:ko:ships_up_to_case:시작", "ja-JP": "niblabels:ja:ships_up_to_case:開始", "de-DE": "quickhelp:de:ships_up_to_case:Start", "es-ES": "niblabels:es:ships_up_to_case:Inicio", "fr-FR": "niblabels:fr:ships_up_to_case:Départ", "it-IT": "niblabels:it:ships_up_to_case:Inizio", "pt-BR": "strings:pt:ships_up_to_case:Iniciar", "zh-CN": "niblabels:zh_CN:ships_up_to_case:开始", "zh-TW": "niblabels:zh_TW:ships_up_to_case:開始"}
+  },
+  "deleteManualFlexMarkers": {
+   "canonical": "Delete Manual Flex Markers?\nChoosing “Off” as the Smart Tempo mode requires existing manual flex markers to be deleted. Proceed?",
+   "variants": ["Manuelle Flex-Marker löschen?\nFür den Smart Tempo-Modus „Aus“ müssen vorhandene manuelle Flex-Marker gelöscht werden. Fortfahren?", "¿Eliminar los marcadores Flex manuales?\nSe ha seleccionado Desactivado, porque el modo de tempo inteligente requiere que se eliminen los marcadores Flex manuales existentes. ¿Quieres continuar?", "Supprimer les marqueurs Flex manuels ?\nPour désactiver le mode « Smart Tempo », vous devez supprimer des marqueurs Flex manuels existants. Voulez-vous continuer ?", "Vuoi eliminare i marcatori Flex manuali?\nPer scegliere No come modalità di “Ritmo smart”, è necessario eliminare i marcatori Flex manuali esistenti. Vuoi procedere?", "手動のFlexマーカーを削除しますか?\nスマートテンポモードを“オフ”にすると、既存の手動のFlexマーカーが削除されます。続行しますか?", "수동 Flex 마커를 삭제하겠습니까?\n스마트 템포 모드를 ‘끔’으로 선택하려면 기존 수동 Flex 마커를 삭제해야 합니다. 계속하겠습니까?", "Apagar marcadores flex manuais?\nSe você desativar o modo de andamento inteligente, todos os marcadores flex manuais serão apagados. Deseja prosseguir?", "要删除手动 Flex 标记吗？\n将智能速度模式选为“关”需要删除现有手动 Flex 标记。要继续吗？", "要刪除手動 Flex 標記嗎？\n選擇「關閉」作為「智慧拍速」模式，需要刪除現有的手動 Flex 標記。要繼續嗎？"],
+   "rationale": "Both lines of the Smart Tempo Off confirmation (LB-241).",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Delete Manual Flex Markers?\nChoosing “Off” as the Smart Tempo mode requires existing manual flex markers to be deleted. Proceed?", "ko-KR": "strings:ko:ships_up_to_case:수동 Flex 마커를 삭제하겠습니까?\n스마트 템포 모드를 ‘끔’으로 선택하려면 기존 수동 Flex 마커를 삭제해야 합니다. 계속하겠습니까?", "ja-JP": "strings:ja:ships_up_to_case:手動のFlexマーカーを削除しますか?\nスマートテンポモードを“オフ”にすると、既存の手動のFlexマーカーが削除されます。続行しますか?", "de-DE": "strings:de:ships_up_to_case:Manuelle Flex-Marker löschen?\nFür den Smart Tempo-Modus „Aus“ müssen vorhandene manuelle Flex-Marker gelöscht werden. Fortfahren?", "es-ES": "strings:es:ships_up_to_case:¿Eliminar los marcadores Flex manuales?\nSe ha seleccionado Desactivado, porque el modo de tempo inteligente requiere que se eliminen los marcadores Flex manuales existentes. ¿Quieres continuar?", "fr-FR": "strings:fr:ships_up_to_case:Supprimer les marqueurs Flex manuels ?\nPour désactiver le mode « Smart Tempo », vous devez supprimer des marqueurs Flex manuels existants. Voulez-vous continuer ?", "it-IT": "strings:it:ships_up_to_case:Vuoi eliminare i marcatori Flex manuali?\nPer scegliere No come modalità di “Ritmo smart”, è necessario eliminare i marcatori Flex manuali esistenti. Vuoi procedere?", "pt-BR": "strings:pt:ships_up_to_case:Apagar marcadores flex manuais?\nSe você desativar o modo de andamento inteligente, todos os marcadores flex manuais serão apagados. Deseja prosseguir?", "zh-CN": "strings:zh_CN:ships_up_to_case:要删除手动 Flex 标记吗？\n将智能速度模式选为“关”需要删除现有手动 Flex 标记。要继续吗？", "zh-TW": "strings:zh_TW:ships_up_to_case:要刪除手動 Flex 標記嗎？\n選擇「關閉」作為「智慧拍速」模式，需要刪除現有的手動 Flex 標記。要繼續嗎？"}
   },
   "deleteTrackMenuItem": {
    "canonical": "Delete Track",

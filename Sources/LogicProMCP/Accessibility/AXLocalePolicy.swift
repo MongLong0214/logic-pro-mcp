@@ -673,6 +673,21 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Collapsed#value"
     )
 
+    static let deleteManualFlexMarkers = LabelSet(
+        canonical: "Delete Manual Flex Markers?\nChoosing “Off” as the Smart Tempo mode requires existing manual flex markers to be deleted. Proceed?",
+        variants: ["Manuelle Flex-Marker löschen?\nFür den Smart Tempo-Modus „Aus“ müssen vorhandene manuelle Flex-Marker gelöscht werden. Fortfahren?",
+                   "¿Eliminar los marcadores Flex manuales?\nSe ha seleccionado Desactivado, porque el modo de tempo inteligente requiere que se eliminen los marcadores Flex manuales existentes. ¿Quieres continuar?",
+                   "Supprimer les marqueurs Flex manuels ?\nPour désactiver le mode « Smart Tempo », vous devez supprimer des marqueurs Flex manuels existants. Voulez-vous continuer ?",
+                   "Vuoi eliminare i marcatori Flex manuali?\nPer scegliere No come modalità di “Ritmo smart”, è necessario eliminare i marcatori Flex manuali esistenti. Vuoi procedere?",
+                   "手動のFlexマーカーを削除しますか?\nスマートテンポモードを“オフ”にすると、既存の手動のFlexマーカーが削除されます。続行しますか?",
+                   "수동 Flex 마커를 삭제하겠습니까?\n스마트 템포 모드를 ‘끔’으로 선택하려면 기존 수동 Flex 마커를 삭제해야 합니다. 계속하겠습니까?",
+                   "Apagar marcadores flex manuais?\nSe você desativar o modo de andamento inteligente, todos os marcadores flex manuais serão apagados. Deseja prosseguir?",
+                   "要删除手动 Flex 标记吗？\n将智能速度模式选为“关”需要删除现有手动 Flex 标记。要继续吗？",
+                   "要刪除手動 Flex 標記嗎？\n選擇「關閉」作為「智慧拍速」模式，需要刪除現有的手動 Flex 標記。要繼續嗎？"],
+        rationale: "Both lines of the Smart Tempo Off confirmation (LB-241).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Delete%20Manual%20Flex%20Markers%3F%0AChoosing%20%E2%80%9COff%E2%80%9D%20as%20the%20Smart%20Tempo%20mode%20requires%20existing%20manual%20flex%20markers%20to%20be%20deleted.%20Proceed%3F#value"
+    )
+
     static let regionTempoOff = LabelSet(
         canonical: "Off",
         variants: ["Off (Ignore File Tempo)", "Aus (Tempo der Datei ignorieren)",
@@ -4933,6 +4948,7 @@ enum AXLocalePolicy {
         regionSmartTempo,
         regionExpanded,
         regionCollapsed,
+        deleteManualFlexMarkers,
         regionTempoOff,
         regionTempoOn,
         regionAlignBars,

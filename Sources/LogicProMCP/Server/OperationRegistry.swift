@@ -945,7 +945,7 @@ enum OperationRegistry {
         (.editSelectAll, "select_all", .defaultInstall, .none, []),
         (.editSplit, "split", .defaultInstall, .none, []),
         (.editJoin, "join", .defaultInstall, .none, []),
-        (.editRegionTempo, "region_tempo", .defaultInstall, .readbackRequired, ["confirmed", "flex", "smart_tempo"]),
+        (.editRegionTempo, "region_tempo", .defaultInstall, .readbackRequired, ["confirmed", "delete_flex_markers", "flex", "smart_tempo"]),
         (.editQuantize, "quantize", .defaultInstall, .none, ["grid", "value"]),
         (.editBounceInPlace, "bounce_in_place", .defaultInstall, .none, []),
         (.editNormalize, "normalize", .defaultInstall, .none, []),

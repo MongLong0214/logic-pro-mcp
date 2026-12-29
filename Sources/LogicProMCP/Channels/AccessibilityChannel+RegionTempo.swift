@@ -62,6 +62,18 @@ extension AccessibilityChannel {
         }
     }
 
+    // LB-241. Only the measured two-line question with its two actions authorizes a reply.
+    private static func markerChoice(_ sheet: AXUIElement, deleting: Bool, ax: AXHelpers.Runtime) -> AXUIElement? {
+        let texts = AXLogicProElements.dialogStaticTexts(of: sheet, runtime: ax)
+        guard texts.count == 2, AXLocalePolicy.deleteManualFlexMarkers.labels.contains(texts.joined(separator: "\n")),
+              case .success(let children) = AXHelpers.childrenResult(sheet, runtime: ax), children.count == 4,
+              case .buttons(let buttons) = AXLogicProElements.labeledButtonsRead(of: sheet, runtime: ax),
+              buttons.count == 2,
+              let cancel = buttons.first(where: { AXLocalePolicy.cancelButton.labels.contains($0.title) }),
+              let ok = buttons.first(where: { AXLocalePolicy.okButton.labels.contains($0.title) }) else { return nil }
+        return deleting ? ok.element : cancel.element
+    }
+
     static func regionTempo(params: [String: String], runtime: AXLogicProElements.Runtime,
                             timing: QuantizeTiming = .live, transportStopped: (() -> Bool)? = nil,
                             popupCleaner: PluginPopupMenuCleaner? = nil,
@@ -69,14 +81,20 @@ extension AccessibilityChannel {
         let ax = runtime.ax
         let flex = params["flex"].flatMap(Bool.init)
         let entry = params["smart_tempo"]
+        let consent = params["delete_flex_markers"]
         var fields: [String: Any] = ["operation": "edit.region_tempo", "write_attempted": false,
                                      "popup": "not_opened"]
         func refuse(_ error: HonestContract.FailureError) -> ChannelResult {
             .error(HonestContract.encodeStateC(error: error,
                 hint: "Stop transport and select one audio region with the Region inspector visible.", extras: fields))
         }
-        guard params.isEmpty || (params.count == 2 && params["confirmed"] == "true" &&
-            (flex != nil || entry?.isEmpty == false)) else { return refuse(.invalidParams) }
+        if !params.isEmpty {
+            guard params["confirmed"] == "true", params.count == (consent == nil ? 2 : 3),
+                  flex != nil || entry?.isEmpty == false else { return refuse(.invalidParams) }
+            if let consent {
+                guard entry != nil, Bool(consent) != nil else { return refuse(.invalidParams) }
+            }
+        }
         guard let initial = try? quantizeInventory(runtime) else { return refuse(.readbackUnavailable) }
         let scope = initial.scope
         func stopped() -> Bool {
@@ -141,6 +159,7 @@ extension AccessibilityChannel {
                     fields["flex_press_returned"] = AXHelpers.performAction(target.group, kAXPressAction as String, runtime: ax)
                 }
             } else if let entry {
+                guard PanelWatch.sheets(scope.window, ax)?.isEmpty == true else { return false }
                 let result = await chooseInspectorEntry(initial, label: tempoEntry(entry), tempoTitle: entry, tempoTarget: {
                     let fresh = try rows().settings(scope)
                     guard target.matches(fresh.target), target.grid == fresh.target.grid, fresh.flex == before.flex
@@ -160,12 +179,48 @@ extension AccessibilityChannel {
             }
             // While Logic is analysing, a displayed choice alone is not a committed reading.
             let attempted = fields["write_attempted"] as? Bool == true
-            let deadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1000)
+            var answered = false
+            var deadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1000)
             let limit = attempted ? OperationTraceContext.current?.deadline?.advanced(by: .seconds(-2)) : nil
             var busy = false
             repeat {
                 guard !Task.isCancelled, noLogicPopup(runtime) else { return false }
                 busy = false
+                if attempted, let entry {
+                    guard let sheets = PanelWatch.sheets(scope.window, ax) else { return false }
+                    if let sheet = sheets.first {
+                        let deleting = consent == "true"
+                        guard !answered, sheets.count == 1, tempoEntry(entry) == AXLocalePolicy.regionTempoOff,
+                              let button = markerChoice(sheet, deleting: deleting, ax: ax),
+                              let current = try? rows().settings(scope), target.matches(current.target),
+                              current.target.grid == target.grid, current.flex == before.flex,
+                              !deleting || stopped(),
+                              let retained = PanelWatch.sheets(scope.window, ax), retained.count == 1,
+                              CFEqual(retained[0], sheet),
+                              let fresh = markerChoice(sheet, deleting: deleting, ax: ax), CFEqual(fresh, button),
+                              !deleting || OperationTraceContext.admitMenuChoice() else {
+                            if let info = AXLogicProElements.modalInfo(sheet, runtime: runtime) {
+                                fields["dialog_title"] = info.title
+                                fields["dialog_buttons"] = info.buttonTitles
+                                fields["dialog_button_count"] = info.buttonTitles.count
+                            }
+                            fields["dialog_texts"] = AXLogicProElements.dialogStaticTexts(of: sheet, runtime: ax)
+                            return false
+                        }
+                        answered = true
+                        _ = AXHelpers.performAction(button, kAXPressAction as String, runtime: ax)
+                        if deleting {
+                            fields["inverse_warning"] = "The inverse restores Smart Tempo but cannot restore deleted manual Flex markers."
+                        } else {
+                            fields.removeValue(forKey: "inverse")
+                        }
+                        deadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1000)
+                        while PanelWatch.sheets(scope.window, ax)?.isEmpty != true {
+                            guard !Task.isCancelled, Date() < deadline else { return false }
+                            await quantizePause(timing)
+                        }
+                    }
+                }
                 if attempted {
                     guard let app = AXLogicProElements.appRoot(runtime: runtime),
                           let windows: [AXUIElement] = AXHelpers.getAttribute(app, "AXWindows", runtime: ax),
@@ -182,6 +237,18 @@ extension AccessibilityChannel {
                 if let after = try? rows().settings(scope) {
                     fields["flex"] = after.flex
                     fields["smart_tempo"] = after.target.grid
+                    if answered && consent != "true" {
+                        guard target.matches(after.target), after.target.grid == target.grid, after.flex == before.flex else {
+                            failure = .readbackMismatch
+                            return false
+                        }
+                        fields["write_attempted"] = false
+                        fields["changed"] = false
+                        fields["reason"] = "flex_markers_would_be_deleted"
+                        fields["hint"] = "Pass delete_flex_markers: true to allow Logic to delete manual Flex markers."
+                        failure = .unsupportedState
+                        return false
+                    }
                     if (flex == nil || flex == after.flex) &&
                         (entry == nil || entry == after.target.grid) {
                         fields["changed"] = before.flex != after.flex || target.grid != after.target.grid
@@ -198,6 +265,10 @@ extension AccessibilityChannel {
         catch { verified = false; fields["read_stage"] = (error as? QuantizeReadFailure)?.stage }
         var restored = true
         while let label = opened.popLast() {
+            if entry != nil, PanelWatch.sheets(scope.window, ax)?.isEmpty != true {
+                restored = false
+                break
+            }
             do {
                 try await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
                     try await setSection(label, open: false)

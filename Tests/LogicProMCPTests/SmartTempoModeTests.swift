@@ -6,6 +6,8 @@ import Testing
 struct Issue304SmartTempoModeTests {
     @Test func invalidRegionRequests() async throws {
         let invalid: [[String: Value]] = [
+            ["flex": .bool(true), "delete_flex_markers": .bool(true), "confirmed": .bool(true)],
+            ["smart_tempo": .string("Off"), "delete_flex_markers": .string("true"), "confirmed": .bool(true)],
             ["flex": .bool(false)], ["smart_tempo": .string("On")],
             ["flex": .string("false"), "confirmed": .bool(true)],
             ["smart_tempo": .string("On"), "confirmed": .bool(false)],
@@ -72,6 +74,70 @@ struct Issue304SmartTempoModeTests {
                 return f.cleanupOutcome
             }, escape: { _ in Issue.record("unexpected Escape") })
         return try #require(decodedJSONObject(result.message))
+    }
+
+    @Test(arguments: ["cancel", "false", "ok", "other", "stuck", "changed", "lost"])
+    func manualFlexQuestion(_ trial: String) async throws {
+        let f = fixture()
+        let b = f.b
+        let sheet = b.element(110_001), title = b.element(110_002), message = b.element(110_003)
+        let cancel = b.element(110_004), ok = b.element(110_005)
+        let korean = trial == "ok"
+        let row = try #require(AXLocalePolicy.deleteManualFlexMarkers.labels.first {
+            $0.hasPrefix(korean ? "수동 Flex" : "Delete Manual")
+        })
+        let lines = row.split(separator: "\n").map(String.init)
+        b.setRole(sheet, "AXSheet")
+        b.setRole(title, "AXStaticText")
+        b.setRole(message, "AXStaticText")
+        b.setAttribute(title, "AXValue", lines[0])
+        b.setAttribute(message, "AXValue", trial == "other" ? "Another question" : lines[1])
+        b.setRole(cancel, "AXButton")
+        b.setRole(ok, "AXButton")
+        b.setAttribute(cancel, "AXDescription", korean ? "취소" : "Cancel")
+        b.setAttribute(ok, "AXDescription", korean ? "확인" : "OK")
+        b.setChildren(sheet, [title, message, cancel, ok])
+        let children = AXHelpers.getChildren(f.window, runtime: f.runtime.ax)
+        f.choiceLands = false
+        f.onChoice = { [weak f] in
+            guard let f else { return }
+            b.setChildren(f.window, children + [sheet])
+            if trial == "lost" { f.select([]) }
+        }
+        let original = f.extraPress
+        f.extraPress = { [weak f] element in
+            guard let f, CFEqual(element, cancel) || CFEqual(element, ok) else { return original?(element) ?? false }
+            #expect(trial != "other" && trial != "lost")
+            #expect(CFEqual(element, ok) == korean)
+            if trial != "stuck" { b.setChildren(f.window, children) }
+            if CFEqual(element, ok) || trial == "changed" { b.setAttribute(f.value, "AXValue", "Off") }
+            return true
+        }
+        var params = ["smart_tempo": "Off", "confirmed": "true"]
+        if korean || trial == "other" || trial == "lost" { params["delete_flex_markers"] = "true" }
+        if trial == "false" { params["delete_flex_markers"] = "false" }
+        let result = try await visit(f, params)
+        let remains = AccessibilityChannel.PanelWatch.sheets(f.window, f.runtime.ax)?.count
+        #expect(remains == (["stuck", "other", "lost"].contains(trial) ? 1 : 0))
+        switch trial {
+        case "ok":
+            #expect(result["state"] as? String == "A")
+            #expect(result["inverse_warning"] != nil)
+            #expect((result["inverse"] as? [String: Any])?["smart_tempo"] as? String == "On")
+        case "other":
+            #expect(result["dialog_buttons"] as? [String] == ["Cancel", "OK"])
+            #expect(result["dialog_texts"] as? [String] == [lines[0], "Another question"])
+            #expect(result["state"] as? String == "B")
+        case "stuck", "changed", "lost":
+            #expect(result["state"] as? String == "B")
+        default:
+            #expect(result["state"] as? String == "C")
+            #expect(result["reason"] as? String == "flex_markers_would_be_deleted")
+            #expect(result["smart_tempo"] as? String == "On")
+            #expect(result["inverse"] == nil)
+            let hint = try #require(result["hint"] as? String)
+            #expect(hint.contains("delete_flex_markers"))
+        }
     }
 
     @Test func regionReadAndFlexInverse() async throws {
