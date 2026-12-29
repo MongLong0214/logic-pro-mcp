@@ -33,5 +33,16 @@ class ProofTests(unittest.TestCase):
         self.assertFalse(probe.proof_agrees(None, 66311, self.mapped(), IMAGE, STAT))
 
 
+class CandidateTests(unittest.TestCase):
+    def test_step_and_two_distinct_values_restore_at_both_limits(self):
+        from measure_306_candidates import targets
+        for start in (0, 1, 50, 100):
+            step, back, first, second, restored = targets(0, 100, start)
+            self.assertEqual(abs(step-start), 1)
+            self.assertEqual((back, restored), (start, start))
+            self.assertEqual(len({start, step, first, second}), 4)
+        self.assertEqual(targets(None, 100, 0), [])
+
+
 if __name__ == "__main__":
     unittest.main()

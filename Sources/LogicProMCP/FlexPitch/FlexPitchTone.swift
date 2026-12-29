@@ -44,7 +44,7 @@ struct FlexPitchTone: Encodable {
     }
 
     /// The pitch of one window; nil when it is quiet, clipped, without a clear period or without a fundamental.
-    private static func window(_ raw: [Double], rate: Double) -> (hz: Double, clarity: Double)? {
+    static func window(_ raw: [Double], rate: Double) -> (hz: Double, clarity: Double)? {
         let width = raw.count, peak = raw.map(abs).max() ?? 0
         guard raw.reduce(0, { $0 + $1 * $1 }) / Double(width) >= 0.0001,
               Double(raw.filter { abs($0) >= 0.999 * peak }.count) <= 0.06 * Double(width) else { return nil }
@@ -163,6 +163,7 @@ extension FlexPitchTone {
         let hz: Double?
         /// Why there is no verified bounce, in the words of the bounce itself.
         var unbound: String?
+        var audio: FlexNoteSound.Audio?
 
         static func refusal(_ message: String) -> String {
             let body = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
@@ -194,6 +195,7 @@ extension FlexPitchTone {
                 await router.route(operation: "project.bounce", params: params)
             }
             var reading: Double?
+            var audio: FlexNoteSound.Audio?
             var bound = false
             var origin: String?
             if result.isSuccess,
@@ -211,23 +213,34 @@ extension FlexPitchTone {
                file.processingFormat.sampleRate == 48000, file.processingFormat.channelCount == 2,
                file.length >= offset + count,
                let buffer = AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 32768) {
-                file.framePosition = Int64(offset)
+                // Zero count requests the whole bounded project for comparison
+                // outside the note. Keep both channels and the observed origin.
+                let whole = count == 0
+                let requested = whole ? Int(file.length) : count
+                if !whole { file.framePosition = Int64(offset) }
+                var right = [Float]()
                 var samples = [Float]()
-                while samples.count < count && !Task.isCancelled {
-                    let want = min(buffer.frameCapacity, UInt32(count - samples.count))
+                while requested <= 2_880_000 && samples.count < requested && !Task.isCancelled {
+                    let want = min(buffer.frameCapacity, UInt32(requested - samples.count))
                     guard (try? file.read(into: buffer, frameCount: want)) != nil,
                           buffer.frameLength > 0, let channels = buffer.floatChannelData else { break }
                     let part = UnsafeBufferPointer(start: channels[0], count: Int(buffer.frameLength))
-                    guard part.indices.allSatisfy({ abs(part[$0] - channels[1][$0]) < 0.0001 }) else { break }
+                    if whole {
+                        right.append(contentsOf: UnsafeBufferPointer(start: channels[1], count: part.count))
+                    } else if !part.indices.allSatisfy({ abs(part[$0] - channels[1][$0]) < 0.0001 }) { break }
                     samples.append(contentsOf: part)
                 }
-                if samples.count == count { reading = measure(samples, rate: 48000)?.hz }
+                if whole, samples.count == requested {
+                    audio = .init(left: samples, right: right, region: offset)
+                } else if samples.count == requested {
+                    reading = measure(samples, rate: 48000)?.hz
+                }
             }
             // An export that was sent and not collected keeps its record here; the next bounce call reads it.
             guard bound else { return Render(hz: nil, unbound: Render.refusal(result.message)) }
             if fm.fileExists(atPath: output.path) { try fm.removeItem(at: output) }
             guard rmdir(directory.path) == 0 else { return nil }
-            return Render(hz: reading)
+            return Render(hz: reading, audio: audio)
         } catch { return nil }
     }
 }

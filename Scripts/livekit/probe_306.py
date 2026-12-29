@@ -59,11 +59,11 @@ def close_copy(it):
     wait(lambda: it.osa("get count of documents") == "0")
 
 
-def registered_version(it):
+def registered_version(it, codes=("aufx", "Ni$Q", "-NI-")):
     # Query the registry without creating a second Audio Unit instance.
     audio = ctypes.CDLL("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
     word = ctypes.c_uint32
-    desc = (word * 5)(*[int.from_bytes(code, "big") for code in (b"aufx", b"Ni$Q", b"-NI-")], 0, 0)
+    desc = (word * 5)(*[int.from_bytes(code.encode("ascii"), "big") for code in codes], 0, 0)
     find = audio.AudioComponentFindNext
     find.restype = ctypes.c_void_p
     find.argtypes = [ctypes.c_void_p, ctypes.POINTER(word)]
@@ -78,7 +78,7 @@ def registered_version(it):
             version = word()
             status = audio.AudioComponentGetVersion(ctypes.c_void_p(entry), ctypes.byref(version))
             readings.append(dict(osstatus=status, version=version.value if status == 0 else None))
-    it.note(au_query=["aufx", "Ni$Q", "-NI-"], exact_count=count(desc),
+    it.note(au_query=list(codes), exact_count=count(desc),
             registry_count=count((word * 5)()), first_two=readings,
             repeated_handle=bool(second and second == component))
     return readings[0]["version"] if len(readings) == 1 else None
@@ -159,7 +159,7 @@ def check_manifest(reply, sample):
                 (index, row, controls))
 
 
-def measure(it, passed, reasons):
+def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", inspect=None, check_windows=None):
     def attempt(point, action):
         try:
             result = action()
@@ -224,10 +224,10 @@ def measure(it, passed, reasons):
                 items = children(menu)
                 titles = [get(c, "AXTitle") for c in items]
                 if insert and i + 1 == len(path):
-                    # R11 track 0 is mono. Use only a format offered by Raum.
-                    it.note(raum_formats=[describe(c) for c in items])
+                    # R11 track 0 is mono. Use only a format offered by this unit.
+                    it.note(unit_formats=[describe(c) for c in items])
                     names = next((group for group in names if any(t in group for t in titles)), [])
-                    require(names, ("no supported Raum format", titles))
+                    require(names, ("no supported format", titles))
                 it.note(wanted=names, available=titles)
                 hits = [c for c in items if role(c) == "AXMenuItem" and get(c, "AXTitle") in names]
                 require(len(hits) == 1, ("expected one menu item", names, "observed", titles))
@@ -262,6 +262,9 @@ def measure(it, passed, reasons):
         # view() can confirm that result after closure. Never retry the press.
         if insert:
             require(not remained, ("popup remained after selection", titles))
+        # A modal unit window can block Apple events. Census it first.
+        if check_windows:
+            editor()
         owned()
 
     owned()
@@ -281,7 +284,7 @@ def measure(it, passed, reasons):
     area, = it.project_mixers(it.window())
     candidate = target_strip()
     original = it.strip(candidate)["inserts"]
-    require(all(s[0] and s[0] != "Raum" for s in original), original)
+    require(all(s[0] and s[0] != plugin for s in original), original)
 
     def selected():
         return (it.read_tracks_selected() == [0] and list(it.project_mixers(it.window())) == [area]
@@ -297,7 +300,7 @@ def measure(it, passed, reasons):
     strip = target_strip()
     it.note(selected_project=it.window_evidence())
 
-    def insert_raum(expected):
+    def insert_unit(expected):
         owned()
         require(selected() and target_strip() == strip and it.strip(strip)["inserts"] == expected, "insert chain changed")
         parts = children(strip)
@@ -317,21 +320,39 @@ def measure(it, passed, reasons):
         require(rows and all(b[0] - a[0] >= 1 for a, b in zip(rows, rows[1:])),
                 ("no unambiguous full-size Audio FX slot", frames))
         formats = [it.L.label(k)[1] for k in ("pluginFormatStereo", "pluginFormatMonoToStereo", "pluginFormatMono")]
-        choose(rows[0][1], [it.L.label("pluginMenuAudioUnits")[1], ["Native Instruments"], ["Raum"],
+        choose(rows[0][1], [it.L.label("pluginMenuAudioUnits")[1], [maker], [plugin],
                             formats], expected=expected)
         it.note(after_insert=it.strip(strip), windows=[describe(w) for w in get(it.app(), "AXWindows") or []])
 
-    insert_raum(original)
+    prior_windows = list(get(it.app(), "AXWindows") or [])
 
     def editor():
         windows = [w for w in get(it.app(), "AXWindows") or [] if get(w, "AXTitle") == name and
-                   any(role(c) == "AXStaticText" and get(c, "AXValue") == "Raum" for c in children(w))]
+                   any(role(c) == "AXStaticText" and get(c, "AXValue") == plugin for c in children(w))]
         require(len(windows) <= 1, "duplicate editor")
+        if check_windows:
+            check_windows(prior_windows + windows)
         return windows[0] if windows else None
 
+    insert_unit(original)
+    if inspect and not editor():
+        time.sleep(1)
+        if not editor():
+            owned()
+            require(selected() and target_strip() == strip, "slot changed")
+            button, = [b for group in children(strip) if role(group) == "AXGroup"
+                       and get(group, "AXDescription") == plugin for b in children(group)
+                       if role(b) == "AXButton" and matches(get(b, "AXDescription"), "pluginSlotOpenControl")]
+            if not editor():
+                press(button)
     window = wait(editor, 25)
     slots = it.strip(strip)["inserts"]
-    require([s for s in slots if s[0] != "Raum"] == original and len(slots) == len(original)+1, slots)
+    require(len(slots) == len(original)+1, slots)
+    # Capture a shortened Mixer label only after picking the exact menu
+    # leaf and seeing the full editor title on this single new insert.
+    slot, = [i for i, (label, _) in enumerate(slots) if slots[:i]+slots[i+1:] == original
+             and (label == plugin or (inspect and label and len(label) >= 10 and plugin.startswith(label)))]
+    slot_name = slots[slot][0]
     passed.add("insert")
 
     def view(controls):
@@ -339,10 +360,15 @@ def measure(it, passed, reasons):
             return [e for e in children(window) if role(e) == "AXMenuButton"
                     and matches(get(e, "AXDescription"), "pluginWindowViewSwitcher")]
 
-        if bool(below(window, "AXTable")) != controls:
+        if inspect:
+            switch, = switches()
+            showing = matches(get(switch, "AXTitle"), "pluginWindowControlsViewMenuItem")
+        else:
+            showing = bool(below(window, "AXTable"))
+        if showing != controls:
             switch, = switches()
             choose(switch, [it.L.label("pluginWindowControlsViewMenuItem")[1] if controls else
-                            ["Raum"] + it.L.label("pluginWindowEditorViewMenuItem")[1]])
+                            [plugin] + it.L.label("pluginWindowEditorViewMenuItem")[1]])
 
         observed = {}
 
@@ -355,7 +381,7 @@ def measure(it, passed, reasons):
                 return False
             if controls:
                 return matches(titles[0], "pluginWindowControlsViewMenuItem")
-            return titles[0] == "Raum" or matches(titles[0], "pluginWindowEditorViewMenuItem")
+            return titles[0] == plugin or matches(titles[0], "pluginWindowEditorViewMenuItem")
 
         try:
             wait(view_confirmed)
@@ -363,6 +389,28 @@ def measure(it, passed, reasons):
             raise RuntimeError(f"{exc}: {observed}") from exc
         finally:
             it.note(**observed)
+
+    if inspect:
+        def checked_table():
+            require(editor() == window, "editor changed")
+            owned()
+            require(selected() and target_strip() == strip
+                    and it.strip(strip)["inserts"] == slots, "candidate changed")
+            table, = below(window, "AXTable")
+            return table
+
+        view(True)
+        try:
+            inspect(checked_table, slot_name)
+        finally:
+            checked_table()
+            press(get(window, "AXCloseButton"))
+            wait(lambda: editor() is None)
+            owned()
+            require(selected() and target_strip() == strip and it.strip(strip)["inserts"] == slots, "slot changed")
+            it.call("mixer.remove_plugin", dict(track=0, slot=slot, plugin_name=slot_name, confirmed=True))
+            wait(lambda: it.strip(target_strip())["inserts"] == original)
+        return
 
     owner_pid = []
 
@@ -531,7 +579,7 @@ def measure(it, passed, reasons):
                 wait(lambda: editor() is None)
 
             close_editor()
-            insert_raum(slots)
+            insert_unit(slots)
             window = wait(editor, 25)
             slots = it.strip(strip)["inserts"]
             require([s for s in slots if s[0] != "Raum"] == original and len(slots) == len(original)+2, slots)
