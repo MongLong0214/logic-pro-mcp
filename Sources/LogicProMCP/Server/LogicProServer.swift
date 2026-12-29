@@ -507,7 +507,7 @@ final class LogicMutationGate: @unchecked Sendable {
 }
 
 /// Main MCP server for Logic Pro integration.
-/// Exposes 10 dispatcher tools + 18 resources + 12 templates, routing through
+/// Exposes 10 dispatcher tools + 19 resources + 12 templates, routing through
 /// the ChannelRouter to the appropriate macOS communication channel.
 actor LogicProServer {
     private let server: Server
@@ -967,7 +967,7 @@ actor LogicProServer {
             },
             listResources: { _ in
                 // #215: always advertise the full static catalog so discovery
-                // matches the documented "18 static resources" and the URIs
+                // matches the documented "19 static resources" and the URIs
                 // that are directly readable. `logic://mcu/state` stays listed
                 // even when the MCU surface is offline — a direct read returns
                 // a meaningful `{ connected: false, … }` payload, so hiding it
@@ -2220,7 +2220,7 @@ actor LogicProServer {
         }
     }
 
-    // MARK: - Resource Registration (18 resources + 12 templates)
+    // MARK: - Resource Registration (19 resources + 12 templates)
 
     private func registerResources() async {
         let handlers = makeHandlers()

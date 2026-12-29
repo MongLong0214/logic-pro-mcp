@@ -90,7 +90,7 @@
       },
       "capabilities": {
         "tools": 10,
-        "resources": 18,
+        "resources": 19,
         "resourceTemplates": 12,
         "controlChannels": [
           "MCU",
