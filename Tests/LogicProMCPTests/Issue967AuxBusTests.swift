@@ -613,6 +613,12 @@ private final class FakeMixer: @unchecked Sendable {
             if unreadableSelection, CFEqual(element, area), key == kAXSelectedChildrenAttribute as String {
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             }
+            // Logic's Mixer pane has none of the attributes of a text field, and says so.
+            if redrawProfile == "stack", CFEqual(element, pane),
+               [kAXValueAttribute, kAXSelectedTextAttribute, kAXNumberOfCharactersAttribute,
+                kAXInsertionPointLineNumberAttribute].contains(where: { $0 as String == key }) {
+                return .failure(.init(raw: AXError.attributeUnsupported.rawValue))
+            }
             // Reproduce focus.log: a census while the name editor is open
             // transfers focus to the header controls before the setter runs.
             if editingName && (CFEqual(element, window) || CFEqual(element, play)) {

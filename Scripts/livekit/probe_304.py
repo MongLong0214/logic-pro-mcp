@@ -337,9 +337,6 @@ def run(it, passed, failures):
                 require(not failed and read_mode(it) == original, reset)
         check("mode-"+target, stable() == baseline, (baseline, read(it, window)))
 
-    for target in MODES:
-        attempt(["mode-"+target], lambda: mode_trial(target), baseline=stable())
-
     for size, kind in [(1, "single"), (2, "multiple")]:
         if size == 2:
             it.call("transport.goto_position", {"bar": 5})
@@ -386,6 +383,11 @@ def run(it, passed, failures):
         higher = before[:-1] + [dict(target, tempo=bpm+.1)]
         attempt([kind+"-fractional-settle", fractional],
                 lambda: timing(kind+"-fractional-settle", before, higher, fractional, bool(resource), -3))
+
+    # Last: once Project Settings was open, a second reader replaces the rows of the list (LB-240), so no
+    # sampling beside the server after this point.
+    for target in MODES:
+        attempt(["mode-"+target], lambda: mode_trial(target), baseline=stable())
 
 
 def select_region(it, region):
