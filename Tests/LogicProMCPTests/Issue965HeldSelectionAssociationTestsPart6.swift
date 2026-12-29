@@ -2492,9 +2492,14 @@ extension Issue965HeldSelectionAssociationTests {
     }
 
     @Test("First Send aims the Mixer fallback at the redrawn source and still requires its exact header",
-          arguments: [false, true])
-    func freshSendChallengesRedrawnSource(wrongHeader: Bool) async throws {
+          arguments: [false, true], [false, true])
+    func freshSendChallengesRedrawnSource(wrongHeader: Bool, captureViewport: Bool) async throws {
         let f = try Fixture(withViewport: true, fourTracks: true)
+        if captureViewport {
+            for (index, strip) in f.strips.enumerated() {
+                f.builder.setFrame(strip, x: CGFloat(index) * 100, y: 50, width: 100, height: 300)
+            }
+        }
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "mixer.set_send_output_verified"))
         defer { gate.release(claim) }
@@ -2505,7 +2510,17 @@ extension Issue965HeldSelectionAssociationTests {
             let pairs = await initial.observe(referenceIsCurrent: { true }, stoppingWhen: { false }, allHeldHeaders: true)
             let source = try #require(pairs.first { CFEqual($0.track.header, f.headers[3]) })
             #expect(CFEqual(source.strip.strip, f.strips[2]))
+            let mixerBefore: AccessibilityChannel.HeldSelectionAssociation.MixerViewportGeometry?
+            if captureViewport {
+                mixerBefore = try #require(AccessibilityChannel.mixerGeometry(
+                    beforeWriteOn: source.strip, pair: source, runtime: f.logic()))
+            } else {
+                mixerBefore = nil
+            }
             let replacement = f.builder.element(1_965_899)
+            if let frame = mixerBefore?.frames[2] {
+                f.builder.setFrame(replacement, x: frame.minX, y: frame.minY, width: frame.width, height: frame.height)
+            }
             f.builder.setRole(replacement, kAXLayoutItemRole as String)
             f.builder.setChildren(replacement, [])
             // This new strip takes focus. Missing mock attributes yield success(nil),
@@ -2534,7 +2549,7 @@ extension Issue965HeldSelectionAssociationTests {
             // No occupied control: only a proved renewal can reach that next refusal.
             let result = await AXMixerStripBinding.$outputAssociation.withValue(source) {
                 await AccessibilityChannel.finishFreshSendCreation(original: source.strip,
-                    population: f.strips, peerSlots: Array(repeating: [], count: 4),
+                    mixerBefore: mixerBefore, population: f.strips, peerSlots: Array(repeating: [], count: 4),
                     extras: [:], runtime: f.logic(), timing: nil)
             }
             let writes = f.mixerSelectionWrites.map { item in current.firstIndex { CFEqual($0, item) } ?? -1 }
@@ -2544,8 +2559,9 @@ extension Issue965HeldSelectionAssociationTests {
             let body = try #require(sharedJSONObject(json))
             #expect(body["state"] as? String == "B")
             let effects = try #require(body["ui_effects"] as? [String: Any])
-            #expect(effects["restoration"] as? String == "restored")
-            #expect((effects["reason"] as? String) == (wrongHeader ? "association_selection_unverified" : nil))
+            #expect((effects["restoration"] as? String) == (captureViewport ? "restored" : "not_verified"))
+            let missingBaseline: String? = captureViewport ? nil : "association_mixer_viewport_baseline_unavailable"
+            #expect((effects["reason"] as? String) == (wrongHeader ? "association_selection_unverified" : missingBaseline))
             if !wrongHeader {
                 let hint = try #require(body["hint"] as? String)
                 #expect(hint.hasPrefix("Fresh occupied control"))

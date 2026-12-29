@@ -1190,6 +1190,45 @@ struct Issue291AssignedSendMenuTests {
                 == !["appeared", "appeared_strip_moved", "bar_moved"].contains(state))
     }
 
+    /// 13.0.1, 30 tracks, 2026-12-29: Logic drew the strips one strip further on after a mode press, and that place was taken
+    /// for the original one: the Mixer was scrolled there again and called restored.
+    @Test("the place before the write is the target, with the rows Logic shows now",
+          arguments: ["same_rows", "row_more", "moved_and_row_more", "one_taller", "one_wider", "strip_more"])
+    func placeBeforeTheWriteIsTheTarget(change: String) throws {
+        let f = try Issue291PhysicalStripReferenceTests.Fixture()
+        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        func geometry(_ frames: [CGRect]) -> AccessibilityChannel.HeldSelectionAssociation.MixerViewportGeometry {
+            .init(window: f.window, mixer: f.mixer, headers: [], document: f.bundle.absoluteString, frames: frames,
+                  horizontal: nil, vertical: nil)
+        }
+        func strips(_ x: CGFloat, y: CGFloat = 346, height: CGFloat = 717, count: Int = 3) -> [CGRect] {
+            (0..<count).map { CGRect(x: x + CGFloat($0) * 73, y: y, width: 73, height: height) }
+        }
+        let before = geometry(strips(19))
+        var now = strips(92)
+        switch change {
+        case "row_more": now = strips(19, y: 356, height: 707)
+        case "moved_and_row_more": now = strips(92, y: 356, height: 707)
+        case "one_taller": now[1].size.height += 10
+        case "one_wider": now[1].size.width += 10
+        case "strip_more": now = strips(92, count: 4)
+        default: break
+        }
+        let target = before.withRows(of: geometry(now))
+        switch change {
+        case "same_rows": #expect(target?.frames == strips(19))
+        case "row_more", "moved_and_row_more": #expect(target?.frames == strips(19, y: 356, height: 707))
+        default: #expect(target == nil)
+        }
+        if let target {
+            if change == "row_more" {
+                #expect(geometry(now).hasSameViewportPosition(as: target))
+            } else {
+                #expect(!geometry(now).hasSameViewportPosition(as: target))
+            }
+        }
+    }
+
     @Test("A resource-only Send removal requires its retained original-header pair and writes nothing without it")
     func registeredSendRemovalRequiresRetainedPair() async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
