@@ -825,8 +825,9 @@ func testE2ESystemPermissionsDispatches() async {
     #expect(data != nil, "data field must carry the inner state object")
     #expect(data?["state"] != nil)
     #expect(data?["has_document"] != nil)
-    let state = data?["state"] as? [String: Any]
-    #expect(state?["tempo"] != nil)
+    // Nothing was read, so no tempo is shown (#2053).
+    let state = try #require(data?["state"] as? [String: Any])
+    #expect(state["tempo"] == nil)
 }
 
 @Test func testE2EResourceTracksIsValidJSONArray() async throws {
