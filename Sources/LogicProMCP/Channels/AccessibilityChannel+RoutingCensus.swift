@@ -64,6 +64,20 @@ extension AccessibilityChannel {
         }
     }
 
+    static func noteDraw(_ draw: MixerDraw?, in effects: inout SessionPopulationObservation.UIEffects) {
+        guard let draw else { return }
+        if !effects.navigationPerformed { effects.restoration = "restored" }
+        effects.navigationPerformed = true
+        for step in ["mixer_scroll_to_output", "mixer_scroll_to_audio"] where !effects.attempted.contains(step) {
+            effects.attempted.append(step); effects.changed.append(step)
+        }
+        guard !draw.restored else { return }
+        if !effects.changed.contains("mixer_horizontal_viewport") { effects.changed.append("mixer_horizontal_viewport") }
+        effects.restoration = "partially_restored"
+        effects.mixerOriginBefore = effects.mixerOriginBefore ?? draw.before
+        effects.mixerOriginAfter = draw.after
+    }
+
     /// One visit of both ends of the Mixer for the routes that hidden strips do not show. Nil when none is
     /// missing or nothing could be scrolled. It guesses nothing: a strip still unread afterwards stays unread.
     static func drawHiddenRoutes(_ target: MixerDrawTarget, runtime: AXLogicProElements.Runtime,
