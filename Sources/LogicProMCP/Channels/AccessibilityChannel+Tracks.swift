@@ -3095,7 +3095,6 @@ extension AccessibilityChannel {
                 keyRuntime: countingKeys,
                 processRuntime: processRuntime,
                 environment: environment,
-                recordingBefore: recordingBaselineState,
                 includePress: includePress,
                 captureSelection: { originalSelection = $0 },
                 onSelectionWrite: {
@@ -3561,17 +3560,11 @@ extension AccessibilityChannel {
     /// Default key CHORD for the record-ARM key command: Ctrl+Shift+E
     /// (`kVK_ANSI_E` (14) + control + shift). Live-confirmed target: Logic's
     /// "Toggle Track Record Enable" command, which toggles record-enable on the
-    /// SELECTED track (distinct from transport Record). It ships UNASSIGNED, so
-    /// the operator assigns it to this chord (or overrides via
-    /// `LOGIC_PRO_MCP_ARM_KEYCODE` / `LOGIC_PRO_MCP_ARM_KEY_MODIFIERS`).
+    /// SELECTED track (distinct from transport Record). `setup_arm_key` assigns this chord; `tracks.arm`
+    /// posts whatever Logic's own table has assigned (`ArmKeyAssignment`) unless
+    /// `LOGIC_PRO_MCP_ARM_KEYCODE` / `LOGIC_PRO_MCP_ARM_KEY_MODIFIERS` name a chord.
     static let defaultArmKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["e"]!  // U.S. position; posted at the current layout's key
     static let defaultArmModifiers: CGEventFlags = [.maskControl, .maskShift]
-
-    /// The chord Logic itself ships for "Toggle Track Record Enable": Control-R
-    /// (docs/canon/web/logicpro-key-commands/main-window-tracks.table.html). Without an override it is
-    /// tried first; `defaultArmKeyCode` stays the chord `setup_arm_key` assigns.
-    static let factoryArmKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["r"]!  // U.S. position; posted at the current layout's key
-    static let factoryArmModifiers: CGEventFlags = [.maskControl]
 
     /// Environment override keys for the record-arm chord.
     static let armKeyCodeEnvVar = "LOGIC_PRO_MCP_ARM_KEYCODE"
@@ -3942,7 +3935,8 @@ extension AccessibilityChannel {
                 },
                 prepareMouseClick: base.prepareMouseClick,
                 inputSource: base.inputSource,
-                canPost: base.canPost
+                canPost: base.canPost,
+                armKeyAssignment: base.armKeyAssignment
             )
         }
     }
@@ -3970,7 +3964,6 @@ extension AccessibilityChannel {
         keyRuntime: AXMouseHelper.Runtime,
         processRuntime: ProcessUtils.Runtime,
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        recordingBefore: Bool? = nil,
         includePress: Bool = true,
         captureSelection: ((ToggleSelection) -> Void)? = nil,
         onSelectionWrite: (() -> Void)? = nil,
@@ -3992,7 +3985,6 @@ extension AccessibilityChannel {
         func retryingKeyOutcome(
             keyCode: CGKeyCode,
             flags: CGEventFlags,
-            attempts: Int = syntheticKeyRetryAttempts,
             pollMatched: (Int) -> Bool,
             postKey: () -> Void
         ) -> RungOutcome {
@@ -4052,7 +4044,7 @@ extension AccessibilityChannel {
                 return nil
             }
 
-            for attempt in 0..<attempts {
+            for attempt in 0..<syntheticKeyRetryAttempts {
                 // The key and the read-back that must see Logic handle it run under a layout that
                 // types the key's letter. The switch waits before the post, so every gate is read
                 // inside it, directly in front of the post (2026-12-08 review IME-01). Under an
@@ -4089,7 +4081,7 @@ extension AccessibilityChannel {
                     case .posted(landed: false): break
                     }
                 }
-                if attempt < attempts - 1 {
+                if attempt < syntheticKeyRetryAttempts - 1 {
                     keyRuntime.sleepMicros(syntheticKeyRetrySettleMicros)
                 }
             }
@@ -4115,8 +4107,8 @@ extension AccessibilityChannel {
             let keyRung: TrackToggleRung = ("keyboard-arm", syntheticKeyRetryPollMs, { poll in
                 // #7 configurable chord — a present-but-invalid override is a
                 // config error, never a silent fallback to the default chord.
-                let code: CGKeyCode
-                let flags: CGEventFlags
+                var code: CGKeyCode
+                var flags: CGEventFlags
                 switch resolveArmChord(environment: environment) {
                 case .resolved(let resolvedCode, let resolvedFlags):
                     code = resolvedCode
@@ -4130,6 +4122,15 @@ extension AccessibilityChannel {
                         reason: "\(armKeyModifiersEnvVar) contains an unknown modifier token \"\(bad)\""
                     ))
                 }
+                // Without an override the key is the one Logic has assigned to the command. A chord that is not
+                // confirmed as that one can belong to another command here, so it is not posted (#2042).
+                if environment[armKeyCodeEnvVar] == nil, environment[armKeyModifiersEnvVar] == nil {
+                    switch keyRuntime.armKeyAssignment() {
+                    case let .chord(assignedCode, assignedFlags): (code, flags) = (assignedCode, assignedFlags)
+                    case .unassigned: return .refused(armKeyNotAssignedRefusal(tableRead: true))
+                    case .unreadable: return .refused(armKeyNotAssignedRefusal(tableRead: false))
+                    }
+                }
                 // A bare (no-modifier) arm key is unsafe: bare 'r' IS transport
                 // Record, and any bare key is a global single-key command. Refuse
                 // it — the default chord (Ctrl+Shift+E) carries modifiers, so only
@@ -4140,22 +4141,9 @@ extension AccessibilityChannel {
                             + "recording; any bare key triggers a global command) — configure a modifier chord"
                     ))
                 }
-                func post(_ code: CGKeyCode, _ flags: CGEventFlags, attempts: Int) -> RungOutcome {
-                    retryingKeyOutcome(keyCode: code, flags: flags, attempts: attempts, pollMatched: poll) {
-                        _ = keyRuntime.postFlaggedKeyEvent(code, flags)
-                    }
+                return retryingKeyOutcome(keyCode: code, flags: flags, pollMatched: poll) {
+                    _ = keyRuntime.postFlaggedKeyEvent(code, flags)
                 }
-                guard environment[armKeyCodeEnvVar] == nil, environment[armKeyModifiersEnvVar] == nil else {
-                    return post(code, flags, attempts: syntheticKeyRetryAttempts)
-                }
-                // No override: Logic's own chord first, then the one `setup_arm_key` assigns, within the
-                // same number of posts. A first chord that changed the transport ends the rung.
-                let factory = post(factoryArmKeyCode, factoryArmModifiers, attempts: syntheticKeyRetryAttempts - 1)
-                guard case .exhausted = factory, transportRecordingState(runtime: runtime) == recordingBefore else {
-                    return factory
-                }
-                keyRuntime.sleepMicros(syntheticKeyRetrySettleMicros)
-                return post(code, flags, attempts: 1)
             })
             return includePress ? [pressRung, keyRung] : [keyRung]
         default:
@@ -4938,6 +4926,19 @@ extension AccessibilityChannel {
             hint: "record-arm key configuration is invalid: \(reason). The key was not posted and "
                 + "the invocation terminated without changing the configuration.",
             extras: terminalNoHumanExtras(["arm_key_config": "invalid"])
+        )
+    }
+
+    /// #2042: Logic's own table names no key for the command, or names none this server can post.
+    static func armKeyNotAssignedRefusal(tableRead: Bool) -> RungRefusal {
+        RungRefusal(
+            error: .armKeyConfigInvalid,
+            hint: (tableRead
+                ? "Logic has no key assigned to \"\(ArmKeyCommandSetup.commandName)\""
+                : "the key Logic has assigned to \"\(ArmKeyCommandSetup.commandName)\" could not be read from its settings")
+                + ", so no key was posted. system.setup_arm_key with consent assigns one; "
+                + "\(armKeyCodeEnvVar) and \(armKeyModifiersEnvVar) name one that is assigned already.",
+            extras: terminalNoHumanExtras(["arm_key_config": tableRead ? "unassigned" : "unreadable"])
         )
     }
 
