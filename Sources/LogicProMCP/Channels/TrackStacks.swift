@@ -1066,59 +1066,81 @@ enum TrackStackEngine {
 
     static func create(_ surface: TrackStackSurface, kind: TrackStackKind, indices: [Int],
                        held: [TrackStackRow]? = nil, name: String? = nil) -> ChannelResult {
+        switch beginCreate(surface, kind: kind, indices: indices, held: held, name: name) {
+        case .finished(let result): return result
+        case .created(let verify): return verify(surface)
+        }
+    }
+
+    // All view can only be borrowed after the sheet has closed and the header has appeared.
+    enum Creation {
+        case finished(ChannelResult)
+        case created((TrackStackSurface) -> ChannelResult)
+    }
+
+    static func beginCreate(_ surface: TrackStackSurface, kind: TrackStackKind, indices: [Int],
+                            held: [TrackStackRow]?, name: String?) -> Creation {
         let action = "create"
-        guard surface.stopped() else { return transportFailure(action) }
+        guard surface.stopped() else { return .finished(transportFailure(action)) }
         guard !indices.isEmpty, Set(indices).count == indices.count else {
-            return stateC(.invalidParams, reason: "indices_invalid", hint: "indices must be unique track indices.", action: action, written: false)
+            return .finished(stateC(.invalidParams, reason: "indices_invalid", hint: "indices must be unique track indices.", action: action, written: false))
         }
         let before: TrackStackStructure
         switch readStructure(surface, routing: true) {
-        case .failure(let failure): return failureResult(failure, action: action, written: false, surface: surface)
+        case .failure(let failure): return .finished(failureResult(failure, action: action, written: false, surface: surface))
         case .success(let s): before = s
         }
         if let name, TrackDispatcher.renameNameFailure(name) != nil || before.stacks.contains(where: { $0.header == name }) {
-            return stateC(.invalidParams, reason: "stack_name_invalid", hint: "Supply a valid, unused stack name.",
-                          action: action, written: false)
+            return .finished(stateC(.invalidParams, reason: "stack_name_invalid", hint: "Supply a valid, unused stack name.",
+                          action: action, written: false))
         }
         let targets = indices.sorted()
         let positions = targets.compactMap(before.position(ofVisible:))
         guard positions.count == targets.count else {
-            return stateC(.elementNotFound, reason: "track_not_found", hint: "A requested track index is not a visible track.",
-                          action: action, written: false)
+            return .finished(stateC(.elementNotFound, reason: "track_not_found", hint: "A requested track index is not a visible track.",
+                          action: action, written: false))
         }
         if let held {
             for (index, position) in zip(targets, positions) {
                 guard held.indices.contains(index), before.entries[position].row.stillBound(to: held[index]) else {
-                    return stateC(.readbackMismatch, reason: "track_order_changed",
+                    return .finished(stateC(.readbackMismatch, reason: "track_order_changed",
                                   hint: "Track \(index) changed during Mixer inspection.",
-                                  action: action, written: false)
+                                  action: action, written: false))
                 }
             }
         }
         // Logic refuses tracks of different stack nesting levels; refuse here, before any change.
         let parents = Set(positions.map { before.entries[$0].parent ?? -1 })
         guard parents.count == 1 else {
-            return stateC(.invalidParams, reason: "different_nesting_levels",
+            return .finished(stateC(.invalidParams, reason: "different_nesting_levels",
                           hint: "The requested tracks are not members of the same stack (or all top-level); nothing was changed.",
-                          action: action, written: false)
+                          action: action, written: false))
         }
         let names = positions.map { before.entries[$0].row.name }
         guard before.entries.allSatisfy({ !$0.row.name.isEmpty && $0.row.isStackHeader != nil }) else {
-            return failureResult(.railUnreadable, action: action, written: false, surface: surface)
+            return .finished(failureResult(.railUnreadable, action: action, written: false, surface: surface))
         }
         if kind == .summing {
             let inputs = sources(positions, in: before)
             let outputs = inputs.compactMap { before.entries[$0].row.route?.outputAssignment }
             if let first = outputs.first, outputs.contains(where: { $0 != first }) {
-                return stateC(.unsupportedMode, reason: "no_common_output",
+                return .finished(stateC(.unsupportedMode, reason: "no_common_output",
                               hint: "One summing channel cannot preserve these output assignments.",
-                              action: action, written: false)
+                              action: action, written: false))
             }
         }
         let writes = performCreate(surface, kind: kind, rows: targets, before: before, action: action)
-        if let failure = writes { return failure }
-        return verifyCreated(surface, kind: kind, memberNames: names, positions: positions,
-                             before: before, action: action, extras: ["requested_indices": targets])
+        if let failure = writes { return .finished(failure) }
+        _ = surface.wait(3) {
+            guard let rail = surface.rows(), let first = before.entries[positions[0]].visibleIndex,
+                  rail.indices.contains(first) else { return false }
+            return rail[first].isStackHeader == true
+                && !rail[first].sameRow(before.entries[positions[0]].row)
+        }
+        return .created { current in
+            verifyCreated(current, kind: kind, memberNames: names, positions: positions,
+                          before: before, action: action, extras: ["requested_indices": targets])
+        }
     }
 
     /// Select exactly `rows` and run Create Track Stack… with `kind`. Nil when Create was pressed.
@@ -1186,12 +1208,6 @@ enum TrackStackEngine {
         _ surface: TrackStackSurface, kind: TrackStackKind, memberNames: [String], positions: [Int],
         before: TrackStackStructure, action: String, extras: [String: Any]
     ) -> ChannelResult {
-        _ = surface.wait(3) {
-            guard let rail = surface.rows(), let first = before.entries[positions[0]].visibleIndex,
-                  rail.indices.contains(first) else { return false }
-            return rail[first].isStackHeader == true
-                && !rail[first].sameRow(before.entries[positions[0]].row)
-        }
         let after: TrackStackStructure
         switch readStructure(surface, routing: true) {
         case .failure(let failure): return failureResult(failure, action: action, written: true, surface: surface)
@@ -1568,6 +1584,7 @@ enum TrackStackEngine {
 struct AXTrackStackSurface: TrackStackSurface {
     let runtime: AXLogicProElements.Runtime
     var watch: AccessibilityChannel.PanelWatch? = nil
+    var drawnPeers = AccessibilityChannel.AuxPeers()
     var project: (owner: AXUIElement, document: String)? = nil
 
     private var ax: AXHelpers.Runtime { runtime.ax }
@@ -1660,7 +1677,10 @@ struct AXTrackStackSurface: TrackStackSurface {
 
     func routes(for rail: [TrackStackRow], range: Range<Int>) -> [AuxBus.Strip]? {
         guard let mixer = mixerStrips(matching: rail) else { return nil }
-        let routes = mixer.strips[range].map { Self.drawn(AccessibilityChannel.routing(of: $0, runtime: ax)) }
+        let routes = mixer.strips[range].map { strip in
+            let route = AccessibilityChannel.routing(of: strip, runtime: ax)
+            return Self.drawn(drawnPeers.shownRoute(route, on: strip))
+        }
         guard let fresh = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer.mixer, runtime: ax),
               fresh.strips.elementsEqual(mixer.strips, by: { CFEqual($0, $1) }) else { return nil }
         return routes
@@ -1838,6 +1858,14 @@ struct AXTrackStackSurface: TrackStackSurface {
 extension AccessibilityChannel {
     struct StackRestoration {
         private var fields: [String: Bool] = [:]
+        var unreadStrips: [[String: Any]] = []
+        var drawnPeers = AuxPeers()
+
+        var scrollFailed: Bool { fields["mixer_scroll_restored"] == false }
+
+        mutating func recordScroll(_ restored: Bool) {
+            fields["mixer_scroll_restored"] = (fields["mixer_scroll_restored"] ?? true) && restored
+        }
 
         mutating func record(_ result: ChannelResult) {
             let report = SagaWire.jsonObject(result.message) as? [String: Any]
@@ -1850,22 +1878,32 @@ extension AccessibilityChannel {
         var restored: Bool { !fields.isEmpty && fields.values.allSatisfy { $0 } }
 
         func reporting(_ result: ChannelResult) -> ChannelResult {
-            fields.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(fields, into: result)
+            var extras: [String: Any] = fields
+            if !unreadStrips.isEmpty { extras["strips"] = unreadStrips }
+            return extras.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(extras, into: result)
         }
     }
 
     /// The Tracks presentation omits Mixer-only receivers. Borrow #967's
     /// complete presentation on each side of the one host Create action.
     static func stackDrawing(_ runtime: AXLogicProElements.Runtime, owner: AXUIElement,
-                                     restoration: inout StackRestoration) async -> AuxBus.Drawing? {
+                             restoration: inout StackRestoration, timing: MixerPopupTiming = .live) async -> AuxBus.Drawing? {
         var drawing: AuxBus.Drawing?
-        let result = await WholeMixer.withView(runtime: runtime, timing: .live,
+        restoration.drawnPeers = AuxPeers()
+        restoration.unreadStrips = []
+        let result = await WholeMixer.withView(runtime: runtime, timing: timing, stackRead: true,
             refusing: { _, restored in .error(restored ? #"{"mixer_view_restored":true}"# : "{}") },
             body: { whole in
-                guard CFEqual(owner, whole.window), let read = auxDrawing(whole, runtime: runtime.ax) else {
-                    return .error("{}")
-                }
-                drawing = read
+                guard CFEqual(owner, whole.window) else { return .error("{}") }
+                let read = await readMixerRoutes(whole, runtime: runtime, timing: timing,
+                    project: document(of: owner, runtime: runtime), requireComplete: true,
+                    scrollRestored: { restoration.recordScroll($0) },
+                    onFailure: { _, _, details in
+                        restoration.unreadStrips = details["strips"] as? [[String: Any]] ?? []
+                    })
+                guard let read else { return .error("{}") }
+                drawing = read.0
+                restoration.drawnPeers = read.1
                 return .success("{}")
             })
         restoration.record(result)
@@ -1975,7 +2013,7 @@ extension AccessibilityChannel {
                 }
                 held = rows
                 before = await stackDrawing(runtime, owner: owner, restoration: &restoration)
-                if approvedRows != nil {
+                if approvedRows != nil || !restoration.unreadStrips.isEmpty || restoration.scrollFailed {
                     guard let before, restoration.restored, before.routes.allSatisfy({ $0.complete }),
                           priorMixer.map({ before.routes == $0.routes && before.follows($0) }) ?? true,
                           commonStackOutput(rows: rows, indices: indices, routes: before.routes) != nil else {
@@ -1987,7 +2025,7 @@ extension AccessibilityChannel {
                 held = nil
                 before = nil
             }
-            let creating = AXTrackStackSurface(runtime: runtime, watch: watch, project: surface.project)
+            var creating = AXTrackStackSurface(runtime: runtime, watch: watch, project: surface.project)
             if let approvedRows, let held, !held.elementsEqual(approvedRows, by: { $0.stillBound(to: $1) }) {
                 return restoration.reporting(TrackStackEngine.failureResult(.railUnreadable, action: action, written: false, surface: surface))
             }
@@ -1995,7 +2033,20 @@ extension AccessibilityChannel {
                 return TrackStackEngine.stateC(.invalidParams, reason: "rename_unavailable", hint: "No rename route.",
                                                action: action, written: false)
             }
-            let result = TrackStackEngine.create(creating, kind: kind, indices: indices, held: approvedRows ?? held, name: params["name"])
+            creating.drawnPeers = restoration.drawnPeers
+            let result: ChannelResult
+            var after: AuxBus.Drawing?
+            switch TrackStackEngine.beginCreate(creating, kind: kind, indices: indices,
+                                               held: approvedRows ?? held, name: params["name"]) {
+            case .finished(let failure): result = failure
+            case .created(let verify):
+                if kind == .summing, before != nil, watch.additions()?.isEmpty == true {
+                    after = await stackDrawing(runtime, owner: owner, restoration: &restoration)
+                }
+                creating.drawnPeers = after == nil ? AuxPeers() : restoration.drawnPeers
+                result = verify(creating)
+                creating.drawnPeers = AuxPeers()
+            }
             func finish(_ verified: ChannelResult) async -> ChannelResult {
                 guard let name = params["name"], let rename else { return restoration.reporting(verified) }
                 return restoration.reporting(await TrackStackEngine.nameCreated(verified, on: creating, name: name, rename: rename))
@@ -2016,7 +2067,7 @@ extension AccessibilityChannel {
                 return await finish(answer)
             }
             guard let before, let bus = body["summing_bus"] as? Int, let sources = body["summing_sources"] as? [String],
-                  let after = await stackDrawing(runtime, owner: owner, restoration: &restoration) else {
+                  let after else {
                 return await unverified("complete Mixer receiver census unavailable")
             }
             guard let index = stackReceiver(before: before.routes, after: after.routes, bus: bus, name: name, sources: sources) else {
