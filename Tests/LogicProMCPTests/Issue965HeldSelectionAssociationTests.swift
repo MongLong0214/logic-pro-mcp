@@ -2450,7 +2450,8 @@ struct Issue965HeldSelectionAssociationTests {
         } else if fault.contains("_transient") {
             #expect(geometry.horizontal == nil)
             #expect(probe.leafPresses == 2 && probe.foreignActions == 0)
-            #expect(recovered == (fault.hasSuffix("_transient") || fault.hasSuffix("_short")))
+            let comesBack = fault.hasSuffix("_transient") || fault.hasSuffix("_short")
+            #expect(comesBack ? recovered : !recovered)
             let blocked = fault.hasSuffix("_gone") || fault.hasSuffix("_project")
             #expect(probe.viewportWrites == (blocked ? 0 : 1))
             if blocked { #expect(probe.injected) }
