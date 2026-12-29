@@ -3096,9 +3096,10 @@ extension AccessibilityChannel {
                     return uncertain("Renewal did not retain the exact surviving source and Send controls.",
                         checkpoint: "surviving_control")
                 }
-                // Unchanged layout fixes the occupied rank. Require a distinguishable
-                // target on both sides, including when the new route duplicates a peer.
-                if multipleSends, !SendRows.distinguishable(protectedSends, ordinal: sendOrdinal)
+                // Unchanged layout fixes the occupied rank. A new destination is proved by the whole ordered list: its
+                // place shows it, every other place is as before, also beside an equal Send (#2046). A row does not
+                // show the mode, so a changed mode needs a target that differs from its peers.
+                if multipleSends, request.modeChange != nil, !SendRows.distinguishable(protectedSends, ordinal: sendOrdinal)
                     || !SendRows.distinguishable(renewed.slots, ordinal: sendOrdinal) {
                     return uncertain("The Send cannot be distinguished from another row after redraw.", checkpoint: "ambiguous_send")
                 }

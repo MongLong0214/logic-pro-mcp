@@ -15,12 +15,14 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(extraHeaders: true)
     }
 
-    @Test(arguments: ["mode", "physical", "stereo", "bus", "remove", "empty", "ambiguous"],
+    /// `to_twin` ends beside a Send of the same bus and level, `from_twin` starts beside one (#2046). Every place of the strip
+    /// is read, so the change is proved; only a mode, which no row shows, needs a Send that differs from its peers.
+    @Test(arguments: ["mode", "mode_twin", "physical", "stereo", "bus", "remove", "empty", "to_twin", "from_twin"],
           ["unchanged", "before", "after"])
     func middleSendAfterRedraw(_ change: String, _ neighbour: String) async throws {
-        try await assertOccupiedSingleSendRenewal(existingBus: change == "bus" || change == "ambiguous",
+        try await assertOccupiedSingleSendRenewal(existingBus: ["bus", "to_twin", "from_twin"].contains(change),
             removing: change == "remove" || change == "empty",
-            modeCommand: change == "mode" ? "roundtrip" : nil, freshPhysicalReturn: change == "stereo",
+            modeCommand: change.hasPrefix("mode") ? "roundtrip" : nil, freshPhysicalReturn: change == "stereo",
             middleSend: change, neighbour: neighbour)
     }
 
@@ -274,16 +276,17 @@ extension Issue965HeldSelectionAssociationTests {
                     let left = send(base), right = send(base + 10)
                     for (offset, row) in [left, target, right].enumerated() {
                         let y = CGFloat(617 - 21 * offset)
-                        let pre = after && offset == 1 && middleSend == "mode"
+                        let pre = after && offset == 1 && middleSend.hasPrefix("mode")
                         b.setFrame(row[1], x: pre ? 515 : 497, y: y, width: 48, height: 22)
                         b.setFrame(row[2], x: pre ? 497 : 545, y: y + 2, width: 18, height: 18)
                     }
-                    b.setAttribute(left[1], kAXDescriptionAttribute as String, "Bus 1")
                     b.setAttribute(right[1], kAXDescriptionAttribute as String, "Bus 3")
-                    b.setAttribute(left[2], kAXValueAttribute as String, middleSend == "ambiguous" ? 0 : 10)
+                    b.setAttribute(left[2], kAXValueAttribute as String, middleSend.hasSuffix("twin") ? 0 : 10)
                     b.setAttribute(right[2], kAXValueAttribute as String, after && neighbour == "after" ? 31 : 30)
                     let beforeTitle = freshPhysicalReturn ? "Output 3-4" : "Stereo Output"
                     let afterTitle = existingBus ? "Bus 1" : freshPhysicalReturn ? "Stereo Output" : "Output 3-4"
+                    b.setAttribute(left[1], kAXDescriptionAttribute as String,
+                        ["from_twin", "mode_twin"].contains(middleSend) ? beforeTitle : "Bus 1")
                     b.setAttribute(target[1], kAXDescriptionAttribute as String,
                         after && modeCommand == nil ? afterTitle : beforeTitle)
                     if after && removing {
@@ -299,7 +302,7 @@ extension Issue965HeldSelectionAssociationTests {
                 b.setChildren(replacement, [name] + rows(renewedSend, base: 1_978_200, after: true))
             }
             func checkMiddleSend(_ body: [String: Any]) {
-                let expected = neighbour == "before" ? "C" : neighbour == "after" || middleSend == "ambiguous" ? "B" : "A"
+                let expected = neighbour == "before" ? "C" : neighbour == "after" || middleSend == "mode_twin" ? "B" : "A"
                 #expect(body["state"] as? String == expected, "\(body)")
                 #expect(f.routingDestinationPresses + f.routingModePresses == (neighbour == "before" ? 0 : 1))
                 #expect(body["inverse"] == nil)
@@ -309,7 +312,7 @@ extension Issue965HeldSelectionAssociationTests {
                 }
                 if expected == "B" {
                     #expect(body["hint"] != nil)
-                    if middleSend == "ambiguous" {
+                    if middleSend == "mode_twin" {
                         #expect(body["verification_checkpoint"] as? String == "ambiguous_send")
                     } else if !removing {
                         #expect(body["verification_checkpoint"] as? String == "protected_footprint")
@@ -338,7 +341,7 @@ extension Issue965HeldSelectionAssociationTests {
                     b.setAttribute(item, "AXMenuItemMarkChar", ""); b.setActionNames(item, [kAXPressAction as String])
                 }
                 b.setChildren(root, [echo, independentPan, postPan, mode, preFader, parent])
-                if middleSend == "mode" {
+                if middleSend?.hasPrefix("mode") == true {
                     b.setAttribute(mode, "AXMenuItemMarkChar", "")
                     b.setAttribute(postPan, "AXMenuItemMarkChar", "✓")
                 }
@@ -2737,7 +2740,7 @@ extension Issue965HeldSelectionAssociationTests {
                     let desiredMode = modeCommand == "noop" ? "post_fader"
                         : modeCommand == "post_pan_roundtrip" ? "post_pan" : "pre_fader"
                     var prepared: [String: Value] = ["target_ref": .string(reference.rawValue), "ordinal": .int(middleSend == nil ? 1 : 2),
-                        "mode": .string(desiredMode), "expected_current": .string(middleSend == "mode" ? "post_pan" : "post_fader")]
+                        "mode": .string(desiredMode), "expected_current": .string(middleSend?.hasPrefix("mode") == true ? "post_pan" : "post_fader")]
                     switch modeCommand {
                     case "boolean_raw": b.setAttribute(b.element(1_965_2624), kAXValueAttribute as String, false)
                     case "wrong_target": prepared["target_ref"] = .string(try #require(capture.mixerReference(at: 0)).rawValue)
