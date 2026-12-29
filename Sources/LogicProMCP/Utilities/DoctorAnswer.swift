@@ -2,11 +2,13 @@ import Foundation
 
 extension DoctorSnapshot {
     mutating func diagnose(_ checks: [SetupDoctor.Check], intended: String?) {
+        if let dialog = checks.first(where: { $0.id == "logic.blocking_dialog" }) {
+            observations["Blocking dialog"] = dialog.status == .fail ? "yes" : dialog.status == .pass ? "no" : "unknown"
+        }
         let target = DoctorClient(name: intended).name
         let view = client?.name == "unknown" ? starter : client?.name ?? principal
         let terminal = ["Terminal", "iTerm"].contains(view)
-        let cliClient = ["Claude Code", "Codex"].contains(target)
-        let redirect = client == nil && target != "unknown" && target != view && !(terminal && cliClient && target == "Claude Code")
+        let redirect = client == nil && target != "unknown" && target != view && !(terminal && target == "Claude Code")
         let intro = redirect ? "This is \(view)’s view. For \(target), ask its assistant to run logic_system doctor."
             : client == nil ? "This is \(view)’s view. For another app, ask its assistant to run logic_system doctor."
             : "\(view) · Server check"
@@ -68,8 +70,8 @@ extension DoctorSnapshot {
                 let problem = os.hasPrefix("27.") ? "Open macOS 27 issue #1967. " : ""
                 return (key, allowed + "macOS refuses its key presses. Key commands and typing are blocked.", problem + report)
             }
-            if key.hasPrefix("Automation") {
-                let service = key == "Automation Logic" ? "Logic Pro" : "System Events"
+            if key.hasPrefix("Automation ") {
+                let service = key == "Automation Logic" ? "Logic" : "System Events"
                 if permissions[key] == "not_asked" {
                     return (key, "macOS hasn’t asked whether \(app) may control \(service).",
                             "Run LogicProMCP --request-permissions from the same client to request access.")
@@ -98,9 +100,9 @@ extension DoctorSnapshot {
         if observations["Track headers"]?.hasPrefix("unknown") == true {
             if observations["Library or Browser"]?.hasPrefix("readable") == true {
                 return ("panel", "A browser is open and I couldn’t read track headers.",
-                        "Close the browser and show the Tracks area. If it persists, " + report)
+                        "Close the browser and show the Tracks area. If it persists, " + report.prefix(1).lowercased() + String(report.dropFirst()))
             }
-            return ("headers", "I couldn’t read track headers in this view.", "Show the Tracks area and check again. If it persists, " + report)
+            return ("headers", "I couldn’t read track headers in this view.", "Show the Tracks area and check again. If it persists, " + report.prefix(1).lowercased() + String(report.dropFirst()))
         }
         if checks.contains(where: { $0.status == .fail && !$0.optional && !$0.id.hasPrefix("mcp.") && !$0.id.hasPrefix("permissions.") }) {
             return ("unknown", "I couldn’t confirm the cause.", report)

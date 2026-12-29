@@ -61,6 +61,20 @@ final class DoctorReads: @unchecked Sendable {
     private var answers: [String: Reading] = [:]
     private let deadline = DispatchTime.now() + 8.3
     private var saved: DoctorSnapshot?
+    private var modal: AXLogicProElements.DialogPresenceReason?
+
+    func dialogCheck() -> SetupDoctor.Check {
+        _ = group.wait(timeout: deadline)
+        let reason = lock.withLock { modal }
+        let blocked = reason == .blockingWindowFound
+        let known = blocked || reason == .noBlockingWindow
+        return SetupDoctor.check(
+            id: "logic.blocking_dialog", domain: "logic",
+            status: known ? (blocked ? .fail : .pass) : .skipped,
+            summary: blocked ? "A dialog is open in Logic." : known ? "No blocking dialog observed." : "Dialog state unknown.",
+            evidence: ["dialog_present": known ? String(blocked) : "unknown"],
+            remediationType: .none, skipReason: known ? nil : .sourceUnavailable)
+    }
 
     func save(_ snapshot: DoctorSnapshot) { lock.withLock { saved = snapshot } }
 
@@ -71,7 +85,7 @@ final class DoctorReads: @unchecked Sendable {
         snapshot.diagnose([], intended: intended)
         return snapshot
     }
-    static let surfaces = ["Application", "Windows", "Playback", "Track headers", "Mixer", "Library or Browser"]
+    static let surfaces = ["Application", "Windows", "Playback", "Track headers", "Mixer area", "Library or Browser"]
     enum Outcome: String, Sendable { case readable, absent, unknown, skipped, silent, timeout }
     struct Reading: Sendable {
         let outcome: Outcome
@@ -99,13 +113,25 @@ final class DoctorReads: @unchecked Sendable {
 
     private func submit(_ name: String, until limit: DispatchTime, read: @escaping @Sendable () -> Reading) {
         guard Self.slots.wait(timeout: .now()) == .success else { return }
+        let started = DispatchTime.now()
         group.enter()
-        DispatchQueue.global(qos: .userInitiated).async {
-            defer { Self.slots.signal(); self.group.leave() }
-            let result = read()
-            self.lock.withLock {
-                self.answers[name] = DispatchTime.now() > limit ? Reading(outcome: .timeout, ms: result.ms) : result
+        @Sendable func publish(_ result: Reading) {
+            let won = self.lock.withLock {
+                guard self.answers[name] == nil else { return false }
+                self.answers[name] = result
+                return true
             }
+            if won { self.group.leave() }
+        }
+        let queue = DispatchQueue.global(qos: .userInitiated)
+        queue.asyncAfter(deadline: limit) {
+            publish(Reading(outcome: .timeout, ms: Int((DispatchTime.now().uptimeNanoseconds - started.uptimeNanoseconds) / 1_000_000)))
+        }
+        queue.async {
+            defer { Self.slots.signal() }
+            guard DispatchTime.now() < limit else { return }
+            let result = read()
+            if DispatchTime.now() <= limit { publish(result) }
         }
     }
 
@@ -117,7 +143,7 @@ final class DoctorReads: @unchecked Sendable {
                 var role: CFTypeRef?
                 return AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role)
             }
-            if result.outcome == .readable { self.windows(pid) }
+            if result.outcome == .readable && DispatchTime.now() < self.deadline { self.windows(pid) }
             return result
         }
     }
@@ -133,7 +159,11 @@ final class DoctorReads: @unchecked Sendable {
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
             guard status == .success, let windows = raw as? [AXUIElement] else { return Reading(outcome: .unknown, ms: ms) }
             guard !windows.isEmpty else { return Reading(outcome: .absent, ms: ms) }
-            if DispatchTime.now() < limit { self.controls(pid) }
+            guard DispatchTime.now() < limit else { return Reading(outcome: .timeout, ms: ms) }
+            self.controls(pid)
+            let runtime = AXLogicProElements.Runtime.production.stopping { DispatchTime.now() >= limit }
+            let reason = AXLogicProElements.dialogObservation(in: windows, runtime: runtime.ax)
+            if DispatchTime.now() < limit { self.lock.withLock { self.modal = reason } }
             return Reading(outcome: .readable, ms: ms)
         }
     }
@@ -152,7 +182,7 @@ final class DoctorReads: @unchecked Sendable {
                         matching: AXLocalePolicy.transportPlayControl, runtime: runtime) != nil ? .readable : .unknown
                 case "Track headers":
                     outcome = AXLogicProElements.findTrackHeader(at: 0, runtime: runtime) != nil ? .readable : .unknown
-                case "Mixer":
+                case "Mixer area":
                     if let window = AXLogicProElements.mainWindow(runtime: runtime) {
                         switch AXLogicProElements.shallowMixerAreaLookup(in: window, runtime: runtime) {
                         case .found: outcome = .readable
@@ -181,7 +211,7 @@ final class DoctorReads: @unchecked Sendable {
 extension DoctorSnapshot {
     mutating func apply(_ reads: [String: DoctorReads.Reading]) {
         for name in DoctorReads.surfaces {
-            guard let reading = reads[name] else { observations[name] = "not asked or deadline reached"; continue }
+            guard let reading = reads[name] else { observations[name] = "not asked"; continue }
             observations[name] = reading.description
             if reading.outcome == .readable && name != "Application" { readable.append(name) }
         }

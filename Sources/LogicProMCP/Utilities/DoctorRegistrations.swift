@@ -95,7 +95,10 @@ enum DoctorRegistrations {
             var states: [String] = paths.count > 1 ? ["duplicate entries"] : []
             for path in paths.prefix(4) {
                 if path.contains("/Cellar/") { states.append("pinned to Cellar") }
-                guard path.hasPrefix("/"), !path.contains("$") else { states.append("not checked"); continue }
+                guard path.hasPrefix("/"), !path.contains("$") else {
+                    states.append("registered, target not checked")
+                    continue
+                }
                 var directory: ObjCBool = false
                 guard fm.fileExists(atPath: path, isDirectory: &directory), !directory.boolValue,
                       fm.isExecutableFile(atPath: path) else { states.append("target unavailable"); continue }

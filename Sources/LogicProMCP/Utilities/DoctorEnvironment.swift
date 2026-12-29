@@ -45,13 +45,17 @@ extension DoctorSnapshot {
             }
         }
         guard accessibility else { return }
+        let deadline = DispatchTime.now() + 1.0
+        let runtime = AXLogicProElements.Runtime.production.stopping { DispatchTime.now() >= deadline }
+        observations["Logic interface language"] = AXLogicProElements.logicUILocaleIdentifier(runtime: runtime) ?? "unknown"
+        guard DispatchTime.now() < deadline else { return }
         let app = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(app, 2.5)
-        if let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute),
+        if let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String),
            let role = AXHelpers.getRole(focused) {
-            observations["Text focus"] = [kAXTextFieldRole, kAXTextAreaRole, kAXComboBoxRole].contains(role) ? "yes" : "no"
+            observations["Text focus"] = [kAXTextFieldRole as String, kAXTextAreaRole as String, kAXComboBoxRole as String].contains(role) ? "yes" : "no"
         }
-        if let window: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute),
+        if let window: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute as String),
            let full: Bool = AXHelpers.getAttribute(window, "AXFullScreen") {
             observations["Full screen"] = full ? "yes" : "no"
         }

@@ -172,21 +172,25 @@ Other CLI flags (from `LogicProMCP --help`): `--version`, `--help`, `lifecycle <
 
 ### Setup Doctor
 
-`LogicProMCP doctor` is read-only and safe before the server starts. The `--json` form is a stable machine contract (schema logic_pro_mcp_doctor.v5).
+In the app where the problem happened, ask **“Run `logic_system doctor`.”** It checks that app’s server, tells you what Logic answered and suggests one next step. Ask for `report=true` to get Markdown for a bug report. Review it before sharing. Nothing is sent automatically.
+
+If the app cannot connect, use Terminal. Its permissions can differ from the app’s.
 
 ```bash
-LogicProMCP doctor                 # human report
+LogicProMCP doctor                 # first action
+LogicProMCP doctor --report        # shareable Markdown
+LogicProMCP doctor --verbose       # local details, may contain private information
 LogicProMCP doctor --json          # machine contract
 LogicProMCP doctor --strict        # exit codes: 0 ok, 1 failed, 2 manual_action_required, 3 degraded
 LogicProMCP doctor --profile core --client claude-desktop
 LogicProMCP doctor --check-updates # opt-in network lookup for a newer release
 ```
 
-`--profile` is one of `core|mixer|keycmd|legacy-scripter|full`; `--client` is one of `claude-code|claude-desktop|cursor|vscode|terminal|custom`. A check that could not run is reported `skipped` with a reason, never as a pass. Only non-pass checks with a concrete remediation are ordered into `fix_plan`; a failure without one is still shown in the `headline` as a terminal outcome. Illustrative output:
+`--profile` is one of `core|mixer|keycmd|legacy-scripter|full`; `--client` is one of `claude-code|claude-desktop|cursor|vscode|codex|windsurf|zed|terminal|custom`. A check that could not run is reported `skipped` with a reason, never as a pass. Only non-pass checks with a concrete remediation are ordered into `fix_plan`; a failure without one is still shown in the `headline` as a terminal outcome. Illustrative output:
 
 ```jsonc
 {
-  "schema": "logic_pro_mcp_doctor.v5",
+  "schema": "logic_pro_mcp_doctor.v6",
   "doctor_profile": "core",
   "status": "failed",
   "headline": "Terminal outcome [permissions.accessibility]: Accessibility permission is not granted.",

@@ -591,6 +591,12 @@ enum AXLogicProElements {
         blockingModalFinding(window, runtime: runtime).isBlocking
     }
 
+    /// The doctor already has the windows. Reuse that observation without
+    /// requesting dialog titles, button labels or a second window census.
+    static func dialogObservation(in windows: [AXUIElement], runtime: AXHelpers.Runtime) -> DialogPresenceReason {
+        summarise(windows.map { blockingModalFinding($0, runtime: runtime) })
+    }
+
     private static func blockingModalFinding(
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
