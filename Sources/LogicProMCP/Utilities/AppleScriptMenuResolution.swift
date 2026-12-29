@@ -77,10 +77,10 @@ enum AppleScriptMenuResolution {
         // Logic 13.0.1 once had no File > Import for a moment (#302). Nothing is pressed yet, so look again for a second.
         return """
         set \(variableName) to missing value
-        repeat 5 times
+        repeat 10 times
         \(search)
             if \(variableName) is not missing value then exit repeat
-            delay 0.2
+            delay 0.1
         end repeat
         if \(variableName) is missing value then error "\(notFoundError)"
         """
