@@ -191,7 +191,8 @@ def drawn_strips(it):
 
     before, views = settled(unread), {}
     if before:
-        for end in ("mixerScrollToOutputsMenuItem", "mixerTypeFilterAudio"):
+        # The Master stands behind the last output, outside the view that starts at the outputs (LB-235).
+        for end in ("mixerScrollToOutputsMenuItem", "mixerTypeFilterMasterVCA", "mixerTypeFilterAudio"):
             scroll_mixer(it, end)
             settled(lambda: graph_layout(it))
             # Logic draws a strip a moment after it came into view (the Master after a new output, 12-29).
