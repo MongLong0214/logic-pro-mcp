@@ -19,6 +19,8 @@ final class SliderModel: @unchecked Sendable {
     var offsetSend = false
     var offsetOnDescent = false
     var retainOffsetAtBottom = false
+    /// 13.0.1 (#2046): one step above the bottom the knob reads -∞ already and takes no further write down.
+    var stopsAboveBottom = false
     private(set) var bottomVisits = 0
     private(set) var highestIndex = 0
 
@@ -41,10 +43,10 @@ final class SliderModel: @unchecked Sendable {
     }
     private func move(_ steps: Int) {
         moves += 1
-        guard moves <= stuckAfter else { return }
+        guard moves <= stuckAfter, !(stopsAboveBottom && steps < 0 && index == 1) else { return }
         index = min(max(index + steps, 0), texts.count - 1)
         if offsetOnDescent && steps < 0 { offsetSend = true }
-        if index == 0 {
+        if index == 0 || (stopsAboveBottom && index == 1) {
             bottomVisits += 1
             if !retainOffsetAtBottom { offsetSend = false }
         }
@@ -123,6 +125,23 @@ struct SliderStepTests {
         }
         #expect(missed.isEmpty, "\(missed.prefix(5))")
         #expect(most <= levels.count / 10 + 11, "\(most) moves")
+    }
+
+    @Test("a Send counted up again turns at the first silent reading, also above the bottom (#2046)")
+    func sendRealignsFromJustAboveTheBottom() {
+        let levels = ["-∞"] + SliderModel.send
+        for start in ["-35.0", "-75.0", "-95.0"] {
+            let knob = SliderModel(levels, at: levels.firstIndex(of: start)!)
+            knob.offsetSend = true
+            knob.stopsAboveBottom = true
+            var reason: String?
+            let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime, isCurrent: { true }, sendTarget: -12,
+                onStop: { reason = $0 }, distance: { AccessibilityChannel.levelDistance(from: $0.text, to: -12) },
+                wait: {}, polls: 1, sampleDelay: {})
+            guard case .reached = result else { Issue.record("\(start): \(result), \(reason ?? "")"); continue }
+            #expect(knob.text == "-12.0")
+            #expect(knob.bottomVisits > 0)
+        }
     }
 
     /// The rule that refuses a level in advance and the steps Logic showed are the same steps.

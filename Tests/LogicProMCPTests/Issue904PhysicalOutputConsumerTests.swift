@@ -106,4 +106,17 @@ struct Issue904PhysicalOutputConsumerTests {
         #expect(RoutingGraphPublication.classifyOutputLabel("Output 3").0 == .physicalOutput)
         #expect(OutputAssignment.observed(slotLabel: "Output 3") == nil)
     }
+
+    @Test("a bus with two digits or more is read under the short label of the narrow Send slot (#2040)")
+    func shortBusLabel() {
+        for (label, bus) in [("B 10", 10), ("B 50", 50), ("B128", 128), ("B256", 256), ("B\u{a0}10", 10), ("Bus 10", 10)] {
+            let (kind, number) = RoutingGraphPublication.classifyOutputLabel(label)
+            #expect(kind == .bus && number == bus, "\(label)")
+            #expect(AuxBus.sendNumber(label) == bus)
+        }
+        for label in ["B 3", "B 0", "B257", "B 1-2", "B", "B Bus", "Gb 10"] {
+            #expect(RoutingGraphPublication.classifyOutputLabel(label).0 == .unclassified, "\(label)")
+        }
+    }
+
 }

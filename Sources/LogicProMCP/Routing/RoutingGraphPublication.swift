@@ -429,6 +429,11 @@ enum RoutingGraphPublication {
                 return (.bus, number)
             }
         }
+        // The narrow Send slot shows `Bus 10` as `B 10` and `Bus 128` as `B128` (13.0.1 en and de, 2026-12-29; #2040 in es-ES).
+        if candidate.first == "B", let number = decimalNumber(candidate.dropFirst().trimmingCharacters(in: .whitespaces)),
+           (10...256).contains(number) {
+            return (.bus, number)
+        }
         for remainder in remainders(of: candidate, after: AXLocalePolicy.physicalOutputLabelPrefix) {
             let parts = remainder.split(separator: "-", omittingEmptySubsequences: false)
             if (1...2).contains(parts.count), parts.allSatisfy({ decimalNumber(String($0)) != nil }) {

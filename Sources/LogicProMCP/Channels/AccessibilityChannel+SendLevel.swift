@@ -73,6 +73,7 @@ extension AccessibilityChannel {
                 }
             }
         }
+        var stop: String?
         let result = stepSlider(knob, runtime: runtime.ax,
             isCurrent: {
                 owned() && physical.currentIndex(runtime: runtime) != nil
@@ -80,7 +81,7 @@ extension AccessibilityChannel {
                         .map(control.matches) == true
             },
             expectedStart: .init(raw: raw, text: display), sendTarget: target,
-            willMove: { extras["write_attempted"] = true },
+            onStop: { stop = stop ?? $0 }, willMove: { extras["write_attempted"] = true },
             distance: { desired == current ? 0 : levelDistance(from: $0.text, to: target) })
         if desired == current {
             guard case .reached(let reading) = result, reading.raw == raw, reading.text == display,
@@ -112,6 +113,7 @@ extension AccessibilityChannel {
                 extras["neighbouring_levels"] = pair
                 return unverified(.readbackMismatch, "The send stepped between " + pair.joined(separator: " and ") + " dB.")
             }
+            extras["level_stop"] = stop ?? "level_readback"
             return unverified(.readbackMismatch, "The knob did not move on to the requested level.")
         }
         if let observer = sendLevelChangeObserver {

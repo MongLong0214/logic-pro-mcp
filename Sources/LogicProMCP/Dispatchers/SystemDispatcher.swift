@@ -778,6 +778,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 )
             )
         },
+        armKeyAssignment: @Sendable () -> ArmKeyAssignment = { .unassigned },
         midiSplitProject: String? = MIDIKeyCommandSplit.configuredProject,
         midiCommandMapping: [String: UInt8] = MIDIKeyCommandsChannel.mappingTable,
         midiKeyCommandApply: @Sendable (ChannelRouter, MIDIKeyCommandBindingCatalog.Entry) async
@@ -981,7 +982,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             let armTraceID = await startTraceIfEnabled(command: command)
             let keyCode: CGKeyCode
             let modifiers: CGEventFlags
-            switch AccessibilityChannel.resolveArmChord() {
+            switch AccessibilityChannel.armChordForSetup(armKeyAssignment()) {
             case .resolved(let code, let flags):
                 keyCode = code
                 modifiers = flags

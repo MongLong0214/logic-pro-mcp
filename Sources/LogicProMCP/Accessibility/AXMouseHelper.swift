@@ -100,6 +100,9 @@ enum AXMouseHelper {
         /// A denied post is discarded silently, so every route that needs one asks this first and
         /// refuses with `post_event_denied` instead of posting into nothing.
         let canPost: @Sendable () -> Bool
+        /// The key Logic has assigned to its record-enable command. A test runtime that names none has the one
+        /// `setup_arm_key` assigns; `.production` reads Logic's table.
+        let armKeyAssignment: @Sendable () -> ArmKeyAssignment
         /// The check in front of every event; nil in a test runtime that has none.
         let asking: InputGuard?
 
@@ -112,8 +115,12 @@ enum AXMouseHelper {
             prepareMouseClick: (@Sendable (CGPoint, Int64) -> PreparedMouseClick?)? = nil,
             inputSource: KeyCommandInputSource = .unswitched,
             canPost: @escaping @Sendable () -> Bool = { true },
+            armKeyAssignment: @escaping @Sendable () -> ArmKeyAssignment = {
+                .chord(AccessibilityChannel.defaultArmKeyCode, AccessibilityChannel.defaultArmModifiers)
+            },
             asking: InputGuard? = nil
         ) {
+            self.armKeyAssignment = armKeyAssignment
             self.asking = asking
             self.canPost = canPost
             self.inputSource = inputSource
@@ -207,6 +214,7 @@ enum AXMouseHelper {
                 },
                 inputSource: base.inputSource,
                 canPost: base.canPost,
+                armKeyAssignment: base.armKeyAssignment,
                 asking: asking)
         }
 
@@ -305,7 +313,8 @@ enum AXMouseHelper {
                              postUp: { up.post(tap: .cghidEventTap); return true })
             },
             inputSource: .production,
-            canPost: { CGPreflightPostEventAccess() }
+            canPost: { CGPreflightPostEventAccess() },
+            armKeyAssignment: ArmKeyAssignment.production
         )
     }
 
