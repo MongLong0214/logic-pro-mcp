@@ -331,13 +331,15 @@ extension AccessibilityChannel {
               retainedTrackBindings: [AXTrackBinding.Binding]? = nil,
               restorationBaseline: HeldSelectionAssociation? = nil,
               retainedMixerSource: AXMixerStripBinding.Binding? = nil,
-              requiresFrontmost: Bool = true, stackScroll: StackSelection? = nil) {
+              requiresFrontmost: Bool = true, stackScroll: StackSelection? = nil,
+              entryRefused: (String) -> Void = { _ in }) {
             // The existing foreground AX probe requires this CLI process's
             // window-server connection; a missing/foreign PID still refuses.
             _ = logic.onScreenWindowList()
             var step = "window"
             func at(_ next: String) -> Bool { step = next; return true }
             func refuse() {
+                entryRefused(step)
                 // For the log only: it must not read Help, which can move the focus.
                 let outer = AXHelpers.HelpReadGuard.current
                 AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { outer?.stopped == true })) {
@@ -383,7 +385,8 @@ extension AccessibilityChannel {
                   let entry = Self.entryMixer(focus: focus, window: window, railPath: railPath,
                     allowsMixerGroupEntry: allowsMixerGroupEntry,
                     logic: logic, allowsSelectedChildRailEntry: allowsSelectedChildRailEntry,
-                    retainedHeaderFocus: retainedHeaderFocus, retainedMixer: retainedMixerSource?.mixer) else { refuse(); return nil }
+                    retainedHeaderFocus: retainedHeaderFocus, retainedMixer: retainedMixerSource?.mixer,
+                    enteringGroup: { step = "entry_mixer_group" }) else { refuse(); return nil }
             let mixer = entry.mixer
             guard at("mixer_strips"), let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: logic.ax),
                   entry.groupPath != nil || enumeration.strips.filter({ CFEqual($0, focus) }).count == 1
@@ -443,18 +446,19 @@ extension AccessibilityChannel {
                 // A passive rail focus is never a fallback focus/strip pair.
                 // This entry needs this exact Mixer's actual held relationship.
                 guard case .observed(let child) = selectedChildRead() else {
+                    entryRefused("entry_selected_child")
                     Log.info("association_refusal reason=unverified_relationship step=entry_selected_child", subsystem: "ax")
                     return nil
                 }
                 originalSelectedChild = child; expectedSelectedChild = child
             }
             entryCheckpoint = "entry_selection"
-            guard permitsRead() else { return nil }
+            guard permitsRead() else { entryRefused(entryCheckpoint ?? "entry_selection"); return nil }
             entryCheckpoint = nil
             let selection = kAXSelectedChildrenAttribute as String
             guard AXHelpers.isAttributeSettable(rail, selection, runtime: logic.ax) == true
                 || (allowsMixerGroupEntry && AXHelpers.isAttributeSettable(mixer, selection, runtime: logic.ax) == true)
-            else { return nil }
+            else { entryRefused("entry_settable"); return nil }
         }
 
         private static func entryMixer(focus: AXUIElement, window: AXUIElement,
@@ -462,10 +466,11 @@ extension AccessibilityChannel {
                                        logic: AXLogicProElements.Runtime,
                                        allowsSelectedChildRailEntry: Bool,
                                        retainedHeaderFocus: OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus?,
-                                       retainedMixer: AXUIElement?) -> (mixer: AXUIElement, groupPath: [AXUIElement]?)? {
+                                       retainedMixer: AXUIElement?, enteringGroup: () -> Void) -> (mixer: AXUIElement, groupPath: [AXUIElement]?)? {
             guard allowsSelectedChildRailEntry,
                   railPath.contains(where: { CFEqual($0, focus) }) || retainedHeaderFocus != nil else {
                 if allowsMixerGroupEntry, AXHelpers.getRole(focus, runtime: logic.ax) == kAXGroupRole as String {
+                    enteringGroup()
                     // The legacy enumeration returns *all* children when none are layout
                     // items. A focused Mixer pane or toolbar would become a fake strip.
                     // Bind the area instead, without asking for focus-moving Help.

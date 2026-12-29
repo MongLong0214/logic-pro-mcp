@@ -1010,16 +1010,28 @@ extension AccessibilityChannel {
         }
     }
 
+    // A Send redraw can interrupt either checkbox read. Repeat the whole
+    // observation in the held window once, never a positive Play or Record.
+    static func routingTransportStopped(playing: Bool?, recording: Bool?,
+                                        retryIn window: AXUIElement?, runtime: AXLogicProElements.Runtime) -> Bool? {
+        if let playing, let recording { return !playing && !recording }
+        guard let window else { return nil }
+        if playing == true || recording == true { return false }
+        guard let activity = try? AXLogicProElements.observedTransportActivity(in: window, runtime: runtime,
+            checking: { try SessionPopulationObservation.requireOwnedAcquisition() }) else { return nil }
+        return !activity.isPlaying && !activity.isRecording
+    }
+
     /// Shares the exact owned reader; wire receipt decoding never supplies graph identity.
     static func getOutputObservation(runtime: AXLogicProElements.Runtime, sendOrdinal: Int? = nil,
                                      timing: OutputAssignmentTiming? = nil,
-                                     observingSendMode: Bool = false,
+                                     afterSendChange: Bool = false, observingSendMode: Bool = false,
                                      requiringSendMode: Bool = true,
                                      requiringOriginalSendControl: AXLogicProElements.AssignedSendMenuControl? = nil,
                                      readingOriginalScope: HeldSelectionAssociation? = nil,
                                      observingPopupFocus: @escaping @Sendable ((@Sendable () -> Bool)?) -> Void = { _ in }) async -> CheckedOutputReading {
         await getCheckedRoutingDestination(params: [:], sendOrdinal: sendOrdinal, runtime: runtime, timing: timing,
-            observingPopupFocus: observingPopupFocus, observingSendMode: observingSendMode,
+            observingPopupFocus: observingPopupFocus, afterSendChange: afterSendChange, observingSendMode: observingSendMode,
             requiringSendMode: requiringSendMode, requiringOriginalSendControl: requiringOriginalSendControl,
             readingOriginalScope: readingOriginalScope)
     }
@@ -1031,7 +1043,7 @@ extension AccessibilityChannel {
         restoringMixerGeometry: HeldSelectionAssociation.MixerViewportGeometry? = nil,
         observingPopupFocus: @escaping @Sendable ((@Sendable () -> Bool)?) -> Void = { _ in },
         observingRenewedFocus: @escaping @Sendable (HeldSelectionAssociation) -> Void = { _ in },
-        sendReplacement: SendReplacement? = nil, observingSendMode: Bool = false,
+        sendReplacement: SendReplacement? = nil, afterSendChange: Bool = false, observingSendMode: Bool = false,
         requiringSendMode: Bool = true,
         requiringOriginalSendControl: AXLogicProElements.AssignedSendMenuControl? = nil,
         requiringOriginalInputControl: AXMixerInputSlotBinding? = nil,
@@ -1242,11 +1254,14 @@ extension AccessibilityChannel {
         guard !AXLogicProElements.dialogPresenceReason(runtime: runtime).isBlocked else {
             return refuse(.readbackUnavailable, "Cannot acquire an output menu: the modal guard found a blocking or unreadable dialog state.")
         }
-        guard let playing = AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime),
-              let recording = AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime) else {
+        let playing = AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime)
+        let recording = playing == nil && !afterSendChange ? nil
+            : AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportRecordControl, runtime: runtime)
+        guard let stopped = routingTransportStopped(playing: playing, recording: recording,
+            retryIn: afterSendChange ? physical.window : nil, runtime: runtime) else {
             return refuse(.transportStateUnknown, "Play and Record must read before menu acquisition.")
         }
-        guard !playing, !recording else { return refuse(.unsupportedState, "Output-menu acquisition requires stopped transport.") }
+        guard stopped else { return refuse(.unsupportedState, "Output-menu acquisition requires stopped transport.") }
         let routingTransport = HeldRoutingReadTransport.capture(window: physical.window, runtime: runtime)
         @Sendable func transportStillStopped() -> Bool {
             if let routingTransport { return routingTransport.stillStopped(runtime: runtime) }
@@ -3077,12 +3092,14 @@ extension AccessibilityChannel {
                 // may use its actual checked receiver headers as discovery hints.
                 // Complete census, viewport inverse and final source custody
                 // still decide whether that return can be published.
+                var renewalStep: String?
                 let renewal = await renewSourceThroughOriginalHeader(originalPair, original: physical,
                     runtime: runtime, selectedHeaderRequired: false,
                     sourceDisposition: originalCount == 0 ? .retiredOriginal : .survivingOriginal,
                     restoringMixerGeometry: sendMixerGeometry,
                     addedStrips: auxExpected ? 1 : 0,
-                    observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders ?? [])
+                    observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders ?? [],
+                    sendEntryRefused: { renewalStep = $0 })
                 var uiEffects = Self.uiEffects(of: renewal.effects, mixerBefore: sendMixerGeometry)
                 if auxExpected, renewal.effects.restoration == "restored" {
                     uiEffects["restoration"] = "not_restored"
@@ -3090,7 +3107,8 @@ extension AccessibilityChannel {
                 }
                 extras["ui_effects"] = uiEffects
                 guard let source = renewal.source, source.permits(runtime: runtime) else {
-                    return uncertain("The retired source did not renew through its exact original header with a verified inverse.")
+                    return uncertain("The retired source did not renew through its exact original header with a verified inverse.",
+                        checkpoint: renewalStep ?? (renewal.source == nil ? "association_inverse" : "source_custody"))
                 }
                 let renewedOwner = source.pair.strip
                 var verifiedPopulation: [AXUIElement]?
@@ -3140,7 +3158,7 @@ extension AccessibilityChannel {
                 // its census ordinal is only the already proved footprint coordinate.
                 let after = await AXMixerStripBinding.$current.withValue(renewedOwner) {
                     await getOutputObservation(runtime: runtime, sendOrdinal: renewed.control.ordinal, timing: timing,
-                        observingSendMode: request.modeChange != nil,
+                        afterSendChange: true, observingSendMode: request.modeChange != nil,
                         requiringOriginalSendControl: multipleSends ? renewed.control : nil,
                         readingOriginalScope: source.observation)
                 }
@@ -3263,7 +3281,7 @@ extension AccessibilityChannel {
                     checkpoint: "created_aux_absent")
             }
             let after = await getOutputObservation(runtime: runtime, sendOrdinal: sendOrdinal, timing: timing,
-                observingSendMode: request.modeChange != nil, readingOriginalScope: readingOriginalScope)
+                afterSendChange: true, observingSendMode: request.modeChange != nil, readingOriginalScope: readingOriginalScope)
             if let data = after.result.message.data(using: .utf8), let receipt = try? JSONSerialization.jsonObject(with: data) {
                 extras["after_acquisition"] = receipt
             }
