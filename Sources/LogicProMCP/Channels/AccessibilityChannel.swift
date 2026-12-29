@@ -647,7 +647,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         return .init(name: name, isStackHeader: state.isStackHeader, collapsed: state.collapsed)
                     }
                     if rows.count == candidate.originalHeaders.count,
-                       SavedTrackRail.read(document: candidate.document, window: window, ax: runtime.logicRuntime.ax,
+                       SavedTrackRail.read(document: candidate.document, window: candidate.window, ax: runtime.logicRuntime.ax,
                                            reader: fileReader, live: rows) != nil { permitsExpansion = false }
                 }
                 if permitsExpansion {
