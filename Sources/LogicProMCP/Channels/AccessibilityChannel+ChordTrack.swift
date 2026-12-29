@@ -877,10 +877,11 @@ extension AccessibilityChannel {
                     let deadline = Date().addingTimeInterval(ControlBarDisplayMode.positionComponentsTimeout)
                     let interval = ControlBarDisplayMode.positionComponentsPollInterval
                     for _ in 0...Int(ControlBarDisplayMode.positionComponentsTimeout / interval) {
-                        guard !Task.isCancelled, sameWindow(), Date() < deadline else { break }
+                        guard !AXHelpers.controlLookupStopped, sameWindow() else { break }
+                        let last = Date() >= deadline
                         observed = drive.position()
-                        if observed != nil { break }
-                        await sleep(UInt64(interval * 1_000_000_000))
+                        if observed != nil || last { break }
+                        if Date() < deadline { await sleep(UInt64(interval * 1_000_000_000)) }
                     }
                 }
             }

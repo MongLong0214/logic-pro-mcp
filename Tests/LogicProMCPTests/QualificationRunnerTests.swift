@@ -2911,6 +2911,21 @@ struct QualificationRunnerTests {
         #expect(QualificationTransport.observedPlayheadPosition(raw) ?? "nil" == expected)
     }
 
+    @Test func slowPartialPositionStillGetsAFinalRead() {
+        let transport = QualificationTransport(uiObserver: unchangedUIForTests)
+        var reads = 0
+        let position = transport.awaitFourComponentPosition {
+            reads += 1
+            if reads == 1 {
+                Thread.sleep(forTimeInterval: ControlBarDisplayMode.positionComponentsTimeout + 0.05)
+                return nil
+            }
+            return "2.1.1.1"
+        }
+        #expect(position == "2.1.1.1")
+        #expect(reads == 2)
+    }
+
     @Test func theSeekRequestForAnOriginIsItsExactFourComponents() {
         #expect(QualificationTransport.gotoPositionRequest(for: "1.2.2.120") == "1.2.2.120")
         #expect(QualificationTransport.gotoPositionRequest(for: "1.2") == nil)

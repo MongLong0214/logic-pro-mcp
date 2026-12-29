@@ -3,10 +3,8 @@ import Foundation
 /// A bounded wait for a value to become readable after a write.
 ///
 /// It replaces a fixed sleep placed in front of a readback: the check runs at once, and the wait
-/// is spent only while the check still fails. The bound is the one the old sleep had, so a value
-/// that never arrives costs what it cost before and is reported as not arrived (`false`), never as
-/// arrived. The check, not this helper, decides what counts as the expected value, so a caller
-/// keeps its independent readback.
+/// is spent only while the check still fails. A check that starts before the bound and finishes
+/// after it can cost one more reading. Only a check begun at or after the bound is final.
 enum ReadbackPoll {
     /// Runs `check` now. While it returns false and less than `bound` microseconds of wall time
     /// have passed, sleeps up to `step` and runs it again. Returns true when `check` passes, false
@@ -28,15 +26,22 @@ enum ReadbackPoll {
     ) -> Bool {
         let start = now()
         let boundSeconds = Double(bound) / 1_000_000
+        var last = bound == 0
         while true {
             if check() {
                 if !confirm { return true }
                 sleep(step)
+                last = now() - start >= boundSeconds
                 if check() { return true }
             }
+            if last { return false }
             let remaining = boundSeconds - (now() - start)
-            if remaining <= 0 { return false }
-            sleep(min(step, UInt32((remaining * 1_000_000).rounded(.up))))
+            if remaining > 0 {
+                sleep(min(step, UInt32((remaining * 1_000_000).rounded(.up))))
+            } else if AXHelpers.controlLookupStopped {
+                return false
+            }
+            last = now() - start >= boundSeconds
         }
     }
 }

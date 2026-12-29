@@ -1972,6 +1972,13 @@ struct Issue965HeldSelectionAssociationTests {
                 }
                 return true
             }
+            f.routingChildrenResult = { element in
+                guard profile == "owned", CFEqual(element, view), !probe.injected,
+                      !b.makeAXRuntime().children(view).isEmpty else { return nil }
+                probe.injected = true
+                Thread.sleep(forTimeInterval: 1.55) // The first empty menu read outlasts the open wait.
+                return .success([])
+            }
             f.routingAction = { element, action in
                 if CFEqual(element, view), action == kAXPressAction as String { b.setChildren(view, [root]); return true }
                 if CFEqual(element, root), action == kAXCancelAction as String { b.setChildren(view, []); return true }
@@ -1992,6 +1999,7 @@ struct Issue965HeldSelectionAssociationTests {
                 #expect(f.selections.count == 2, "Foreign geometry must refuse before any renewal selection")
             }
             let positive = ["owned", "stable_frames", "stable_recovery_frames"].contains(profile)
+            if profile == "owned" { #expect(probe.injected) }
             if positive || profile == "ack_only" { #expect(probe.leaves == 2 && probe.writes == 1) }
             else { #expect(probe.writes == 0) }
             if profile == "unread_geometry" { #expect(probe.injected, "Reach the actual deciding native geometry read") }

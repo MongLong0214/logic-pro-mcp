@@ -2826,16 +2826,14 @@ extension AccessibilityChannel {
         // track 2 was named "Pending1600", in 3 of 3 trials.
         // During a presentation change Logic can briefly omit AXFocusedUIElement.
         // Classify the next reading before testing for persistent unnamed Tracks focus.
-        let localDeadline = ContinuousClock.now + .milliseconds(100)
-        let focusDeadline = min(localDeadline, OperationTraceContext.current?.deadline ?? localDeadline)
         var selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
-        if selectionFocus == .unreadable(.focusedElement), !AXHelpers.controlLookupStopped,
-           ContinuousClock.now + .milliseconds(20) < focusDeadline {
-            try? await Task.sleep(for: .milliseconds(20))
-            guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
-            if ContinuousClock.now < focusDeadline {
-                selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
+        if selectionFocus == .unreadable(.focusedElement), !AXHelpers.controlLookupStopped {
+            // Give Logic 20 ms after the read when possible. Only the request can cut off the retry.
+            if OperationTraceContext.current?.deadline.map({ ContinuousClock.now + .milliseconds(20) < $0 }) ?? true {
+                try? await Task.sleep(for: .milliseconds(20))
             }
+            guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
+            selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
         }
         if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection",
                                                   sendsNoKey: true, initialFocus: selectionFocus),

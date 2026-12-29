@@ -752,6 +752,7 @@ struct Issue291OwnedCurrentOutputTests {
                 }) else { return windows }
                 probe.postPressCGReads += 1
                 guard probe.postPressCGReads == 1 else { return windows }
+                Thread.sleep(forTimeInterval: 0.12) // Longer than the 100 ms popup wait.
                 return windows.filter {
                     ($0[kCGWindowLayer as String] as? NSNumber)?.intValue
                         != LogicOnScreenWindows.popupMenuLevel

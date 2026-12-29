@@ -2519,11 +2519,13 @@ extension AccessibilityChannel {
                 var roots: [AXUIElement]?
                 let openDeadline = ContinuousClock.now.advanced(by: .milliseconds(timing.popupOpenTimeoutMs))
                 repeat {
+                    let last = ContinuousClock.now >= openDeadline
                     guard scopeHeld() else { recoveryStage = name + "_root_scope"; return false }
                     roots = childMenus(view)
                     if roots?.count == 1 { break }
                     guard roots?.isEmpty == true else { recoveryStage = name + "_root_ownership"; return false }
-                    guard ContinuousClock.now < openDeadline else { recoveryStage = name + "_root_timeout"; return false }
+                    guard !last, !AXHelpers.controlLookupStopped else { recoveryStage = name + "_root_timeout"; return false }
+                    if ContinuousClock.now >= openDeadline { continue }
                     do { try await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) } catch { return false }
                 } while true
                 guard let roots, roots.count == 1, let root = roots.first else { return false }
@@ -2549,9 +2551,11 @@ extension AccessibilityChannel {
                 recoveryStage = name + "_closed_root"
                 let closeDeadline = ContinuousClock.now.advanced(by: .milliseconds(timing.popupCloseTimeoutMs))
                 repeat {
+                    let last = ContinuousClock.now >= closeDeadline
                     guard scopeHeld() else { return false }
                     if childMenus(view)?.isEmpty == true { break }
-                    guard ContinuousClock.now < closeDeadline else { await cancelOwnedRoot(root); return false }
+                    guard !last, !AXHelpers.controlLookupStopped else { await cancelOwnedRoot(root); return false }
+                    if ContinuousClock.now >= closeDeadline { continue }
                     do { try await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) } catch { return false }
                 } while true
                 guard childMenus(view)?.isEmpty == true, scopeHeld() else { return false }

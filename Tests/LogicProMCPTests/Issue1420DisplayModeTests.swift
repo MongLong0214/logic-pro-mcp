@@ -559,6 +559,7 @@ func testDisplayModeCancelFallbackRequiresTheCheckedPressToCloseTheMenu(_ fault:
         in: fixture.popup, window: fixture.window, runtime: runtime,
         currentOwner: {
             ownerReads += 1
+            if ownerReads == 1 { Thread.sleep(forTimeInterval: ControlBarDisplayMode.modeConfirmationTimeout + 0.05) }
             return (fixture.window, ownerReads == 1 ? foreign : fixture.popup)
         })
 

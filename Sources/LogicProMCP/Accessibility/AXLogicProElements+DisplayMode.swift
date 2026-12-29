@@ -361,7 +361,8 @@ enum ControlBarDisplayMode {
             // locator or act through the replacement. A changed window refuses immediately and a
             // popup that does not settle back to the leased control still refuses at the deadline.
             let deadline = Date().addingTimeInterval(modeConfirmationTimeout)
-            repeat {
+            while true {
+                let last = Date() >= deadline
                 guard let current = currentOwner() else { return "display_mode_window_changed" }
                 guard CFEqual(current.0, window), CFEqual(current.0, lease.window) else {
                     return "display_mode_window_changed"
@@ -370,11 +371,10 @@ enum ControlBarDisplayMode {
                    CFEqual(currentPopup, popup), CFEqual(currentPopup, lease.popup) {
                     return nil
                 }
+                if last { return "display_mode_popup_changed" }
                 let remaining = deadline.timeIntervalSinceNow
-                guard remaining > 0 else { break }
-                Thread.sleep(forTimeInterval: min(modeConfirmationPollInterval, remaining))
-            } while Date() < deadline
-            return "display_mode_popup_changed"
+                if remaining > 0 { Thread.sleep(forTimeInterval: min(modeConfirmationPollInterval, remaining)) }
+            }
         }
         return nil
     }

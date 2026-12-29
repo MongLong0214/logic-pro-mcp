@@ -134,6 +134,65 @@ struct PollNotSleepVerifiedWritesTests {
         #expect(ok)
     }
 
+    @Test(arguments: [false, true])
+    func slowMissStillGetsAFinalRead(confirm: Bool) {
+        let clock = FakeClock()
+        var reads = 0
+        let ok = ReadbackPoll.until(bound: 20_000, now: { clock.now }, sleep: clock.sleep, confirm: confirm) {
+            reads += 1
+            if reads == 1 { clock.now += 0.03 }
+            return reads > 1
+        }
+        #expect(ok)
+        #expect(reads == (confirm ? 3 : 2))
+        let expectedSleeps: [UInt32] = confirm ? [5_000] : []
+        #expect(clock.slept == expectedSleeps)
+    }
+
+    @Test(arguments: [false, true])
+    func slowMixerReadStillGetsASecondLook(popup: Bool) async {
+        let missed = SagaAbandonFlag()
+        @Sendable func ready() -> Bool {
+            if missed.value { return true }
+            Thread.sleep(forTimeInterval: 0.02)
+            missed.set(true)
+            return false
+        }
+        if popup {
+            let value: Int? = await AccessibilityChannel.poll(0.01, every: 0.005) { ready() ? 1 : nil }
+            #expect(value == 1)
+        } else {
+            let landed = await AccessibilityChannel.waitForEffect(0.01, ready)
+            #expect(landed)
+        }
+    }
+
+    @Test func aLateTransientStillNeedsConfirmation() {
+        let clock = FakeClock()
+        var reads = 0
+        let ok = ReadbackPoll.until(bound: 20_000, now: { clock.now }, sleep: clock.sleep) {
+            reads += 1
+            if reads == 1 { clock.now += 0.03 }
+            return reads == 2
+        }
+        #expect(!ok)
+        #expect(reads == 3)
+        #expect(clock.slept == [5_000])
+    }
+
+    @Test func slowPersistentMissCostsOneMoreRead() {
+        let clock = FakeClock()
+        var reads = 0
+        let ok = ReadbackPoll.until(bound: 20_000, now: { clock.now }, sleep: clock.sleep) {
+            reads += 1
+            clock.now += 0.03
+            return false
+        }
+        #expect(!ok)
+        #expect(reads == 2)
+        #expect(clock.slept.isEmpty)
+    }
+
     @Test("transport.play reads at once and does not sleep when the state is already there")
     func playLandsEarly() async {
         let router = ChannelRouter()

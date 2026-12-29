@@ -10,12 +10,15 @@ extension AccessibilityChannel {
 
     /// Looks until `read` answers or `seconds` are over. The first look is immediate.
     static func poll<T>(_ seconds: Double, every step: Double, _ read: () -> T?) async -> T? {
-        let deadline = Date().addingTimeInterval(seconds)
-        while true {
+        let deadline = ContinuousClock.now + .seconds(seconds)
+        var last = seconds <= 0
+        repeat {
             if let found = read() { return found }
-            guard Date() < deadline, !Task.isCancelled else { return nil }
-            try? await Task.sleep(for: .seconds(step))
-        }
+            guard !last, !Task.isCancelled else { return nil }
+            if ContinuousClock.now < deadline { try? await Task.sleep(for: .seconds(step)) }
+            last = ContinuousClock.now >= deadline
+        } while !Task.isCancelled
+        return nil
     }
 
     /// One pop-up menu of Logic, opened by AXPress on the control it belongs to and closed on the menu itself.

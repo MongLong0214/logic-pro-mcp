@@ -378,6 +378,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var frontPID: pid_t?
     var focusErrors: [AXError] = []
     var missingFocusReads = 0
+    var missingFocusDelay: TimeInterval = 0
     /// The Tracks area above the regions. A focus write on it lands unless `tracksGroupTakesFocus` is off.
     var tracksGroup: AXUIElement?
     var tracksGroupTakesFocus = true
@@ -389,6 +390,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
                 if cancelAttempted && unreadMenuRole, CFEqual(element, b.element(1_602_000)),
                    attribute == kAXRoleAttribute as String { return .some(nil) }
                 if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String, missingFocusReads > 0 {
+                    if missingFocusDelay > 0 { Thread.sleep(forTimeInterval: missingFocusDelay) }
                     missingFocusReads -= 1
                     return .some(nil)
                 }
@@ -599,12 +601,25 @@ struct Issue1600TrackSelectLogic13Tests {
         }
     }
 
-    @Test func selectionClassifiesTheSecondFocusReading() async {
+    @Test(arguments: [0.0, 0.12])
+    func selectionClassifiesTheSecondFocusReading(_ delay: Double) async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
         f.missingFocusReads = 1
+        f.missingFocusDelay = delay
         let result = await f.publicSelect(0)
         #expect(channelResultIsVerified(result))
         #expect(await f.verify(0) == .verified)
+    }
+
+    @Test func stoppedFocusSearchDoesNotRetry() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.missingFocusReads = 2
+        let context = OperationTraceContext(mutationGateAcquired: true,
+            cancellationRequested: { f.missingFocusReads < 2 })
+        let result = await OperationTraceContext.$current.withValue(context) { await f.publicSelect(0) }
+        #expect(!channelResultIsVerified(result))
+        #expect(f.missingFocusReads == 1)
+        #expect(f.events.isEmpty)
     }
 
     @Test(arguments: [0, 8, 60])

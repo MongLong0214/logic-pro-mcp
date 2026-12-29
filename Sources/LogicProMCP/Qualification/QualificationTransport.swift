@@ -4618,16 +4618,22 @@ struct QualificationTransport: Sendable {
     private func awaitFourComponentPosition(
         _ session: QualificationSubprocessSession, nextID: inout Int, phase: String
     ) throws -> String? {
-        let deadline = Date().addingTimeInterval(ControlBarDisplayMode.positionComponentsTimeout)
-        var attempts = 0
-        while true {
+        try awaitFourComponentPosition {
             let read = try observedTransportPosition(session, id: nextID, phase: phase)
             nextID += read.spent
-            if let position = Self.observedPlayheadPosition(read.raw) { return position }
-            attempts += 1
-            guard attempts < 40, Date() < deadline else { return nil }
-            uiSettleSleep(ControlBarDisplayMode.positionComponentsPollInterval)
+            return Self.observedPlayheadPosition(read.raw)
         }
+    }
+
+    func awaitFourComponentPosition(read: () throws -> String?) rethrows -> String? {
+        let deadline = Date().addingTimeInterval(ControlBarDisplayMode.positionComponentsTimeout)
+        for attempt in 1...40 {
+            let last = attempt == 40 || Date() >= deadline
+            if let position = try read() { return position }
+            if last { break }
+            if Date() < deadline { uiSettleSleep(ControlBarDisplayMode.positionComponentsPollInterval) }
+        }
+        return nil
     }
 
     /// The four-component origin a cycle starts from, read in Beats. Not read: nothing is moved.

@@ -2206,12 +2206,15 @@ extension AccessibilityChannel {
             var after: Bool?
             let end = ContinuousClock.now.advanced(by: .milliseconds(mixerRevealPollTimeoutMs))
             repeat {
+                let last = ContinuousClock.now >= end
                 guard owned() else { return refused() }
                 after = mixerVisibility(in: window, runtime: runtime)
                 guard owned() else { return refused() }
-                if after == desired || !attempted { break }
-                do { try await Task.sleep(for: .milliseconds(100)) } catch { return refused() }
-            } while ContinuousClock.now < end
+                if after == desired || last || !attempted { break }
+                if ContinuousClock.now < end {
+                    do { try await Task.sleep(for: .milliseconds(100)) } catch { return refused() }
+                }
+            } while !AXHelpers.controlLookupStopped
             let verified = after == desired
             return mixerVisibilityResult(desired, before: before, after: after, attempted: attempted,
                 verified: verified, reason: verified ? nil : "mixer_visibility_unverified")

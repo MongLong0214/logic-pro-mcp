@@ -1652,7 +1652,6 @@ extension AccessibilityChannel {
         #endif
         if case .success = press { extras["popup_press_succeeded"] = true }
         else { extras["popup_press_succeeded"] = false }
-        let deadline = Date().addingTimeInterval(Double(timing.popupOpenTimeoutMs) / 1_000)
         defer { observingPopupFocus(nil) }
         if inputBusOnly, sendReplacement == nil, let app, let passiveMixerFocus,
            let popup = NativeOutputReadPopup.read(physical: physical, app: app, pid: pid, runtime: runtime),
@@ -2020,7 +2019,9 @@ extension AccessibilityChannel {
         var acquiredTopLevelPopup: HeldOrdinaryOutputPopup?
         var acquiredMixerChildPopup: HeldMixerChildOutputPopup?
         var pendingMixerChildRoot: AXUIElement?
+        let deadline = ContinuousClock.now + .milliseconds(timing.popupOpenTimeoutMs)
         repeat {
+            let last = ContinuousClock.now >= deadline
             opened = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)
             if let pendingMixerChildRoot {
                 mixerChildAcquisitionDiagnostic.pendingRecheckRead = opened != nil
@@ -2052,17 +2053,19 @@ extension AccessibilityChannel {
                     break
                 }
                 if acquisition.waitingForCG {
-                    guard !Task.isCancelled, Date() < deadline else { break }
+                    guard !last, !AXHelpers.controlLookupStopped else { break }
                     pendingMixerChildRoot = root
-                    if timing.pollIntervalMs > 0 {
+                    if timing.pollIntervalMs > 0, ContinuousClock.now < deadline {
                         try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs))
                     }
                     continue
                 }
             }
-            if opened == nil || !(opened?.isEmpty ?? true) || Task.isCancelled || Date() >= deadline || !sourceOwned() { break }
-            if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
-        } while !Task.isCancelled && Date() < deadline
+            if opened == nil || !(opened?.isEmpty ?? true) || last || AXHelpers.controlLookupStopped || !sourceOwned() { break }
+            if timing.pollIntervalMs > 0, ContinuousClock.now < deadline {
+                try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs))
+            }
+        } while !AXHelpers.controlLookupStopped
         if mixerChildAcquisitionDiagnostic.checkpoint != "not_attempted" {
             extras["output_popup_acquisition"] = mixerChildAcquisitionDiagnostic.snapshot()
         }

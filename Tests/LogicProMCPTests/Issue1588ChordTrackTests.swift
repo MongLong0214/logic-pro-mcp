@@ -136,6 +136,10 @@ private final class ChordFake: @unchecked Sendable {
     func drive() -> AccessibilityChannel.ChordDrive {
         .init(position: { [self] in
             positionReads += 1
+            if displayFault == "slow", !compactDisplay, positionReads == 2 {
+                Thread.sleep(forTimeInterval: ControlBarDisplayMode.positionComponentsTimeout + 0.05)
+                return nil
+            }
             if Task.isCancelled || (startAfterFirstReading && positionReads > 1) { return nil }
             return self.compactDisplay || (self.transportStarted && !self.keys.isEmpty) ? nil : self.position }, move: { [self] next in
             // The real move is a script that types: one input of the call, started only past the real check.
@@ -1122,7 +1126,7 @@ struct Issue1588ChordTrackTests {
         #expect((try #require(body["write_attempted"] as? Bool)))
     }
 
-    @Test(arguments: ["success", "partial", "unsettled", "restore"])
+    @Test(arguments: ["success", "slow", "partial", "unsettled", "restore"])
     func compactPositionNeedsVerifiedDisplayAndCleanup(outcome: String) async throws {
         let fake = ChordFake()
         fake.compactDisplay = true
@@ -1138,7 +1142,7 @@ struct Issue1588ChordTrackTests {
         } else {
             #expect(restored)
         }
-        if outcome == "success" {
+        if outcome == "success" || outcome == "slow" {
             #expect(body["state"] as? String == "A")
         } else if outcome == "restore" {
             #expect(body["state"] as? String == "B")

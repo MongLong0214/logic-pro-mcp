@@ -2979,6 +2979,7 @@ extension Issue965HeldSelectionAssociationTests {
                    CFEqual(element, f.mixer), attribute == kAXSelectedChildrenAttribute as String {
                     injected.set(true)
                     if fault == "gate_loss" { lost.set(true) }
+                    if fault == "retired_child" { Thread.sleep(forTimeInterval: 2.05) }
                     return .success((fault == "retired_child" ? [f.strips[1]] : []) as NSArray)
                 }
                 if CFEqual(element, f.rail), [kAXValueAttribute, kAXSelectedTextAttribute,

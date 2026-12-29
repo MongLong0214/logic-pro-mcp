@@ -1064,6 +1064,7 @@ extension AccessibilityChannel {
         let deadline = ContinuousClock.now + .seconds(2)
         let observation: HeldSelectionAssociation
         while true {
+            let last = ContinuousClock.now >= deadline
             guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return refused("gate") }
             guard originalPair.track.currentIndex() != nil else { return refused("original_header") }
             var step = "entry"
@@ -1074,10 +1075,11 @@ extension AccessibilityChannel {
                 break
             }
             guard sendEntryRefused != nil, ["entry_selected_child", "entry_rail_strip_census", "mixer_strips"].contains(step),
-                  ContinuousClock.now + .milliseconds(40) < deadline,
+                  !last, !AXHelpers.controlLookupStopped,
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return refused(step) }
-            do { try await Task.sleep(for: .milliseconds(40)) } catch { return refused(step) }
-            guard ContinuousClock.now < deadline else { return refused(step) }
+            do { try await Task.sleep(until: min(deadline, ContinuousClock.now + .milliseconds(40)), clock: .continuous) }
+            catch { return refused(step) }
+            guard !AXHelpers.controlLookupStopped else { return refused(step) }
         }
         guard CFEqual(observation.mixer, original.mixer) else { return refused("mixer") }
         guard observation.document.utf8.elementsEqual(original.document.utf8) else { return refused("document") }
