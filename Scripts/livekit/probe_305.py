@@ -253,7 +253,11 @@ def check_render(reading, before, after):
 
 def note_bytes(project, index):
     data, head, _ = audio_source(project)
-    at = head + 80 * (1 + index)
+    at = head + 80
+    for _ in range(index):
+        at += 80
+        if data[at+6] & 127 == 4:  # explicit end marker
+            at += 80
     require(data[at+7] == 0xaa and data[at+5] & 64, "missing fixture note")
     start, length = (struct.unpack_from("<I", data, at+k)[0] for k in (0, 16))
     ref = f"flex_{digest(data)}_{head}_{start}_{digest(data[at:at+80])}"
@@ -275,25 +279,50 @@ def pcm(path):
         return wav.readframes(wav.getnframes())
 
 
-def observe(raw, origin, span):
+def observe(raw, origin, span, others=()):
     """An independent period estimate from rising zero crossings on the made tones."""
     lo, hi = span
-    offset = origin + lo - 1920
-    start, stop = offset * 6, (origin + hi + 1920) * 6
-    require(0 <= start < stop <= len(raw), "missing note margins")
-    s = [int.from_bytes(raw[i:i+3], "little", signed=True) / 8388608 for i in range(start, stop, 6)]
-    active = [i for i, v in enumerate(s) if abs(v) > .005]
-    require(active, "silent note")
-    a, b = active[0], active[-1]+1
-    level = 10*math.log10(sum(v*v for v in s[a:b])/(b-a))
+    require(0 <= origin + lo < origin + hi <= len(raw)//6, "unread: missing note")
+
+    def edge(step):
+        quiet = 0
+        i = origin + (lo + hi)//2
+        while 0 <= i < len(raw)//6:
+            quiet = quiet + 1 if raw[6*i:6*i+6] == bytes(6) else 0
+            if quiet == 48:  # one millisecond silent in both channels
+                return i - step*quiet - origin
+            i += step
+        raise RuntimeError("unread: no bounding silence")
+
+    a, b = edge(-1), edge(1)+1
+    require(not any(u < b and a < v for u, v in others), "unread: another note in island")
+    require(7680 <= hi-lo <= 480000 and a <= lo+960 and hi-960 <= b, "unread: incomplete tone")
+    start, stop = (origin+a)*6, (origin+b)*6
+    s = []
+    for i in range(start, stop, 6):
+        left = int.from_bytes(raw[i:i+3], "little", signed=True)
+        right = int.from_bytes(raw[i+3:i+6], "little", signed=True)
+        if i in (start, stop-6):
+            require(left and right, "single-channel sample outside note")
+        require(abs(left-right) < .0001*8388608, "stereo disagreement")
+        s.append(left/8388608)
+    level = 10*math.log10(sum(v*v for v in s)/(b-a))
     pitches = []
-    for center in range(1920+1680, len(s)-1920-1680+1, 240):
-        crossings = [i - s[i]/(s[i+1]-s[i]) for i in range(center-720, center+719)
-                     if s[i] <= 0 < s[i+1]]
+    for center in range(lo-a+1680, hi-a-1680+1, 240):
+        # Count one rising crossing per excursion, ignoring small recrossings near zero.
+        threshold = max(map(abs, s[center-720:center+720])) * .1
+        crossings = []
+        armed = False
+        for i in range(center-720, center+719):
+            if s[i] < -threshold:
+                armed = True
+            if armed and s[i] <= 0 < s[i+1]:
+                crossings.append(i - s[i]/(s[i+1]-s[i]))
+                armed = False
         require(len(crossings) >= 3, "unclear pitch")
         hz = 48000 * (len(crossings)-1) / (crossings[-1]-crossings[0])
         pitches.append(69 + 12*math.log2(hz/440))
-    return dict(edges=[lo-1920+a, lo-1920+b], db=level, pitch=pitches)
+    return dict(edges=[a, b], db=level, pitch=pitches)
 
 
 def check_gain(before, after, expected):
@@ -301,21 +330,30 @@ def check_gain(before, after, expected):
     require(abs(actual - expected) <= .5, f"gain {actual} dB, expected {expected}")
 
 
-def check_sound(it, name, raw, changed, origin, spans, inverse):
+def check_sound(it, name, raw, changed, origin, spans, inverse, others=((), ()), boundary=None):
     a, b = spans
-    x, y = observe(raw, origin, a), observe(changed, origin, b)
-    left, right = (origin + min(a[0], b[0]))*6, (origin + max(a[1], b[1]))*6
-    same = raw[:left] == changed[:left] and raw[right:] == changed[right:]
+    x = observe(raw, origin, a, others[0])
+    y = observe(changed, origin, b, others[1])
+    old, new = [tuple((origin+i)*6 for i in r["edges"]) for r in (x, y)]
+    first, second = sorted((old, new))
+    same = (raw[:first[0]] == changed[:first[0]] and
+            raw[first[1]:second[0]] == changed[first[1]:second[0]] and
+            raw[max(old[1], new[1]):] == changed[max(old[1], new[1]):])
     it.note(edit=name, inverse=inverse, before=x, after=y, expected_frames=spans, outside_equal=same)
     require(same, "PCM outside note changed")
     if name in ("move", "start", "end"):
+        for pcm_data, (lo, hi), (u, v) in ((changed, old, new), (raw, new, old)):
+            require(not any(pcm_data[lo:min(u, hi)]) and not any(pcm_data[max(lo, v):hi]),
+                    "occupied destination or sound left behind")
         direction = -1 if inverse else 1
         start, end = {"move": (1800, 1800), "start": (1800, 0), "end": (0, -1800)}[name]
+        require(abs(y["edges"][0]-x["edges"][0]-direction*start) <= 480 and
+                abs(y["edges"][1]-x["edges"][1]-direction*end) <= 480, "wrong audible movement")
         require(b[0]-a[0] == direction*start and abs(b[1]-a[1]-direction*end) <= 480,
                 f"unexpected saved movement {spans}")
     for j in (0, 1):
         u, v = x["edges"][j], y["edges"][j]
-        require(max(abs(u-a[j]), abs(v-b[j]), abs(v-u-(b[j]-a[j]))) <= 480,
+        require(abs(v-u-(b[j]-a[j])) <= 480,
                 f"edge {j} {u}->{v}, expected {a[j]}->{b[j]}")
     base, effect = (y, x) if inverse else (x, y)
     p, q = base["pitch"], effect["pitch"]
@@ -334,7 +372,7 @@ def check_sound(it, name, raw, changed, origin, spans, inverse):
         require(max(p)-min(p) <= .15 and abs(q[-1]-q[0]) > .3, "no audible change of boundary")
         idx = next(i for i, v in enumerate(q) if abs(v-q[-1]) < abs(v-q[0]))
         cut = a[0] + 1680 + idx*240
-        require(abs(cut - 1875*25) <= 480, f"boundary at {cut}")
+        require(abs(cut - boundary) <= 480, f"boundary at {cut}")
 
 
 SOUND = {
@@ -346,7 +384,7 @@ SOUND = {
     "drift_in": (0, dict(change=dict(drift_in=.6)), dict(change=dict(drift_in=0))),
     "drift_out": (0, dict(change=dict(drift_out=.6)), dict(change=dict(drift_out=0))),
     "formant": (0, dict(change=dict(formant=50)), dict(change=dict(formant=0))),
-    "split": (1, dict(field="flex_split", tick=40275), dict(field="flex_merge")),
+    "split": (1, dict(field="flex_split"), dict(field="flex_merge")),
 }
 
 
@@ -819,7 +857,7 @@ def run(it, work, fixture, passed, errors):
                           if r.get("flex_analysis_status") == "editor_bound"]
                 item = bound["flex_notes"][index]
                 require(item["saved_note_ref"] == expected, "wrong live note")
-                return item["note_ref"]
+                return item
             finally:
                 call("project.close", path=str(project), saving="no", confirmed=True)
 
@@ -851,6 +889,7 @@ def run(it, work, fixture, passed, errors):
             with attempt(name + "_setup"):
                 ref = refs[index]["note_ref"]
                 require(refs[index]["saved_note_ref"] == note_bytes(src, index)[0], "stale note")
+                boundary = None
                 prior = raw
                 if name != "formant":
                     require(origin is not None, "baseline PCM unavailable")
@@ -862,7 +901,13 @@ def run(it, work, fixture, passed, errors):
                     call("project.offline_edit", source=str(live), destination=str(src), confirmed=True,
                          edits=[dict(field="flex_notes", region="#2", note=2, change=change)
                                 for change in (dict(pitch_by=.18), dict(correction_percent=100))])
-                    ref = acquire(src, index)
+                    item = acquire(src, index)
+                    ref = item["note_ref"]
+                    _, lo, hi = note_bytes(src, index)
+                    tick = item["tick"] + round((hi-lo)/50)
+                    boundary = (tick-region["start_tick"])*25
+                    require(lo < boundary < hi, "split outside saved note")
+                    forward = dict(forward, tick=tick)
                     prior = independent_pcm(src, "corrected")
             if any(e.startswith(name + "_setup ") for e in errors):
                 continue
@@ -872,7 +917,7 @@ def run(it, work, fixture, passed, errors):
                     if inverse:
                         src, current = current, restored
                         require(src.exists() and (name == "formant" or prior is not None), "forward copy or PCM missing")
-                        ref = acquire(src, index)
+                        ref = acquire(src, index)["note_ref"]
                     edit_row = dict({"field": "flex_notes", "region": "#2", "note_ref": ref}, **spec)
                     old = audio_source(src)
                     reply, failed = it.call("project.offline_edit", dict(source=str(src), destination=str(current),
@@ -884,13 +929,13 @@ def run(it, work, fixture, passed, errors):
                         require(not failed and actual == (0 if inverse else .5) and reply.get("state") == "B"
                                 and "timbre" in reply.get("flex_render_unread", ""), f"formant {actual}")
                     else:
-                        def span(project):
-                            _, start, end = note_bytes(project, index)
-                            if name == "split" and project.stem == "split":
-                                end = note_bytes(project, index+1)[2]
-                            return start, end
+                        def layout(project):
+                            pair = name == "split" and project == work / "split.logicx"
+                            notes = [note_bytes(project, j)[1:] for j in range(4 if pair else 3)]
+                            last = index + int(pair)
+                            return (notes[index][0], notes[last][1]), notes[:index] + notes[last+1:]
 
-                        spans = span(src), span(current)
+                        spans, others = zip(layout(src), layout(current))
                         before_pcm, prior = prior, None
                         actual = independent_pcm(current, point)
                         prior = actual
@@ -905,7 +950,7 @@ def run(it, work, fixture, passed, errors):
                                     passed.add("wrong_expectation")
                                 else:
                                     raise RuntimeError("accepted +6 dB for a -6 dB bounce")
-                        check_sound(it, name, before_pcm, actual, origin, spans, inverse)
+                        check_sound(it, name, before_pcm, actual, origin, spans, inverse, others, boundary)
                         require(not failed and reply.get("verified") and reply.get("state") == "A"
                                 and reply.get("flex_render"), f"no render proof {reply.get('flex_render_unread', reply.get('hint'))}")
                     passed.add(point)

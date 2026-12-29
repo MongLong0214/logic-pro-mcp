@@ -489,6 +489,31 @@ extension FlexPitchAnalysisTests {
         #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, other) }
     }
 
+    @Test func soundExtendsFortyMillisecondsPastSavedMarkers() throws {
+        let span = 4800..<16800
+        func extended(_ range: Range<Int>, gain: Double = 0) -> FlexNoteSound.Audio {
+            signal((range.lowerBound - 1920)..<(range.upperBound + 1920), gain: gain)
+        }
+        let original = extended(span), quieter = extended(span, gain: -6)
+        let gain = FlexNoteSound(before: span, after: span, change: .gain(-6))
+        let result = try #require(try gain.compare(original, quieter))
+        #expect(result["before_frames"] as? [Int] == [2880, 18720])
+        for edited in [6600..<18600, 6600..<16800, 4800..<15000] {
+            let timing = FlexNoteSound(before: span, after: edited, change: .timing)
+            #expect(try timing.compare(original, extended(edited)) != nil)
+        }
+
+        var right = quieter.right
+        right[18720] = 1.0 / 8388608
+        let spill = FlexNoteSound.Audio(left: quieter.left, right: right, region: 0)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try gain.compare(original, spill) }
+        let shared = FlexNoteSound(before: span, after: span, change: .gain(-6),
+                                   othersBefore: [17000..<18000])
+        #expect(try shared.compare(original, quieter) == nil)
+        let unbounded = signal(0..<18720)
+        #expect(try gain.compare(unbounded, quieter) == nil)
+    }
+
     @Test func timingRejectsDuplicateAndOccupiedDestination() throws {
         let a = 2400..<12000, b = 50400..<60000
         let moved = signal(b)
@@ -500,6 +525,10 @@ extension FlexPitchAnalysisTests {
         let both = FlexNoteSound.Audio(left: mixed, right: mixed, region: 0)
         let plan = FlexNoteSound(before: a, after: b, change: .timing)
         #expect(try plan.compare(original, moved) != nil)
+        var gap = moved.right
+        gap[24000] = -Float.zero
+        let changedGap = FlexNoteSound.Audio(left: moved.left, right: gap, region: 0)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(original, changedGap) }
         #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(original, both) }
         #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(both, moved) }
     }
