@@ -428,7 +428,10 @@ enum SetupDoctor {
             runtime: runtime,
             approvals: approvals
         )
-        let (clientProfile, clientProfileBasis) = selectedClientProfile(
+        let (clientProfile, clientProfileBasis) = client.map { measured in
+            let profile = ClientProfile.allCases.first { DoctorClient(name: $0.rawValue).name == measured.name && measured.name != "unknown" }
+            return (profile ?? .custom, "initialize")
+        } ?? selectedClientProfile(
             arguments: arguments,
             runtime: runtime,
             claudeRegistration: claudeRegistration

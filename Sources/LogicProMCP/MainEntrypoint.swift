@@ -840,7 +840,7 @@ enum MainEntrypoint {
                                                Count the descendants of the main window with that
                                                role and print JSON; exit. Observation only.
                                                Observation only: it selects nothing and writes nothing.
-          LogicProMCP doctor [--json] [--verbose|--quiet] [--check-updates] [--strict] [--profile <core|mixer|keycmd|legacy-scripter|full>] [--client <claude-code|claude-desktop|cursor|vscode|terminal|custom>]
+          LogicProMCP doctor [--json|--report] [--verbose|--quiet] [--check-updates] [--strict] [--profile <core|mixer|keycmd|legacy-scripter|full>] [--client <claude-code|claude-desktop|cursor|vscode|codex|windsurf|zed|terminal|custom>]
                                                Print a diagnostic report and exit
           LogicProMCP lifecycle <install|update|uninstall> [--json]
                                                Print a read-only lifecycle plan and exit

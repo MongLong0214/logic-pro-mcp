@@ -15,6 +15,7 @@ extension SetupDoctor {
         case claudeCode = "claude-code"
         case claudeDesktop = "claude-desktop"
         case cursor
+        case codex, windsurf, zed
         case vscode
         case terminal
         case custom
@@ -196,6 +197,9 @@ extension SetupDoctor {
         switch context {
         case "claude_code": return (.claudeCode, "launch_context")
         case "claude_desktop": return (.claudeDesktop, "launch_context")
+        case "codex": return (.codex, "launch_context")
+        case "windsurf": return (.windsurf, "launch_context")
+        case "zed": return (.zed, "launch_context")
         case "cursor": return (.cursor, "launch_context")
         case "vscode": return (.vscode, "launch_context")
         default: break

@@ -8,15 +8,19 @@ extension DoctorSnapshot {
         let intro = redirect ? "This is \(view)’s view. For \(target), ask its assistant to run logic_system doctor."
             : client == nil ? "This is \(view)’s view. For another app, ask its assistant to run logic_system doctor."
             : "\(view) · Server check"
-        let (id, verdict, action) = firstCause(checks, redirect: redirect)
+        let (id, verdict, action) = firstCause(checks, redirect: redirect, intended: target)
         cause = id
         let works = readable.isEmpty ? "" : "Readable now — " + readable.joined(separator: ", ") + "."
         screen = [intro, verdict, action, works].filter { !$0.isEmpty }.joined(separator: "\n")
     }
 
-    private func firstCause(_ checks: [SetupDoctor.Check], redirect: Bool) -> (String, String, String) {
+    private func firstCause(_ checks: [SetupDoctor.Check], redirect: Bool, intended: String) -> (String, String, String) {
         let report = client == nil ? "Run LogicProMCP doctor --report." : "Ask for logic_system doctor with report=true."
         func failed(_ id: String) -> Bool { checks.contains { $0.id == id && $0.status == .fail } }
+        let target = client?.name ?? intended
+        if let registration = observations[target], registration.contains("target unavailable") {
+            return ("target", "The configured server for \(target) is unavailable.", "Check the executable in \(target)’s MCP settings before restarting it.")
+        }
         if redirect { return ("view", "This check cannot verify the other app’s permissions.", "") }
         if let copy = copies.first(where: { ($0.current || client == nil) && ($0.older || $0.missing) }) {
             let issue = copy.older ? "Server \(copy.version) is still running after installation of \(copy.installed)."

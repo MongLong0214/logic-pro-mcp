@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import LogicProMCP
 
@@ -50,4 +51,17 @@ import Testing
     #expect(measure([200, 2500], success: false).outcome == .unknown)
     #expect(measure([2500, 50], success: true).outcome == .readable)
     #expect(measure([1400], success: true).description.contains("slowly"))
+}
+
+@Test func doctorClientFiles() {
+    let binary = "/opt/homebrew/bin/LogicProMCP"
+    for file in DoctorRegistrations.files {
+        let sample = file.name == "Codex"
+            ? "[mcp_servers.\"logic-pro-mcp\"]\ncommand = '\(binary)' # user\nargs = []"
+            : #"{"\#(file.key)":{"music":{"command":"\#(binary)","args":[]}}}"#
+        #expect(DoctorRegistrations.commands(Data(sample.utf8), key: file.key) == [binary])
+    }
+    #expect(DoctorRegistrations.codex("[mcp_servers.logic-pro-mcp]\ncommand = \"LogicProMCP\"") == ["LogicProMCP"])
+    #expect(DoctorRegistrations.codex("mcp_servers = { logic = {} }") == nil)
+    #expect(DoctorRegistrations.codex("[mcp_servers.logic-pro-mcp]\ncommand = \"sh\"") == nil)
 }

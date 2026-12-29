@@ -151,6 +151,7 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
                               "Automation Logic": status.automationState.rawValue,
                               "Automation System Events": status.systemEventsAutomationState.rawValue,
                               "PostEvent": status.postEventAccessState.rawValue]
+        result.observations = DoctorRegistrations.inspect(version: version)
         let entries = ProcessUtils.inProcessProcessList().split(separator: "\n")
         for entry in entries where entry.hasSuffix("/LogicProMCP") {
             guard let pid = pid_t(entry.prefix(while: { $0 != " " })), pid > 0,
