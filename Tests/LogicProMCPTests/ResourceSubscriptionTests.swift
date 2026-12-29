@@ -230,6 +230,17 @@ struct ResourceSubscriptionTests {
         }
     }
 
+    @Test("a read for a notification does not move the project that close and save act on")
+    func publishingKeepsTheSessionProject() async throws {
+        let registry = ResourceSubscriptionRegistry(), cache = StateCache(), router = ChannelRouter()
+        try await registry.subscribe(uri: "logic://project/info")
+        await cache.updateProject(ProjectInfo(name: "B", filePath: "/Volumes/lpm/B.logicx"))
+        await cache.setSessionProject("/Volumes/lpm/A.logicx")
+        await ResourceUpdateNotifier(registry: registry).publishChangedResources(
+            cacheKeys: [.project], cache: cache, router: router) { _ in }
+        #expect(await cache.sessionProject == "/Volumes/lpm/A.logicx")
+    }
+
     @Test("unsubscribe_during_read_suppresses_notify_and_hash_update")
     func unsubscribeDuringReadSuppressesNotifyAndHashUpdate() async throws {
         let registry = ResourceSubscriptionRegistry()

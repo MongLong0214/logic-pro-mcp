@@ -241,10 +241,8 @@ func mixerPopupSendsEscapeOnlyToItsOwnMenuThatIgnoredTheCancel(_ situation: Stri
     let popup = AccessibilityChannel.MixerPopup(menu: f.menu, hosts: [host])
     let closed = await popup.close(timing: .init(popup: 0.05, poll: 0.001), runtime: runtime)
     #expect(state.actions == [kAXCancelAction as String])
-    do {
-        let held = closed == (situation == "menu_stays" || situation == "only_the_window_stays")
-        #expect(held)
-    }
+    let shouldClose = ["menu_stays", "only_the_window_stays"].contains(situation)
+    #expect(closed == shouldClose)
     #expect(seen.escapes == (situation == "another_menu" ? 0 : 1))
 }
 
