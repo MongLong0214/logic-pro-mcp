@@ -6,7 +6,7 @@ This page is the project index for open work; it supersedes [#308](https://githu
 
 ## v3.25.0
 
-41 items in 14 issues and one pull request. What an item needs, how it is accepted and whether it is done stands in its issue; the [milestone](https://github.com/MongLong0214/logic-pro-mcp/milestone/17) shows the progress. The defects come first, the missing runs last, on the final build.
+34 items in 11 issues and one pull request. What an item needs, how it is accepted and whether it is done stands in its issue; the [milestone](https://github.com/MongLong0214/logic-pro-mcp/milestone/17) shows the progress. The defects come first, the missing runs last, on the final build.
 
 | | Item | Where |
 | --- | --- | --- |
@@ -18,39 +18,32 @@ This page is the project index for open work; it supersedes [#308](https://githu
 | 6 | A failed region read answers "no regions" (defect) | [#2053](https://github.com/MongLong0214/logic-pro-mcp/issues/2053) |
 | 7 | A new instrument or Drummer track is "verified" without its type (defect) | [#2056](https://github.com/MongLong0214/logic-pro-mcp/issues/2056) |
 | 8 | Subscriptions can't be trusted (defect) | [#2054](https://github.com/MongLong0214/logic-pro-mcp/issues/2054) |
-| 9 | `system help` does not match the commands (defect) | [#2055](https://github.com/MongLong0214/logic-pro-mcp/issues/2055) |
-| 10 | The counts in `server.json` and on the website are edited by hand (defect) | [#2062](https://github.com/MongLong0214/logic-pro-mcp/issues/2062) |
-| 11 | Sessions that already have stacks, Aux rows or unclassified tracks | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
-| 12 | Session repair on by default | [#971](https://github.com/MongLong0214/logic-pro-mcp/issues/971) |
-| 13 | Plans that live long enough to be read | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
-| 14 | Two calls instead of three | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
-| 15 | Keep the members of old stacks as they are, and leave tracks out | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
-| 16 | Choose the color and the order of the groups | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
-| 17 | Rules for names and groups | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
-| 18 | A preview that shows only what changes | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
-| 19 | More signs for groups | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
-| 20 | Answers of a long or stopped run | [#971](https://github.com/MongLong0214/logic-pro-mcp/issues/971) |
-| 21 | Move a track to any place | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
-| 22 | Add tracks to a folder stack and take them out | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
-| 23 | Name a new stack | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
-| 24 | Tracks with the same name | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
-| 25 | Color several tracks at once | [#970](https://github.com/MongLong0214/logic-pro-mcp/issues/970) |
-| 26 | Set the cycle range | [#2058](https://github.com/MongLong0214/logic-pro-mcp/issues/2058) |
-| 27 | An exact name wins | [#2056](https://github.com/MongLong0214/logic-pro-mcp/issues/2056) |
-| 28 | Stereo Out by name | [#2056](https://github.com/MongLong0214/logic-pro-mcp/issues/2056) |
-| 29 | Quantize several regions | [#2059](https://github.com/MongLong0214/logic-pro-mcp/issues/2059) |
-| 30 | Check where a copy, paste, split or join lands | [#2059](https://github.com/MongLong0214/logic-pro-mcp/issues/2059) |
-| 31 | A new project beside open ones | [#2061](https://github.com/MongLong0214/logic-pro-mcp/issues/2061) |
-| 32 | A safer `save_as` | [#2061](https://github.com/MongLong0214/logic-pro-mcp/issues/2061) |
-| 33 | What `launch` reached | [#2061](https://github.com/MongLong0214/logic-pro-mcp/issues/2061) |
-| 34 | Unsaved changes and moves made by hand | [#2053](https://github.com/MongLong0214/logic-pro-mcp/issues/2053) |
-| 35 | Commands in the default tool list | [#2055](https://github.com/MongLong0214/logic-pro-mcp/issues/2055) |
-| 36 | A shorter tool list | [#2055](https://github.com/MongLong0214/logic-pro-mcp/issues/2055) |
-| 37 | Take over the MIDI ports of a server that ended | [#2057](https://github.com/MongLong0214/logic-pro-mcp/issues/2057) |
-| 38 | Permission problems: the doctor overhaul | [#2052](https://github.com/MongLong0214/logic-pro-mcp/pull/2052) |
-| 39 | 60 tracks, and other languages | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
-| 40 | Stops, and a project that changed | [#971](https://github.com/MongLong0214/logic-pro-mcp/issues/971) |
-| 41 | Commands that never ran on 13.0.1 | [#1697](https://github.com/MongLong0214/logic-pro-mcp/issues/1697) |
+| 9 | The counts in `server.json` and on the website are edited by hand (defect) | [#2062](https://github.com/MongLong0214/logic-pro-mcp/issues/2062) |
+| 10 | Sessions that already have stacks, Aux rows or unclassified tracks | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
+| 11 | Session repair on by default | [#971](https://github.com/MongLong0214/logic-pro-mcp/issues/971) |
+| 12 | Plans that live long enough to be read | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
+| 13 | Two calls instead of three | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
+| 14 | Keep the members of old stacks as they are, and leave tracks out | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
+| 15 | Choose the color and the order of the groups | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
+| 16 | Rules for names and groups | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
+| 17 | A preview that shows only what changes | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
+| 18 | More signs for groups | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
+| 19 | Answers of a long or stopped run | [#971](https://github.com/MongLong0214/logic-pro-mcp/issues/971) |
+| 20 | Move a track to any place | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
+| 21 | Add tracks to a folder stack and take them out | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
+| 22 | Name a new stack | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
+| 23 | Tracks with the same name | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
+| 24 | Color several tracks at once | [#970](https://github.com/MongLong0214/logic-pro-mcp/issues/970) |
+| 25 | An exact name wins | [#2056](https://github.com/MongLong0214/logic-pro-mcp/issues/2056) |
+| 26 | Stereo Out by name | [#2056](https://github.com/MongLong0214/logic-pro-mcp/issues/2056) |
+| 27 | Quantize several regions | [#2059](https://github.com/MongLong0214/logic-pro-mcp/issues/2059) |
+| 28 | Check where a copy, paste, split or join lands | [#2059](https://github.com/MongLong0214/logic-pro-mcp/issues/2059) |
+| 29 | Unsaved changes and moves made by hand | [#2053](https://github.com/MongLong0214/logic-pro-mcp/issues/2053) |
+| 30 | Take over the MIDI ports of a server that ended | [#2057](https://github.com/MongLong0214/logic-pro-mcp/issues/2057) |
+| 31 | Permission problems: the doctor overhaul | [#2052](https://github.com/MongLong0214/logic-pro-mcp/pull/2052) |
+| 32 | 60 tracks, and other languages | [#1688](https://github.com/MongLong0214/logic-pro-mcp/issues/1688) |
+| 33 | Stops, and a project that changed | [#971](https://github.com/MongLong0214/logic-pro-mcp/issues/971) |
+| 34 | Commands that never ran on 13.0.1 | [#1697](https://github.com/MongLong0214/logic-pro-mcp/issues/1697) |
 
 Also agreed for this release:
 
