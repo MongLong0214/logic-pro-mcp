@@ -180,12 +180,14 @@ import Testing
     }
 
     @Test("a strip publishes the row levels, and its own slots stay as they are compared")
-    func publishedLevels() {
+    func publishedLevels() throws {
         var strip = ChannelStripState(trackIndex: 0)
         strip.sendSlots = [.init(ordinal: 0, state: .observedEmpty), .init(ordinal: 1, state: .occupiedUnknownDestination)]
         strip.sendRowLevels = [1: .init(ordinal: 1, state: .occupiedUnknownDestination, levelRaw: 5, levelDescription: "-12.0")]
         #expect(strip.withRowLevels.sendSlots?.map(\.levelDB) == [nil, "-12.0"])
-        #expect(strip.sendSlots?.allSatisfy { $0.levelRaw == nil } == true)
+        let originalSlots = try #require(strip.sendSlots)
+        #expect(originalSlots.count == 2)
+        #expect(originalSlots.allSatisfy { $0.levelRaw == nil })
     }
 
     @Test("a displaced list that the rows do not settle is unknown, never a neighbour's knob", arguments: [

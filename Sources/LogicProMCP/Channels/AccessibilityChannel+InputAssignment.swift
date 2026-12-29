@@ -6,10 +6,12 @@ extension AccessibilityChannel {
     // different from the receiver. Reprove the held pair and its inverse.
     static func renewInputWriterSource(_ pair: HeldSelectionAssociation.Pair,
         original: AXMixerStripBinding.Binding, runtime: AXLogicProElements.Runtime,
-        sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal
+        sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal,
+        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry? = nil
     ) async -> (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects) {
         await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
-            selectedHeaderRequired: false, sourceDisposition: sourceDisposition, observingPeerHeaders: [])
+            selectedHeaderRequired: false, sourceDisposition: sourceDisposition,
+            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [])
     }
 
     static func finishVerifiedInput(_ fields: [String: Any], restoring: () -> Bool?) -> ChannelResult {
@@ -158,6 +160,7 @@ extension AccessibilityChannel {
             guard direct, !OperationTraceContext.canPrepareMenu else { return nil }
             return refuseAfterRead(OperationTraceContext.menuChoiceError, "Stopped before selecting the input.")
         }
+        let mixerBefore = mixerGeometry(beforeWriteOn: original, pair: AXMixerStripBinding.outputAssociation, runtime: runtime)
         let before: CheckedOutputReading
         if let ownedCreation {
             guard let checked = ownedCreation.retainedCheckedRead() else {
@@ -507,13 +510,12 @@ extension AccessibilityChannel {
             }
             let renewal: (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects)
             if standalone {
-                renewal = await renewInputWriterSource(pair, original: owner, runtime: runtime)
+                renewal = await renewInputWriterSource(pair, original: owner, runtime: runtime, mixerBefore: mixerBefore)
             } else {
-                renewal = await renewSourceThroughOriginalHeader(pair, original: owner, runtime: runtime, observingPeerHeaders: [])
+                renewal = await renewSourceThroughOriginalHeader(pair, original: owner, runtime: runtime,
+                    restoringMixerGeometry: mixerBefore, observingPeerHeaders: [])
             }
-            extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
-                "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
-                "restoration": renewal.effects.restoration]
+            extras["ui_effects"] = uiEffects(of: renewal.effects, mixerBefore: mixerBefore)
             guard let source = renewal.source, source.permits(runtime: runtime) else {
                 return uncertain(.readbackUnavailable, "The source retired and no verified original-header renewal survived; stop dependent writes.")
             }

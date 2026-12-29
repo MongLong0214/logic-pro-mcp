@@ -2006,6 +2006,26 @@ extension AccessibilityChannel {
 
             var isComplete: Bool { horizontal != nil && vertical != nil }
 
+            /// This place in the Mixer with the rows of `current`. A Send that comes or goes gives every strip a row more
+            /// or less, so all of them get another top and height at once (13.0.1, 12-29); only the horizontal place is
+            /// ours to bring back then. Nil when the strips differ in any other way.
+            func withRows(of current: Self) -> Self? {
+                guard frames.count == current.frames.count, let old = frames.first, let new = current.frames.first else { return nil }
+                let down = new.minY - old.minY, taller = new.height - old.height
+                guard zip(frames, current.frames).allSatisfy({ before, after in
+                    after.width == before.width && after.minY - before.minY == down && after.height - before.height == taller
+                }) else { return nil }
+                if down == 0, taller == 0 { return self }
+                var bar = current.horizontal
+                if let before = horizontal, let after = current.horizontal {
+                    guard CFEqual(before.control, after.control), CFEqual(before.owner, after.owner) else { return nil }
+                    bar = after.with(value: before.value)
+                }
+                return .init(window: window, mixer: mixer, headers: headers, document: document,
+                    frames: zip(frames, current.frames).map { CGRect(x: $0.minX, y: $1.minY, width: $0.width, height: $1.height) },
+                    horizontal: bar, vertical: current.vertical, conflictingHorizontalControl: conflictingHorizontalControl)
+            }
+
             func hasSameViewportPosition(as other: Self) -> Bool {
                 !conflictingHorizontalControl && !other.conflictingHorizontalControl
                     && frames == other.frames && Self.agrees(horizontal, other.horizontal)
@@ -2065,6 +2085,11 @@ extension AccessibilityChannel {
             let mixerFrame: CGRect
             let ownerFrame: CGRect
             let controlFrame: CGRect
+
+            func with(value: Double) -> Self {
+                .init(control: control, owner: owner, value: value, windowFrame: windowFrame, mixerFrame: mixerFrame,
+                      ownerFrame: ownerFrame, controlFrame: controlFrame)
+            }
 
             func sameControlAndLayout(as other: Self) -> Bool {
                 CFEqual(control, other.control) && CFEqual(owner, other.owner)
