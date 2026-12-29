@@ -34,6 +34,18 @@ class ProofTests(unittest.TestCase):
 
 
 class CandidateTests(unittest.TestCase):
+    def test_missing_page_needs_a_controls_refusal_before_writing(self):
+        reply = dict(state="C", write_attempted=False, error="plugin_view_not_confirmed")
+        self.assertTrue(probe.missing_page_refused(reply))
+        reply.update(error="window_identity_unresolved")
+        self.assertFalse(probe.missing_page_refused(reply))
+        reply.update(plugin_window_read_failure="-25204", what_was_observed="the table census was unreadable",
+                     opener_action_attempted=False)
+        self.assertTrue(probe.missing_page_refused(reply))
+        for change in (dict(write_attempted=True), dict(state="B"), dict(opener_action_attempted=True),
+                       dict(what_was_observed="the editor census was unreadable")):
+            self.assertFalse(probe.missing_page_refused(dict(reply, **change)))
+
     def test_remove_uses_physical_slot_and_requires_one_match(self):
         from measure_306_candidates import remove_candidate
         calls = []

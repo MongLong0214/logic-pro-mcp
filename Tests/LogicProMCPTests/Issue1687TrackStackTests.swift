@@ -182,7 +182,11 @@ import Testing
             log.append("flattened \(header.name)")
             return true
         }
-        func wait(_ seconds: Double, until check: () -> Bool) -> Bool { check() }
+        var onMuteWait: ((FakeLogic) -> Void)?
+        func wait(_ seconds: Double, until check: () -> Bool) -> Bool {
+            if seconds == 1 { onMuteWait?(self) }
+            return check()
+        }
     }
 
     static func json(_ result: ChannelResult) -> [String: Any] {
@@ -634,6 +638,37 @@ import Testing
         let body = Self.json(TrackStackEngine.flatten(logic, index: 0))
         #expect(body["reason"] as? String == "flatten_readback_mismatch")
         #expect(hidden.name == "External")
+    }
+
+    @Test func mutedFolderWaitsForVisibleMuteRead() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let header = try #require(logic.visible.first)
+        header.muted = true
+        header.collapsed = false
+        logic.unreadMute = "A"
+        logic.onMuteWait = { $0.unreadMute = nil }
+        let flat = TrackStackEngine.flatten(logic, index: 0)
+        #expect(flat.isSuccess)
+        #expect(logic.visible.map(\.name) == ["A", "B", "C"])
+    }
+
+    @Test func mutedFolderRequiresHeaderButReportsBlinkingMember() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let original = try TrackStackEngine.readStructure(logic, routing: true).get()
+        var current = original
+        current.entries[1].row.muted = nil
+        let checks = try #require(TrackStackEngine.replacementChecks(original, current, header: 0))
+        #expect(checks.unread.contains("A: mute unread after"))
+        current.entries[1].row.muted = true
+        #expect(TrackStackEngine.replacementChecks(original, current, header: 0) == nil)
+        current = original
+        current.entries[0].row.muted = nil
+        #expect(TrackStackEngine.replacementChecks(original, current, header: 0) == nil)
+        current = original
+        current.entries[1].parent = nil
+        #expect(TrackStackEngine.replacementChecks(original, current, header: 0) == nil)
     }
 
     @Test("969: nonadjacent folder membership and inverse retain the physical siblings")

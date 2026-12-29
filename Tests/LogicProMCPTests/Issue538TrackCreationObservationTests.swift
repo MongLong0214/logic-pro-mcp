@@ -263,8 +263,9 @@ struct Issue538TrackCreationObservationTests {
         #expect(createPresses.current() == 1, "the count-increase seam must be caused by the requested menu press")
     }
 
-    @Test("create confirmation presses the AX-read Create control and never invokes the unchecked Return seam")
-    func createConfirmationUsesBoundCreateButton() async throws {
+    @Test("create confirmation presses the AX-read Create control and never invokes the unchecked Return seam",
+          arguments: ["instrument", "selected", "switch", "stuck", "missing", "ambiguous"])
+    func createConfirmationUsesBoundCreateButton(choice: String) async throws {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(640)
         let window = builder.element(641)
@@ -310,8 +311,14 @@ struct Issue538TrackCreationObservationTests {
         builder.setAttribute(create, kAXTitleAttribute as String, "Create")
         builder.setAttribute(cancel, kAXRoleAttribute as String, kAXButtonRole as String)
         builder.setAttribute(cancel, kAXTitleAttribute as String, "Cancel")
-        builder.setAttribute(cancel, kAXEnabledAttribute as String, false)
-        builder.setChildren(sheet, [create, cancel])
+        builder.setAttribute(cancel, kAXEnabledAttribute as String, true)
+        let player = builder.element(651)
+        let presses = TrackCreateCounter()
+        builder.setAttribute(player, kAXRoleAttribute as String, kAXRadioButtonRole as String)
+        builder.setAttribute(player, kAXDescriptionAttribute as String, choice == "selected" ? "鼓手" : "Drummer")
+        builder.setAttribute(player, kAXValueAttribute as String, choice == "selected" ? 1 : 0)
+        let choices = choice == "missing" ? [] : (choice == "ambiguous" ? [player, player] : [player])
+        builder.setChildren(sheet, [create, cancel] + choices)
 
         let runtime = builder.makeLogicRuntime(
             appElement: app,
@@ -326,6 +333,15 @@ struct Issue538TrackCreationObservationTests {
                 guard action == (kAXPressAction as String) else { return false }
                 if CFEqual(element, createItem) {
                     menuWasClicked.set()
+                    return true
+                }
+                if CFEqual(element, player) {
+                    presses.increment()
+                    if choice == "switch" { builder.setAttribute(player, kAXValueAttribute as String, 1) }
+                    return true
+                }
+                if CFEqual(element, cancel) {
+                    sheetWasCleared.set()
                     return true
                 }
                 if CFEqual(element, create) {
@@ -345,10 +361,17 @@ struct Issue538TrackCreationObservationTests {
                 canonical: "Software Instrument",
                 variants: ["소프트웨어 악기"],
                 rationale: "fixture menu leaf"),
-            expectedTrackType: .softwareInstrument,
+            expectedTrackType: choice == "instrument" ? .softwareInstrument : .drummer,
             confirmDialog: { uncheckedReturnCalls.increment() },
-            runtime: runtime
+            runtime: runtime, dialogPollDelayNanoseconds: 0
         )
+        if ["missing", "stuck", "ambiguous"].contains(choice) {
+            #expect(!result.isSuccess)
+            #expect(sheetWasCleared.get())
+            #expect(boundCreatePresses.current() == 0)
+            return
+        }
+        #expect(presses.current() == (choice == "switch" ? 1 : 0))
         try #require(result.isSuccess, "expected a bound-confirmation envelope, got: \(result.message)")
         let envelope = try #require(
             try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]

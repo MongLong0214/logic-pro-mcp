@@ -300,7 +300,7 @@ enum TempoMapAX {
         runtime: AXLogicProElements.Runtime = .production
     ) throws -> Snapshot {
         try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
-        return try inventory(in: window, runtime: runtime.ax).snapshot
+        return try stableSnapshot(in: window, runtime: runtime.ax)
     }
 
     /// Reads an already-open Tempo List without relying on an unmeasured window title. A candidate
@@ -318,7 +318,7 @@ enum TempoMapAX {
         // Validate the actual unique structural candidate; never hide a foreign
         // or ambiguous candidate by filtering it into another project reading.
         guard permittingWindow(window) else { throw ReadRefusal.tempoListWindowCustodyLost }
-        let snapshot = try inventory(in: window, runtime: runtime.ax).snapshot
+        let snapshot = try stableSnapshot(in: window, runtime: runtime.ax)
         guard permittingWindow(window) else { throw ReadRefusal.tempoListWindowCustodyLost }
         return snapshot
     }
@@ -566,6 +566,23 @@ enum TempoMapAX {
         /// This is intentionally private to one immediate AXValue set. The next observation
         /// must call `inventory(in:)` again because Logic invalidates the group on row re-render.
         let tempoGroups: [AXUIElement]
+    }
+
+    // The list can replace its rows between AXRows and AXCells. Discard
+    // both passes together. Write convergence has its own deadline and retries.
+    private static func stableSnapshot(in window: AXUIElement, runtime: AXHelpers.Runtime) throws -> Snapshot {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(1))
+        while true {
+            do {
+                return try inventory(in: window, runtime: runtime).snapshot
+            } catch let failure as ReadRefusal {
+                guard case .axReadFailed(let site, let status) = failure,
+                      status.raw == AXError.invalidUIElement.rawValue,
+                      site.hasPrefix("row ") || site == "Tempo List AXRows",
+                      !Task.isCancelled, ContinuousClock.now < deadline else { throw failure }
+                usleep(40_000)
+            }
+        }
     }
 
     private static func inventory(
