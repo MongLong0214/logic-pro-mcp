@@ -2,7 +2,6 @@ import AppKit
 @preconcurrency import ApplicationServices
 
 extension ProjectTempoMode {
-    static let popupIdentifier = "_NS:93"
     var parameter: String { self == .autoMatch ? "automatic" : rawValue }
 
     static func displayed(_ value: String?) -> Self? {
@@ -173,8 +172,9 @@ extension AccessibilityChannel {
                       AXLocalePolicy.projectTempoModeLabel.matches(AXHelpers.getValue($0, runtime: ax) as? String)
                   }) else { return nil }
             let choices = children.filter {
+                // Its identifier is a number of the page's file, so the value tells it: one of the three modes.
                 AXHelpers.getRole($0, runtime: ax) == "AXPopUpButton" &&
-                AXHelpers.getIdentifier($0, runtime: ax) == ProjectTempoMode.popupIdentifier
+                ProjectTempoMode.displayed(AXHelpers.getValue($0, runtime: ax) as? String) != nil
             }
             guard choices.count == 1, let button = choices.first,
                   let mode = ProjectTempoMode.displayed(AXHelpers.getValue(button, runtime: ax) as? String)

@@ -489,7 +489,8 @@ enum ControlBarDisplayMode {
         guard AXUIElementGetPid(popup, &pid) == .success else { return nil }
         // Smart Tempo aligns the checked row over the button. With Automatic
         // checked, even one pixel below the button is outside that menu.
-        let offset = AXHelpers.getIdentifier(popup, runtime: runtime) == ProjectTempoMode.popupIdentifier ? size.height / 2 : size.height + 20
+        let isTempoMode = ProjectTempoMode.displayed(AXHelpers.getValue(popup, runtime: runtime) as? String) != nil
+        let offset = isTempoMode ? size.height / 2 : size.height + 20
         let point = CGPoint(x: position.x + 20, y: position.y + offset)
         guard case .success(let hit?) = hitTest(runtime.axApp(pid), point) else { return nil }
         var element = hit
