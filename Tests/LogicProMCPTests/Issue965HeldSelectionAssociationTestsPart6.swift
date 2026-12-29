@@ -1141,7 +1141,8 @@ extension Issue965HeldSelectionAssociationTests {
 
     @Test("A Mixer target is proven the same way in front of and behind another app",
           arguments: ["other", "selected", "wrong", "wrong_selected", "twin", "wrong_twin",
-                      "census", "document", "front_changes", "keeps_focus"], [false, true])
+                      "census", "document", "front_changes", "keeps_focus",
+                      "alias", "alias_selected", "alias_non_send", "wrong_alias"], [false, true])
     func mixerTargetProofInAnyAppOrder(scenario: String, behind: Bool) async throws {
         // Only a Logic behind another app may keep its focus on the old strip.
         if scenario == "keeps_focus", !behind { return }
@@ -1156,6 +1157,9 @@ extension Issue965HeldSelectionAssociationTests {
         for i in names.indices {
             f.builder.setAttribute(f.headers[i], kAXTitleAttribute as String, names[i])
             f.builder.setAttribute(f.builder.element(f.nameFieldID(i)), kAXValueAttribute as String, names[i])
+        }
+        if scenario.contains("alias") {
+            f.builder.setAttribute(f.headers[0], kAXTitleAttribute as String, "Secondary track")
         }
         configureTracksViewMixerOrder(f) { $0 }
         f.frontPID = behind ? 999 : 4242
@@ -1188,7 +1192,13 @@ extension Issue965HeldSelectionAssociationTests {
                 track: .init(window: f.window, header: f.headers[track], document: f.bundle.absoluteString, runtime: f.logic()),
                 strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[strip], document: f.bundle.absoluteString),
                 source: "held_name_order")
-            let outcome = await AccessibilityChannel.proveMixerTarget(pair, runtime: f.logic())
+            let outcome = await AccessibilityChannel.proveMixerTarget(pair, runtime: f.logic(),
+                referencedSend: scenario != "alias_non_send")
+            if scenario == "alias_selected" || scenario == "alias_non_send" {
+                #expect(outcome.pair == nil && f.mixerSelectionWrites.isEmpty)
+                #expect(outcome.effects.reason == "selected_strip_name_differs")
+                return
+            }
             #expect(f.selections.isEmpty)
             if ["census", "document"].contains(scenario) {
                 #expect(outcome.pair == nil && outcome.effects.restoration == "not_restored")
@@ -2904,13 +2914,44 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
-    @Test("A retired source renewal keeps its guard live by reusing the held Mixer at rail focus")
-    func retiredSourceRenewalReusesHeldMixerBeforeGuardedHelp() async throws {
+    @Test("Send readback repeats an unread control bar only under ownership")
+    func sendReadbackTransport() throws {
         let f = try Fixture(withViewport: true)
+        defer { f.removeBundle() }
         let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "mixer.set_send_mode_verified"))
+        func stopped(_ play: Bool?, _ record: Bool?) -> Bool? {
+            AccessibilityChannel.routingTransportStopped(playing: play, recording: record,
+                retryIn: f.window, runtime: f.logic())
+        }
+        try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let recovered = try #require(stopped(nil, false))
+            #expect(recovered)
+            let active = try #require(stopped(true, nil))
+            #expect(!active)
+            let record = f.builder.element(1_965_722)
+            f.builder.setAttribute(record, kAXValueAttribute as String, 1)
+            let recording = try #require(stopped(false, nil))
+            #expect(!recording)
+            f.builder.setAttribute(record, kAXValueAttribute as String, 2)
+            #expect(stopped(false, nil) == nil)
+            f.builder.setAttribute(record, kAXValueAttribute as String, 0)
+            gate.release(claim)
+            #expect(stopped(nil, nil) == nil)
+        }
+    }
+
+    @Test("A retired source renewal keeps its guard live by reusing the held Mixer at rail focus",
+          arguments: ["normal", "retired_child", "missing_child", "gate_loss", "strip_count"])
+    func retiredSourceRenewalReusesHeldMixerBeforeGuardedHelp(_ fault: String) async throws {
+        let f = try Fixture(withViewport: true)
+        defer { f.removeBundle() }
+        let gate = LogicMutationGate()
+        let lost = SagaAbandonFlag()
         let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
         defer { gate.release(claim) }
-        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { !lost.value && gate.stillOwns(claim) })
         try await OperationTraceContext.$current.withValue(context) {
             let runtime = f.logic()
             let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
@@ -2919,6 +2960,9 @@ extension Issue965HeldSelectionAssociationTests {
                 allHeldHeaders: true)
             let source = try #require(pairs.first { CFEqual($0.track.header, f.headers[0]) })
 
+            if fault == "strip_count" { f.setInputGeometry(top: 50, renewed: false) }
+            let geometry = fault == "strip_count" ? held.observedMixerViewportGeometry() : nil
+            let injected = SagaAbandonFlag()
             let replacement = f.builder.element(1_965_998)
             f.builder.setRole(replacement, kAXLayoutItemRole as String)
             f.builder.setAttribute(replacement, kAXNumberOfCharactersAttribute as String, 0)
@@ -2931,6 +2975,12 @@ extension Issue965HeldSelectionAssociationTests {
             f.builder.setAttributeSettable(f.rail, kAXValueAttribute as String, false)
             f.selectionKeepsPassiveRailFocus = true
             f.routingReadResult = { element, attribute in
+                if !injected.value, ["retired_child", "missing_child", "gate_loss"].contains(fault),
+                   CFEqual(element, f.mixer), attribute == kAXSelectedChildrenAttribute as String {
+                    injected.set(true)
+                    if fault == "gate_loss" { lost.set(true) }
+                    return .success((fault == "retired_child" ? [f.strips[1]] : []) as NSArray)
+                }
                 if CFEqual(element, f.rail), [kAXValueAttribute, kAXSelectedTextAttribute,
                     kAXNumberOfCharactersAttribute, kAXInsertionPointLineNumberAttribute]
                     .map({ $0 as String }).contains(attribute) {
@@ -2942,11 +2992,23 @@ extension Issue965HeldSelectionAssociationTests {
             let focus = AccessibilityChannel.OwnedTrackStackObservationNavigation.ReadFocusScope()
             focus.retainAssociation(held)
             let guardian = AXHelpers.HelpReadGuard(allowHelpReads: true, stop: { !focus.permits() })
+            var checkpoint: String?
             let observed = await AXHelpers.HelpReadGuard.$current.withValue(guardian) {
                 await AccessibilityChannel.renewSourceThroughOriginalHeader(source, original: source.strip,
                     runtime: runtime, sourceDisposition: .retiredOriginal,
-                    observingReadFocus: { focus.retainAssociation($0) })
+                    restoringMixerGeometry: geometry,
+                    addedStrips: fault == "strip_count" ? 1 : 0,
+                    observingReadFocus: { focus.retainAssociation($0) },
+                    sendEntryRefused: { checkpoint = $0 })
             }
+            if fault == "strip_count" || fault == "gate_loss" {
+                #expect(observed.source == nil)
+                #expect(checkpoint == (fault == "strip_count" ? "strip_count" : "entry_selected_child"))
+                #expect(!observed.effects.navigationPerformed)
+                return
+            }
+            if fault != "normal" { #expect(injected.value) }
+            #expect(checkpoint == nil)
             let renewed = try #require(observed.source)
             #expect(!guardian.stopped,
                 "The retired strip census must not latch Help before the current held Mixer is observed")

@@ -2850,7 +2850,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     // exact child (or return to it from a different, exclusively selected header).
     // The challenge uses Accessibility selection only, so another app may stay in front.
     static func proveMixerTarget(_ pair: HeldSelectionAssociation.Pair,
-                                 runtime: AXLogicProElements.Runtime) async
+                                 runtime: AXLogicProElements.Runtime, referencedSend: Bool = false) async
         -> (pair: HeldSelectionAssociation.Pair?, effects: SessionPopulationObservation.UIEffects) {
         func refused(_ reason: String) -> (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) {
             var effects = SessionPopulationObservation.UIEffects()
@@ -2881,10 +2881,18 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             labels.append(label)
         }
         let original = names[held.originalIndex]
-        guard let start = held.strips.firstIndex(where: { CFEqual($0, child) }),
-              labels[start].utf8.elementsEqual(original.utf8),
-              names.filter({ $0 == original }).count == 1 || labels.filter({ $0 == original }).count > 1
-        else { return refused("selected_strip_name_differs") }
+        guard let start = held.strips.firstIndex(where: { CFEqual($0, child) }) else {
+            return refused("mixer_selection_unreadable")
+        }
+        // A different selected track may use its own name on a shared channel.
+        // Its header and child are a restoration duty only. Require the actual
+        // inverse at their respective census positions before accepting the target.
+        let differentLabel = !labels[start].utf8.elementsEqual(original.utf8)
+        if differentLabel {
+            guard referencedSend, i != held.originalIndex else { return refused("selected_strip_name_differs") }
+        } else if names.filter({ $0 == original }).count != 1 && labels.filter({ $0 == original }).count <= 1 {
+            return refused("selected_strip_name_differs")
+        }
         var candidates: [Int: Set<Int>] = [:]
         var fallback = Set<Int>()
         if i != held.originalIndex { candidates[j] = [i] }
@@ -2926,6 +2934,12 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             return (Optional<HeldSelectionAssociation.Pair>.none, effects)
                         }
                     }
+                    if differentLabel, !pairs.contains(where: {
+                        CFEqual($0.track.header, held.headers[held.originalIndex]) && CFEqual($0.strip.strip, held.strips[start])
+                    }) {
+                        effects.reason = effects.reason ?? "selected_pair_unverified"
+                        return (Optional<HeldSelectionAssociation.Pair>.none, effects)
+                    }
                     let match = pairs.first { $0.track.matches(pair.track) && $0.strip.matches(pair.strip) }
                     return (match, effects)
                 }
@@ -2944,12 +2958,15 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 return .error(HonestContract.encodeStateC(error: .staleSnapshot, hint: "The physical strip changed.",
                     extras: ["operation": operation, "write_attempted": false]))
             }
-            let proof = await Self.proveMixerTarget(pair, runtime: runtime.logicRuntime)
+            let proof = await Self.proveMixerTarget(pair, runtime: runtime.logicRuntime,
+                referencedSend: operation.hasPrefix("mixer.set_send_"))
             guard let proven = proof.pair, OperationTraceContext.canPrepareMenu else {
                 let effects = proof.effects
                 return .error(HonestContract.encodeStateC(error: OperationTraceContext.canPrepareMenu
                     ? .staleSnapshot : OperationTraceContext.menuChoiceError,
-                    hint: "Stopped before routing. Check the Mixer selection and restoration receipt.",
+                    hint: ["selected_strip_name_differs", "selected_pair_unverified"].contains(effects.reason ?? "")
+                        ? "Select one track with its own channel and matching Mixer name, then run inspect_session for a fresh target_ref and retry."
+                        : "Stopped before routing. Check the Mixer selection and restoration receipt.",
                     extras: ["operation": operation, "write_attempted": false,
                         "safe_to_retry": effects.restoration != "not_restored",
                         "ui_effects": ["navigation_performed": effects.navigationPerformed,

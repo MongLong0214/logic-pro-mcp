@@ -1017,7 +1017,8 @@ extension AccessibilityChannel {
         observingPeerHeaders: [AXTrackBinding.Binding]? = nil,
         observingPeerStrips: [AXMixerStripBinding.Binding]? = nil,
         prioritizingMixerStrip: AXMixerStripBinding.Binding? = nil,
-        recoveringRetiredFocusFrom focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil
+        recoveringRetiredFocusFrom focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil,
+        sendEntryRefused: ((String) -> Void)? = nil
     ) async -> (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects) {
         if let focusBaseline {
             // The caller captured this immutable before-image immediately before
@@ -1053,16 +1054,40 @@ extension AccessibilityChannel {
             }
             return (source, effects)
         }
-        guard originalPair.strip.matches(original), originalPair.track.currentIndex() != nil,
-              let observation = HeldSelectionAssociation(window: original.window, logic: runtime,
-                  expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
-                  retainedMixerSource: original),
-              CFEqual(observation.mixer, original.mixer),
-              observation.document.utf8.elementsEqual(original.document.utf8),
-              observation.headers.filter({ CFEqual($0, originalPair.track.header) }).count == 1,
-              !selectedHeaderRequired || CFEqual(observation.headers[observation.originalIndex], originalPair.track.header)
-        else { return (nil, .init()) }
+        func refused(_ step: String) -> (OriginalHeaderSourceRenewal?, SessionPopulationObservation.UIEffects) {
+            sendEntryRefused?(step)
+            return (nil, .init())
+        }
+        guard originalPair.strip.matches(original) else { return refused("original_strip") }
+        // LB-172: the Mixer can still report its retired child. Only repeat passive
+        // entry, never observe(), which may already have selected or scrolled.
+        let deadline = ContinuousClock.now + .seconds(2)
+        let observation: HeldSelectionAssociation
+        while true {
+            guard (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return refused("gate") }
+            guard originalPair.track.currentIndex() != nil else { return refused("original_header") }
+            var step = "entry"
+            if let held = HeldSelectionAssociation(window: original.window, logic: runtime,
+                expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                allowsMixerGroupEntry: true, retainedMixerSource: original, entryRefused: { step = $0 }) {
+                observation = held
+                break
+            }
+            guard sendEntryRefused != nil, ["entry_selected_child", "entry_rail_strip_census", "mixer_strips"].contains(step),
+                  ContinuousClock.now + .milliseconds(40) < deadline,
+                  (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return refused(step) }
+            do { try await Task.sleep(for: .milliseconds(40)) } catch { return refused(step) }
+            guard ContinuousClock.now < deadline else { return refused(step) }
+        }
+        guard CFEqual(observation.mixer, original.mixer) else { return refused("mixer") }
+        guard observation.document.utf8.elementsEqual(original.document.utf8) else { return refused("document") }
+        guard observation.headers.filter({ CFEqual($0, originalPair.track.header) }).count == 1 else {
+            return refused("original_header")
+        }
+        guard !selectedHeaderRequired || CFEqual(observation.headers[observation.originalIndex], originalPair.track.header)
+        else { return refused("selected_header") }
         if addedStrips > 0, restoringMixerGeometry == nil {
+            sendEntryRefused?("missing_geometry")
             // No pre-press layout was captured: a post-press layout would only compare with itself.
             var effects = SessionPopulationObservation.UIEffects()
             effects.restoration = "not_restored"
@@ -1073,10 +1098,10 @@ extension AccessibilityChannel {
             // Geometry restores presentation only; it cannot rebind a source.
             // A caller's pre-popup duty must belong to this exact native scope.
             guard CFEqual(geometry.window, original.window), CFEqual(geometry.mixer, original.mixer),
-                  geometry.document.utf8.elementsEqual(original.document.utf8),
-                  geometry.headers.count == observation.headers.count,
-                  zip(geometry.headers, observation.headers).allSatisfy({ CFEqual($0, $1) }),
-                  geometry.frames.count + addedStrips == observation.strips.count else { return (nil, .init()) }
+                  geometry.document.utf8.elementsEqual(original.document.utf8) else { return refused("geometry") }
+            guard geometry.headers.count == observation.headers.count,
+                  zip(geometry.headers, observation.headers).allSatisfy({ CFEqual($0, $1) }) else { return refused("header_order") }
+            guard geometry.frames.count + addedStrips == observation.strips.count else { return refused("strip_count") }
         }
         // The same fully qualified starting witness used by registered association
         // acquisition permits passive Help during this owned selection excursion.
