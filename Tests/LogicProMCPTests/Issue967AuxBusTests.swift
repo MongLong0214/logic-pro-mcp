@@ -697,7 +697,13 @@ struct Issue967AuxBusTests {
         f.simulateClippedRedraw("stack")
         if profile == "unreadBefore" { f.neverDraw = names[32] }
         var restoration = AccessibilityChannel.StackRestoration()
-        let first = await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+        // A scroll belongs to an admitted command: it needs the gate.
+        func drawing() async -> AuxBus.Drawing? {
+            await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true)) {
+                await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+            }
+        }
+        let first = await drawing()
         let trip = ["Outputs", "Audio"]
         #expect(f.stackScrolls == trip)
         #expect(restoration.restored)
@@ -718,7 +724,7 @@ struct Issue967AuxBusTests {
         f.tracks = created.map(\.name)
         f.select(Array(36...40))
         if profile == "unreadAfter" { f.neverDraw = "Sum" }
-        let second = await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+        let second = await drawing()
         if profile == "unreadAfter" {
             #expect(second == nil)
             #expect(restoration.unreadStrips.compactMap { $0["name"] as? String } == ["Sum"])
@@ -743,7 +749,7 @@ struct Issue967AuxBusTests {
         let rail = f.tracks.map { TrackStackRow(name: $0, isStackHeader: $0 == "Sum") }
         let local = try #require(surface.routes(for: rail, range: rail.indices))
         #expect(local == after.routes)
-        let inverse = await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+        let inverse = await drawing()
         let fresh = try #require(inverse)
         #expect(fresh.routes == after.routes)
         #expect(fresh.follows(after))
@@ -753,7 +759,7 @@ struct Issue967AuxBusTests {
         f.strips = rows
         f.tracks = names
         f.select(0)
-        let returned = await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+        let returned = await drawing()
         let restored = try #require(returned)
         #expect(restored.routes == before.routes)
         #expect(restored.follows(after, deleted: 36))
