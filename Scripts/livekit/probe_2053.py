@@ -2,6 +2,7 @@
 """Control bar readings on a disposable project. Run separately in English, Korean and French."""
 import json
 
+from probe_1516 import display_popup, set_display
 from probe_2001 import run
 from probe_2036 import tempo_sliders
 from recipe_runner import checkbox
@@ -20,9 +21,13 @@ def cycle(it):
 def measure(it, check):
     original = {}
     initial = tempo_sliders(it), cycle(it)
+    # The tempo belongs to the display, and only its mode takes it away: the box "Tempo" of the customization does
+    # nothing outside the mode Custom (13.0.1, 2026-12-29).
+    mode = it.get(display_popup(it), "AXValue")
     start = None
     try:
-        it.customize_autopunch(None, options={"Tempo": False, "Cycle": False}, original=original)
+        it.customize_autopunch(None, options={"Cycle": False}, original=original)
+        set_display(it, it.ui_strings()["Beats & Time"])
         hidden = tempo_sliders(it), cycle(it)
         try:
             reply = read(it, "transport/state")
@@ -31,7 +36,8 @@ def measure(it, check):
                   and not {"tempo", "isCycleEnabled", "observedCycleEnabled"} & state.keys(), [hidden, reply])
         except Exception as exc:
             check("hidden", False, repr(exc))
-        it.customize_autopunch(None, options={"Tempo": True, "Cycle": True})
+        set_display(it, mode)
+        it.customize_autopunch(None, options={"Cycle": True})
         slider, = tempo_sliders(it)
         start = float(slider[1])
         it.call("transport.set_tempo", {"bpm": 97})
@@ -46,6 +52,8 @@ def measure(it, check):
             if start is not None:
                 it.call("transport.set_tempo", {"bpm": start})
         finally:
+            if it.get(display_popup(it), "AXValue") != mode:
+                set_display(it, mode)
             if original:
                 it.customize_autopunch(None, options=original)
                 after = tempo_sliders(it), cycle(it)

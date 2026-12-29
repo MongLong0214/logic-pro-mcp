@@ -596,7 +596,7 @@ def wrong_focus(it, pool, before, point):
 
 def display_popup(it):
     popup, = [e for e, _ in it.ax.walk(it.window(), 5) if it.get(e, "AXRole") == "AXPopUpButton"
-              and it.get(e, "AXDescription") == "Display Mode"]
+              and it.L.matches(it.get(e, "AXDescription"), "displayModePopupLabel")]
     return popup
 
 
@@ -634,7 +634,7 @@ def display_menu(it, popup):
                 # A refreshed control is only eligible if the pinned fixture now
                 # exposes that exact parent as its one Display Mode popup.
                 require(parent is not None and it.get(parent, "AXRole") == "AXPopUpButton"
-                        and it.get(parent, "AXDescription") == "Display Mode"
+                        and it.L.matches(it.get(parent, "AXDescription"), "displayModePopupLabel")
                         and it.get(parent, "AXWindow") == it.window()
                         and it.get(it.app(), "AXFocusedWindow") == it.window()
                         and display_popup(it) == parent, "Display Mode menu not owned")
