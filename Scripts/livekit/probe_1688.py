@@ -11,6 +11,9 @@ import shutil
 import sys
 import time
 
+from probe_2057 import stop_server
+from probe_slot_kinds import owned
+from recipe_runner import Live
 from probe_970 import checkpoint, diagnostic, data, document, edit, require, run, saved_rows, project, snapshot, stopped, wait_for
 
 
@@ -551,6 +554,35 @@ def one_call(it, source, size, results):
     results["capture-current"] = True
 
 
+def intervening_rename(it, index, before):
+    # The approving server must not see a mutation request. Read both effects
+    # on the original rail, independently of what the second server reports.
+    require(before[index] != "Manual", "rename would be a no-op")
+    expected = list(before)
+    expected[index] = "Manual"
+    out = it.out / "writer-changed-project"
+    out.mkdir()
+    writer = Live(it.binary, out, False)
+    writer.copy, writer.pinned_document = it.copy, it.pinned_document
+    try:
+        writer.start()
+        owned(it)
+        require(it.read_tracks() == before, "rail changed before selection")
+        writer.call("tracks.select", dict(index=index))
+        require(wait_for(it.read_tracks_selected, lambda selected: selected == [index], 3) == [index],
+                "could not select rename target")
+        owned(it)
+        require(it.read_tracks() == before and it.read_tracks_selected() == [index], "rename target moved")
+        writer.call("tracks.rename", dict(index=index, name="Manual"))
+        require(wait_for(it.read_tracks, lambda names: names == expected, 3) == expected, "intervening rename failed")
+        return expected
+    finally:
+        try:
+            stop_server(writer)
+        finally:
+            writer.record.close()
+
+
 def retention(it, results, point):
     source = edit(it, it.seed, "Retention", fixture_edits(saved_rows(data(it.seed)), 30))
     with project(it, source, point):
@@ -570,22 +602,7 @@ def retention(it, results, point):
         if point == "retention":
             time.sleep(540)
         else:
-            # Use the held header directly so no server mutation invalidates the approval for us.
-            header = it.headers()[index]
-            field, = [e for e in it.ax.children(header) if it.get(e, "AXRole") == "AXTextField"
-                      and it.get(e, "AXDescription") == before[index]]
-            rail = it.get(header, "AXParent")
-            it.ax.set(rail, "AXSelectedChildren", [header])
-            require(wait_for(it.read_tracks_selected, lambda selected: selected == [index], 3) == [index],
-                    "could not select rename target")
-            it.ax.perform(field, "AXPress")
-            require(it.headers()[index] == header and it.read_tracks_selected() == [index]
-                    and it.get(field, "AXDescription") == before[index]
-                    and it.ax.set(field, "AXValue", "Manual") == 0, "manual setter unavailable")
-            require(it.headers()[index] == header and it.read_tracks_selected() == [index], "rename target moved")
-            it.ax.perform(field, "AXConfirm")
-            before[index] = "Manual"
-            require(wait_for(it.read_tracks, lambda names: names == before, 3) == before, "intervening rename failed")
+            before = intervening_rename(it, index, before)
         reply, refused = apply_names(it, params)
         if point == "retention":
             before[index] = "Approved"
