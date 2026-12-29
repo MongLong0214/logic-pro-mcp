@@ -3465,15 +3465,37 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     }
 
     nonisolated func healthCheck() async -> ChannelHealth {
+        await connectionHealth(probe: false)
+    }
+
+    // Creating an AX reference is local. Require an actual reply for diagnostics,
+    // without adding a round trip to every route or using a failed probe to select MCU.
+    nonisolated func connectionHealth(probe: Bool) async -> ChannelHealth {
         guard runtime.isTrusted() else {
             return .unavailable("Accessibility not trusted — add this process in System Preferences")
         }
         guard runtime.isLogicProRunning() else {
             return .unavailable("Logic Pro is not running")
         }
-        // Quick smoke test: can we reach the app root?
-        guard runtime.appRoot() != nil else {
+        guard let app = runtime.appRoot() else {
             return .unavailable("Cannot access Logic Pro AX element")
+        }
+        if probe && runtime.observesWriteEffects {
+            func readRole() -> Result<String?, AXHelpers.AXStatusError> {
+                AXHelpers.getAttributeResult(app, kAXRoleAttribute as String, runtime: runtime.logicRuntime.ax)
+            }
+            let timing = AXHelpers.readTiming
+            let start = timing.now()
+            var role = readRole()
+            // Confirm a transient redraw once. Never double a full messaging wait.
+            if case .failure(let error) = role, error.raw == AXError.cannotComplete.rawValue,
+               start.duration(to: timing.now()) < AXHelpers.ReadFailures.slow {
+                timing.pauseBeforeReread()
+                role = readRole()
+            }
+            guard case .success(let value) = role, value == kAXApplicationRole as String else {
+                return .unavailable("Could not verify Logic Pro's Accessibility application role.")
+            }
         }
         return .healthy(detail: "AX connected to Logic Pro")
     }
