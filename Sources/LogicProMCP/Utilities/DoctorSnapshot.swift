@@ -11,7 +11,7 @@ struct DoctorClient: Codable, Equatable, Sendable {
         case "claude", "claude desktop", "claude-desktop", "com.anthropic.claudefordesktop": self.name = "Claude Desktop"
         case "claude-code", "claude_code", "claude code": self.name = "Claude Code"
         case "cursor", "com.todesktop.230313mzl4w4u92": self.name = "Cursor"
-        case "vscode", "visual studio code", "com.microsoft.vscode": self.name = "VS Code"
+        case "vscode", "vs code", "visual studio code", "com.microsoft.vscode": self.name = "VS Code"
         case "windsurf", "com.exafunction.windsurf": self.name = "Windsurf"
         case "zed", "dev.zed.zed": self.name = "Zed"
         case "com.apple.terminal", "terminal": self.name = "Terminal"
@@ -88,9 +88,21 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         let principal: String
         let midiOwner: Bool
 
-        var older: Bool {
-            version != "unknown" && installed != "unknown" && SetupDoctor.compareVersions(version, installed) < 0
+        var replaced = false
+        var cellar = false
+
+        static func changedAfterStart(startMicros: UInt64?, changeMicros: UInt64?) -> Bool {
+            guard let startMicros, let changeMicros else { return false }
+            return changeMicros > startMicros
         }
+
+        var older: Bool {
+            if version != "unknown", installed != "unknown", SetupDoctor.compareVersions(version, installed) < 0 { return true }
+            let comparable = version == "unknown" && cellar ? installed : version
+            return !current && comparable != "unknown" && SetupDoctor.compareVersions(comparable, ServerConfig.serverVersion) < 0
+        }
+
+        var stale: Bool { missing || replaced || older }
     }
 
     var client: DoctorClient?
@@ -127,7 +139,7 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
     }
 
     static func capture(client: DoctorClient?, status: PermissionChecker.PermissionStatus,
-                        executable: String?, version: (String) -> SetupDoctor.StaticVersionResult) -> Self {
+                        executable: String?, progress: DoctorReads?, version: (String) -> SetupDoctor.StaticVersionResult) -> Self {
         let owner = DoctorOwner.read()
         var result = Self(client: client, principal: status.principal.map { host($0.pid) } ?? "unknown",
                           starter: launcher(getpid()))
@@ -148,10 +160,9 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         }
         result.variant = LogicProTarget.current.variantLabel
         result.permissions = ["Accessibility": status.accessibilityState.rawValue,
-                              "Automation Logic": status.automationState.rawValue,
-                              "Automation System Events": status.systemEventsAutomationState.rawValue,
+                              "Automation Logic": status.logicNeedsConsent ? "not_asked" : status.automationState.rawValue,
+                              "Automation System Events": status.eventsNeedConsent ? "not_asked" : status.systemEventsAutomationState.rawValue,
                               "PostEvent": status.postEventAccessState.rawValue]
-        result.observations = DoctorRegistrations.inspect(version: version)
         let entries = ProcessUtils.inProcessProcessList().split(separator: "\n")
         for entry in entries where entry.hasSuffix("/LogicProMCP") {
             guard let pid = pid_t(entry.prefix(while: { $0 != " " })), pid > 0,
@@ -161,14 +172,24 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
             let owns = owner?.pid == pid
             let running = current ? ServerConfig.serverVersion : (owns ? owner?.version : nil)
             let responsible = TCCResponsibility.responsiblePID(for: pid).map(host) ?? "unknown"
-            let missing = !FileManager.default.fileExists(atPath: path)
+            let start = DoctorOwner.startTime(pid)
+            var file = stat()
+            let found = stat(path, &file) == 0
+            let missing = !found && errno == ENOENT
+            let changed = found ? UInt64(max(0, file.st_ctimespec.tv_sec)) * 1_000_000
+                + UInt64(file.st_ctimespec.tv_nsec / 1000) : nil
             let target = current ? executable ?? path : path
             var installed = "unknown"
             if case let .version(value) = version(target) { installed = DoctorClient.number(value) }
+            guard start == DoctorOwner.startTime(pid) else { continue }
             result.copies.append(Copy(current: current, version: DoctorClient.number(running),
                                       installed: installed, missing: missing, starter: launcher(pid),
-                                      principal: responsible, midiOwner: owns))
+                                      principal: responsible, midiOwner: owns,
+                                      replaced: Copy.changedAfterStart(startMicros: start, changeMicros: changed),
+                                      cellar: path.contains("/Cellar/")))
         }
+        progress?.save(result)
+        result.observations = DoctorRegistrations.inspect(version: version)
         return result
     }
 }

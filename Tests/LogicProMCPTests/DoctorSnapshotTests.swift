@@ -95,3 +95,64 @@ import Testing
     }
     #expect(!HonestContract.jsonString(["state": "C", "error": "operation_timeout"]).contains("diagnostic"))
 }
+
+@Test func doctorPreRecordUpgradeAndCurrentPeers() {
+    typealias Copy = DoctorSnapshot.Copy
+    #expect(Copy.changedAfterStart(startMicros: 100, changeMicros: 101))
+    #expect(!Copy.changedAfterStart(startMicros: 100, changeMicros: 100))
+    #expect(!Copy.changedAfterStart(startMicros: nil, changeMicros: 101))
+    var copy = Copy(current: false, version: "unknown", installed: "3.18.0", missing: false,
+                    starter: "Claude Desktop", principal: "LogicProMCP", midiOwner: true)
+    var snapshot = DoctorSnapshot(client: .init(name: "Codex"), copies: [copy], readable: ["Playback"])
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause == "read")
+    copy.cellar = true
+    snapshot.copies = [copy]
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause == "stale")
+    #expect(snapshot.screen.contains("3.18.0"))
+    #expect(snapshot.screen.contains("MIDI"))
+}
+
+@Test func doctorPartialSurvivesSilence() {
+    let reads = DoctorReads()
+    let client = DoctorClient(name: "Codex", version: "1.0")
+    let peer = DoctorSnapshot.Copy(current: true, version: "3.23.2", installed: "3.23.2", missing: false,
+                                   starter: "Codex", principal: "Codex", midiOwner: true)
+    reads.save(DoctorSnapshot(client: client, copies: [peer], permissions: ["Accessibility": "granted"]))
+    var ms = 0
+    let silent = DoctorReads.application(now: { ms }) { ms += 2500; return .cannotComplete }
+    let result = reads.partial(client: client, intended: nil, measured: ["Application": silent])
+    #expect(result.cause == "silence")
+    #expect(result.markdown.contains("Accessibility — granted"))
+    #expect(result.markdown.contains("This server 3.23.2"))
+    #expect(result.markdown.contains("5000 ms"))
+}
+
+@Test func doctorAutomationAndTerminalScope() {
+    var snapshot = DoctorSnapshot(principal: "Terminal", permissions: ["Automation Logic": "not_asked"],
+                                  observations: ["Claude Desktop": "executable"])
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause == "view")
+    #expect(!snapshot.screen.contains("request-permissions"))
+    snapshot.observations["Claude Code"] = "executable"
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.screen.contains("request-permissions"))
+    snapshot.permissions["Automation Logic"] = "not_granted"
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.screen.contains("Privacy & Security > Automation"))
+    #expect(!snapshot.screen.contains("request-permissions"))
+    snapshot.permissions = ["Automation System Events": "not_verifiable"]
+    snapshot.readable = ["Playback"]
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause == "read")
+}
+
+@Test func doctorIssueFormPreservesPlusAndFitsReport() throws {
+    let snapshot = DoctorSnapshot(observations: ["Record arm": "Control+R",
+                                                  "Layout": String(repeating: "a", count: 2200)])
+    let line = try #require(snapshot.markdown.split(separator: "\n").last)
+    #expect(line.contains("Control%2BR"))
+    #expect(line.utf8.count <= 6000)
+    #expect(line.contains("doctor_report="))
+}

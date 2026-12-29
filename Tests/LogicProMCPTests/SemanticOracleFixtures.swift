@@ -354,6 +354,14 @@ enum SemanticOracleFixtures {
         .pluginsGetChannelEQStateVerified: channelEQStateRead,
         .pluginsGetParamVerified: parameterRead,
         .audioCompareSpectra: spectrumComparison,
+        .systemDoctor: SemanticOracleFixture(
+            response: "Codex · Server check\nLogic answered in 40 ms.\nNo setup change indicated by these reads.",
+            readback: health,
+            customMutants: [
+                .init(.malformed, "{}"),
+                .init(.wellFormedButWrong, "Secret client · Server check\nLogic answered.\nNo action needed."),
+                .init(.wellFormedButWrong, "Codex · Server check\nLogic answered.")
+            ]),
         .systemPermissions: SemanticOracleFixture(
             response: """
                 Accessibility: granted

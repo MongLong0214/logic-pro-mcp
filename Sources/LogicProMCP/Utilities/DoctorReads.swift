@@ -32,30 +32,24 @@ final class DoctorJob<Value: Sendable>: @unchecked Sendable {
 extension SetupDoctor {
     static func runDoctor(arguments: [String], runtime: Runtime, store: any ManualValidationStoring,
                           client: DoctorClient? = nil) async -> Report {
+        let reads = DoctorReads()
         let result = await DoctorJob<Report>().run(seconds: 9) {
-            let approvals = await store.list()
-            let health = await store.health()
-            let permissions = PermissionChecker.check()
-            let reads = DoctorReads()
+            var context = runtime
+            context.progress = reads
+            let permissions = await PermissionChecker.doctorStatus()
             if permissions.accessibility, let pid = ProcessUtils.logicProPID() { reads.start(pid) }
-            var report = generate(arguments: arguments, permissionStatus: permissions, approvals: approvals,
-                                  runtime: runtime, manualStoreHealth: health, client: client)
-            let measured = reads.finish()
-            report.snapshot?.apply(measured)
-            if measured["Application"]?.outcome == .readable {
-                report.snapshot?.environment(accessibility: permissions.accessibility)
-            }
-            report.snapshot?.diagnose(report.checks, intended: optionValue("--client", in: arguments))
-            return report
+            return generate(arguments: arguments, permissionStatus: permissions, approvals: await store.list(),
+                            runtime: context, manualStoreHealth: await store.health(), client: client)
         }
         if let result { return result }
-        let screen = "The check could not finish in time. No cause confirmed.\nTry again when Logic has finished loading."
+        let partial = reads.partial(client: client, intended: optionValue("--client", in: arguments))
+        let screen = partial.screen
         let checks = checksClosingRequiredGaps([], profile: .core, clientProfile: .custom)
         return Report(schema: schema, status: .failed, version: ServerConfig.serverVersion, installSource: .unknown,
                       checks: checks, summary: calculateSummary(checks, totalDurationMs: 9000),
                       headline: screen, fixPlan: [], doctorProfile: .core, doctorProfileBasis: "timeout",
                       clientProfile: .custom, clientProfileBasis: "timeout", capabilities: capabilities(for: checks, profile: .core),
-                      snapshot: DoctorSnapshot(client: client, screen: screen, cause: "timeout"))
+                      snapshot: partial)
     }
 }
 
@@ -65,7 +59,18 @@ final class DoctorReads: @unchecked Sendable {
     private let lock = NSLock()
     private let group = DispatchGroup()
     private var answers: [String: Reading] = [:]
-    private let deadline = DispatchTime.now() + 7.8
+    private let deadline = DispatchTime.now() + 8.3
+    private var saved: DoctorSnapshot?
+
+    func save(_ snapshot: DoctorSnapshot) { lock.withLock { saved = snapshot } }
+
+    func partial(client: DoctorClient?, intended: String?, measured: [String: Reading]? = nil) -> DoctorSnapshot {
+        var snapshot = lock.withLock { saved } ?? DoctorSnapshot(client: client)
+        snapshot.apply(measured ?? lock.withLock { answers })
+        snapshot.observations["Completion"] = "deadline reached, partial report"
+        snapshot.diagnose([], intended: intended)
+        return snapshot
+    }
     static let surfaces = ["Application", "Windows", "Playback", "Track headers", "Mixer", "Library or Browser"]
     enum Outcome: String, Sendable { case readable, absent, unknown, skipped, silent, timeout }
     struct Reading: Sendable {

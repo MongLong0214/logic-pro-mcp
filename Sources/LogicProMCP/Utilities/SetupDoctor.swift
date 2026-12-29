@@ -356,6 +356,7 @@ enum SetupDoctor {
         }
 
         var collectSnapshot = false
+        var progress: DoctorReads?
 
         static let production = Runtime(
             resolveExecutablePath: { raw in
@@ -450,6 +451,12 @@ enum SetupDoctor {
             return result
         }
 
+        var snapshot: DoctorSnapshot?
+        if runtime.collectSnapshot {
+            snapshot = DoctorSnapshot.capture(client: client, status: permissionStatus,
+                                              executable: executablePath, progress: runtime.progress, version: staticVersionForPath)
+            if let snapshot { runtime.progress?.save(snapshot) }
+        }
         let runContext = DoctorCheckRunContext(
             executablePath: executablePath,
             installSource: installSource,
@@ -472,6 +479,23 @@ enum SetupDoctor {
         // check happening to be non-pass.
         checks = checksClosingRequiredGaps(checks, profile: doctorProfile, clientProfile: clientProfile)
 
+        if let progress = runtime.progress {
+            let measured = progress.finish()
+            snapshot?.apply(measured)
+            if measured["Windows"]?.outcome == .absent {
+                checks = checks.map { check in
+                    guard ["logic.application_state", "logic.responsiveness"].contains(check.id) else { return check }
+                    return Self.check(id: check.id, domain: "logic", status: .skipped,
+                                      summary: "Logic is open without a project.",
+                                      evidence: ["running": "true", "visible_window": "false"],
+                                      remediationType: .none, skipReason: .intentionallySkipped)
+                }
+            }
+            if measured["Application"]?.outcome == .readable {
+                snapshot?.environment(accessibility: permissionStatus.accessibility)
+            }
+        }
+        snapshot?.diagnose(checks, intended: optionValue("--client", in: arguments))
         let requiredIDs = requiredCheckIDs(for: doctorProfile, clientProfile: clientProfile)
         let scopedChecks = checks.filter { check in
             !check.optional && (
@@ -485,7 +509,7 @@ enum SetupDoctor {
         )
 
         let totalDurationMs = checks.reduce(0.0) { $0 + $1.durationMs }
-        var report = Report(
+        return Report(
             schema: schema,
             status: status,
             version: ServerConfig.serverVersion,
@@ -498,13 +522,8 @@ enum SetupDoctor {
             doctorProfileBasis: doctorProfileBasis,
             clientProfile: clientProfile,
             clientProfileBasis: clientProfileBasis,
-            capabilities: capabilities(for: checks, profile: doctorProfile)
+            capabilities: capabilities(for: checks, profile: doctorProfile), snapshot: snapshot
         )
-        if runtime.collectSnapshot {
-            report.snapshot = DoctorSnapshot.capture(client: client, status: permissionStatus,
-                                                    executable: executablePath, version: staticVersionForPath)
-            report.snapshot?.diagnose(checks, intended: clientProfileBasis == "explicit_flag" ? clientProfile.rawValue : nil)
-        }
         return report
     }
 

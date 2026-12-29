@@ -4,7 +4,9 @@ extension DoctorSnapshot {
     mutating func diagnose(_ checks: [SetupDoctor.Check], intended: String?) {
         let target = DoctorClient(name: intended).name
         let view = client?.name == "unknown" ? starter : client?.name ?? principal
-        let redirect = client == nil && target != "unknown" && target != view
+        let terminal = ["Terminal", "iTerm"].contains(view)
+        let cliClient = ["Claude Code", "Codex"].contains(target)
+        let redirect = client == nil && target != "unknown" && target != view && !(terminal && cliClient && target == "Claude Code")
         let intro = redirect ? "This is \(view)’s view. For \(target), ask its assistant to run logic_system doctor."
             : client == nil ? "This is \(view)’s view. For another app, ask its assistant to run logic_system doctor."
             : "\(view) · Server check"
@@ -18,19 +20,27 @@ extension DoctorSnapshot {
         let report = client == nil ? "Run LogicProMCP doctor --report." : "Ask for logic_system doctor with report=true."
         func failed(_ id: String) -> Bool { checks.contains { $0.id == id && $0.status == .fail } }
         let target = client?.name ?? intended
-        if let registration = observations[target], registration.contains("target unavailable") {
-            return ("target", "The configured server for \(target) is unavailable.", "Check the executable in \(target)’s MCP settings before restarting it.")
+        if let registration = observations[target],
+           registration.contains("target unavailable") || registration.contains("older than doctor") {
+            return ("target", "The configured server for \(target) is unavailable or outdated.", "Check the executable in \(target)’s MCP settings before restarting it.")
         }
         if redirect { return ("view", "This check cannot verify the other app’s permissions.", "") }
-        if let copy = copies.first(where: { ($0.current || client == nil) && ($0.older || $0.missing) }) {
-            let issue = copy.older ? "Server \(copy.version) is still running after installation of \(copy.installed)."
-                : "A running server’s file is missing."
+        if let copy = copies.first(where: { $0.stale && ($0.current || client == nil || $0.midiOwner) }) {
+            let issue: String
+            if copy.missing { issue = "A running server’s file is missing." }
+            else if copy.replaced { issue = "An old server is still running. It started before the installed file changed." }
+            else if copy.version == "unknown" { issue = "A server is running from an older Homebrew installation (\(copy.installed))." }
+            else { issue = "Server \(copy.version) is still running after an upgrade." }
             let app = copy.starter == "unknown" ? "the app that started it" : copy.starter
-            return ("stale", issue, "Quit \(app) completely and reopen it.")
+            let ports = copy.midiOwner && !copy.current ? " It holds the MIDI ports." : ""
+            return ("stale", issue + ports, "Quit \(app) completely and reopen it.")
         }
         if failed("logic.installation") { return ("install", "I couldn’t find Logic Pro.", "Check that Logic Pro is installed in Applications.") }
         if observations["Project"] == "no windows" {
             return ("no-project", "Logic is open without a project.", "Open one, then ask again.")
+        }
+        if observations["Application"]?.hasPrefix("silent") == true {
+            return ("silence", "Logic did not answer two requests.", "Wait for Logic to finish loading, then run this check again.")
         }
         if failed("logic.application_state") {
             let stopped = checks.first { $0.id == "logic.application_state" }?.evidence["running"] == "false"
@@ -38,22 +48,39 @@ extension DoctorSnapshot {
                 : ("window", "No Logic project window is visible.", "Show the project window and run this check again.")
         }
         if let key = ["Accessibility", "PostEvent", "Automation Logic", "Automation System Events"].first(where: {
-            permissions[$0] == "not_granted"
+            permissions[$0] == "not_granted" || permissions[$0] == "not_asked"
         }) {
-            let impact = key == "PostEvent" ? "Key commands and typing are blocked."
-                : key == "Accessibility" ? "Access to Logic’s controls is off." : "\(key) access is off."
+            if client == nil && ["Terminal", "iTerm"].contains(principal) && intended == "unknown" {
+                let hasCLI = ["Claude Code", "Codex"].contains { name in
+                    observations[name].map { $0 != "not checked" } ?? false
+                }
+                if !hasCLI {
+                    return ("view", "This check can’t judge the permissions of your desktop apps.",
+                            "Ask the affected assistant to run logic_system doctor.")
+                }
+            }
             guard principal != "unknown" else {
-                return ("principal", impact + " Launcher — \(starter). I can’t tell which app needs permission.", report)
+                return ("principal", "Launcher — \(starter). I can’t tell which app needs permission.", report)
+            }
+            let app = principal == "Codex" ? "Codex (ChatGPT.app)" : principal
+            if key == "PostEvent" {
+                let allowed = permissions["Accessibility"] == "granted" ? "\(app) can control Logic, but " : ""
+                let problem = os.hasPrefix("27.") ? "Open macOS 27 issue #1967. " : ""
+                return (key, allowed + "macOS refuses its key presses. Key commands and typing are blocked.", problem + report)
+            }
+            if key.hasPrefix("Automation") {
+                let service = key == "Automation Logic" ? "Logic Pro" : "System Events"
+                if permissions[key] == "not_asked" {
+                    return (key, "macOS hasn’t asked whether \(app) may control \(service).",
+                            "Run LogicProMCP --request-permissions from the same client to request access.")
+                }
+                return (key, "macOS refused \(app) access to \(service).",
+                        "In System Settings > Privacy & Security > Automation, allow \(app) to control \(service).")
             }
             let parts = os.split(separator: ".").compactMap { Int($0) }
             let version = OperatingSystemVersion(majorVersion: parts.first ?? 0, minorVersion: parts.dropFirst().first ?? 0, patchVersion: 0)
-            let pane = key.hasPrefix("Automation") ? "System Settings > Privacy & Security > Automation"
-                : PermissionGuidance.controlSettingsPath(version)
-            let app = principal == "Codex" ? "Codex (ChatGPT.app)" : principal
-            return (key, impact, "Check \(app) in \(pane). Reopen the client and check again.")
-        }
-        if observations["Application"]?.hasPrefix("silent") == true {
-            return ("silence", "Logic did not answer two requests.", "Wait for Logic to finish loading, then run this check again.")
+            return (key, "Access to Logic’s controls is off.",
+                    "Check \(app) in \(PermissionGuidance.controlSettingsPath(version)). Reopen the client and check again.")
         }
         if failed("logic.blocking_dialog") {
             return ("dialog", "A dialog is open in Logic.", "Review the dialog in Logic before trying again.")
@@ -69,10 +96,20 @@ extension DoctorSnapshot {
             return ("cover", why, "Bring the Logic project window forward before sending key commands.")
         }
         if observations["Track headers"]?.hasPrefix("unknown") == true {
+            if observations["Library or Browser"]?.hasPrefix("readable") == true {
+                return ("panel", "A browser is open and I couldn’t read track headers.",
+                        "Close the browser and show the Tracks area. If it persists, " + report)
+            }
             return ("headers", "I couldn’t read track headers in this view.", "Show the Tracks area and check again. If it persists, " + report)
         }
-        if checks.contains(where: { $0.status == .fail && !$0.optional && !$0.id.hasPrefix("mcp.") }) || permissions.values.contains("not_verifiable") {
+        if checks.contains(where: { $0.status == .fail && !$0.optional && !$0.id.hasPrefix("mcp.") && !$0.id.hasPrefix("permissions.") }) {
             return ("unknown", "I couldn’t confirm the cause.", report)
+        }
+        if observations["Playback"]?.hasPrefix("unknown") == true {
+            return ("transport", "I couldn’t read the playback controls in this view.", report)
+        }
+        if observations["Completion"] != nil {
+            return ("timeout", "Some checks did not finish. The report contains the answers received.", report)
         }
         if !readable.isEmpty {
             let context = applicable.first { ["#1546", "#1585", "docs/SETUP.md"].contains($0.source) }
@@ -93,7 +130,7 @@ extension DoctorSnapshot {
         """
         var rows = [summary]
         for copy in copies {
-            rows.append("- \(copy.current ? "This server" : "Peer") \(copy.version), on disk \(copy.installed), missing \(copy.missing), launcher \(copy.starter), responsible app \(copy.principal), MIDI lease \(copy.midiOwner)")
+            rows.append("- \(copy.current ? "This server" : "Peer") \(copy.version), on disk \(copy.installed), missing \(copy.missing), changed since launch \(copy.replaced), older \(copy.older), launcher \(copy.starter), responsible app \(copy.principal), MIDI lease \(copy.midiOwner)")
         }
         for table in [permissions, observations] {
             for key in table.keys.sorted() { rows.append("- \(key) — \(table[key]!)") }
@@ -106,11 +143,12 @@ extension DoctorSnapshot {
         form.queryItems = [.init(name: "template", value: "bug_report.yml"),
                            .init(name: "macos", value: os), .init(name: "logic_version", value: logic),
                            .init(name: "doctor_report", value: body)]
-        if (form.string?.utf8.count ?? 0) > 1900 {
+        func address() -> String { (form.string ?? "").replacingOccurrences(of: "+", with: "%2B") }
+        if address().utf8.count > 6000 {
             form.queryItems?.removeLast()
             form.queryItems?.append(.init(name: "doctor_report", value: summary))
             rows.append("Paste the full report above into the form.")
         }
-        return rows.joined(separator: "\n") + "\n\n" + (form.string ?? "")
+        return rows.joined(separator: "\n") + "\n\n" + address()
     }
 }

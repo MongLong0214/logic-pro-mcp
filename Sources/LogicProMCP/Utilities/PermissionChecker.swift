@@ -194,6 +194,8 @@ enum PermissionChecker {
         /// disclaims responsibility, as some MCP clients do for stdio servers, makes
         /// this binary its own principal, so grants on the launcher app do not apply.
         var principal: TCCResponsibility.Principal?
+        var logicNeedsConsent = false
+        var eventsNeedConsent = false
 
         init(
             accessibility: Bool,
@@ -333,6 +335,27 @@ enum PermissionChecker {
 
     static func checkSystemEventsAutomationState(runtime: Runtime = .production) -> CheckState {
         runtime.runSystemEventsAutomationProbe()
+    }
+
+    /// Retain the distinction hidden by v5's not_granted without sending an event.
+    /// The same coordinator bounds concurrent requests for each target.
+    static func doctorStatus() async -> PermissionStatus {
+        @Sendable func consent(_ bundle: String) -> Int32? {
+            automationPermissionQueries.query(bundleID: bundle, timeout: automationPermissionTimeout,
+                                               determinePermission: determineAutomationPermission)
+        }
+        async let events = consent("com.apple.systemevents")
+        let logic = ProcessUtils.isLogicProRunning ? consent(LogicProTarget.current.bundleID) : nil
+        let eventCode = await events
+        var result = PermissionStatus(
+            accessibilityState: checkAccessibilityState(), automationState: logic.map(automationState(for:)) ?? .notVerifiable,
+            systemEventsAutomationState: eventCode.map(automationState(for:)) ?? .notVerifiable,
+            postEventAccessState: Runtime.production.postEventPreflight() ? .granted : .notGranted
+        )
+        result.principal = TCCResponsibility.currentPrincipal()
+        result.logicNeedsConsent = logic == Int32(errAEEventWouldRequireUserConsent)
+        result.eventsNeedConsent = eventCode == Int32(errAEEventWouldRequireUserConsent)
+        return result
     }
 
     /// Full permission check.

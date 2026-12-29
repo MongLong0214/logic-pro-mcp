@@ -1334,3 +1334,95 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
     #expect(check.evidence["human_intervention_required"] == "false")
     #expect(check.evidence["human_intervention_requests"] == "0")
 }
+
+// Replay the observable part of each report. A layout is never proof of a
+// historical write, a product defect, or an unsupported language.
+@Test func doctorOutsideReportReplays() {
+    let cases: [(Int, String)] = [
+        (1626, "stale"), (1626, "cover"), (1370, "stale"), (1596, "PostEvent"),
+        (1967, "PostEvent"), (2051, "Automation Logic"), (1655, "Accessibility"),
+        (1565, "silence"), (1585, "read"), (1546, "read"), (269, "read"),
+        (1678, "read"), (1939, "transport"), (778, "headers"), (2040, "unknown"),
+        (1999, "panel"), (2000, "panel"), (3, "headers"), (1084, "cover"),
+        (1079, "text"), (883, "dialog"), (1118, "unknown"), (1984, "unknown"),
+        (1384, "unknown"), (1228, "unknown"), (2001, "unknown")
+    ]
+    let legacy = SetupDoctor.generate(arguments: ["LogicProMCP", "doctor"], permissionStatus: grantedPermissionStatus(),
+                                      approvals: allApprovals(), runtime: doctorRuntime())
+    for (issue, expected) in cases {
+        var checks = legacy.checks
+        var snapshot = DoctorSnapshot(client: .init(name: "Claude Desktop"), principal: "LogicProMCP",
+                                      os: "26.3.0", logic: "13.0.1", variant: "desktop",
+                                      permissions: ["Accessibility": "granted", "Automation Logic": "granted",
+                                                    "Automation System Events": "not_verifiable", "PostEvent": "granted"])
+        var reads: [String: DoctorReads.Reading] = ["Application": .init(outcome: .readable, ms: 40)]
+        switch issue {
+        case 1626 where expected == "stale":
+            snapshot.copies = [.init(current: true, version: "unknown", installed: "3.19.0", missing: false,
+                                     starter: "Claude Desktop", principal: "LogicProMCP", midiOwner: false,
+                                     replaced: DoctorSnapshot.Copy.changedAfterStart(startMicros: 10, changeMicros: 20))]
+        case 1370:
+            snapshot.copies = [.init(current: false, version: "unknown", installed: "unknown", missing: true,
+                                     starter: "Claude Desktop", principal: "LogicProMCP", midiOwner: true)]
+        case 1626, 1084:
+            snapshot.observations = ["Frontmost": "Logic", "Keyboard window": "another app", "Overlap": "yes"]
+        case 1596, 1967:
+            snapshot.os = issue == 1596 ? "27.2.0" : "27.3.1"
+            snapshot.permissions["PostEvent"] = "not_granted"
+            reads["Playback"] = .init(outcome: .readable, ms: 21)
+        case 2051:
+            snapshot.client = .init(name: "Codex")
+            snapshot.principal = "Codex"
+            snapshot.os = "27.3.1"
+            snapshot.permissions["Automation Logic"] = "not_asked"
+        case 1655: snapshot.permissions["Accessibility"] = "not_granted"
+        case 1565: reads["Application"] = .init(outcome: .silent, ms: 5000)
+        case 1585, 1546, 269, 1678:
+            if issue == 1585 { snapshot.logic = "99.0" }
+            else if issue == 1678 { snapshot.logic = "12.4" }
+            else { snapshot.variant = "creator_studio" }
+            reads["Playback"] = .init(outcome: .readable, ms: 21)
+        case 1939:
+            snapshot.observations["ASCII layout"] = "French"
+            reads["Playback"] = .init(outcome: .unknown, ms: 104)
+        case 1999, 2000, 778, 3:
+            if issue == 778 { snapshot.observations["Logic language preference"] = "ja" }
+            if issue == 1999 || issue == 2000 { reads["Library or Browser"] = .init(outcome: .readable, ms: 55) }
+            reads["Track headers"] = .init(outcome: .unknown, ms: 112)
+        case 1079: snapshot.observations["Text focus"] = "yes"
+        case 883:
+            checks.append(SetupDoctor.check(id: "logic.blocking_dialog", domain: "logic", status: .fail,
+                                            summary: "secret", evidence: ["dialog_title": "/Users/secret"],
+                                            remediationType: .none))
+        case 2040:
+            snapshot.variant = "creator_studio"
+            snapshot.observations["Logic language preference"] = "es"
+        case 1118: snapshot.observations["Marker list"] = "unknown"
+        case 1984: snapshot.variant = "creator_studio"
+        case 1384: snapshot.observations["Track zoom"] = "unknown"
+        case 1228: snapshot.observations["Mixer"] = "unknown"
+        case 2001: snapshot.observations["Frontmost"] = "another app"
+        default: Issue.record("Missing fixture #\(issue)")
+        }
+        snapshot.apply(reads)
+        snapshot.diagnose(checks, intended: nil)
+        #expect(snapshot.cause == expected, "#\(issue) — \(snapshot.screen)")
+        #expect(snapshot.screen.split(separator: "\n").count <= 12)
+        #expect(snapshot.markdown.removingPercentEncoding?.contains("secret") == false)
+        if expected == "unknown" { #expect(snapshot.screen.contains("report=true")) }
+        if expected == "PostEvent" {
+            #expect(snapshot.screen.contains("#1967"))
+            #expect(!snapshot.screen.contains("System Settings"))
+            #expect(snapshot.screen.contains("Playback"))
+        }
+    }
+}
+
+@Test func doctorHealthyMacCapture() {
+    var snapshot = DoctorSnapshot(principal: "Terminal", observations: ["Claude Code": "executable 3.18.0 older than doctor"])
+    snapshot.diagnose([], intended: "claude-code")
+    #expect(snapshot.cause == "target")
+    snapshot.apply(["Windows": .init(outcome: .absent, ms: 41)])
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause == "no-project")
+}
