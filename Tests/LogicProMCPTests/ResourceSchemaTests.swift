@@ -335,6 +335,7 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     await router.register(FailingTransportStateChannel(errorMessage: "AX unavailable", duringRead: {
         var state = TransportState()
         state.position = "42.1.1.1"
+        state.positionReadback = .init(value: state.position, observedComponents: TransportPositionComponent.allCases)
         state.lastUpdated = Date()
         await cache.updateTransport(state)
     }))

@@ -533,7 +533,7 @@ struct Issue1688OrganizePlanTests {
                             referencesEnabled: c.referencesEnabled, targetSnapshot: c.targetSnapshot, issued: c.issued,
                             projectIssuance: c.projectIssuance, beganAt: c.beganAt, endedAt: c.endedAt,
                             freshPopulation: population, mixerReferences: c.mixerReferences)
-                    })
+                    }, colorReader: .init(document: { nil }, headers: { nil }))
             }
         }
         let body = try #require(sharedJSONObject(sharedToolText(response)))

@@ -6092,7 +6092,7 @@
       ],
       "labels": {"en-US": ["Flex"], "ko-KR": ["Flex"], "ja-JP": ["Flex"], "de-DE": ["Flex"], "es-ES": ["Flex"], "fr-FR": ["Flex"], "it-IT": ["Flex"], "pt-BR": ["Flex"], "zh-CN": ["Flex"], "zh-TW": ["Flex"]},
       "areas": [],
-      "roles": [],
+      "roles": ["AXCheckBox"],
       "locations": {}
     },
     "regionGeneral": {
@@ -6104,7 +6104,7 @@
       ],
       "labels": {"en-US": ["General"], "ko-KR": ["일반"], "ja-JP": ["一般"], "de-DE": ["Allgemein"], "es-ES": ["General"], "fr-FR": ["Général"], "it-IT": ["Generali"], "pt-BR": ["Geral"], "zh-CN": ["通用"], "zh-TW": ["一般"]},
       "areas": [],
-      "roles": [],
+      "roles": ["AXButton"],
       "locations": {}
     },
     "regionHelpKeyword": {
@@ -6168,7 +6168,7 @@
       ],
       "labels": {"en-US": ["More"], "ko-KR": ["더 보기"], "ja-JP": ["その他"], "de-DE": ["Mehr"], "es-ES": ["Más"], "fr-FR": ["Plus"], "it-IT": ["Altro"], "pt-BR": ["Mais"], "zh-CN": ["更多"], "zh-TW": ["更多"]},
       "areas": [],
-      "roles": [],
+      "roles": ["AXButton"],
       "locations": {}
     },
     "regionSmartTempo": {
@@ -6180,7 +6180,7 @@
       ],
       "labels": {"en-US": ["Smart Tempo"], "ko-KR": ["스마트 템포"], "ja-JP": ["スマートテンポ"], "de-DE": ["Smart Tempo"], "es-ES": ["Tempo inteligente"], "fr-FR": ["Smart Tempo"], "it-IT": ["Ritmo smart"], "pt-BR": ["Andamento Inteligente"], "zh-CN": ["智能速度"], "zh-TW": ["智慧拍速"]},
       "areas": [],
-      "roles": [],
+      "roles": ["AXButton"],
       "locations": {}
     },
     "regionTempoOff": {
@@ -9850,7 +9850,7 @@
     "edit.region_tempo": {
       "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"],
       "commands": [],
-      "roles": [],
+      "roles": ["AXButton", "AXCheckBox"],
       "owner": "owned project",
       "area": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"],
       "foldedForms": [],

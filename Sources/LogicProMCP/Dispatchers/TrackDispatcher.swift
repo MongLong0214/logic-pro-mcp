@@ -107,7 +107,8 @@ struct TrackDispatcher: OperationTraceDispatching {
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
         // #1704: `arm_only`'s live Arrange read (name and arm state per row). Nil by default so
         // the deterministic suite never reaches into live AX; production wires the real reader.
-        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil
+        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)? = nil,
+        replaceFolder: @escaping @Sendable (Int, [Int], String, Bool, ChannelRouter) async -> ChannelResult = TrackStackEngine.replaceFolder
     ) async -> CallTool.Result {
         let needsSelection = ["rename", "delete", "duplicate", "set_instrument", "set_color_verified"].contains(command)
         let logic = (await router.channel(.accessibility) as? AccessibilityChannel)?.selectionRuntime
@@ -116,7 +117,8 @@ struct TrackDispatcher: OperationTraceDispatching {
             await ControlSelection.withSelectionLoan(enabled: needsSelection || (selecting && command == "arm_only"), onFailure: mixerReturnFailed) {
                 await dispatchTrack(command: command, params: params, router: router, cache: cache,
                                     targetRegistry: targetRegistry, dialogPresent: dialogPresent,
-                                    liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms)
+                                    liveTrackName: liveTrackName, liveTrackNames: liveTrackNames, liveTrackArms: liveTrackArms,
+                                    replaceFolder: replaceFolder)
             }
         }
         // A refusal can precede the menu command and its strip observation.
@@ -246,7 +248,8 @@ struct TrackDispatcher: OperationTraceDispatching {
         command: String, params: [String: Value], router: ChannelRouter, cache: StateCache,
         targetRegistry: TargetRegistry?, dialogPresent: @escaping @Sendable () -> Bool,
         liveTrackName: (@Sendable (Int) -> String?)?, liveTrackNames: (@Sendable () -> [Int: String]?)?,
-        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)?
+        liveTrackArms: (@Sendable () -> [AXLogicProElements.LiveArmRow]?)?,
+        replaceFolder: @Sendable (Int, [Int], String, Bool, ChannelRouter) async -> ChannelResult
     ) async -> CallTool.Result {
         if let projectFailure = await TargetRefResolver.validateProjectReference(
             params,
@@ -1286,6 +1289,9 @@ struct TrackDispatcher: OperationTraceDispatching {
                   ["read", "create", "flatten", "move", "add", "remove"].contains(action) else {
                 return refuse("stack requires 'action': read, create, flatten, move, add or remove")
             }
+            for key in ["confirmed", "save"] where params[key] != nil {
+                guard case .bool? = params[key] else { return refuse("stack '\(key)' must be a boolean") }
+            }
             var routed: [String: String] = ["action": action]
             if let raw = params["kind"] {
                 guard let kind = raw.stringValue, ["folder", "summing"].contains(kind) else {
@@ -1299,12 +1305,11 @@ struct TrackDispatcher: OperationTraceDispatching {
                 routed["name"] = name
             }
             if action == "move" {
-                guard params["confirmed"] == .bool(true), let after = params["after_index"]?.intValue, after >= 0,
+                guard params["confirmed"] == .bool(true), params["after_index"] != nil,
                       params["indices"] != nil else { return refuse("move requires indices, after_index and confirmed: true") }
-                routed["after_index"] = String(after)
                 routed["confirmed"] = "true"
             }
-            for key in ["stack_index"] where params[key] != nil {
+            for key in ["stack_index", "after_index"] where params[key] != nil {
                 guard let value = params[key]?.intValue, value >= 0 else {
                     return refuse("stack '\(key)' must be an integer track index (>= 0)")
                 }
@@ -1328,8 +1333,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                 let consent = params["confirmed"] == .bool(true) && params["save"] == .bool(true)
                 let traceID = await startTraceIfEnabled(command: command)
                 let result = await withWriteBoundaryArmed(traceID) {
-                    await TrackStackEngine.replaceFolder(index: index, indices: indices, action: action,
-                                                         consent: consent, router: router)
+                    await replaceFolder(index, indices, action, consent, router)
                 }
                 if decodedJSONObject(result.message)?["write_attempted"] as? Bool != false {
                     await targetRegistry?.bumpTopologyGeneration()

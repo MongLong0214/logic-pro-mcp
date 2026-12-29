@@ -135,7 +135,12 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
     let trackEnvelope = try #require(sharedJSONObject(trackPayload))
     let trackData = try #require(trackEnvelope["data"] as? [[String: Any]])
 
-    #expect(serverResourceText(transport).contains("\"tempo\""))
+    let envelope = try #require(sharedJSONObject(serverResourceText(transport)))
+    #expect(envelope["acquisition"] as? String == "default")
+    let data = try #require(envelope["data"] as? [String: Any])
+    let state = try #require(data["state"] as? [String: Any])
+    #expect(state["tempo"] == nil)
+    #expect(envelope["observed_tempo"] == nil)
     // #1603: a cold first read now populates from Logic when it is running, so live rows are valid.
     let trackSource = try #require(trackEnvelope["source"] as? String)
     let allPlaceholders = trackData.allSatisfy { $0["placeholder"] as? Bool ?? false }

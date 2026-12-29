@@ -153,6 +153,12 @@ extension Issue965HeldSelectionAssociationTests {
             emptyModeMenu: true, sagaMode: mode, freshPhysicalReturn: true, freshBusStereoReturn: true)
     }
 
+    @Test func freshBusStereoReturnWithCapturedReceiverAllowsCanonicalPreview() async throws {
+        try await assertOccupiedSingleSendRenewal(existingBus: true, restoring: true, emptyModeMenu: true,
+            canonicalSend: "captured_receiver", canonicalPhysical: true,
+            freshPhysicalReturn: true, freshBusStereoReturn: true)
+    }
+
     @Test func freshBusStereoReturnDoesNotEnableCanonicalRepair() async throws {
         try await assertOccupiedSingleSendRenewal(existingBus: true, restoring: true, emptyModeMenu: true,
             canonicalSend: "unsupported_pair", canonicalPhysical: true,
