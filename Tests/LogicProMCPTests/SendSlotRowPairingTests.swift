@@ -92,6 +92,37 @@ import Testing
         #expect(strip.builder.setCalls.isEmpty && strip.builder.actionCalls.isEmpty)
     }
 
+    @Test(arguments: [1, 2, 7], [false, true])
+    func bottomSends(empty: Int, preFader: Bool) throws {
+        let gap = Array(repeating: "e", count: empty)
+        for above in [[String](), ["e", "3", "k3"]] {
+            for bottom in [["1", "k1"], ["k1", "1"], ["2", "1", "k2", "k1"], ["2", "k2", "1", "k1"],
+                           ["k1", "2", "1", "k2"], ["k2", "k1", "2", "1"], ["k2", "2", "k1", "1"]] {
+                let layout = ["a"] + above + gap + bottom
+                let strip = Strip(layout, pre: preFader ? ["1", "2"] : [])
+                let slots = layout.filter { $0 == "e" || Int($0) != nil }
+                let reading = try #require(strip.read())
+                #expect(reading.buses == slots.map { $0 == "e" ? nil : "Bus \($0)" })
+                #expect(reading.controls.map(\.ordinal) == slots.indices.filter { slots[$0] != "e" })
+                let census = try #require(AXLogicProElements.sendLevelCensus(in: strip.strip, runtime: strip.builder.makeAXRuntime()))
+                #expect(census.slots.map(\.levelRaw) == slots.map { Double($0).map { $0 * 100 } })
+                for (ordinal, bus) in slots.enumerated() where bus != "e" {
+                    #expect(CFEqual(try #require(census.knobs[ordinal]), try #require(strip.parts["k" + bus])))
+                }
+            }
+        }
+    }
+
+    @Test func buttonKnobNeedsNoOrphanGroup() throws {
+        #expect(Strip(["e", "e", "k1", "1"], framed: false).read() == nil)
+        #expect(Strip(["a", "e", "k1", "1", "2"]).read() == nil)
+        let legacy = try #require(Strip(["e", "k1", "e"], framed: false).read())
+        #expect(legacy.levels == [100, nil])
+        #expect(Strip(["a", "1", "e", "e", "k1"], framed: false).read() == nil)
+        let displaced = try #require(Strip(["a", "1", "e", "e", "k1"]).read())
+        #expect(displaced.buses == ["Bus 1", nil, nil])
+    }
+
     /// Before this, the second layout gave Bus 1 the knob of Bus 3.
     @Test("several Sends are all listed, and each knob stays with its own row", arguments: [
         ["a", "e", "3", "2", "1", "k3", "k2", "k1"],

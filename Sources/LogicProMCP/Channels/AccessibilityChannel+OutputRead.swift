@@ -1543,8 +1543,9 @@ extension AccessibilityChannel {
             }
         }
         // Every Send write: a destination, a mode, a removal and a new Send.
-        let sendMixerGeometry = sendReplacement == nil ? nil
-            : mixerGeometry(beforeWriteOn: physical, pair: AXMixerStripBinding.outputAssociation, runtime: runtime)
+        let sendBefore = sendReplacement == nil ? nil
+            : mixerBeforeWrite(on: physical, pair: AXMixerStripBinding.outputAssociation, runtime: runtime)
+        let sendMixerGeometry = sendBefore?.geometry
         guard focusAllowsAcquisition() else {
             return refuse(.readbackUnavailable, "Focus or source custody changed before the routing-popup press; nothing was pressed. Checkpoint: focus before source facts.")
         }
@@ -2970,7 +2971,8 @@ extension AccessibilityChannel {
                 guard axPopupAbsent, cgPopupAbsent else {
                     return uncertain("The explicit inverse did not close its owned popup; no further action was attempted.")
                 }
-                return await finishSendRestoration(restoration, original: physical, mixerBefore: sendMixerGeometry, formats: formats, population: population,
+                return await finishSendRestoration(restoration, original: physical, mixerBefore: sendMixerGeometry,
+                    focusBaseline: sendBefore?.focus, formats: formats, population: population,
                     extras: extras, runtime: runtime, timing: timing)
             }
             if let creation = request.creation {
@@ -2978,7 +2980,8 @@ extension AccessibilityChannel {
                       request.destination == .stereoOutput else {
                     return uncertain("Fresh creation lost its original empty control or owned popup absence.")
                 }
-                return await finishFreshSendCreation(original: physical, mixerBefore: sendMixerGeometry, population: population, peerSlots: creation.peerSlots, formats: formats,
+                return await finishFreshSendCreation(original: physical, mixerBefore: sendMixerGeometry,
+                    focusBaseline: sendBefore?.focus, population: population, peerSlots: creation.peerSlots, formats: formats,
                     extras: extras, runtime: runtime, timing: timing)
             }
             if request.destination == nil {
@@ -2986,7 +2989,8 @@ extension AccessibilityChannel {
                       originalTarget.control.matches(assigned), originalTarget.slots == protectedSends else {
                     return uncertain("Send removal lost popup absence or its complete original Send census.")
                 }
-                return await finishSendRemoval(original: physical, mixerBefore: sendMixerGeometry, formats: formats, before: protectedSends,
+                return await finishSendRemoval(original: physical, mixerBefore: sendMixerGeometry,
+                    focusBaseline: sendBefore?.focus, formats: formats, before: protectedSends,
                     removingOrdinal: multipleSends ? sendOrdinal : nil, checkedBefore: expected, nonRoutingChecks: sendChecks,
                     population: population, extras: extras, runtime: runtime)
             }
@@ -3054,7 +3058,9 @@ extension AccessibilityChannel {
                     sourceDisposition: originalCount == 0 ? .retiredOriginal : .survivingOriginal,
                     restoringMixerGeometry: sendMixerGeometry,
                     addedStrips: auxExpected ? 1 : 0,
-                    observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders ?? [])
+                    observingPeerHeaders: request.occupiedInverse != nil ? [] : observingPeerHeaders ?? [],
+                    recoveringRetiredFocusFrom: originalCount == 0 && !auxExpected
+                        ? sendBefore?.focus?.stillFocused(runtime: runtime) : nil)
                 var uiEffects = Self.uiEffects(of: renewal.effects, mixerBefore: sendMixerGeometry)
                 if auxExpected, renewal.effects.restoration == "restored" {
                     uiEffects["restoration"] = "not_restored"
@@ -3417,21 +3423,12 @@ extension AccessibilityChannel {
                 // This reader need not select its target before opening the popup.
                 // Only an actually re-observed original-header pair can renew it;
                 // the helper still inverses the selection it found on entry.
-                let retiredFocusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline?
-                if let baseline = focusBaseline,
-                   let focus: AXUIElement = AXHelpers.getAttribute(baseline.app,
-                        kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
-                   CFEqual(focus, baseline.focus) {
-                    retiredFocusBaseline = baseline
-                } else {
-                    retiredFocusBaseline = nil
-                }
                 let observed = await renewSourceThroughOriginalHeader(originalPair, original: physical,
                     runtime: runtime, selectedHeaderRequired: false,
                     sourceDisposition: refreshingOriginalSourceAfterCleanup ? .readObservation : .retiredOriginal,
                     restoringMixerGeometry: restoringMixerGeometry, observingReadFocus: observingRenewedFocus,
                     observingPeerHeaders: observingPeerHeaders ?? [originalPair.track],
-                    recoveringRetiredFocusFrom: retiredFocusBaseline)
+                    recoveringRetiredFocusFrom: focusBaseline?.stillFocused(runtime: runtime))
                 renewalEffects = observed.effects
                 extras["ui_effects"] = ["navigation_performed": observed.effects.navigationPerformed,
                     "attempted": observed.effects.attempted, "changed": observed.effects.changed,
