@@ -52,6 +52,8 @@ struct Issue1917SaveAsPanelCleanupTests {
         var cancelIgnoredPresses = 0
         /// A project is already at the target path (the open document's own path).
         var preexisting = false
+        /// The only path on disk; nil = whichever path is asked about.
+        var onDisk: String?
         var keystrokesDelivered: [String] = []
         /// Off = Save closes the panel but writes nothing.
         var saveWrites = true
@@ -238,7 +240,9 @@ struct Issue1917SaveAsPanelCleanupTests {
             driveBudget: drive,
             cleanupBudget: cleanup,
             time: time,
-            fileExists: { [fake] _ in fake.lock.withLock { fake.saved || fake.preexisting } },
+            fileExists: { [fake] path in
+                fake.lock.withLock { (fake.saved || fake.preexisting) && (fake.onDisk ?? path) == path }
+            },
             modificationDate: { [fake] _ in
                 fake.lock.withLock { fake.saved ? Date(timeIntervalSince1970: 2_000) : Date(timeIntervalSince1970: 1_000) }
             }
@@ -513,6 +517,53 @@ struct Issue1917SaveAsPanelCleanupTests {
         )
         #expect(freshSuccess)
         #expect(freshEnvelope["state"] as? String == "A")
+    }
+
+    @Test("a project Logic saved into a folder of its own is found there", arguments: [true, false])
+    func projectSavedIntoItsOwnFolder(preexisting: Bool) async throws {
+        let inFolder = "/tmp/lpm-1917/out/out.logicx"
+        let fake = FakeLogic(savedPath: inFolder)
+        fake.onDisk = inFolder
+        fake.preexisting = preexisting
+        fake.goToFolderOpens = true
+        let (envelope, success, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
+        )
+        #expect(success)
+        #expect(envelope["state"] as? String == "A")
+        #expect(envelope["requested"] as? String == "/tmp/lpm-1917/out.logicx")
+        #expect(envelope["observed"] as? String == inFolder)
+        #expect(envelope["document_path_readback"] as? String == inFolder)
+        #expect(envelope["via"] as? String == "save-dialog-in-folder")
+    }
+
+    @Test("an older project in a folder of that name does not pass for the save")
+    func olderProjectInTheFolderIsNotTheSave() async throws {
+        let inFolder = "/tmp/lpm-1917/out/out.logicx"
+        let fake = FakeLogic(savedPath: inFolder)
+        fake.onDisk = inFolder
+        fake.preexisting = true
+        fake.saveWrites = false
+        fake.goToFolderOpens = true
+        let (envelope, success, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
+        )
+        #expect(!success)
+        #expect(envelope["error"] as? String == "ax_write_failed")
+        let safeToRetry = try #require(envelope["safe_to_retry"] as? Bool)
+        #expect(!safeToRetry)
+    }
+
+    @Test("a project in the folder that is not Logic's front document is not confirmed")
+    func projectInTheFolderMustBeTheFrontDocument() async throws {
+        let fake = FakeLogic(savedPath: "/tmp/lpm-1917/other.logicx")
+        fake.onDisk = "/tmp/lpm-1917/out/out.logicx"
+        fake.goToFolderOpens = true
+        let (envelope, success, _) = try await run(
+            fake, path: "/tmp/lpm-1917/out.logicx", drive: .seconds(20), cleanup: .seconds(3)
+        )
+        #expect(!success)
+        #expect(envelope["error"] as? String == "readback_mismatch")
     }
 
     @Test("project.open names a leftover modal panel instead of reporting 0 documents")

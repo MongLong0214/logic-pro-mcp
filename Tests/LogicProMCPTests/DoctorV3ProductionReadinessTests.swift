@@ -514,6 +514,45 @@ func test1655InventoryDoesNotExemptAReplacement(_ change: String) throws {
     }
 }
 
+@Test func doctorReportsClaudeDesktopConfigWithoutServersAsNotRegistered() throws {
+    let cases: [(json: String, expected: SetupDoctor.ClaudeRegistration, summary: String)] = [
+        ("{}", .notRegistered, "Claude Desktop config exists but LogicProMCP is not registered."),
+        (
+            "{\"preferences\":{}}", .notRegistered,
+            "Claude Desktop config exists but LogicProMCP is not registered."
+        ),
+        (
+            "{\"mcpServers\":{}}", .notRegistered,
+            "Claude Desktop config exists but LogicProMCP is not registered."
+        ),
+        (
+            "{\"mcpServers\":[]}", .configUnavailable(reason: "config_unreadable"),
+            "Claude Desktop config could not be read."
+        ),
+        (
+            "{", .configUnavailable(reason: "config_unreadable"),
+            "Claude Desktop config could not be read."
+        ),
+    ]
+    let dir = FileManager.default.temporaryDirectory
+        .appendingPathComponent("doctor-desktop-config-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    let configURL = dir.appendingPathComponent("claude_desktop_config.json")
+    defer { try? FileManager.default.removeItem(at: dir) }
+
+    for item in cases {
+        try Data(item.json.utf8).write(to: configURL)
+        let registration = SetupDoctor.readProductionClaudeDesktopRegistration(configURL: configURL)
+        #expect(registration == item.expected, "\(item.json)")
+
+        var runtime = doctorV3Runtime()
+        runtime.readClaudeDesktopRegistration = { registration }
+        let check = SetupDoctor.claudeDesktopRegistrationCheck(runtime: runtime, clientProfile: .claudeDesktop)
+        #expect(check.status == .fail, "\(item.json)")
+        #expect(check.summary == item.summary, "\(item.json)")
+    }
+}
+
 @Test func testDoctorV3GenerateReusesClaudeRegistrationAndLogicApps() {
     var claudeReads = 0
     var logicReads = 0
