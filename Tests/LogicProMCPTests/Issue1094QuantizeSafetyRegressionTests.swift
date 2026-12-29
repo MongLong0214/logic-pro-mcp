@@ -24,6 +24,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var regionOpen = true
     var quantizeOpen = true
     var stuck = false
+    var extraPress: ((AXUIElement) -> Bool)?
     var onSection: (() -> Void)?
     var sectionPresses: [String] = []
     var onBefore: (() -> Void)?
@@ -165,6 +166,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
             },
             performActionHandler: { [self] element, action in
                 guard action == kAXPressAction as String else { Issue.record("unexpected AX action"); return false }
+                if extraPress?(element) == true { return true }
                 if CFEqual(element, b.element(109_464)) || CFEqual(element, b.element(109_481)) {
                     let region = CFEqual(element, b.element(109_464))
                     sectionPresses.append(region ? "region" : "quantize")

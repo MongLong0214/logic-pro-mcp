@@ -345,6 +345,7 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_edit", command: "select_all", params: [:], operation: "edit.select_all", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "split", params: [:], operation: "edit.split", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "join", params: [:], operation: "edit.join", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_edit", command: "region_tempo", params: [:], operation: "edit.region_tempo", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "quantize", params: ["value": .string("1/16")], operation: "edit.quantize", destinations: [], invariant: .minimumV1),
             // #575: routes to the REGION channel rather than to an `edit.*` operation — the command
             // is an edit-family verb on the current selection, the implementation lives with the

@@ -282,7 +282,7 @@ extension AccessibilityChannel {
         return headerFrame.intersects(windowFrame)
     }
 
-    private static func classifyRegionKind(name: String, help: String) -> String {
+    static func classifyRegionKind(name: String, help: String) -> String {
         let searchable = "\(name) \(help)".lowercased()
         if AXLocalePolicy.regionKindDrummer.containsAny(in: searchable) {
             return "drummer"

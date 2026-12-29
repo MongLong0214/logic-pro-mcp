@@ -44,11 +44,11 @@ struct EditDispatcher: OperationTraceDispatching {
         description: """
             Editing actions in Logic Pro. \
             Commands: undo, redo, cut, copy, paste, delete, select_all, \
-            split, join, quantize, bounce_in_place, normalize, duplicate, toggle_step_input, \
+            split, join, quantize, region_tempo, bounce_in_place, normalize, duplicate, toggle_step_input, \
             move_to_playhead, rename_region, create_region, write_chord, read_chords. \
             Params by command: \
             split -> {} with LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT set, requires Split Learn and one selected MIDI region at a whole bar in that project; \
-            quantize -> { value: String } ("1/4", "1/8", "1/16", etc.). Bring all selected regions into view. Each changed region takes one Undo. \
+            region_tempo -> {} reads Flex and Smart Tempo on one selected audio region while stopped. Pass flex (boolean) or smart_tempo (displayed entry) with confirmed: true to change it and receive inverse parameters. quantize -> { value: String } ("1/4", "1/8", "1/16", etc.). Bring all selected regions into view. Each changed region takes one Undo. \
             duplicate -> { scope?: "selection" | "all_regions" } defaults to the selection. \
             all_regions requires all tracks and the timeline in view with hidden tracks shown. \
             Selects all regions if needed, then repeats once. A single copy must follow the original at the same length. Several copies return State B. \
@@ -135,6 +135,27 @@ struct EditDispatcher: OperationTraceDispatching {
                 await router.route(operation: "edit.duplicate", params: ["scope": scope])
             }
             return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
+
+        case "region_tempo":
+            var request: [String: String] = [:]
+            if !params.isEmpty {
+                guard params.count == 2, case .bool(true)? = params["confirmed"] else {
+                    return toolInvalidParamsResult("Pass one setting and confirmed: true, or {} to read.")
+                }
+                if case .bool(let flex)? = params["flex"] {
+                    request = ["flex": String(flex), "confirmed": "true"]
+                } else if case .string(let entry)? = params["smart_tempo"], !entry.isEmpty {
+                    request = ["smart_tempo": entry, "confirmed": "true"]
+                } else {
+                    return toolInvalidParamsResult("Expected flex (boolean) or smart_tempo (menu entry).")
+                }
+            }
+            let traceID = await startTraceIfEnabled(command: command)
+            let result = toolTextResult(await router.route(operation: "edit.region_tempo", params: request))
+            if result.structuredContent?.objectValue?["write_attempted"]?.boolValue == true {
+                await recordClaimedWriteBoundary(traceID)
+            }
+            return await finalizeTrace(result, traceID: traceID)
 
         case "quantize":
             var requestedGrid: String?

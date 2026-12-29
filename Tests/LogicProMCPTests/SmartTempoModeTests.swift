@@ -1,35 +1,130 @@
+import ApplicationServices
 import MCP
 import Testing
 @testable import LogicProMCP
 
 struct Issue304SmartTempoModeTests {
-    typealias Reading = AccessibilityChannel.RegionSelectionReading<Int>
+    @Test func invalidRegionRequests() async throws {
+        let invalid: [[String: Value]] = [
+            ["flex": .bool(false)], ["smart_tempo": .string("On")],
+            ["flex": .string("false"), "confirmed": .bool(true)],
+            ["smart_tempo": .string("On"), "confirmed": .bool(false)],
+            ["flex": .bool(true), "smart_tempo": .string("On"), "confirmed": .bool(true)],
+        ]
+        for params in invalid {
+            let result = await EditDispatcher.handle(command: "region_tempo", params: params,
+                                                     router: ChannelRouter(), cache: StateCache())
+            #expect(result.structuredContent?.objectValue?["error"]?.stringValue == "invalid_params")
+        }
+    }
 
-    @Test func flexSelection() throws {
-        let audio = RegionInfo(name: "MIDI", trackIndex: 0, startBar: 1, endBar: 3, kind: "audio", rawHelp: "Audio Region")
-        var midi = audio
-        midi.rawHelp = "MIDI Region"
-        midi.trackIndex = 1
-        var flags = [false, true]
-        func read() -> Reading {
-            Reading(scopeComplete: true, regions: [(0, audio, flags[0]), (1, midi, flags[1])])
+    @Test func entrySpellings() {
+        for label in AXLocalePolicy.regionTempoEntries {
+            for title in label.labels { #expect(AccessibilityChannel.tempoEntry(title) == label) }
         }
-        let result = try #require(AccessibilityChannel.withFlexFollowSelection(
-            before: read(), track: 0, startBar: 1, currentName: "MIDI", read: read,
-            same: { $0 == $1 }, selected: { flags[$0] }, toggle: { i, _, _ in flags[i].toggle() },
-            settle: {}, body: { _ in flags }))
-        #expect(result.value == [true, false])
-        #expect(result.selectionRestored)
-        #expect(flags == [false, true])
-        func target(_ reading: Reading, track: Int = 0) -> Int? {
-            AccessibilityChannel.flexFollowTarget(in: reading, track: track, startBar: 1,
-                                                   currentName: "MIDI", requireSelected: true)
+        #expect(AccessibilityChannel.tempoEntry("Align") == nil)
+    }
+
+    private func fixture(selected: Int = 1, audio: Bool = true) -> QuantizeSafetyFixture {
+        let f = QuantizeSafetyFixture(selected: selected, titles: ["On", "Off", "Unknown"])
+        let b = f.b
+        let general = b.element(109_480), more = b.element(109_483), box = f.algorithm
+        b.setAttribute(f.regions[0], "AXHelp", audio ? "Audio Region" : "MIDI Region")
+        b.setAttribute(general, "AXValue", "Collapsed")
+        b.setAttribute(more, "AXValue", "Collapsed")
+        b.setRole(box, "AXCheckBox")
+        b.setAttribute(box, "AXDescription", "Flex")
+        b.setAttribute(box, "AXValue", 1)
+        b.setAttribute(f.value, "AXDescription", "Smart Tempo")
+        b.setAttribute(f.value, "AXValue", "On")
+        b.setChildren(b.element(109_461), [b.element(109_462), b.element(109_464),
+                                          general, box, more, f.value, b.element(109_481)])
+        f.extraPress = { element in
+            if CFEqual(element, box) {
+                let old = b.attributeValue(box, "AXValue") as? Int
+                b.setAttribute(box, "AXValue", old == 1 ? 0 : 1)
+                return true
+            }
+            if CFEqual(element, general) || CFEqual(element, more) {
+                let open = b.attributeValue(element, "AXValue") as? String == "Expanded"
+                b.setAttribute(element, "AXValue", open ? "Collapsed" : "Expanded")
+                return true
+            }
+            return false
         }
-        #expect(target(read(), track: 1) == nil)
-        flags[0] = true
-        #expect(target(read()) == nil)
-        #expect(target(Reading(scopeComplete: true, regions: [(0, audio, true), (2, audio, false)])) == nil)
-        #expect(target(Reading(scopeComplete: false, regions: [(0, audio, true)])) == nil)
+        f.onChoice = { [weak f] in
+            guard let f else { return }
+            b.setAttribute(f.value, "AXDescription", "Smart Tempo")
+            if f.choiceLands { b.setAttribute(f.value, "AXValue", "Off") }
+        }
+        return f
+    }
+
+    private func visit(_ f: QuantizeSafetyFixture, _ params: [String: String] = [:],
+                       stopped: Bool = true) async throws -> [String: Any] {
+        let result = await AccessibilityChannel.regionTempo(params: params, runtime: f.runtime, timing: .immediate,
+            transportStopped: { stopped }, popupCleaner: { _ in
+                f.cleanups += 1
+                f.showingMenu = false
+                f.b.setChildren(f.app, [])
+                return f.cleanupOutcome
+            }, escape: { _ in Issue.record("unexpected Escape") })
+        return try #require(decodedJSONObject(result.message))
+    }
+
+    @Test func regionReadAndFlexInverse() async throws {
+        let f = fixture()
+        let read = try await visit(f)
+        let flex = try #require(read["flex"] as? Bool)
+        #expect(flex)
+        #expect(read["smart_tempo"] as? String == "On")
+        for id in [109_480, 109_483] {
+            #expect(f.b.attributeValue(f.b.element(id), "AXValue") as? String == "Collapsed")
+        }
+        for value in [false, true] {
+            let result = try await visit(f, ["flex": String(value), "confirmed": "true"])
+            #expect(result["state"] as? String == "A")
+            #expect(result["flex"] as? Bool == value)
+            #expect(result["inverse"] as? [String: Bool] == ["flex": !value, "confirmed": true])
+        }
+        #expect(f.popupPresses == 0)
+    }
+
+    @Test func regionRefusals() async throws {
+        let reply = try await visit(fixture(), stopped: false)
+        #expect(reply["error"] as? String == "unsupported_state")
+        for f in [fixture(selected: 0), fixture(selected: 2), fixture(audio: false)] {
+            let reply = try await visit(f, ["smart_tempo": "Off", "confirmed": "true"])
+            #expect(reply["state"] as? String == "C")
+            #expect(f.popupPresses == 0)
+        }
+    }
+
+    @Test(arguments: ["Off", "Unknown", "On + Align Bars", "lost", "mismatch"])
+    func menuOwnershipAndInverse(_ trial: String) async throws {
+        let f = fixture()
+        if trial == "lost" { f.onOpen = { [weak f] in f?.select([]) } }
+        if trial == "mismatch" { f.choiceLands = false }
+        let title = ["lost", "mismatch"].contains(trial) ? "Off" : trial
+        let reply = try await visit(f, ["smart_tempo": title, "confirmed": "true"])
+        #expect(reply["entries"] as? [String] == ["On", "Off", "Unknown"])
+        let closed = try #require(reply["popup_closed"] as? Bool)
+        #expect(closed)
+        #expect(!f.showingMenu)
+        if trial == "Off" {
+            #expect(reply["state"] as? String == "A")
+            let attempted = try #require(reply["write_attempted"] as? Bool)
+            #expect(attempted)
+            #expect(reply["smart_tempo"] as? String == "Off")
+            let inverse = try #require(reply["inverse"] as? [String: Any])
+            #expect(inverse["smart_tempo"] as? String == "On")
+        } else if trial == "mismatch" {
+            #expect(reply["state"] as? String == "B")
+        } else {
+            #expect(reply["state"] as? String == "C")
+            #expect(f.leafPresses == 0)
+            #expect(f.cleanups == 1)
+        }
     }
 }
 

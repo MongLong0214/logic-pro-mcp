@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 190, "unmeasured": 7, "retired": 1, "not_measured_on_current": 383},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 193, "unmeasured": 7, "retired": 1, "not_measured_on_current": 383},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 8, "retired": 1, "not_measured_on_current": 384},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 8, "retired": 1, "not_measured_on_current": 383},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 8, "retired": 1, "not_measured_on_current": 384},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 9, "retired": 1, "not_measured_on_current": 384},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 17, "retired": 1, "not_measured_on_current": 384},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 16, "retired": 1, "not_measured_on_current": 384},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 8, "retired": 1, "not_measured_on_current": 384},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 209, "unmeasured": 19, "retired": 1, "not_measured_on_current": 384}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 192, "unmeasured": 15, "retired": 1, "not_measured_on_current": 393},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 194, "unmeasured": 16, "retired": 1, "not_measured_on_current": 393},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 209, "unmeasured": 16, "retired": 1, "not_measured_on_current": 394},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 16, "retired": 1, "not_measured_on_current": 393},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 16, "retired": 1, "not_measured_on_current": 394},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 17, "retired": 1, "not_measured_on_current": 394},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 25, "retired": 1, "not_measured_on_current": 394},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 24, "retired": 1, "not_measured_on_current": 394},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 16, "retired": 1, "not_measured_on_current": 394},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 211, "unmeasured": 27, "retired": 1, "not_measured_on_current": 394}
  },
  "labels": {
   "adaptProjectTempo": {
@@ -4487,6 +4487,20 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Toggle Track Record Enable", "ko-KR": "quickhelp:ko:ships_up_to_case:트랙 녹음 활성화 토글", "ja-JP": "quickhelp:ja:ships_up_to_case:トラックの録音可能を切り替える", "de-DE": "quickhelp:de:ships_up_to_case:Spur für die Aufnahme aktivieren ein-/ausschalten", "es-ES": "quickhelp:es:ships_up_to_case:Activar/desactivar grabación de pista", "fr-FR": "strings:fr:ships_up_to_case:Activer/Désactiver l’enregistrement sur piste", "it-IT": "strings:it:ships_up_to_case:Attiva/disattiva abilitazione registrazione traccia", "pt-BR": "strings:pt:ships_up_to_case:Ativar/Desativar Gravação das Pistas", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:开关轨道录音启用", "zh-TW": "strings:zh_TW:ships_up_to_case:切換音軌錄音啟用"}
   },
+  "regionAlignBars": {
+   "canonical": "On + Align Bars",
+   "variants": ["Ein + Takte ausrichten", "Activado + Alinear compases", "Activé + Aligner les mesures", "Attivo + Allinea misure", "オン＋小節を揃える", "켬 + 마디 정렬", "Ativado + Alinhar Compassos", "开 + 匹配小节", "開啟 + 對齊小節"],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "regionAlignBeats": {
+   "canonical": "On + Align Bars and Beats",
+   "variants": ["Ein + Takte und Beats ausrichten", "Activado + Alinear compases y tiempos", "Activé + Aligner les mesures et les temps", "Attivo + Allinea misure e battiti", "オン＋小節とビートを揃える", "켬 + 마디 및 비트 정렬", "Ativado + Alinhar Compassos e Batidas", "开 + 匹配小节和节拍", "開啟 + 對齊小節和節拍"],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
   "regionBarsSentence": {
    "canonical": "Region starts at %@ and ends at %@",
    "variants": ["리전은 %@에서 시작하여 %@에서 끝납니다.", "リージョンの開始位置は%@、終了位置は%@です", "Region beginnt bei %@ und endet bei %@", "El pasaje comienza en %@ y termina en %@", "La région commence à %@ et se termine à %@", "Inizio regione: %@; fine regione: %@", "A região começa em %@ e termina em %@", "片段开始于 %@，结束于 %@", "區段起始於 %@，並結束於 %@"],
@@ -4494,6 +4508,34 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Region starts at %@ and ends at %@", "ko-KR": "strings:ko:ships_up_to_case:리전은 %@에서 시작하여 %@에서 끝납니다.", "ja-JP": "strings:ja:ships_up_to_case:リージョンの開始位置は%@、終了位置は%@です", "de-DE": "strings:de:ships_up_to_case:Region beginnt bei %@ und endet bei %@", "es-ES": "strings:es:ships_up_to_case:El pasaje comienza en %@ y termina en %@", "fr-FR": "strings:fr:ships_up_to_case:La région commence à %@ et se termine à %@", "it-IT": "strings:it:ships_up_to_case:Inizio regione: %@; fine regione: %@", "pt-BR": "strings:pt:ships_up_to_case:A região começa em %@ e termina em %@", "zh-CN": "strings:zh_CN:ships_up_to_case:片段开始于 %@，结束于 %@", "zh-TW": "strings:zh_TW:ships_up_to_case:區段起始於 %@，並結束於 %@"}
+  },
+  "regionCollapsed": {
+   "canonical": "Collapsed",
+   "variants": ["Reduziert", "Contraído", "Condensé", "Contratto", "非表示", "축소됨", "Contraída", "已折叠", "已收合"],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "regionExpanded": {
+   "canonical": "Expanded",
+   "variants": ["Erweitert", "Ampliado", "Développé", "Espansa", "展開済み", "확장됨", "Expandida", "已展开", "已展開"],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "regionFlex": {
+   "canonical": "Flex",
+   "variants": [],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "regionGeneral": {
+   "canonical": "General",
+   "variants": ["Allgemein", "Général", "Generali", "一般", "일반", "Geral", "通用"],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "regionHelpKeyword": {
    "canonical": "region",
@@ -4559,6 +4601,36 @@
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "ja-JP": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "zh-CN": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "zh-TW": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2"},
    "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
+  },
+  "regionMore": {
+   "canonical": "More",
+   "variants": ["Mehr", "Más", "Plus", "Altro", "その他", "더 보기", "Mais", "更多"],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "unmeasured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:More", "ja-JP": "strings:ja:ships_up_to_case:その他", "de-DE": "niblabels:de:ships_up_to_case:Mehr", "es-ES": "niblabels:es:ships_up_to_case:Más", "fr-FR": "niblabels:fr:ships_up_to_case:Plus", "it-IT": "niblabels:it:ships_up_to_case:Altro", "pt-BR": "niblabels:pt:ships_up_to_case:Mais", "zh-CN": "niblabels:zh_CN:ships_up_to_case:更多", "zh-TW": "niblabels:zh_TW:ships_up_to_case:更多"}
+  },
+  "regionSmartTempo": {
+   "canonical": "Smart Tempo",
+   "variants": ["Tempo inteligente", "Ritmo smart", "スマートテンポ", "스마트 템포", "Andamento Inteligente", "智能速度", "智慧拍速"],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+  },
+  "regionTempoOff": {
+   "canonical": "Off",
+   "variants": ["Aus", "Desactivado", "Désactivé", "Non attivo", "オフ", "끔", "Desativado", "关", "關閉"],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Off", "ko-KR": "quickhelp:ko:ships_up_to_case:Off", "ja-JP": "quickhelp:ja:ships_up_to_case:Off", "de-DE": "quickhelp:de:ships_up_to_case:Aus", "es-ES": "quickhelp:es:ships_up_to_case:Desactivado", "fr-FR": "strings:fr:ships_up_to_case:Off", "it-IT": "strings:it:ships_up_to_case:Off", "pt-BR": "strings:pt:ships_up_to_case:Off", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:关", "zh-TW": "strings:zh_TW:ships_up_to_case:關閉"}
+  },
+  "regionTempoOn": {
+   "canonical": "On",
+   "variants": ["Ein", "Sí", "Activé", "Attivo", "オン", "켬", "Ativado", "开", "開啟"],
+   "rationale": "Region inspector General section and Smart Tempo choices (#304).",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "renameMarkerMenuItem": {
    "canonical": "Rename Marker",

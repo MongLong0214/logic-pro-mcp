@@ -2997,6 +2997,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         case "edit.toggle_step_input":
             return runtime.toggleStepInputKeyboard()
 
+        case "edit.region_tempo":
+            return await AccessibilityChannel.regionTempo(params: params, runtime: runtime.logicRuntime)
         case "edit.quantize":
             return await AccessibilityChannel.quantizeSelectedRegions(params: params, runtime: runtime.logicRuntime)
 

@@ -347,6 +347,11 @@ extension OperationRegistry {
             "edit.duplicate": .init(params: [
                 "scope": .enforced(.string, .string("selection"), allowed: AccessibilityChannel.DuplicateScope.allCases.map(\.rawValue)),
             ], required: []),
+            "edit.region_tempo": .init(params: [
+                "flex": .enforced(.boolean, .bool(true)),
+                "smart_tempo": .enforced(.string, .string("On")),
+                "confirmed": .enforced(.boolean, .bool(true)),
+            ], required: [], dependentRequired: ["flex": ["confirmed"], "smart_tempo": ["confirmed"]]),
             "edit.quantize": .init(params: [
                 "value": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
                 "grid": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),

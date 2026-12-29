@@ -14,13 +14,13 @@ extension AccessibilityChannel {
             menuOpenTimeoutMs: 0, menuCloseTimeoutMs: 0, readbackTimeoutMs: 0, pollIntervalMs: 0)
     }
 
-    private struct QuantizeReadFailure: Error {
+    struct QuantizeReadFailure: Error {
         let reason: String
         let stage: String
         let status: String
     }
 
-    private struct QuantizeScope {
+    struct QuantizeScope {
         let window: AXUIElement
         let content: AXUIElement
         let selectionAreas: [AXUIElement]
@@ -42,7 +42,7 @@ extension AccessibilityChannel {
         }
     }
 
-    private struct QuantizeTarget {
+    struct QuantizeTarget {
         let scope: QuantizeScope
         let section: AXUIElement
         let group: AXUIElement
@@ -55,7 +55,7 @@ extension AccessibilityChannel {
         }
     }
 
-    private typealias QuantizeInventory = (scope: QuantizeScope, nodes: [AXUIElement])
+    typealias QuantizeInventory = (scope: QuantizeScope, nodes: [AXUIElement])
 
     static func quantizeSelectedRegions(
         params: [String: String], runtime: AXLogicProElements.Runtime = .production,
@@ -95,7 +95,7 @@ extension AccessibilityChannel {
         } catch { return refuse(.readbackUnavailable, "inventory_unavailable") }
 
         func one(_ inventory: QuantizeInventory, _ fields: inout [String: Any]) async -> ChannelResult {
-            await quantizeOne(inventory, label: label, runtime: runtime, timing: timing,
+            await chooseInspectorEntry(inventory, label: label, runtime: runtime, timing: timing,
                               popupCleaner: popupCleaner, escape: escape, extras: &fields)
         }
         let scope = initial.scope
@@ -207,16 +207,22 @@ extension AccessibilityChannel {
             hint: "Check the failed region before quantizing again.", extras: extras))
     }
 
-    private static func selectedRegionsVisible(_ scope: QuantizeScope, _ ax: AXHelpers.Runtime) throws -> Bool {
+    static func selectedRegionsVisible(_ scope: QuantizeScope, _ ax: AXHelpers.Runtime) throws -> Bool {
         let window = try quantizeFrame(scope.window, ax)
         return try scope.selected.allSatisfy { window.intersects(try quantizeFrame($0, ax)) }
     }
 
-    private static func quantizeOne(
-        _ initial: QuantizeInventory, label: AXLocalePolicy.LabelSet,
+    static func chooseInspectorEntry(
+        _ initial: QuantizeInventory, label: AXLocalePolicy.LabelSet?,
+        tempoTitle: String? = nil, tempoTarget: (() throws -> QuantizeTarget)? = nil,
+        stopped: () -> Bool = { true },
         runtime: AXLogicProElements.Runtime, timing: QuantizeTiming,
         popupCleaner: PluginPopupMenuCleaner?, escape: (pid_t) -> Void, extras: inout [String: Any]
     ) async -> ChannelResult {
+        func currentTarget() throws -> QuantizeTarget {
+            if let tempoTarget { return try tempoTarget() }
+            return try quantizeTarget(runtime)
+        }
         var written = false
         var cleanupNeeded = false
         var ownedPopup: QuantizeTarget?
@@ -257,7 +263,7 @@ extension AccessibilityChannel {
             if !restored || reason == "region_inspector_restoration_unconfirmed" {
                 hint = "Check the Region inspector. The original section states could not be confirmed."
             }
-            extras["quantize_refusal"] = reason
+            extras[tempoTarget == nil ? "quantize_refusal" : "region_tempo_refusal"] = reason
             extras["write_attempted"] = written
             extras["safe_to_retry"] = !written && restored && reason != "region_inspector_restoration_unconfirmed"
             return .error(HonestContract.encodeStateC(
@@ -323,36 +329,41 @@ extension AccessibilityChannel {
             // AXPress can return after the deadline with the popup already visible.
             // Reserve dismissal before borrowing UI, never extend choice admission.
             OperationTraceContext.current?.reserveMenuCleanup?()
-            var section = try regionSection(initial.nodes, runtime.ax)
-            for level in [InspectorLevel.region, .quantize] {
-                guard let control = section.closedButton(level) else { continue }
-                guard noLogicPopup(runtime), try canPressRegionButton(control, runtime.ax), OperationTraceContext.canPrepareMenu else {
-                    return await refusal(.readbackUnavailable, "region_inspector_unavailable")
-                }
-                opened.append((initial.scope.window, level))
-                extras[level == .region ? "region_inspector_press_returned" : "quantize_section_press_returned"] =
-                    AXHelpers.performAction(control, kAXPressAction as String, runtime: runtime.ax)
-                let deadline = Date().addingTimeInterval(Double(timing.menuOpenTimeoutMs) / 1000)
-                var observed: RegionSection?
-                repeat {
-                    guard !Task.isCancelled else { return await refusal(.readbackUnavailable, "cancelled") }
-                    let fresh = try quantizeInventory(runtime)
-                    guard initial.scope.matches(fresh.scope), try selectedRegionsVisible(fresh.scope, runtime.ax) else {
-                        return await refusal(.readbackUnavailable, "target_changed")
+            let target: QuantizeTarget
+            if let tempoTarget {
+                target = try tempoTarget()
+            } else {
+                var section = try regionSection(initial.nodes, runtime.ax)
+                for level in [InspectorLevel.region, .quantize] {
+                    guard let control = section.closedButton(level) else { continue }
+                    guard noLogicPopup(runtime), try canPressRegionButton(control, runtime.ax), OperationTraceContext.canPrepareMenu else {
+                        return await refusal(.readbackUnavailable, "region_inspector_unavailable")
                     }
-                    if let current = try? regionSection(fresh.nodes, runtime.ax), current.isOpen(level) {
-                        observed = current
-                        break
+                    opened.append((initial.scope.window, level))
+                    extras[level == .region ? "region_inspector_press_returned" : "quantize_section_press_returned"] =
+                        AXHelpers.performAction(control, kAXPressAction as String, runtime: runtime.ax)
+                    let deadline = Date().addingTimeInterval(Double(timing.menuOpenTimeoutMs) / 1000)
+                    var observed: RegionSection?
+                    repeat {
+                        guard !Task.isCancelled else { return await refusal(.readbackUnavailable, "cancelled") }
+                        let fresh = try quantizeInventory(runtime)
+                        guard initial.scope.matches(fresh.scope), try selectedRegionsVisible(fresh.scope, runtime.ax) else {
+                            return await refusal(.readbackUnavailable, "target_changed")
+                        }
+                        if let current = try? regionSection(fresh.nodes, runtime.ax), current.isOpen(level) {
+                            observed = current
+                            break
+                        }
+                        await quantizePause(timing)
+                    } while Date() < deadline
+                    guard let observed else {
+                        return await refusal(.readbackUnavailable, level == .region
+                            ? "region_inspector_did_not_open" : "quantize_section_did_not_open")
                     }
-                    await quantizePause(timing)
-                } while Date() < deadline
-                guard let observed else {
-                    return await refusal(.readbackUnavailable, level == .region
-                        ? "region_inspector_did_not_open" : "quantize_section_did_not_open")
+                    section = observed
                 }
-                section = observed
+                target = try quantizeTarget(section, initial.scope, runtime.ax)
             }
-            let target = try quantizeTarget(section, initial.scope, runtime.ax)
             let before = target.grid
             extras["before"] = before
             guard try quantizeMenus(target, runtime).isEmpty,
@@ -360,13 +371,13 @@ extension AccessibilityChannel {
                   LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 else {
                 return await refusal(.readbackUnavailable, "preexisting_or_unread_popup")
             }
-            guard try target.matches(quantizeTarget(runtime)) else {
+            guard try target.matches(currentTarget()) else {
                 return await refusal(.readbackUnavailable, "target_changed")
             }
-            if label.matches(before, mode: .exact) {
+            if tempoTarget == nil, label?.matches(before, mode: .exact) == true {
                 guard !Task.isCancelled else { return await refusal(.readbackUnavailable, "cancelled") }
                 guard try gridValue(target.value, runtime.ax) == before,
-                      try target.matches(quantizeTarget(runtime)) else {
+                      try target.matches(currentTarget()) else {
                     return await refusal(.readbackUnavailable, "target_changed")
                 }
                 guard quantizePopupAbsenceCertified(target, runtime) else {
@@ -390,7 +401,7 @@ extension AccessibilityChannel {
                 let error = OperationTraceContext.menuChoiceError
                 return await refusal(error, error.rawValue)
             }
-            written = true; cleanupNeeded = true
+            written = tempoTarget == nil; cleanupNeeded = true
             ownedPopup = target
             // Logic can answer AXPress with cannotComplete even when the menu opens. Observe the
             // new menu, not the action's return code, and retain that exact menu for the leaf.
@@ -431,14 +442,31 @@ extension AccessibilityChannel {
                 _ = cleanup(); return await refusal(.elementNotFound, "menu_unavailable")
             }
             ownedMenu = menu
-            let items = try quantizeMenuItems(menu, label: label, before: before, ax: runtime.ax)
+            if tempoTarget != nil {
+                let entries = try quantizeChildren(menu, runtime.ax).compactMap { child -> String? in
+                    guard try quantizeString(child, "AXRole", runtime.ax, stage: "role") == "AXMenuItem",
+                          let title = try quantizeString(child, "AXTitle", runtime.ax, stage: "title"),
+                          !title.isEmpty else { return nil }
+                    return title
+                }
+                extras["entries"] = entries
+                guard label != nil, tempoEntry(before) != nil, entries.contains(before) else {
+                    _ = cleanup()
+                    return await refusal(.invalidParams, "unknown_tempo_entry")
+                }
+            }
+            guard let label else {
+                _ = cleanup()
+                return await refusal(.invalidParams, "missing_label")
+            }
+            let items = try quantizeMenuItems(menu, label: label, before: before, ax: runtime.ax, tempoTitle: tempoTitle)
             extras["matching_items"] = items.count
             guard items.count == 1, let item = items.first else {
-                _ = cleanup(); return await refusal(.elementNotFound, "grid_item_unavailable")
+                _ = cleanup(); return await refusal(.elementNotFound, tempoTitle == nil ? "grid_item_unavailable" : "tempo_item_unavailable")
             }
             // Re-read rather than rebind: a same-count replacement is still a different target.
             do {
-                guard try target.matches(quantizeTarget(runtime)) else {
+                guard try target.matches(currentTarget()) else {
                     _ = cleanup(); return await refusal(.readbackUnavailable, "target_changed")
                 }
             } catch let failure as QuantizeReadFailure {
@@ -449,11 +477,19 @@ extension AccessibilityChannel {
                 _ = cleanup(); return await refusal(.readbackUnavailable, "target_changed")
             }
             let retainedMenus = try quantizeMenus(target, runtime)
-            let retainedItems = try quantizeMenuItems(menu, label: label, before: before, ax: runtime.ax)
+            let retainedItems = try quantizeMenuItems(menu, label: label, before: before, ax: runtime.ax, tempoTitle: tempoTitle)
             guard quantizePopupNumber(runtime) == popupNumber, retainedMenus.count == 1, CFEqual(retainedMenus[0], menu),
                   retainedItems.count == 1, CFEqual(retainedItems[0], item),
                   try quantizeBool(item, kAXEnabledAttribute as String, runtime.ax, stage: "item_enabled") else {
-                _ = cleanup(); return await refusal(.elementNotFound, "grid_item_changed_or_disabled")
+                _ = cleanup(); return await refusal(.elementNotFound, tempoTitle == nil ? "grid_item_changed_or_disabled" : "tempo_item_changed_or_disabled")
+            }
+            guard stopped() else {
+                _ = cleanup()
+                return await refusal(.unsupportedState, "transport_running")
+            }
+            if tempoTitle == before {
+                guard cleanup() else { return await refusal(.readbackUnavailable, "popup_cleanup_unconfirmed") }
+                return await success()
             }
             guard OperationTraceContext.admitMenuChoice() else {
                 _ = cleanup()
@@ -461,6 +497,7 @@ extension AccessibilityChannel {
                 let error = OperationTraceContext.menuChoiceError
                 return await refusal(error, error.rawValue)
             }
+            written = true
             extras["item_press_returned"] = AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
             let closeDeadline = Date().addingTimeInterval(Double(timing.menuCloseTimeoutMs) / 1000)
             repeat {
@@ -475,11 +512,15 @@ extension AccessibilityChannel {
             guard clean, try quantizeMenus(target, runtime).isEmpty else {
                 return await refusal(.readbackUnavailable, "popup_cleanup_unconfirmed")
             }
+            if tempoTarget != nil {
+                extras["write_attempted"] = written
+                return await success()
+            }
             let readbackDeadline = Date().addingTimeInterval(Double(timing.readbackTimeoutMs) / 1000)
             repeat {
                 guard !Task.isCancelled else { return await refusal(.readbackUnavailable, "cancelled") }
                 do {
-                    guard try target.matches(quantizeTarget(runtime)) else {
+                    guard try target.matches(currentTarget()) else {
                         return await refusal(.readbackUnavailable, "target_changed")
                     }
                 } catch { return await refusal(.readbackUnavailable, "target_changed") }
@@ -487,7 +528,7 @@ extension AccessibilityChannel {
                 extras["after"] = after ?? NSNull()
                 if label.matches(after, mode: .exact) {
                     do {
-                        guard try target.matches(quantizeTarget(runtime)) else {
+                        guard try target.matches(currentTarget()) else {
                             return await refusal(.readbackUnavailable, "target_changed")
                         }
                     } catch { return await refusal(.readbackUnavailable, "target_changed") }
@@ -512,7 +553,7 @@ extension AccessibilityChannel {
         }
     }
 
-    private static func quantizeInventory(_ runtime: AXLogicProElements.Runtime) throws -> QuantizeInventory {
+    static func quantizeInventory(_ runtime: AXLogicProElements.Runtime) throws -> QuantizeInventory {
         let ax = runtime.ax
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else { throw quantizeFailure("app") }
         let windows = try quantizeElements(app, kAXWindowsAttribute as String, ax, stage: "windows")
@@ -621,6 +662,23 @@ extension AccessibilityChannel {
     }
 
     private static func regionSection(_ nodes: [AXUIElement], _ ax: AXHelpers.Runtime) throws -> RegionSection {
+        let (outer, region, controls) = try regionControls(nodes, ax)
+        if controls.isEmpty { return .folded(region) }
+        let headings = try controls.indices.filter {
+            try quantizeString(controls[$0], "AXRole", ax, stage: "inspector_role") == "AXButton"
+                && AXLocalePolicy.quantizeModePopupValue.matches(quantizeString(controls[$0], "AXDescription", ax, stage: "inspector_description"))
+        }
+        guard headings.count == 1, let index = headings.first else { throw quantizeFailure("quantize_heading") }
+        let heading = controls[index]
+        guard let group = controls.dropFirst(index + 1).first,
+              try quantizeString(group, "AXRole", ax, stage: "inspector_role") == "AXGroup" else {
+            return .quantizeFolded(region, heading)
+        }
+        return .expanded(region, heading, outer, group)
+    }
+
+    static func regionControls(_ nodes: [AXUIElement], _ ax: AXHelpers.Runtime) throws
+        -> (AXUIElement, AXUIElement, [AXUIElement]) {
         func role(_ node: AXUIElement) throws -> String? {
             try quantizeString(node, "AXRole", ax, stage: "inspector_role")
         }
@@ -698,16 +756,7 @@ extension AccessibilityChannel {
                                       status: "count_\(matches.count)")
         }
         let controls = try contents.filter { try !CFEqual($0, region) && role($0) != "AXStaticText" }
-        if controls.isEmpty { return .folded(region) }
-        let headings = try controls.indices.filter {
-            try role(controls[$0]) == "AXButton" && AXLocalePolicy.quantizeModePopupValue.matches(description(controls[$0]))
-        }
-        guard headings.count == 1, let index = headings.first else { throw quantizeFailure("quantize_heading") }
-        let heading = controls[index]
-        guard let group = controls.dropFirst(index + 1).first, try role(group) == "AXGroup" else {
-            return .quantizeFolded(region, heading)
-        }
-        return .expanded(region, heading, outer, group)
+        return (outer, region, controls)
     }
 
     // A malformed grid must still allow restoration of both disclosures.
@@ -727,13 +776,13 @@ extension AccessibilityChannel {
         return QuantizeTarget(scope: scope, section: outer, group: group, value: button, grid: grid)
     }
 
-    private static func canPressRegionButton(_ button: AXUIElement, _ ax: AXHelpers.Runtime) throws -> Bool {
+    static func canPressRegionButton(_ button: AXUIElement, _ ax: AXHelpers.Runtime) throws -> Bool {
         // The measured header omits AXEnabled. Respect an explicit disabled state.
         guard let raw = try quantizeRaw(button, "AXEnabled", ax, stage: "region_enabled") else { return true }
         return CFGetTypeID(raw) == CFBooleanGetTypeID() && (raw as? Bool) == true
     }
 
-    private static func noLogicPopup(_ runtime: AXLogicProElements.Runtime) -> Bool {
+    static func noLogicPopup(_ runtime: AXLogicProElements.Runtime) -> Bool {
         guard let pid = runtime.logicProPID(), let windows = runtime.onScreenWindowList() else { return false }
         return LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0
     }
@@ -759,12 +808,12 @@ extension AccessibilityChannel {
         return false
     }
 
-    private static func quantizeFailure(_ stage: String, status: String = "unavailable") -> QuantizeReadFailure {
+    static func quantizeFailure(_ stage: String, status: String = "unavailable") -> QuantizeReadFailure {
         QuantizeReadFailure(reason: stage == "selected_children" ? "selection_children_unavailable" : "inventory_unavailable",
                             stage: stage, status: status)
     }
 
-    private static func quantizeRaw(_ element: AXUIElement, _ attribute: String, _ ax: AXHelpers.Runtime,
+    static func quantizeRaw(_ element: AXUIElement, _ attribute: String, _ ax: AXHelpers.Runtime,
                                     stage: String) throws -> AnyObject? {
         let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(element, attribute, runtime: ax)
         switch read {
@@ -775,7 +824,7 @@ extension AccessibilityChannel {
         }
     }
 
-    private static func quantizeString(_ element: AXUIElement, _ attribute: String, _ ax: AXHelpers.Runtime,
+    static func quantizeString(_ element: AXUIElement, _ attribute: String, _ ax: AXHelpers.Runtime,
                                        stage: String) throws -> String? {
         guard let raw = try quantizeRaw(element, attribute, ax, stage: stage) else { return nil }
         guard CFGetTypeID(raw) == CFStringGetTypeID(), let value = raw as? String else {
@@ -819,7 +868,7 @@ extension AccessibilityChannel {
         }
     }
 
-    private static func quantizeWalk(_ root: AXUIElement, _ ax: AXHelpers.Runtime) throws -> [AXUIElement] {
+    static func quantizeWalk(_ root: AXUIElement, _ ax: AXHelpers.Runtime) throws -> [AXUIElement] {
         var nodes: [AXUIElement] = []
         func walk(_ node: AXUIElement, _ depth: Int) throws {
             guard depth <= 32 else { throw quantizeFailure("census_bound") }
@@ -900,7 +949,7 @@ extension AccessibilityChannel {
     }
 
     private static func quantizeMenuItems(_ menu: AXUIElement, label: AXLocalePolicy.LabelSet,
-                                          before: String, ax: AXHelpers.Runtime) throws -> [AXUIElement] {
+                                          before: String, ax: AXHelpers.Runtime, tempoTitle: String?) throws -> [AXUIElement] {
         var matches: [AXUIElement] = []
         var marked: [String] = []
         var seen: [AXUIElement] = []
@@ -914,8 +963,8 @@ extension AccessibilityChannel {
             if role == "AXMenuItem", name == "", (id ?? "").isEmpty,
                try !quantizeBool(item, kAXEnabledAttribute as String, ax, stage: "item_separator") { continue }
             // French Logic draws Swing titles with a normal space but uses NBSP in the identifier.
-            guard role == "AXMenuItem", let title = name, let identifier = id,
-                  AXLocalePolicy.plain(identifier) == AXLocalePolicy.plain(title) else {
+            guard role == "AXMenuItem", let title = name,
+                  tempoTitle != nil || id.map({ AXLocalePolicy.plain($0) == AXLocalePolicy.plain(title) }) == true else {
                 throw quantizeFailure("grid_item_identity", status:
                     "index=\(seen.count - 1) role=\(role ?? "nil") title=\(String(reflecting: name))"
                     + " identifier=\(String(reflecting: id))")
@@ -923,13 +972,15 @@ extension AccessibilityChannel {
             if let mark = try quantizeString(item, "AXMenuItemMarkChar", ax, stage: "item_mark"), !mark.isEmpty {
                 marked.append(title)
             }
-            if label.matches(title, mode: .exact) { matches.append(item) }
+            if let tempoTitle {
+                if title == tempoTitle && label.labels.contains(title) { matches.append(item) }
+            } else if label.matches(title, mode: .exact) { matches.append(item) }
         }
-        guard marked == [before] else { throw quantizeFailure("grid_current_item") }
+        guard marked == [before] || (tempoTitle != nil && marked.isEmpty) else { throw quantizeFailure("grid_current_item") }
         return matches
     }
 
-    private static func quantizePause(_ timing: QuantizeTiming) async {
+    static func quantizePause(_ timing: QuantizeTiming) async {
         if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
     }
 

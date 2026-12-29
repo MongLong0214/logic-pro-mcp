@@ -48,6 +48,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a fixture with chords on the Chord Track and an independent readback (#1588)"
     },
     {
+      "operation": "edit.region_tempo",
+      "reason": "unknown_param_probe_only",
+      "detail": "An audio fixture must verify Flex and Smart Tempo in the Region inspector and read back each inverse."
+    },
+    {
       "operation": "edit.select_all",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a known region census and a host count of selected regions (recipe, DESIGN 6a)"

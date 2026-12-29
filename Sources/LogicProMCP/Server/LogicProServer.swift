@@ -1341,7 +1341,7 @@ actor LogicProServer {
         // known to reserve its first write at admitMenuChoice().
         let menuRoute: String?
         switch operationID {
-        case .editQuantize, .projectNew, .mixerSetOutputVerified, .mixerSetInputBusVerified,
+        case .editRegionTempo, .editQuantize, .projectNew, .mixerSetOutputVerified, .mixerSetInputBusVerified,
              .mixerSetSendOutputVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified,
              .mixerRemoveAuxBusVerified:
             menuRoute = operationID?.rawValue

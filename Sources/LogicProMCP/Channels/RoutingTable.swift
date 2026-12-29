@@ -257,6 +257,7 @@ extension ChannelRouter {
         "edit.join":                  [.accessibility],
         // record_sequence's target form only; no tool command reaches it.
         "edit.move_to_focused_track": [.accessibility],
+        "edit.region_tempo":          [.accessibility],
         "edit.quantize":              [.accessibility],
         "edit.bounce_in_place":       [.accessibility],
         "edit.normalize":             [.accessibility],
