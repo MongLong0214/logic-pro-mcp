@@ -880,10 +880,6 @@ enum SagaWire {
         }
         if let id = plan.canonicalPlanID { extras["plan_id"] = id }
         if let digest = plan.canonicalDigest { extras["digest"] = digest }
-        if let disposition = finalDisposition(plan: plan, outcome: outcome) {
-            extras["final_disposition"] = disposition.rawValue
-            describeRun(&extras, finished: disposition == .completedVerified)
-        }
         if CompressorParameterSaga.containsPluginSteps(plan) || SelectedEQParameterSaga.contains(plan) {
             extras["plan_hash"] = SagaJournal.planHash(plan)
             extras["parameters"] = plan.steps.enumerated().map { index, step -> [String: Any] in
@@ -923,6 +919,10 @@ enum SagaWire {
             return .init(body: HonestContract.encodeStateC(error: .operationTimeout,
                 hint: "Repeat the same approved request and key to continue after the verified names.",
                 extras: extras), isError: true)
+        }
+        if let disposition = finalDisposition(plan: plan, outcome: outcome) {
+            extras["final_disposition"] = disposition.rawValue
+            describeRun(&extras, finished: disposition == .completedVerified)
         }
         if deadlineExpired && outcome.state != .completed {
             extras["compensation"] = compensationObject(outcome)

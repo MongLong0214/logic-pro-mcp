@@ -328,7 +328,9 @@ extension SavedTrackColor {
                 let after = try reader.read(path)
                 for index in colors.keys {
                     let reading = after.reading(index)
-                    observations[index] = reading.row_uuid == before.reading(index).row_uuid ? reading.palette_index : nil
+                    let prior = before.reading(index)
+                    observations[index] = reading.known && reading.row_uuid == prior.row_uuid &&
+                        reading.object_uuid == prior.object_uuid && reading.strip == prior.strip ? reading.palette_index : nil
                 }
                 if let changed = try difference(before, after, colors: colors) {
                     throw Failure("saved_inventory_mismatch: " + changed)

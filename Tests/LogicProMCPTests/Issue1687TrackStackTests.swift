@@ -805,6 +805,43 @@ import Testing
         #expect(after.stacks == structure.stacks)
     }
 
+    @Test func dirtyReplacementNeedsAFreshSavedReading() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try SavedTrackColorTests.Document(dir)
+        let saved = try doc.reader.read(doc.url.path)
+        doc.dirty = true
+        let failed = await TrackStackEngine.savedReplacement(path: doc.url.path, reader: doc.reader, save: { _ in false })
+        #expect(failed == nil)
+        let fresh = await TrackStackEngine.savedReplacement(path: doc.url.path, reader: doc.reader, save: { _ in
+            doc.dirty = false
+            return true
+        })
+        #expect(fresh?.reading(0).row_uuid == saved.reading(0).row_uuid)
+    }
+
+    @Test(arguments: [true, false])
+    func recoverCreatedReplacementWhenRenameFails(took: Bool) async throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1, 2])
+        let raw = try #require(Self.json(made)["folder_receipt"] as? String)
+        let receipt = try #require(UUID(uuidString: raw))
+        let failed = await TrackStackEngine.nameCreated(made, on: logic, name: "Drums") { i, name in
+            if took { logic.visible[i].name = name }
+            return false
+        }
+        #expect(!channelResultIsVerified(failed))
+        let members = ["A", "B", "C"]
+        let blocked = TrackStackEngine.flattenReplacement(logic, index: 0, receipt: receipt, members: members, name: "Drums") { false }
+        #expect(!channelResultIsVerified(blocked))
+        let recovered = TrackStackEngine.flattenReplacement(logic, index: 0, receipt: receipt, members: members, name: "Drums") { true }
+        #expect(channelResultIsVerified(recovered))
+        logic.createdName = "Drums"
+        #expect(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])))
+        let after = try TrackStackEngine.readStructure(logic).get()
+        #expect(after.stacks.first?.members == [1, 2])
+    }
+
     @Test func membershipOrderAndRollback() throws {
         let logic = FakeLogic(["X", "A", "B", "C", "D"])
         #expect(TrackStackEngine.create(logic, kind: .folder, indices: [1, 2]).isSuccess)

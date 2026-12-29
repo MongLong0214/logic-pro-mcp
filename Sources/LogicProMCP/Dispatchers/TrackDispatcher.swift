@@ -134,6 +134,18 @@ struct TrackDispatcher: OperationTraceDispatching {
         return toolTextResult(HonestContract.jsonString(body), isError: true)
     }
 
+    static func colorInverse(refs: [String], entries: [SavedTrackColor.Writer.Entry],
+                             observations: [Int: Int]) -> [[String: Any]]? {
+        var inverse: [[String: Any]] = []
+        for (ref, entry) in zip(refs, entries) {
+            guard let observed = observations[entry.index], SavedTrackColor.palettePosition(observed) != nil else { return nil }
+            if observed != entry.expected {
+                inverse.append(["target_ref": ref, "color": entry.expected, "expected_before": observed])
+            }
+        }
+        return inverse.isEmpty ? nil : inverse
+    }
+
     private static func setColorVerified(
         params: [String: Value], router: ChannelRouter, cache: StateCache, targetRegistry: TargetRegistry?,
         liveTrackName: (@Sendable (Int) -> String?)?, liveTrackNames: (@Sendable () -> [Int: String]?)?, traceID: TraceID?
@@ -200,9 +212,6 @@ struct TrackDispatcher: OperationTraceDispatching {
         var extras: [String: Any] = ["write_attempted": outcome.attempted, "observation": outcome.reason,
             "saves": outcome.saves, "saved": outcome.digest != nil && outcome.saves > 0]
         extras.merge(regions.finish()) { _, new in new }
-        let inverse: [[String: Any]] = zip(refs, entries).map { ref, item in
-            ["target_ref": ref, "color": item.expected, "expected_before": item.color]
-        }
         if batch {
             extras["colors"] = zip(refs, entries).map { ref, entry -> [String: Any] in
                 ["target_ref": ref, "color": entry.color, "expected_before": entry.expected,
@@ -215,7 +224,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             extras["observed_color"] = outcome.observed
             extras["strip"] = first.binding.strip
         }
-        if outcome.verified || outcome.attempted {
+        if outcome.attempted, let inverse = colorInverse(refs: refs, entries: entries, observations: outcome.observations) {
             var undo: [String: Any] = batch ? ["colors": inverse] : inverse[0]
             undo["confirmed"] = true
             undo["save"] = true

@@ -875,9 +875,23 @@ struct ProjectDispatcher: OperationTraceDispatching {
                   await TargetRefResolver.validateProjectReference(projectRef.map { ["project_ref": .string($0)] } ?? [:],
                       targetRegistry: targetRegistry, operation: "track.rename") == nil else { return stalePlan() }
             guard await current() else { return await staleInspection() }
+            var hiddenNames: [Int: String] = [:]
+            var savedRail: (rows: [OfflineOrganize.Row], visible: [Int])?
+            if tracks.rows.contains(where: { $0.stackCollapsed == true }) || Set(inputs.map(\.name)).count < inputs.count,
+               let path = capture.project.filePath,
+               let digest = population?.savedArrangeDigest {
+                let live = tracks.rows.sorted { $0.trackIndex < $1.trackIndex }.map {
+                    SavedTrackRail.Row(name: $0.name, isStackHeader: $0.isStackHeader, collapsed: $0.stackCollapsed)
+                }
+                savedRail = SessionOrganizePlanner.savedRows(path: path, digest: digest, live: live)
+                if let saved = savedRail {
+                    let visible = Set(saved.visible)
+                    for i in saved.rows.indices where !visible.contains(i) { hiddenNames[i] = saved.rows[i].name }
+                }
+            }
             var plan = SessionOrganizePlanner.plan(
                 snapshotID: snapshot, projectRef: projectRef, inputs: inputs, overrides: overrides,
-                coverage: tracks.coverage, coverageReasons: reasons, cleanNames: options.steps.contains(.name), exclude: options.exclude, options: options)
+                coverage: tracks.coverage, coverageReasons: reasons, cleanNames: options.steps.contains(.name), exclude: options.exclude, options: options, hiddenNames: hiddenNames)
             if let duplicates = plan["duplicate_names"] {
                 return toolInvalidParamsResult("The plan would create duplicate names.",
                     extras: ["duplicate_names": duplicates, "write_attempted": false])
@@ -942,11 +956,13 @@ struct ProjectDispatcher: OperationTraceDispatching {
                             "after": .object(["color": .int(after)]), "save": .bool(true)]))
                     }
                 }
+                let retainedColors = steps.filter(SessionOrganizePlanner.isColorKeep)
                 steps.removeAll(where: SessionOrganizePlanner.isColorKeep)
                 if steps.isEmpty { colors.removeAll() }
+                let twins = SessionOrganizePlanner.twinIDs(inputs, saved: savedRail)
                 var layout: [Value] = []
                 plan["live_order"] = inputs.compactMap(\.targetRef)
-                if population?.savedArrangeDigest != nil, population?.selectionAssociations.count == inputs.count,
+                if twins != nil, population?.savedArrangeDigest != nil, population?.selectionAssociations.count == inputs.count,
                    population?.selectionAssociations.allSatisfy({ $0.source == "held_unique_order_selected_child" }) == true {
                     let native = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs,
                         desired: plan["planned_order"] as? [String] ?? [], summing: options.summing,
@@ -963,7 +979,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 plan["copy_only"] = deferred
                 if !deferred.isEmpty, let path = capture.project.filePath, let digest = population?.savedArrangeDigest {
                     do {
-                        plan["copy_call"] = try SessionOrganizePlanner.copyCall(plan: plan, path: path, digest: digest)
+                        plan["copy_call"] = try SessionOrganizePlanner.copyCall(plan: plan, path: path, digest: digest, retainedColors: retainedColors)
                         plan["copy_requirement"] = "Use offline_edit on the closed, unchanged saved source. After a save, preview the new file again."
                     } catch { plan["copy_requirement"] = String(describing: error) }
                 } else if !deferred.isEmpty {
@@ -984,7 +1000,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                                               cache: cache, targetRegistry: targetRegistry)
                     var text = Self.cleanupApplyResultText(result)
                     if !colors.isEmpty || !layout.isEmpty, decodedJSONObject(text)?["executable"] as? Bool == true {
-                        guard let combined = try? SessionOrganizePlanner.includingColors(colors, layout: layout, in: text),
+                        guard let combined = try? SessionOrganizePlanner.includingColors(colors, layout: layout, twinIDs: layout.isEmpty ? [:] : (twins ?? [:]), in: text),
                               await cache.retainRepairPlan(combined, snapshotID: snapshot) else { return stalePlan() }
                         text = combined.json
                     }

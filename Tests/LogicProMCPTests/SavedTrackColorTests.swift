@@ -323,12 +323,23 @@ struct SavedTrackColorTests {
             })
             return await writer.apply(path: doc.url.path, entries: entries)
         }.value
+        let inverse = TrackDispatcher.colorInverse(refs: ["a", "b"], entries: entries, observations: result.observations)
         switch fault {
         case "invalid":
             #expect(result.invalid == [1] && !result.attempted && doc.selections == 0 && doc.saves == 0)
         case "cancel":
+            #expect(inverse == nil)
             #expect(result.attempted && !result.verified && doc.selections == 1 && doc.saves == 0)
         case "missed":
+            let undo = try #require(inverse)
+            #expect(undo.count == 1)
+            #expect(undo.first?["target_ref"] as? String == "a")
+            let expected = try #require(undo.first?["expected_before"] as? Int)
+            let color = try #require(undo.first?["color"] as? Int)
+            doc.selected = [0]
+            let restored = await doc.write(entries[0].binding, expected, color)
+            #expect(restored.verified)
+            #expect(try doc.reader.read(doc.url.path).reading(0).palette_index == 81)
             #expect(result.attempted && !result.verified && result.observations == [0: 11, 1: 81])
         default:
             #expect(result.verified && result.saves == 1 && doc.saves == 1)

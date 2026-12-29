@@ -923,7 +923,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private var saves = 0
     private var leftoverStrips: [String] = []
     private var movedOrder: [String]?
-    private var sortedOrder: [String]? { movedOrder ?? sortTask?.policy.expectedOrder }
+    private var sortedOrder: [String]? { sortInverseConsumed ? sortTask?.before : (movedOrder ?? sortTask?.policy.expectedOrder) }
     private let outputTask: OutputTask?
     private let sendTask: SendTask?
     private let inputTask: InputTask?
@@ -1102,6 +1102,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
 
     private let colorGoals: [TargetReference: ColorGoal]
+    private let layoutRowIDs: [String: String]
     private var selectionMoved = false
     private var writtenColors = Set<TargetReference>()
     private var savedDigest: String?
@@ -1124,7 +1125,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private init(plan: SagaPlan, projectRef: TargetReference, document: String,
                  mixerTask: MixerTask? = nil, nameGoals: [NameGoal] = [],
                  renameCapture: SessionPopulationObservation.Capture? = nil,
-                 selectionOrigin: AXTrackBinding.Binding? = nil, colorGoals: [TargetReference: ColorGoal] = [:], cacheProjectEpoch: UInt64,
+                 selectionOrigin: AXTrackBinding.Binding? = nil, colorGoals: [TargetReference: ColorGoal] = [:], layoutRowIDs: [String: String] = [:], cacheProjectEpoch: UInt64,
                  sortTask: SortTask? = nil,
                  outputTask: OutputTask? = nil,
                  sendTask: SendTask? = nil,
@@ -1137,6 +1138,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         self.renameCapture = renameCapture
         self.selectionOrigin = selectionOrigin
         self.colorGoals = colorGoals
+        self.layoutRowIDs = layoutRowIDs
         self.savedDigest = renameCapture?.freshPopulation?.savedArrangeDigest
         self.sortTask = sortTask
         self.outputTask = outputTask
@@ -1162,7 +1164,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let writes = preview.prefix { $0.objectValue?["kind"] == .string("color") }
         let changes = writes.flatMap { $0.objectValue?["colors"]?.arrayValue ?? [$0] }
         let colors = changes + (object["color_keeps"]?.arrayValue ?? [])
-        guard colors.isEmpty == !id.hasPrefix("plan_save_") else { return nil }
+        let layoutRowIDs = object["layout_row_ids"]?.objectValue?.compactMapValues(\.stringValue) ?? [:]
+        guard (colors.isEmpty && layoutRowIDs.isEmpty) == !id.hasPrefix("plan_save_") else { return nil }
         let remainder = preview.dropFirst(writes.count)
         let steps = Array(remainder.prefix { $0.objectValue?["id"]?.stringValue?.hasPrefix("organize_") != true })
         let layout = remainder.dropFirst(steps.count)
@@ -1435,7 +1438,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 for group in twins {
                     for row in group {
                         guard let ref = renameCapture.issued?.byTrackIndex[row.id],
-                              colorGoals[ref]?.reading.row_uuid != nil else { return nil }
+                              object["save"] == .bool(true), layoutRowIDs[ref.rawValue] != nil else { return nil }
                     }
                 }
             }
@@ -1469,7 +1472,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 idempotencyKey: key, canonicalPlanID: id, canonicalDigest: digest,
                 canonicalStepIDs: preview.compactMap { $0.objectValue?["id"]?.stringValue })
             return .init(plan: saga, projectRef: issued, document: captured.document, nameGoals: goals,
-                renameCapture: renameCapture, selectionOrigin: origin, colorGoals: colorGoals,
+                renameCapture: renameCapture, selectionOrigin: origin, colorGoals: colorGoals, layoutRowIDs: layoutRowIDs,
                 cacheProjectEpoch: source.capture.projectEpoch, outputTask: captured.output, sendTask: captured.send, inputTask: captured.input,
                 registryProjectEpoch: targetSnapshot.projectEpoch, cache: cache, registry: registry, journal: journal)
         }
@@ -2463,7 +2466,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return false
         }
         if sortTask != nil, !(await sortRegistryHeld()) { return false }
-        guard let target = await registry.resolve(allocationProject ?? sortProject ?? projectRef), target.kind == .project,
+        guard let target = await registry.resolve(allocationProject ?? restoredProject ?? sortProject ?? projectRef), target.kind == .project,
               target.projectEpoch == registryProjectEpoch,
               let url = URL(string: document), url.isFileURL,
               url.host == nil || url.host == "" || url.host == "localhost",
@@ -2866,6 +2869,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             let result = await performSort(step, router: router)
             layoutChanged = sortAttempted
             layoutSnapshot = await registry.currentSnapshot
+            if !forward, channelResultIsVerified(result) { await renewColorTargets(router) }
             return result
         }
         let order = sortedOrder ?? original
@@ -2959,8 +2963,79 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 sortSnapshot = snapshot
                 sortProject = project
             }
+            if !forward, channelResultIsVerified(result) { await renewColorTargets(router) }
         }
         return toolTextResultTreatingUnverifiedAsError(result)
+    }
+
+    private var restoredProject: TargetReference?
+    private var restoredTracks: IssuedTrackReferences?
+
+    static func restoredReferences(project: ProjectInfo, rows: [TrackState], saved: SavedTrackColor.Snapshot,
+                                   identities: [Int: String], registry: TargetRegistry, snapshot: TargetRegistrySnapshot)
+        async -> (TargetReference, IssuedTrackReferences)? {
+        guard rows.count == saved.rail.count,
+              rows.allSatisfy({ $0.physicalBinding != nil }),
+              zip(rows, saved.rail).allSatisfy({ $0.name.utf8.elementsEqual($1.name.utf8) }),
+              identities.allSatisfy({ saved.reading($0.key).row_uuid == $0.value }),
+              case .issued(let projectRef) = await ProjectReferenceIssuance.issue(cached: project, registry: registry, snapshot: snapshot),
+              let tracks = await TrackReferenceIssuance.issue(for: rows, registry: registry, snapshot: snapshot),
+              await registry.currentSnapshot == snapshot else { return nil }
+        return (projectRef, tracks)
+    }
+
+    // Flatten retires the captured rail and can leave both former members selected.
+    // Only the complete original order can authorize the saved color inverse.
+    private func renewColorTargets(_ router: ChannelRouter) async {
+        guard !writtenColors.isEmpty, createdStacks.isEmpty, let capture = renameCapture,
+              let path = capture.project.filePath, let snapshot = layoutSnapshot,
+              await registry.currentSnapshot == snapshot, snapshot.projectEpoch == registryProjectEpoch,
+              await cache.currentProjectIdentity()?.epoch == cacheProjectEpoch,
+              await cache.getProject().filePath?.utf8.elementsEqual(path.utf8) == true,
+              let live = readLayout(), live.groups.isEmpty,
+              live.order == capture.tracks.compactMap({ capture.issued?.byTrackIndex[$0.id]?.rawValue }),
+              let digest = savedDigest, let origin = selectionOrigin else { return }
+        if SavedTrackColor.Reader.live.document()?.modified == true {
+            (savedDuringUndo, savedDigest) = await Self.restoredColorDigest(path: path, expected: digest, reader: .live,
+                save: OfflineProjectEditor.Session.live(router: router).save) { saved in
+                colorGoals.allSatisfy { $0.value.observed(saved)?.value == .int($0.value.after) }
+            }
+            if savedDuringUndo { saves += 1 }
+        }
+        guard let restored = readLayout(), restored.order == live.order, restored.groups.isEmpty else { return }
+        let headers = restored.order.compactMap { renewedHeaders[$0] }
+        guard headers.count == capture.tracks.count,
+              let saved = try? SavedTrackColor.Reader.live.read(path), saved.sha == savedDigest,
+              colorGoals.allSatisfy({ $0.value.observed(saved)?.value == .int($0.value.after) }),
+              let rows = AccessibilityChannel.readTrackStates(from: headers, in: origin.window, runtime: origin.runtime,
+                  readingTypeHelp: false, stoppingWhen: { !ExactTrackNameAdapter.operationPermitted() }).states,
+              let renewed = await Self.restoredReferences(project: capture.project, rows: rows, saved: saved,
+                  identities: Dictionary(uniqueKeysWithValues: colorGoals.values.compactMap { goal in
+                      goal.reading.row_uuid.map { (goal.index, $0) }
+                  }), registry: registry, snapshot: snapshot) else { return }
+        (restoredProject, restoredTracks) = renewed
+    }
+
+    private func colorTargetName(_ ref: TargetReference, _ goal: ColorGoal) -> String {
+        if layoutChanged, let proof = nameExecutions[ref]?.inverse,
+           let effect = ExactTrackNameAdapter.recordedNameEffect(proof) { return effect.trackName }
+        return goal.name
+    }
+
+    private func renewedColorBindings() async -> [Int: AXTrackBinding.Binding]? {
+        guard let restoredTracks, await registry.currentSnapshot == layoutSnapshot else { return nil }
+        var bindings: [Int: AXTrackBinding.Binding] = [:]
+        for (ref, goal) in changedColors {
+            guard restoredTracks.byRow.indices.contains(goal.index), let fresh = restoredTracks.byRow[goal.index],
+                  let current = await registry.resolve(fresh), let track = current.physicalTrack,
+                  let header = renewedHeaders[ref.rawValue], CFEqual(header, track.header),
+                  current.descriptor.trackName.utf8.elementsEqual(colorTargetName(ref, goal).utf8) else { return nil }
+            bindings[goal.index] = track
+        }
+        let indices = bindings.keys.sorted()
+        guard AXTrackBinding.Binding.currentIndices(of: indices.compactMap { bindings[$0] }).compactMap({ $0 }) == indices
+        else { return nil }
+        return bindings
     }
 
     private var retainedColorSamples: [TargetReference: ObservedState] = [:]
@@ -2974,24 +3049,33 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         let goals = changedColors
         let restoring = step.params["color"] == Self.colorValue(goals.mapValues(\.before))
-        guard supports(step), let batch = orderedBatch, let origin = selectionOrigin, batch.exclusive(origin),
+        guard supports(step), let batch = orderedBatch, let origin = selectionOrigin,
+              let originIndex = renameCapture?.tracks.firstIndex(where: { $0.selectionReadback == true }),
+              layoutChanged ? (restoring && restoredTracks != nil) : batch.exclusive(origin),
               let path = renameCapture?.project.filePath, let digest = savedDigest,
               writtenColors == (restoring ? Set(goals.keys) : []),
               await projectIsCurrent(allowPendingCancellation: restoring) else { return refused() }
+        let renewed = layoutChanged ? await renewedColorBindings() : nil
+        if layoutChanged && renewed == nil { return refused() }
         var entries: [SavedTrackColor.Writer.Entry] = []
         for (ref, goal) in goals {
-            guard let current = await registry.resolve(ref), current.physicalTrack?.matches(goal.track) == true,
-                  batch.index(goal.track) == goal.index, batch.pairs.indices.contains(goal.index),
-                  batch.holds(batch.pairs[goal.index]), batch.headerMatches(batch.pairs[goal.index], allowed: [goal.name])
-            else { return refused() }
-            entries.append(.init(index: goal.index, name: goal.name, binding: goal.reading,
+            if renewed == nil {
+                guard let current = await registry.resolve(ref), current.physicalTrack?.matches(goal.track) == true,
+                      batch.index(goal.track) == goal.index, batch.pairs.indices.contains(goal.index),
+                      batch.holds(batch.pairs[goal.index]), batch.headerMatches(batch.pairs[goal.index], allowed: [goal.name])
+                else { return refused() }
+            }
+            entries.append(.init(index: goal.index, name: colorTargetName(ref, goal), binding: goal.reading,
                 expected: restoring ? goal.after : goal.before, color: restoring ? goal.before : goal.after))
         }
         let writer = SavedTrackColor.Writer(reader: .live, select: { indices in
             let surface = AXTrackStackSurface(runtime: origin.runtime, project: (origin.window, origin.document))
             return surface.select(rows: indices, permittingWrite: {
                 guard ExactTrackNameAdapter.operationPermitted(),
-                      goals.values.allSatisfy({ batch.index($0.track) == $0.index }) else { return false }
+                      goals.values.allSatisfy({ goal in
+                          if let renewed { return renewed[goal.index]?.currentIndex() == goal.index }
+                          return batch.index(goal.track) == goal.index
+                      }) else { return false }
                 self.selectionMoved = true
                 return true
             })
@@ -3002,7 +3086,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         regions.capture(.production)
         let outcome = await writer.apply(path: path, entries: entries, expectedDigest: digest)
         saves += outcome.saves
-        let returned = batch.exclusive(origin) || (!outcome.lastSelection.isEmpty && batch.select(origin, permitting: {
+        let returned = renewed != nil
+            ? (!outcome.lastSelection.isEmpty && AXTrackStackSurface(runtime: origin.runtime, project: (origin.window, origin.document))
+                .select(rows: [originIndex], permittingWrite: {
+                    ExactTrackNameAdapter.operationPermitted() &&
+                        AXLogicProElements.selectedTrackIndices(runtime: origin.runtime) == outcome.lastSelection
+                }))
+            : batch.exclusive(origin) || (!outcome.lastSelection.isEmpty && batch.select(origin, permitting: {
             AXLogicProElements.selectedTrackIndices(runtime: origin.runtime) == outcome.lastSelection
         }, willWrite: {}))
         let extras = (["write_attempted": outcome.attempted, "observation": outcome.reason, "saves": outcome.saves,
@@ -3053,9 +3143,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard supports(step), let path = renameCapture?.project.filePath,
                   await projectIsCurrent(allowPendingCancellation: true), let batch = orderedBatch,
                   let saved = try? SavedTrackColor.Reader.live.read(path), saved.sha == savedDigest else { return nil }
+            if layoutChanged, await renewedColorBindings() == nil { return nil }
             var readings: [TargetReference: ObservedState] = [:]
             for (ref, goal) in changedColors {
-                guard batch.index(goal.track) == goal.index, let reading = goal.observed(saved),
+                if !layoutChanged, batch.index(goal.track) != goal.index { return nil }
+                guard let reading = goal.observed(saved),
                       reading.value == .int(writtenColors.contains(ref) ? goal.after : goal.before) else { return nil }
                 readings[ref] = reading
             }
@@ -4876,10 +4968,16 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               let closing = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: first.track.runtime.ax),
               closing.strips.elementsEqual(census.strips, by: { CFEqual($0, $1) }) else { return refused("closing census") }
         var colorSamples: [TargetReference: ObservedState] = [:]
-        if !colorGoals.isEmpty {
+        if !colorGoals.isEmpty || !layoutRowIDs.isEmpty {
             guard let path = capture.project.filePath, let digest = savedDigest else { return refused("saved digest") }
             if nameExecutions.isEmpty {
                 guard let saved = try? SavedTrackColor.Reader.live.read(path), saved.sha == digest else { return refused("saved file") }
+                for (ref, id) in layoutRowIDs {
+                    guard let i = capture.tracks.firstIndex(where: { capture.issued?.byTrackIndex[$0.id]?.rawValue == ref }),
+                          saved.visible.indices.contains(i),
+                          SessionOrganizePlanner.savedIdentity(saved.rows, at: saved.visible[i]) == id
+                    else { return refused("saved twin identity") }
+                }
                 for (ref, goal) in colorGoals {
                     guard let reading = goal.observed(saved),
                           reading.value == .int(writtenColors.contains(ref) ? goal.after : goal.before) else { return refused("saved color") }
@@ -4918,7 +5016,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
 
     private func finalColorFault(router: ChannelRouter) async -> String? {
-        guard !colorGoals.isEmpty else { return nil }
+        guard !colorGoals.isEmpty || !layoutRowIDs.isEmpty else { return nil }
         guard let path = renameCapture?.project.filePath,
               let doc = SavedTrackColor.Reader.live.document(), doc.path == path,
               await cache.currentProjectIdentity()?.epoch == cacheProjectEpoch,
@@ -4957,6 +5055,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   current.rows[cursor].name.utf8.elementsEqual(name.utf8) else {
                 return "row \(cursor) of \(current.rows.count) is not track \(i) of \(order.count)"
             }
+            if let id = layoutRowIDs[ref], SessionOrganizePlanner.savedIdentity(current.rows, at: cursor) != id { return "twin identity at \(cursor)" }
             if let id = colorGoals[TargetReference(rawValue: ref)]?.reading.row_uuid,
                Data(current.rows[cursor].rowID).base64EncodedString() != id { return "row identity at \(cursor)" }
             cursor += 1
@@ -4993,7 +5092,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   await registry.currentProjectEpoch == registryProjectEpoch else { return unproved("project or list") }
             let order = sortedOrder
                 ?? capture.tracks.compactMap { capture.issued?.byTrackIndex[$0.id]?.rawValue }
-            if !colorGoals.isEmpty {
+            if !colorGoals.isEmpty || !layoutRowIDs.isEmpty {
                 guard writtenColors.count == colorWriteCount, let path = capture.project.filePath,
                       let file = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)),
                       let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == savedDigest
@@ -5760,7 +5859,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard !unreadAllocationPeers.isEmpty || !colorGoals.isEmpty || movedOrder != nil || !leftoverStrips.isEmpty,
                   var body = decodedJSONObject(proposed.body) else { return proposed }
             if !unreadAllocationPeers.isEmpty { body["unread_peers"] = unreadAllocationPeers.sorted() }
-            if !colorGoals.isEmpty { body["saves"] = saves }
+            if !colorGoals.isEmpty || !layoutRowIDs.isEmpty { body["saves"] = saves }
             if movedOrder != nil || !leftoverStrips.isEmpty { body["leftover_strips"] = leftoverStrips }
             return .init(body: HonestContract.jsonString(body), isError: proposed.isError)
         }

@@ -63,6 +63,17 @@ struct Issue1688OrganizePlanTests {
         #expect(rows.last?["excluded"] as? String == "excluded_by_request")
     }
 
+    @Test func gatheringCannotMovePastFirstSingleton() throws {
+        let inputs = [input(0, "Bass"), input(1, "Kick"), input(2, "Snare")]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p", inputs: inputs, overrides: [])
+        var steps = try #require(plan["steps"] as? [[String: Any]])
+        let layout = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs,
+            desired: ["trk_1", "trk_2", "trk_0"], summing: false)
+        #expect(layout.order.first == "trk_0")
+        let deferred = steps.filter { $0["kind"] as? String == "move" && $0["executable"] as? Bool != true }
+        #expect(deferred.compactMap { $0["target_ref"] as? String } == ["trk_1", "trk_2"])
+    }
+
     @Test func temporaryFolderPreview() {
         let inputs = [input(0, "A"), input(1, "B"), input(2, "C"), input(3, "D")]
         var steps: [[String: Any]] = [["kind": "move"]]
@@ -110,6 +121,24 @@ struct Issue1688OrganizePlanTests {
             desired: ["trk_2", "trk_1", "trk_0"], summing: summing)
         #expect(arbitrary.actions.count == 1)
         #expect(arbitrary.order == ["trk_0", "trk_2", "trk_1"])
+    }
+
+    @Test func stackOnlyTwinsBindSavedIdentitiesAndSaveConsent() throws {
+        let inputs = [input(0, "Kick"), input(1, "Kick")]
+        let data = try LogicProjectData(bytes: OfflineOrganizeTests.projectBytes(["Kick", "Kick"]))
+        let rows = try OfflineOrganize.rows(data)
+        let ids = try #require(SessionOrganizePlanner.twinIDs(inputs, saved: (rows, [0, 1])))
+        #expect(Set(ids.values).count == 2)
+        #expect(SessionOrganizePlanner.twinIDs(inputs, saved: nil) == nil)
+        let naming = #"{"steps":[],"executable":true}"#
+        let layout = Value.object(["kind": .string("stack"), "members": .array([.string("trk_0"), .string("trk_1")])])
+        let plan = try SessionOrganizePlanner.includingColors([], layout: [layout], twinIDs: ids, in: naming)
+        let body = try #require(try JSONDecoder().decode(Value.self, from: Data(plan.json.utf8)).objectValue)
+        #expect(plan.id.hasPrefix("plan_save_"))
+        #expect(body["save"] == .bool(true))
+        #expect(body["layout_row_ids"] == .object(ids.mapValues(Value.string)))
+        #expect(body["steps"] == .array([layout]))
+        #expect(body["color_keeps"] == nil)
     }
 
     @Test func headerNameChangesApprovalDigest() throws {
@@ -207,6 +236,21 @@ struct Issue1688OrganizePlanTests {
         let resolved = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil, inputs: [track],
             overrides: [.init(targetRef: "trk_0", group: .keys, name: nil)])
         #expect((resolved["tracks"] as? [[String: Any]])?.first?["group"] as? String == "keys")
+    }
+
+    @Test func foldedMembersParticipateInFinalNames() throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        var data = try LogicProjectData(bytes: OfflineOrganizeTests.projectBytes(["A", "Kick", "Vox"]))
+        try data.createTrackStack(name: "Pair", members: ["Audio 2", "Audio 3"])
+        let file = try Issue1906OfflineEditorTests.makeProject(in: dir, bytes: data.bytes)
+        let saved = try #require(SessionOrganizePlanner.savedRows(path: file.path, digest: OfflineOrganize.sha256(data.bytes),
+            live: [.init(name: "A"), .init(name: "Pair", isStackHeader: true, collapsed: true)]))
+        #expect(saved.visible == [0, 1])
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p",
+            inputs: [input(0, "A"), input(1, "Pair", stack: true)],
+            overrides: [.init(targetRef: "trk_0", group: nil, name: "Kick")], hiddenNames: [2: saved.rows[2].name])
+        #expect(plan["error"] as? String == "invalid_params")
     }
 
     @Test func duplicatesUseFinalNamesIncludingStackHeaders() {
@@ -398,6 +442,14 @@ struct Issue1688OrganizePlanTests {
         #expect(plan["planned_order"] as? [String] == ["trk_3", "trk_1", "trk_2", "trk_4", "trk_0"])
     }
 
+    @Test(arguments: [true, false])
+    func gatheringNeedsAUsableInverse(header: Bool) {
+        let inputs = [input(0, "Kick"), input(1, "Vocals", stack: header), input(2, "Snare")]
+        var steps: [[String: Any]] = [["kind": "stack", "members": ["trk_0", "trk_2"], "executable": false]]
+        let layout = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs, desired: [], summing: false)
+        #expect(layout.actions.count == (header ? 0 : 1))
+    }
+
     @Test func gathersAroundPreservedRows() throws {
         let inputs = [input(0, "Kick"), input(1, "Vocals", .unknown, stack: true), input(2, "Return", .aux),
                       input(3, "Mystery", .unknown), input(4, "Snare"), input(5, "Vox"), input(6, "Vox 2")]
@@ -405,8 +457,11 @@ struct Issue1688OrganizePlanTests {
         var steps = try #require(plan["steps"] as? [[String: Any]])
         let layout = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs,
             desired: try #require(plan["planned_order"] as? [String]), summing: false)
-        #expect(layout.order == ["trk_0", "trk_4", "trk_1", "trk_2", "trk_3", "trk_5", "trk_6"])
-        #expect(layout.actions.compactMap { $0.objectValue?["name"]?.stringValue } == ["Drums"])
+        #expect(layout.order == inputs.compactMap(\.targetRef))
+        #expect(layout.actions.isEmpty)
+        let stack = try #require(steps.first { $0["kind"] as? String == "stack" })
+        let executable = try #require(stack["executable"] as? Bool)
+        #expect(!executable)
         #expect(SessionOrganizePlanner.excludedReason(inputs[1]) == "stack_header_preserved")
     }
 
@@ -994,6 +1049,28 @@ struct Issue1688OrganizePlanTests {
         f.builder.setChildren(f.strips[0], [extra, f.builder.element(f.nameFieldID(0))])
         let read = try AXPluginInstanceIdentity.stripNameResult(f.strips[0], runtime: f.logic().ax, batching: true).get()
         #expect(read == nil)
+    }
+
+    @Test func copyKeepsCustomColorsWhenOnlyOrderChanges() throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        var data = try LogicProjectData(bytes: OfflineOrganizeTests.projectBytes(["Bass", "Kick", "Snare"]))
+        try data.setTrackColour("Audio 2", 11)
+        try data.setTrackColour("Audio 3", 45)
+        let file = try Issue1906OfflineEditorTests.makeProject(in: dir, bytes: data.bytes)
+        var preview = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p",
+            inputs: [input(0, "Bass"), input(1, "Kick"), input(2, "Snare")], overrides: [])
+        preview["requested_steps"] = ["order", "color"]
+        preview["group_colors"] = ["drums": 11]
+        preview["steps"] = (preview["steps"] as? [[String: Any]])?.filter { $0["kind"] as? String == "move" }
+        let call = try SessionOrganizePlanner.copyCall(plan: preview, path: file.path, digest: OfflineOrganize.sha256(data.bytes),
+            retainedColors: [["target_ref": "trk_2", "color": 45]])
+        let options = try #require(call["organize_plan"] as? [String: Any])
+        let value = try JSONDecoder().decode(Value.self, from: JSONSerialization.data(withJSONObject: options))
+        let destination = try #require(call["destination"] as? String)
+        let request = try OfflineOrganize.request(source: file.path, destination: destination, applying: value)
+        let result = try #require(request.organize?.result)
+        #expect(result.prefix(2).compactMap(\.color) == [11, 45])
     }
 
     @Test func copyRequestBindsThePreviewOrderAndOriginalFile() throws {

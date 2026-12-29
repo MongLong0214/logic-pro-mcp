@@ -271,10 +271,40 @@ enum SessionOrganizePlanner {
         return groups.isEmpty ? nil : DuplicateNames(groups: groups.mapValues { $0.map(\.id) })
     }
 
+    static func savedRows(path: String, digest: String, live: [SavedTrackRail.Row])
+        -> (rows: [OfflineOrganize.Row], visible: [Int])? {
+        guard let data = try? OfflineProjectEditor.load(URL(fileURLWithPath: path)),
+              OfflineOrganize.sha256(data.bytes) == digest, let run = try? data.arrangeRun(),
+              let visible = SavedTrackRail.visibleRows(saved: SavedTrackRail.layout(data.arrangeRows(run)), live: live),
+              let rows = try? OfflineOrganize.rows(data), rows.count == run.count - 1 else { return nil }
+        return (rows, visible)
+    }
+
+    static func savedIdentity(_ rows: [OfflineOrganize.Row], at i: Int) -> String? {
+        guard rows.indices.contains(i) else { return nil }
+        let row = rows[i]
+        guard row.rowID.contains(where: { $0 != 0 }), let uuid = row.uuid, uuid.contains(where: { $0 != 0 }),
+              rows.filter({ $0.rowID == row.rowID || $0.uuid == uuid }).count == 1 else { return nil }
+        return Data(row.rowID).base64EncodedString()
+    }
+
+    static func twinIDs(_ inputs: [Input], saved: (rows: [OfflineOrganize.Row], visible: [Int])?) -> [String: String]? {
+        let twins = Dictionary(grouping: inputs.indices, by: { inputs[$0].name }).values.filter { $0.count > 1 }
+        var ids: [String: String] = [:]
+        for i in twins.joined() {
+            guard let saved, saved.visible.indices.contains(i), let ref = inputs[i].targetRef else { return nil }
+            let position = saved.visible[i]
+            guard let id = savedIdentity(saved.rows, at: position),
+                  saved.rows[position].name.utf8.elementsEqual(inputs[i].name.utf8) else { return nil }
+            ids[ref] = id
+        }
+        return ids
+    }
+
     static func plan(
         snapshotID: String, projectRef: String?, inputs: [Input], overrides: [Override],
         coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = [], cleanNames: Bool = true, exclude: Set<String> = [],
-        options: OfflineOrganize.Options = .init()
+        options: OfflineOrganize.Options = .init(), hiddenNames: [Int: String] = [:]
     ) -> [String: Any] {
         let overrideByRef = Dictionary(overrides.map { ($0.targetRef, $0) }, uniquingKeysWith: { first, _ in first })
         var trackRows: [[String: Any]] = []
@@ -351,9 +381,10 @@ enum SessionOrganizePlanner {
                 ])
             }
         }
+        let hidden = hiddenNames.keys.sorted().compactMap { i in hiddenNames[i].map { ("saved_row_\(i)", $0, $0) } }
         if let conflict = duplicates(inputs.map {
             ($0.targetRef ?? "row_\($0.trackIndex)", $0.name, finalNames[$0.trackIndex] ?? $0.name)
-        }) {
+        } + hidden) {
             return ["error": "invalid_params", "duplicate_names": conflict.rows, "write_attempted": false]
         }
         // Moves. Unclassified tracks and the "other" group keep their positions; classified
@@ -485,7 +516,7 @@ enum SessionOrganizePlanner {
 
     /// Reproduce the entire preview in a new bundle from the inspected saved
     /// version. A later save invalidates this request through the offline digest.
-    static func copyCall(plan: [String: Any], path: String, digest: String) throws -> [String: Any] {
+    static func copyCall(plan: [String: Any], path: String, digest: String, retainedColors: [[String: Any]] = []) throws -> [String: Any] {
         let bundle = URL(fileURLWithPath: path)
         let data = try OfflineProjectEditor.load(bundle)
         let rows = try OfflineOrganize.rows(data)
@@ -502,7 +533,7 @@ enum SessionOrganizePlanner {
             }
             channels[ref] = channel
             var fields: [String: Value] = ["channel": .string(channel), "group": .string(group), "name": .string(name)]
-            for step in steps where step["target_ref"] as? String == ref {
+            for step in steps + retainedColors where step["target_ref"] as? String == ref {
                 if let index = step["color"] as? Int { fields["color"] = .int(index) }
                 if let color = step["color"] as? String { fields["color"] = .string(color) }
                 if let to = step["to"] as? String { fields["name"] = .string(to) }
@@ -515,6 +546,9 @@ enum SessionOrganizePlanner {
         if let requested = plan["requested_steps"] as? [String] {
             options["steps"] = .array(requested.map(Value.string))
             if !requested.contains("order") { options["order"] = nil }
+            if requested.contains("color"), let palette = plan["group_colors"] as? [String: Int] {
+                options["group_colors"] = .object(palette.mapValues(Value.int))
+            }
             if requested.contains("stack"), let kind = plan["stack_type"] as? String { options["stack_type"] = .string(kind) }
         }
         let preview = try OfflineOrganize.dryRun(path: path, params: options)
@@ -575,9 +609,25 @@ enum SessionOrganizePlanner {
                 steps[i].removeValue(forKey: "reason")
             }
         }
+        // Check each journal step separately. Undo gathers from the resulting order,
+        // and cannot select an existing header or a member of an earlier stack.
+        var unavailable = Set(inputs.filter { $0.isStackHeader != false || $0.inStack }.compactMap(\.targetRef))
+        func reversible(_ before: [String], _ after: [String]) -> Bool {
+            guard let reverse = TrackStackEngine.passes(from: after, to: before) else { return false }
+            return reverse.allSatisfy { unavailable.isDisjoint(with: $0) }
+        }
+        func reversibleMoves(_ passes: [[String]]) -> Bool {
+            var current = order
+            for pass in passes {
+                let next = TrackStackEngine.gathered(current, pass: pass)
+                guard reversible(current, next) else { return false }
+                current = next
+            }
+            return true
+        }
         if desired != order, Set(names.values).count == names.count,
            let passes = TrackStackEngine.passes(from: order, to: desired),
-           passes.allSatisfy({ protected.isDisjoint(with: $0) }) {
+           passes.allSatisfy({ protected.isDisjoint(with: $0) }), reversibleMoves(passes) {
             for (i, pass) in passes.enumerated() {
                 let before = order
                 order = TrackStackEngine.gathered(order, pass: pass)
@@ -595,7 +645,10 @@ enum SessionOrganizePlanner {
         for i in steps.indices where steps[i]["kind"] as? String == "stack" {
             guard let members = steps[i]["members"] as? [String], members.count > 1,
                   protected.isDisjoint(with: members), order.filter(members.contains) == members else { continue }
-            order = TrackStackEngine.gathered(order, pass: members)
+            let gathered = TrackStackEngine.gathered(order, pass: members)
+            guard reversible(order, gathered) else { continue }
+            order = gathered
+            unavailable.formUnion(members)
             steps[i]["executable"] = true
             steps[i].removeValue(forKey: "reason")
             let targets = Value.array(members.map(Value.string))
@@ -614,18 +667,14 @@ enum SessionOrganizePlanner {
             actions.append(.object(action))
         }
         // Gathering can itself satisfy the requested group order without a separate move.
-        let active = Set(steps.flatMap { ($0["members"] as? [String]) ?? [] })
-        if order.filter(active.contains) == desired.filter(active.contains) {
-            steps.removeAll { step in
-                step["kind"] as? String == "move" && step["executable"] as? Bool != true
-                    && (step["target_ref"] as? String).map(active.contains) == true
-            }
+        if order == desired {
+            steps.removeAll { $0["kind"] as? String == "move" && $0["executable"] as? Bool != true }
         }
         return (order, actions)
     }
 
     /// Bind every requested save and its expected palette index into the approval digest.
-    static func includingColors(_ colors: [Value], layout: [Value] = [], in json: String) throws -> ProjectSessionAudit.CanonicalRepairPlan {
+    static func includingColors(_ colors: [Value], layout: [Value] = [], twinIDs: [String: String] = [:], in json: String) throws -> ProjectSessionAudit.CanonicalRepairPlan {
         guard var body = try JSONDecoder().decode(Value.self, from: Data(json.utf8)).objectValue,
               body["executable"] == .bool(true), let names = body["steps"]?.arrayValue,
               names.allSatisfy({ $0.objectValue?["kind"] == .string("name") }),
@@ -639,15 +688,22 @@ enum SessionOrganizePlanner {
         let inventory = layout.compactMap { $0.objectValue?["new_aux"] }
         if !inventory.isEmpty { body["new_object_inventory"] = .array(inventory) }
         body["preview"] = body["steps"]
-        if !colors.isEmpty {
+        if !twinIDs.isEmpty {
+            body["layout_row_ids"] = .object(twinIDs.mapValues(Value.string))
+        }
+        if !colors.isEmpty || !twinIDs.isEmpty {
             body["save"] = .bool(true)
             body["save_scope"] = .string("Save the changed colors together and save any later name or layout changes for verification. Undo may save restored names and other pending edits before restoring colors.")
+        }
+        if !twinIDs.isEmpty {
+            body["save_scope"] = .string((colors.isEmpty ? "" : (body["save_scope"]?.stringValue ?? "") + " ")
+                + "Save the layout to verify tracks with identical names by saved row UUID.")
         }
         body.removeValue(forKey: "plan_id")
         body.removeValue(forKey: "digest")
         let encoded = try encodeJSONStrict(Value.object(body), compact: true)
         let digest = SHA256.hash(data: Data(encoded.utf8)).map { String(format: "%02x", $0) }.joined()
-        let id = (colors.isEmpty ? "plan_layout_" : "plan_save_") + UUID().uuidString
+        let id = (colors.isEmpty && twinIDs.isEmpty ? "plan_layout_" : "plan_save_") + UUID().uuidString
         body["plan_id"] = .string(id)
         body["digest"] = .string(digest)
         return .init(id: id, digest: digest, json: try encodeJSONStrict(Value.object(body), compact: true))

@@ -8,6 +8,62 @@ import Testing
 /// Reuses the scalar setter's actual AX fixture, not an executor that echoes a goal.
 @Suite("#971 approved Mixer view through the existing Saga", .serialized)
 struct Issue971ApprovedMixerSagaTests {
+    @Test func colorUndoAfterFlattenUsesRenewedReferences() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try SavedTrackColorTests.Document(dir)
+        let original = try doc.reader.read(doc.url.path).reading(0)
+        let written = await doc.write(original, 81, 11)
+        let registry = TargetRegistry(), project = ProjectInfo(name: "Session", filePath: doc.url.resolvingSymlinksInPath().path)
+        let logic = Issue1687TrackStackTests.FakeLogic(["Target", "Control"])
+        logic.document = doc.url.absoluteString
+        func rail() throws -> [TrackState] {
+            let live = try #require(logic.rows())
+            let headers = live.compactMap { $0.binding?.header }
+            return try live.enumerated().map { i, item in
+                let binding = try #require(item.binding)
+                var row = TrackState(id: i, name: item.name, type: .audio)
+                row.physicalBinding = .init(window: binding.window, header: binding.header, document: doc.url.absoluteString,
+                    runtime: .production, observedStackHeader: false, observedHeaders: headers)
+                return row
+            }
+        }
+        let initial = try rail()
+        let before = await registry.currentSnapshot
+        let old = try #require(await TrackReferenceIssuance.issue(for: initial, registry: registry, snapshot: before))
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        #expect(channelResultIsVerified(made))
+        await registry.bumpTopologyGeneration()
+        #expect(channelResultIsVerified(TrackStackEngine.flatten(logic, index: 0)))
+        await registry.bumpTopologyGeneration()
+        logic.ids = logic.ids.mapValues { $0 + 100 }
+        let rows = try rail()
+        let snapshot = await registry.currentSnapshot
+        let retired = try #require(old.byRow[0])
+        #expect(await registry.resolve(retired) == nil)
+        doc.dirty = true
+        let digest = try #require(written.digest)
+        let restore = await ApprovedSessionRepair.restoredColorDigest(path: doc.url.path, expected: digest,
+            reader: doc.reader, save: { _ in doc.dirty = false; return true },
+            colorsMatch: { $0.reading(0).palette_index == 11 })
+        let saved = try doc.reader.read(doc.url.path)
+        #expect(restore.1 == saved.sha)
+        let uuid = try #require(original.row_uuid)
+        let renewed = try #require(await ApprovedSessionRepair.restoredReferences(project: project, rows: rows, saved: saved,
+            identities: [0: uuid], registry: registry, snapshot: snapshot))
+        #expect(await registry.resolveCurrentProject(renewed.0) != nil)
+        let fresh = try #require(renewed.1.byRow[0])
+        let physical = try #require(await registry.resolve(fresh)?.physicalTrack)
+        let originalTrack = try #require(initial.first?.physicalBinding)
+        #expect(!CFEqual(physical.header, originalTrack.header))
+        #expect(rows[0].physicalBinding?.matches(physical) ?? false)
+        let wrong = await ApprovedSessionRepair.restoredReferences(project: project, rows: rows, saved: saved,
+            identities: [1: uuid], registry: registry, snapshot: snapshot)
+        #expect(wrong == nil)
+        let undo = await doc.write(original, 11, 81, digest: restore.1)
+        #expect(undo.verified)
+    }
+
     @Test func occupiedSendAfterTwoEmptyRows() {
         var slots = [SendSlotObservation(ordinal: 0, state: .observedEmpty),
                      .init(ordinal: 1, state: .observedEmpty),

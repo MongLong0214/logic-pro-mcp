@@ -775,7 +775,8 @@ enum TrackStackEngine {
                 return entry.row.isStackHeader == false && (entry.parent == nil || entry.parent == node.position)
             }
         }
-        guard permitted(keys, target), permitted(target, keys), surface.stopped(),
+        guard TrackDispatcher.renameNameFailure(node.header) == nil,
+              permitted(keys, target), permitted(target, keys), surface.stopped(),
               let current = try? reader.read(path), current.sha == saved.sha,
               current.bundleID == saved.bundleID, mode(index) == .read else { return refuse("folder_changed_or_order_unavailable") }
         let save = OfflineProjectEditor.Session.live(router: router).save
@@ -790,7 +791,7 @@ enum TrackStackEngine {
         })
         let flattened = channelResultIsVerified(flat)
         guard flattened || decodedJSONObject(flat.message)?["write_attempted"] as? Bool == true else { return flat }
-        var replacement: (index: Int, receipt: UUID)?
+        var replacement: (index: Int, receipt: UUID, identity: SavedTrackColor.Reading)?
         var leftovers: [String] = []
         var unchecked = Set(["icon", "groups", "regions"])
         if let oldMixer, let now = surface.mixerNames() {
@@ -816,20 +817,25 @@ enum TrackStackEngine {
             let positions = group.compactMap { order.firstIndex(of: $0) }
             guard positions.count == group.count, let first = positions.first else { return false }
             let made = await AccessibilityChannel.trackStack(params: ["action": "create", "kind": "folder",
-                "indices": positions.map(String.init).joined(separator: ","), "name": node.header], runtime: runtime,
-                rename: { i, name in
-                    let selection = await ControlSelection.$selectingForRename.withValue(true) {
-                        await router.route(operation: "track.select", params: ["index": String(i)])
-                    }
-                    guard channelResultIsVerified(selection) else { return false }
-                    return await ControlSelection.$pressedTrack.withValue(i) {
-                        channelResultIsVerified(await router.route(operation: "track.rename", params: ["index": String(i), "name": name]))
-                    }
-                }, approvedRows: rows)
-            if let raw = decodedJSONObject(made.message)?["folder_receipt"] as? String, let receipt = UUID(uuidString: raw) {
-                replacement = (first, receipt)
+                "indices": positions.map(String.init).joined(separator: ",")], runtime: runtime, approvedRows: rows)
+            guard channelResultIsVerified(made),
+                  let raw = decodedJSONObject(made.message)?["folder_receipt"] as? String, let receipt = UUID(uuidString: raw),
+                  let rail = surface.rows(), rail.indices.contains(first),
+                  surface.folders.matching(rail[first])?.id == receipt, mode(first) == .read,
+                  await save(path), let baseline = try? reader.read(path), baseline.bundleID == saved.bundleID,
+                  let label = baseline.reading(first).strip, folderHasPoints(baseline.data, channel: label) == false,
+                  baseline.rows[baseline.visible[first]].rowID != saved.rows[node.position].rowID else { return false }
+            replacement = (first, receipt, baseline.reading(first))
+            let named = await nameCreated(made, on: surface, name: node.header) { i, name in
+                let selection = await ControlSelection.$selectingForRename.withValue(true) {
+                    await router.route(operation: "track.select", params: ["index": String(i)])
+                }
+                guard channelResultIsVerified(selection) else { return false }
+                return await ControlSelection.$pressedTrack.withValue(i) {
+                    channelResultIsVerified(await router.route(operation: "track.rename", params: ["index": String(i), "name": name]))
+                }
             }
-            guard channelResultIsVerified(made), let created = surface.rows(), created.indices.contains(first),
+            guard channelResultIsVerified(named), let created = surface.rows(), created.indices.contains(first),
                   created[first].isStackHeader == true, created[first].name == node.header else { return false }
             func held() -> TrackStackRow? {
                 guard surface.stopped(), let live = surface.rows(), live.indices.contains(first),
@@ -893,17 +899,20 @@ enum TrackStackEngine {
         }
         // A failure after creation is reversible only while the new header is still ours
         // and its own saved automation is proved empty too.
-        if let replacement, let snapshot = try? reader.read(path), snapshot.bundleID == saved.bundleID,
-           let label = snapshot.reading(replacement.index).strip, mode(replacement.index) == .read,
-           folderHasPoints(snapshot.data, channel: label) == false {
-            _ = flatten(surface, index: replacement.index, approving: { structure in
-                guard let folder = structure.stack(atVisible: replacement.index),
-                      folder.members.map({ structure.entries[$0].row.name }) == members,
-                      mode(replacement.index) == .read, (try? reader.read(path))?.sha == snapshot.sha else { return false }
-                let row = structure.entries[folder.position].row
-                guard let owned = surface.folders.matching(row), owned.id == replacement.receipt else { return false }
-                return row.stillBound(to: owned.grouped.entries[owned.position].row)
-            })
+        if let replacement, let rail = surface.rows(), rail.indices.contains(replacement.index),
+           surface.folders.matching(rail[replacement.index])?.id == replacement.receipt,
+           mode(replacement.index) == .read {
+            if let snapshot = await savedReplacement(path: path, reader: reader, save: save),
+               snapshot.bundleID == saved.bundleID,
+               let label = snapshot.reading(replacement.index).strip,
+               snapshot.reading(replacement.index).row_uuid == replacement.identity.row_uuid,
+               snapshot.reading(replacement.index).object_uuid == replacement.identity.object_uuid,
+               label == replacement.identity.strip, folderHasPoints(snapshot.data, channel: label) == false {
+                _ = flattenReplacement(surface, index: replacement.index, receipt: replacement.receipt,
+                    members: members, name: node.header) {
+                    mode(replacement.index) == .read && (try? reader.read(path))?.sha == snapshot.sha
+                }
+            }
         }
         // Only a proved flat permutation of the original siblings is safe to rebuild.
         let restored = await rebuild(keys, change.previousMembers, change.original)
@@ -913,6 +922,33 @@ enum TrackStackEngine {
         return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: [
             "write_attempted": true, "original_restored": restored, "leftover_strips": leftovers,
             "residual_state": actual]))
+    }
+
+    static func savedReplacement(path: String, reader: SavedTrackColor.Reader,
+                                 save: (String) async -> Bool) async -> SavedTrackColor.Snapshot? {
+        guard let document = reader.document(), document.path.utf8.elementsEqual(path.utf8) else { return nil }
+        if document.modified, !(await save(path)) { return nil }
+        return try? reader.read(path)
+    }
+
+    static func flattenReplacement(_ surface: TrackStackSurface, index: Int, receipt: UUID,
+                                   members: [String], name: String, verified: @escaping () -> Bool) -> ChannelResult {
+        flatten(surface, index: index, approving: { structure in
+            guard let folder = structure.stack(atVisible: index), folder.kind == .folder,
+                  folder.members.map({ structure.entries[$0].row.name }) == members else { return false }
+            let row = structure.entries[folder.position].row
+            guard let owned = surface.folders.matching(row), owned.id == receipt, owned.position == folder.position,
+                  row.binding != nil, row.binding == owned.grouped.entries[owned.position].row.binding,
+                  verified() else { return false }
+            // A rename can take even when its caller didn't receive confirmation.
+            var expected = owned.grouped.entries[owned.position].row
+            if row.name.utf8.elementsEqual(name.utf8) { expected.name = name }
+            guard row.stillBound(to: expected) else { return false }
+            var prior = owned.grouped
+            prior.entries[owned.position].row.name = expected.name
+            surface.folders.renamed(receipt, grouped: prior)
+            return true
+        })
     }
 
     static func transportFailure(_ action: String) -> ChannelResult {
