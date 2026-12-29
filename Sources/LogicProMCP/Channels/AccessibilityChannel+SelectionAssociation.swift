@@ -2547,7 +2547,14 @@ extension AccessibilityChannel {
                     repeat {
                         guard !stop(), scopeHeld(), await referenceIsCurrent() else { return false }
                         let observed = observedMixerViewportGeometry()
-                        if name == ends.first { firstEnd = observed }
+                        // Keep an earlier value only while the last census still proves that exact bank.
+                        if name == ends.first {
+                            let faded = firstEnd.map { prior in
+                                observed?.horizontal == nil && prior.horizontal != nil
+                                    && observed?.hasSameViewportPosition(as: prior) == true
+                            } ?? false
+                            if !faded { firstEnd = observed }
+                        }
                         outputPosition = observed?.frames.first?.minX
                         if observed.map(landed) == true {
                             returned = true
@@ -2568,14 +2575,22 @@ extension AccessibilityChannel {
             func inferredHorizontal() -> MixerViewportPosition? {
                 guard onlyLeaf == nil, original.horizontal == nil, let firstEnd,
                       !firstEnd.conflictingHorizontalControl, !final.conflictingHorizontalControl,
-                      let a = firstEnd.horizontal, let b = final.horizontal, a.sameControlAndLayout(as: b),
-                      a.value == 0 || b.value == 0, a.value != b.value,
+                      let b = final.horizontal,
                       let x = original.frames.first?.minX, let start = firstEnd.frames.first?.minX,
                       let finish = final.frames.first?.minX, start != finish, x != finish,
-                      (start < finish) == (a.value > b.value), (min(start, finish)...max(start, finish)).contains(x),
+                      (min(start, finish)...max(start, finish)).contains(x),
                       zip(firstEnd.frames, original.frames).allSatisfy({ sample, saved in
                           sample.size == saved.size && sample.minY == saved.minY && sample.minX - saved.minX == start - x
                       }) else { return nil }
+                guard let a = firstEnd.horizontal else {
+                    // Outputs may stop short of 1. This span is only a first estimate.
+                    guard finish > start else { return nil }
+                    let estimate = b.value + Double((finish - x) / (finish - start))
+                    guard (0...1).contains(estimate) else { return nil }
+                    return b.with(value: estimate)
+                }
+                guard a.sameControlAndLayout(as: b), a.value == 0 || b.value == 0,
+                      a.value != b.value, (start < finish) == (a.value > b.value) else { return nil }
                 let (zero, other, scale) = a.value == 0 ? (start, finish, b.value) : (finish, start, a.value)
                 let value = scale * Double((zero - x) / (zero - other))
                 guard (0...1).contains(value) else { return nil }
@@ -2590,8 +2605,16 @@ extension AccessibilityChannel {
             }
             // Scroll To may also reset the omitted native vertical bar.
             // Restore Y first so an owned two-axis displacement can then restore X.
-            for horizontal in [false, true] {
-                let beforePosition = horizontal ? (original.horizontal ?? wayBack) : original.vertical
+            enum Step { case vertical, horizontal, correction }
+            var correction: MixerViewportPosition?
+            for step in [Step.vertical, .horizontal, .correction] {
+                let horizontal = step != .vertical
+                let beforePosition: MixerViewportPosition?
+                switch step {
+                case .vertical: beforePosition = original.vertical
+                case .horizontal: beforePosition = original.horizontal ?? wayBack
+                case .correction: beforePosition = correction
+                }
                 let afterPosition = horizontal ? final.horizontal : final.vertical
                 guard let before = beforePosition, let after = afterPosition,
                       before.value != after.value else { continue }
@@ -2627,12 +2650,23 @@ extension AccessibilityChannel {
                           ? Float(position.value) == Float(before.value) : position.value == before.value),
                       MixerViewportGeometry.agrees(horizontal ? restored.vertical : restored.horizontal,
                           horizontal ? final.vertical : final.horizontal),
-                      zip(zip(original.frames, final.frames), restored.frames).allSatisfy({ prior, current in
-                          let (baseline, previous) = prior
-                          return current.size == previous.size && (horizontal
-                              ? current.minX == baseline.minX && current.minY == previous.minY
-                              : current.minY == baseline.minY && current.minX == previous.minX)
-                      }), scopeHeld() else { return false }
+                      !restored.conflictingHorizontalControl, let moved = restored.frames.first,
+                      scopeHeld() else { return false }
+                let residual = moved.minX - first.minX
+                let estimating = step == .horizontal && original.horizontal == nil && firstEnd?.horizontal == nil
+                guard zip(zip(original.frames, final.frames), restored.frames).allSatisfy({ prior, current in
+                    let (baseline, previous) = prior
+                    return current.size == previous.size && (horizontal
+                        ? current.minX - baseline.minX == (estimating ? residual : 0) && current.minY == previous.minY
+                        : current.minY == baseline.minY && current.minX == previous.minX)
+                }) else { return false }
+                if estimating, residual != 0 {
+                    let travel = currentFirst.minX - moved.minX
+                    guard travel > 0, position.value > after.value else { return false }
+                    let value = after.value + (position.value - after.value) * Double(deltaX / travel)
+                    guard (0...1).contains(value), Float(value) != Float(position.value) else { return false }
+                    correction = position.with(value: value)
+                }
                 effects.changed.append(effect)
                 final = restored
             }

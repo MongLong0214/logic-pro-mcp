@@ -68,3 +68,42 @@ work intact. Do not run `git checkout` or `git clean` yourself.
   by hand. They are written by the tool.
 - Never pass `--no-verify` and never skip a hook.
 - When all ten are done, put Logic back in Korean: `Scripts/observations/locale-switch.sh ko-KR`.
+
+## When Logic itself is updated
+
+Declare the release, then close the gap one locale at a time. In order:
+
+```
+# 0. what changed, and what installing it costs
+python3 Scripts/logic-build-drift.py
+
+# 1. declare it: edit currentLogicVersion / currentLogicBuild in AXLocalePolicy.swift (the only place)
+python3 Scripts/locale_labels.py --write          # reclassifies every older reading
+python3 Scripts/locale_labels.py --report         # per-locale: current / superseded / derived / ...
+python3 Scripts/check-observation-ratchets.py --rebaseline "Logic <v> (<b>) declared"   # review the diff
+
+# 2. per locale, en-US FIRST (it is the base the others are aligned against).
+#    Switch Logic's UI language yourself and relaunch it on the disposable fixture, as
+#    Scripts/observations/locale-campaign.sh does; the census never switches, quits or presses anything.
+python3 Scripts/observations/label-census.py plan <LOCALE>                # what can and cannot be read
+python3 Scripts/observations/label-census.py run <LOCALE> --write         # file records naming version+build
+python3 Scripts/observations/locale-regenerate.py <LOCALE>                # the diff; writes nothing
+python3 Scripts/observations/locale-regenerate.py <LOCALE> --apply [--accept-changed LABEL ...] [--accept-new LABEL ...]
+
+# 3. the ceiling follows the work; then the same checks CI runs
+python3 Scripts/check-observation-ratchets.py --rebaseline "<locale> re-read on <v>"
+python3 Scripts/locale_labels.py --check
+python3 Scripts/check-locale-labels-json.py
+python3 Scripts/check-observation-ratchets.py
+python3 Scripts/check-observation-records.py
+
+# 4. the derived cells rest on the canon, which is pinned to ITS Logic; re-ingest when you can
+python3 Scripts/logic_canon.py build      # needs the new Logic installed
+```
+
+`locale-regenerate.py` refuses a record with no version or build, or on any release but the declared one.
+A reading whose text changed is shown as `- old / + new` and written only for a label named with
+`--accept-changed`; a variant read before and not found now is `UNCONFIRMED` and left on its old release;
+a new string aligned from en-US is Swift-bound only with `--accept-new`. A label whose element needs a
+sheet, dialog, popup or window (`label-census.py plan` lists them with the reason) has to be read by its
+own record; the census does not open anything to reach it.

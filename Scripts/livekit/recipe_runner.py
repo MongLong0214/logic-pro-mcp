@@ -2577,6 +2577,10 @@ RunLoop.main.run()
             raise RuntimeError("color requires the clean disposable project")
         inventory = []
         rows = saved_rows(snapshot(self.copy)[1],inventory=inventory)
+        # The tracks' own colours are judged in the rows; everything else in the file has to stay what it was.
+        tracks = {row.get("uuid") for row in rows}
+        inventory = [r for r in inventory if not (len(r) == 2 and isinstance(r[1], tuple) and isinstance(r[1][0], bytes)
+                                                  and r[1][0].hex() in tracks)]
         return dict(rows=rows,inventory=hashlib.sha256(repr(inventory).encode()).hexdigest())
 
     def read_tempo_events(self):
@@ -3423,6 +3427,13 @@ RunLoop.main.run()
                     self.steps([{"call": "tracks.select", "params": {"index": original["tracks_selected"][0]}}], states)
                     self.restore_selection(original)
         if what == "saved_colors":
+            # Logic's first save of a project renumbers headers and clears strip flags, whatever was changed (13.0.1,
+            # 2026-12-29). Let it save once without a colour, so that the comparison shows only what the colour does.
+            for op, params in (("tracks.mute", {"index": 0, "enabled": True}), ("tracks.mute", {"index": 0, "enabled": False}),
+                               ("project.save", {"path": str(self.copy)})):
+                reply, denied = self.call(op, params)
+                if denied or reply.get("state") != "A":
+                    raise RuntimeError(f"no saved baseline: {op} {reply.get('error') or reply.get('reason')}")
             baseline = self.read_saved_colors()
             initial = baseline["rows"]
             if ([t["name"] for t in initial] != self.read_tracks() or initial[2]["color"] != 9

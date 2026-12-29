@@ -132,6 +132,15 @@ class FastRunTests(unittest.TestCase):
         routes = iter(["bus1","bus2"])
         with patch("probe_970.document",return_value=False),patch("probe_970.snapshot",return_value=(0,1)),patch("probe_970.saved_rows",rows):
             self.assertNotEqual(it.read_saved_colors(),it.read_saved_colors())
+        def colored(_,inventory):       # the track's own object carries its colour too
+            color = next(colors)
+            inventory.append((96,(b"\x01","A",color)))
+            return [{"name":"A","color":color,"uuid":"01"}]
+        colors = iter([9,81])
+        with patch("probe_970.document",return_value=False),patch("probe_970.snapshot",return_value=(0,1)),patch("probe_970.saved_rows",colored):
+            first, second = it.read_saved_colors(), it.read_saved_colors()
+        self.assertEqual(first["inventory"],second["inventory"])
+        self.assertNotEqual(first["rows"],second["rows"])
 
     def test_stopped_logic_is_an_observed_negative(self):
         for op, reply, error in (

@@ -2051,6 +2051,7 @@ struct Issue965HeldSelectionAssociationTests {
         var foreignActions = 0
         var cancels = 0
         var leafPresses = 0
+        var outputValueReads = 0
         var viewportWrites = 0
         var initialSelectionMoved = false
         var initialReferenceCalls = 0
@@ -2162,6 +2163,11 @@ struct Issue965HeldSelectionAssociationTests {
                 f.builder.setChildren(otherAxis, [otherThumb]); f.builder.setChildren(otherThumb, [])
             }
             f.routingFocusHit = { _, point in
+                if probe.leafPresses == 1 && fault.contains("_estimate") { return .success(nil) }
+                if probe.viewportWrites == 1 && fault.hasSuffix("_estimate_fade") {
+                    probe.injected = true
+                    return .success(nil)
+                }
                 if transient && (probe.leafPresses == 0 || fault.hasSuffix("_gone") && probe.injected) {
                     return .success(nil)
                 }
@@ -2184,7 +2190,9 @@ struct Issue965HeldSelectionAssociationTests {
                     let stored = number.floatValue
                     f.builder.setAttribute(element, attribute, NSNumber(value: stored))
                     let travel = fault.hasSuffix("_short") ? 80.0 : 144 / 0.656
-                    let offset = (Double(stored) * travel).rounded()
+                    let span = fault.hasSuffix("_estimate_exact") ? 144.0 : travel
+                    let miss = fault.hasSuffix("_estimate_miss") && probe.viewportWrites == 2
+                    let offset = (Double(stored) * span).rounded() + (miss ? 1 : 0)
                     for (index, strip) in f.strips.enumerated() {
                         let error: CGFloat = fault.hasSuffix("_off_one") && index == 1 ? 1 : 0
                         f.builder.setFrame(strip, x: CGFloat(index) * 100 - CGFloat(offset) + error,
@@ -2241,6 +2249,10 @@ struct Issue965HeldSelectionAssociationTests {
         f.routingReadResult = { element, attribute in
             if nativeViewport, (CFEqual(element, horizontal) || mixedViewport && CFEqual(element, otherAxis)),
                attribute == kAXValueAttribute as String {
+                if probe.leafPresses == 1, fault.hasSuffix("_early") {
+                    probe.outputValueReads += 1
+                    if probe.outputValueReads > 2 { return .success(nil) }
+                }
                 if probe.leafPresses == 2, fault.hasSuffix("_late_document") {
                     f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
                     probe.injected = true
@@ -2358,6 +2370,10 @@ struct Issue965HeldSelectionAssociationTests {
                     }
                 }
             }
+            if probe.viewportWrites == 1, fault.hasSuffix("_estimate_other_file") {
+                probe.injected = true
+                f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
+            }
             if probe.leafPresses == 2, fault.hasSuffix("_transient_gone") { probe.injected = true }
             if probe.leafPresses == 2, fault.contains("_late_reference_"), !probe.injected {
                 probe.injected = true
@@ -2450,11 +2466,17 @@ struct Issue965HeldSelectionAssociationTests {
         } else if fault.contains("_transient") {
             #expect(geometry.horizontal == nil)
             #expect(probe.leafPresses == 2 && probe.foreignActions == 0)
-            let comesBack = fault.hasSuffix("_transient") || fault.hasSuffix("_short")
+            let comesBack = fault.hasSuffix("_transient") || fault.hasSuffix("_short") || fault.hasSuffix("_early")
+                || fault.hasSuffix("_estimate_exact") || fault.hasSuffix("_estimate_corrected")
+            if fault.hasSuffix("_early") { #expect(probe.outputValueReads > 2) }
+            if !comesBack { #expect(held.effects.restoration == "not_restored") }
             #expect(comesBack ? recovered : !recovered)
             let blocked = fault.hasSuffix("_gone") || fault.hasSuffix("_project")
-            #expect(probe.viewportWrites == (blocked ? 0 : 1))
-            if blocked { #expect(probe.injected) }
+            let twice = fault.hasSuffix("_estimate_corrected") || fault.hasSuffix("_estimate_miss")
+            #expect(probe.viewportWrites == (blocked ? 0 : twice ? 2 : 1))
+            if blocked || fault.hasSuffix("_estimate_fade") || fault.hasSuffix("_estimate_other_file") {
+                #expect(probe.injected)
+            }
             if recovered { #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames) }
         } else if nativeViewport && !["native_hidden_horizontal", "native_hidden_vertical",
             "native_hidden_horizontal_initial_observation", "native_hidden_vertical_initial_observation",
@@ -2490,7 +2512,10 @@ struct Issue965HeldSelectionAssociationTests {
                       "foreign_container_parent", "wrong_depth_parent", "missing_parent", "unread_parent", "late_competing_root",
                       "native_english_outputs", "native_korean_outputs", "native_japanese_outputs", "singular_filter_output",
                       "native_hidden_horizontal_transient", "native_hidden_horizontal_transient_short",
-                      "native_hidden_horizontal_transient_gone",
+                      "native_hidden_horizontal_transient_early", "native_hidden_horizontal_transient_gone",
+                      "native_hidden_horizontal_transient_estimate_exact", "native_hidden_horizontal_transient_estimate_corrected",
+                      "native_hidden_horizontal_transient_estimate_miss", "native_hidden_horizontal_transient_estimate_fade",
+                      "native_hidden_horizontal_transient_estimate_other_file",
                       "native_hidden_horizontal_transient_off_one", "native_hidden_horizontal_transient_late_reference_project",
                       "native_hidden_horizontal", "native_hidden_horizontal_vertical", "native_hidden_horizontal_foreign",
                       "native_hidden_horizontal_boolean", "native_hidden_horizontal_ack_only", "native_hidden_horizontal_late_document",

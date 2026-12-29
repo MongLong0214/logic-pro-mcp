@@ -86,7 +86,7 @@ enum AXLocalePolicy {
     /// from the observation record it cites. A reading whose release differs from this one is not
     /// `measured` on the current Logic, and `Scripts/locale_labels.py` counts it as such per locale.
     /// Moving to a new Logic is therefore one edit: change these two literals, run the census for each
-    /// locale (docs/adr/ADR-019, "Runbook: a Logic update"), and the ledger reports exactly what has
+    /// locale (docs/locale/CAMPAIGN-RUNBOOK.md, "When Logic itself is updated"), and the ledger reports exactly what has
     /// not been read on the new release yet. `Scripts/locale_labels.py --check` refuses a second
     /// statement of either value anywhere else in the repository.
     static let currentLogicVersion = "13.0.1"
