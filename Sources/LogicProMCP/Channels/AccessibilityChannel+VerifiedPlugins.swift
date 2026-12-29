@@ -2556,13 +2556,14 @@ extension AccessibilityChannel {
             return guardResult
         }
 
-        if case let .plugin("Raum", parameter) = selector, parameter.hasPrefix("mix@") {
-            guard unit == "%", RaumMix.raw(percent: value) != nil,
-                  params["expected_plugin_identity"] == "Raum" else {
-                return .error(invalidParamsStateC(operation, "Raum Mix requires its occupied insert reference and 50 or 80 %"))
+        if case let .plugin(plugin, parameter) = selector, let control = MeasuredControl.lookup(plugin),
+           parameter.hasPrefix(control.prefix) {
+            guard unit == control.unit, params["expected_plugin_identity"] == plugin else {
+                return .error(invalidParamsStateC(operation, "\(plugin) \(control.name) requires its occupied insert and \(control.unit)"))
             }
+            guard control.raw(value) != nil else { return control.invalidValue(operation, value) }
             return await boundHostControls(params: params, runtime: runtime, pluginWindowOpener: nil,
-                                           operation: operation, mixPercent: Int(value))
+                                           operation: operation, requestedValue: value)
         }
 
         // Steps 4-5 — selector resolution, unit/range honesty, and capability
@@ -2910,14 +2911,14 @@ extension AccessibilityChannel {
             buildFingerprint: String,
             contextIsCurrent: () -> Bool
         )
-        case writeRaumMix(percent: Int, contextIsCurrent: () -> Bool)
+        case writeMeasured(value: Double, contextIsCurrent: () -> Bool)
         case readEQState(contextIsCurrent: () -> Bool)
         case write(requested: Double, walkTarget: SliderIncrementWalk.Target?, displayUnit: String, budget: Int)
 
         var isRead: Bool { readContextIsCurrent != nil }
         var usesHostManifest: Bool {
             switch self {
-            case .readManifest, .writeRaumMix: return true
+            case .readManifest, .writeMeasured: return true
             default: return false
             }
         }
@@ -2926,7 +2927,7 @@ extension AccessibilityChannel {
             switch self {
             case let .read(_, context), let .readManifest(_, context), let .readEQState(context):
                 return context
-            case .write, .writeRaumMix: return nil
+            case .write, .writeMeasured: return nil
             }
         }
         var manifestBuildFingerprint: String? {
@@ -2944,12 +2945,12 @@ extension AccessibilityChannel {
             return .error(invalidParamsStateC("logic_plugins.get_host_parameter_manifest", "a manifest accepts no write inputs"))
         }
         return await boundHostControls(params: params, runtime: runtime, pluginWindowOpener: pluginWindowOpener,
-                                       operation: "logic_plugins.get_host_parameter_manifest", mixPercent: nil)
+                                       operation: "logic_plugins.get_host_parameter_manifest", requestedValue: nil)
     }
 
     private static func boundHostControls(
         params: [String: String], runtime: AXLogicProElements.Runtime, pluginWindowOpener: PluginWindowOpener?,
-        operation: String, mixPercent: Int?
+        operation: String, requestedValue: Double?
     ) async -> ChannelResult {
         let expectedPluginIdentity = params["expected_plugin_identity"]?
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -2957,7 +2958,7 @@ extension AccessibilityChannel {
             guard !identity.isEmpty else { return nil }
             return VerifiedPluginCatalog.canonicalPluginID(from: identity) ?? identity
         }
-        let expectedBuild = mixPercent == nil ? params["expected_build_fingerprint"] : RaumMix.build
+        let expectedBuild = requestedValue == nil ? params["expected_build_fingerprint"] : resolvedPluginIdentity.flatMap(MeasuredControl.lookup)?.build
         guard let trackRaw = params["track"], let track = Int(trackRaw), track >= 0,
               let insertRaw = params["insert"], let insert = Int(insertRaw), insert >= 0,
               let pluginAlias = params["plugin"]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -3030,7 +3031,7 @@ extension AccessibilityChannel {
             pluginID: pluginID,
             paramKey: "",
             paramAlias: "host_parameter_manifest",
-            access: mixPercent.map { VerifiedParameterAccess.writeRaumMix(percent: $0, contextIsCurrent: contextIsCurrent) }
+            access: requestedValue.map { VerifiedParameterAccess.writeMeasured(value: $0, contextIsCurrent: contextIsCurrent) }
                 ?? .readManifest(buildFingerprint: buildFingerprint, contextIsCurrent: contextIsCurrent),
             writeMethod: "",
             runtime: runtime,
@@ -3038,10 +3039,10 @@ extension AccessibilityChannel {
             pluginWindowOpener: pluginWindowOpener,
             pluginPopupMenuCleaner: popupCheck
         )
-        if pluginID == "Raum", !result.isSuccess { RaumMix.binding.invalidate() }
+        if MeasuredControl.lookup(pluginID) != nil, !result.isSuccess { MeasuredControl.binding.invalidate() }
         // A failed read-context envelope always says write_attempted=false.
         // The writer owns its final context check and preserves uncertain effects.
-        if mixPercent != nil { return result }
+        if requestedValue != nil { return result }
         guard contextIsCurrent() else {
             return parameterReadContextFailure(
                 result,
@@ -3370,7 +3371,7 @@ extension AccessibilityChannel {
         target: AXPluginTrackBinding.Binding, insert: Int, slotName: String,
         slots: [AXLogicProElements.PluginInsertSlot], operation: String, identity: [String: Any],
         buildFingerprint: String, contextIsCurrent: () -> Bool, runtime: AXLogicProElements.Runtime,
-        mixPercent: Int?, parameter: String?, expectedMix: String? = nil
+        requestedValue: Double?, parameter: String?, expectedValue: String? = nil
     ) -> ChannelResult {
         func refuse(_ detail: String, error: HonestContract.FailureError = .windowIdentityUnresolved,
                     failure: AXHelpers.AXStatusError? = nil) -> ChannelResult {
@@ -3486,99 +3487,99 @@ extension AccessibilityChannel {
             }
             if let refusal = checkEditor() { return refusal }
             var extras = hostParameterManifestEnvelope(observation, operation: operation, targetIdentity: identity)
-            if pluginID == "Raum", buildFingerprint.hasPrefix("sha256:") {
-                guard buildFingerprint == RaumMix.build else {
-                    RaumMix.binding.invalidate()
-                    return refuse("the requested Raum image is not supported", error: .readbackUnavailable)
+            if let control = MeasuredControl.lookup(pluginID), buildFingerprint.hasPrefix("sha256:") {
+                guard buildFingerprint == control.build else {
+                    MeasuredControl.binding.invalidate()
+                    return refuse("the requested \(pluginID) image is not supported", error: .readbackUnavailable)
                 }
-                extras["mix_percent"] = RaumMix.percent(observation.rowObservations).map { $0 as Any } ?? NSNull()
-                func endpoints(_ sample: RaumMix.Sample) -> [AXUIElement] {
+                extras[control.valueKey] = control.observedValue(observation.rowObservations).map { $0 as Any } ?? NSNull()
+                func endpoints(_ sample: MeasuredControl.Sample) -> [AXUIElement] {
                     [target.header, target.strip, slots[insert].element, window, table, sample.slider]
                 }
                 var unread = Set(observation.rowObservations.filter {
-                    $0.observedLabel != "Mix:" && $0.controlValues.contains(nil)
+                    $0.observedLabel != control.label && $0.controlValues.contains(nil)
                 }.map(\.rowIndex))
                 extras["unread_peer_rows"] = unread.sorted()
                 extras["unread_peer_reason"] = unread.isEmpty ? NSNull() : "AXValue unavailable" as Any
-                let candidate = RaumMix.sample(observation, window: window, runtime: runtime.ax)
-                let registration = RaumMix.registration()
+                let candidate = control.sample(observation, window: window, runtime: runtime.ax)
+                let registration = control.registration()
                 extras["registered_component_version"] = registration.version.map { Int($0) as Any } ?? NSNull()
                 let resolved = candidate.map {
-                    RaumMix.host(of: window, table: table, slider: $0.slider, registration: registration)
+                    control.host(of: window, table: table, slider: $0.slider, registration: registration)
                 }
                 guard let before = candidate, case let .success(host)? = resolved else {
-                    RaumMix.binding.invalidate()
-                    var reason = registration.refusal ?? "mix_control_unconfirmed"
+                    MeasuredControl.binding.invalidate()
+                    var reason = registration.refusal(for: control) ?? "\(control.key)_control_unconfirmed"
                     if case let .failure(failure)? = resolved { reason = failure.reason }
-                    if mixPercent != nil {
-                        return refuse("Raum Mix unavailable (\(reason))", error: .readbackUnavailable)
+                    if requestedValue != nil {
+                        return refuse("\(pluginID) \(control.name) unavailable (\(reason))", error: .readbackUnavailable)
                     }
                     if let refusal = checkEditor() { return refusal }
-                    extras["mix_write_refusal"] = reason
+                    extras[control.key + "_write_refusal"] = reason
                     extras["opener_action_attempted"] = false
                     extras["plugin_view_restore_attempted"] = false
                     extras["plugin_view_restore_observed"] = true
                     return .success(HonestContract.encodeV2StateA(extras: extras))
                 }
                 guard checkEditor() == nil, pluginOperationIsCurrent(),
-                      let key = RaumMix.binding.resolve(parameter, owner: host.owner, signature: before.parameter,
+                      let key = MeasuredControl.binding.resolve(parameter, owner: host.owner, signature: before.parameter,
                                                         elements: endpoints(before)) else {
-                    return refuse("the physical Raum binding changed", error: .staleTargetReference)
+                    return refuse("the physical \(pluginID) binding changed", error: .staleTargetReference)
                 }
                 extras["build_fingerprint_source"] = host.proof.rawValue
-                extras["build_evidence"] = host.proof.evidence
-                extras["component_version"] = 66311
-                extras["mix_parameter_ref"] = key
-                if let mixPercent {
+                extras["build_evidence"] = host.proof.evidence(for: control)
+                extras["component_version"] = Int(control.componentVersion)
+                extras[control.key + "_parameter_ref"] = key
+                if let requestedValue {
                     guard let parameter, key == parameter, let separator = parameter.lastIndex(of: "/"),
                           before.permits(String(parameter[..<separator])) else {
-                        return refuse("the Raum build or Controls signature changed", error: .staleTargetReference)
+                        return refuse("the \(pluginID) build or Controls signature changed", error: .staleTargetReference)
                     }
-                    if let expectedMix, expectedMix != String(before.raw / 100) {
-                        return refuse("Mix changed since the batch snapshot", error: .readbackMismatch)
+                    if let expectedValue, Double(expectedValue) != before.value {
+                        return refuse("\(control.name) changed since the batch snapshot", error: .readbackMismatch)
                     }
                     var last = before
-                    func readMix() -> RaumMix.Sample? {
+                    func readControl() -> MeasuredControl.Sample? {
                         guard pluginOperationIsCurrent(),
                               let fresh = ControlsViewParameterEnumerator.enumerate(
                                 in: window, buildFingerprint: buildFingerprint, expectedWindowTitle: target.trackName,
                                 exactPluginName: pluginID, expectedTable: table, runtime: runtime.ax
                               ) else { return nil }
-                        guard let sample = RaumMix.sample(fresh, window: window, runtime: runtime.ax),
-                              (try? RaumMix.host(of: window, table: table, slider: sample.slider,
-                                                 registration: RaumMix.registration()).get()) == host,
-                              RaumMix.binding.resolve(parameter, owner: host.owner, signature: sample.parameter,
+                        guard let sample = control.sample(fresh, window: window, runtime: runtime.ax),
+                              (try? control.host(of: window, table: table, slider: sample.slider,
+                                                 registration: control.registration()).get()) == host,
+                              MeasuredControl.binding.resolve(parameter, owner: host.owner, signature: sample.parameter,
                                                       elements: endpoints(sample)) == parameter,
                               sample.agreesWithPeers(of: last) else { return nil }
                         last = sample
                         unread.formUnion(sample.unreadPeerRows)
                         return sample
                     }
-                    let outcome = RaumMix.apply(before, percent: mixPercent, current: {
+                    let outcome = control.apply(before, value: requestedValue, current: {
                         pluginOperationIsCurrent() && checkEditor() == nil && pluginOperationIsCurrent()
                     }, set: { slider, raw in
-                        guard let live = readMix(), live.parameter == before.parameter, live.raw == before.raw,
+                        guard let live = readControl(), live.parameter == before.parameter, live.raw == before.raw,
                               CFEqual(live.slider, slider), checkEditor() == nil,
                               AXHelpers.getAttribute(slider, "AXValue", runtime: runtime.ax) as Double? == Double(before.raw),
                               pluginOperationIsCurrent() else { return nil }
                         return AXHelpers.setAttribute(slider, "AXValue", NSNumber(value: raw), runtime: runtime.ax)
-                    }, read: readMix)
+                    }, read: readControl)
                     switch outcome {
-                    case .refused: return refuse("Raum Mix binding ended before verification")
+                    case .refused: return refuse("\(pluginID) \(control.name) binding ended before verification")
                     case .unknown:
-                        RaumMix.binding.invalidate()
+                        MeasuredControl.binding.invalidate()
                         return .error(HonestContract.encodeV2StateC(error: .readbackLostAfterWrite, extras: [
                             "operation": operation, "target_identity": identity, "param": parameter,
                             "write_attempted": true, "parameter_left_changed": NSNull(), "safe_to_retry": false,
-                            "before": before.raw / 100, "unit": "%", "restore_attempted": false,
+                            "before": before.value, "unit": control.unit, "restore_attempted": false,
                         ]))
                     case let .verified(attempted):
                         return .success(HonestContract.encodeV2StateA(extras: [
-                            "operation": operation, "target_identity": identity, "param": parameter, "unit": "%",
-                            "build_fingerprint": buildFingerprint, "before": before.raw / 100,
-                            "build_evidence": host.proof.evidence,
+                            "operation": operation, "target_identity": identity, "param": parameter, "unit": control.unit,
+                            "build_fingerprint": buildFingerprint, "before": before.value,
+                            "build_evidence": host.proof.evidence(for: control),
                             "build_fingerprint_source": host.proof.rawValue,
-                            "requested": mixPercent, "observed": mixPercent, "write_attempted": attempted,
+                            "requested": requestedValue, "observed": requestedValue, "write_attempted": attempted,
                             "unread_peer_rows": unread.sorted(),
                             "unread_peer_reason": unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
                             "write_source": "ax_controls_view_raw_slider", "verify_source": "ax_controls_view_numeric_display",
@@ -3824,22 +3825,22 @@ extension AccessibilityChannel {
             ))
         }
 
-        if case let .writeRaumMix(percent, context) = access {
-            guard matchesTargetBoundObservedPluginName, pluginID == "Raum" else {
-                return .error(invalidParamsStateC(operation, "Raum requires a unique occupied vendor insert"))
+        if case let .writeMeasured(value, context) = access {
+            guard matchesTargetBoundObservedPluginName, let control = MeasuredControl.lookup(pluginID) else {
+                return .error(invalidParamsStateC(operation, "This control requires a unique occupied vendor insert"))
             }
             return passiveHostManifest(
                 target: target, insert: insert, slotName: pluginID, slots: slots, operation: operation,
-                identity: identity, buildFingerprint: RaumMix.build, contextIsCurrent: context,
-                runtime: runtime, mixPercent: percent, parameter: referenceParams["param"],
-                expectedMix: referenceParams["expected_mix_percent"])
+                identity: identity, buildFingerprint: control.build, contextIsCurrent: context,
+                runtime: runtime, requestedValue: value, parameter: referenceParams["param"],
+                expectedValue: referenceParams["expected_control_value"])
         }
         if matchesTargetBoundObservedPluginName,
            case let .readManifest(buildFingerprint, contextIsCurrent) = access {
             return passiveHostManifest(
                 target: target, insert: insert, slotName: pluginID, slots: slots, operation: operation,
                 identity: identity, buildFingerprint: buildFingerprint,
-                contextIsCurrent: contextIsCurrent, runtime: runtime, mixPercent: nil, parameter: nil
+                contextIsCurrent: contextIsCurrent, runtime: runtime, requestedValue: nil, parameter: nil
             )
         }
 

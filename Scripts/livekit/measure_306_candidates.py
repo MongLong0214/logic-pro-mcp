@@ -104,6 +104,18 @@ def inspect_rows(it, table, slot_name, result):
         return
 
 
+def remove_candidate(it, slot_name):
+    # The AX list of occupied inserts omits empty slots. Use the physical index.
+    inventory, failed = it.call("plugins.get_inventory", {"track": 0})
+    require(not failed, inventory)
+    row, = [p for p in inventory["plugins"] if p.get("name") == slot_name
+            and p.get("occupied") and p.get("read_status") == "ok"]
+    slot = row.get("insert")
+    require(type(slot) is int and slot >= 0, row)
+    reply, failed = it.call("mixer.remove_plugin", dict(track=0, slot=slot, plugin_name=slot_name, confirmed=True))
+    require(not failed, reply)
+
+
 def run(args, bundle, result):
     result.update(metadata(bundle))
     folder = args.out / bundle
@@ -150,7 +162,8 @@ def run(args, bundle, result):
         with it.mixer_for_read():
             baseline = set(external_windows())
             measure(it, set(), {}, maker=result["maker"], plugin=result["name"],
-                    inspect=lambda table, slot: inspect_rows(it, table, slot, result), check_windows=check_windows)
+                    inspect=lambda table, slot: inspect_rows(it, table, slot, result), check_windows=check_windows,
+                    remove=remove_candidate)
         result["removed"] = True
     finally:
         try:

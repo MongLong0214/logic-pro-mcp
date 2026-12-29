@@ -30,14 +30,48 @@ func preferredHostPlane(
     available.filter(\.canHostVerifiedWrite).min()
 }
 
-/// #306. The two observed Mix settings are the entire supported domain.
-/// Approval is scoped to this image and this compound Controls row. Never
-/// promote the caller's generic read manifest or derive authority from it.
-enum RaumMix {
-    static let build = "sha256:3b892e9f7376b81564bff6ec2360a20a9911303a3e318727586f6071d870fe15"
+/// #306. Only a measured build, Controls page and physical row can issue a write reference.
+struct MeasuredControl: Sendable {
+    let plugin, bundle, bundleID, executable, version, manufacturer, subtype: String
+    let componentVersion: UInt32
+    let build: String
+    let signature: String?
+    let name, unit, key, valueKey: String
+    let index, maximum, offset, scale: Int
+    let allowedValues: [Double]?
 
-    static let buildEvidence = "Registered AU aufx/Ni$Q/-NI- and installed Raum 1.3.7 bundle and SHA-256 agree. Logic does not expose the loaded binary of this insert."
-    static let mappedBuildEvidence = "The AU registry has no entry. The installed Raum 1.3.7 bundle and SHA-256 agree, and the Audio Unit processes of this Logic map that exact file (device and inode) and no other build."
+    static let raum = MeasuredControl(
+        plugin: "Raum", bundle: "Raum", bundleID: "com.native-instruments.Raum.component", executable: "Raum",
+        version: "1.3.7", manufacturer: "-NI-", subtype: "Ni$Q", componentVersion: 66311,
+        build: "sha256:3b892e9f7376b81564bff6ec2360a20a9911303a3e318727586f6071d870fe15",
+        signature: nil, name: "Mix", unit: "%", key: "mix", valueKey: "mix_percent",
+        index: 7, maximum: 10000, offset: 0, scale: 100, allowedValues: [50, 80])
+    static let table: [MeasuredControl] = [
+        raum,
+        .init(plugin: "Vinyl", bundle: "iZVinylAUHook", bundleID: "com.izotope.AU.Vinyl", executable: "PluginHooksAU",
+              version: "1.13.0.605", manufacturer: "iZtp", subtype: "Vnyl", componentVersion: 68864,
+              build: "sha256:1b2e9fec5a7f57edc3bc0a7f1eb38ecf745429a30fc82ccfdb7d849ccb7443c6",
+              signature: "559e160bbefd326ba3ee436b927944e022b97867e7ec17bc9c09f7d87cc46650",
+              name: "Input Gain", unit: "dB", key: "input_gain", valueKey: "input_gain_db",
+              index: 1, maximum: 500, offset: 300, scale: 10, allowedValues: nil),
+        .init(plugin: "Trash", bundle: "iZTrashAUHook", bundleID: "com.izotope.AU.BASURA", executable: "PluginHooksAU",
+              version: "1.3.0.1012", manufacturer: "iZtp", subtype: "Trsh", componentVersion: 66304,
+              build: "sha256:7e29c0a0c15a834e9efc5d5b07047319e7fd25f70b51c8d3e0884a60b5c6675b",
+              signature: "d54d6c9f045991035758c54e487ff3f5f8bb91dac62c33e6b085052eadeaed26",
+              name: "Global Mix", unit: "%", key: "global_mix", valueKey: "global_mix_percent",
+              index: 2, maximum: 100, offset: 0, scale: 1, allowedValues: nil),
+    ]
+
+    static func lookup(_ plugin: String) -> Self? { table.first { $0.plugin == plugin } }
+
+    var label: String { name + ":" }
+    var prefix: String { key + "@" }
+    var buildEvidence: String {
+        "Registered AU aufx/\(subtype)/\(manufacturer) and installed \(plugin) \(version) bundle and SHA-256 agree. Logic does not expose the loaded binary of this insert."
+    }
+    var mappedBuildEvidence: String {
+        "The AU registry has no entry. The installed \(plugin) \(version) bundle and SHA-256 agree, and the Audio Unit processes of this Logic map that exact file (device and inode) and no other build."
+    }
 
     /// Which proof established the running build. The registry answers first; the mapped file decides only
     /// when the registry has no entry for the unit. The Info.plist alone is never a proof.
@@ -45,7 +79,9 @@ enum RaumMix {
         case registry = "registered_au_and_installed_bundle_sha256"
         case mappedFile = "mapped_file_and_installed_bundle_sha256"
 
-        var evidence: String { self == .registry ? RaumMix.buildEvidence : RaumMix.mappedBuildEvidence }
+        func evidence(for control: MeasuredControl) -> String {
+            self == .registry ? control.buildEvidence : control.mappedBuildEvidence
+        }
     }
 
     struct Failure: Error, Equatable { let reason: String }
@@ -63,20 +99,20 @@ enum RaumMix {
             return nil
         }
 
-        var refusal: String? {
+        func refusal(for control: MeasuredControl) -> String? {
             switch self {
             case .missing: return "au_registration_missing"
             case .ambiguous: return "au_registration_ambiguous"
             case let .unreadable(status): return "au_version_read_failed_osstatus_\(status)"
-            case let .found(value): return value == 66311 ? nil : "au_registered_version_mismatch"
+            case let .found(value): return value == control.componentVersion ? nil : "au_registered_version_mismatch"
             }
         }
     }
 
-    static func registration() -> Registration {
-        // aufx / Ni$Q / -NI-. No wildcard fields and no separate AU instance.
+    func registration() -> Registration {
+        func code(_ text: String) -> UInt32 { text.utf8.reduce(0) { ($0 << 8) | UInt32($1) } }
         var description = AudioComponentDescription(componentType: kAudioUnitType_Effect,
-            componentSubType: 0x4E692451, componentManufacturer: 0x2D4E492D,
+            componentSubType: code(subtype), componentManufacturer: code(manufacturer),
             componentFlags: 0, componentFlagsMask: 0)
         var version: UInt32 = 0
         guard let component = AudioComponentFindNext(nil, &description) else { return .missing }
@@ -85,33 +121,33 @@ enum RaumMix {
         return status == noErr ? .found(version) : .unreadable(status)
     }
 
-    static func matches(info: [String: Any], digest: String, registeredVersion: UInt32?) -> Bool {
-        registeredVersion == 66311 && bundleMatches(info: info, digest: digest)
+    func matches(info: [String: Any], digest: String, registeredVersion: UInt32?) -> Bool {
+        registeredVersion == componentVersion && bundleMatches(info: info, digest: digest)
     }
 
-    static func bundleMatches(info: [String: Any], digest: String) -> Bool {
+    func bundleMatches(info: [String: Any], digest: String) -> Bool {
         guard digest == build,
-              info["CFBundleIdentifier"] as? String == "com.native-instruments.Raum.component",
-              info["CFBundleVersion"] as? String == "1.3.7",
+              info["CFBundleIdentifier"] as? String == bundleID,
+              info["CFBundleVersion"] as? String == version,
               let units = info["AudioComponents"] as? [[String: Any]], units.count == 1,
               let unit = units.first else { return false }
-        return declaresUnit(info) && unit["version"] as? Int == 66311
+        return declaresUnit(info) && unit["version"] as? Int == Int(componentVersion)
     }
 
-    static func declaresUnit(_ info: [String: Any]) -> Bool {
+    func declaresUnit(_ info: [String: Any]) -> Bool {
         (info["AudioComponents"] as? [[String: Any]] ?? []).contains {
-            $0["type"] as? String == "aufx" && $0["manufacturer"] as? String == "-NI-"
-                && $0["subtype"] as? String == "Ni$Q"
+            $0["type"] as? String == "aufx" && $0["manufacturer"] as? String == manufacturer
+                && $0["subtype"] as? String == subtype
         }
     }
 
     /// Decides which proof names the running build. `image` is the installed file whose SHA-256 the manifest
     /// names (real path, device, inode). Pure: the process reader and the bundle census are injected.
-    static func buildProof(registration: Registration, owner: pid_t, image: MappedFile, bundlePath: String,
-                           mapped: MappedFileReader, declaringBundles: () -> Int) -> Result<BuildProof, Failure> {
+    func buildProof(registration: Registration, owner: pid_t, image: MappedFile, bundlePath: String,
+                    mapped: MappedFileReader, declaringBundles: () -> Int) -> Result<BuildProof, Failure> {
         switch registration {
-        case .found(66311): return .success(.registry)
-        case .found, .ambiguous, .unreadable: return .failure(Failure(reason: registration.refusal ?? "au_registration_unreadable"))
+        case .found(componentVersion): return .success(.registry)
+        case .found, .ambiguous, .unreadable: return .failure(Failure(reason: registration.refusal(for: self) ?? "au_registration_unreadable"))
         case .missing: break
         }
         func refused(_ why: String) -> Result<BuildProof, Failure> {
@@ -187,8 +223,8 @@ enum RaumMix {
         hostedFiles(owner, hosts: liveUnitHosts, read: liveMappedFiles)
     }
 
-    /// Installed bundles (system and user) whose Info.plist declares aufx/Ni$Q/-NI-.
-    static func liveDeclaringBundles() -> Int {
+    /// Installed bundles (system and user) whose Info.plist declares this unit.
+    func liveDeclaringBundles() -> Int {
         let roots = ["/Library/Audio/Plug-Ins/Components",
                      NSHomeDirectory() + "/Library/Audio/Plug-Ins/Components"]
         return roots.reduce(0) { count, root in
@@ -204,13 +240,13 @@ enum RaumMix {
 
     // Logic owns its Controls view. The PID binds the physical AX endpoints; the installed bundle and either
     // the registry or the file its Audio Unit processes map establish the build.
-    static func host(of window: AXUIElement, table: AXUIElement, slider: AXUIElement,
-                     registration: Registration, mapped: MappedFileReader = RaumMix.liveHostedFiles,
-                     declaringBundles: () -> Int = RaumMix.liveDeclaringBundles) -> Result<Host, Failure> {
+    func host(of window: AXUIElement, table: AXUIElement, slider: AXUIElement,
+              registration: Registration, mapped: MappedFileReader = MeasuredControl.liveHostedFiles,
+              declaringBundles: (() -> Int)? = nil) -> Result<Host, Failure> {
         let unconfirmed = Failure(reason: "registered_build_or_controls_owner_unconfirmed")
         switch registration {
-        case .missing, .found(66311): break
-        default: return .failure(Failure(reason: registration.refusal ?? "au_registration_unreadable"))
+        case .missing, .found(componentVersion): break
+        default: return .failure(Failure(reason: registration.refusal(for: self) ?? "au_registration_unreadable"))
         }
         var logic: pid_t = 0, owner: pid_t = 0, tableOwner: pid_t = 0
         guard AXUIElementGetPid(window, &logic) == .success, logic > 0,
@@ -219,15 +255,16 @@ enum RaumMix {
         if owner != logic {
             guard TCCResponsibility.responsiblePID(for: owner) == logic,
                   let path = TCCResponsibility.executablePath(of: owner),
-                  isUnitHost(path) else { return .failure(unconfirmed) }
+                  Self.isUnitHost(path) else { return .failure(unconfirmed) }
         }
-        let bundle = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/Components/Raum.component")
+        let bundle = URL(fileURLWithPath: "/Library/Audio/Plug-Ins/Components/\(self.bundle).component")
         let contents = bundle.appendingPathComponent("Contents")
-        let image = contents.appendingPathComponent("MacOS/Raum")
+        let image = contents.appendingPathComponent("MacOS/\(executable)")
         var file = stat()
         guard stat(image.path, &file) == 0,
               let plist = try? Data(contentsOf: contents.appendingPathComponent("Info.plist")),
               let info = try? PropertyListSerialization.propertyList(from: plist, format: nil) as? [String: Any],
+              info["CFBundleExecutable"] as? String == executable,
               let bytes = try? Data(contentsOf: image, options: .mappedIfSafe),
               bundleMatches(info: info, digest: "sha256:" + SHA256.hash(data: bytes).map({ String(format: "%02x", $0) }).joined())
         else { return .failure(unconfirmed) }
@@ -241,7 +278,7 @@ enum RaumMix {
                                    device: UInt32(bitPattern: file.st_dev), inode: file.st_ino)
         return buildProof(registration: registration, owner: owner, image: installed,
                           bundlePath: bundle.resolvingSymlinksInPath().path, mapped: mapped,
-                          declaringBundles: declaringBundles).map { Host(owner: owner, proof: $0) }
+                          declaringBundles: declaringBundles ?? liveDeclaringBundles).map { Host(owner: owner, proof: $0) }
     }
 
     // Retain the endpoints, not their hashes. A replacement with identical
@@ -273,17 +310,19 @@ enum RaumMix {
 
     static let binding = Binding()
 
-    static func percent(_ rows: [ControlsViewParameterEnumerator.RowObservation]) -> Double? {
-        let hits = rows.filter { $0.observedLabel == "Mix:" }
+    func observedValue(_ rows: [ControlsViewParameterEnumerator.RowObservation]) -> Double? {
+        let hits = rows.filter { $0.observedLabel == label }
         guard hits.count == 1, let row = hits.first, row.cellCount == 1,
               row.controlRoles == ["AXSlider", "AXSlider"],
               let first = row.controlValues.first, let number = first?.jsonValue as? NSNumber,
-              CFGetTypeID(number) != CFBooleanGetTypeID(), (0...10000).contains(number.doubleValue),
+              CFGetTypeID(number) != CFBooleanGetTypeID(), (0...Double(maximum)).contains(number.doubleValue),
               row.controlValues.allSatisfy({ ($0?.jsonValue as? NSNumber) == number }) else { return nil }
-        return number.doubleValue / 100
+        return (number.doubleValue - Double(offset)) / Double(scale)
     }
 
     struct Sample {
+        let control: MeasuredControl
+        var value: Double { control.value(raw) }
         let raw: Int
         let slider: AXUIElement
         let manifest: PluginCapabilityManifest
@@ -291,7 +330,7 @@ enum RaumMix {
 
         let layout: String
 
-        var parameter: String { "mix@\(manifest.buildFingerprint)/\(layout)" }
+        var parameter: String { "\(control.prefix)\(manifest.buildFingerprint)/\(layout)" }
 
         var unreadPeerRows: [Int] {
             peers.filter { $0.controlValues.contains(nil) }.map(\.rowIndex)
@@ -309,17 +348,16 @@ enum RaumMix {
             })
         }
 
-        // Only the separately measured two-slider binding is in this allowlist.
+        // Only the measured binding is in this allowlist.
         // The enumerator's read-only parameters never enter the write manifest.
         func permits(_ requested: String) -> Bool {
             let ref = TargetReference(rawValue: parameter)
             let qualified = PluginCapabilityManifest(
-                provider: manifest.provider, pluginName: manifest.pluginName, buildFingerprint: build,
+                provider: manifest.provider, pluginName: manifest.pluginName, buildFingerprint: control.build,
                 uiSignatureFingerprint: manifest.uiSignatureFingerprint,
-                parameters: [GenericPluginParameter(parameterRef: ref, name: "Mix", valueKind: .exactWriteReadback,
-                                                    controlRole: .slider, page: 0, index: 7)],
-                approved: manifest.pluginName == "Raum" && manifest.provider == .controlsViewAX
-                    && manifest.buildFingerprint == build,
+                parameters: [GenericPluginParameter(parameterRef: ref, name: control.name, valueKind: .exactWriteReadback,
+                                                    controlRole: .slider, page: 0, index: control.index)],
+                approved: control.matchesPage(manifest),
                 manifestFingerprint: manifest.manifestFingerprint)
             return validateHostWrite(manifest: qualified, parameterRef: TargetReference(rawValue: requested),
                                      currentBuildFingerprint: manifest.buildFingerprint,
@@ -327,45 +365,78 @@ enum RaumMix {
         }
     }
 
-    static func raw(percent: Double) -> Int? {
-        switch percent {
-        case 50: 5000
-        case 80: 8000
-        default: nil
-        }
+    func value(_ raw: Int) -> Double { Double(raw - offset) / Double(scale) }
+
+    func raw(_ requested: Double) -> Int? {
+        guard let position = Int(exactly: requested * Double(scale) + Double(offset)),
+              (0...maximum).contains(position), value(position) == requested,
+              allowedValues?.contains(requested) ?? true else { return nil }
+        return position
     }
 
-    static func sample(_ observation: ControlsViewParameterEnumerator.Result, window: AXUIElement,
-                       runtime: AXHelpers.Runtime) -> Sample? {
+    func neighbours(_ requested: Double) -> [Double]? {
+        guard raw(requested) == nil else { return nil }
+        let steps = allowedValues ?? (0...maximum).map(value)
+        guard let lower = steps.last(where: { $0 < requested }),
+              let upper = steps.first(where: { $0 > requested }) else { return nil }
+        return [lower, upper]
+    }
+
+    func invalidValue(_ operation: String, _ value: Double) -> ChannelResult {
+        var extras: [String: Any] = ["operation": operation, "unit": unit, "write_attempted": false,
+                                    "safe_to_retry": false, "what_was_observed": "Outside the measured range"]
+        if let steps = neighbours(value) {
+            extras["status"] = "between_steps"
+            extras["neighbouring_values"] = steps
+            extras["what_was_observed"] = "\(name) has no \(value) \(unit). The steps beside it are \(steps[0]) and \(steps[1])."
+        }
+        return .error(HonestContract.encodeV2StateC(error: .invalidParams, extras: extras))
+    }
+
+    func display(_ value: Double) -> String {
+        if unit == "dB" { return String(format: abs(value) < 10 ? "%+.2f" : "%+.1f", value) }
+        return String(format: "%.1f", value) + (plugin == "Raum" ? " %" : "")
+    }
+
+    func matchesPage(_ manifest: PluginCapabilityManifest) -> Bool {
+        manifest.pluginName == plugin && manifest.buildFingerprint == build && manifest.provider == .controlsViewAX
+            && (signature == nil || manifest.uiSignatureFingerprint == signature)
+    }
+
+    func sample(_ observation: ControlsViewParameterEnumerator.Result, window: AXUIElement,
+                runtime: AXHelpers.Runtime) -> Sample? {
         let rows = observation.rowObservations
-        // Logic 13.0 (7801) exposed MixLock after Freeze on the Mono->Stereo
-        // insert. Pin each order separately. The binding hashes the actual order.
-        var labels = ["Sync:", "Predelay:", "-", "-", "Feedback:", "Low Cut:", "High Cut:", "Mix:",
-                      "Mode:", "Diffusion:", "Size:", "Decay:", "Density:", "Modulation:",
-                      "Damp:", "Reverb:", "Freeze:"]
-        labels.insert("MixLock:", at: rows.last?.observedLabel == "MixLock:" ? labels.count : 8)
-        guard observation.manifest.pluginName == "Raum", observation.manifest.buildFingerprint == build,
-              observation.manifest.provider == .controlsViewAX,
-              rows.elementsEqual(labels, by: { row, expected in
-                  guard let label = row.observedLabel else { return false }
-                  return label == expected || (expected == "-" && label == "-:")
-              }),
-              rows.allSatisfy({ row in
-                  guard row.cellCount == 1, row.controlValues.count == row.controlRoles.count else { return false }
-                  switch row.observedLabel {
-                  case "Sync:", "MixLock:": return row.controlRoles == ["AXCheckBox"]
-                  case "Freeze:": return row.controlRoles == ["AXPopUpButton"]
-                  default: return row.controlRoles == ["AXSlider", "AXSlider"]
-                  }
-              }),
-              rows[7].controlRoles == ["AXSlider", "AXSlider"],
+        guard matchesPage(observation.manifest), rows.indices.contains(index) else { return nil }
+        if plugin == "Raum" {
+            // Logic 13.0 (7801) exposed MixLock after Freeze on the Mono->Stereo
+            // insert. Pin each order separately. The binding hashes the actual order.
+            var labels = ["Sync:", "Predelay:", "-", "-", "Feedback:", "Low Cut:", "High Cut:", "Mix:",
+                          "Mode:", "Diffusion:", "Size:", "Decay:", "Density:", "Modulation:",
+                          "Damp:", "Reverb:", "Freeze:"]
+            labels.insert("MixLock:", at: rows.last?.observedLabel == "MixLock:" ? labels.count : 8)
+            guard rows.elementsEqual(labels, by: { row, expected in
+                      guard let label = row.observedLabel else { return false }
+                      return label == expected || (expected == "-" && label == "-:")
+                  }),
+                  rows.allSatisfy({ row in
+                      guard row.cellCount == 1, row.controlValues.count == row.controlRoles.count else { return false }
+                      switch row.observedLabel {
+                      case "Sync:", "MixLock:": return row.controlRoles == ["AXCheckBox"]
+                      case "Freeze:": return row.controlRoles == ["AXPopUpButton"]
+                      default: return row.controlRoles == ["AXSlider", "AXSlider"]
+                      }
+                  }) else { return nil }
+        }
+        guard rows[index].observedLabel == label, rows[index].cellCount == 1,
+              rows[index].controlValues.count == 2,
+              rows[index].controlRoles == ["AXSlider", "AXSlider"],
               case let .success(controls) = ControlsViewBooleanParameterWriter.rowControls(
-                label: "Mix:", in: window, runtime: runtime),
+                label: label, in: window, runtime: runtime),
               case let .read(value, display) = ControlsViewParameterReader.observe(
-                kind: .numericDisplay, label: "Mix:", in: window, runtime: runtime),
-              let number = value as? Double, let raw = Int(exactly: number),
-              rows[7].controlValues.allSatisfy({ ($0?.jsonValue as? NSNumber)?.doubleValue == number }),
-              (raw == 5000 || raw == 8000), display == "\(raw / 100).0 %"
+                kind: .numericDisplay, label: label, in: window, runtime: runtime),
+              let number = value as? Double, let raw = Int(exactly: number), (0...maximum).contains(raw),
+              rows[index].controlValues.allSatisfy({ ($0?.jsonValue as? NSNumber)?.doubleValue == number }),
+              self.raw(self.value(raw)) == raw, display == self.display(self.value(raw))
         else { return nil }
 
         // Select the raw receiver by its missing display, never by AX order.
@@ -384,20 +455,20 @@ enum RaumMix {
               AXHelpers.getAttribute(slider, "AXEnabled", runtime: runtime) as Bool? == true,
               AXHelpers.isAttributeSettable(slider, "AXValue", runtime: runtime) == true,
               AXHelpers.getAttribute(slider, "AXMinValue", runtime: runtime) as Double? == 0.0,
-              AXHelpers.getAttribute(slider, "AXMaxValue", runtime: runtime) as Double? == 10000.0,
+              AXHelpers.getAttribute(slider, "AXMaxValue", runtime: runtime) as Double? == Double(maximum),
               AXHelpers.getAttribute(slider, "AXValue", runtime: runtime) as Double? == number,
               case let .success(final) = ControlsViewBooleanParameterWriter.rowControls(
-                label: "Mix:", in: window, runtime: runtime),
+                label: label, in: window, runtime: runtime),
               controls.elementsEqual(final, by: { CFEqual($0, $1) }) else { return nil }
-        return Sample(raw: raw, slider: slider, manifest: observation.manifest,
-                      peers: rows.filter { $0.rowIndex != 7 }, layout: observation.layoutFingerprint)
+        return Sample(control: self, raw: raw, slider: slider, manifest: observation.manifest,
+                      peers: rows.filter { $0.rowIndex != index }, layout: observation.layoutFingerprint)
     }
 
     enum Outcome: Equatable { case refused, unknown, verified(attempted: Bool) }
 
-    static func apply(_ before: Sample, percent: Int, current: () -> Bool,
-                      set: (AXUIElement, Int) -> Bool?, read: () -> Sample?) -> Outcome {
-        guard let requested = raw(percent: Double(percent)), current() else { return .refused }
+    func apply(_ before: Sample, value: Double, current: () -> Bool,
+               set: (AXUIElement, Int) -> Bool?, read: () -> Sample?) -> Outcome {
+        guard before.control.build == build, let requested = raw(value), current() else { return .refused }
         let attempted = before.raw != requested
         if attempted {
             guard let accepted = set(before.slider, requested) else { return .refused }

@@ -54,7 +54,7 @@ extension OSCChannel {
         var written: [WrittenParameter]
         var response: String
         var succeeded: Bool
-        var raumMix = false
+        var measuredControl: MeasuredControl?
         var before: [SurfaceValue] = []
 
         // A partial undo may leave work for a later call. It may never reacquire
@@ -622,18 +622,22 @@ extension OSCChannel {
                   object == PluginsDispatcher.issueAdvice(plugin: id, fingerprint: fingerprint, changes: requests, target: insert)
             else { return refuse(operation, "the insert or settings differ from the issued recommendation") }
         }
-        if params["plugin"] == "Raum", Self.usesRaumMix(requests) {
+        if let control = params["plugin"].flatMap(MeasuredControl.lookup), Self.usesMeasuredControl(requests) {
+            if requests.count == 1, let row = requests.first, row["unit"] as? String == control.unit,
+               let value = JSONInspector.number(of: row["value"] ?? NSNull()), control.raw(value) == nil {
+                return control.invalidValue(operation, value)
+            }
             guard requests.count == 1, let request = requests.first,
-                  let change = Self.raumChange(request), !listStopped else {
-                return batchFailure(operation, .invalidParams, "Raum accepts one bound Mix row in percent",
+                  let change = Self.measuredChange(request, control: control), !listStopped else {
+                return batchFailure(operation, .invalidParams, "\(control.plugin) accepts one bound \(control.name) row in \(control.unit)",
                                     written: false, extras: [:])
             }
             var record = AppliedParameters(digest: digest, target: target, originalCircuit: nil, written: [], response: "{}", succeeded: false)
-            record.raumMix = true
+            record.measuredControl = control
             applied[key] = record
-            let result = await raumWrite(params, ref: change.ref, value: change.value, expected: change.expected)
-            guard result.isSuccess, let data = Self.raumReceipt(result, ref: change.ref, value: change.value) else {
-                let failed = Self.raumFailure(operation, result)
+            let result = await measuredWrite(params, control: control, ref: change.ref, value: change.value, expected: change.expected)
+            guard result.isSuccess, let data = Self.measuredReceipt(result, control: control, ref: change.ref, value: change.value) else {
+                let failed = Self.measuredFailure(operation, result)
                 record.response = failed.message
                 applied[key] = record
                 return failed
@@ -806,28 +810,31 @@ extension OSCChannel {
 
     // #306 uses this engine's target, digest, replay ledger and inverse records.
     // One qualified row means an uncertain action must stop without compensation.
-    static func usesRaumMix(_ requests: [[String: Any]]) -> Bool {
-        requests.contains(where: { ($0["param"] as? String)?.hasPrefix("mix@") == true })
+    static func usesMeasuredControl(_ requests: [[String: Any]]) -> Bool {
+        requests.contains { row in
+            guard let ref = row["param"] as? String else { return false }
+            return MeasuredControl.table.contains { ref.hasPrefix($0.prefix) }
+        }
     }
 
-    static func raumChange(_ row: [String: Any]) -> (ref: String, value: Int, expected: Int?)? {
+    static func measuredChange(_ row: [String: Any], control: MeasuredControl) -> (ref: String, value: Double, expected: Double?)? {
         guard row.keys.allSatisfy({ ["param", "unit", "value", "expected_before"].contains($0) }),
-              let ref = row["param"] as? String, ref.hasPrefix("mix@"), row["unit"] as? String == "%",
-              let value = JSONInspector.number(of: row["value"] ?? NSNull()), RaumMix.raw(percent: value) != nil
+              let ref = row["param"] as? String, ref.hasPrefix(control.prefix), row["unit"] as? String == control.unit,
+              let value = JSONInspector.number(of: row["value"] ?? NSNull()), control.raw(value) != nil
         else { return nil }
         if let prior = row["expected_before"] {
-            guard let number = JSONInspector.number(of: prior), RaumMix.raw(percent: number) != nil else { return nil }
-            return (ref, Int(value), Int(number))
+            guard let number = JSONInspector.number(of: prior), control.raw(number) != nil else { return nil }
+            return (ref, value, number)
         }
-        return (ref, Int(value), nil)
+        return (ref, value, nil)
     }
 
-    private func raumWrite(_ params: [String: String], ref: String, value: Int, expected: Int?) async -> ChannelResult {
+    private func measuredWrite(_ params: [String: String], control: MeasuredControl, ref: String, value: Double, expected: Double?) async -> ChannelResult {
         var scalar = params
         scalar["param"] = ref
-        scalar["unit"] = "%"
+        scalar["unit"] = control.unit
         scalar["value"] = String(value)
-        scalar["expected_mix_percent"] = expected.map { String($0) }
+        scalar["expected_control_value"] = expected.map { String($0) }
         let path = await host.frontDocumentPath()
         guard !listStopped, !Task.isCancelled, AccessibilityChannel.pluginOperationIsCurrent() else {
             return refuse("logic_plugins.set_param_verified", "batch cancelled")
@@ -835,30 +842,35 @@ extension OSCChannel {
         return await AccessibilityChannel.defaultSetParamVerified(params: scalar, frontDocumentPath: { path })
     }
 
-    static func raumReceipt(_ result: ChannelResult, ref: String, value: Int)
-        -> (before: Int, item: WrittenParameter, identity: [String: Any], unread: [Int], evidence: String)? {
+    static func measuredValue(_ saved: WantedValue, control: MeasuredControl) -> Double {
+        control.value(Int((saved.control * Double(control.maximum)).rounded()))
+    }
+
+    static func measuredReceipt(_ result: ChannelResult, control: MeasuredControl, ref: String, value: Double)
+        -> (before: Double, item: WrittenParameter, identity: [String: Any], unread: [Int], evidence: String)? {
         guard result.isSuccess,
               let body = try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any],
-              body["build_fingerprint"] as? String == RaumMix.build, body["unit"] as? String == "%",
-              body["param"] as? String == ref, body["observed"] as? Int == value,
+              body["build_fingerprint"] as? String == control.build, body["unit"] as? String == control.unit,
+              body["param"] as? String == ref, JSONInspector.number(of: body["observed"] ?? NSNull()) == value,
               let identity = body["target_identity"] as? [String: Any],
-              let before = body["before"] as? Int, RaumMix.raw(percent: Double(before)) != nil,
+              let before = JSONInspector.number(of: body["before"] ?? NSNull()),
+              let start = control.raw(before), let end = control.raw(value),
               body["write_attempted"] as? Bool == (before != value),
               let evidence = body["build_evidence"] as? String,
-              [RaumMix.buildEvidence, RaumMix.mappedBuildEvidence].contains(evidence) else { return nil }
-        let item = WrittenParameter(param: ref, position: 8, name: "Mix",
-                                    before: .init(control: Double(before)/100, display: "\(before).0 %"),
-                                    after: .init(control: Double(value)/100, display: "\(value).0 %"))
+              [control.buildEvidence, control.mappedBuildEvidence].contains(evidence) else { return nil }
+        let item = WrittenParameter(param: ref, position: control.index + 1, name: control.name,
+                                    before: .init(control: Double(start) / Double(control.maximum), display: control.display(before)),
+                                    after: .init(control: Double(end) / Double(control.maximum), display: control.display(value)))
         return (before, item, identity, body["unread_peer_rows"] as? [Int] ?? [], evidence)
     }
 
-    private static func raumFailure(_ operation: String, _ result: ChannelResult) -> ChannelResult {
+    private static func measuredFailure(_ operation: String, _ result: ChannelResult) -> ChannelResult {
         let body = try? JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any]
         let attempted = result.isSuccess || body?["write_attempted"] as? Bool != false
         return .error(HonestContract.encodeV2StateC(error: .readbackUnavailable, extras: [
             "operation": operation, "write_attempted": attempted, "safe_to_retry": false, "fallback_unsafe": true,
             "restoration": ["outcome": attempted ? "outcome_unknown" : "nothing_written"],
-            "detail": body?["what_was_observed"] as? String ?? "no verified Mix receipt"]))
+            "detail": body?["what_was_observed"] as? String ?? "no verified Controls receipt"]))
     }
 
     private static func unreadPeers(_ before: [SurfaceValue], _ after: [SurfaceValue], except requested: Set<Int>) -> [[String: Any]] {
@@ -996,20 +1008,20 @@ extension OSCChannel {
             return batchFailure(operation, .staleTargetReference, "that list was applied to another insert or project",
                                 written: false, extras: ["target_mismatch_fields": differences])
         }
-        if record.raumMix {
+        if let control = record.measuredControl {
             guard record.succeeded, !listStopped else {
-                return batchFailure(operation, .readbackUnavailable, "no verified Raum inverse", written: false, extras: [:])
+                return batchFailure(operation, .readbackUnavailable, "no verified Controls inverse", written: false, extras: [:])
             }
             guard let item = record.written.first else {
                 return .success(HonestContract.encodeV2StateA(extras: [
                     "operation": operation, "idempotency_key": key, "no_op": true, "write_attempted": false,
                     "restoration": ["outcome": "nothing_to_undo"]]))
             }
-            let original = Int(item.before.control * 100)
-            let expected = Int(item.after.control * 100)
-            let result = await raumWrite(params, ref: item.param, value: original, expected: expected)
-            guard result.isSuccess, let receipt = Self.raumReceipt(result, ref: item.param, value: original),
-                  receipt.before == expected else { return Self.raumFailure(operation, result) }
+            let original = Self.measuredValue(item.before, control: control)
+            let expected = Self.measuredValue(item.after, control: control)
+            let result = await measuredWrite(params, control: control, ref: item.param, value: original, expected: expected)
+            guard result.isSuccess, let receipt = Self.measuredReceipt(result, control: control, ref: item.param, value: original),
+                  receipt.before == expected else { return Self.measuredFailure(operation, result) }
             record.written = []
             applied[key] = record
             return .success(HonestContract.encodeV2StateA(extras: [

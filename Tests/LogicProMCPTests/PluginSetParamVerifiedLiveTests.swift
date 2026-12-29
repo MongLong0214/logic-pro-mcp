@@ -9281,20 +9281,22 @@ func testIssue955ReadAcquisitionStopsWhenRankingEndsCustody(_ param: String, _ c
     #expect(before.reportingChange(to: Snapshot(document: "b", selected: [0]), in: result).message == result.message)
 }
 
-@Test(arguments: ["changedBuild", "absentPage", "duplicate", "noInsertRef", "badUnit", "outsidePair"])
-func testIssue306RaumRefusesBeforeAnyAction(_ fault: String) async throws {
+@Test(arguments: ["Raum", "Vinyl", "Trash"],
+      ["changedBuild", "absentPage", "changedPage", "duplicate", "noInsertRef", "badUnit", "betweenSteps"])
+func testIssue306MeasuredControlRefusesBeforeAnyAction(_ plugin: String, _ fault: String) async throws {
+    let control = try #require(MeasuredControl.lookup(plugin))
     let fixture = LiveFixture(
-        pluginSlotName: "Raum",
-        pluginSlotNamesByTrack: fault == "duplicate" ? [0: [0: "Raum", 6: "Raum"]] : [:],
-        pluginWindowStaticTextValues: ["보기:", "Raum", trackName],
-        controlsViewRowLabel: "Mix:", controlsViewInitiallySelected: fault != "absentPage", viewSettleDelay: 0)
+        pluginSlotName: plugin,
+        pluginSlotNamesByTrack: fault == "duplicate" ? [0: [0: plugin, 6: plugin]] : [:],
+        pluginWindowStaticTextValues: ["보기:", plugin, trackName],
+        controlsViewRowLabel: control.label, controlsViewInitiallySelected: fault != "absentPage", viewSettleDelay: 0)
     fixture.builder.setAttribute(fixture.builder.element(1001), kAXDocumentAttribute as String,
                                  URL(fileURLWithPath: expectedPath).absoluteString)
     let runtime = parameterReadRuntime(fixture)
     var params = [
-        "track": "0", "insert": "6", "plugin": "Raum",
+        "track": "0", "insert": "6", "plugin": plugin,
         "project_expected_path": expectedPath, "expected_track_name": trackName,
-        "expected_slot_read_status": "ok", "expected_plugin_identity": "Raum",
+        "expected_slot_read_status": "ok", "expected_plugin_identity": plugin,
     ]
     let object: [String: Any]
     if fault == "changedBuild" {
@@ -9302,15 +9304,20 @@ func testIssue306RaumRefusesBeforeAnyAction(_ fault: String) async throws {
         let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: params, runtime: runtime)
         object = try #require(sharedJSONObject(result.message))
         #expect(object["error"] as? String == "readback_unavailable")
-        #expect(object["mix_parameter_ref"] == nil)
+        #expect(object[control.key + "_parameter_ref"] == nil)
     } else {
         if fault == "noInsertRef" { params.removeValue(forKey: "expected_plugin_identity") }
         params["mode"] = "duplicate_applyback"
-        params["value"] = fault == "outsidePair" ? "79" : "80"
-        params["unit"] = fault == "badUnit" ? "dB" : "%"
-        params["param"] = "mix@\(RaumMix.build)/stale"
+        let between = plugin == "Raum" ? 79.0 : 7.55
+        params["value"] = fault == "betweenSteps" ? String(between) : (plugin == "Raum" ? "80" : "10")
+        params["unit"] = fault == "badUnit" ? "Hz" : control.unit
+        params["param"] = "\(control.prefix)\(control.build)/stale"
         object = await runLive(fixture: fixture, params: params, runtime: runtime)
+        if fault == "betweenSteps" {
+            #expect(object["neighbouring_values"] as? [Double] == control.neighbours(between))
+        }
         let expected = switch fault {
+        case "changedPage": "readback_unavailable"
         case "duplicate": "window_identity_unresolved"
         case "absentPage": "plugin_view_not_confirmed"
         default: "invalid_params"
