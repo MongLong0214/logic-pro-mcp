@@ -26,6 +26,9 @@ struct CoordFreeTrackToggleTests {
         // When false, `postFlaggedKeyEvent` reports a FAILED post (still records the
         // attempt and runs onFlaggedKey) — models a chord post that Logic rejected.
         var flaggedKeyPostSucceeds = true
+        var armKeyAssignment: @Sendable () -> ArmKeyAssignment = {
+            .chord(AccessibilityChannel.defaultArmKeyCode, AccessibilityChannel.defaultArmModifiers)
+        }
 
         func runtime() -> AXMouseHelper.Runtime {
             AXMouseHelper.Runtime(
@@ -44,7 +47,8 @@ struct CoordFreeTrackToggleTests {
                     self.flaggedKeyEvents.append((code, flags))
                     self.onFlaggedKey?(code, flags)
                     return self.flaggedKeyPostSucceeds
-                }
+                },
+                armKeyAssignment: { self.armKeyAssignment() }
             )
         }
     }
@@ -936,21 +940,30 @@ struct CoordFreeTrackToggleTests {
         #expect(key.mouseEvents.isEmpty)
     }
 
-    /// Control-R is the chord Logic ships for the command; Control-Shift-E is the one `setup_arm_key` assigns.
-    @Test("arm: Logic's own Control-R first, then the assigned chord, and an override alone",
-          arguments: ["factory", "assigned", "override", "none", "records"])
-    func armTriesTheShippedChordFirst(_ scenario: String) throws {
+    /// #2042: Logic ships Control-R for the command, but that chord can belong to another command on this Mac. The one Logic
+    /// has assigned is posted, and nothing when there is none.
+    @Test("arm: the chord Logic has assigned and no other, or an override alone",
+          arguments: ["factory", "setup", "other", "override", "none", "unreadable"])
+    func armPostsTheAssignedChordOnly(_ scenario: String) throws {
         let f = makeToggleFixture()
         let key = KeyMouseRecorder()
+        let assigned: ArmKeyAssignment = switch scenario {
+        case "factory": .chord(15, .maskControl)
+        case "setup": .chord(14, [.maskControl, .maskShift])
+        case "other", "override": .chord(3, [.maskControl, .maskAlternate, .maskCommand])
+        case "none": .unassigned
+        default: .unreadable
+        }
+        let wanted: (code: CGKeyCode, flags: CGEventFlags)? = switch assigned {
+        case _ where scenario == "override": (0, .maskAlternate)
+        case let .chord(code, flags): (code, flags)
+        default: nil
+        }
+        key.armKeyAssignment = { assigned }
         key.onFlaggedKey = { code, flags in
-            if scenario == "records" { f.builder.setAttribute(f.recordCheckbox, kAXValueAttribute as String, 1); return }
-            let lands = switch scenario {
-            case "factory": code == 15 && flags == .maskControl
-            case "assigned": code == 14 && flags == [.maskControl, .maskShift]
-            case "override": code == 0 && flags == .maskAlternate
-            default: false
+            if let wanted, code == wanted.code, flags == wanted.flags {
+                f.builder.setAttribute(f.arm[0], kAXValueAttribute as String, 1)
             }
-            if lands { f.builder.setAttribute(f.arm[0], kAXValueAttribute as String, 1) }
         }
         let result = AccessibilityChannel.defaultSetTrackToggle(
             params: ["index": "0", "enabled": "true"], button: AXLocalePolicy.trackRecordButton.canonical,
@@ -958,15 +971,55 @@ struct CoordFreeTrackToggleTests {
             processRuntime: noopProcessRuntime(),
             environment: scenario == "override" ? [AccessibilityChannel.armKeyCodeEnvVar: "0",
                 AccessibilityChannel.armKeyModifiersEnvVar: "option"] : [:])
-        let codes = key.flaggedKeyEvents.map(\.code)
-        #expect(object(result.message)?["state"] as? String == (["none", "records"].contains(scenario) ? "C" : "A"))
-        switch scenario {
-        case "factory": #expect(codes == [15])
-        case "override": #expect(codes == [0])
-        case "records": #expect(!codes.contains(14))
-        default: #expect(codes == [15, 15, 14])
-        }
+        let body = try #require(object(result.message))
+        #expect(body["state"] as? String == (wanted == nil ? "C" : "A"), "\(result.message)")
+        #expect(key.flaggedKeyEvents.map(\.code) == (wanted.map { [$0.code] } ?? []))
         #expect(key.keyEvents.isEmpty && key.mouseEvents.isEmpty)
+        if wanted == nil {
+            #expect(body["error"] as? String == "arm_key_config_invalid")
+            #expect(body["arm_key_config"] as? String == (scenario == "none" ? "unassigned" : "unreadable"))
+        }
+    }
+
+    @Test("setup_arm_key keeps a key that is assigned already, and an override wins")
+    func armSetupChord() {
+        let shipped = ArmKeyAssignment.chord(15, .maskControl), code = AccessibilityChannel.defaultArmKeyCode
+        let configured = AccessibilityChannel.ArmChordResolution.resolved(code: code, flags: AccessibilityChannel.defaultArmModifiers)
+        #expect(AccessibilityChannel.armChordForSetup(shipped, environment: [:]) == .resolved(code: 15, flags: .maskControl))
+        #expect(AccessibilityChannel.armChordForSetup(.unassigned, environment: [:]) == configured)
+        #expect(AccessibilityChannel.armChordForSetup(.unreadable, environment: [:]) == configured)
+        #expect(AccessibilityChannel.armChordForSetup(.chord(15, []), environment: [:]) == configured, "a bare key is never posted")
+        #expect(AccessibilityChannel.armChordForSetup(shipped, environment: [AccessibilityChannel.armKeyCodeEnvVar: "3"])
+            == .resolved(code: 3, flags: AccessibilityChannel.defaultArmModifiers))
+    }
+
+    @Test("arm: Logic's key command table is read as Logic writes it")
+    func armKeyAssignmentReadsLogicsTable() {
+        func table(_ modifier: Int, _ flags: Int, _ key: Int) -> [String: Any] {
+            ["7": ["Modifier": 0, "Flags": 0, "Key": 114, "CharCode": 114],
+             ArmKeyAssignment.command: ["Modifier": modifier, "Flags": flags, "Key": key, "CharCode": flags == 0 ? key : 0]]
+        }
+        func read(_ table: [String: Any]?, _ layout: LayoutKeyResolver = .us) -> ArmKeyAssignment { .read(table, layout: layout) }
+        #expect(read(table(4, 0, 114)) == .chord(15, .maskControl))
+        #expect(read(table(5, 0, 101)) == .chord(14, [.maskControl, .maskShift]))
+        #expect(read(table(44, 0, 101)) == .chord(14, [.maskControl, .maskAlternate, .maskCommand]))
+        #expect(read(table(4, 1, 82)) == .chord(82, .maskControl), "keypad 0, learned by position")
+        #expect(read(table(4, 1, 15)) == .chord(15, .maskControl), "the R key, learned by position")
+        let moved = LayoutKeyResolver(typedCharacter: { $0 == 12 ? "r" : nil }, layoutID: { "test" })
+        #expect(read(table(4, 1, 15), moved) == .unreadable, "another key types r here, and the post would go to that one")
+        #expect(read(table(64, 0, 101)) == .unreadable, "an unknown modifier bit")
+        #expect(read(table(4, 0, 63233)) == .unreadable, "a key with no character position")
+        #expect(read(["7": ["Modifier": 0, "Flags": 0, "Key": 114, "CharCode": 114]]) == .unassigned)
+        #expect(read([:]) == .unreadable)
+        #expect(read(nil) == .unreadable)
+        #expect(ArmKeyAssignment.read(nil, usesShippedKeys: true, layout: .us) == .chord(15, .maskControl), "a Logic never closed yet")
+        let presets = "/Applications/Logic Pro.app/Contents/Resources/Key Commands/"
+        for (preset, touched, shipped) in [(presets + "U.S..logikcs", false, true), (presets + "German.logikcs", false, true),
+                                           (presets + "U.S..logikcs", true, false), (presets + "• Pro Tools.logikcs", false, false),
+                                           ("/Users/me/Music/Audio Music Apps/Key Commands/Mine.logikcs", false, false)] {
+            #expect(ArmKeyAssignment.usesShippedKeys(preset: preset, touched: touched) == shipped, "\(preset) \(touched)")
+        }
+        #expect(!ArmKeyAssignment.usesShippedKeys(preset: nil, touched: nil))
     }
 
     @Test("arm: a track on which Logic shows no R is named as such, with nothing posted")
@@ -2235,7 +2288,7 @@ struct CoordFreeTrackToggleTests {
     func armFailsClosedWhenKeyStopsRecording() async throws {
         let f = makeToggleFixture()
         f.builder.setAttribute(f.recordCheckbox, kAXValueAttribute as String, 1)
-        let armCode = AccessibilityChannel.factoryArmKeyCode
+        let armCode = AccessibilityChannel.defaultArmKeyCode
         let key = KeyMouseRecorder()
         key.onFlaggedKey = { code, _ in
             guard code == armCode else { return }
@@ -3019,7 +3072,7 @@ extension CoordFreeTrackToggleTests {
     @Test("arm under 2-Set Korean: the Control chord goes out under ABC, lands, and 2-Set Korean is restored")
     func armChordIsPostedUnderABC() async throws {
         let f = makeToggleFixture()
-        let armCode = AccessibilityChannel.factoryArmKeyCode
+        let armCode = AccessibilityChannel.defaultArmKeyCode
         let tis = FakeKeyCommandTIS(current: FakeKeyCommandTIS.korean)
         let key = KeyMouseRecorder()
         var sourcesAtPost: [String?] = []

@@ -1222,7 +1222,9 @@ extension ControlSelection {
                 var foreignSince = began
                 // A Mixer that has just opened can stay unreadable for longer than Logic
                 // needs to answer a write. Only the absence of a reading is waited out.
-                _ = ReadbackPoll.until(bound: 1_200_000, step: 10_000, confirm: false) {
+                // On another Mac nothing had moved after 0.8 s, and moments later the track was selected (#1967, macOS 27.3.1).
+                // A strip that was selected already owes no change, so there the short wait stays.
+                _ = ReadbackPoll.until(bound: 2_400_000, step: 10_000, confirm: false) {
                     let prior = reading
                     if AXHelpers.controlLookupStopped { reading = nil; return true }
                     reading = sampleOnce(renamed: false, polling: true)?.0
@@ -1236,7 +1238,8 @@ extension ControlSelection {
                     }
                     foreign = nil
                     matched = newRow && state.strips == [i] && prior == state
-                    return matched || ContinuousClock.now - began >= .milliseconds(400)
+                    let wait: Duration = old.strips == [i] ? .milliseconds(400) : state.strips == [i] ? .seconds(1) : .seconds(2)
+                    return matched || ContinuousClock.now - began >= wait
                 }
                 guard foreign == nil, let state = reading, matched || (state.rows == old.rows &&
                     (state.strips == [i] || state.strips == old.strips)) else {
