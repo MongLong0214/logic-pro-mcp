@@ -113,10 +113,12 @@ private final class FakeMixer: @unchecked Sendable {
         b.setAttribute(area, kAXSizeAttribute as String, axSize(profile == "stack" ? 1825 : 1903, 700))
         let view = make(kAXMenuButtonRole as String, "View")
         b.setAttribute(view, kAXEnabledAttribute as String, true)
+        if profile == "stack" { b.setActionNames(view, [kAXPressAction as String]) }
         wideToolbar.append(view)
         drawView()
         on(view) { [unowned self] _ in
-            openMenu(under: view, [("Scroll To", ["Audio", "Outputs"])]) { title in
+            openMenu(under: view, [("Scroll To", ["Audio", "Outputs"])],
+                     viewContainer: profile == "stack" ? pane : nil) { title in
                 let audio = title == "Audio"
                 if profile == "stack" {
                     self.stackScrolls.append(title)
@@ -536,7 +538,7 @@ private final class FakeMixer: @unchecked Sendable {
     }
 
     private func openMenu(under host: AXUIElement, _ content: [(String, [String])], identifier: String? = nil, mark: String? = nil, marks: Set<String> = [],
-                          _ choose: @escaping (String) -> Void) {
+                          viewContainer: AXUIElement? = nil, _ choose: @escaping (String) -> Void) {
         if CFEqual(host, area) { menuSelections.append(selection) }
         let menu = make(kAXMenuRole as String), old = b.makeAXRuntime().children(host)
         func close() { b.setChildren(host, b.makeAXRuntime().children(host).filter { !CFEqual($0, menu) }) }
@@ -551,7 +553,14 @@ private final class FakeMixer: @unchecked Sendable {
         let separators = untitledSeparator && !CFEqual(host, area) ? [make(kAXMenuItemRole as String)] : []
         b.setChildren(menu, separators + content.map { title, below in
             let entry = item(title)
-            if !below.isEmpty { let sub = make(kAXMenuRole as String); b.setChildren(sub, below.map(item)); b.setChildren(entry, [sub]) }
+            if !below.isEmpty {
+                let sub = make(kAXMenuRole as String), leaves = below.map(item)
+                if viewContainer != nil {
+                    for leaf in leaves { b.setActionNames(leaf, [kAXPressAction as String]) }
+                }
+                b.setChildren(sub, leaves)
+                b.setChildren(entry, [sub])
+            }
             return entry
         })
         on(menu) { [unowned self] action in
@@ -568,6 +577,11 @@ private final class FakeMixer: @unchecked Sendable {
             }
         }
         b.setChildren(host, old + [menu])
+        if let viewContainer {
+            // View lists the root, but Logic reports the group two levels above View as its parent.
+            b.setAttribute(menu, kAXParentAttribute as String, viewContainer)
+            b.setActionNames(menu, [kAXCancelAction as String])
+        }
         if let (clock, stage) = deadlineAtMenu {
             if stage == "delete" && identifier == "delete:" { clock.expire() }
             if ["connect", "disconnect"].contains(stage), CFEqual(host, area) { clock.expire() }
@@ -691,6 +705,12 @@ private final class FakeMixer: @unchecked Sendable {
             b.setAttribute(element, attribute, value)
             return true
         }, performActionHandler: { [self] element, action in
+            if redrawProfile == "stack" {
+                guard b.makeAXRuntime().actionNames(element).contains(action),
+                      let perform = actions[b.elementID(element)] else { return false }
+                perform(action)
+                return true
+            }
             if action == kAXConfirmAction as String { editingName = false }
             actions[b.elementID(element)]?(action)
             return false   // AX answers -25204 to presses that worked
