@@ -105,7 +105,7 @@ extension DoctorSnapshot {
             return ("timeout", "Logic answered, but a control took too long to read.", report)
         }
         if observations["Track headers"]?.hasPrefix("unknown") == true {
-            if observations["Library or Browser"]?.hasPrefix("readable") == true {
+            if readable.contains("Library or Browser") {
                 return ("panel", "A browser is open and I couldn’t read track headers.",
                         "Close the browser and show the Tracks area. " + followUp)
             }

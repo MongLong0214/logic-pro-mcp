@@ -1386,7 +1386,9 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
             reads["Playback"] = .init(outcome: .unknown, ms: 104)
         case 1999, 2000, 778, 3:
             if issue == 778 { snapshot.observations["Logic language preference"] = "ja" }
-            if issue == 1999 || issue == 2000 { reads["Library or Browser"] = .init(outcome: .readable, ms: 55) }
+            if issue == 1999 || issue == 2000 {
+                reads["Library or Browser"] = .init(outcome: .readable, ms: issue == 1999 ? 1400 : 55)
+            }
             reads["Track headers"] = .init(outcome: .unknown, ms: 112)
         case 1079: snapshot.observations["Text focus"] = "yes"
         case 883: dialog = .blockingWindowFound
@@ -1421,6 +1423,10 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
         let decoded = try #require(snapshot.markdown.removingPercentEncoding)
         #expect(!decoded.contains("secret"))
         if expected == "unknown" { #expect(snapshot.screen.contains("report=true")) }
+        if expected == "panel" { #expect(snapshot.markdown.contains("#2000")) }
+        if issue == 1585 { #expect(snapshot.screen.contains("newer than the last tested version")) }
+        if issue == 1678 { #expect(snapshot.screen.contains("best effort")) }
+        if issue == 1546 || issue == 269 { #expect(snapshot.screen.contains("limited testing")) }
         if expected == "PostEvent" {
             #expect(snapshot.screen.contains("#1967"))
             #expect(!snapshot.screen.contains("System Settings"))

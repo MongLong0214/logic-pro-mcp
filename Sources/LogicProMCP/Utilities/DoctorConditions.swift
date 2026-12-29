@@ -18,7 +18,7 @@ extension DoctorSnapshot {
         .init({ $0.logic != "unknown" && SetupDoctor.compareVersions($0.logic, LogicProSupport.latestValidatedLogicVersion) > 0 }, "This Logic version is newer than the last tested version. Measured reads still count.", "#1585"),
         .init({ $0.os.hasPrefix("27.3.") }, "Users report that control permissions moved to System & App Protection Override. Key commands have a separate check. Unconfirmed here.", "#1967"),
         .init({ $0.client?.name == "Codex" && $0.principal == "Codex" }, "Check Codex (ChatGPT.app) for control access. Codex Computer Use has separate permissions.", "#2051"),
-        .init({ $0.observations["Library or Browser"]?.hasPrefix("readable") == true }, "An open browser can change which tracks are visible. Playback is checked separately.", "#2000")
+        .init({ $0.readable.contains("Library or Browser") }, "An open browser can change which tracks are visible. Playback is checked separately.", "#2000")
     ]
 
     var applicable: [Condition] { Self.conditions.filter { $0.applies(self) } }
