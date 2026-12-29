@@ -10,6 +10,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var runtime: AXLogicProElements.Runtime!
     var gridsByRegion: [String] = []
     var blockRestore = false
+    var missEmptyAggregateOnce = false
     var showingMenu = false
     var popupNumber: Int? = 142035
     /// Window lists read after the press that do not show the menu yet.
@@ -139,6 +140,12 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
                 return nil
             },
             attributeValueResultHandler: { [self] element, attribute in
+                if missEmptyAggregateOnce, leafPresses == 3, CFEqual(element, area),
+                   attribute == kAXSelectedChildrenAttribute as String,
+                   regions.allSatisfy({ b.attributeValue($0, "AXSelected") as? Bool == false }) {
+                    missEmptyAggregateOnce = false
+                    return .failure(.init(raw: -25200))
+                }
                 if let (failed, name) = failingAttribute, CFEqual(failed, element), attribute == name {
                     return .failure(.init(raw: -25200))
                 }
@@ -622,6 +629,18 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(obj["state"] as? String == "B")
         #expect(obj["region_selection"] as? String == "restored")
         #expect(f.popupPresses == 1)
+    }
+
+    @Test func batchWaitsForEmptyAggregateBeforeRestoring() async throws {
+        let f = QuantizeSafetyFixture.batch()
+        f.missEmptyAggregateOnce = true
+        let result = await f.run()
+        let obj = try #require(sharedJSONObject(result.message))
+        #expect(!f.missEmptyAggregateOnce)
+        #expect(f.leafPresses == 3)
+        #expect(obj["state"] as? String == "A")
+        #expect(obj["region_selection"] as? String == "restored")
+        #expect(f.regions.allSatisfy { f.b.attributeValue($0, "AXSelected") as? Bool == true })
     }
 
     @Test(arguments: ["all", "already", "second", "restore"])

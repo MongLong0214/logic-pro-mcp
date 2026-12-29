@@ -148,9 +148,19 @@ extension AccessibilityChannel {
                 borrowed = true
                 _ = toggle(wanted)
             }
-            guard shows(scope.regions, selected: { quantizeSameSet($0, wanted.map { [$0] } ?? []) }),
-                  let fresh = try? quantizeInventory(runtime), scope.sameArrangement(fresh.scope),
-                  quantizeSameSet(fresh.scope.selected, wanted.map { [$0] } ?? []) else { return nil }
+            let desired = wanted.map { [$0] } ?? []
+            guard shows(scope.regions, selected: { quantizeSameSet($0, desired) }) else { return nil }
+            // The individual flags can settle before AXSelectedChildren. Retry only
+            // that readback failure, never a toggle or a changed arrangement.
+            var fresh: QuantizeInventory?
+            _ = ReadbackPoll.until(bound: 1_000_000, step: 50_000, confirm: false) {
+                do { fresh = try quantizeInventory(runtime) }
+                catch let failure as QuantizeReadFailure where failure.stage == "selected_children" { return false }
+                catch { return true }
+                return true
+            }
+            guard let fresh, scope.sameArrangement(fresh.scope),
+                  quantizeSameSet(fresh.scope.selected, desired) else { return nil }
             return fresh
         }
 
