@@ -141,12 +141,28 @@ def declared_commands():
     return allowed, closed
 
 
+# AXLocalePolicy.quantizeGridLabels except the quarter note exercised in every language.
+GRID_LABELS = ("WholeNote", "HalfNote", "EighthNote", "SixteenthNote", "ThirtySecondNote",
+               "SixtyFourthNote", "QuarterTriplet", "EighthTriplet", "SixteenthTriplet")
+
+
+def row_locales(row):
+    if "locales" not in row:
+        return LOCALES
+    locales = row["locales"]
+    if ("case" not in row or not isinstance(locales, list) or not locales
+            or any(loc not in LOCALES for loc in locales) or len(set(locales)) != len(locales)):
+        raise ValueError(f"invalid recipe locales for {row['op']}")
+    return locales
+
+
 def row_key(row):
+    row_locales(row)
     op = row["op"]
     if "case" not in row:
         return op
     case = row["case"]
-    if not isinstance(case, str) or not re.fullmatch(r"[^,\[\]\s]+", case) or row.get("gate") is not False:
+    if not isinstance(case, str) or not re.fullmatch(r"[^,\[\]\s]+(?: [^,\[\]\s]+)*", case) or row.get("gate") is not False:
         raise ValueError(f"invalid case or gate for {op}")
     return f"{op}[{case}]"
 
@@ -882,9 +898,10 @@ def missing_reader(row):
 
 
 # Only read-only predecessors with identical preparation and teardown.
-# In particular event_sequence renames a region, and Bus 5 input, send and
-# receipt-based return allocation are three distinct fixtures.
+# The bound event reader goes first. The selected reader clears selection for its refusal.
+# Bus 5 input, send and receipt-based return allocation are three distinct fixtures.
 SHARED_NEXT = {
+    "midi.read_region_events": "midi.read_selected_region_events",
     "midi.export_track_midi": "midi.read_track_notes",
     "mixer.get_send_destination_verified": "mixer.get_send_bypass_verified",
     "mixer.get_send_bypass_verified": "mixer.set_send_bypass_verified",
@@ -893,7 +910,7 @@ SHARED_NEXT = {
 
 def can_share(row, following):
     return (following is not None and SHARED_NEXT.get(row["op"]) == following["op"]
-            and row.get("state") in ("sequence", "send") and row.get("clean")
+            and row.get("state") in ("sequence", "event_sequence", "send") and row.get("clean")
             and all(row.get(k) == following.get(k) for k in ("state", "clean", "page"))
             and row["undo"] == [] and "state" not in row["refuse"] and not missing_reader(following))
 
@@ -1352,8 +1369,9 @@ class Live:
             elif self.ax.set(rail, "AXSelectedChildren", [headers[i]]) != 0:
                 raise ValueError("cannot select held header")
             # The header and its reciprocal Mixer child settle on different turns.
-            for delay in (0.15, 0.1, 0.2, 0.3):
-                time.sleep(delay)
+            for delay in (0, 0.15, 0.1, 0.2, 0.3):
+                if delay:
+                    time.sleep(delay)
                 active = self.read_tracks_selected()
                 current = list(self.named_strips(area))
                 children = self.get(area, "AXSelectedChildren")
@@ -2337,7 +2355,6 @@ RunLoop.main.run()
         for title in ("showChordTrackMenuItem", "hideChordTrackMenuItem", "chordTrackMenuItem"):
             try:
                 self.press_menu(["trackMenuBar", "chordTrackGlobalTracksMenuItem", title])
-                time.sleep(1)
                 return
             except StopIteration:
                 continue
@@ -2351,7 +2368,7 @@ RunLoop.main.run()
                 if lane is not None:
                     break
                 self.toggle_chords()
-                lane = self.chord_track()
+                lane = wait_for(self.chord_track, lambda value: value is not None, 1)
             if lane is None:
                 raise RuntimeError("missing Chord Track")
             status, children = self.ax.f["AXUIElementCopyAttributeValue"](lane, "AXChildren", None)
@@ -2388,7 +2405,7 @@ RunLoop.main.run()
         finally:
             if hidden and self.chord_track() is not None:
                 self.toggle_chords()
-                if self.chord_track() is not None:
+                if wait_for(self.chord_track, lambda value: value is None, 1) is not None:
                     raise RuntimeError("Chord Track remained visible")
 
     # menus and dialogs, by this script's own hand
@@ -3147,6 +3164,63 @@ RunLoop.main.run()
             raise RuntimeError("could not establish a clean saved track order")
         self.sequence_needs_save = False
 
+    def check_grid_menu(self, inspector, button, current):
+        def menus():
+            app = self.app()
+            candidates = self.ax.children(app) + self.ax.children(self.window())
+            def descend(root, depth):
+                if depth:
+                    for child in self.ax.children(root):
+                        if self.get(child, "AXRole") == "AXMenu":
+                            candidates.append(child)
+                        else:
+                            descend(child, depth - 1)
+            descend(inspector, 14)
+            focus = self.get(app, "AXFocusedUIElement")
+            for _ in range(5):
+                if focus is None:
+                    break
+                candidates.append(focus)
+                focus = self.get(focus, "AXParent")
+            found = []
+            for e in candidates:
+                if self.get(e, "AXRole") == "AXMenu" and e not in found:
+                    found.append(e)
+            return found
+
+        if self.overlays() or menus() or self.get(button, "AXEnabled") != 1:
+            raise RuntimeError("grid popup unavailable or menu already open")
+        self.ax.perform(button, "AXPress")
+        menu, = wait_for(menus, bool, 3)
+        try:
+            entries, marked = [], []
+            for item in self.ax.children(menu):
+                title, identifier, enabled = (self.get(item, k) for k in ("AXTitle", "AXIdentifier", "AXEnabled"))
+                if self.get(item, "AXRole") != "AXMenuItem":
+                    raise RuntimeError("unknown grid menu child")
+                if title == "" and not identifier and enabled == 0:
+                    continue  # Logic 13.0.1 separator
+                if not title or not identifier or title.replace("\xa0", " ") != identifier.replace("\xa0", " "):
+                    raise RuntimeError(f"unverified grid item {title!r}, {identifier!r}")
+                if self.get(item, "AXMenuItemMarkChar"):
+                    marked.append(title)
+                entries.append((title, enabled == 1))
+            self.note(grid_items=entries, current=current)
+            if marked != [current]:
+                raise RuntimeError(f"wrong current grid {marked}")
+            for suffix in GRID_LABELS:
+                label = self.labels["quantizeGrid" + suffix]
+                matches = [enabled for title, enabled in entries if label_matches(title, label)]
+                if matches != [True]:
+                    raise RuntimeError(f"expected one enabled {suffix}: {matches}")
+            return dict(grid_items=entries)
+        finally:
+            if menus() != [menu]:
+                raise RuntimeError("grid menu changed before dismissal")
+            self.ax.perform(menu, "AXCancel")
+            if wait_for(lambda: menus() or self.overlays(), lambda opened: not opened, 3):
+                raise RuntimeError("grid menu remained open")
+
     def fit_rail(self):
         # In the saved layout the Mixer leaves room for only part of the rail.
         if self.read_mixer_visible():
@@ -3561,10 +3635,6 @@ RunLoop.main.run()
                 raise RuntimeError("no verified export to resume")
         if r["op"] == "project.cleanup_apply":
             self.prepare_cleanup([t["name"] for t in start_view["tracks"]], self.read_tracks())
-        if r["op"] == "mixer.set_send_mode_verified":
-            mode = self.read_send0_mode()
-            other = "pre_fader" if mode["mode"] != "pre_fader" else "post_pan"
-            self.names.update(mode_before=mode["mode"], mode_after=other, checked_after=dict(mode, mode=other))
         if r["op"] in ("project.organize_plan", "project.plan_session_repair", "project.apply_session_repair"):
             self.prepare_plan(r["op"])
         if what in ("eq_gain", "eq_controls", "host_rows"):
@@ -3630,6 +3700,12 @@ RunLoop.main.run()
         template = r.get("params", {})
         if template.get("project_ref") == "$project_ref" and template.get("target_ref") == "$track_ref2":
             template = {**template, **self.midi_refs(2)}
+        if what == "send0_mode":
+            # Bind the strip first, then use the same checked menu for the baseline and expected_current.
+            template = dict(template, target_ref=fill(template["target_ref"], self.names))
+            mode = self.read_send0_mode()
+            other = "pre_fader" if mode["mode"] != "pre_fader" else "post_pan"
+            self.names.update(mode_before=mode["mode"], mode_after=other, checked_after=dict(mode, mode=other))
         params = fill(template, self.names)
         self.timing.switch("independent")
         from_snapshot = (not r.get("page") and not self.apart and what in
@@ -3638,7 +3714,8 @@ RunLoop.main.run()
             view = self.whole()
             before = snapshot_value(view, what)
         else:
-            before, view = self.read(what), self.whole()
+            before = mode if what == "send0_mode" else self.read(what)
+            view = self.whole()
         if r["op"] == "midi.transform_region":
             from probe_302 import event_table
             # At bar 1 record_sequence needs no placement controller: a region that holds one is not only notes, and the edit refuses it.
@@ -3676,7 +3753,7 @@ RunLoop.main.run()
             self.names["initial_send_level"] = before
         if what == "instrument_patch" and (before != "Deluxe Classic" or self.read_bass_patch() != params["path"]):
             raise RuntimeError("unexpected patch fixture")
-        if shared is not None and r["state"] == "sequence" and before != witness:
+        if shared is not None and r["state"] in ("sequence", "event_sequence") and before != witness:
             raise RuntimeError("independent MIDI export differs from prepared notes")
         if r["op"] == "plugins.set_param_verified":
             # Logic's edit undo removes the insert itself on this path.
@@ -3684,7 +3761,13 @@ RunLoop.main.run()
         self.timing.switch("call")
         if self.behind:
             self.other()
-        if r["op"] == "system.saga_cancel":
+        if r["op"] == "edit.quantize" and r.get("case") == "grid labels":
+            from probe_menu_interruptions import LiveMenu
+            def inspect():
+                return LiveMenu.grid(self, inspect_menu=self.check_grid_menu)
+            reply = self.type_while(inspect) if self.typing else inspect()
+            refused = False
+        elif r["op"] == "system.saga_cancel":
             if before != []:
                 raise RuntimeError("saga requires an unmuted fixture")
             before, (reply, refused) = (self.type_while(lambda: self.cancel_running_saga(params))
@@ -3765,7 +3848,7 @@ RunLoop.main.run()
         elif r["undo"] == "edit":
             back = self.edit_undo(what, before, changed_now=(
                 not wrong and not self.behind and after != before and what in
-                ("notes2", "tracks", "regions", "region_names", "marker_count", "markers")))
+                ("notes2", "chords", "tracks", "regions", "region_names", "marker_count", "markers")))
             if back and r["op"] == "tracks.record_sequence":
                 # The notes leave the target one step before the imported track goes.
                 back = self.edit_undo("tracks", [t["name"] for t in view["tracks"]])
@@ -3844,6 +3927,12 @@ RunLoop.main.run()
         self.timing.switch("independent")
         if bindings is not self.names:
             still, prior = after, restored
+        elif (not wrong and not self.behind and "state" not in negative and view == restored
+              and r["op"] in ("edit.quantize", "midi.transform_region", "midi.read_region_events", "edit.write_chord")
+              and what in ("notes2", "chords") and (r["undo"] or unchanged)):
+            # The inverse just verified before (the getter verified after). Only literal
+            # refusal parameters follow. Always read again after the refusal.
+            still, prior = before, restored
         elif from_snapshot:
             prior = self.whole()
             still = snapshot_value(prior, what)
@@ -3912,7 +4001,7 @@ RunLoop.main.run()
                 return wrong, ["modal refusal changed state"], before, after
         if (vars(self).get("share_next") and not wrong and view == observed == restored == prior == current
                 and (r["state"] != "send" or all(current[k] == start_view[k] for k in ("tracks", "regions")))):
-            if r["state"] == "sequence":
+            if r["state"] in ("sequence", "event_sequence"):
                 witness = after  # parsed SMF, compared to a fresh export on entry
             else:
                 witness = self.read(r["clean"])
@@ -3925,8 +4014,20 @@ RunLoop.main.run()
             self.steps([{"call": "mixer.remove_aux_bus_verified", "params": {"receipt": "$receipt", "confirmed": True}}], states)
             if self.read_aux_setup() != clean:
                 lost.append("return not removed")
-        elif "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") in ("event_sequence", "note_sequence") else 8 if r.get("state") in ("sequence", "grid_notes") or r["op"] == "tracks.sort_verified" else 4):
-            lost.append("preparation not undone")
+        elif "clean" in r:
+            state = r.get("state")
+            limit = (9 if state in ("event_sequence", "note_sequence") else
+                     8 if state in ("sequence", "grid_notes") or r["op"] == "tracks.sort_verified" else 4)
+            # No edit is pending before the first setup Undo. A fresh mismatch
+            # needs no settling delay. Keep every post-Undo restoration poll.
+            if not wrong and not self.behind and (state in ("sequence", "grid_notes", "event_sequence", "note_sequence")
+                                                  or r["op"] == "edit.write_chord"):
+                sample = now if what == r["clean"] else self.read(r["clean"])
+                undone = sample == clean or self.edit_undo(r["clean"], clean, limit=limit, changed_now=True)
+            else:
+                undone = self.edit_undo(r["clean"], clean, limit=limit)
+            if not undone:
+                lost.append("preparation not undone")
         # These readers do not touch Logic's UI. With no inverse or preparation
         # left to run, the post-refusal snapshot is also the final snapshot.
         passive = what in ("tracks", "regions", "region_names", "regions_selected", "tracks_selected",
@@ -4032,7 +4133,7 @@ def parser_only(row):
     return row["refuse"].get("unknown") is True and row["op"] not in MODAL_PROBES | SECOND_CALL | STOPPED | {"project.new", "project.cleanup_plan"}
 
 
-def select_rows(rows, only, release):
+def select_rows(rows, only, release, locale=None):
     wanted = None if only is None else {x.strip() for x in only.split(",")}
     if release:
         data = json.loads(LIST.read_text())
@@ -4058,7 +4159,23 @@ def select_rows(rows, only, release):
     names = set(map(row_key, selected))
     if not selected or len(names) != len(selected) or (wanted is not None and names != wanted):
         raise SystemExit("empty or unknown recipe selection")
+    if locale is not None:
+        if locale not in LOCALES:
+            raise ValueError("unknown recipe locale")
+        due = [r for r in selected if locale in row_locales(r)]
+        print(f"{locale}: skipped {len(selected) - len(due)} rows outside their locales")
+        return due
     return selected
+
+
+def observed_rows(rows, report):
+    """When --locale is absent, narrow the provisional report once Logic is open."""
+    due = select_rows(rows, None, False, report["locale"])
+    report["selected"] = list(map(row_key, due))
+    for key in set(report["results"]) - set(report["selected"]):
+        del report["results"][key]
+        report.get("fingerprints", {}).pop(key, None)
+    return due
 
 
 def sha256(binary):
@@ -4120,6 +4237,8 @@ def recipe_fingerprints(rows, states):
             used["reader"] = sha256(HERE / ("probe_970.py" if row["read"] == "saved_colors" else "probe_304.py"))
         if row_key(row) in fingerprints:
             raise ValueError(f"duplicate recipe {row_key(row)}")
+        if row.get("case") == "grid labels":
+            used["grid"] = sha256(HERE / "probe_menu_interruptions.py")
         if row.get("case") == "2set":
             used["source"] = sha256(HERE.parent / "logic_input_source.py")
         data = canonical([common, row, used])
@@ -4159,6 +4278,8 @@ def current_results(directory, digest, mode, expected, fingerprints, locale=None
                 or (locale is not None and report["locale"] != locale)):
             continue
         selected, results, language = report["selected"], report["results"], report["locale"]
+        if selected == [] and results == {} and report.get("fingerprints") == {} and report.get("complete") is True:
+            continue
         if (not isinstance(selected, list) or not selected or not isinstance(results, dict)
                 or sorted(selected) != sorted(results) or (locale is None and not set(selected) <= expected.keys())):
             raise ValueError(f"inconsistent selection in {path}")
@@ -4185,6 +4306,7 @@ def current_results(directory, digest, mode, expected, fingerprints, locale=None
 def remaining_rows(directory, locale, digest, mode, rows, fingerprints, supersedes=None):
     if locale not in LOCALES or not Path(directory).is_dir():
         raise ValueError("resume requires a results directory and a known locale")
+    rows = [r for r in rows if locale in row_locales(r)]
     expected = {row_key(r): "parser only" if parser_only(r) else "pass" for r in rows}
     reusable, failed = current_results(directory, digest, mode, expected, fingerprints, locale)
     if supersedes is not None:
@@ -4274,13 +4396,15 @@ def live(args):
         table = read_table()
         if not isinstance(table["states"], dict) or not isinstance(table["recipes"], list):
             raise ValueError("invalid recipe table")
-        rows = select_rows(table["recipes"], args.only, args.release)
-        includes_parser = any(parser_only(row) for row in rows)
+        rows = select_rows(table["recipes"], args.only, args.release, getattr(args, "locale", None))
         resume = getattr(args, "resume", None)
+        resumed_parser = resume is not None and any(parser_only(row) for row in rows)
         if resume is not None and args.release:
             raise ValueError("a release cannot reuse earlier results")
         if args.release and not rows:
             print("No qualified script-owned recipes. Skipping the release recipe step.")
+            return 0
+        if not rows:
             return 0
         digest = sha256(args.binary)
         if args.release:
@@ -4333,6 +4457,7 @@ def live(args):
                 print(status, op)
     good = list(results.values()).count("pass")
     print(f"{good} of {len(results)} rows passed; records in {out}")
+    includes_parser = resumed_parser or any(parser_only(row) for row in rows)
     return 0 if report["complete"] and good == len(results) and not includes_parser else 1
 
 
@@ -4410,6 +4535,10 @@ def session(args, out, rows, states, report):
         report["locale"] = it.locale()
         if getattr(args, "locale", None) and report["locale"] != args.locale:
             raise RuntimeError(f"expected {args.locale}, observed {report['locale']}")
+        if not getattr(args, "locale", None):
+            rows[:] = observed_rows(rows, report)
+            if not rows:
+                return True
         if not stopped:
             it.start()
         original = it.overlays()
@@ -4437,7 +4566,7 @@ def eligible(directory, digest):
     fingerprints = recipe_fingerprints(table["recipes"], table["states"])
     passed, _ = current_results(directory, digest, "front", dict.fromkeys(rows, "pass"), fingerprints)
     blocked = {row["op"] for key, row in rows.items() if parser_only(row) or missing_reader(row)
-               or any((language, key) not in passed for language in LOCALES)}
+               or any((language, key) not in passed for language in row_locales(row))}
     return {row["op"] for row in rows.values()} - blocked
 
 

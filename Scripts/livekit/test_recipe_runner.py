@@ -342,6 +342,80 @@ class FastRunTests(unittest.TestCase):
                 self.assertEqual(presses, ["button","leaf"] if success else
                                  ["button"] if fault in ("moved","wrong_owner","no_menu","error_wrong_owner","missing_leaf","note_error") else [])
 
+    def test_quantize_campaign_by_locale(self):
+        table = R.read_table()
+        rows = [r for r in table["recipes"] if r["op"] == "edit.quantize"]
+        keys = R.recipe_fingerprints(rows, table["states"])
+        base, = [r for r in rows if "case" not in r]
+        self.assertEqual(base["params"]["value"], "1/4")
+        with tempfile.TemporaryDirectory() as folder:
+            for locale in R.LOCALES:
+                due = R.select_rows(rows, None, False, locale)
+                self.assertIn(base, due)
+                if locale in ("en-US", "ko-KR"):
+                    self.assertEqual([r["params"]["value"] for r in due],
+                                     ["1/16T","1/8T","1/4T","1/64","1/32","1/16","1/8","1/2","1/1","1/4"])
+                else:
+                    self.assertEqual([r.get("case") for r in due], ["grid labels", None])
+                selected = list(map(R.row_key, due))
+                provisional = dict(locale=locale, selected=list(keys), fingerprints=keys.copy(),
+                                   results=dict.fromkeys(keys, "not run"))
+                self.assertEqual(R.observed_rows(rows, provisional), due)
+                self.assertEqual(list(provisional["results"]), selected)
+                self.assertEqual(list(provisional["fingerprints"]), selected)
+                report = dict(mode="front", locale=locale, complete=True, sha256="digest",
+                              selected=selected, results=dict.fromkeys(selected,"pass"),
+                              fingerprints={k: keys[k] for k in selected})
+                path = Path(folder) / locale / "results.json"
+                path.parent.mkdir()
+                path.write_text(json.dumps(report))
+                self.assertEqual(R.remaining_rows(folder,locale,"digest","front",rows,keys), [])
+            self.assertIn("edit.quantize", R.eligible(folder,"digest"))
+            report["results"]["edit.quantize[grid labels]"] = "fail"
+            path.write_text(json.dumps(report))
+            self.assertNotIn("edit.quantize", R.eligible(folder,"digest"))
+            self.assertEqual(R.remaining_rows(folder,locale,"digest","front",rows,keys), due[:1])
+            changed = dict(rows[0], locales=["ko-KR"])
+            new = R.recipe_fingerprints([changed], table["states"])
+            self.assertEqual(R.remaining_rows(folder,"ko-KR","digest","front",[changed],new), [changed])
+        for bad in ([], None, "en-US", ["en"], ["ko-KR","ko-KR"]):
+            with self.assertRaises(ValueError):
+                R.select_rows([dict(rows[0], locales=bad)], None, False, "ko-KR")
+        self.assertEqual(R.select_rows(rows, "edit.quantize[1/2]", False, "de-DE"), [])
+
+    def test_grid_menu_once_and_closed_even_on_bad_labels(self):
+        it = R.Live.__new__(R.Live)
+        it.labels = json.loads(R.LEDGER.read_text())["labels"]
+        it.ax, it.app, it.window = Mock(), Mock(return_value="app"), Mock(return_value="window")
+        it.ax.walk.return_value = []
+        it.note, it.overlays = Mock(), Mock(return_value=[])
+        titles = [it.labels["quantizeGrid" + suffix]["variants"][0] for suffix in R.GRID_LABELS]
+        self.assertEqual({"quantizeGrid" + suffix for suffix in R.GRID_LABELS},
+                         {key for key in it.labels if key.startswith("quantizeGrid")} - {"quantizeGridQuarterNote"})
+        self.assertEqual(len(set(titles)), 9)
+        for fault in ("ok","missing","duplicate","disabled","wrong mark","wrong id"):
+            opened, actions = [], []
+            items = ["off","separator"] + titles + (titles[:1] if fault == "duplicate" else [])
+            if fault == "missing":
+                items.pop()
+            def perform(element, action):
+                actions.append((element,action))
+                opened[:] = ["menu"] if action == "AXPress" else []
+            def get(e, key):
+                title = "" if e == "separator" else e
+                return dict(AXRole="AXMenu" if e == "menu" else "AXMenuItem", AXTitle=title,
+                            AXIdentifier="wrong" if fault == "wrong id" and e == titles[0] else title,
+                            AXEnabled=e != "separator" and not (e == titles[0] and fault == "disabled"),
+                            AXMenuItemMarkChar=e == "off" and fault != "wrong mark").get(key)
+            it.get, it.ax.perform = get, perform
+            it.ax.children = lambda e: items if e == "menu" else opened.copy() if e == "app" else []
+            if fault == "ok":
+                it.check_grid_menu("inspector","grid","off")
+            else:
+                with self.assertRaises(RuntimeError):
+                    it.check_grid_menu("inspector","grid","off")
+            self.assertEqual(actions, [("grid","AXPress"),("menu","AXCancel")])
+
     def test_case_selection_resume_and_promotion(self):
         rows = R.select_rows(R.read_table()["recipes"], "mixer.set_volume[return],mixer.set_volume[stereo]", False)
         a, b = map(R.row_key, rows)
@@ -369,9 +443,9 @@ class FastRunTests(unittest.TestCase):
 
     def test_new_cases_require_exact_independent_results(self):
         rows = {R.row_key(r): r for r in R.read_table()["recipes"] if "case" in r}
-        self.assertEqual(len(rows), 24)
+        self.assertEqual(len(rows), 25)
         self.assertTrue(all(r["gate"] is False for r in rows.values()))
-        self.assertEqual(len([r for r in rows.values() if r["op"] == "edit.quantize"]), 9)
+        self.assertEqual(len([r for r in rows.values() if r["op"] == "edit.quantize"]), 10)
         for key, bindings, before, good, bad in (
                 ("edit.quantize[1/8T]", {}, [[32.2,60,100,.6],[33.33,64,90,.6]],
                  [[32.333,60,100,.6],[33.333,64,90,.6]], [[32,60,100,.6],[33,64,90,.6]]),
@@ -789,6 +863,81 @@ class FastRunTests(unittest.TestCase):
         for value in ([4,1,1,1,False], [4,2,1,1,False], [4,1,1,1,True]):
             self.assertEqual(bool(R.unmet(row["expect"], [5,1,1,1,False], value, {})), value != [4,1,1,1,False])
 
+
+    def test_quantize_reuses_inverse_but_reads_after_refusal(self):
+        row, = R.select_rows(R.read_table()["recipes"], "edit.quantize[1/2]", False)
+        original = [[32.2,60,100,.6],[33.33,64,90,.6]]
+        for final in (original, []):
+            it = R.Live.__new__(R.Live)
+            it.behind = it.typing = False
+            it.names, it.pinned_document, it.timing = {}, None, R.RowTiming(R.time.monotonic(), row["op"])
+            it.whole = Mock(return_value=dict(tracks=[], regions=[], mixer=True))
+            it.get, it.arrange_control = Mock(return_value=1), Mock()
+            it.steps, it.edit_undo = Mock(), Mock(return_value=True)
+            it.read = Mock(side_effect=[[], original, final, ["created"]])
+            it.settle = Mock(return_value=row["expect"]["adds"])
+            it.recipe_call, it.call = Mock(return_value=({}, False)), Mock(return_value=({}, True))
+            wrong, lost, _, _ = it.row(row,{})
+            self.assertEqual(wrong, [])
+            self.assertEqual(lost, [] if final else ["refusal changed state"])
+            self.assertEqual([c.args[0] for c in it.read.call_args_list].count("notes2"), 2)
+            self.assertEqual(it.edit_undo.call_count, 2 if final else 1)
+
+    def test_event_readers_share_only_a_verified_sequence(self):
+        rows = [r for r in R.read_table()["recipes"] if r.get("state") == "event_sequence"]
+        self.assertTrue(R.can_share(*rows))
+        self.assertFalse(R.can_share(*reversed(rows)))
+        notes = [[32.06,60,100,.8], [33.06,64,90,.8]]
+        reply = dict(state="B", verified=False, reason="timing_and_traversal_unproven",
+                     event_list_owner_proven=True, observed_rows_content_stable=True,
+                     selected_region_observation=dict(track_index=2),
+                     raw_rows=[{"Num":{"slider_value":pitch}, "Length/Info":{"group_slider_values":[1]}}
+                               for pitch in (60,64)])
+        for mismatch in (False, True):
+            it = R.Live.__new__(R.Live)
+            it.behind = it.typing = False
+            it.pinned_document, it.names = None, {}
+            it.note, it.cleanup, it.overlays = Mock(), Mock(), Mock(return_value=[])
+            it.whole = Mock(return_value=dict(tracks=[], regions=[], mixer=True))
+            it.get, it.arrange_control = Mock(return_value=1), Mock()
+            it.prepare_event_list, it.save_rail, it.steps = Mock(), Mock(), Mock()
+            it.read = Mock(side_effect=[[], notes, notes, [] if mismatch else notes, notes, notes, ["region"]])
+            it.settle = Mock(return_value=notes)
+            it.recipe_call = Mock(return_value=(reply, False))
+            it.call = Mock(side_effect=[(dict(region_ref="ref", region_ref_scope="session_project"), False),
+                                        ({}, True), ({}, True)])
+            it.edit_undo = Mock(return_value=True)
+            it.window_evidence = Mock(return_value={})
+            results = {}
+            R.run_rows(it, rows, {}, results)
+            self.assertEqual(results, dict.fromkeys([r["op"] for r in rows], "fail" if mismatch else "pass"))
+            self.assertEqual(it.prepare_event_list.call_count, 2)
+            if not mismatch:
+                self.assertEqual(it.recipe_call.call_count, 2)
+                self.assertEqual(it.call.call_count, 3)
+                self.assertEqual([c.args[0] for c in it.steps.call_args_list if c.args[0]],
+                                 [[{"use":"event_sequence"}], [{"use":"none_selected"}]])
+                it.edit_undo.assert_called_once_with("regions", [], limit=9, changed_now=True)
+
+    def test_send_baseline_uses_one_menu_after_binding_and_still_changes_mode(self):
+        row, = R.select_rows(R.read_table()["recipes"], "mixer.set_send_mode_verified", False)
+        for initial, target in (("pre_fader","post_pan"), ("post_pan","pre_fader")):
+            it = R.Live.__new__(R.Live)
+            it.behind = it.typing = False
+            it.names = dict(strip0=Mock(side_effect=["first","negative"]), send0=0)
+            it.pinned_document, it.timing = None, R.RowTiming(R.time.monotonic(), row["op"])
+            it.whole = Mock(return_value=dict(tracks=[], regions=[], mixer=True))
+            it.steps, it.edit_undo = Mock(), Mock(return_value=True)
+            mode = dict(mode=initial, other=["Bus"])
+            it.read_send0_mode = Mock(return_value=mode)
+            it.read = Mock(side_effect=[[], mode, mode])
+            it.settle = Mock(side_effect=[dict(mode=target, other=["Bus"]), mode])
+            it.recipe_call, it.call = Mock(return_value=({},False)), Mock(return_value=({},True))
+            self.assertEqual(it.row(row,{})[:2], ([],[]))
+            it.read_send0_mode.assert_called_once()
+            self.assertEqual(it.recipe_call.call_args.args[1], dict(target_ref="first", ordinal=0,
+                                                                    mode=target, expected_current=initial))
+            self.assertEqual(it.call.call_args.args[1]["target_ref"], "negative")
 
     def test_shared_send_keeps_both_probes_and_one_restoration(self):
         rows = [r for r in R.read_table()["recipes"] if r["op"] in
@@ -2060,6 +2209,16 @@ class ReviewTests(unittest.TestCase):
         self.assertFalse(menu.agrees("edit.write_chord", rows[:1], rows+rows[1:], reply))
         partial = dict(reply, steps_confirmed=["create", "root"], observed_at_bar=["d major"])
         self.assertTrue(menu.agrees("edit.write_chord", rows[:1], rows[:1]+[[3,3,"d major"]], partial))
+
+    def test_chord_lane_waits_only_until_shown_then_closed(self):
+        it = R.Live.__new__(R.Live)
+        it.chord_track = Mock(side_effect=[None, "lane", "lane", None])
+        it.press_menu, it.note, it.ax = Mock(), Mock(), Mock()
+        it.ax.f = {"AXUIElementCopyAttributeValue": lambda *_: (0, [])}
+        with patch.object(R.time, "sleep") as sleep:
+            self.assertEqual(it.read_chords(), [])
+            sleep.assert_not_called()
+        self.assertEqual(it.press_menu.call_count, 2)
 
     def test_chord_members_and_menu(self):
         import probe_menu_interruptions as menu

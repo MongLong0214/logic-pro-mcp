@@ -447,7 +447,7 @@ class LiveMenu(Probe):
                 raise RuntimeError(f"cannot set {name} pane")
             time.sleep(.5)
 
-    def grid(self):
+    def grid(self, *, inspect_menu=None):
         # notes2 calls save_rail and would save this copy. Read the selected
         # region's grid itself, without exporting or changing the selection.
         inspector = self.inside(9, "AXGroup", "mixerInspectorContext")
@@ -532,6 +532,10 @@ class LiveMenu(Probe):
                     values = [v.strip() for d, _, v in parts if v.strip() and label_matches(d, LABELS["quantizeModePopupValue"])]
                     if len(buttons) != 2 or len(values) != 1 or self.read_regions_selected() != 1:
                         raise RuntimeError(f"unverified Region grid {parts}")
+                    if inspect_menu:
+                        popup, = [e for e, (d, _, v) in zip(buttons, parts)
+                                  if v.strip() and label_matches(d, LABELS["quantizeModePopupValue"])]
+                        return inspect_menu(inspector, popup, values[0])
                     return dict(grid=values[0], regions=self.read_regions(), selected=1)
             if level in pressed or self.get(button, "AXEnabled") == 0:
                 raise RuntimeError(f"cannot expand {level}")
@@ -1583,6 +1587,8 @@ def check_edges():
                 yield from self.walk(child, depth-1)
     reader = GridReader()
     reader.ax = reader
+    assert LiveMenu.grid(reader, inspect_menu=lambda root, button, value: (root, button, value)) == (
+        inspector, grid["children"][0], "Off")
     assert LiveMenu.grid(reader)["grid"] == "Off"
     header["children"] = (node("Button", "Region, MIDI 리전", value="Expanded"),
                           node("Button", "Region", value="Expanded"), *header["children"][2:])

@@ -29,7 +29,7 @@ import json
 from pathlib import Path
 import sys
 
-from recipe_runner import read_result, read_table, row_key
+from recipe_runner import read_result, read_table, row_key, row_locales
 
 
 def compare(directory):
@@ -38,7 +38,7 @@ def compare(directory):
     if not old["sha256"] or old["sha256"] != new["sha256"] or old["selected"] != new["selected"]:
         raise ValueError("different binary or recipe selection")
     rows = old["selected"]
-    expected = [row_key(row) for row in read_table()["recipes"]]
+    expected = [row_key(row) for row in read_table()["recipes"] if directory.name in row_locales(row)]
     for report in (old, new):
         if (report["complete"] is not True or "error" in report or report["locale"] != directory.name
                 or not rows or rows != expected or len(set(rows)) != len(rows) or set(rows) != set(report["results"])

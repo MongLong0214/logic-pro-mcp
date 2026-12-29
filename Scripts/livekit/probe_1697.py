@@ -23,13 +23,17 @@ def run(args, operations):
                 if path.exists():
                     path.rename(args.out / name)
         report = runner.read_result(args.out / "results.json")
+        due = [runner.row_key(row) for row in runner.select_rows(
+            runner.read_table()["recipes"], ",".join(operations), False, report["locale"])]
         if (report["complete"] is not True or report["locale"] not in runner.LOCALES
                 or report["sha256"] != runner.sha256(args.binary) or "error" in report
-                or report["selected"] != operations):
+                or report["selected"] != due):
             raise ValueError(report.get("error", "incomplete or mismatched run"))
-        with (args.out / "records.jsonl").open() as stream:
-            records = [row for row in map(json.loads, stream) if "row" in row]
-        if [row["row"] for row in records] != operations:
+        records = []
+        if due:
+            with (args.out / "records.jsonl").open() as stream:
+                records = [row for row in map(json.loads, stream) if "row" in row]
+        if [row["row"] for row in records] != due:
             raise ValueError("missing or repeated row observations")
         for row in records:
             op = row["row"]
