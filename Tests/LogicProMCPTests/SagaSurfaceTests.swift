@@ -1429,7 +1429,7 @@ struct SagaSurfaceTests {
 
             // The work child reached the wedge (after its write) and is STILL
             // blocked — the probe is never released until the drain below.
-            await probe.waitUntilEntered()
+            try await waitForEntry(of: Task { result }) { await probe.waitUntilEntered() }
             #expect(await fixture.channel.writeCount() == 1)   // a dispatch DID start
 
             // (1) typed State C operation_timeout + fail-closed field set.
@@ -1495,7 +1495,7 @@ struct SagaSurfaceTests {
                 sagaRefreshAfterWrite: { await probe.blockFirstRefresh() },
                 sagaLifecycleDeadline: ContinuousClock.now.advanced(by: .milliseconds(500))
             )
-            await probe.waitUntilEntered()
+            try await waitForEntry(of: Task { result }) { await probe.waitUntilEntered() }
 
             let object = try resultObject(result)
             #expect(object["state"] as? String == "C")   // never State A on timeout
@@ -1733,7 +1733,7 @@ struct SagaSurfaceTests {
                 )
             }
 
-            await barrier.waitUntilEntered()
+            try await waitForEntry(of: execution) { await barrier.waitUntilEntered() }
             let pending = try resultObject(await dispatch(
                 command: "saga_cancel",
                 params: ["idempotency_key": .string("cancel-gate-refusal")],
@@ -1786,7 +1786,7 @@ struct SagaSurfaceTests {
                 )
             }
 
-            await barrier.waitUntilEntered()
+            try await waitForEntry(of: execution) { await barrier.waitUntilEntered() }
             let pending = try resultObject(await dispatch(
                 command: "saga_cancel",
                 params: ["idempotency_key": .string("cancel-preflight-refusal")],
@@ -1838,7 +1838,7 @@ struct SagaSurfaceTests {
                 )
             }
 
-            await probe.waitUntilEntered()
+            try await waitForEntry(of: execution) { await probe.waitUntilEntered() }
             let cancelResponse = await dispatch(
                 command: "saga_cancel",
                 params: ["idempotency_key": .string("cancel-compensation-failure")],
@@ -1909,7 +1909,7 @@ struct SagaSurfaceTests {
                 )
             }
 
-            await probe.waitUntilEntered()
+            try await waitForEntry(of: execution) { await probe.waitUntilEntered() }
             let pendingCancel = await dispatch(
                 command: "saga_cancel",
                 params: ["idempotency_key": .string("cancel-compensation-success")],

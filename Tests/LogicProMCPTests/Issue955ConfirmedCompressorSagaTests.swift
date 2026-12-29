@@ -226,7 +226,7 @@ struct Issue955ConfirmedCompressorSagaTests {
             }
             return HonestContract.jsonString(result)
         }
-        await barrier.waitUntilEntered()
+        try await waitForEntry(of: task) { await barrier.waitUntilEntered() }
         let text = try await task.value
         let result = try #require(decodedJSONObject(text))
         #expect(result["state"] as? String != "A")

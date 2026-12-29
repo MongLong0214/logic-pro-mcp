@@ -622,7 +622,7 @@ struct MutationSagaTests {
             )
         }
 
-        await probe.waitUntilEntered()
+        try await waitForEntry(of: execution) { await probe.waitUntilEntered() }
         let cancelResult = await SystemDispatcher.handle(
             command: "saga_cancel",
             params: ["idempotency_key": .string(plan.idempotencyKey)],

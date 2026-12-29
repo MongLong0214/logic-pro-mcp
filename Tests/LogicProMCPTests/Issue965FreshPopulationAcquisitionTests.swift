@@ -6009,7 +6009,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                     : toolTextResult("{\"replacement_published\":true}")
             }
         }
-        await suspended.waitForEntry()
+        try await waitForEntry(of: caller) { await suspended.waitForEntry() }
         caller.cancel()
         await suspended.release()
         let result = await caller.value
@@ -6034,7 +6034,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                 ])))
             }
         }
-        await suspended.waitForEntry()
+        try await waitForEntry(of: caller) { await suspended.waitForEntry() }
         caller.cancel()
         await suspended.release()
         let result = await caller.value

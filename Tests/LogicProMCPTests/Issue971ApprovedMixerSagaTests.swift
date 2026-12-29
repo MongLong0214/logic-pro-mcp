@@ -3381,7 +3381,7 @@ struct Issue971ApprovedMixerSagaTests {
                 let outcome = try await f.call("apply_session_repair", params: params,
                     lifecycleDeadline: .now.advanced(by: .seconds(1)),
                     afterHandler: { await finished.noteFinished() })
-                #expect(blocked.entered, "the actual post-claim availability read must consume the barrier")
+                try #require(blocked.entered, "the actual post-claim availability read must consume the barrier")
                 #expect(outcome["error"] as? String == HonestContract.FailureError.operationTimeout.rawValue)
                 #expect(f.view.events.isEmpty)
                 if case .completed(let stored)? = await f.journal.record(for: "availability-wedge") {
