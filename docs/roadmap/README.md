@@ -19,7 +19,7 @@ Each kind of information has one home. If two places disagree, the one named her
 
 **Goal.** An assistant can tidy up a session as people really have them, with folders, Aux tracks and equal names, from one plan that the user approves. And every answer of the server can be believed: what was not read is not shown as a reading, and what was not proved is not called verified.
 
-33 items in 11 issues and one pull request. The [milestone](https://github.com/MongLong0214/logic-pro-mcp/milestone/17) shows the progress.
+**The aim: after this release, no issue that is open today stays open.** 42 items cover all 23 issues that v3.24.0 leaves open, and two pull requests. The [milestone](https://github.com/MongLong0214/logic-pro-mcp/milestone/17) shows the progress. The release is planned for 7 January 2027.
 
 ### Defects
 
@@ -75,6 +75,29 @@ Inspect, one approved plan, one apply.
 | 29 | Take over the MIDI ports of a server that ended | The second client can play notes once the first one is closed. |  | [#2057](https://github.com/MongLong0214/logic-pro-mcp/issues/2057) |
 | 30 | Permission problems: the doctor overhaul | A permission problem is explained in the app where it happens. |  | [#2052](https://github.com/MongLong0214/logic-pro-mcp/pull/2052) |
 
+### Tempo, Flex Pitch, plug-ins and songs
+
+What was still open in the older issues.
+
+| | Item | What it brings | Needs | Specification |
+| --- | --- | --- | --- | --- |
+| 34 | Project tempo mode | An assistant knows whether a recording will change the tempo of the song, and can decide it. |  | [#304](https://github.com/MongLong0214/logic-pro-mcp/issues/304) |
+| 35 | Flex & Follow of an audio region | You decide which audio follows the tempo. | 34 | [#304](https://github.com/MongLong0214/logic-pro-mcp/issues/304) |
+| 36 | Prove the other Flex Pitch edits by sound | A louder, longer or calmer note is proved, not only stored. |  | [#305](https://github.com/MongLong0214/logic-pro-mcp/issues/305) |
+| 37 | Two more plug-ins of other makers | Knobs of more plug-ins than Apple's and Raum. |  | [#306](https://github.com/MongLong0214/logic-pro-mcp/issues/306) |
+| 38 | Direct note edits, proved on a real song | One wrong note in a rebuilt song is corrected, and the rest stays as it was. |  | [#1757](https://github.com/MongLong0214/logic-pro-mcp/issues/1757) |
+| 39 | Evidence for every route in the interface map | After an update of Logic it is clear which commands are touched. |  | [#1921](https://github.com/MongLong0214/logic-pro-mcp/issues/1921) |
+| 40 | Rebuild a song from its recording | Your recording becomes a Logic project that sounds like it. | 38 | [#1749](https://github.com/MongLong0214/logic-pro-mcp/issues/1749) |
+
+### With the help of others
+
+We have neither Creator Studio nor macOS 27. These two need the Macs of the people who reported them.
+
+| | Item | What it brings | Needs | Specification |
+| --- | --- | --- | --- | --- |
+| 41 | Creator Studio passes the test run | The same commands for people who have Logic by subscription. |  | [#2048](https://github.com/MongLong0214/logic-pro-mcp/issues/2048) |
+| 42 | Codex on macOS 27 gets no permissions | Codex can control Logic on macOS 27. | 30 | [#2051](https://github.com/MongLong0214/logic-pro-mcp/issues/2051) |
+
 ### Proof on a running Logic
 
 On the final build, after everything else.
@@ -90,13 +113,24 @@ Also agreed for this release:
 - [#2038](https://github.com/MongLong0214/logic-pro-mcp/pull/2038): list, read and set plug-ins on output and Aux strips by their `mix_` reference.
 - A shorter way up for a Send that starts at a low level, which takes about 11 seconds in v3.24.0 ([#2046](https://github.com/MongLong0214/logic-pro-mcp/issues/2046)).
 
-### Order of work
+These issues have no item of their own and close with one above: [#1028](https://github.com/MongLong0214/logic-pro-mcp/issues/1028) with 33, [#1756](https://github.com/MongLong0214/logic-pro-mcp/issues/1756) with 40, [#1546](https://github.com/MongLong0214/logic-pro-mcp/issues/1546) and [#1967](https://github.com/MongLong0214/logic-pro-mcp/issues/1967) with 41.
 
-1. The defects 1 to 9, and 25. They stand alone, except that 5 comes before 6.
-2. The chain for real sessions: 2, 14, 23, 20, 10, 22, 21. In this order.
-3. The remaining commands in any order, 3 before 26.
-4. 11 last: organizing is switched on for everybody when the chain is proved.
-5. The runs 31 to 33 on the final build.
+### Schedule
+
+| Date | Work |
+| --- | --- |
+| 30 and 31 December | v3.24.0 is frozen, proved and released. Beside it the code that can be written without Logic: 1, 4, 5, 6, 8, 9, 12, 13, 16, 17, 18, 25 |
+| 1 January | The measurements below. Then the defects 1 to 9, and 25, on a running Logic |
+| 2 January | The chain for real sessions, in this order: 2, 14, 23, 20, 10, 22, 21. Then 15 and 24 |
+| 3 January | 19, 26 to 29, 34, 35 |
+| 4 January | 30, 36 to 40, the new rows of 33. Last 11: organizing is switched on for everybody when the chain is proved |
+| 5 January | Sources are frozen at noon. Three whole runs on the final build, with 31 and 32 |
+| 6 January | 33: every command in all ten languages |
+| 7 January | Release |
+
+41 and 42 run beside this from 31 December, because they depend on when their reporters have time.
+
+If a day is not enough, the release moves, not the item. The exceptions are 41 and 42: when their reporters have not answered by 6 January, the release goes out and the two stay open.
 
 ### To be measured first
 
@@ -111,22 +145,20 @@ These items rest on something we have not seen Logic do yet. The measurement com
 | 26, 27 | Does selecting a region move the track selection, and where does Repeat put several regions? |
 | 28 | How long does a fresh reading of the Mixer take with 60 tracks? |
 | 29 | Does Logic accept the control surface of the second server without a new setup? |
+| 34, 35 | Where do the tempo mode and Flex & Follow read, and which entries do they have? |
+| 36 | How long is the cross-fade that Logic draws at a moved note? |
+| 37 | Which installed plug-ins show sliders in the Controls view? |
 
 ### What done means
 
-An item is done when it was checked on the final build, on a running Logic Pro where it touches Logic, by a reading that does not come from the command itself. A command that refuses safely does not count as done. The release waits for the defects; another item that is not ready moves to the next release with its reason.
+An item is done when it was checked on the final build, on a running Logic Pro where it touches Logic, by a reading that does not come from the command itself. A command that refuses safely does not count as done.
 
-## Later
+## Not planned
 
-| Area | Open work | Why not now |
-| --- | --- | --- |
-| Track stacks | Changing the members of a folder while its header stays the same ([#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969)) | No way is known; 21 makes a new header |
-| Without clicks or focus | More commands that work while another application is in front ([#1906](https://github.com/MongLong0214/logic-pro-mcp/issues/1906)) | Goes on step by step beside the releases |
-| Tempo | Smart Tempo and more than single tempo events ([#304](https://github.com/MongLong0214/logic-pro-mcp/issues/304)) | Single events are in v3.24.0 |
-| Flex Pitch | More than pitch shifts of isolated tones ([#305](https://github.com/MongLong0214/logic-pro-mcp/issues/305)) | Needs a reading of the analysed notes |
-| Plug-ins of other makers | More than the Mix value of Raum ([#306](https://github.com/MongLong0214/logic-pro-mcp/issues/306)) | Each plug-in has to be proved by itself |
-| Creator Studio | Reports and runs from people who have it ([#2048](https://github.com/MongLong0214/logic-pro-mcp/issues/2048), [#1546](https://github.com/MongLong0214/logic-pro-mcp/issues/1546), [#1967](https://github.com/MongLong0214/logic-pro-mcp/issues/1967)) | We have the desktop version only |
-| macOS 27 | A report of denied permissions with the Codex app ([#2051](https://github.com/MongLong0214/logic-pro-mcp/issues/2051)) | Cause not found, waiting for the reporter |
-| Rebuilding a song from its recording | Reach the sound limits for every part ([#1749](https://github.com/MongLong0214/logic-pro-mcp/issues/1749), [#1756](https://github.com/MongLong0214/logic-pro-mcp/issues/1756)), and finish the proof for direct edits ([#1757](https://github.com/MongLong0214/logic-pro-mcp/issues/1757)) | Two of three songs reach the limits |
-| Map of Logic's interface | One registry of how each control is found, used and read back ([#1921](https://github.com/MongLong0214/logic-pro-mcp/issues/1921)) | The list exists, the measured evidence per control does not |
-| Release evidence | The same artifact is qualified and published ([#284](https://github.com/MongLong0214/logic-pro-mcp/issues/284)), anybody can fetch and check the evidence ([#816](https://github.com/MongLong0214/logic-pro-mcp/issues/816)), one verifier judges every language ([#1028](https://github.com/MongLong0214/logic-pro-mcp/issues/1028)) | The first two are judged on the published files of v3.24.0 |
+| What | Why |
+| --- | --- |
+| Changing the members of a folder while its header stays the same | No way is known in Logic. Item 21 makes a new header instead |
+| A beat detector of our own, hints and locks for Smart Tempo | Logic analyses the tempo itself; item 34 switches that on |
+| A proof for changed formants | A changed timbre has no agreed number |
+| Whole plug-ins of other makers, without a measurement per value | A value that was not measured can't be written safely |
+| A crawl of all of Logic's interface | A control is measured when a command needs it |
