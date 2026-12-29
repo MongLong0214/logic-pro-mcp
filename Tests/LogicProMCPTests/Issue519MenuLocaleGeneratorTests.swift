@@ -76,7 +76,7 @@ struct AppleScriptMenuResolutionGeneratorTests {
         }
         let labels = AXLocalePolicy.importMenuItem.labels
         #expect(run("GONE", foundAt: labels.count + 1) == "\(labels[0]) \(labels.count + 1)")
-        #expect(run("GONE", foundAt: 0) == "GONE \(5 * labels.count)")
+        #expect(run("GONE", foundAt: 0) == "GONE \(10 * labels.count)")
         #expect(run(nil, foundAt: 0) == "missing value \(labels.count)")
     }
 
