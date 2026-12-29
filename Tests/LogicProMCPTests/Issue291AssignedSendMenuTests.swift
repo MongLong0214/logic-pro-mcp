@@ -1129,6 +1129,30 @@ struct Issue291AssignedSendMenuTests {
         else { #expect(!restored, "\(fault) must not read as restored") }
     }
 
+    /// #2043, 13.0, 2026-12-29: with scroll bars that show only while scrolling, Logic's bar was readable for about a second
+    /// after the Mixer had been put back, and the restoration was reported as unproved.
+    @Test("a scroll bar that one reading lacks is no difference, a moved strip or a bar at another value is one",
+          arguments: ["faded", "appeared", "never", "same", "bar_moved", "faded_strip_moved", "appeared_strip_moved"])
+    func fadedScrollBarLeavesTheDecisionToTheFrames(state: String) throws {
+        typealias Held = AccessibilityChannel.HeldSelectionAssociation
+        let f = try Issue291PhysicalStripReferenceTests.Fixture()
+        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        func bar(_ value: Double) -> Held.MixerViewportPosition {
+            .init(control: f.mixer, owner: f.window, value: value, windowFrame: .zero, mixerFrame: .zero, ownerFrame: .zero, controlFrame: .zero)
+        }
+        func geometry(_ position: Held.MixerViewportPosition?, moved: Bool = false) -> Held.MixerViewportGeometry {
+            .init(window: f.window, mixer: f.mixer, headers: [], document: f.bundle.absoluteString,
+                  frames: [CGRect(x: moved ? 545 : 0, y: 40, width: 70, height: 700)], horizontal: position, vertical: nil)
+        }
+        let before = geometry(["faded", "faded_strip_moved", "same", "bar_moved"].contains(state) ? bar(0.6) : nil)
+        let after = geometry(["appeared", "appeared_strip_moved", "same"].contains(state) ? bar(0.6) : state == "bar_moved" ? bar(0) : nil,
+                             moved: state.hasSuffix("strip_moved"))
+        #expect(after.hasSameViewportPosition(as: before) == ["faded", "appeared", "never", "same"].contains(state))
+        // Within one reading a bar may go, but one that comes says that the Mixer was scrolled meanwhile.
+        #expect(Held.MixerViewportGeometry.heldPosition(before.horizontal, after.horizontal)
+                == !["appeared", "appeared_strip_moved", "bar_moved"].contains(state))
+    }
+
     @Test("A resource-only Send removal requires its retained original-header pair and writes nothing without it")
     func registeredSendRemovalRequiresRetainedPair() async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
