@@ -4910,7 +4910,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private var colorWriteCount: Int { colorGoals.values.filter { $0.before != $0.after }.count }
 
     var isNameBatch: Bool {
-        (plan.steps.count > 1 || !colorGoals.isEmpty || !layoutSteps.isEmpty) && plan.steps.count == changedNameGoals.count + min(1, colorWriteCount) + layoutSteps.count
+        // One name takes the same way: the older one refused it on 13.0.1 (selection_not_exclusive).
+        !plan.steps.isEmpty && plan.steps.count == changedNameGoals.count + min(1, colorWriteCount) + layoutSteps.count
             && plan.canonicalStepIDs?.count == plan.steps.count
             && plan.steps.allSatisfy { ([.tracksRename, .tracksSetColorVerified].contains($0.operationID) || isLayoutStep($0)) && supports($0) }
     }
