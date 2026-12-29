@@ -340,7 +340,12 @@ import Testing
         let split = element(701, "AXSplitGroup"), headerSplit = element(702, "AXSplitGroup")
         let scroll = element(703, "AXScrollArea"), legendSplit = element(704, "AXSplitGroup")
         let group = element(705, "AXGroup", ko ? "트랙 범례" : "Tracks legend")
-        b.setChildren(f.window, [split])
+        let bar = element(711, "AXGroup", "Control Bar")
+        let transport = [element(712, "AXCheckBox", AXLocalePolicy.transportPlayControl.canonical),
+                         element(713, "AXCheckBox", AXLocalePolicy.transportRecordControl.canonical)]
+        for box in transport { b.setAttribute(box, kAXValueAttribute, 0) }
+        b.setChildren(bar, transport)
+        b.setChildren(f.window, [split, bar])
         b.setChildren(split, [legendSplit, headerSplit])
         b.setChildren(headerSplit, [scroll])
         b.setChildren(scroll, [f.rail])

@@ -5708,6 +5708,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     /// A final observation only. Never select, navigate or renew a binding here.
     func includingView(_ result: SagaJournal.StoredOutcome) -> SagaJournal.StoredOutcome {
         guard var body = decodedJSONObject(result.body) else { return result }
+        // A name may be typed by now, and reading AXHelp ends that (#1079).
+        body["view"] = AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { false })) { observedView() }
+        if savedDuringUndo { body["saved_during_undo"] = true }
+        return .init(body: HonestContract.jsonString(body), isError: result.isError, auxReceipt: result.auxReceipt)
+    }
+
+    private func observedView() -> [String: String] {
         let capture = renameCapture ?? outputTask?.capture ?? inputTask?.capture ?? sendTask?.capture
         let presentation = mixerTask?.binding ?? sortTask?.binding ?? capture?.freshPopulation?.presentationBinding
         let tracks = capture?.tracks ?? sortTask?.rows ?? []
@@ -5738,9 +5745,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 }
             }
         }
-        if savedDuringUndo { body["saved_during_undo"] = true }
-        body["view"] = view
-        return .init(body: HonestContract.jsonString(body), isError: result.isError, auxReceipt: result.auxReceipt)
+        return view
     }
 
     // Preserve the Saga's own disposition. The nested native receipt describes

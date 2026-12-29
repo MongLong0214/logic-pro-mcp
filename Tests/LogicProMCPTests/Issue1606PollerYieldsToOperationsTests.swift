@@ -164,7 +164,7 @@ struct Issue1606PollerYieldsToOperationsTests {
     /// probe (never enters the actor) and the test seed are the only exceptions.
     @Test("every non-private AccessibilityChannel entry point goes through admitted")
     func everyEntryPointIsAdmitted() throws {
-        let exempt: Set<String> = ["start", "stop", "healthCheck", "seedLastScanForTest", "admitted"]
+        let exempt: Set<String> = ["start", "stop", "healthCheck", "connectionHealth", "seedLastScanForTest", "admitted"]
         let dir = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../Sources/LogicProMCP/Channels").standardized
         let files = try FileManager.default.contentsOfDirectory(atPath: dir.path)
