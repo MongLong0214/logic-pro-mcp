@@ -58,7 +58,8 @@ def saved_rows(blob, *, inventory=None, routes=None):
                 for off in range(0, len(p)-79, 16):
                     if word(p, off, 2) in (0x20, 0x24) and not p[off+7] & 0x80 and all(
                             p[off+i+7] & 0x80 for i in (16, 32, 48, 64)):
-                        inventory.append((tag, p[off:off+80]))
+                        # Bit 0x80 of byte 15 says whether the region is selected (13.0.1, 12-29); setting a colour clears it first.
+                        inventory.append((tag, p[off:off+15] + bytes([p[off+15] & 0x7f]) + p[off+16:off+80]))
                         if word(p, off, 2) == 0x20:
                             placed.add(word(p, off+32))
         if tag == b"karT":

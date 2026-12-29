@@ -490,7 +490,7 @@ extension ResourceHandlers {
             targetRegistry: targetRegistry,
             fileReader: .unavailable
         )
-        let strips = capture.channelStrips
+        let strips = capture.channelStrips.map(\.withRowLevels)
         let conn = await cache.getMCUConnection()
         let fetchedAt = capture.mixerFetchedAt
         let axOccluded = capture.before.axOccluded
@@ -897,7 +897,7 @@ extension ResourceHandlers {
                 collection: "channel strip"
             )
         }
-        let strip = capture.channelStrips[row]
+        let strip = capture.channelStrips[row].withRowLevels
         // B2 (#11): give the single-strip read the same envelope + provenance as
         // logic://mixer, so a harness reading an individual strip gets the same
         // freshness signal instead of a bare, undated object.

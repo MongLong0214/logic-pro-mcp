@@ -523,7 +523,7 @@ def exercise(it, results, info):
         owned(it)
         seen = read()
         check(point, seen == expected and not refused and body.get("state") == "A",
-              [seen, body.get("state"), body.get("error"), body.get("reason")])
+              [seen, body.get("state"), body.get("error"), body.get("reason"), body.get("hint")])
 
         return body.get("inverse")
 
@@ -665,7 +665,7 @@ def exercise(it, results, info):
             ref = reference(source)
             owned(it)
             result, refused = it.call("mixer.set_output_verified", dict(target_ref=ref, expected_current=old, destination=new))
-            require(not refused and result.get("state") == "A" and output(it) == new, [result.get("error"), output(it)])
+            require(not refused and result.get("state") == "A" and output(it) == new, [result.get("error"), result.get("hint"), output(it)])
             return result.get("inverse")
 
         third = dict(kind="bus", number=info["buses"][0])

@@ -702,10 +702,14 @@ extension AccessibilityChannel {
     }
 
     static func sendEvidence(of strip: AXUIElement, runtime: AXHelpers.Runtime,
-        observingAssignedGroup: ((AXLogicProElements.AssignedSendMenuControl) -> Void)? = nil) -> SendEvidence? {
+        observingAssignedGroup: ((AXLogicProElements.AssignedSendMenuControl) -> Void)? = nil,
+        observingClusteredKnobs: ((_ ordinals: [Int], _ knobs: [AXUIElement]) -> Void)? = nil) -> SendEvidence? {
         var clusters: [StripFacts.KnobCluster] = []
         guard let slots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime,
-            observingAssignedGroup: observingAssignedGroup, observingClusteredKnobs: { ordinals, knobs in clusters.append(knobCluster(ordinals, knobs, runtime: runtime)) })
+            observingAssignedGroup: observingAssignedGroup, observingClusteredKnobs: { ordinals, knobs in
+                clusters.append(knobCluster(ordinals, knobs, runtime: runtime))
+                observingClusteredKnobs?(ordinals, knobs)
+            })
         else { return nil }
         return SendEvidence(slots: slots, clusters: clusters)
     }
