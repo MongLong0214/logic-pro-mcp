@@ -63,6 +63,23 @@ struct AppleScriptMenuResolutionGeneratorTests {
         #expect(generated.contains("if goToName is missing value then error \"GO_TO_MENU_ITEM_NOT_FOUND\""))
     }
 
+    @Test("a menu item that is missing for a moment is looked for again; a caller with a fallback asks once (#302)")
+    func missingItemIsLookedForAgain() throws {
+        func run(_ error: String?, foundAt: Int) -> String? {
+            let search = AppleScriptMenuResolution.candidateResolution(
+                elementKeyword: "menu item", labelSet: AXLocalePolicy.importMenuItem,
+                existsSuffix: " of menu 1 of menu bar item 1 of menu bar 1", variableName: "itemName", notFoundError: error)
+                .replacingOccurrences(of: "if exists menu item candidate of menu 1 of menu bar item 1 of menu bar 1 then",
+                                      with: "set looks to looks + 1\nif looks is \(foundAt) then")
+            return NSAppleScript(source: "set looks to 0\ntry\n\(search)\nreturn (itemName as text) & \" \" & looks\non error message\nreturn message & \" \" & looks\nend try")?
+                .executeAndReturnError(nil).stringValue
+        }
+        let labels = AXLocalePolicy.importMenuItem.labels
+        #expect(run("GONE", foundAt: labels.count + 1) == "\(labels[0]) \(labels.count + 1)")
+        #expect(run("GONE", foundAt: 0) == "GONE \(5 * labels.count)")
+        #expect(run(nil, foundAt: 0) == "missing value \(labels.count)")
+    }
+
     @Test("every LabelSet variant is present in the emitted candidate list")
     func everyVariantPresent() {
         // transportMetronomeControl carries 6 variants — a good stress case for "every one shows up".
