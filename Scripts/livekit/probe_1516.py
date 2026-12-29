@@ -658,7 +658,7 @@ def display_candidates(it, popup, offset):
         end = time.monotonic() + 1.5
         while True:
             status, hit = api["AXUIElementCopyElementAtPosition"](it.app(), *point, None)
-            if (status == 0 and hit is not None) or time.monotonic() >= end:
+            if (status == 0 and hit is not None and it.get(hit, "AXRole")) or time.monotonic() >= end:
                 break
             time.sleep(.05)
         it.note(display_hit=point, status=status, role=it.get(hit, "AXRole") if hit is not None else None)
