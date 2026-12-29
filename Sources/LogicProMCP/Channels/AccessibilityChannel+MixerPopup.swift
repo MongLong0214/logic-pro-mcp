@@ -19,7 +19,8 @@ extension AccessibilityChannel {
     }
 
     /// One pop-up menu of Logic, opened by AXPress on the control it belongs to and closed on the menu itself.
-    /// AXCancel on the control, or an Escape, can leave Logic in a menu session in which it answers nobody (LB-155).
+    /// AXCancel on the control, or an Escape while the menu still opens, can leave Logic in a menu session in which it
+    /// answers nobody (LB-155). So Escape comes last, to a menu that is open and took AXCancel without closing.
     struct MixerPopup {
         let menu: AXUIElement
         let hosts: [AXUIElement]
@@ -72,7 +73,8 @@ extension AccessibilityChannel {
             MixerPopup.menus(in: hosts, runtime: runtime).contains { CFEqual($0, menu) }
         }
 
-        /// True when the menu is gone, by itself after a choice or by AXCancel.
+        /// True when the menu is gone: by itself after a choice, by AXCancel, or by Escape where AXCancel does nothing
+        /// (reported on macOS 27.2.1, 2026-12-29, #2048). The cleanup after the command sent the same Escape, too late for it.
         func close(chosen: Bool = false, timing: MixerPopupTiming, runtime: AXHelpers.Runtime) async -> Bool {
             guard let owner = hosts.first else { return false }
             // A replacement menu is neither the original cancel target nor proof of closure.
@@ -82,10 +84,15 @@ extension AccessibilityChannel {
                 return true
             }
             if chosen, await AccessibilityChannel.poll(1, every: timing.poll, released) == true { return true }
-            if let current = MixerPopup.observedMenus(in: hosts, runtime: runtime),
-               current.count == 1, CFEqual(current[0], menu) {
-                _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime)
+            func shown() -> [AXUIElement]? { MixerPopup.observedMenus(in: hosts, runtime: runtime) }
+            let cancelled = shown().map { $0.count == 1 && CFEqual($0[0], menu) } == true
+            if cancelled { _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime) }
+            if await AccessibilityChannel.poll(cancelled ? min(1, timing.popup) : timing.popup, every: timing.poll, released) == true {
+                return true
             }
+            // The window can outlive the menu's element. Another menu in its place is not ours to close.
+            guard cancelled, !Task.isCancelled, shown()?.allSatisfy({ CFEqual($0, menu) }) == true else { return false }
+            runtime.escapePopup(owner)
             return await AccessibilityChannel.poll(timing.popup, every: timing.poll, released) == true
         }
     }
