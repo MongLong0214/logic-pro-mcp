@@ -45,7 +45,9 @@ final class SliderModel: @unchecked Sendable {
     private func move(_ steps: Int) {
         moves += 1
         guard moves <= stuckAfter, !(stopsAboveBottom && steps < 0 && index == 1) else { return }
-        index = min(max(index + steps, 0), texts.count - 1)
+        // Upward the first step leads from the bottom straight to the lowest level; the place above it is only passed on the way down.
+        let start = stopsAboveBottom && steps > 0 ? max(index, 1) : index
+        index = min(max(start + steps, 0), texts.count - 1)
         if offsetOnDescent && steps < 0 { offsetSend = true }
         if index == 0 || (stopsAboveBottom && index == 1) {
             bottomVisits += 1
