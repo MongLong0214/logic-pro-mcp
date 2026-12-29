@@ -769,7 +769,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
         extras["observed_after"] = [transportStateSummary(settled), transportStateSummary(confirming)]
         extras["observed_isPlaying"] = confirming.isPlaying
-        extras["observed_position"] = confirming.position
+        extras["observed_position"] = confirming.positionReadback?.value
         if settled.isPlaying, confirming.isPlaying, stillAfter {
             return toolTextResult(.success(HonestContract.encodeStateA(extras: extras)))
         }
@@ -1011,9 +1011,9 @@ struct TransportDispatcher: OperationTraceDispatching {
             "poll_attempts": pollAttempts,
             "observed_isPlaying": state.isPlaying,
             "observed_isRecording": state.isRecording,
-            "observed_position": state.position,
             "write_result": writePayload,
         ]
+        extras["observed_position"] = state.positionReadback?.value
         extras["observed_time_position"] = state.timePosition
         return extras
     }
@@ -1700,7 +1700,10 @@ struct TransportDispatcher: OperationTraceDispatching {
         if let isRecording = dict["isRecording"] as? Bool { state.isRecording = isRecording }
         if let isCycleEnabled = dict["isCycleEnabled"] as? Bool { state.isCycleEnabled = isCycleEnabled }
         if let isMetronomeEnabled = dict["isMetronomeEnabled"] as? Bool { state.isMetronomeEnabled = isMetronomeEnabled }
-        if let tempo = dict["tempo"] as? Double { state.tempo = tempo }
+        if let raw = dict["tempo"], let tempo = JSONInspector.number(of: raw) {
+            state.tempo = tempo
+            state.observedTempo = tempo
+        }
         if let position = dict["position"] as? String { state.position = position }
         if let readback = dict["positionReadback"] as? [String: Any],
            let data = try? JSONSerialization.data(withJSONObject: readback) {
@@ -1711,12 +1714,10 @@ struct TransportDispatcher: OperationTraceDispatching {
     }
 
     private static func transportStateSummary(_ state: TransportState) -> [String: Any] {
-        [
-            "isPlaying": state.isPlaying,
-            "isRecording": state.isRecording,
-            "position": state.position,
-            "tempo": state.tempo
-        ]
+        var summary: [String: Any] = ["isPlaying": state.isPlaying, "isRecording": state.isRecording]
+        summary["position"] = state.positionReadback?.value
+        summary["tempo"] = state.observedTempo
+        return summary
     }
 
     private static func jsonValue(from text: String) -> Any {

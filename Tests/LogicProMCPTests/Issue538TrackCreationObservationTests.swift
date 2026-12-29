@@ -1244,15 +1244,22 @@ struct Issue538TrackCreationObservationTests {
 
 @Test func issue2056TrackTypeNeedsStripAndCompleteRegionEvidence() {
     let read = AccessibilityChannel.newTrackType
+    func player(_ name: String, help: String = "Session Player region.") -> RegionInfo {
+        RegionInfo(name: name, trackIndex: 0, startBar: 1, endBar: 2, kind: "drummer", rawHelp: help)
+    }
+    let midi = player("Drummer - Pop Rock", help: "MIDI region.")
+    #expect(read(.instrumentFamily, .drummer, [midi]).type == .unknown)
+    let named = player("Drummer - Pop Rock", help: "MIDI region. Drummer - Pop Rock")
+    #expect(read(.instrumentFamily, .drummer, [named]).type == .unknown)
     #expect(read(.type(.audio), .audio, nil).type == .audio)
     #expect(read(.type(.externalMIDI), .externalMIDI, nil).type == .externalMIDI)
     #expect(read(.type(.audio), .drummer, nil).mismatch)
     #expect(read(.instrumentFamily, .softwareInstrument, []).type == .softwareInstrument)
-    #expect(read(.instrumentFamily, .softwareInstrument, ["Drummer - Pop Rock"]).type == .unknown)
+    #expect(read(.instrumentFamily, .softwareInstrument, [player("Drummer - Pop Rock")]).type == .unknown)
     #expect(read(.instrumentFamily, .softwareInstrument, nil).type == .unknown)
-    #expect(read(.instrumentFamily, .drummer, ["Drummer - Pop Rock"]).type == .drummer)
-    #expect(read(.instrumentFamily, .drummer, ["鼓手 - 流行摇滚"]).type == .drummer)
-    #expect(read(.instrumentFamily, .drummer, ["Bass Player - Pop Songwriter"]).type == .unknown)
+    #expect(read(.instrumentFamily, .drummer, [player("Drummer - Pop Rock")]).type == .drummer)
+    #expect(read(.instrumentFamily, .drummer, [player("鼓手 - 流行摇滚")]).type == .drummer)
+    #expect(read(.instrumentFamily, .drummer, [player("Bass Player - Pop Songwriter")]).type == .unknown)
     #expect(read(.instrumentFamily, .drummer, []).type == .unknown)
     #expect(read(.undetermined, .softwareInstrument, []).type == .unknown)
 }

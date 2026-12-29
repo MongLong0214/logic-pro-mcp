@@ -1092,6 +1092,13 @@ class Recipes(unittest.TestCase):
         setting.start()
         self.addCleanup(setting.stop)
 
+    def test_grid_labels_preserve_one_selection(self):
+        row = next(r for r in R.read_table()["recipes"]
+                   if r["op"] == "edit.quantize" and r.get("case") == "grid labels")
+        self.assertEqual(R.unmet(row["expect"], 1, 1, {}), [])
+        for before, after in [(0, 1), (1, 0), (2, 2)]:
+            self.assertTrue(R.unmet(row["expect"], before, after, {}))
+
     def test_unknown_fixture_has_no_fingerprint(self):
         table = R.read_table()
         (R.FIXTURE / "Alternatives/000/ProjectData").unlink()

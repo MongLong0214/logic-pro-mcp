@@ -1607,6 +1607,17 @@ struct RaumMixTests {
         #expect(OSCChannel.measuredReceipt(result, control: .raum, ref: "other", value: 80) == nil)
     }
 
+    @Test func unrelatedManifestPreservesPendingInverse() throws {
+        let b = fixture().builder, binding = MeasuredControl.Binding()
+        let first = [b.element(90243)]
+        let key = try #require(binding.resolve(nil, owner: 1, signature: "first", elements: first))
+        let inverse = try #require(binding.retainForUndo(key))
+        defer { withExtendedLifetime(inverse) {} }
+        _ = binding.resolve(nil, owner: 2, signature: "other", elements: [b.element(90244)])
+        #expect(binding.resolve("rejected", owner: 2, signature: "other", elements: []) == nil)
+        #expect(binding.resolve(key, owner: 1, signature: "first", elements: first) == key)
+    }
+
     @Test func sameBuildReplacementInvalidatesReference() throws {
         let b = fixture().builder
         let binding = MeasuredControl.Binding()

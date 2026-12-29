@@ -166,15 +166,18 @@ extension AccessibilityChannel {
             repeat {
                 guard !Task.isCancelled, noLogicPopup(runtime) else { return false }
                 busy = false
-                if attempted, let app = AXLogicProElements.appRoot(runtime: runtime),
-                   let windows: [AXUIElement] = AXHelpers.getAttribute(app, "AXWindows", runtime: ax),
-                   windows.contains(where: { window in
-                       let modal: Bool? = AXHelpers.getAttribute(window, "AXModal", runtime: ax)
-                       return modal == true || AXLocalePolicy.progressWindowTitleMatches(AXHelpers.getTitle(window, runtime: ax) ?? "")
-                   }) {
-                    busy = true
-                    await quantizePause(timing)
-                    continue
+                if attempted {
+                    guard let app = AXLogicProElements.appRoot(runtime: runtime),
+                          let windows: [AXUIElement] = AXHelpers.getAttribute(app, "AXWindows", runtime: ax),
+                          !windows.isEmpty, !windows.contains(where: { window in
+                              let modal: Bool? = AXHelpers.getAttribute(window, "AXModal", runtime: ax)
+                              return modal == true || AXLocalePolicy.progressWindowTitleMatches(AXHelpers.getTitle(window, runtime: ax) ?? "")
+                          }) else {
+                        busy = true
+                        failure = .readbackUnavailable
+                        await quantizePause(timing)
+                        continue
+                    }
                 }
                 if let after = try? rows().settings(scope) {
                     fields["flex"] = after.flex

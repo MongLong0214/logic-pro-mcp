@@ -371,3 +371,19 @@ struct ResourceSubscriptionTests {
     await notifier.publishChangedResources(cacheKeys: [.tracks], cache: cache, router: router) { await sink.send(uri: $0) }
     #expect(await sink.snapshot() == [uri, uri])
 }
+
+@Test func failedTransportPublicationKeepsGoodBaseline() async throws {
+    let registry = ResourceSubscriptionRegistry(), sink = ResourceNotificationSink()
+    let notifier = ResourceUpdateNotifier(registry: registry)
+    let uri = "logic://transport/state"
+    let good = #"{"data":{"tempo":120}}"#
+    try await registry.subscribe(uri: uri) {
+        .init(contents: [.text(good, uri: uri, mimeType: "application/json")])
+    }
+    for body in [HonestContract.encodeStateC(error: .staleSnapshot), good, #"{"data":{"tempo":90}}"#] {
+        await notifier.publishChangedResources(cacheKeys: [.transport], cache: StateCache(), router: ChannelRouter(),
+            readResource: { _, _, _ in .init(contents: [.text(body, uri: uri, mimeType: "application/json")]) },
+            notify: { await sink.send(uri: $0) })
+    }
+    #expect(await sink.snapshot() == [uri])
+}

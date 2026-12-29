@@ -3039,7 +3039,6 @@ extension AccessibilityChannel {
             pluginWindowOpener: pluginWindowOpener,
             pluginPopupMenuCleaner: popupCheck
         )
-        if MeasuredControl.lookup(pluginID) != nil, !result.isSuccess { MeasuredControl.binding.invalidate() }
         // A failed read-context envelope always says write_attempted=false.
         // The writer owns its final context check and preserves uncertain effects.
         if requestedValue != nil { return result }
@@ -3489,7 +3488,6 @@ extension AccessibilityChannel {
             var extras = hostParameterManifestEnvelope(observation, operation: operation, targetIdentity: identity)
             if let control = MeasuredControl.lookup(pluginID), buildFingerprint.hasPrefix("sha256:") {
                 guard buildFingerprint == control.build else {
-                    MeasuredControl.binding.invalidate()
                     return refuse("the requested \(pluginID) image is not supported", error: .readbackUnavailable)
                 }
                 extras[control.valueKey] = control.observedValue(observation.rowObservations).map { $0 as Any } ?? NSNull()
@@ -3508,7 +3506,6 @@ extension AccessibilityChannel {
                     control.host(of: window, table: table, slider: $0.slider, registration: registration)
                 }
                 guard let before = candidate, case let .success(host)? = resolved else {
-                    MeasuredControl.binding.invalidate()
                     var reason = registration.refusal(for: control) ?? "\(control.key)_control_unconfirmed"
                     if case let .failure(failure)? = resolved { reason = failure.reason }
                     if requestedValue != nil {
@@ -3567,7 +3564,7 @@ extension AccessibilityChannel {
                     switch outcome {
                     case .refused: return refuse("\(pluginID) \(control.name) binding ended before verification")
                     case .unknown:
-                        MeasuredControl.binding.invalidate()
+                        MeasuredControl.binding.invalidate(parameter)
                         return .error(HonestContract.encodeV2StateC(error: .readbackLostAfterWrite, extras: [
                             "operation": operation, "target_identity": identity, "param": parameter,
                             "write_attempted": true, "parameter_left_changed": NSNull(), "safe_to_retry": false,

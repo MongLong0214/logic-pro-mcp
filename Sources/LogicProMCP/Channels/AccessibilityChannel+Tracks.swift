@@ -6515,7 +6515,7 @@ extension AccessibilityChannel {
 
     // A duplicate has no requested type and never uses region evidence.
     static func newTrackType(
-        strip: AXLogicProElements.StripReading, requested: TrackType?, rowRegions: [String]?
+        strip: AXLogicProElements.StripReading, requested: TrackType?, rowRegions: [RegionInfo]?
     ) -> (type: TrackType, mismatch: Bool) {
         switch strip {
         case .type(let type):
@@ -6524,7 +6524,11 @@ extension AccessibilityChannel {
             return (.softwareInstrument, false)
         case .instrumentFamily where requested == .drummer && rowRegions?.count == 1:
             // Logic 13.0.1 (2026-12-29) names the first region after its player: "Drummer - Pop Rock", "Bass Player - …".
-            let player = rowRegions?[0].components(separatedBy: " - ").first
+            guard let region = rowRegions?.first, let help = region.rawHelp,
+                  AXLocalePolicy.regionKindDrummer.containsAny(in: help),
+                  !AXLocalePolicy.regionKindMidi.containsAny(in: help),
+                  !AXLocalePolicy.regionKindAudio.containsAny(in: help) else { return (.unknown, false) }
+            let player = region.name.components(separatedBy: " - ").first
             return (AXLocalePolicy.trackTypeDrummer.matches(player, mode: .exact) ? .drummer : .unknown, false)
         default:
             return (.unknown, false)
@@ -6666,14 +6670,14 @@ extension AccessibilityChannel {
                         try? await Task.sleep(nanoseconds: 500_000_000)
                         continue
                     }
-                    var rowRegions: [String]?
+                    var rowRegions: [RegionInfo]?
                     if stripReading == .instrumentFamily, [.softwareInstrument, .drummer].contains(expectedTrackType),
                        case .found(let window) = arrangeWindow,
                        case .success(let inventory) = enumerateRegionItems(
                            runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true, in: window
                        ), inventory.readsWholeTree, inventory.trackHeaderCount == currentTracks.count,
                        inventory.regions.allSatisfy({ currentTracks.indices.contains($0.info.trackIndex) }) {
-                        rowRegions = inventory.regions.filter { $0.info.trackIndex == observedTrack.id }.map(\.info.name)
+                        rowRegions = inventory.regions.filter { $0.info.trackIndex == observedTrack.id }.map(\.info)
                     }
                     let reading = newTrackType(strip: stripReading, requested: expectedTrackType, rowRegions: rowRegions)
                     merged["type_verified"] = reading.type != .unknown

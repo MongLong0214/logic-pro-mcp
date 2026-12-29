@@ -31,6 +31,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var onOpen: (() -> Void)?
     var onChoice: (() -> Void)?
     var onCleanup: (() -> Void)?
+    var missNextWindowList = false
     var failingAttribute: (AXUIElement, String)?
     var failingChildren: AXUIElement?
     var choiceLands = true
@@ -130,6 +131,13 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
         b.setChildren(menu, items)
         let ax = b.makeAXRuntime(
             appElement: app,
+            attributeValueHandler: { [self] element, attribute in
+                if missNextWindowList, attribute == "AXWindows", CFEqual(app, element) {
+                    missNextWindowList = false
+                    return .some(nil)
+                }
+                return nil
+            },
             attributeValueResultHandler: { [self] element, attribute in
                 if let (failed, name) = failingAttribute, CFEqual(failed, element), attribute == name {
                     return .failure(.init(raw: -25200))
@@ -804,5 +812,22 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.currentValue == titles[index])
         #expect(f.sectionPresses == ["region", "region"])
         #expect(f.runtime.ax.children(f.app).isEmpty)
+    }
+}
+
+@Test func quantizeRejectsUnselectedRestoreTwin() async throws {
+    let f = QuantizeSafetyFixture.batch()
+    f.select(Array(f.regions.prefix(2)))
+    for (index, beat) in [(0, 1), (2, 3)] {
+        f.b.setAttribute(f.regions[index], "AXDescription", "Twin")
+        f.b.setAttribute(f.regions[index], "AXHelp",
+            "Region starts at 1 bar \(beat) beats and ends at 2 bars, MIDI region.")
+    }
+    let result = await f.run()
+    try expectQuantizeRefusal(result, written: false, reason: "selection_incomplete")
+    #expect(f.popupPresses == 0)
+    for (i, region) in f.regions.enumerated() {
+        let selected = try #require(f.b.attributeValue(region, "AXSelected") as? Bool)
+        #expect(selected == (i < 2))
     }
 }
