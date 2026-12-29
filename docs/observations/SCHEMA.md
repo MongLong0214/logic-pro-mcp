@@ -101,7 +101,7 @@ true of a different application.
    `build` or `os` differs from what is installed.
    `Scripts/locale_labels.py` also binds every measured label cell to the record's `version` and `build`
    (`unknown` where the record states none) and to a digest of the record and its evidence; the Logic the
-   ledger is judged against is declared once, in `AXLocalePolicy.swift` (ADR-019 D9).
+   ledger is judged against is declared once, in `AXLocalePolicy.swift`.
 
    This rule is written the strong way because of what happened without it: on 2026-09-04 all
    nine records in the tree claimed `macOS 26.6` on a machine that has run `macOS 26.3` since
@@ -127,7 +127,7 @@ true of a different application.
 7. **`depends` names the code standing on the claim**, so a stale observation reports which paths are
    now running on an unverified assumption.
 
-## Schema 2 (ADR-019)
+## Schema 2
 
 A record may carry two more keys. Records without them are schema 1, still valid, and counted as
 a burn-down in `RATCHETS.json`.
