@@ -117,6 +117,17 @@ extension AccessibilityChannel {
         func toggle(_ item: AXUIElement) -> Bool {
             AXHelpers.setAttribute(item, kAXSelectedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
         }
+        // Logic shows a changed selection about 0.1 s later (13.0.1, 2026-12-29); a reading before that says the old one.
+        func shows(_ items: [AXUIElement], selected: ([AXUIElement]) -> Bool) -> Bool {
+            ReadbackPoll.until(bound: 1_000_000, step: 50_000, confirm: false) {
+                var on: [AXUIElement] = []
+                for item in items {
+                    guard let flag = regionSelectionFlag(item, runtime: runtime.ax) else { return false }
+                    if flag { on.append(item) }
+                }
+                return selected(on)
+            }
+        }
         var borrowed = false
         // Only borrow the retained selection. A newly selected outsider is never cleared.
         func isolate(_ wanted: AXUIElement?, expecting: [AXUIElement]? = nil) -> QuantizeInventory? {
@@ -137,7 +148,8 @@ extension AccessibilityChannel {
                 borrowed = true
                 _ = toggle(wanted)
             }
-            guard let fresh = try? quantizeInventory(runtime), scope.sameArrangement(fresh.scope),
+            guard shows(scope.regions, selected: { quantizeSameSet($0, wanted.map { [$0] } ?? []) }),
+                  let fresh = try? quantizeInventory(runtime), scope.sameArrangement(fresh.scope),
                   quantizeSameSet(fresh.scope.selected, wanted.map { [$0] } ?? []) else { return nil }
             return fresh
         }
@@ -180,7 +192,7 @@ extension AccessibilityChannel {
         else {
             restored = restoreRegionSelection(before: before, read: reading, select: { item in
                 guard regionSelectionFlag(item, runtime: runtime.ax) == false else { return false }
-                return toggle(item)
+                return toggle(item) && shows([item], selected: { !$0.isEmpty })
             }, settle: { if timing.pollIntervalMs > 0 { usleep(350_000) } })
         }
         let back = !borrowed || ((restored == .restored || restored == .unchanged)
