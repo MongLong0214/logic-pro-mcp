@@ -877,6 +877,58 @@ import Testing
         #expect(after.stacks.first?.members == [1, 2])
     }
 
+    @Test func rebuildSetterAndRecoveryReasons() throws {
+        typealias Failure = TrackStackEngine.RebuildFailure
+        let result = ChannelResult.success(HonestContract.encodeStateB(reason: .readbackMismatch,
+            extras: ["observed": false, "selection_restored": true, "name": "Private"]))
+        let reason: String
+        do {
+            try Failure.setter("track.set_mute", 0, "true", result)
+            Issue.record("Unverified mute accepted")
+            return
+        } catch let error as Failure { reason = error.reason }
+        #expect(reason == "track=0 track.set_mute unverified readback_mismatch selection_restored=true expected=true actual=false")
+        for recovery in [nil, "track=2 arrange_unknown_row"] {
+            let body = Self.json(TrackStackEngine.replacementFailure(reason, recovery: recovery, leftovers: [], actual: []))
+            #expect(body["state"] as? String == "B")
+            #expect(body["observation"] as? String == reason)
+            #expect(body["restore_observation"] as? String == recovery)
+            let restored = try #require(body["original_restored"] as? Bool)
+            #expect(restored == (recovery == nil))
+        }
+        try Failure.setter("track.set_mute", 0, "true", .success(HonestContract.encodeStateA(extras: [:])))
+    }
+
+    @Test func rebuildLaterLevelCannotVerifyFailedSetter() throws {
+        let row = TrackStackRow(name: "Private", isStackHeader: true, levelDB: "-6.0")
+        let failed = ChannelResult.error(HonestContract.encodeStateB(reason: .readbackUnavailable))
+        do {
+            try TrackStackEngine.RebuildFailure.setter("mixer.set_volume", 0, "-6.0", failed) { row }
+            Issue.record("A later sample overrode a failed setter")
+        } catch let error as TrackStackEngine.RebuildFailure {
+            #expect(error.reason == "track=0 mixer.set_volume failed readback_unavailable header=-6.0 expected=-6.0 actual=unread")
+        }
+    }
+
+    @Test func rebuildHeaderReasons() throws {
+        typealias Failure = TrackStackEngine.RebuildFailure
+        let expected = TrackStackRow(name: "Private", isStackHeader: true, muted: true, levelDB: "-6.0", pan: nil)
+        try Failure.header(2, expected: expected, actual: expected)
+        var row = expected
+        func check(_ message: String) throws {
+            do {
+                try Failure.header(2, expected: expected, actual: row)
+                Issue.record("Changed header accepted")
+            } catch let error as Failure { #expect(error.reason == "track=2 " + message) }
+        }
+        row.levelDB = "0.0"
+        try check("level_db expected=-6.0 actual=0.0")
+        row.muted = nil
+        try check("mute expected=true actual=unread")
+        row.name = "Other"
+        try check("header_name_changed")
+    }
+
     @Test func membershipOrderAndRollback() throws {
         let logic = FakeLogic(["X", "A", "B", "C", "D"])
         #expect(TrackStackEngine.create(logic, kind: .folder, indices: [1, 2]).isSuccess)

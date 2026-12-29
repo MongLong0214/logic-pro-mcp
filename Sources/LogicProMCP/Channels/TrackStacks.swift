@@ -733,6 +733,60 @@ enum TrackStackEngine {
         return checks.failed.isEmpty ? checks : nil
     }
 
+    struct RebuildFailure: Error {
+        let reason: String
+
+        init(_ check: String, _ track: Int) {
+            reason = "track=\(track) \(check)"
+        }
+
+        // Only pass control values and positions here. Names and channel labels stay local.
+        static func compare<T: Equatable>(_ field: String, _ track: Int, _ expected: T?, _ actual: T?) throws {
+            guard expected != actual else { return }
+            let a = expected.map { String(describing: $0) } ?? "unread"
+            let b = actual.map { String(describing: $0) } ?? "unread"
+            throw Self("\(field) expected=\(a) actual=\(b)", track)
+        }
+
+        static func header(_ track: Int, expected: TrackStackRow, actual: TrackStackRow) throws {
+            guard expected.name == actual.name else { throw Self("header_name_changed", track) }
+            try compare("mute", track, expected.muted, actual.muted)
+            try compare("solo", track, expected.soloed, actual.soloed)
+            try compare("level_db", track, expected.levelDB, actual.levelDB)
+            try compare("pan", track, expected.pan, actual.pan)
+        }
+
+        static func setter(_ operation: String, _ track: Int, _ value: String, _ result: ChannelResult,
+                           readHeader: () -> TrackStackRow? = { nil }) throws {
+            guard !channelResultIsVerified(result) else { return }
+            let body = decodedJSONObject(result.message)
+            let observed: String
+            if operation == "mixer.set_volume" {
+                let level = (body?["level_db"] as? String).flatMap { Double($0) }
+                observed = level.map { String($0) } ?? "unread"
+            } else {
+                observed = (body?["observed"] as? Bool).map { String($0) } ?? "unread"
+            }
+            var state = result.isSuccess ? "unverified" : "failed"
+            if let code = (body?["reason"] ?? body?["error"]) as? String,
+               code.range(of: #"^[a-z0-9_]{1,64}$"#, options: .regularExpression) != nil {
+                state += " " + code
+            }
+            if let restored = body?["selection_restored"] as? Bool { state += " selection_restored=\(restored)" }
+            // A setter can fail after the control moved. A later sample is diagnostic only.
+            if let row = readHeader() {
+                let sample: String?
+                switch operation {
+                case "mixer.set_volume": sample = row.levelDB
+                case "track.set_mute": sample = row.muted.map { String($0) }
+                default: sample = row.soloed.map { String($0) }
+                }
+                state += " header=\(sample ?? "unread")"
+            }
+            throw Self("\(operation) \(state) expected=\(value) actual=\(observed)", track)
+        }
+    }
+
     static func replaceFolder(index: Int, indices: [Int], action: String, consent: Bool,
                               router: ChannelRouter) async -> ChannelResult {
         func refuse(_ reason: String) -> ChannelResult {
@@ -816,62 +870,115 @@ enum TrackStackEngine {
                 leftovers.append(node.header)
             }
         } else { unchecked.insert("leftover_strips") }
-        func observedKeys(_ rows: [TrackStackRow]) -> [Int]? {
-            let order = rows.compactMap { row in keys.first { initial.entries[$0].row.sameProjectRow(row) } }
-            return order.count == rows.count && Set(order) == Set(keys) && order.count == keys.count ? order : nil
+        typealias FailureAt = RebuildFailure
+        func observedKeys(_ rows: [TrackStackRow], stage: String) throws -> [Int] {
+            let order = try rows.enumerated().map { i, row in
+                guard let key = keys.first(where: { initial.entries[$0].row.sameProjectRow(row) }) else {
+                    throw FailureAt("\(stage)_unknown_row", i)
+                }
+                return key
+            }
+            try FailureAt.compare("\(stage)_keys", index, keys.sorted(), order.sorted())
+            return order
         }
-        func arrange(_ desired: [Int]) -> [TrackStackRow]? {
-            guard surface.stopped(), let rows = surface.rows(), let order = observedKeys(rows),
-                  permitted(order, desired) else { return nil }
+        func arrange(_ desired: [Int]) throws -> [TrackStackRow] {
+            guard surface.stopped() else { throw FailureAt("arrange_transport", index) }
+            guard let rows = surface.rows() else { throw FailureAt("arrange_rows_unread", index) }
+            let order = try observedKeys(rows, stage: "arrange")
+            guard permitted(order, desired) else { throw FailureAt("order_not_permitted from=\(order) to=\(desired)", index) }
             if order == desired { return rows }
             let result = move(surface, from: rows, to: desired.compactMap { order.firstIndex(of: $0) }, preservingStacks: true)
             leftovers += decodedJSONObject(result.message)?["leftover_strips"] as? [String] ?? []
-            guard channelResultIsVerified(result), let after = surface.rows(), observedKeys(after) == desired else { return nil }
+            guard channelResultIsVerified(result) else { throw FailureAt("move_unverified from=\(order) to=\(desired)", index) }
+            guard let after = surface.rows() else { throw FailureAt("move_rows_unread", index) }
+            try FailureAt.compare("move_order", index, desired, try observedKeys(after, stage: "move"))
             return after
         }
-        func rebuild(_ order: [Int], _ group: [Int], _ full: [Int]) async -> Bool {
-            guard let rows = arrange(order) else { return false }
+        func rebuild(_ order: [Int], _ group: [Int], _ full: [Int]) async throws {
+            let rows = try arrange(order)
             let positions = group.compactMap { order.firstIndex(of: $0) }
-            guard positions.count == group.count, let first = positions.first else { return false }
+            guard positions.count == group.count, let first = positions.first else {
+                throw FailureAt("member_positions group=\(group) order=\(order)", index)
+            }
+            func fail(_ check: String) -> FailureAt { FailureAt(check, first) }
+            func checkMode(_ stage: String) throws {
+                try FailureAt.compare("\(stage)_automation", first, AutomationMode.read.rawValue, mode(first)?.rawValue)
+            }
+            func readSaved(_ stage: String) throws -> SavedTrackColor.Snapshot {
+                guard let snapshot = try? reader.read(path) else { throw fail("\(stage)_read_failed") }
+                guard snapshot.bundleID == saved.bundleID else { throw fail("\(stage)_bundle_changed") }
+                return snapshot
+            }
+            func checkIdentity(_ snapshot: SavedTrackColor.Snapshot, _ stage: String) throws {
+                guard let label = snapshot.reading(first).strip else { throw fail("\(stage)_strip_unread") }
+                try FailureAt.compare("\(stage)_automation_points", first, false, folderHasPoints(snapshot.data, channel: label))
+                guard snapshot.rows[snapshot.visible[first]].rowID != saved.rows[node.position].rowID else {
+                    throw fail("\(stage)_old_header_id position=\(node.position)")
+                }
+            }
             let made = await AccessibilityChannel.trackStack(params: ["action": "create", "kind": "folder",
                 "indices": positions.map(String.init).joined(separator: ",")], runtime: runtime, approvedRows: rows)
-            guard channelResultIsVerified(made),
-                  let raw = decodedJSONObject(made.message)?["folder_receipt"] as? String, let receipt = UUID(uuidString: raw),
-                  let rail = surface.rows(), rail.indices.contains(first),
-                  surface.folders.matching(rail[first])?.id == receipt, mode(first) == .read,
-                  await save(path), let baseline = try? reader.read(path), baseline.bundleID == saved.bundleID,
-                  let label = baseline.reading(first).strip, folderHasPoints(baseline.data, channel: label) == false,
-                  baseline.rows[baseline.visible[first]].rowID != saved.rows[node.position].rowID else { return false }
+            guard channelResultIsVerified(made) else { throw fail("create_unverified positions=\(positions)") }
+            guard let raw = decodedJSONObject(made.message)?["folder_receipt"] as? String,
+                  let receipt = UUID(uuidString: raw) else { throw fail("create_receipt_invalid") }
+            guard let rail = surface.rows() else { throw fail("create_rows_unread") }
+            guard rail.indices.contains(first) else { throw fail("create_header_missing count=\(rail.count)") }
+            guard surface.folders.matching(rail[first])?.id == receipt else { throw fail("create_receipt_mismatch") }
+            try checkMode("create")
+            guard await save(path) else { throw fail("baseline_save_failed") }
+            let baseline = try readSaved("baseline")
+            try checkIdentity(baseline, "baseline")
             replacement = (first, receipt, baseline.reading(first))
+            var renameCheck = "rename_precondition"
             let named = await nameCreated(made, on: surface, name: node.header) { i, name in
                 let selection = await ControlSelection.$selectingForRename.withValue(true) {
                     await router.route(operation: "track.select", params: ["index": String(i)])
                 }
+                renameCheck = "rename_selection_unverified"
                 guard channelResultIsVerified(selection) else { return false }
-                return await ControlSelection.$pressedTrack.withValue(i) {
+                let accepted = await ControlSelection.$pressedTrack.withValue(i) {
                     channelResultIsVerified(await router.route(operation: "track.rename", params: ["index": String(i), "name": name]))
                 }
+                renameCheck = accepted ? "rename_readback" : "rename_write_unverified"
+                return accepted
             }
-            guard channelResultIsVerified(named), let created = surface.rows(), created.indices.contains(first),
-                  created[first].isStackHeader == true, created[first].name == node.header else { return false }
-            func held() -> TrackStackRow? {
-                guard surface.stopped(), let live = surface.rows(), live.indices.contains(first),
-                      live[first].stillBound(to: created[first]), surface.mixerStrips(matching: live) != nil,
-                      mode(first) == .read else { return nil }
+            guard channelResultIsVerified(named) else { throw fail(renameCheck) }
+            guard let created = surface.rows() else { throw fail("rename_rows_unread") }
+            guard created.indices.contains(first) else { throw fail("rename_header_missing count=\(created.count)") }
+            try FailureAt.compare("rename_is_header", first, true, created[first].isStackHeader)
+            guard created[first].name == node.header else { throw fail("rename_name_changed") }
+            func held(_ stage: String) throws -> TrackStackRow {
+                guard surface.stopped() else { throw fail("\(stage)_transport") }
+                guard let live = surface.rows() else { throw fail("\(stage)_rows_unread") }
+                guard live.indices.contains(first) else { throw fail("\(stage)_header_missing count=\(live.count)") }
+                guard live[first].stillBound(to: created[first]) else {
+                    try FailureAt.compare("\(stage)_is_header", first, created[first].isStackHeader, live[first].isStackHeader)
+                    try FailureAt.compare("\(stage)_collapsed", first, created[first].collapsed, live[first].collapsed)
+                    guard live[first].name.utf8.elementsEqual(created[first].name.utf8) else { throw fail("\(stage)_name_changed") }
+                    throw fail("\(stage)_binding_changed")
+                }
+                guard surface.mixerStrips(matching: live) != nil else { throw fail("\(stage)_mixer_mismatch") }
+                try checkMode(stage)
                 return live[first]
             }
             for (operation, field, value) in [("mixer.set_volume", "level_db", level),
                                               ("track.set_mute", "enabled", String(muted)),
                                               ("track.set_solo", "enabled", String(solo))] {
-                guard let row = held() else { return false }
+                let row = try held(operation)
                 if operation == "mixer.set_volume" && row.levelDB == level ||
                     operation == "track.set_mute" && row.muted == muted ||
                     operation == "track.set_solo" && row.soloed == solo { continue }
                 let result = await router.route(operation: operation, params: ["index": String(first), field: value])
-                guard channelResultIsVerified(result) else { return false }
+                try FailureAt.setter(operation, first, value, result) {
+                    guard let live = surface.rows(), live.indices.contains(first),
+                          live[first].stillBound(to: created[first]) else { return nil }
+                    return live[first]
+                }
             }
-            guard held() != nil, await save(path), let snapshot = try? reader.read(path),
-                  snapshot.bundleID == saved.bundleID, let color = snapshot.reading(first).palette_index else { return false }
+            _ = try held("color")
+            guard await save(path) else { throw fail("color_save_failed") }
+            let snapshot = try readSaved("color")
+            guard let color = snapshot.reading(first).palette_index else { throw fail("color_unread") }
             if color != change.color {
                 let writer = SavedTrackColor.Writer(reader: reader, select: { AXTrackStackSurface(runtime: .production).select(rows: $0) },
                     selected: { AXLogicProElements.selectedTrackIndices() }, press: SavedTrackColor.pressSwatch,
@@ -881,35 +988,84 @@ enum TrackStackEngine {
                 let outcome = await writer.apply(path: path, index: first, name: node.header, binding: snapshot.reading(first),
                     expected: color, color: change.color, expectedDigest: snapshot.sha)
                 _ = regions.finish()
-                guard outcome.verified else { return false }
+                guard outcome.verified else {
+                    // Writer errors can include file paths. Keep only the diagnostic code.
+                    let code = outcome.reason.range(of: #"^[a-z_]+(: [a-z_]+)?$"#, options: .regularExpression) != nil
+                        ? outcome.reason : "unverified"
+                    throw fail("color_write \(code) expected=\(change.color) actual=\(outcome.observed.map(String.init) ?? "unread")")
+                }
             }
-            guard case .success(let after) = readStructure(surface, routing: true),
-                  after.entries.count == initial.entries.count, let new = after.stack(atVisible: first), new.kind == .folder, new.header == node.header,
-                  new.members.map({ after.entries[$0].row.name }) == group.map({ names[$0] }),
-                  after.entries[new.position].row.sameAttributes(change.header), mode(first) == .read,
-                  let final = try? reader.read(path), final.rows.count == initial.entries.count,
-                  final.bundleID == saved.bundleID, final.reading(first).palette_index == change.color,
-                  final.visible[first] == new.position, let label = final.reading(first).strip,
-                  folderHasPoints(final.data, channel: label) == false,
-                  final.rows[new.position].rowID != saved.rows[node.position].rowID else { return false }
+            let after: TrackStackStructure
+            switch readStructure(surface, routing: true) {
+            case .failure(let error): throw fail("structure \(error)")
+            case .success(let structure): after = structure
+            }
+            try FailureAt.compare("entry_count", first, initial.entries.count, after.entries.count)
+            guard let new = after.stack(atVisible: first) else { throw fail("stack_missing") }
+            try FailureAt.compare("kind", first, TrackStackKind.folder.rawValue, new.kind?.rawValue)
+            guard new.header == node.header else { throw fail("stack_name_changed") }
+            let actualMembers = new.members.map { after.entries[$0].row.name }
+            guard actualMembers == group.map({ names[$0] }) else {
+                let keys = actualMembers.map { names.firstIndex(of: $0) ?? -1 }
+                throw fail("members expected=\(group) actual=\(keys)")
+            }
+            try FailureAt.header(first, expected: change.header, actual: after.entries[new.position].row)
+            try checkMode("final")
+            let final = try readSaved("final")
+            try FailureAt.compare("saved_count", first, initial.entries.count, final.rows.count)
+            try FailureAt.compare("color", first, change.color, final.reading(first).palette_index)
+            try FailureAt.compare("header_position", first, new.position, final.visible[first])
+            try checkIdentity(final, "final")
             let peers = final.rows.indices.filter { $0 != new.position }
-            return zip(peers, full).allSatisfy { i, key in
+            for (i, key) in zip(peers, full) {
                 let a = final.rows[i], b = saved.rows[key]
                 let prior = initial.entries[key], live = after.entries[i]
                 let depth = group.contains(key) ? 1 : (change.previousMembers.contains(key) ? 0 : prior.depth)
                 if let label = b.channel, let before = try? saved.data.routedChannel(label),
                    let current = try? final.data.routedChannel(label) {
-                    guard before.input == current.input, before.destination == current.destination else { return false }
+                    try FailureAt.compare("saved_input", i, Data(before.input).base64EncodedString(), Data(current.input).base64EncodedString())
+                    try FailureAt.compare("saved_output", i, Data(before.destination).base64EncodedString(), Data(current.destination).base64EncodedString())
                 } else { unchecked.insert("saved_routes") }
                 if let old = prior.row.route, let now = live.row.route, old.complete, now.complete {
-                    guard old == now else { return false }
+                    if old != now {
+                        try FailureAt.compare("mixer_input_bus", i, old.inputBus, now.inputBus)
+                        try FailureAt.compare("mixer_output_bus", i, old.outputBus, now.outputBus)
+                        try FailureAt.compare("mixer_send_buses", i, old.sendBuses, now.sendBuses)
+                        try FailureAt.compare("mixer_send_levels", i, old.occupiedSends.map(\.levelRaw), now.occupiedSends.map(\.levelRaw))
+                        let fields = [("name", old.name != now.name), ("input", old.input != now.input),
+                                      ("output", old.output != now.output), ("sends", old.sends != now.sends),
+                                      ("knobs", old.knobs != now.knobs), ("identifier", old.identifier != now.identifier)]
+                        throw FailureAt("mixer_changed fields=\(fields.filter { $0.1 }.map { $0.0 })", i)
+                    }
                 } else { unchecked.insert("mixer_routes") }
-                return a.rowID == b.rowID && a.uuid == b.uuid && a.channel == b.channel &&
-                    a.name.utf8.elementsEqual(b.name.utf8) && a.color == b.color &&
-                    a.depth == depth && live.depth == depth && live.row.name.utf8.elementsEqual(a.name.utf8)
+                guard a.rowID == b.rowID else {
+                    throw FailureAt("row_id expected=\(key) actual=\(saved.rows.firstIndex { $0.rowID == a.rowID } ?? -1)", i)
+                }
+                guard a.uuid == b.uuid else {
+                    throw FailureAt("object_id expected=\(key) actual=\(saved.rows.firstIndex { $0.uuid == a.uuid } ?? -1)", i)
+                }
+                guard a.channel == b.channel else {
+                    throw FailureAt("channel expected=\(key) actual=\(saved.rows.firstIndex { $0.channel == a.channel } ?? -1)", i)
+                }
+                guard a.name.utf8.elementsEqual(b.name.utf8) else { throw FailureAt("saved_name_changed source=\(key)", i) }
+                try FailureAt.compare("peer_color", i, b.color, a.color)
+                try FailureAt.compare("saved_depth", i, depth, a.depth)
+                try FailureAt.compare("live_depth", i, depth, live.depth)
+                guard live.row.name.utf8.elementsEqual(a.name.utf8) else { throw FailureAt("live_name_changed source=\(key)", i) }
             }
         }
-        if flattened, await rebuild(target, change.members, change.order) {
+        func attempt(_ phase: String, _ order: [Int], _ group: [Int], _ full: [Int]) async -> String? {
+            do {
+                try await rebuild(order, group, full)
+                return nil
+            } catch {
+                let reason = (error as? FailureAt)?.reason ?? "track=\(index) unexpected_error"
+                Log.info("Folder rebuild \(phase) \(reason)", subsystem: "ax")
+                return reason
+            }
+        }
+        let observation = flattened ? await attempt(action, target, change.members, change.order) : "flatten_unverified"
+        guard let observation else {
             return .success(HonestContract.encodeStateA(extras: ["header_replaced": true, "members": members,
                 "action": action, "write_attempted": true, "leftover_strips": leftovers,
                 "not_checked": unchecked.sorted()]))
@@ -932,13 +1088,18 @@ enum TrackStackEngine {
             }
         }
         // Only a proved flat permutation of the original siblings is safe to rebuild.
-        let restored = await rebuild(keys, change.previousMembers, change.original)
+        let recovery = await attempt("restore", keys, change.previousMembers, change.original)
         let actual: Any
         if case .success(let structure) = readStructure(surface) { actual = structure.json }
         else { actual = residualRows(surface) }
-        return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: [
-            "write_attempted": true, "original_restored": restored, "leftover_strips": leftovers,
-            "residual_state": actual]))
+        return replacementFailure(observation, recovery: recovery, leftovers: leftovers, actual: actual)
+    }
+
+    static func replacementFailure(_ observation: String, recovery: String?, leftovers: [String], actual: Any) -> ChannelResult {
+        var extras: [String: Any] = ["write_attempted": true, "original_restored": recovery == nil,
+                                     "leftover_strips": leftovers, "residual_state": actual, "observation": observation]
+        extras["restore_observation"] = recovery
+        return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
     }
 
     static func savedReplacement(path: String, reader: SavedTrackColor.Reader,
