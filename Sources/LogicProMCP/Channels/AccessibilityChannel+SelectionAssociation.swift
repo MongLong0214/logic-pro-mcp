@@ -41,10 +41,18 @@ extension AccessibilityChannel {
             let viewport: [ViewportControl]
             let viewportPaths: [[AXUIElement]]
             let mixerGeometry: MixerViewportGeometry
+
+            func stillFocused(runtime: AXLogicProElements.Runtime) -> Self? {
+                guard let current: AXUIElement = AXHelpers.getAttribute(app,
+                    kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
+                    CFEqual(current, focus) else { return nil }
+                return self
+            }
         }
 
         struct OriginalHeaderFocusHandoff: @unchecked Sendable {
             let baseline: OriginalHeaderFocusBaseline
+            let selectedChild: AXUIElement
             let replacementFocus: AXUIElement
             let strips: [AXUIElement]
 
@@ -54,11 +62,12 @@ extension AccessibilityChannel {
                     CFEqual($0.track.window, baseline.window)
                         && CFEqual($0.track.header, baseline.selectedHeader)
                         && $0.track.document.utf8.elementsEqual(baseline.document.utf8)
-                        && CFEqual($0.strip.strip, replacementFocus)
+                        && CFEqual($0.strip.strip, selectedChild)
                 }
                 guard matches.count == 1,
-                      renewal.observedPairs.filter({ CFEqual($0.strip.strip, replacementFocus) }).count == 1,
+                      renewal.observedPairs.filter({ CFEqual($0.strip.strip, selectedChild) }).count == 1,
                       CFEqual(renewal.observation.originalFocus, replacementFocus),
+                      CFEqual(renewal.observation.originalSelectedChild ?? replacementFocus, selectedChild),
                       CFEqual(renewal.observation.headers[renewal.observation.originalIndex],
                         baseline.selectedHeader),
                       renewal.observation.strips.count == strips.count,
@@ -1552,7 +1561,8 @@ extension AccessibilityChannel {
         /// Capture only while the old complete census and its actual reciprocal
         /// selected child are current. The returned value never consults mutable
         /// association state after a redraw.
-        func originalHeaderFocusBaseline(observedPairs: [Pair]) -> OriginalHeaderFocusBaseline? {
+        func originalHeaderFocusBaseline(observedPairs: [Pair],
+            geometry: MixerViewportGeometry? = nil) -> OriginalHeaderFocusBaseline? {
             guard expectedIndex == originalIndex, CFEqual(expectedFocus, originalFocus) else { return nil }
             if originalSelectedChild != nil || expectedSelectedChild != nil {
                 guard let originalSelectedChild, let expectedSelectedChild,
@@ -1570,8 +1580,8 @@ extension AccessibilityChannel {
                   }) else { return nil }
             guard pair.track.currentIndex(in: self) == originalIndex,
                   pair.strip.currentIndex(in: self) != nil else { return nil }
-            guard let mixerGeometry = observedMixerViewportGeometry(),
-                  mixerGeometry.isComplete else { return nil }
+            guard let mixerGeometry = geometry ?? observedMixerViewportGeometry(),
+                  !mixerGeometry.conflictingHorizontalControl else { return nil }
             return .init(app: app, pid: pid, window: window, title: title,
                 document: document, rail: rail, railPath: railPath, headers: headers,
                 mixer: mixer, mixerPath: path, strips: strips, focus: originalFocus,
@@ -1581,7 +1591,7 @@ extension AccessibilityChannel {
         }
 
         /// Move keyboard focus once to Logic's exact current selected-child
-        /// successor after a bounded focused-strip or complete-census retirement.
+        /// successor after the focused strip and possibly others retire in place.
         /// This is not source discovery: the ordinary retained-header observation
         /// below must still establish every current pair and inverse.
         static func reacquireRetiredOriginalHeaderFocus(
@@ -1599,8 +1609,6 @@ extension AccessibilityChannel {
                   runtime.focusedApplicationPID() == baseline.pid,
                   let app = AXLogicProElements.appRoot(runtime: runtime), CFEqual(app, baseline.app),
                   let geometry,
-                  geometry.isComplete,
-                  baseline.mixerGeometry.isComplete,
                   CFEqual(geometry.window, baseline.window),
                   CFEqual(geometry.mixer, baseline.mixer),
                   geometry.document.utf8.elementsEqual(baseline.document.utf8),
@@ -1703,22 +1711,11 @@ extension AccessibilityChannel {
                 guard let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
                         in: baseline.mixer, runtime: runtime.ax),
                       census.strips.count == baseline.strips.count else { return nil }
-                let completeRetirement = baseline.strips.allSatisfy { old in
-                    !census.strips.contains(where: { CFEqual($0, old) })
-                }
-                let focusedRetirement: Bool = {
-                    guard let focusedIndex = baseline.strips.firstIndex(where: {
-                        CFEqual($0, baseline.focus)
-                    }), !census.strips.contains(where: { CFEqual($0, baseline.focus) }) else {
-                        return false
-                    }
-                    return baseline.strips.indices.allSatisfy { index in
-                        index == focusedIndex || CFEqual(baseline.strips[index], census.strips[index])
-                    } && census.strips.filter { current in
-                        !baseline.strips.contains(where: { CFEqual($0, current) })
-                    }.count == 1
-                }()
-                guard completeRetirement || focusedRetirement else { return nil }
+                guard !census.strips.contains(where: { CFEqual($0, baseline.focus) }),
+                      zip(baseline.strips, census.strips).allSatisfy({ old, current in
+                          CFEqual(old, current) || (!census.strips.contains(where: { CFEqual($0, old) })
+                              && !baseline.strips.contains(where: { CFEqual($0, current) }))
+                      }) else { return nil }
                 scopeStage = "selected_child"
                 guard
                       let child = currentSelectedChild(in: census.strips),
@@ -1751,9 +1748,10 @@ extension AccessibilityChannel {
                             app: baseline.app, window: baseline.window, mixer: baseline.mixer,
                             path: baseline.mixerPath, headers: headers, strips: census.strips,
                             document: baseline.document, runtime: runtime),
-                          currentGeometry.isComplete,
-                          currentGeometry.hasSameViewportPosition(as: baseline.mixerGeometry),
-                          currentGeometry.hasSameViewportPosition(as: geometry) else { return nil }
+                          let baselineRows = baseline.mixerGeometry.withRows(of: currentGeometry),
+                          let targetRows = geometry.withRows(of: currentGeometry),
+                          currentGeometry.hasSameViewportPosition(as: baselineRows),
+                          currentGeometry.hasSameViewportPosition(as: targetRows) else { return nil }
                     scopeStage = "focus"
                     guard let focus: AXUIElement = AXHelpers.getAttribute(baseline.app,
                             kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
@@ -1794,8 +1792,12 @@ extension AccessibilityChannel {
                     effects.reason = "mixer_focus_reacquisition_unverified"
                     return (nil, effects)
                 }
-                if CFEqual(current, actionBoundary.child) {
-                    guard let final = scope(expectedFocus: actionBoundary.child),
+                // Logic can focus the owning Mixer pane while keeping the written child selected.
+                let owner = baseline.mixerPath.dropFirst()
+                if CFEqual(current, actionBoundary.child) || (owner.first.map { CFEqual(current, $0) } == true
+                    && Self.passiveMixerArea(Array(owner), railPath: baseline.railPath,
+                        window: baseline.window, ax: runtime.ax).map { CFEqual($0, baseline.mixer) } == true) {
+                    guard let final = scope(expectedFocus: current),
                           CFEqual(final.child, actionBoundary.child),
                           final.strips.count == actionBoundary.strips.count,
                           zip(final.strips, actionBoundary.strips).allSatisfy({ CFEqual($0, $1) }),
@@ -1805,7 +1807,7 @@ extension AccessibilityChannel {
                     }
                     effects.changed.append("keyboard_focus_replacement")
                     effects.restoration = "restored"
-                    return (.init(baseline: baseline, replacementFocus: actionBoundary.child,
+                    return (.init(baseline: baseline, selectedChild: actionBoundary.child, replacementFocus: current,
                         strips: actionBoundary.strips), effects)
                 }
                 guard CFEqual(current, baseline.focus), attempt < 2 else {
@@ -2003,8 +2005,6 @@ extension AccessibilityChannel {
             let horizontal: MixerViewportPosition?
             let vertical: MixerViewportPosition?
             var conflictingHorizontalControl = false
-
-            var isComplete: Bool { horizontal != nil && vertical != nil }
 
             /// This place in the Mixer with the rows of `current`. A Send that comes or goes gives every strip a row more
             /// or less: all of them get another top and height at once and keep their lower edge (13.0.1, 12-29). Only

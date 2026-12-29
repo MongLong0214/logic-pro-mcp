@@ -235,7 +235,8 @@ extension AccessibilityChannel {
     /// A singleton becomes empty. With neighbours, prove just the named deletion.
     /// No old slot ordinal is rebound and no inverse is inferred from this receipt.
     static func finishSendRemoval(original: AXMixerStripBinding.Binding,
-        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?, formats: RouteFormats?, before: [SendSlotObservation],
+        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?,
+        focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil, formats: RouteFormats?, before: [SendSlotObservation],
         removingOrdinal: Int?, checkedBefore: OutputAssignment, nonRoutingChecks: [String],
         population: [AXUIElement], extras initial: [String: Any], runtime: AXLogicProElements.Runtime)
         async -> CheckedOutputReading {
@@ -262,7 +263,8 @@ extension AccessibilityChannel {
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false,
             sourceDisposition: originalCount == 1 ? .survivingOriginal : .retiredOriginal,
-            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [])
+            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [],
+            recoveringRetiredFocusFrom: originalCount == 0 ? focusBaseline?.stillFocused(runtime: runtime) : nil)
         extras["ui_effects"] = uiEffects(of: renewal.effects, mixerBefore: mixerBefore)
         guard let source = renewal.source, source.permits(runtime: runtime),
               originalCount == 0 || source.pair.strip.matches(original) else {
@@ -326,6 +328,7 @@ extension AccessibilityChannel {
     /// of the new send's level, bypass or mode is inferred from the empty slot.
     static func finishFreshSendCreation(original: AXMixerStripBinding.Binding,
         mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?,
+        focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil,
         population: [AXUIElement], peerSlots: [[SendSlotObservation]], formats: RouteFormats? = nil, extras initial: [String: Any],
         runtime: AXLogicProElements.Runtime, timing: OutputAssignmentTiming?) async -> CheckedOutputReading {
         var extras = initial
@@ -351,7 +354,8 @@ extension AccessibilityChannel {
             strip: surviving == 1 ? original.strip : census[index], document: original.document)
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false, sourceDisposition: surviving == 0 ? .retiredOriginal : .survivingOriginal,
-            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [], prioritizingMixerStrip: hint)
+            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [], prioritizingMixerStrip: hint,
+            recoveringRetiredFocusFrom: surviving == 0 ? focusBaseline?.stillFocused(runtime: runtime) : nil)
         extras["ui_effects"] = uiEffects(of: renewal.effects, mixerBefore: mixerBefore)
         guard let source = renewal.source, source.permits(runtime: runtime) else {
             return uncertain("Fresh creation failed exact original-header source renewal or restoration.")
@@ -436,7 +440,8 @@ extension AccessibilityChannel {
     }
 
     static func finishSendRestoration(_ removed: RemovedSendObservation, original: AXMixerStripBinding.Binding,
-        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?, formats: RouteFormats?,
+        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?,
+        focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil, formats: RouteFormats?,
         population: [AXUIElement], extras initial: [String: Any], runtime: AXLogicProElements.Runtime,
         timing: OutputAssignmentTiming?) async -> CheckedOutputReading {
         var extras = initial
@@ -452,7 +457,8 @@ extension AccessibilityChannel {
             return uncertain("Explicit inverse has no observed original-source retirement and native renewal authority.")
         }
         let renewal = await renewSourceThroughOriginalHeader(removed.source.pair, original: original,
-            runtime: runtime, selectedHeaderRequired: false, restoringMixerGeometry: mixerBefore, observingPeerHeaders: [])
+            runtime: runtime, selectedHeaderRequired: false, restoringMixerGeometry: mixerBefore, observingPeerHeaders: [],
+            recoveringRetiredFocusFrom: focusBaseline?.stillFocused(runtime: runtime))
         extras["ui_effects"] = uiEffects(of: renewal.effects, mixerBefore: mixerBefore)
         guard let source = renewal.source, source.permits(runtime: runtime) else {
             return uncertain("Explicit inverse failed its exact original-header renewal or restoration.")

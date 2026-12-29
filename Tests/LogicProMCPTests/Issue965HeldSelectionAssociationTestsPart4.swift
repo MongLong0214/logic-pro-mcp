@@ -11,6 +11,20 @@ extension Issue965HeldSelectionAssociationTests {
                                                    menuClock: LateMenuClock())
     }
 
+    @Test(arguments: [false, true], [false, true])
+    func sendRetiresSelectedFocus(removing: Bool, detached: Bool) async throws {
+        try await assertOccupiedSingleSendRenewal(detached ? "detached_focus" : nil,
+            removing: removing, retiredFocus: true)
+    }
+
+    @Test(arguments: ["hidden", "neighbour", "moved", "remove", "create", "group"])
+    func sendRetiredFocusRedraw(_ redraw: String) async throws {
+        try await assertOccupiedSingleSendRenewal(redraw == "moved" ? "moved" : nil,
+            removing: redraw == "remove", freshEmpty: redraw == "create" ? "observed" : nil,
+            retiredFocus: true, redraw: redraw,
+            extraHeaders: redraw == "neighbour" || redraw == "moved")
+    }
+
     @Test func standaloneOccupiedSendRenewsWithoutSelectingUnrelatedHeaders() async throws {
         try await assertOccupiedSingleSendRenewal(extraHeaders: true)
     }
@@ -67,6 +81,7 @@ extension Issue965HeldSelectionAssociationTests {
                                                canonicalMatching: Bool = false,
                                                matchingFault: String? = nil,
                                                sendGeometry: Bool = false,
+                                               retiredFocus: Bool = false, redraw: String? = nil,
                                                auxCreation: Bool = false,
                                                decidingSendFault: String? = nil,
                                                scopedInputAdditionalWindow: Bool = false,
@@ -188,7 +203,7 @@ extension Issue965HeldSelectionAssociationTests {
             let projectionWitness = inspectSendWitness.map {
                 $0.hasPrefix("typed_mode_projection_") ? String($0.dropFirst("typed_mode_".count)) : $0
             }
-            let mixerOwner = b.element(1_965_2599)
+            let mixerOwner = b.element(retiredFocus ? 1_973_090 : 1_965_2599)
             b.setRole(mixerOwner, kAXGroupRole as String); b.setAttribute(mixerOwner, kAXDescriptionAttribute as String, "Mixer")
             b.setRole(f.mixer, kAXLayoutAreaRole as String); b.setAttribute(f.mixer, kAXDescriptionAttribute as String, "Mixer")
             let windowChildren = b.makeAXRuntime().children(f.window)
@@ -1264,6 +1279,51 @@ extension Issue965HeldSelectionAssociationTests {
                         default: Issue.record("Unknown corroborating peer fault")
                         }
                     }
+                }
+            }
+            if retiredFocus {
+                f.configureDelayedReceiverMixerGeometry()
+                if redraw == "hidden" { f.routingFocusHit = { _, _ in .success(nil) } }
+                if redraw == "group" {
+                    f.selectionKeepsPassiveMixerFocus = true
+                    f.routingSetter = { element, attribute, _ in
+                        guard CFEqual(element, replacement), attribute == kAXFocusedAttribute as String else { return nil }
+                        f.routingDelayedReceiverFocusWrites.append(element)
+                        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, mixerOwner)
+                        return true
+                    }
+                }
+                b.setFrame(replacement, x: 100, y: 50, width: 100, height: 300)
+                b.setAttributeSettable(replacement, kAXFocusedAttribute as String, true)
+                b.setAttributeSettable(replacement, kAXValueAttribute as String, false)
+                let originalAction = try #require(f.routingAction)
+                f.routingAction = { element, action in
+                    let writes = f.routingDestinationPresses
+                    let acknowledged = originalAction(element, action)
+                    if f.routingDestinationPresses > writes {
+                        if redraw == "neighbour" || redraw == "moved" || redraw == "remove" || redraw == "create" {
+                            var rows = b.makeAXRuntime().children(f.mixer)
+                            if redraw == "neighbour" {
+                                let peer = b.element(1_971_560)
+                                b.setRole(peer, kAXLayoutItemRole as String)
+                                b.setAttributeSettable(peer, kAXValueAttribute as String, false)
+                                b.setAttribute(peer, kAXNumberOfCharactersAttribute as String, 0)
+                                b.setAttribute(peer, kAXInsertionPointLineNumberAttribute as String, 0)
+                                b.setChildren(peer, peerChildren)
+                                f.routingOtherReplacement = peer
+                                rows[0] = peer
+                            }
+                            if redraw == "moved" { rows.swapAt(0, 2) }
+                            b.setChildren(f.mixer, rows)
+                            let delta: CGFloat = freshEmpty != nil ? 20 : redraw == "remove" ? -20 : 0
+                            for (index, strip) in rows.enumerated() {
+                                b.setFrame(strip, x: CGFloat(index) * 100, y: 50 - delta, width: 100, height: 300 + delta)
+                            }
+                        }
+                        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String,
+                            fault == "detached_focus" ? b.element(1_965_2598) : f.strips[1])
+                    }
+                    return acknowledged
                 }
             }
             if sendGeometry {
@@ -3001,6 +3061,7 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     #expect(body["state"] as? String == "A", "Actual registered fresh-empty creation: \(sharedToolText(result))")
                     #expect(f.routingDestinationPresses == 1)
+                    if retiredFocus { #expect(f.routingDelayedReceiverFocusWrites.count == 1) }
                     #expect(f.routingRemovedSend == nil, "Fresh creation never forges a removed-send capsule")
                     if freshEmpty == "observed" {
                         let inverse = try #require(body["inverse"] as? [String: Any])
@@ -3459,6 +3520,20 @@ extension Issue965HeldSelectionAssociationTests {
                 #expect(slots[1].levelRaw == 0 && !restoredBypassed)
                 #expect(Array(f.selections.dropFirst(initialSelections.count)) == [1, 0, 1, 0])
                 return
+            }
+            if retiredFocus {
+                #expect(f.routingDelayedReceiverFocusWrites.count == (fault == nil ? 1 : 0))
+                if fault == nil {
+                    let effects = try #require(body["ui_effects"] as? [String: Any])
+                    let changed = try #require(effects["changed"] as? [String])
+                    #expect(changed.contains("keyboard_focus_replacement"))
+                }
+                if redraw == "neighbour" {
+                    // The handoff succeeded. The separate Send peer check still requires the original peer.
+                    #expect(body["verification_checkpoint"] as? String == "physical_population")
+                    #expect(body["state"] as? String == "B")
+                    return
+                }
             }
             if let fault {
                 if observeRemoval { #expect(f.routingRemovalPublications == 0 && f.routingRemovedSend == nil) }
