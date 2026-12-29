@@ -155,13 +155,18 @@ struct TrackDispatcher: OperationTraceDispatching {
                                                     liveTrackNames: liveTrackNames, traceID: traceID)
                 return channelResultIsVerified(result)
             }, selected: { AXLogicProElements.selectedTrackIndices() },
-               press: SavedTrackColor.pressSwatch, save: OfflineProjectEditor.Session.live(router: router).save)
+               press: SavedTrackColor.pressSwatch, save: OfflineProjectEditor.Session.live(router: router).save,
+               clearRegions: SavedTrackColor.clearRegionSelection)
+            let regions = ControlSelection.RegionLoan()
+            regions.capture(.production)
             let outcome = await writer.apply(path: path, index: index, name: name, binding: binding,
                                              expected: expected, color: color)
+            let returned = regions.finish()
             var extras: [String: Any] = ["target_ref": ref, "expected_before": expected, "color": color,
                 "write_attempted": outcome.attempted, "observation": outcome.reason]
             extras["observed_color"] = outcome.observed
             extras["strip"] = binding.strip
+            extras.merge(returned) { _, new in new }
             if outcome.verified {
                 extras["source"] = "saved_project"
                 extras["saved"] = true

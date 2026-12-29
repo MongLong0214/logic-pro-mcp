@@ -48,6 +48,8 @@ struct SavedTrackColorTests {
         var saves = 0
         var selections = 0
         var changeDuringRead = false
+        var regionsSelected = 0
+        var regionStays = false
 
         init(_ dir: URL) throws {
             var data = try LogicProjectData(bytes: OfflineOrganizeTests.projectBytes(["Target", "Control"]))
@@ -76,7 +78,7 @@ struct SavedTrackColorTests {
                 try authorize()
                 if self.covered { throw SavedTrackColor.Failure("swatch_not_owned") }
                 willClick()
-                self.pending = index
+                self.pending = self.regionsSelected > 0 ? nil : index
                 self.dirty = !self.inert
                 switch self.afterClick {
                 case "recolour": self.pending = 75
@@ -97,9 +99,33 @@ struct SavedTrackColorTests {
                     self.dirty = false
                     return true
                 } catch { return false }
+            }, clearRegions: {
+                if self.regionsSelected == 0 { return false }
+                if self.regionStays { return nil }
+                self.regionsSelected = 0
+                return true
             })
             return await writer.apply(path: url.path, index: 0, name: "Target", binding: binding, expected: old, color: new, expectedDigest: digest)
         }
+    }
+
+    /// 13.0.1, 12-29: with a region of another track selected, the palette coloured that region and left the track as it was.
+    @Test func aSelectedRegionIsTakenOutOfTheSelectionFirst() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try Document(dir), binding = try doc.reader.read(doc.url.path).reading(0)
+        doc.regionsSelected = 2
+        doc.regionStays = true
+        let refused = await doc.write(binding, 81, 73)
+        #expect(!refused.attempted)
+        #expect(refused.reason == "region_selection_not_cleared")
+        #expect(doc.saves == 0)
+        doc.regionStays = false
+        let written = await doc.write(binding, 81, 73)
+        #expect(written.verified, "\(written.reason)")
+        #expect(written.observed == 73)
+        #expect(doc.regionsSelected == 0)
+        #expect(doc.selections == 3, "the track is selected again after the regions left the selection")
     }
 
     @Test func linkedRowsWithDistinctNamesCannotAuthorizeAColorWrite() async throws {
