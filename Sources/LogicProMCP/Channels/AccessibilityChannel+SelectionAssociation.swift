@@ -3635,15 +3635,17 @@ extension AccessibilityChannel {
             return true
         }
 
-        // A complete, flat, one-to-one order corroborated by the selected
+        // A complete, one-to-one order corroborated by the selected
         // pair. Never use partial matches to fill holes in a challenged walk.
-        func orderedPairs(_ population: SessionPopulationObservation.FreshPopulation) -> [Pair]? {
+        func orderedPairs(_ population: SessionPopulationObservation.FreshPopulation, allowingStacks: Bool = false) -> [Pair]? {
             guard population.mixerPresentation?.mode == "tracks", let tracks = population.tracks,
-                  population.fileTrackCount == tracks.count, population.trackGap == nil,
+                  population.fileTrackCount == tracks.count || (allowingStacks && population.savedDepths?.count == tracks.count),
+                  population.trackGap == nil,
                   let rows = population.strips, rows.count >= tracks.count,
                   rows.allSatisfy({ $0.name?.isEmpty == false }),
                   tracks.indices.allSatisfy({ i in
-                      tracks[i].isStackHeader == false && tracks[i].name.utf8.elementsEqual((rows[i].name ?? "").utf8)
+                      (tracks[i].isStackHeader == false || (allowingStacks && population.savedDepths != nil))
+                          && tracks[i].name.utf8.elementsEqual((rows[i].name ?? "").utf8)
                   }), let pairs = reportPairs(population, ordered: true), pairs.count == tracks.count else { return nil }
             return pairs.map { Pair(track: $0.track, strip: $0.strip, source: "held_unique_order_selected_child") }
         }

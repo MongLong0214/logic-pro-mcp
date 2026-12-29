@@ -135,6 +135,13 @@ def folder(it, results):
     with project(it, source, "Point"):
         rows, *_ = observe(it, "folder-with-point")
         points = lanes(it, rows[0])
+        before = data(it.copy)
+        visible = it.read_tracks()
+        reply, refused = it.call("tracks.stack", dict(action="add", stack_index=0, indices=[len(visible)-1],
+                                                      confirmed=True, save=True))
+        require(refused and reply.get("error") == "unsupported_state" and reply.get("reason") == "folder_automation"
+                and reply.get("write_attempted") is False and data(it.copy) == before and not document(it)
+                and it.read_tracks() == visible and lanes(it, rows[0]) == points, "automation refusal or custody failed")
         require(initial == {} and rows[0]["uuid"] == header["uuid"] and points and
                 any(p[0] == 42240 for p in points.get((0x50, 7), [])), "folder point not found")
 

@@ -457,8 +457,8 @@ import Testing
         let id = try #require(UUID(uuidString: result["folder_receipt"] as? String ?? ""))
         #expect(!TrackStackEngine.flatten(logic, index: 0, compensating: UUID()).isSuccess)
         let restored = TrackStackEngine.flatten(logic, index: 0, compensating: id)
-        if contiguous { #expect(restored.isSuccess) } else { #expect(!restored.isSuccess) }
-        if contiguous { #expect(logic.visible.map(\.name) == ["A", "B", "C"]) }
+        #expect(channelResultIsVerified(restored))
+        #expect(logic.visible.map(\.name) == ["A", "B", "C"])
     }
 
     @Test(arguments: [true, false])
@@ -758,6 +758,47 @@ import Testing
     }
 
     // MARK: Review #1734 blockers
+
+    @Test func automationBelongsToTheHeaderAlone() throws {
+        typealias Fixture = Issue884OfflineTimelineTests
+        let data = try Fixture.project(Fixture.fader(42240, 70))
+        let automated = try #require(TrackStackEngine.folderHasPoints(data, channel: "Audio 1"))
+        #expect(automated)
+        let clean = try Fixture.project()
+        let empty = try #require(TrackStackEngine.folderHasPoints(clean, channel: "Audio 1"))
+        #expect(!empty)
+        #expect(TrackStackEngine.folderHasPoints(clean, channel: "missing") == nil)
+    }
+
+    @Test func changedFolderApprovalVetoesFlatten() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let result = TrackStackEngine.flatten(logic, index: 0, approving: { _ in false })
+        #expect(Self.json(result)["reason"] as? String == "folder_changed")
+        #expect(logic.visible.map(\.name) == ["Sub 1", "C"])
+    }
+
+    @Test func failedReplacementRestoresOriginalAfterPasses() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let structure = try TrackStackEngine.readStructure(logic).get()
+        let change = try #require(TrackStackEngine.folderChange(in: structure, header: 0, positions: [4],
+            adding: true, stopped: true, color: 45, automation: .read, hasPoints: false))
+        #expect(channelResultIsVerified(TrackStackEngine.flatten(logic, index: 0)))
+        let flat = try #require(logic.rows())
+        #expect(channelResultIsVerified(TrackStackEngine.move(logic, from: flat, to: [0, 1, 3, 2])))
+        logic.mixerSelects = false
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1, 2]).isSuccess)
+        logic.mixerSelects = true
+        let current = try #require(logic.rows())
+        let restored = change.original.compactMap { change.order.firstIndex(of: $0) }
+        #expect(channelResultIsVerified(TrackStackEngine.move(logic, from: current, to: restored)))
+        logic.createdName = change.header.name
+        #expect(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])))
+        let after = try TrackStackEngine.readStructure(logic).get()
+        #expect(after.entries.map { $0.row.name } == structure.entries.map { $0.row.name })
+        #expect(after.stacks == structure.stacks)
+    }
 
     @Test func membershipOrderAndRollback() throws {
         let logic = FakeLogic(["X", "A", "B", "C", "D"])

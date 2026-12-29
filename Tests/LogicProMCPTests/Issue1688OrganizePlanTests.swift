@@ -6,6 +6,63 @@ import MCP
 
 @Suite("Issue1688 organize dry-run plan")
 struct Issue1688OrganizePlanTests {
+    @Test func groupPreferences() throws {
+        let options = try OfflineOrganize.parseOptions(["group_order": .array([.string("drums")]),
+            "group_colors": .object(["vocals": .int(11), "other": .int(96), "drums": .string("yellow")])])
+        let overrides = try #require(SessionOrganizePlanner.parseOverrides(.array([
+            .object(["target_ref": .string("trk_0"), "color": .int(45)])])))
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p",
+            inputs: [input(0, "Kick"), input(1, "Vox"), input(2, "Take")], overrides: overrides, options: options)
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["color"] as? Int } == [45, 11, 96])
+        #expect(options.groupOrder.prefix(3) == [.drums, .vocals, .bass])
+        for invalid in [Value.int(0), .int(97), .double(1.5)] {
+            #expect(SessionOrganizePlanner.parseOverrides(.array([
+                .object(["target_ref": .string("trk_0"), "color": invalid])])) == nil)
+        }
+    }
+
+    @Test func excludesRequireUniqueKnownReferencesWithoutOverrides() async throws {
+        let fixture = try await Self.labelledInspection()
+        let ref = Value.string(try #require(fixture.refs.first))
+        for list in [[ref, ref], [.string("trk_missing")], [ref]] {
+            let args: [String: Value] = ["snapshot_id": .string(fixture.snapshot), "exclude": .array(list),
+                "overrides": .array(list == [ref] ? [.object(["target_ref": ref, "name": .string("Kick")])] : [])]
+            let result = await FeatureFlags.withAdr002TargetRefForTests(true) {
+                await ProjectDispatcher.handle(command: "organize_plan", params: args, router: ChannelRouter(),
+                    cache: fixture.cache, targetRegistry: fixture.registry)
+            }
+            let answer = try #require(sharedJSONObject(sharedToolText(result)))
+            #expect(answer["error"] as? String == "invalid_params")
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func secondPlanPreservesOldStack(folded: Bool) throws {
+        var member = input(1, "Bass_01.wav")
+        member.inStack = true
+        let header = input(0, "Bass", .unknown, stack: true)
+        let rows = folded ? [header] : [header, member]
+        var plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p", inputs: rows, overrides: [])
+        SessionOrganizePlanner.preview(&plan, changesOnly: true, expires: 60)
+        #expect(plan["execution_mode"] as? String == "no_changes")
+        #expect(plan["apply"] == nil)
+        let changed = try #require(plan["tracks"] as? [[String: Any]])
+        #expect(changed.isEmpty)
+    }
+
+    @Test func memberOnlyReceivesExplicitFields() throws {
+        var member = input(0, "Kick_1.wav")
+        member.inStack = true
+        #expect(SessionOrganizePlanner.excludedReason(member) == "existing_stack_member")
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p", inputs: [member, input(1, "Kick_2")],
+            overrides: [.init(targetRef: "trk_0", group: .drums, name: "Kick")], exclude: ["trk_1"])
+        let steps = try #require(plan["steps"] as? [[String: Any]])
+        #expect(steps.compactMap { $0["kind"] as? String } == ["rename"])
+        let rows = try #require(plan["tracks"] as? [[String: Any]])
+        #expect(rows.last?["excluded"] as? String == "excluded_by_request")
+    }
+
     @Test func temporaryFolderPreview() {
         let inputs = [input(0, "A"), input(1, "B"), input(2, "C"), input(3, "D")]
         var steps: [[String: Any]] = [["kind": "move"]]
@@ -51,8 +108,8 @@ struct Issue1688OrganizePlanTests {
         blocked[1]["members"] = ["trk_0", "trk_2"]
         let arbitrary = SessionOrganizePlanner.nativeLayout(steps: &blocked, inputs: tracks,
             desired: ["trk_2", "trk_1", "trk_0"], summing: summing)
-        #expect(arbitrary.actions.isEmpty)
-        #expect(blocked[1]["reason"] as? String == "deferred_969_noncontiguous_members")
+        #expect(arbitrary.actions.count == 1)
+        #expect(arbitrary.order == ["trk_0", "trk_2", "trk_1"])
     }
 
     @Test func headerNameChangesApprovalDigest() throws {
@@ -341,17 +398,16 @@ struct Issue1688OrganizePlanTests {
         #expect(plan["planned_order"] as? [String] == ["trk_3", "trk_1", "trk_2", "trk_4", "trk_0"])
     }
 
-    @Test("a stack header or unread stack state withholds every move")
-    func stacksWithholdMoves() {
-        for stack in [true, nil] as [Bool?] {
-            let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: nil,
-                inputs: [input(0, "Bass"), input(1, "Vox"), input(2, "Group", stack: stack)], overrides: [])
-            let steps = plan["steps"] as? [[String: Any]] ?? []
-            #expect(!steps.contains { $0["kind"] as? String == "move" })
-            #expect(plan["moves_withheld"] is String)
-            let actual = replay(["trk_0", "trk_1"], steps)
-            #expect(plan["planned_order"] as? [String] == actual)
-        }
+    @Test func gathersAroundPreservedRows() throws {
+        let inputs = [input(0, "Kick"), input(1, "Vocals", .unknown, stack: true), input(2, "Return", .aux),
+                      input(3, "Mystery", .unknown), input(4, "Snare"), input(5, "Vox"), input(6, "Vox 2")]
+        let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "p", inputs: inputs, overrides: [])
+        var steps = try #require(plan["steps"] as? [[String: Any]])
+        let layout = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs,
+            desired: try #require(plan["planned_order"] as? [String]), summing: false)
+        #expect(layout.order == ["trk_0", "trk_4", "trk_1", "trk_2", "trk_3", "trk_5", "trk_6"])
+        #expect(layout.actions.compactMap { $0.objectValue?["name"]?.stringValue } == ["Drums"])
+        #expect(SessionOrganizePlanner.excludedReason(inputs[1]) == "stack_header_preserved")
     }
 
     @Test func overridesCannotGrantEligibility() throws {
@@ -904,12 +960,12 @@ struct Issue1688OrganizePlanTests {
         #expect(!wrote)
     }
 
-    @Test func namingRefusalIdentifiesTheBlockedTrack() throws {
+    @Test func unknownTypeLeavesPeersEligible() throws {
         let plan = SessionOrganizePlanner.plan(snapshotID: "s", projectRef: "project",
             inputs: [input(0, "Kick_01.wav"), input(1, "Track 2", .unknown)], overrides: [])
-        let reason = try #require(SessionOrganizePlanner.namingFailure(plan))
-        #expect(reason.contains("Track 2"))
-        #expect(reason.contains("track_type_unverified"))
+        #expect(SessionOrganizePlanner.namingFailure(plan) == nil)
+        let rows = try #require(plan["tracks"] as? [[String: Any]])
+        #expect(rows.last?["excluded"] as? String == "track_type_unverified")
     }
 
     @Test func savedTypesUseTheJoinedChannelInsteadOfDisplayNames() throws {

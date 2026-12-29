@@ -503,12 +503,12 @@ extension OperationRegistry {
                 "confirmed": .unconstrained("read only after expected_order resolves to live tracks"),
             ], required: [["criterion"], ["expected_order"]]),
             "tracks.stack": .init(params: [
-                "action": .enforced(.string, .string("read"), allowed: ["read", "create", "flatten", "move"]),
+                "action": .enforced(.string, .string("read"), allowed: ["read", "create", "flatten", "move", "add", "remove"]),
                 "name": .enforced(.string, .string("Vocals")),
                 "after_index": index(0), "confirmed": .enforced(.boolean, .bool(true)),
                 "kind": .enforced(.string, .string("folder"), allowed: ["folder", "summing"]),
                 "indices": .enforced(.array, .array([.int(0), .int(1)])),
-                "stack_index": index(0),
+                "stack_index": index(0), "save": .enforced(.boolean, .bool(true)),
             ], required: [["action"]]),
 
             // logic_system
@@ -701,6 +701,9 @@ extension OperationRegistry {
                 "snapshot_id": .enforced(.string, .string("snap_probe")),
                 "path": .unconstrained("an absolute .logicx path of a closed project; instead of snapshot_id", sample: .string("/tmp/lpm-1688.logicx")),
                 "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides, with path by OfflineOrganize.parseOptions"),
+                "group_colors": .unconstrained("group names to palette names or indices 1-96"),
+                "group_order": .unconstrained("unique groups except other, in order"),
+                "exclude": .unconstrained("up to 256 unique track references or, with path, channel labels"),
                 "order": .unconstrained("with path: channel labels in the wanted order"),
                 "steps": .unconstrained("any of name, color, order, stack; all when left out"),
                 "stack_type": .unconstrained("folder (default) or summing"),
