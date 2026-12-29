@@ -15,6 +15,10 @@ struct RegionEditCommandTests {
         var clipboard = 0
         let regionClipboard = AccessibilityChannel.RegionClipboard()
 
+        func selectTrack(_ track: Int) {
+            for row in 0..<2 { b.setAttribute(b.element(10 + row), kAXSelectedAttribute, row == track) }
+        }
+
         func playhead(_ bar: Int, beat: Int = 1) {
             let display = b.element(601)
             b.setAttribute(display, kAXRoleAttribute, kAXGroupRole)
@@ -225,7 +229,7 @@ struct RegionEditCommandTests {
         ]
         for (command, selected, effect) in effects {
             let p = project(selected: selected); p.effect = { _ in effect(p) }
-            if command == .paste { p.playhead(12) }
+            if command == .paste { p.playhead(12); p.selectTrack(0) }
             if command == .split { p.playhead(3) }
             let reply = await p.run(command)
             #expect(reply["state"] as? String == "A", "\(command): \(reply)")
@@ -257,6 +261,7 @@ struct RegionEditCommandTests {
                 #expect(copy["state"] as? String == "A")
             }
             let at = command == .split ? 3 : 17
+            p.selectTrack(0)
             if fault != "unread" { p.playhead(at, beat: fault == "beat" ? 2 : 1) }
             if fault == "beat", command == .duplicate || command == .join { continue }
             let shift = fault == "wrong_start" ? 1 : 0
@@ -305,15 +310,32 @@ struct RegionEditCommandTests {
         else { #expect(reply["reason"] as? String == "readback_mismatch") }
     }
 
-    @Test func repeatingSeveralRegionsAwaitsMeasurement() async {
+    /// Logic 13.0.1: one region is pasted on the selected track, not on the one it was copied from.
+    @Test(arguments: [1, 0, nil] as [Int?])
+    func oneRegionIsPastedOnTheSelectedTrack(_ lands: Int?) async {
+        let p = Project(regions: [("Piano", 0, 1, 2, true), ("Bass", 1, 4, 5, false)])
+        p.effect = { _ in p.clipboard += 1 }
+        #expect(await p.run(.copy)["state"] as? String == "A")
+        p.playhead(17)
+        if lands != nil { p.selectTrack(1) }
+        p.effect = { _ in p.regions.append(p.make("Piano", lands ?? 1, 17, 18, true)) }
+        let reply = await p.run(.paste)
+        #expect(reply["state"] as? String == (lands == 1 ? "A" : "B"))
+        if lands != 1 {
+            #expect(reply["reason"] as? String == (lands == nil ? "readback_unavailable" : "readback_mismatch"))
+        }
+    }
+
+    /// Logic 13.0.1: Repeat Once moves every copy by the length of the whole selection.
+    @Test(arguments: [0, 1])
+    func repeatingSeveralRegionsKeepsTheirDistance(_ off: Int) async {
         let p = Project(regions: [("Piano", 0, 1, 2, true), ("Bass", 1, 4, 5, true)])
         p.effect = { _ in
             p.regions.append(p.make("Piano", 0, 5, 6, true))
-            p.regions.append(p.make("Bass", 1, 8, 9, true))
+            p.regions.append(p.make("Bass", 1, 8 + off, 9 + off, true))
         }
         let reply = await p.run(.duplicate)
-        #expect(reply["state"] as? String == "B")
-        #expect(reply["reason"] as? String == "readback_unavailable")
+        #expect(reply["state"] as? String == (off == 0 ? "A" : "B"))
     }
 
     /// A copy on a track that had no selected region is not what Repeat makes.
