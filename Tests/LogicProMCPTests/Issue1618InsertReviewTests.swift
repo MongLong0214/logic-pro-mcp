@@ -463,7 +463,8 @@ struct Issue1618InsertReviewTests {
         let f = Fixture(rows: three + [.occupied("Gain"), .trailing(11)], host: ("13.0.1", "7801.111.1"))
         let r = await remove(f, slot: 3, expected: "Gain", pressing: three + (shown ? [.trailing(11)] : []))
         #expect(r["state"] as? String == (shown ? "A" : "B"), "\(r)")
-        #expect(r["preexisting_slots_unchanged"] as? Bool == shown)
+        let unchanged = try #require(r["preexisting_slots_unchanged"] as? Bool)
+        if shown { #expect(unchanged) } else { #expect(!unchanged) }
     }
 
     @Test func removeEmptiesTheNamedSlotAndPublishesTheInsertAsItsInverse() async throws {
