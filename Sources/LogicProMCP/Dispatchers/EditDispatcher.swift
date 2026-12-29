@@ -48,10 +48,10 @@ struct EditDispatcher: OperationTraceDispatching {
             move_to_playhead, rename_region, create_region, write_chord, read_chords. \
             Params by command: \
             split -> {} with LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT set, requires Split Learn and one selected MIDI region at a whole bar in that project; \
-            quantize -> { value: String } ("1/4", "1/8", "1/16", etc.); \
+            quantize -> { value: String } ("1/4", "1/8", "1/16", etc.). Bring all selected regions into view. Each changed region takes one Undo. \
             duplicate -> { scope?: "selection" | "all_regions" } defaults to the selection. \
             all_regions requires all tracks and the timeline in view with hidden tracks shown. \
-            Selects all regions if needed, then repeats once. State A requires one verified copy per source; \
+            Selects all regions if needed, then repeats once. A single copy must follow the original at the same length. Several copies return State B. \
             move_to_playhead -> {} moves the SELECTED region to the playhead and verifies it: \
             State A only when the same region (same name, same track) is selected after the move \
             and its start bar landed on the playhead within one bar; State B when the readback is \

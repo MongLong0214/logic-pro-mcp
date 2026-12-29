@@ -8,6 +8,8 @@ import Testing
 final class QuantizeSafetyFixture: @unchecked Sendable {
     let b = FakeAXRuntimeBuilder()
     var runtime: AXLogicProElements.Runtime!
+    var gridsByRegion: [String] = []
+    var blockRestore = false
     var showingMenu = false
     var popupNumber: Int? = 142035
     /// Window lists read after the press that do not show the menu yet.
@@ -141,7 +143,26 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
                 if let failed = failingChildren, CFEqual(failed, element) { return .failure(.init(raw: -25200)) }
                 return nil
             },
-            setAttributeHandler: nil,
+            setAttributeHandler: { [self] element, name, _ in
+                guard name == "AXSelected", !gridsByRegion.isEmpty else { return false }
+                var selected = regions.filter { b.attributeValue($0, "AXSelected") as? Bool == true }
+                if let i = selected.firstIndex(where: { CFEqual($0, element) }) {
+                    selected.remove(at: i)
+                } else {
+                    if blockRestore && leafPresses == 3 { return false }
+                    selected.append(element)
+                }
+                select(selected)
+                if selected.count == 1, let index = regions.firstIndex(where: { CFEqual($0, selected[0]) }) {
+                    let grid = gridsByRegion[index]
+                    b.setAttribute(value, "AXDescription", "퀀타이즈, " + grid)
+                    for item in items {
+                        let marked = b.attributeValue(item, "AXTitle") as? String == grid
+                        b.setAttribute(item, "AXMenuItemMarkChar", marked ? "✓" : "")
+                    }
+                }
+                return true
+            },
             performActionHandler: { [self] element, action in
                 guard action == kAXPressAction as String else { Issue.record("unexpected AX action"); return false }
                 if CFEqual(element, b.element(109_464)) || CFEqual(element, b.element(109_481)) {
@@ -159,6 +180,11 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
                     leafPresses += 1
                     if choiceLands, let title = b.attributeValue(element, kAXTitleAttribute as String) {
                         b.setAttribute(value, "AXDescription", "퀀타이즈, \(title)")
+                        if !gridsByRegion.isEmpty {
+                            for i in regions.indices where b.attributeValue(regions[i], "AXSelected") as? Bool == true {
+                                gridsByRegion[i] = String(describing: title)
+                            }
+                        }
                     }
                     showingMenu = false; b.setChildren(app, []); onChoice?()
                 } else { Issue.record("unexpected AX target") }
@@ -228,6 +254,15 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var currentValue: String? {
         (b.attributeValue(value, "AXDescription") as? String)?.components(separatedBy: ", ").last
     }
+    static func batch() -> QuantizeSafetyFixture {
+        let f = QuantizeSafetyFixture(selected: 3, titles: ["Off", "1/4 Note", "1/8 Note", "1/16 Note"])
+        f.gridsByRegion = ["1/4 Note", "1/8 Note", "Off"]
+        for (i, region) in f.regions.enumerated() {
+            f.b.setAttribute(region, "AXHelp", "Region starts at \(i + 1) bars and ends at \(i + 2) bars, MIDI region.")
+        }
+        return f
+    }
+
     func run(grid: String = "1/16") async -> ChannelResult {
         await AccessibilityChannel.quantizeSelectedRegions(
             params: ["value": grid], runtime: runtime, timing: .immediate,
@@ -430,9 +465,41 @@ struct Issue1094QuantizeSafetyRegressionTests {
         default: f.frame(f.regions[1], x: 2000, y: 100, width: 100, height: 40)
         }
         let result = await f.run()
+        if ["frame", "outside"].contains(kind) {
+            #expect(sharedJSONObject(result.message)?["state"] as? String == "A")
+            #expect(f.leafPresses == 1)
+            return
+        }
         #expect(f.popupPresses == 0); #expect(f.leafPresses == 0); #expect(f.currentValue == "Off")
         try expectQuantizeRefusal(result, written: false)
     }
+
+    @Test(arguments: [1, 2])
+    func everySelectedRegionMustIntersectWindow(count: Int) async throws {
+        let f = QuantizeSafetyFixture(selected: count)
+        f.frame(f.regions[count - 1], x: 1200, y: 100, width: 100, height: 40)
+        let result = await f.run()
+        try expectQuantizeRefusal(result, written: false, reason: "selected_region_out_of_view")
+        #expect(sharedJSONObject(result.message)?["error"] as? String == "unsupported_state")
+        #expect(f.b.allActionCalls.isEmpty)
+    }
+
+    @Test func selectedRegionLeavingViewWhileMenuOpensStopsTheChoice() async throws {
+        let f = QuantizeSafetyFixture()
+        f.onOpen = { f.frame(f.regions[0], x: 1100, y: 100, width: 50, height: 20) }
+        let result = await f.run()
+        try expectQuantizeRefusal(result, written: true, reason: "target_changed")
+        #expect(f.leafPresses == 0)
+    }
+
+    @Test func selectedRegionCanExtendPastWindow() async {
+        let f = QuantizeSafetyFixture()
+        f.frame(f.regions[0], x: 950, y: 100, width: 2000, height: 40)
+        let result = await f.run()
+        #expect(result.isSuccess)
+        #expect(f.leafPresses == 1)
+    }
+
     @Test(arguments: ["before", "open", "choice", "cleanup"])
     func sameCountSelectionReplacementNeverCertifiesOriginalTarget(_ stage: String) async throws {
         let f = QuantizeSafetyFixture()
@@ -517,11 +584,61 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.popupPresses == 0); #expect(f.leafPresses == 0); #expect(f.cleanups == 0); #expect(f.currentValue == "Off")
         try expectQuantizeRefusal(result, written: false)
     }
-    @Test func mixedRegionReadbackIsUnproved() async throws {
+    @Test func incompleteBatchRefusesBeforeSelectionChanges() async throws {
         let f = QuantizeSafetyFixture(selected: 2)
         let result = await f.run()
-        try expectQuantizeRefusal(result, written: false, reason: "single_region_required")
+        try expectQuantizeRefusal(result, written: false, reason: "selection_incomplete")
         #expect(f.b.allActionCalls.isEmpty)
+    }
+
+    @Test func batchWithoutAGridWriteReturnsCAndRestoresSelection() async throws {
+        let f = QuantizeSafetyFixture.batch()
+        f.b.setAttribute(f.value, "AXEnabled", false)
+        let result = await f.run()
+        try expectQuantizeRefusal(result, written: false)
+        let obj = try #require(sharedJSONObject(result.message))
+        #expect(obj["region_selection"] as? String == "restored")
+        #expect(f.popupPresses == 0)
+    }
+
+    @Test func batchDeadlineAfterOneChoiceRestoresWithoutOpeningAnotherMenu() async throws {
+        let f = QuantizeSafetyFixture.batch()
+        let expired = SagaAbandonFlag()
+        let context = OperationTraceContext(mutationGateAcquired: true,
+            menuChoiceRefusal: { _, _ in expired.value ? .operationTimeout : nil })
+        f.onChoice = { expired.set(true) }
+        let result = await OperationTraceContext.$current.withValue(context) { await f.run() }
+        let obj = try #require(sharedJSONObject(result.message))
+        #expect(obj["state"] as? String == "B")
+        #expect(obj["region_selection"] as? String == "restored")
+        #expect(f.popupPresses == 1)
+    }
+
+    @Test(arguments: ["all", "already", "second", "restore"])
+    func batchReadsEachGridAndRestoresSelection(_ mode: String) async throws {
+        let f = QuantizeSafetyFixture.batch()
+        if mode == "already" { f.gridsByRegion[1] = "1/16 Note" }
+        if mode == "second" { f.onOpen = { f.choiceLands = f.popupPresses != 2 } }
+        f.blockRestore = mode == "restore"
+        let before = f.gridsByRegion
+        let result = await f.run()
+        let obj = try #require(sharedJSONObject(result.message))
+        let rows = try #require(obj["regions"] as? [[String: Any]])
+        try #require(rows.count == 3)
+        #expect(obj["state"] as? String == (["second", "restore"].contains(mode) ? "B" : "A"))
+        #expect(obj["region_selection"] as? String == (mode == "restore" ? "not_restored" : "restored"))
+        #expect(obj["quantize_popup_window"] as? Int == f.popupNumber)
+        if mode == "second" {
+            #expect(rows[1]["error"] as? String == "grid_readback_mismatch")
+            let skipped = try #require(rows[2]["not_attempted"] as? Bool)
+            #expect(skipped)
+            #expect(f.gridsByRegion == ["1/16 Note", "1/8 Note", "Off"])
+        } else {
+            #expect(rows.compactMap { $0["before"] as? String } == before)
+            #expect(rows.compactMap { $0["after"] as? String } == Array(repeating: "1/16 Note", count: 3))
+            #expect(rows.compactMap { $0["changed"] as? Bool } == [true, mode != "already", true])
+        }
+        #expect(f.leafPresses == (["second", "already"].contains(mode) ? 2 : 3))
     }
 
     @Test(arguments: ["window", "focus", "section", "alias"])
