@@ -104,6 +104,14 @@ def takeover(it, check, mode):
         require(other.read_tracks_selected() == [0], other.read_tracks_selected())
         other.call("mixer.bank", {"direction": "left"})
         connected(other, "MCU")
+        # How long does Logic take to show itself on the ports of a new owner?
+        began = time.monotonic()
+        while time.monotonic() - began < 30:
+            body, refused = other.call("mixer.bank", {"direction": "left"})
+            if body.get("state") != "C":
+                break
+            time.sleep(1)
+        it.note(surface_after_seconds=round(time.monotonic() - began, 1), mode=mode, state=body.get("state"), error=body.get("error"))
         mark = len(other.read_surface_out())
         body, refused = other.call("mixer.bank", {"direction": "right"})
         time.sleep(.3)
