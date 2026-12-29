@@ -95,8 +95,9 @@ def takeover(it, check, mode):
                   and all(ports.count(f"LogicProMCP-{p}-Internal") == 1 for p in ("MIDI", "KeyCmd", "Scripter")),
                   (body, other.read_midi_in(), ports))
         require(owner_surface, "first server never published the control surface")
-        # A bank move needs a second bank. Never run control-surface setup.
-        while len(other.read_tracks()) < 10:
+        # A bank move needs a whole second bank: with fewer strips Logic slides the row by less than eight, and the
+        # server can't tell that from no move (State B, 12-30). Never run control-surface setup.
+        while len(other.read_tracks()) < 18:
             count = len(other.read_tracks())
             other.call("tracks.create_audio")
             require(len(other.read_tracks()) == count + 1, "cannot prepare second bank")
