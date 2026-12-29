@@ -40,7 +40,11 @@ extension SetupDoctor {
             if permissions.accessibility, let pid = ProcessUtils.logicProPID() { reads.start(pid) }
             var report = generate(arguments: arguments, permissionStatus: permissions, approvals: approvals,
                                   runtime: runtime, manualStoreHealth: health, client: client)
-            report.snapshot?.apply(reads.finish())
+            let measured = reads.finish()
+            report.snapshot?.apply(measured)
+            if measured["Application"]?.outcome == .readable {
+                report.snapshot?.environment(accessibility: permissions.accessibility)
+            }
             report.snapshot?.diagnose(report.checks, intended: optionValue("--client", in: arguments))
             return report
         }
@@ -176,6 +180,7 @@ extension DoctorSnapshot {
             observations[name] = reading.description
             if reading.outcome == .readable && name != "Application" { readable.append(name) }
         }
+        if reads["Windows"]?.outcome == .absent { observations["Project"] = "no windows" }
         if let app = reads["Application"], app.outcome == .readable {
             notes.insert(app.ms >= 1000 ? "Logic answered slowly (\(app.ms) ms)." : "Logic answered in \(app.ms) ms.", at: 0)
         }

@@ -29,6 +29,9 @@ extension DoctorSnapshot {
             return ("stale", issue, "Quit \(app) completely and reopen it.")
         }
         if failed("logic.installation") { return ("install", "I couldn’t find Logic Pro.", "Check that Logic Pro is installed in Applications.") }
+        if observations["Project"] == "no windows" {
+            return ("no-project", "Logic is open without a project.", "Open one, then ask again.")
+        }
         if failed("logic.application_state") {
             let stopped = checks.first { $0.id == "logic.application_state" }?.evidence["running"] == "false"
             return stopped ? ("stopped", "Logic Pro isn’t running.", "Open Logic Pro and a project, then run this check again.")
@@ -54,6 +57,16 @@ extension DoctorSnapshot {
         }
         if failed("logic.blocking_dialog") {
             return ("dialog", "A dialog is open in Logic.", "Review the dialog in Logic before trying again.")
+        }
+        if observations["Text focus"] == "yes" {
+            return ("text", "A text field in Logic has the keyboard.", "Finish editing before sending key commands.")
+        }
+        if observations["Secure keyboard entry"] == "on" {
+            return ("secure", "Secure keyboard entry is on.", "Finish secure input before using key commands.")
+        }
+        if observations["Frontmost"] == "Logic", observations["Keyboard window"] == "another app" {
+            let why = observations["Overlap"] == "yes" ? "Another app’s window covers Logic." : "Another app has the keyboard."
+            return ("cover", why, "Bring the Logic project window forward before sending key commands.")
         }
         if observations["Track headers"]?.hasPrefix("unknown") == true {
             return ("headers", "I couldn’t read track headers in this view.", "Show the Tracks area and check again. If it persists, " + report)

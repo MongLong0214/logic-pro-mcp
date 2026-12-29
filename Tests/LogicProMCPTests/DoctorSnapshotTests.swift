@@ -65,3 +65,14 @@ import Testing
     #expect(DoctorRegistrations.codex("mcp_servers = { logic = {} }") == nil)
     #expect(DoctorRegistrations.codex("[mcp_servers.logic-pro-mcp]\ncommand = \"sh\"") == nil)
 }
+
+@Test func doctorWindowPrivacyAndLayout() {
+    #expect(DoctorSnapshot.language("es-ES") == "es")
+    #expect(DoctorSnapshot.layout("secret") == "other")
+    var snapshot = DoctorSnapshot(observations: ["Frontmost": "Logic", "Keyboard window": "another app", "Overlap": "yes"])
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause == "cover")
+    snapshot.observations["Frontmost"] = "another app"
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause != "cover")
+}
