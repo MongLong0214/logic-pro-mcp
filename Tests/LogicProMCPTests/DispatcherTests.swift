@@ -430,8 +430,9 @@ private func liveTransportJSON(
     isRecording: Bool,
     position: String = "1.1.1.1"
 ) -> String {
-    """
-    {"isPlaying":\(isPlaying),"isRecording":\(isRecording),"tempo":120.0,"position":"\(position)","timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":false,"isMetronomeEnabled":false,"lastUpdated":"2026-06-19T02:17:42.000Z"}
+    let components = TransportPositionComponent.allCases.map { "\"\($0.rawValue)\"" }.joined(separator: ",")
+    return """
+    {"isPlaying":\(isPlaying),"isRecording":\(isRecording),"tempo":120.0,"position":"\(position)","positionReadback":{"value":"\(position)","observedComponents":[\(components)]},"timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":false,"isMetronomeEnabled":false,"lastUpdated":"2026-06-19T02:17:42.000Z"}
     """
 }
 
