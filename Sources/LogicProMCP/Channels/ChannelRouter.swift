@@ -956,6 +956,8 @@ actor ChannelRouter {
                 report[id] = .unavailable("MIDI endpoint startup is deferred until routed demand")
             } else if let failure = midiGroupStartFailures[id] {
                 report[id] = .unavailable("Deferred MIDI endpoint startup failed: \(failure)")
+            } else if let ax = channel as? AccessibilityChannel {
+                report[id] = await ax.connectionHealth(probe: true)
             } else {
                 report[id] = await channel.healthCheck()
             }

@@ -29,8 +29,13 @@ extension AccessibilityChannel {
     }
 
     static func defaultGetTransportState(runtime: AXLogicProElements.Runtime = .production) -> ChannelResult {
-        // #1565 review: after cancellation no walker below makes another native request.
-        let runtime = runtime.stoppingWhenCancelled()
+        let failures = AXHelpers.ReadFailures()
+        let result = readTransportBar(runtime: runtime.stoppingOnSilence(failures))
+        guard failures.unanswered, !Task.isCancelled else { return result }
+        return .error(HonestContract.encodeStateC(error: .axUnresponsive, hint: DialogGate.unansweredHint()))
+    }
+
+    private static func readTransportBar(runtime: AXLogicProElements.Runtime) -> ChannelResult {
         if let cancelled = transportReadCancellation(operation: "transport.get_state") { return cancelled }
         // ONE resolution of the bar, and ONE collection of its checkboxes, for all four reads.
         //

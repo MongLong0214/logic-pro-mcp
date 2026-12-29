@@ -138,6 +138,10 @@ If `install.share_dir=warn`, packaged helper assets are missing from the resolve
 
 ## Logic Pro State
 
+### `ax_unresponsive`
+
+Two Accessibility requests each took at least one second and returned `cannotComplete` without an intervening answer. Wait for Logic to finish loading or bouncing and check for a modal dialog. Retry when `safe_to_retry` is true. If this persists while Logic is idle, check the app named in the hint under System Settings → Privacy & Security → Accessibility (System & App Protection Override on macOS 27.3 and later).
+
 ### Health says Logic is not ready
 
 Doctor reports a stopped application, missing visible project window, or measured blocking dialog
