@@ -9,7 +9,14 @@ import traceback
 import recipe_runner as runner
 
 
-def run(args, operations):
+# A dirty quit must own the process. Never insert these into a table batch.
+QUIT = [dict(op="project.quit", case="saving_" + choice, gate=False, apart=True,
+             params=dict(confirmed=True, saving=choice), refuse=dict(params=dict(confirmed=True)),
+             read="reopened_mutes", expect={"is": muted}, undo=[])
+        for choice, muted in (("yes", [0]), ("no", []))]
+
+
+def run(args, operations, probe_rows=None):
     outcomes = {}
     try:
         args.out.mkdir(parents=True, exist_ok=False)
@@ -17,14 +24,17 @@ def run(args, operations):
             opts = argparse.Namespace(binary=args.binary, out=tmp, only=",".join(operations),
                                       release=False, typing=False, behind=False, limit=460)
             with contextlib.redirect_stdout(log), contextlib.redirect_stderr(log):
-                runner.live(opts)
+                if probe_rows is None:
+                    runner.live(opts)
+                else:
+                    runner.live(opts, probe_rows=probe_rows)
             for name in ("records.jsonl", "results.json", "server.stderr"):
                 path = Path(tmp) / name
                 if path.exists():
                     path.rename(args.out / name)
         report = runner.read_result(args.out / "results.json")
         due = [runner.row_key(row) for row in runner.select_rows(
-            runner.read_table()["recipes"], ",".join(operations), False, report["locale"])]
+            probe_rows if probe_rows is not None else runner.read_table()["recipes"], ",".join(operations), False, report["locale"])]
         if (report["complete"] is not True or report["locale"] not in runner.LOCALES
                 or report["sha256"] != runner.sha256(args.binary) or "error" in report
                 or report["selected"] != due):
@@ -88,8 +98,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--batch", type=int, choices=range(1, len(batches()) + 1), default=1)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--quit", action="store_true", help="dirty quit, native restart and readback for each saving choice")
+    mode.add_argument("--batch", type=int, choices=range(1, len(batches()) + 1), default=1)
     args = parser.parse_args()
+    if args.quit:
+        raise SystemExit(run(args, list(map(runner.row_key, QUIT)), QUIT))
     for op in outstanding():
         print(f"OUTSTANDING {op} missing live recipe")
     raise SystemExit(run(args, batches()[args.batch - 1]))

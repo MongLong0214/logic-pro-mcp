@@ -897,7 +897,7 @@ def missing_reader(row):
             return name
 
 
-# Only read-only predecessors with identical preparation and teardown.
+# Read-only predecessors with identical preparation and teardown.
 # The bound event reader goes first. The selected reader clears selection for its refusal.
 # Bus 5 input, send and receipt-based return allocation are three distinct fixtures.
 SHARED_NEXT = {
@@ -909,6 +909,12 @@ SHARED_NEXT = {
 
 
 def can_share(row, following):
+    # These two writers must first prove the inverse and unchanged refusal.
+    if following and (row["read"], following["read"]) in (
+            ("step_editor_visible", "score_visible"), ("return_volume", "return_pan")):
+        return (row.get("state") in ("region", "return_made") and bool(row["undo"]) and
+                all(row.get(k) == following.get(k) for k in ("state", "clean", "page"))
+                and "state" not in row["refuse"] and not missing_reader(following))
     return (following is not None and SHARED_NEXT.get(row["op"]) == following["op"]
             and row.get("state") in ("sequence", "event_sequence", "send") and row.get("clean")
             and all(row.get(k) == following.get(k) for k in ("state", "clean", "page"))
@@ -1604,8 +1610,13 @@ class Live:
                    for w in windows)
 
     def read_automation_visible(self):
-        """The header rows carry more elements while automation is shown."""
-        return len(list(self.ax.walk(self.headers()[0], 4)))
+        # LB-138. The help tag may include the current shortcut.
+        _, labels = self.L.label("tracksAutomationButtonHelp")
+        prefixes = tuple(x.casefold() for x in labels)
+        button, = [e for e, _ in self.ax.walk(self.window(), 5)
+                   if self.get(e, "AXRole") == "AXCheckBox" and self.get(e, "AXSubrole") == "AXSegment"
+                   and (self.get(e, "AXHelp") or "").casefold().startswith(prefixes)]
+        return checkbox(self.get(button, "AXValue"))
 
     def read_playing(self):
         return bool(self.get(self.pane("play"), "AXValue"))
@@ -2245,7 +2256,15 @@ RunLoop.main.run()
     def track_field(self, index, field):
         return self.resource("logic://tracks")["data"][index][field]
 
-    def prepare_korean(self):
+    def stop(self, number, _):
+        reason = f"stopped by signal {number}"
+        if vars(self).get("restoring_source"):
+            self.pending_stop = reason
+            return
+        raise SystemExit(reason)
+
+    @contextmanager
+    def korean_input(self):
         if str(HERE.parent) not in sys.path:
             sys.path.insert(0, str(HERE.parent))
         source = self.input_source = self.L.Source()
@@ -2259,9 +2278,18 @@ RunLoop.main.run()
             if wait_for(source.current, lambda v: v == target, 2) != target:
                 raise RuntimeError(f"cannot select input source {target}")
 
-        self.adjustments.callback(select, old)
         self.names["korean"] = self.L.KOREAN_2SET
-        select(self.L.KOREAN_2SET)
+        try:
+            select(self.L.KOREAN_2SET)
+            yield
+        finally:
+            self.restoring_source = True
+            try:
+                select(old)
+            finally:
+                self.restoring_source = False
+            if vars(self).get("pending_stop"):
+                raise SystemExit(self.pending_stop)
 
     def read_korean_mute(self):
         return [checkbox(self.get(self.mute_box(1), "AXValue")), self.input_source.current()]
@@ -2956,6 +2984,7 @@ RunLoop.main.run()
                 raise RuntimeError("expected only the second project")
 
         open_second()
+        self.apart = False  # Both snapshots have an Arrange window, even for quit.
         initial = self.whole()
         if self.read_mutes():
             raise RuntimeError("expected unmuted fixture")
@@ -3565,7 +3594,12 @@ RunLoop.main.run()
             self.bring("com.apple.logic10")
         self.apart = r.get("apart", False)   # a row about documents: there may be no project window to compare
         if r["read"] == "reopened_mutes":
-            return self.saving_row(r)
+            try:
+                return self.saving_row(r)
+            finally:
+                # A broken reply can still mean that Logic exited. Restart before AX cleanup.
+                if r["op"] == "project.quit" and not self.read_logic_running():
+                    self.recover()
         if r["op"] == "project.open":
             self.pinned_document = str(self.copy.resolve())
         if r.get("page"):
@@ -3698,11 +3732,11 @@ RunLoop.main.run()
             self.prepare_tempo_event()
         if what in ("saved_colors", "tempo_events", "tempo_mode"):
             self.names["saved_inverse"] = fill(r["undo"][0]["params"], self.names)
-        if r.get("case") == "2set":
-            self.prepare_korean()
         if what in ("return_volume", "return_pan", "stereo_volume"):
-            if what.startswith("return_") and not aux_added(clean, self.read_aux_setup()):
-                raise RuntimeError("unproved return allocation")
+            if what.startswith("return_"):
+                allocation = self.read_aux_setup()
+                if not aux_added(clean, allocation) or (shared is not None and allocation != witness):
+                    raise RuntimeError("unproved return allocation")
             self.names["trackmix"] = self.mix_name(what == "stereo_volume")
             self.names["mix_target"] = lambda: self.reference("mix", require_header=False)
         template = r.get("params", {})
@@ -4011,6 +4045,12 @@ RunLoop.main.run()
                 and (r["state"] != "send" or all(current[k] == start_view[k] for k in ("tracks", "regions")))):
             if r["state"] in ("sequence", "event_sequence"):
                 witness = after  # parsed SMF, compared to a fresh export on entry
+            elif r["state"] == "region":
+                witness = None  # prepared_view includes the selected region
+            elif r["state"] == "return_made":
+                witness = self.read_aux_setup()
+                if witness != allocation:
+                    raise RuntimeError("return changed after inverse")
             else:
                 witness = self.read(r["clean"])
                 if witness != [[{"kind": "stereo_output"}, False]]:
@@ -4353,7 +4393,11 @@ def run_rows(it, rows, states, results):
                 it.recover()
             if (op in OSC_ROWS) != vars(it).get("surface_on", False):
                 it.switch_surface(op in OSC_ROWS)
-            wrong, lost, before, after = it.row(row, states)
+            if row.get("case") == "2set":
+                with it.korean_input():
+                    wrong, lost, before, after = it.row(row, states)
+            else:
+                wrong, lost, before, after = it.row(row, states)
         except Exception as error:
             source = traceback.extract_tb(error.__traceback__)[-1]
             window = it.window_evidence()
@@ -4399,12 +4443,13 @@ def run_rows(it, rows, states, results):
     return True
 
 
-def live(args):
+def live(args, *, probe_rows=None):
     try:
         table = read_table()
         if not isinstance(table["states"], dict) or not isinstance(table["recipes"], list):
             raise ValueError("invalid recipe table")
-        rows = select_rows(table["recipes"], args.only, args.release, getattr(args, "locale", None))
+        candidates = table["recipes"] if probe_rows is None else probe_rows
+        rows = select_rows(candidates, args.only, args.release, getattr(args, "locale", None))
         resume = getattr(args, "resume", None)
         resumed_parser = resume is not None and any(parser_only(row) for row in rows)
         if resume is not None and args.release:
@@ -4489,10 +4534,8 @@ def release_fixture(it):
 def session(args, out, rows, states, report):
     it, copy = Live(args.binary, out, args.behind or args.typing, args.typing), out / "Recipes.logicx"
 
-    def stop(number, _):
-        raise SystemExit(f"stopped by signal {number}")
     for number in (signal.SIGALRM, signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(number, stop)
+        signal.signal(number, it.stop)
     signal.alarm(args.limit)
     opened = False
     count = ["osascript", "-e", 'if application "Logic Pro" is not running then return 0',

@@ -361,8 +361,6 @@ enum QualificationRecipes {
 
   {"op": "project.close", "case": "saving_yes", "gate": false, "params": {"confirmed": true, "path": "$second", "saving": "yes"}, "read": "reopened_mutes", "expect": {"is": [0]}, "undo": [], "refuse": {"params": {"confirmed": true, "path": "$second"}}, "apart": true},
   {"op": "project.close", "case": "saving_no", "gate": false, "params": {"confirmed": true, "path": "$second", "saving": "no"}, "read": "reopened_mutes", "expect": {"is": []}, "undo": [], "refuse": {"params": {"confirmed": true, "path": "$second"}}, "apart": true},
-  {"op": "project.quit", "case": "saving_yes", "gate": false, "params": {"confirmed": true, "saving": "yes"}, "read": "reopened_mutes", "expect": {"is": [0]}, "undo": [], "refuse": {"params": {"confirmed": true}}, "apart": true},
-  {"op": "project.quit", "case": "saving_no", "gate": false, "params": {"confirmed": true, "saving": "no"}, "read": "reopened_mutes", "expect": {"is": []}, "undo": [], "refuse": {"params": {"confirmed": true}}, "apart": true},
   {"op": "project.save_as", "params": {"path": "$saved", "confirmed": true}, "read": "saved_file", "expect": {"adds": ["Saved.logicx"]}, "undo": [], "refuse": {"params": {"path": "", "confirmed": true}}},
   {"op": "project.new", "apart": true, "state": "no_document", "read": "document_count", "expect": {"delta": 1}, "undo": [{"use": "no_document"}], "refuse": {"unknown": true}},
   {"op": "project.quit", "apart": true, "params": {"saving": "no", "confirmed": true}, "read": "logic_running", "expect": {"equals": false}, "undo": [{"call": "project.launch"}], "refuse": {"params": {"saving": "perhaps", "confirmed": true}}},
