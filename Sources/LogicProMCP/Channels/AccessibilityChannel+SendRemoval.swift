@@ -217,16 +217,18 @@ extension AccessibilityChannel {
             }
         }
 
+        /// Only the named Send is gone: the others keep every value and their order. Empty rows count for nothing. Logic
+        /// keeps one where a Send was, and takes such rows away together with the next one (13.0.1, 12-29).
         static func removed(_ ordinal: Int, from before: [SendSlotObservation], to after: [SendSlotObservation]) -> Bool {
             guard distinguishable(before, ordinal: ordinal) else { return false }
-            var expected = before
-            if after.count == before.count {
-                expected[ordinal] = .init(ordinal: ordinal, state: .observedEmpty)
-            } else {
-                expected.remove(at: ordinal)
-                for index in expected.indices { expected[index].ordinal = index }
+            func others(_ slots: [SendSlotObservation], without removed: Int?) -> [SendSlotObservation] {
+                slots.filter { $0.state != .observedEmpty && $0.ordinal != removed }.enumerated().map { place, slot in
+                    var slot = slot
+                    slot.ordinal = place
+                    return slot
+                }
             }
-            return expected == after
+            return others(before, without: ordinal) == others(after, without: nil)
         }
     }
 

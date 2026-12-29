@@ -81,6 +81,30 @@ struct Issue291AssignedSendMenuTests {
         #expect(!Rows.removed(1, from: [empty, first, second], to: [empty, first]))
     }
 
+    /// Rows of one strip as 13.0.1 showed them, 2026-12-29: the middle Send went and left an empty row, the next removal took
+    /// that row and its own along. The removal was right and answered State B.
+    @Test("a removal is proved by the Sends that stay, not by the number of empty rows")
+    func removalIgnoresEmptyRows() {
+        typealias Rows = AccessibilityChannel.SendRows
+        func rows(_ buses: [Int?]) -> [SendSlotObservation] {
+            buses.enumerated().map { place, bus in
+                guard let bus else { return .init(ordinal: place, state: .observedEmpty) }
+                return .init(ordinal: place, state: .occupiedUnknownDestination, levelRaw: Double(bus) * 10,
+                             bypassed: false, destinationDisplay: "Bus \(bus)")
+            }
+        }
+        #expect(Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 5, nil, 3])))
+        #expect(Rows.removed(1, from: rows([nil, 5, nil, 3]), to: rows([nil, 3])))
+        #expect(Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 5, 3])))
+        #expect(!Rows.removed(1, from: rows([nil, 5, nil, 3]), to: rows([nil, 5])), "the other one went")
+        #expect(!Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 3, 5])), "the order changed")
+        #expect(!Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 5, 4, 3])), "nothing went")
+        #expect(!Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 3])), "two went")
+        var louder = rows([nil, 5, nil, 3])
+        louder[1].levelRaw = 51
+        #expect(!Rows.removed(2, from: rows([nil, 5, 4, 3]), to: louder), "a neighbour's level changed")
+    }
+
     @Test func singletonSendVerifiesEveryPaddedRow() {
         var slots = (0..<3).map { SendSlotObservation(ordinal: $0, state: .observedEmpty) }
         #expect(AccessibilityChannel.singletonSend(in: slots) == nil)
