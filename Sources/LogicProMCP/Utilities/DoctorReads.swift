@@ -1,0 +1,183 @@
+import ApplicationServices
+import Foundation
+
+/// A timed-out OS call may outlive the request. Never wait for a cancelled
+/// task group to drain, or let repeated requests grow the worker count.
+final class DoctorJob<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var completion: CheckedContinuation<Value?, Never>?
+    private static var slots: DispatchSemaphore { DoctorReads.runs }
+
+    private func finish(_ value: Value?) {
+        let callback = lock.withLock {
+            defer { completion = nil }
+            return completion
+        }
+        callback?.resume(returning: value)
+    }
+
+    func run(seconds: Double, operation: @escaping @Sendable () async -> Value) async -> Value? {
+        guard Self.slots.wait(timeout: .now()) == .success else { return nil }
+        return await withCheckedContinuation { continuation in
+            lock.withLock { completion = continuation }
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { self.finish(nil) }
+            Task.detached {
+                defer { Self.slots.signal() }
+                self.finish(await operation())
+            }
+        }
+    }
+}
+
+extension SetupDoctor {
+    static func runDoctor(arguments: [String], runtime: Runtime, store: any ManualValidationStoring,
+                          client: DoctorClient? = nil) async -> Report {
+        let result = await DoctorJob<Report>().run(seconds: 9) {
+            let approvals = await store.list()
+            let health = await store.health()
+            let permissions = PermissionChecker.check()
+            let reads = DoctorReads()
+            if permissions.accessibility, let pid = ProcessUtils.logicProPID() { reads.start(pid) }
+            var report = generate(arguments: arguments, permissionStatus: permissions, approvals: approvals,
+                                  runtime: runtime, manualStoreHealth: health, client: client)
+            report.snapshot?.apply(reads.finish())
+            report.snapshot?.diagnose(report.checks, intended: optionValue("--client", in: arguments))
+            return report
+        }
+        if let result { return result }
+        let screen = "The check could not finish in time. No cause confirmed.\nTry again when Logic has finished loading."
+        let checks = checksClosingRequiredGaps([], profile: .core, clientProfile: .custom)
+        return Report(schema: schema, status: .failed, version: ServerConfig.serverVersion, installSource: .unknown,
+                      checks: checks, summary: calculateSummary(checks, totalDurationMs: 9000),
+                      headline: screen, fixPlan: [], doctorProfile: .core, doctorProfileBasis: "timeout",
+                      clientProfile: .custom, clientProfileBasis: "timeout", capabilities: capabilities(for: checks, profile: .core),
+                      snapshot: DoctorSnapshot(client: client, screen: screen, cause: "timeout"))
+    }
+}
+
+final class DoctorReads: @unchecked Sendable {
+    static let runs = DispatchSemaphore(value: 2)
+    private static let slots = DispatchSemaphore(value: 8)
+    private let lock = NSLock()
+    private let group = DispatchGroup()
+    private var answers: [String: Reading] = [:]
+    private let deadline = DispatchTime.now() + 7.8
+    static let surfaces = ["Application", "Windows", "Playback", "Track headers", "Mixer", "Library or Browser"]
+    enum Outcome: String, Sendable { case readable, absent, unknown, skipped, silent, timeout }
+    struct Reading: Sendable {
+        let outcome: Outcome
+        let ms: Int
+        var description: String {
+            if outcome == .readable && ms >= 1000 { return "answered slowly (\(ms) ms)" }
+            return "\(outcome.rawValue) (\(ms) ms)"
+        }
+    }
+
+    // Same two slow cannotComplete responses as AXHelpers.ReadFailures in 3.24.
+    static func application(now: () -> Int, request: () -> AXError) -> Reading {
+        let start = now()
+        var misses = 0
+        for _ in 0..<2 {
+            let before = now()
+            let error = request()
+            let end = now()
+            if error == .success { return Reading(outcome: .readable, ms: end - start) }
+            guard error == .cannotComplete else { return Reading(outcome: .unknown, ms: end - start) }
+            if end - before >= 1000 { misses += 1 }
+        }
+        return Reading(outcome: misses == 2 ? .silent : .unknown, ms: now() - start)
+    }
+
+    private func submit(_ name: String, until limit: DispatchTime, read: @escaping @Sendable () -> Reading) {
+        guard Self.slots.wait(timeout: .now()) == .success else { return }
+        group.enter()
+        DispatchQueue.global(qos: .userInitiated).async {
+            defer { Self.slots.signal(); self.group.leave() }
+            let result = read()
+            self.lock.withLock {
+                self.answers[name] = DispatchTime.now() > limit ? Reading(outcome: .timeout, ms: result.ms) : result
+            }
+        }
+    }
+
+    func start(_ pid: pid_t) {
+        submit("Application", until: deadline) {
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 2.5)
+            let result = Self.application(now: { Int(DispatchTime.now().uptimeNanoseconds / 1_000_000) }) {
+                var role: CFTypeRef?
+                return AXUIElementCopyAttributeValue(app, kAXRoleAttribute as CFString, &role)
+            }
+            if result.outcome == .readable { self.windows(pid) }
+            return result
+        }
+    }
+
+    private func windows(_ pid: pid_t) {
+        let limit = min(deadline, .now() + 2.6)
+        submit("Windows", until: limit) {
+            let start = DispatchTime.now()
+            let app = AXUIElementCreateApplication(pid)
+            AXUIElementSetMessagingTimeout(app, 2.5)
+            var raw: CFTypeRef?
+            let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
+            let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
+            guard status == .success, let windows = raw as? [AXUIElement] else { return Reading(outcome: .unknown, ms: ms) }
+            guard !windows.isEmpty else { return Reading(outcome: .absent, ms: ms) }
+            if DispatchTime.now() < limit { self.controls(pid) }
+            return Reading(outcome: .readable, ms: ms)
+        }
+    }
+
+    private func controls(_ pid: pid_t) {
+        let limit = min(deadline, .now() + 2.6)
+        for name in Self.surfaces.dropFirst(2) {
+            submit(name, until: limit) {
+                let start = DispatchTime.now()
+                let runtime = AXLogicProElements.Runtime.production.stopping { DispatchTime.now() >= limit }
+                guard ProcessUtils.logicProPID() == pid else { return Reading(outcome: .unknown, ms: 0) }
+                let outcome: Outcome
+                switch name {
+                case "Playback":
+                    outcome = AXLogicProElements.readControlBarCheckboxValue(
+                        matching: AXLocalePolicy.transportPlayControl, runtime: runtime) != nil ? .readable : .unknown
+                case "Track headers":
+                    outcome = AXLogicProElements.findTrackHeader(at: 0, runtime: runtime) != nil ? .readable : .unknown
+                case "Mixer":
+                    if let window = AXLogicProElements.mainWindow(runtime: runtime) {
+                        switch AXLogicProElements.shallowMixerAreaLookup(in: window, runtime: runtime) {
+                        case .found: outcome = .readable
+                        case .notFound: outcome = .skipped
+                        case .childrenUnread: outcome = .unknown
+                        }
+                    } else { outcome = .unknown }
+                default:
+                    if let window = AXLogicProElements.mainWindow(runtime: runtime) {
+                        let browsers = AXHelpers.findAllDescendants(of: window, role: kAXBrowserRole,
+                            maxDepth: 10, outsideContentTables: true, runtime: runtime.ax)
+                        outcome = browsers.isEmpty ? .unknown : .readable
+                    } else { outcome = .unknown }
+                }
+                return Reading(outcome: outcome, ms: Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000))
+            }
+        }
+    }
+
+    func finish() -> [String: Reading] {
+        _ = group.wait(timeout: deadline)
+        return lock.withLock { answers }
+    }
+}
+
+extension DoctorSnapshot {
+    mutating func apply(_ reads: [String: DoctorReads.Reading]) {
+        for name in DoctorReads.surfaces {
+            guard let reading = reads[name] else { observations[name] = "not asked or deadline reached"; continue }
+            observations[name] = reading.description
+            if reading.outcome == .readable && name != "Application" { readable.append(name) }
+        }
+        if let app = reads["Application"], app.outcome == .readable {
+            notes.insert(app.ms >= 1000 ? "Logic answered slowly (\(app.ms) ms)." : "Logic answered in \(app.ms) ms.", at: 0)
+        }
+    }
+}

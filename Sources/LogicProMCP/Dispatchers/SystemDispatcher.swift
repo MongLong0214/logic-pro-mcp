@@ -908,16 +908,10 @@ struct SystemDispatcher: OperationTraceDispatching {
             return toolTextResult(json)
 
         case "doctor":
-            let store = ManualValidationStore()
-            let approvals = await store.list()
-            let health = await store.health()
-            let result = await Task.detached {
-                SetupDoctor.generate(
-                    arguments: [CommandLine.arguments.first ?? "LogicProMCP", "doctor"],
-                    permissionStatus: PermissionChecker.check(), approvals: approvals,
-                    manualStoreHealth: health, client: DoctorClient.session.value
-                )
-            }.value
+            let result = await SetupDoctor.runDoctor(
+                arguments: [CommandLine.arguments.first ?? "LogicProMCP", "doctor"],
+                runtime: .production, store: ManualValidationStore(), client: DoctorClient.session.value
+            )
             let text = params["report"] == .bool(true)
                 ? result.snapshot?.markdown ?? SetupDoctor.renderHuman(result)
                 : SetupDoctor.renderHuman(result)

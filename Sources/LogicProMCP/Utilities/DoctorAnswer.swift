@@ -45,14 +45,20 @@ extension DoctorSnapshot {
             let app = principal == "Codex" ? "Codex (ChatGPT.app)" : principal
             return (key, impact, "Check \(app) in \(pane). Reopen the client and check again.")
         }
+        if observations["Application"]?.hasPrefix("silent") == true {
+            return ("silence", "Logic did not answer two requests.", "Wait for Logic to finish loading, then run this check again.")
+        }
         if failed("logic.blocking_dialog") {
             return ("dialog", "A dialog is open in Logic.", "Review the dialog in Logic before trying again.")
         }
-        if checks.contains(where: { $0.status == .fail && !$0.optional }) || permissions.values.contains("not_verifiable") {
+        if observations["Track headers"]?.hasPrefix("unknown") == true {
+            return ("headers", "I couldn’t read track headers in this view.", "Show the Tracks area and check again. If it persists, " + report)
+        }
+        if checks.contains(where: { $0.status == .fail && !$0.optional && !$0.id.hasPrefix("mcp.") }) || permissions.values.contains("not_verifiable") {
             return ("unknown", "I couldn’t confirm the cause.", report)
         }
         if !readable.isEmpty {
-            return ("read", "Logic answered. " + (notes.first ?? ""), "No setup change indicated by these reads.")
+            return ("read", notes.first ?? "Logic answered.", "No setup change indicated by these reads.")
         }
         return ("unknown", "I couldn’t verify which controls can be read.", report)
     }

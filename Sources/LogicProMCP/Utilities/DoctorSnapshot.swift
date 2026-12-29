@@ -142,7 +142,10 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
             }
         }
         result.logic = DoctorClient.number(ProcessUtils.logicProVersion())
-        result.logicBuild = DoctorClient.number(ProcessUtils.logicProBuild().map { $0.contains(".") ? $0 : $0 + ".0" })
+        if let build = ProcessUtils.logicProBuild(),
+           build.range(of: #"^[0-9]{1,9}(\.[0-9]{1,9}){0,4}\z"#, options: .regularExpression) != nil {
+            result.logicBuild = build
+        }
         result.variant = LogicProTarget.current.variantLabel
         result.permissions = ["Accessibility": status.accessibilityState.rawValue,
                               "Automation Logic": status.automationState.rawValue,

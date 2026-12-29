@@ -35,3 +35,19 @@ import Testing
     snapshot.diagnose([], intended: nil)
     #expect(snapshot.markdown.removingPercentEncoding?.contains("secret") == false)
 }
+
+@Test func doctorSlowAndSilentReads() {
+    func measure(_ times: [Int], success: Bool) -> DoctorReads.Reading {
+        var now = 0
+        var i = 0
+        return DoctorReads.application(now: { now }) {
+            now += times[i]
+            i += 1
+            return success && i == times.count ? .success : .cannotComplete
+        }
+    }
+    #expect(measure([2500, 2500], success: false).outcome == .silent)
+    #expect(measure([200, 2500], success: false).outcome == .unknown)
+    #expect(measure([2500, 50], success: true).outcome == .readable)
+    #expect(measure([1400], success: true).description.contains("slowly"))
+}

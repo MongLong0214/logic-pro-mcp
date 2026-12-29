@@ -65,7 +65,7 @@ enum MainEntrypoint {
 
     static func run(
         arguments: [String],
-        permissionCheck: () -> PermissionChecker.PermissionStatus = PermissionChecker.check,
+        permissionCheck: (() -> PermissionChecker.PermissionStatus)? = nil,
         serverFactory: () -> any ServerStarting = { LogicProServer() },
         approvalStoreFactory: () -> any ManualValidationStoring = { ManualValidationStore() },
         doctorRuntime: SetupDoctor.Runtime = .production,
@@ -125,13 +125,15 @@ enum MainEntrypoint {
             if arguments.contains("--check-updates"), runtime.latestReleaseLookup == nil {
                 runtime.latestReleaseLookup = { SetupDoctor.productionLatestReleaseLookup() }
             }
-            let report = SetupDoctor.generate(
-                arguments: arguments,
-                permissionStatus: permissionCheck(),
-                approvals: await approvalStore.list(),
-                runtime: runtime,
-                manualStoreHealth: await approvalStore.health()
-            )
+            let report: SetupDoctor.Report
+            if runtime.collectSnapshot && permissionCheck == nil {
+                report = await SetupDoctor.runDoctor(arguments: arguments, runtime: runtime, store: approvalStore)
+            } else {
+                report = SetupDoctor.generate(
+                    arguments: arguments, permissionStatus: permissionCheck?() ?? PermissionChecker.check(),
+                    approvals: await approvalStore.list(), runtime: runtime, manualStoreHealth: await approvalStore.health()
+                )
+            }
             if arguments.contains("--json") {
                 // --json is the machine contract: identical bytes regardless of
                 // verbosity/color flags (AC-5.5).
@@ -756,7 +758,7 @@ enum MainEntrypoint {
         }
 
         if arguments.contains("--check-permissions") {
-            let status = permissionCheck()
+            let status = permissionCheck?() ?? PermissionChecker.check()
             writeStderr(status.summary + "\n")
             return status.allGranted ? 0 : 1
         }
