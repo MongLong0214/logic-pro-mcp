@@ -1282,6 +1282,11 @@ struct Issue538TrackCreationObservationTests {
     #expect(read(.instrumentFamily, .softwareInstrument, nil).type == .unknown)
     #expect(read(.instrumentFamily, .drummer, [player("Drummer - Pop Rock")]).type == .drummer)
     #expect(read(.instrumentFamily, .drummer, [player("鼓手 - 流行摇滚")]).type == .drummer)
+    // Logic 13.0.1, 2026-12-30, whole help.
+    let measured = player("Drummer - Pop Rock", help: "Region starts at 12 bars  and ends at 20 bars , Session Player region. "
+        + "A realistic session player performance that you can edit in the Session Player Editor. "
+        + "Control-click and convert to a MIDI region to edit in the Piano Roll Editor. ")
+    #expect(read(.instrumentFamily, .drummer, [measured]).type == .drummer)
     #expect(read(.instrumentFamily, .drummer, [player("Bass Player - Pop Songwriter")]).type == .unknown)
     #expect(read(.instrumentFamily, .drummer, []).type == .unknown)
     #expect(read(.undetermined, .softwareInstrument, []).type == .unknown)

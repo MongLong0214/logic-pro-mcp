@@ -6541,12 +6541,17 @@ extension AccessibilityChannel {
             return (.softwareInstrument, false)
         case .instrumentFamily where requested == .drummer && rowRegions?.count == 1:
             // Logic 13.0.1 (2026-12-29) names the first region after its player: "Drummer - Pop Rock", "Bass Player - …".
-            guard let region = rowRegions?.first, let help = region.rawHelp,
-                  AXLocalePolicy.regionKindDrummer.containsAny(in: help),
-                  !AXLocalePolicy.regionKindMidi.containsAny(in: help),
-                  !AXLocalePolicy.regionKindAudio.containsAny(in: help) else { return (.unknown, false) }
-            let player = region.name.components(separatedBy: " - ").first
-            return (AXLocalePolicy.trackTypeDrummer.matches(player, mode: .exact) ? .drummer : .unknown, false)
+            // Its help names the kind first and ends with "convert to a MIDI region", so the first kind counts.
+            guard let region = rowRegions?.first, let help = region.rawHelp else { return (.unknown, false) }
+            func place(_ kind: AXLocalePolicy.LabelSet) -> String.Index? {
+                kind.labels.compactMap { help.range(of: $0, options: [.caseInsensitive])?.lowerBound }.min()
+            }
+            guard let player = place(AXLocalePolicy.regionKindDrummer),
+                  [AXLocalePolicy.regionKindMidi, AXLocalePolicy.regionKindAudio].allSatisfy({ other in
+                      place(other).map { player < $0 } ?? true
+                  }) else { return (.unknown, false) }
+            let name = region.name.components(separatedBy: " - ").first
+            return (AXLocalePolicy.trackTypeDrummer.matches(name, mode: .exact) ? .drummer : .unknown, false)
         default:
             return (.unknown, false)
         }

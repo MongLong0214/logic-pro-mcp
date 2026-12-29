@@ -116,7 +116,12 @@ def added(it, op, shared=False):
         params = {}
         if op == "duplicate":
             index, = it.read_tracks_selected()
-            params = dict(index=index, expected_name=before[index])
+            if shared:
+                # A shared name names no track: the server wants the reference then.
+                report = call(it, "project.inspect_session", scope="whole_project", domains=["tracks"])
+                params = {"target_ref": next(r["track_ref"] for r in report["tracks"]["rows"] if r["track_index"] == index)}
+            else:
+                params = dict(index=index, expected_name=before[index])
         body, refused = it.call("tracks." + op, params)
     after = it.settle("tracks", lambda names: len(names) == len(before) + 1)
     require(len(after) == len(before) + 1, (body, after))
