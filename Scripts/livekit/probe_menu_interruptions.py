@@ -161,7 +161,10 @@ def agrees(op, old, new, body, deadline=False, destination=None):
                 and body["document_path"] == new["path"] and bool(body["selection"])
                 and body["mandatory_track_created"] is new["has_tracks"])
     if op in ("mixer.set_input_bus_verified", "mixer.set_output_verified"):
-        return isinstance(destination, dict) and old != new and new == destination == body["after"]
+        landed = isinstance(destination, dict) and old != new and new == destination
+        if deadline and body["state"] == "B":   # the time ran out after the choice: made, and said to be unconfirmed
+            return landed and body["destination"] == new and body["reason"] == "readback_unavailable" and body["write_attempted"] is True
+        return landed and body["after"] == new
     if op == "mixer.set_send_mode_verified":
         return old["mode"] != new["mode"] and body["after"] == new["mode"] and old["other"] == new["other"]
     if op == "mixer.set_send_output_verified":
