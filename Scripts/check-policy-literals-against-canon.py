@@ -183,6 +183,8 @@ def bare_literals(source: str) -> set:
     """CJK string literals OUTSIDE any LabelSet, with comments removed first."""
     text = _LINE_COMMENT.sub("", _BLOCK_COMMENT.sub(" ", source))
     text = re.sub(r'LabelSet\(.*?\)\s*\n', " ", text, flags=re.S)
+    # Words users put into their track names (#1688). They are never compared with Logic's interface.
+    text = re.sub(r'static let organize\w+Keywords\b.*?\n    \]\n', " ", text, flags=re.S)
     out = set()
     for match in _STRING_LITERAL.finditer(text):
         resolved = _resolve_escapes(match.group(1))
