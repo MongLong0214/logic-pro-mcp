@@ -1925,8 +1925,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                             // For the singleton, check availability at the journal read itself.
                             // No earlier popup or value survives a suspension. MutationSaga
                             // rejects a missing before-state before it can dispatch the step.
-                            let checkAvailabilityAtStep = approvedSessionRepair?.isStandaloneStereoToBus == true
-                                && preflight.passed && verifiedPrefix == nil
+                            let checkAvailabilityAtStep = approvedSessionRepair?.hasSingleStepAndGoal == true
+                                && !nameBatch && preflight.passed && verifiedPrefix == nil
                             let availability: [SagaBeforeStateAvailability]
                             if checkAvailabilityAtStep {
                                 availability = []

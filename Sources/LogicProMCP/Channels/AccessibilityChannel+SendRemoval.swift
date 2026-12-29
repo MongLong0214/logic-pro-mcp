@@ -306,7 +306,7 @@ extension AccessibilityChannel {
         }
         let after = await AXMixerStripBinding.$current.withValue(source.pair.strip) {
             await getOutputObservation(runtime: runtime, sendOrdinal: control.ordinal, timing: timing,
-                observingSendMode: sendCreationObserver != nil)
+                observingSendMode: sendCreationObserver != nil, readingOriginalScope: source.observation)
         }
         guard after.assignment == .stereoOutput, let checks = after.sendNonRoutingChecks, !checks.isEmpty,
               populationAndPeersHeld(),
@@ -386,7 +386,8 @@ extension AccessibilityChannel {
             return uncertain("Restored occupancy or protected level/bypass was not independently observed; no further inverse was attempted.")
         }
         let after = await AXMixerStripBinding.$current.withValue(source.pair.strip) {
-            await getOutputObservation(runtime: runtime, sendOrdinal: control.ordinal, timing: timing)
+            await getOutputObservation(runtime: runtime, sendOrdinal: control.ordinal, timing: timing,
+                readingOriginalScope: source.observation)
         }
         if let data = after.result.message.data(using: .utf8), let receipt = try? JSONSerialization.jsonObject(with: data) {
             extras["after_acquisition"] = receipt

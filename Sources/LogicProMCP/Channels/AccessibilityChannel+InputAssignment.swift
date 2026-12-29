@@ -177,7 +177,7 @@ extension AccessibilityChannel {
             before = await OperationTraceContext.$checkingInputBeforeWrite.withValue(true) {
                 await getInputBusObservation(runtime: runtime, timing: timing,
                     requiringOriginalInputControl: InputBusSagaAdapter.requiredInputControl,
-                    observingPeerHeaders: standalone ? [] : nil)
+                    observingPeerHeaders: standalone ? [] : nil, readingOriginalScope: InputBusSagaAdapter.heldWriteFocus)
             }
             recordRead(before, key: "before_acquisition")
         }
@@ -223,9 +223,10 @@ extension AccessibilityChannel {
             }
             inverseProtection = ownedInverse
         } else { inverseProtection = nil }
-        func checkedSink(_ source: AXMixerStripBinding.Binding) async -> CheckedOutputReading {
+        let beforeScope = before.inputRenewal?.observation ?? InputBusSagaAdapter.heldWriteFocus
+        func checkedSink(_ source: AXMixerStripBinding.Binding, scope: HeldSelectionAssociation?) async -> CheckedOutputReading {
             await AXMixerStripBinding.$current.withValue(source) {
-                await getOutputObservation(runtime: runtime, timing: timing)
+                await getOutputObservation(runtime: runtime, timing: timing, readingOriginalScope: scope)
             }
         }
         if let stopped = interruptedInput() { return stopped }
@@ -233,7 +234,7 @@ extension AccessibilityChannel {
         OperationTraceContext.traceMenuProbe("sink_read")
         #endif
         let renewedOutput = await OperationTraceContext.$checkingInputBeforeWrite.withValue(direct) {
-            await checkedSink(owner)
+            await checkedSink(owner, scope: beforeScope)
         }
         recordRead(renewedOutput, key: "output_acquisition")
         recordRead(renewedOutput, key: "output_before_write")
@@ -317,7 +318,7 @@ extension AccessibilityChannel {
         if observed == .bus(destination) {
             let deciding = await AXMixerStripBinding.$current.withValue(owner) {
                 await getInputBusObservation(runtime: runtime, timing: timing,
-                    requiringOriginalInputControl: heldInput, observingPeerHeaders: [])
+                    requiringOriginalInputControl: heldInput, observingPeerHeaders: [], readingOriginalScope: beforeScope)
             }
             guard deciding.assignment == .bus(destination), let current = deciding.inputSlot,
                   current.owner.matches(owner), sinkStillCurrent(owner), owner.currentIndex(runtime: runtime) != nil else {
@@ -530,11 +531,13 @@ extension AccessibilityChannel {
         #if FAULT_TEST_SEAM
         OperationTraceContext.traceMenuProbe("sink_after")
         #endif
-        let finalOutput = await checkedSink(afterOwner)
+        let afterScope = writerRenewal?.observation ?? beforeScope
+        let finalOutput = await checkedSink(afterOwner, scope: afterScope)
         recordRead(finalOutput, key: "output_after_write")
         let after = await AXMixerStripBinding.$current.withValue(afterOwner) {
             await AXMixerStripBinding.$outputAssociation.withValue(afterPair) {
-                await getInputBusObservation(runtime: runtime, timing: timing, observingPeerHeaders: standalone ? [] : nil)
+                await getInputBusObservation(runtime: runtime, timing: timing, observingPeerHeaders: standalone ? [] : nil,
+                    readingOriginalScope: afterScope)
             }
         }
         #if FAULT_TEST_SEAM

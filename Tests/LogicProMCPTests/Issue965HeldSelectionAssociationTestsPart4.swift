@@ -508,8 +508,8 @@ extension Issue965HeldSelectionAssociationTests {
                         if captureInputReadScope != nil, !f.routingInputReadRenewalArmed {
                             f.routingOutputOpenDiscoveryStart = f.coupledGuardPopulationScans
                         }
+                        if f.routingDestinationPresses == 0 { f.routingBeforeSendMenuOpens += 1 }
                         if let decidingSendFault, f.routingDestinationPresses == 0 {
-                            f.routingBeforeSendMenuOpens += 1
                             if decidingSendFault != "healthy", !decidingSendFault.hasPrefix("late_"),
                                !f.routingDecidingSendFaultInjected,
                                SendRemovalSagaAdapter.requiredSendControl != nil {
@@ -1782,7 +1782,7 @@ extension Issue965HeldSelectionAssociationTests {
                         b.setAttribute(preFader, "AXMenuItemMarkChar", "✓")
                         f.routingLateScopeInjected = true
                     }
-                    if decidingSendFault != nil { f.routingBeforeSendMenuOpens = 0 }
+                    f.routingBeforeSendMenuOpens = 0
                     if let decidingSendFault, decidingSendFault.hasPrefix("late_") {
                         let priorActions = f.routingActionNames, priorRead = f.routingRead
                         @Sendable func changeMode() {
@@ -1827,6 +1827,9 @@ extension Issue965HeldSelectionAssociationTests {
                         }) { await apply(dependencies, arguments) }
                     } else { result = await apply(dependencies, arguments) }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
+                    if removing, canonicalSend == "forward", combinedOutputSend == nil {
+                        #expect(f.routingBeforeSendMenuOpens == 2, "Journal and deciding Send removal")
+                    }
                     try f.expectCanonicalInverseMeasurements(body, measuringAssociations: measureInverseAssociations,
                         singleWriterPopup: singleInverseWriterPopup)
                     if let combinedOutputSend {
@@ -1929,8 +1932,8 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     if let decidingSendFault {
                         if decidingSendFault == "healthy" {
-                            #expect(f.routingBeforeSendMenuOpens == 4,
-                                "Keep approval, prerequisite and independent Saga reads plus the deciding writer; remove only the duplicate adapter read-and-Cancel lifecycle")
+                            #expect(f.routingBeforeSendMenuOpens == 3,
+                                "Keep prerequisite and independent Saga reads plus the deciding writer")
                         } else {
                             #expect(f.routingDecidingSendFaultInjected, "Reach the actual deciding writer popup")
                             #expect(body["state"] as? String == "C", "Changed approved before-state must refuse before a Send leaf: \(sharedToolText(result))")

@@ -1237,6 +1237,7 @@ extension Issue965HeldSelectionAssociationTests {
                        CFEqual(element, physical) || CFEqual(element, stereo) || (executingBusDeparture && CFEqual(element, busTwo))
                         || (busReplacement && CFEqual(element, f.builder.element(1_973_318))),
                        let index = f.routingOpenedOutputIndex {
+                        if f.routingDestinationPresses == 0 { f.routingMenusAtFirstWrite = f.inputMenuPresses }
                         f.routingDestinationPresses += 1
                         if mode != "ack_only" {
                             f.builder.setAttribute(outputs[index], kAXDescriptionAttribute as String,

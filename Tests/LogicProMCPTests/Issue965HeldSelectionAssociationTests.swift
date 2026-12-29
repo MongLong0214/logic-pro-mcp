@@ -771,6 +771,8 @@ struct Issue965HeldSelectionAssociationTests {
         var routingDestinationPresses = 0
         var routingMainOutputPresses = 0
         var canonicalOutputCaptureSelectionCount = 0
+        var routingMenusAtFirstWrite: Int?
+        var inputMenusAtDispatch: Int?
         var routingBeforeSendMenuOpens = 0
         var routingDecidingSendFaultInjected = false
         var routingDecidingLeafActionsRead = false
@@ -2657,6 +2659,17 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertCanonicalPhysicalOutput(mode: "canonical_no_output_" + mode)
     }
 
+    @Test("Single Output goal checks each receiver once before the deciding popup",
+          arguments: ["stereo", "arrival_replacement_forward"])
+    func singleOutputBeforeWriteMenus(_ mode: String) async throws {
+        let f = try Fixture(fourTracks: mode != "stereo")
+        defer { f.removeBundle() }
+        try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_" + mode, fixture: f)
+        #expect(f.routingDestinationPresses == 1)
+        // Capture, one or two receiver Inputs, journal Output and deciding Output.
+        #expect(f.routingMenusAtFirstWrite == (mode == "stereo" ? 4 : 5))
+    }
+
     @Test("Canonical output cancellation retains independent Saga reads without duplicate adapter popup reads")
     func canonicalOutputCancellationDoesNotRepeatTheSagasIndependentReadback() async throws {
         let f = try Fixture()
@@ -2664,9 +2677,9 @@ struct Issue965HeldSelectionAssociationTests {
         f.measureForwardOutputSampleTime = true
         try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_cancel", fixture: f)
         #expect(f.routingDestinationPresses == 2)
-        #expect(f.inputMenuPresses == 14,
+        #expect(f.inputMenuPresses == 12,
                 "The immediate forward read may reuse its Bus receipt; the inverse still needs a fresh checked Output receipt after its caption readback")
-        #expect(f.outputMenuPresses == 9,
+        #expect(f.outputMenuPresses == 8,
                 "Effect retention must reuse the forward Bus receipt but independently check the restored destination")
         let forwardOutputSampledAt = try #require(f.forwardOutputSampledAt)
         let firstOutputMenuOpenAfterForwardWriteAt = try #require(f.firstOutputMenuOpenAfterForwardWriteAt)
