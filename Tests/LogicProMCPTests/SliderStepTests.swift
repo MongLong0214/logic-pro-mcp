@@ -19,8 +19,9 @@ final class SliderModel: @unchecked Sendable {
     var offsetSend = false
     var offsetOnDescent = false
     var retainOffsetAtBottom = false
-    /// 13.0.1 (#2046): one step above the bottom the knob reads -∞ already and takes no further write down.
+    /// 13.0.1 (#2046): the write that reaches -∞ leaves the knob one step above the bottom; `settle` is what Logic does a moment later.
     var stopsAboveBottom = false
+    func settle() { if stopsAboveBottom, index == 1 { index = 0; show() } }
     private(set) var bottomVisits = 0
     private(set) var highestIndex = 0
 
@@ -127,7 +128,7 @@ struct SliderStepTests {
         #expect(most <= levels.count / 10 + 11, "\(most) moves")
     }
 
-    @Test("a Send counted up again turns at the first silent reading, also above the bottom (#2046)")
+    @Test("a Send counted up again waits until the knob rests at the bottom (#2046)")
     func sendRealignsFromJustAboveTheBottom() {
         let levels = ["-∞"] + SliderModel.send
         for start in ["-35.0", "-75.0", "-95.0"] {
@@ -135,9 +136,9 @@ struct SliderStepTests {
             knob.offsetSend = true
             knob.stopsAboveBottom = true
             var reason: String?
-            let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime, isCurrent: { true }, sendTarget: -12,
-                onStop: { reason = $0 }, distance: { AccessibilityChannel.levelDistance(from: $0.text, to: -12) },
-                wait: {}, polls: 1, sampleDelay: {})
+            let result = AccessibilityChannel.stepSlider(knob.element, runtime: knob.runtime, isCurrent: { knob.settle(); return true },
+                sendTarget: -12, onStop: { reason = $0 }, distance: { AccessibilityChannel.levelDistance(from: $0.text, to: -12) },
+                wait: {}, polls: 1, sampleDelay: { knob.settle() })
             guard case .reached = result else { Issue.record("\(start): \(result), \(reason ?? "")"); continue }
             #expect(knob.text == "-12.0")
             #expect(knob.bottomVisits > 0)

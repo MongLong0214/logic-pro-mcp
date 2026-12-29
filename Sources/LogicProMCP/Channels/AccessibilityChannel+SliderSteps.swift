@@ -88,8 +88,6 @@ extension AccessibilityChannel {
         // origin. Walk up directly instead of overshooting and resetting.
         func fromSilence(_ start: SliderReading, target: Double) -> SliderStepResult {
             var point = start
-            // Just above the bottom the knob already reads -∞ and does not always take another write down (raw 200, 13.0.1, #2046).
-            // The way up from there is the same as from the bottom.
             var ascending = start.raw == range.min || start.text.flatMap(level) == -.infinity
             for _ in 0..<188 {
                 if Task.isCancelled { return stop("cancelled") }
@@ -129,7 +127,13 @@ extension AccessibilityChannel {
                     if actual > target { return .nearest(final, other: point) }
                     return stop("grid_drift", final)
                 }
-                if value == -.infinity { ascending = true }
+                if !ascending, value == -.infinity {
+                    // On its way down the knob reads -∞ just above the bottom (raw 200) and comes to rest at 0 by itself a moment
+                    // later (13.0.1, #2046). The way up begins from the reading that holds.
+                    guard let rest = held(next), rest.text.flatMap(level) == -.infinity else { return stop("bottom_hold") }
+                    (ascending, point) = (true, rest)
+                    continue
+                }
                 point = next
             }
             return stop("grid_step_limit", point)
