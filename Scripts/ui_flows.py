@@ -55,24 +55,77 @@ def needs_focus_click(value):
     return value == 0
 
 
+def plans(row):
+    return row["preferred"] + ([row["fallback"]] if row["fallback"] else [])
+
+
 def apply_evidence(data, samples, host=None):
-    """Publish a measured copy with this run. Never infer an individual channel
-    from end-to-end success, or discard an unsuccessful attempt on a path."""
-    if host is not None:
-        data["evidence_host"] = host
+    """A failed trial outweighs a success. An unavailable route remains pending."""
+    host = host or data.get("evidence_host", LOGIC)
     grouped = {}
     for sample in samples:
-        if sample.get("logic") != data.get("evidence_host", LOGIC):
+        if sample.get("logic") != host:
             raise ValueError("mixed Logic builds in evidence")
         key = sample["locale"], sample["control"], sample["path"]
+        if type(sample.get("verified")) is not bool or (sample.get("attempted") is False and sample["verified"]):
+            raise ValueError("inconsistent trial")
         grouped.setdefault(key, []).append(sample)
+    if host != data.get("evidence_host", LOGIC):
+        for rows in data["locales"].values():
+            for row in rows.values():
+                for plan in plans(row):
+                    plan.update(state="unmeasured", evidence=None, reason="No trial on this build")
+    data["evidence_host"] = host
     for (locale, name, path), attempts in grouped.items():
         row = data["locales"][locale][name]
-        for plan in row["preferred"] + ([row["fallback"]] if row["fallback"] else []):
-            if plan["path"] == path and all(a["verified"] is True for a in attempts):
-                plan.update(state="measured", evidence=attempts[-1])
-                data["actions"][name]["lastMeasuredBuild"] = attempts[-1]["logic"]["build"]
+        plan, = [p for p in plans(row) if p["path"] == path]
+        failed = [a for a in attempts if not a["verified"] and a.get("attempted", True)]
+        skipped = [a for a in attempts if a.get("attempted") is False]
+        sample = (failed or skipped or attempts)[-1]
+        plan.pop("reason", None)
+        if failed:
+            plan.update(state="failed", evidence=sample)
+        elif skipped:
+            plan.update(state="unmeasured", evidence=sample, reason=sample.get("reason"))
+        else:
+            plan.update(state="measured", evidence=sample)
+
+    # Both consumers share one order. Never promote a guarded click or a path
+    # that failed in the other language.
+    for name, action in data["actions"].items():
+        rows = [data["locales"][locale][name] for locale in LOCALES]
+        action["lastMeasuredBuild"] = host["build"] if any(
+            p["state"] != "unmeasured" for row in rows for p in plans(row)) else None
+        first = rows[0]["preferred"][0]["path"]
+        by_path = {p["path"]: [next(q["state"] for q in row["preferred"] if q["path"] == p["path"])
+                               for row in rows] for p in rows[0]["preferred"]}
+        for path, states in by_path.items():
+            if "failed" in states or not any(a == "failed" and b == "measured"
+                                             for a, b in zip(by_path[first], states)):
+                continue
+            for row in rows:
+                row["preferred"].sort(key=lambda p: p["path"] != path)
+            action["routes"] = [p["path"] for p in plans(rows[0])]
+            if data["server"]["channels"].get(name):
+                data["server"]["channels"][name] = [p["path"] for p in rows[0]["preferred"]]
+            break
     validate(data)
+
+
+def publish(data, snapshots):
+    """Combine two complete probe runs, including paths with no safe trial."""
+    if len(snapshots) != 2 or {s["locale"] for s in snapshots} != set(LOCALES):
+        raise ValueError("need one English and one Korean atlas")
+    host = snapshots[0]["logic"]
+    samples = []
+    for snapshot in snapshots:
+        locale = snapshot["locale"]
+        expected = {(locale, k, p["path"]) for k, row in data["locales"][locale].items() for p in plans(row)}
+        actual = {(a["locale"], a["control"], a["path"]) for a in snapshot["evidence"]}
+        if snapshot["logic"] != host or actual != expected:
+            raise ValueError(f"incomplete or mixed atlas for {locale}")
+        samples.extend(snapshot["evidence"])
+    apply_evidence(data, samples, host)
 
 
 def validate(data):
@@ -118,16 +171,26 @@ def validate(data):
                 raise ValueError(f"unsafe fallback {name}")
             for path in row["preferred"] + ([fallback] if fallback else []):
                 evidence = path["evidence"]
-                if path["state"] == "unmeasured" and evidence is None:
+                if path["state"] == "unmeasured":
+                    if not isinstance(path.get("reason"), str) or not path["reason"].strip():
+                        raise ValueError(f"missing reason for {name}")
+                    if evidence is None:
+                        continue
+                if (not evidence or evidence.get("locale") != locale or evidence.get("logic") != host
+                        or not evidence.get("date") or datetime.fromisoformat(evidence["date"]).tzinfo is None
+                        or evidence.get("path") != path["path"] or evidence.get("control") != name):
+                    raise ValueError(f"unsupported evidence {name}")
+                if (path["state"] == "unmeasured" and evidence.get("attempted") is False
+                        and evidence.get("verified") is False and evidence.get("reason") == path["reason"]):
                     continue
-                if (path["state"] != "measured" or not evidence or evidence.get("locale") != locale
-                        or evidence.get("logic") != host or not evidence.get("date")
-                        or evidence.get("path") != path["path"] or evidence.get("control") != name
+                if (path["state"] == "failed" and evidence.get("verified") is False
+                        and evidence.get("attempted", True) is True
+                        and (evidence.get("reason") or evidence.get("observed") is not None)):
+                    continue
+                if (path["state"] != "measured" or evidence.get("attempted") is False
                         or evidence.get("verified") is not True or evidence.get("before") is None
                         or evidence.get("observed") is None or evidence["before"] == evidence["observed"]
                         or ("read" not in evidence and evidence["observed"] != evidence.get("expected"))):
-                    raise ValueError(f"unsupported evidence {name}")
-                if datetime.fromisoformat(evidence["date"]).tzinfo is None:
                     raise ValueError(f"unsupported evidence {name}")
 
 
@@ -162,7 +225,7 @@ def menu(control, locale="ko-KR"):
 
 def flow(selector, paths, readback, *, click=False, document=True, state=None):
     def plan(path):
-        return dict(path=path, state="unmeasured", evidence=None)
+        return dict(path=path, state="unmeasured", evidence=None, reason="Awaiting fixture trial on Logic 13.0.1")
 
     pre = dict(document=document, window="owned project" if document else "application",
                frontmost="required for keys and clicks", unique=True)
@@ -637,7 +700,7 @@ Transport transport.play,transport.record,transport.toggle_cycle,transport.toggl
 Transport transport.set_tempo slider digit
 Transport transport.goto_position now.sliders[i]
 TempoMapAX project.set_tempo_event boundControl
-VerifiedPlugins plugin.set_param_verified slider
+VerifiedPlugins plugin.set_param_verified slider opened
 MCUChannel plugin.set_param_verified current.mixer controls[0].element close
 Transport transport.set_cycle_range s e
 AXValueExtractors transport.get_state element
@@ -650,7 +713,7 @@ PluginInspector plugin.get_inventory node chosen
 AutomationMode automation.set_mode owned
 AuxBus mixer.ensure_aux_bus_verified item leaf active.mixer
 ExactTrackNameAdapter track.rename pair.strip.mixer
-SavedTrackColor track.set_color close at:_point
+SavedTrackColor track.set_color region close at:_point
 AuxBusRemoval mixer.remove_aux_bus_verified item deletes[0] whole.mixer
 ChordTrack chord.write owner.element own at:_point menu
 EditCommands edit.normalize,edit.toggle_step_input entry.item group title menu mainWindow item cancels[0]
@@ -679,7 +742,7 @@ RegionRename region.rename editor focused
 RegionRender edit.bounce_in_place child button target menu
 RegionSelectionRestore edit.select_all $0 item
 Regions region.select_last item element
-SelectionAssociation track.select headers[index] actionBoundary.child selected root view leaf before.control rail mixer control originalFocus
+SelectionAssociation track.select headers[index] actionBoundary.child selected root view leaf before.control live.control rail mixer control originalFocus
 SideChain mixer.set_side_chain_verified target button close first.items[chosen[0]] saved had fields[0] editor
 SliderSteps mixer.set_volume,mixer.set_pan,mixer.set_send_level_verified slider
 TrackCommands track.create_audio,track.create_instrument,track.duplicate,track.delete window item
@@ -709,7 +772,7 @@ PIPELINE_DRIVES = {
     "select": "edit.select_all", "positions": "nav.open_marker_list", "cut_lead": "track_focus",
     "menu_any": "nav.create_marker", "choose_tracks": "track.select", "create_submix": "track.stack",
     "toggle": "track.stack", "browser": "view.toggle_library", "make": "track.set_instrument",
-    "prepare": "sampler_release", "preset_menu": "plugin.scan_presets", "load_sample": "track.set_instrument",
+    "open_slot": "sampler_release", "prepare": "sampler_release", "preset_menu": "plugin.scan_presets", "load_sample": "track.set_instrument",
     "close_loaded": "track.set_instrument", "alternate": "track.set_instrument", "resolve_here": "track.set_instrument",
     "complete_panel": "track.set_instrument", "folder_select": "track.set_instrument", "correct": "track.set_instrument",
     "write_level": "mixer_fader", "band": "eq_bypass", "controls": "plugin.get_parameters_verified",
@@ -737,7 +800,7 @@ PIPELINE_TARGETS = {
     "scroll": "bar", "reveal": "target", "drive_toggle": "element resolve", "settings": "RadioButton",
     "focus": "mapping", "restore_output": "Button", "select_all": "mapping", "cut_lead": "radio region",
     "choose_tracks": "command", "create_submix": "radio field button Button", "positions": "el",
-    "select": "region", "toggle": "arrow", "make": "search", "prepare": "Button", "load_sample": "f load",
+    "select": "region", "toggle": "arrow", "make": "search", "open_slot": "button", "prepare": "Button", "load_sample": "f load",
     "close_loaded": "Button", "alternate": "browser_one row", "complete_panel": "Button", "preset_menu": "pop",
     "correct": "row", "folder_select": "row", "resolve_here": "Button", "write_level": "element",
     "band": "el Button", "insert": "one pop focus slot el", "sampler_release": "Button el",
@@ -1375,7 +1438,7 @@ def compile_atlas(data):
                             readback=row["readback"], lastMeasuredBuild=None)
 
 
-def generate():
+def generate(*, retain=True):
     from Scripts.livekit.recipe_runner import CENSUS, LEDGER, census_menus, read_table
     ledger = json.loads(LEDGER.read_text())
     if ledger["logic"] != DECLARED:
@@ -1383,7 +1446,7 @@ def generate():
     labels = ledger["labels"]
     routes, selectors, ids = swift_tables()
     keys, identifiers = source_selectors(labels)
-    recipes = {row["op"]: row for row in read_table()["recipes"]}
+    recipes = {row["op"]: row for row in read_table()["recipes"] if "case" not in row}
     data = dict(schema=2, logic=None, selectors=selectors, sites=drive_sites(), menu_bar={}, locales={}, atlas={})
     trees = {locale: census_menus(locale) for locale in LOCALES}
     for locale in LOCALES:
@@ -1489,6 +1552,18 @@ def generate():
         row["keys"] = cite_keys(row)
     data["resources"]["digest"] = resource_digest(data)
     data["server"] = server_section(data)
+    if retain and FILE.exists():
+        saved = json.loads(FILE.read_text())
+        if "evidence_host" in saved:
+            validate(saved)
+            samples = []
+            for locale, rows in data["locales"].items():
+                for name, row in rows.items():
+                    old = saved["locales"][locale].get(name)
+                    if (old and all(old[k] == row[k] for k in ("find", "readback", "preconditions"))
+                            and sorted(p["path"] for p in plans(old)) == sorted(p["path"] for p in plans(row))):
+                        samples.extend(p["evidence"] for p in plans(old) if p["evidence"])
+            apply_evidence(data, samples, saved["evidence_host"])
     validate(data)
     return data
 
@@ -1507,6 +1582,12 @@ def compact(value, depth=0):
 
 
 if __name__ == "__main__":
-    data = generate()
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--evidence", nargs=2, type=Path, metavar=("EN_ATLAS", "KO_ATLAS"))
+    args = parser.parse_args()
+    data = generate(retain=not args.evidence)
+    if args.evidence:
+        publish(data, [json.loads(p.read_text()) for p in args.evidence])
     FILE.write_text(compact(data) + "\n")
     NATIVE.write_text(native(json.loads(FILE.read_text())))

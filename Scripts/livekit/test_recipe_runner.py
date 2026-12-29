@@ -342,6 +342,92 @@ class FastRunTests(unittest.TestCase):
                 self.assertEqual(presses, ["button","leaf"] if success else
                                  ["button"] if fault in ("moved","wrong_owner","no_menu","error_wrong_owner","missing_leaf","note_error") else [])
 
+    def test_case_selection_resume_and_promotion(self):
+        rows = R.select_rows(R.read_table()["recipes"], "mixer.set_volume[return],mixer.set_volume[stereo]", False)
+        a, b = map(R.row_key, rows)
+        self.assertEqual(R.select_rows(rows, b, False), rows[1:])
+        with self.assertRaises(SystemExit):
+            R.select_rows(rows + rows, None, False)
+        it, results = Mock(behind=False, surface_on=False), {}
+        it.row.side_effect = [([], [], 0, -6), (["wrong strip"], [], 0, 0)]
+        R.run_rows(it, rows, {}, results)
+        self.assertEqual(results, {a:"pass", b:"fail"})
+        keys = R.recipe_fingerprints(rows, R.read_table()["states"])
+        self.assertNotEqual(keys[a], keys[b])
+        with tempfile.TemporaryDirectory() as folder:
+            for locale in R.LOCALES:
+                path = Path(folder) / locale / "results.json"
+                path.parent.mkdir()
+                report = dict(mode="front", locale=locale, sha256="digest", complete=True,
+                              selected=[a,b], results={a:"pass", b:"pass"}, fingerprints=keys)
+                path.write_text(json.dumps(report))
+            self.assertIn("mixer.set_volume", R.eligible(folder, "digest"))
+            report["results"][b] = "fail"
+            path.write_text(json.dumps(report))
+            self.assertNotIn("mixer.set_volume", R.eligible(folder, "digest"))
+            self.assertEqual(R.remaining_rows(folder, locale, "digest", "front", rows, keys), rows[1:])
+
+    def test_new_cases_require_exact_independent_results(self):
+        rows = {R.row_key(r): r for r in R.read_table()["recipes"] if "case" in r}
+        self.assertEqual(len(rows), 24)
+        self.assertTrue(all(r["gate"] is False for r in rows.values()))
+        self.assertEqual(len([r for r in rows.values() if r["op"] == "edit.quantize"]), 9)
+        for key, bindings, before, good, bad in (
+                ("edit.quantize[1/8T]", {}, [[32.2,60,100,.6],[33.33,64,90,.6]],
+                 [[32.333,60,100,.6],[33.333,64,90,.6]], [[32,60,100,.6],[33,64,90,.6]]),
+                ("tracks.solo[2set]", dict(korean="ko"), [False,"ko"], [True,"ko"], [True,"other"]),
+                ("mixer.set_volume[stereo]", dict(master_before=0), [0,0], [-3,0], [-3,-3]),
+                ("project.quit[saving_no]", {}, [0], [], [0])):
+            expect = R.fill(rows[key]["expect"], bindings)
+            self.assertFalse(R.unmet(expect, before, good, {}))
+            self.assertTrue(R.unmet(expect, before, bad, {}))
+
+    def test_saving_refusal_precedes_write_and_native_reopen_decides(self):
+        row, = R.select_rows(R.read_table()["recipes"], "project.close[saving_yes]", False)
+        with tempfile.TemporaryDirectory() as directory, patch.object(R.subprocess, "run") as native:
+            it = Mock(out=Path(directory), behind=False, typing=False, owned_documents=set())
+            it.fixture = it.out / "fixture"
+            it.fixture.mkdir()
+            second = str(it.out / "project.close-saving_yes.logicx")
+            it.osa.side_effect = lambda query: "true" if "modified" in query else second
+            it.read_document_count.side_effect = [1,1,0,1]
+            it.read_mutes.side_effect = [[],[0]]
+            it.read_reopened_mutes.return_value = []
+            it.whole.side_effect = ["clean","dirty","dirty","clean"]
+            it.call.side_effect = [({"error":"unsupported_state","write_attempted":False},True),
+                                   ({"state":"A"},False)]
+            wrong, _, before, after = R.Live.saving_row(it, row)
+            self.assertTrue(wrong)
+            self.assertEqual((before,after), ([0],[]))
+            self.assertEqual(native.call_count, 2)
+            self.assertEqual([c.args[1] for c in it.call.call_args_list],
+                             [dict(confirmed=True,path=second), dict(confirmed=True,path=second,saving="yes")])
+            it.recover.assert_called_once()
+
+    def test_solo_allows_only_automatic_blink_on_other_headers(self):
+        row, = R.select_rows(R.read_table()["recipes"], "tracks.solo[2set]", False)
+        before = dict(tracks=[dict(mute=0),dict(solo=0)])
+        for value in (-1,0,1,None):
+            after = dict(tracks=[dict(mute=value),dict(solo=1)])
+            self.assertEqual(bool(R.changed(before, after, row)), value not in (-1,0))
+
+    def test_bounce_requires_container_and_encoding(self):
+        with tempfile.TemporaryDirectory() as folder:
+            it = SimpleNamespace(out=Path(folder))
+            dest = it.out / "bounces"
+            dest.mkdir()
+            for name, header, encoding, bits in (("Recipe.aif",b"FORM1234AIFF","Int24","24"),
+                                                  ("Recipe.caf",b"caff","Float32","32f")):
+                path = dest / name
+                path.write_bytes(header)
+                with patch.object(R.subprocess, "run", return_value=SimpleNamespace(
+                        stdout="2 ch, 48000 Hz " + encoding + " estimated duration: 2.0")):
+                    self.assertEqual(R.Live.read_wav(it), [[name,48000,2,True,bits]])
+                    path.write_bytes(b"RIFF")
+                    with self.assertRaises(ValueError):
+                        R.Live.read_wav(it)
+                path.unlink()
+
     def test_only_explicit_current_retry_supersedes_a_failure(self):
         table = R.read_table()
         op = "edit.copy"
@@ -1011,11 +1097,11 @@ class Recipes(unittest.TestCase):
         table = R.read_table()["recipes"]
         with patch.object(R, "select_rows", side_effect=AssertionError("probe must stay fixed after promotion")):
             batches = probe_1697.batches()
-        self.assertCountEqual([op for batch in batches for op in batch], [r["op"] for r in table])
+        self.assertCountEqual([op for batch in batches for op in batch], [R.row_key(r) for r in table])
         self.assertEqual(set(probe_1697.outstanding()), {"transport.set_cycle_range","system.setup_arm_key",
                                                      "system.setup_control_surface","system.setup_midi_key_commands"})
         for batch in batches:
-            self.assertEqual(batch, [r["op"] for r in R.select_rows(table, ",".join(batch), False)])
+            self.assertEqual(batch, [R.row_key(r) for r in R.select_rows(table, ",".join(batch), False)])
         self.assertIn("project.apply_session_repair", batches[5])
         self.assertIn("midi.step_input", batches[6])
 

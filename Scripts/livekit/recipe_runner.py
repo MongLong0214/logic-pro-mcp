@@ -6,7 +6,7 @@
       against the Logic 13.0 menu censuses: the product's labels must lead to the same item.
   recipe_runner.py --menus
       The same menu check against the running Logic, in whatever language it has. Reads only.
-  recipe_runner.py --binary SERVER [--behind | --typing] [--only edit.split,tracks.delete]
+  recipe_runner.py --binary SERVER [--behind | --typing] [--only 'edit.split,edit.quantize[1/8T]']
       Live, only under logic-run.sh. --behind brings Finder to the front before each call and
       records whether it stayed there. --typing does it with a text window of its own, types into it
       while the command works, and every character must arrive there.
@@ -141,6 +141,16 @@ def declared_commands():
     return allowed, closed
 
 
+def row_key(row):
+    op = row["op"]
+    if "case" not in row:
+        return op
+    case = row["case"]
+    if not isinstance(case, str) or not re.fullmatch(r"[^,\[\]\s]+", case) or row.get("gate") is not False:
+        raise ValueError(f"invalid case or gate for {op}")
+    return f"{op}[{case}]"
+
+
 def check(ledger):
     table, bad = read_table(), []
     labels = json.loads(Path(ledger).read_text())["labels"]
@@ -162,7 +172,8 @@ def check(ledger):
     for name, items in table["states"].items():
         steps(name, items)
     ops = [r["op"] for r in table["recipes"]]
-    bad += [f"{op}: two rows" for op in set(ops) if ops.count(op) > 1]
+    keys = Counter(map(row_key, table["recipes"]))
+    bad += [f"{key}: two rows" for key, count in keys.items() if count > 1]
     trees = {locale: census_menus(locale) for locale in LOCALES}
     for r in table["recipes"]:
         call(r["op"], r["op"], r.get("params", {}))
@@ -682,6 +693,10 @@ def changed(before, after, row):
         else:
             for i, (a, b) in enumerate(zip(old, new)):
                 for key in a.keys() | b.keys():
+                    # LB-199: other tracks blink between 0 and -1 under solo.
+                    if (what == "korean_solo" and len(new) > 1 and i != 1 and key == "mute" and a.get(key) == 0
+                            and b.get(key) == -1 and new[1].get("solo") == 1):
+                        continue
                     if a.get(key) != b.get(key) and f"{key}:{i}" not in moves:
                         wrong.append(f"track {i} {key} moved too")
             if len(old) != len(new):
@@ -1556,6 +1571,20 @@ class Live:
     def read_editors_visible(self):
         return bool(self.get(self.pane("editors"), "AXValue"))
 
+    def read_score_visible(self):
+        if not checkbox(self.get(self.pane("editors"), "AXValue")):
+            return False
+        tab, = [e for e, _ in self.ax.walk(self.window(), 4) if self.get(e, "AXRole") == "AXRadioButton"
+                and any(self.L.matches(self.get(e, key), "scoreEditorTab") for key in ("AXTitle", "AXDescription"))]
+        return checkbox(self.get(tab, "AXValue"))
+
+    def read_step_editor_visible(self):
+        windows = self.get(self.app(), "AXWindows")
+        if not windows:
+            raise ValueError("unreadable window inventory")
+        return any(self.L.matches((self.get(w, "AXTitle") or "").split(" - ")[-1], "stepEditorWindowTitle")
+                   for w in windows)
+
     def read_automation_visible(self):
         """The header rows carry more elements while automation is shown."""
         return len(list(self.ax.walk(self.headers()[0], 4)))
@@ -2102,6 +2131,36 @@ RunLoop.main.run()
         elif self.settle("strip0.input", lambda value: value == bus) != bus:
             raise RuntimeError("Bus 5 input did not settle")
 
+    def mix_name(self, stereo):
+        if not stereo:
+            return "Recipe return"
+        with self.mixer_for_read():
+            name, = [n for n, _ in self.named_strips(self.mixer_area()) if self.L.matches(n, "stereoOutputLabel")]
+            return name
+
+    def read_return_volume(self):
+        with self.mixer_for_read():
+            return float(level_db(self.target_strip("mix", self.mixer_area())[1]["volume"]))
+
+    def read_return_pan(self):
+        with self.mixer_for_read():
+            element, _, _ = self.target_strip("mix", self.mixer_area())
+            knob, = [e for e in self.ax.children(element) if self.get(e, "AXRole") == "AXSlider"
+                     and (self.get(e, "AXMinValue"), self.get(e, "AXMaxValue")) == (-64, 63)]
+            value = self.get(knob, "AXValue")
+            return value / (64 if value < 0 else 63)
+
+    def read_stereo_volume(self):
+        with self.mixer_for_read():
+            area = self.mixer_area()
+            output, strip, _ = self.target_strip("mix", area)
+            master, = [e for _, e in self.named_strips(area) if any(
+                self.get(k, "AXRole") == "AXButton" and self.L.matches(self.get(k, "AXDescription"), "masterStripDimButton")
+                for k in self.ax.children(e))]
+            if output == master:
+                raise ValueError("output and Master not distinct")
+            return [float(level_db(strip["volume"])), float(level_db(self.strip(master)["volume"]))]
+
     def read_master(self):
         with self.mixer_for_read():
             return float(next(s for s in self.strips() if s["sliders"] == 1 and s["output"] is None)["volume"].split()[0].replace("-\u221e", "-inf"))
@@ -2167,6 +2226,32 @@ RunLoop.main.run()
 
     def track_field(self, index, field):
         return self.resource("logic://tracks")["data"][index][field]
+
+    def prepare_korean(self):
+        if str(HERE.parent) not in sys.path:
+            sys.path.insert(0, str(HERE.parent))
+        source = self.input_source = self.L.Source()
+        old = source.current()
+        if not old:
+            raise RuntimeError("unreadable input source")
+
+        def select(target):
+            if source.current() != target:
+                source.runtime.select_source_id(target)
+            if wait_for(source.current, lambda v: v == target, 2) != target:
+                raise RuntimeError(f"cannot select input source {target}")
+
+        self.adjustments.callback(select, old)
+        self.names["korean"] = self.L.KOREAN_2SET
+        select(self.L.KOREAN_2SET)
+
+    def read_korean_mute(self):
+        return [checkbox(self.get(self.mute_box(1), "AXValue")), self.input_source.current()]
+
+    def read_korean_solo(self):
+        box, = [e for e in self.ax.children(self.headers()[1]) if self.get(e, "AXRole") == "AXCheckBox"
+                and self.L.matches(self.get(e, "AXDescription"), "trackSoloButton")]
+        return [checkbox(self.get(box, "AXValue")), self.input_source.current()]
 
     def read_mutes(self):
         values = [self.get(self.header_mute_box(h), "AXValue") for h in self.headers()]
@@ -2831,6 +2916,63 @@ RunLoop.main.run()
         return subprocess.run(["osascript", "-e", 'if application "Logic Pro" is running then tell application "Logic Pro" to ' + text],
                               capture_output=True, text=True, timeout=30).stdout.strip()
 
+    def read_reopened_mutes(self):
+        return self.read_mutes()
+
+    def saving_row(self, row):
+        # Quit applies to every document. Give it only a fresh disposable second project.
+        self.close_own()
+        second = self.out / (row["op"] + "-" + row["case"] + ".logicx")
+        shutil.copytree(self.fixture, second)
+        self.owned_documents.add(str(second))
+
+        def open_second():
+            subprocess.run(["open", "-b", "com.apple.logic10", str(second)], check=True, timeout=30)
+            self.held = None
+            self.bring("com.apple.logic10")
+            self.ready()
+            if self.osa("get path of every document") != str(second) or self.read_document_count() != 1:
+                raise RuntimeError("expected only the second project")
+
+        open_second()
+        initial = self.whole()
+        if self.read_mutes():
+            raise RuntimeError("expected unmuted fixture")
+        self.steps([{"call": "tracks.mute", "params": {"index": 0, "enabled": True}}], {})
+        before = self.read_mutes()
+        dirty = self.whole()
+        if before != [0] or self.osa("get modified of front document") != "true":
+            raise RuntimeError("mute did not dirty second project")
+        bindings = dict(second=str(second))
+        op = row["op"]
+        self.timing.switch("call")
+        denial, refused = self.call(op, fill(row["refuse"]["params"], bindings))
+        if (not refused or denial.get("error") != "unsupported_state" or denial.get("write_attempted") is not False
+                or self.whole() != dirty
+                or self.osa("get modified of front document") != "true"
+                or self.osa("get path of every document") != str(second) or self.read_document_count() != 1):
+            raise RuntimeError("missing saving did not preserve dirty project")
+        if self.behind:
+            self.other()
+        params = fill(row["params"], bindings)
+        reply, refused = self.type_while(lambda: self.call(op, params)) if self.typing else self.call(op, params)
+        wrong = []
+        if refused or reply.get("state") != "A":
+            wrong.append("saving command not verified")
+        if (self.behind and not self.stayed()) or (self.typing and not self.arrived()):
+            wrong.append("interrupted background work")
+        self.timing.switch("independent")
+        if (self.read_logic_running() if op == "project.quit" else self.read_document_count() != 0):
+            raise RuntimeError("still running or open")
+        open_second()
+        after = self.read_reopened_mutes()
+        wrong += unmet(row["expect"], before, after, reply)
+        if self.whole() != (dirty if params["saving"] == "yes" else initial):
+            wrong.append("reopened project differs")
+        self.timing.switch("undo")
+        self.recover()
+        return wrong, [], before, after
+
     def read_bounced(self):
         return self.read_wav()
 
@@ -2883,13 +3025,25 @@ RunLoop.main.run()
         return int(count)
 
     def read_wav(self):
-        """[name, rate, channels, bits, longer than a second] of every bounced file."""
+        """Read the container and PCM encoding independently of the bounce reply."""
         out = []
-        for path in sorted((self.out / "bounces").rglob("*.wav")):
+        for path in sorted((self.out / "bounces").rglob("*")):
+            if path.suffix.lower() not in (".wav", ".aif", ".aiff", ".caf"):
+                continue
             info = subprocess.run(["afinfo", str(path)], capture_output=True, text=True).stdout
             seconds = float(re.search(r"estimated duration: ([\d.]+)", info).group(1)) if "estimated duration" in info else 0
             rate, channels = re.search(r"(\d+) ch, +(\d+) Hz", info).group(2, 1)
-            out.append([path.name, int(rate), int(channels), seconds > 0.5])
+            row = [path.name, int(rate), int(channels), seconds > 0.5]
+            if path.suffix != ".wav":
+                with path.open("rb") as stream:
+                    header = stream.read(12)
+                if header[:4] == b"FORM" and header[8:] in (b"AIFF", b"AIFC") and re.search(r"Int24\b", info):
+                    row.append("24")
+                elif header[:4] == b"caff" and re.search(r"Float32\b", info):
+                    row.append("32f")
+                else:
+                    raise ValueError(f"unexpected bounce encoding: {info}")
+            out.append(row)
         return out
 
     def arrange_control(self, role, key):
@@ -3332,6 +3486,8 @@ RunLoop.main.run()
         if self.behind:
             self.bring("com.apple.logic10")
         self.apart = r.get("apart", False)   # a row about documents: there may be no project window to compare
+        if r["read"] == "reopened_mutes":
+            return self.saving_row(r)
         if r["op"] == "project.open":
             self.pinned_document = str(self.copy.resolve())
         if r.get("page"):
@@ -3464,6 +3620,13 @@ RunLoop.main.run()
             self.prepare_tempo_event()
         if what in ("saved_colors", "tempo_events"):
             self.names["saved_inverse"] = fill(r["undo"][0]["params"], self.names)
+        if r.get("case") == "2set":
+            self.prepare_korean()
+        if what in ("return_volume", "return_pan", "stereo_volume"):
+            if what.startswith("return_") and not aux_added(clean, self.read_aux_setup()):
+                raise RuntimeError("unproved return allocation")
+            self.names["trackmix"] = self.mix_name(what == "stereo_volume")
+            self.names["mix_target"] = lambda: self.reference("mix", require_header=False)
         template = r.get("params", {})
         if template.get("project_ref") == "$project_ref" and template.get("target_ref") == "$track_ref2":
             template = {**template, **self.midi_refs(2)}
@@ -3501,6 +3664,12 @@ RunLoop.main.run()
             raise RuntimeError("EQ gain moved before write")
         if what in ("saved_colors", "tempo_events") and before != self.names["initial_rows"]:
             raise RuntimeError("fixture changed before write")
+        if what == "stereo_volume":
+            self.names["mix_before"], self.names["master_before"] = before
+        if what in ("return_volume", "return_pan"):
+            self.names["mix_before"] = before
+        if r.get("case") == "2set" and before != [False, self.L.KOREAN_2SET]:
+            raise RuntimeError("expected disabled header switch and Korean input")
         if what == "send0_level":
             if params["expected_current"] != before:
                 raise RuntimeError("send level moved before write")
@@ -3752,7 +3921,11 @@ RunLoop.main.run()
             self.prepared = start_view, clean, current, witness
             return wrong, lost, before, after
         # Four renames before the sort can leave a fifth, unseen step in Logic's Undo list.
-        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") in ("event_sequence", "note_sequence") else 8 if r.get("state") == "sequence" or r["op"] == "tracks.sort_verified" else 4):
+        if what in ("return_volume", "return_pan"):
+            self.steps([{"call": "mixer.remove_aux_bus_verified", "params": {"receipt": "$receipt", "confirmed": True}}], states)
+            if self.read_aux_setup() != clean:
+                lost.append("return not removed")
+        elif "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") in ("event_sequence", "note_sequence") else 8 if r.get("state") in ("sequence", "grid_notes") or r["op"] == "tracks.sort_verified" else 4):
             lost.append("preparation not undone")
         # These readers do not touch Logic's UI. With no inverse or preparation
         # left to run, the post-refusal snapshot is also the final snapshot.
@@ -3867,7 +4040,7 @@ def select_rows(rows, only, release):
         if data.get("schema") != 1 or not isinstance(entries, list):
             raise ValueError("invalid not-qualified list")
         listed = {e["operation"] for e in entries}
-        names = {r["op"] for r in rows}
+        names = set(map(row_key, rows))
         if (not rows or len(names) != len(rows) or len(listed) != len(entries)
                 or any(not isinstance(op, str) or not op.strip() for op in names | listed)):
             raise ValueError("invalid operations in recipe table or not-qualified list")
@@ -3878,11 +4051,11 @@ def select_rows(rows, only, release):
                     or not (row["undo"] == "edit" or isinstance(row["undo"], list))
                     or not isinstance(row["refuse"], dict) or not row["refuse"]):
                 raise ValueError(f"invalid recipe for {row['op']}")
-        wanted = {r["op"] for r in rows if released(r) and r["op"] not in listed}
+        wanted = {row_key(r) for r in rows if released(r) and r["op"] not in listed}
         if not wanted:
             return []
-    selected = [r for r in rows if wanted is None or r["op"] in wanted]
-    names = {r["op"] for r in selected}
+    selected = [r for r in rows if wanted is None or row_key(r) in wanted]
+    names = set(map(row_key, selected))
     if not selected or len(names) != len(selected) or (wanted is not None and names != wanted):
         raise SystemExit("empty or unknown recipe selection")
     return selected
@@ -3945,8 +4118,12 @@ def recipe_fingerprints(rows, states):
             used["reader"] = sha256(HERE / "probe_1516.py")
         if row["read"] in ("saved_colors","tempo_events"):
             used["reader"] = sha256(HERE / ("probe_970.py" if row["read"] == "saved_colors" else "probe_304.py"))
+        if row_key(row) in fingerprints:
+            raise ValueError(f"duplicate recipe {row_key(row)}")
+        if row.get("case") == "2set":
+            used["source"] = sha256(HERE.parent / "logic_input_source.py")
         data = canonical([common, row, used])
-        fingerprints[row["op"]] = hashlib.sha256(data.encode()).hexdigest()
+        fingerprints[row_key(row)] = hashlib.sha256(data.encode()).hexdigest()
     return fingerprints
 
 
@@ -4008,11 +4185,11 @@ def current_results(directory, digest, mode, expected, fingerprints, locale=None
 def remaining_rows(directory, locale, digest, mode, rows, fingerprints, supersedes=None):
     if locale not in LOCALES or not Path(directory).is_dir():
         raise ValueError("resume requires a results directory and a known locale")
-    expected = {r["op"]: "parser only" if parser_only(r) else "pass" for r in rows}
+    expected = {row_key(r): "parser only" if parser_only(r) else "pass" for r in rows}
     reusable, failed = current_results(directory, digest, mode, expected, fingerprints, locale)
     if supersedes is not None:
         supersedes.update({op: sorted(ids) for (_, op), ids in failed.items()})
-    return [r for r in rows if (locale, r["op"]) not in reusable]
+    return [r for r in rows if (locale, row_key(r)) not in reusable]
 
 
 def run_rows(it, rows, states, results):
@@ -4021,15 +4198,16 @@ def run_rows(it, rows, states, results):
     it.prepared = None
     for index, row in enumerate(rows):
         op, begin = row["op"], time.monotonic()
-        timing = it.timing = RowTiming(begin, op)
+        key = row_key(row)
+        timing = it.timing = RowTiming(begin, key)
         following = rows[index + 1] if index + 1 < len(rows) else None
         it.share_next = not it.behind and can_share(row, following)
         reader = missing_reader(row)
         if reader:
             reset = True
             it.timing = None
-            results[op] = "no reader"
-            print("no reader", op, reader)
+            results[key] = "no reader"
+            print("no reader", key, reader)
             continue
         wrong, lost, before, after = [], [], None, None
         original = None
@@ -4049,7 +4227,7 @@ def run_rows(it, rows, states, results):
         except Exception as error:
             source = traceback.extract_tb(error.__traceback__)[-1]
             window = it.window_evidence()
-            it.note(op=op, exception=traceback.format_exc(limit=-6), window=window)
+            it.note(op=key, exception=traceback.format_exc(limit=-6), window=window)
             wrong.append(f"{Path(source.filename).name}:{source.lineno} {type(error).__name__}: {error} AX={window}")
             lost.append("exception")
         finally:
@@ -4067,7 +4245,7 @@ def run_rows(it, rows, states, results):
         reset = bool(wrong or lost or op in NO_PROJECT)
         timing.switch(None)
         it.timing = None
-        pending.append(dict(row=op, verdict="parser only" if parser_only(row) else "pass",
+        pending.append(dict(row=key, verdict="parser only" if parser_only(row) else "pass",
                             phases={k: round(v, 4) for k, v in timing.phases.items()},
                             functions={k: round(v, 4) for k, v in timing.functions.items()},
                             receive_seconds={k: round(v, 4) for k, v in timing.receive_seconds.items()},
@@ -4128,7 +4306,7 @@ def live(args):
     out = Path(args.out or tempfile.mkdtemp(prefix="lpm-recipes-", dir=Path.home() / "Music")).absolute()
     out.mkdir(parents=True, exist_ok=True)
     path = out / "results.json"
-    results = {r["op"]: "not run" for r in rows}
+    results = {row_key(r): "not run" for r in rows}
     report = dict(sha256=digest, locale=None, selected=list(results), results=results, complete=False)
     if not args.release:
         report.update(mode=mode, fingerprints={op: fingerprints[op] for op in results}, run_id=os.urandom(16).hex())
@@ -4255,12 +4433,12 @@ def session(args, out, rows, states, report):
 
 def eligible(directory, digest):
     table = read_table()
-    rows = {r["op"]: r for r in table["recipes"]}
+    rows = {row_key(r): r for r in table["recipes"]}
     fingerprints = recipe_fingerprints(table["recipes"], table["states"])
-    passed, failed = current_results(directory, digest, "front", dict.fromkeys(rows, "pass"), fingerprints)
-    blocked = {op for _, op in failed}
-    return {op for op, row in rows.items() if op not in blocked and not parser_only(row)
-            and not missing_reader(row) and all((language, op) in passed for language in LOCALES)}
+    passed, _ = current_results(directory, digest, "front", dict.fromkeys(rows, "pass"), fingerprints)
+    blocked = {row["op"] for key, row in rows.items() if parser_only(row) or missing_reader(row)
+               or any((language, key) not in passed for language in LOCALES)}
+    return {row["op"] for row in rows.values()} - blocked
 
 
 def promote(directory, binary):

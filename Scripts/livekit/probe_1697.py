@@ -52,7 +52,7 @@ def run(args, operations):
 def outstanding():
     commands, _ = runner.declared_commands()
     listed = {e["operation"] for e in json.loads(runner.LIST.read_text())["entries"]}
-    return sorted((set(commands) & listed) - {op for batch in batches() for op in batch})
+    return sorted((set(commands) & listed) - {row["op"] for row in runner.read_table()["recipes"]})
 
 
 def batches():
@@ -76,7 +76,7 @@ def batches():
         ["plugins.get_parameters_verified", "plugins.apply_parameters_verified", "plugins.undo_parameters_verified"],
     ]
     covered = {op for group in groups for op in group}
-    others = [row["op"] for row in runner.read_table()["recipes"] if row["op"] not in covered]
+    others = [runner.row_key(row) for row in runner.read_table()["recipes"] if runner.row_key(row) not in covered]
     return groups + [others[i:i+3] for i in range(0,len(others),3)]
 
 
