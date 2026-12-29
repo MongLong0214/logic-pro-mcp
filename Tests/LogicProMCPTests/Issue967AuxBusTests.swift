@@ -748,7 +748,8 @@ struct Issue967AuxBusTests {
         #expect(fresh.routes == after.routes)
         #expect(fresh.follows(after))
         #expect(restoration.restored)
-        #expect(f.stackScrolls == trip + trip + trip)
+        let threeTrips = Array(repeating: trip, count: 3).flatMap { $0 }
+        #expect(f.stackScrolls == threeTrips)
         f.strips = rows
         f.tracks = names
         f.select(0)
@@ -756,7 +757,8 @@ struct Issue967AuxBusTests {
         let restored = try #require(returned)
         #expect(restored.routes == before.routes)
         #expect(restored.follows(after, deleted: 36))
-        #expect(f.stackScrolls == trip + trip + trip + trip)
+        let fourTrips = Array(repeating: trip, count: 4).flatMap { $0 }
+        #expect(f.stackScrolls == fourTrips)
     }
 
     @Test func allocationUsesOnlyDrawnRoutesFromTheSameStrip() {
