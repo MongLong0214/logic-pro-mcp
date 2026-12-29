@@ -46,6 +46,7 @@ extension AccessibilityChannel {
         "Distortion II": ["Dist II"], "Phase Distortion": ["PhaseDist"], "Test Oscillator": ["TestOsc"], "Beat Breaker": ["Beat Break"],
         "Correlation Meter": ["Correlatio"], "Level Meter": ["Level Mtr"], "Loudness Meter": ["Loudness"],
         "Amp Designer": ["Amp"], "Bass Amp Designer": ["Bass Amp"],
+        "Vintage Console EQ": ["Cnsl EQ"], "Vintage Graphic EQ": ["Graph EQ"], "Vintage Tube EQ": ["Tube EQ"],
         // #1417 — measured on Logic 13.0 (ko-KR): a Sample Delay slot reads back "SmpleDly".
         "Sample Delay": ["SmpleDly"],
         // #1430: measured in the insert slots on a mono-to-stereo track.
