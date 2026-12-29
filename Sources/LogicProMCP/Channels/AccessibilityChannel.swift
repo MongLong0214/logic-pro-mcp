@@ -508,19 +508,6 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         // last check of the layout says whether it came back.
         var drawEffects = SessionPopulationObservation.UIEffects()
         var routingScope: HeldSelectionAssociation?
-        func noteDraw(_ draw: MixerDraw?) {
-            guard let draw else { return }
-            if !drawEffects.navigationPerformed { drawEffects.restoration = "restored" }
-            drawEffects.navigationPerformed = true
-            for step in ["mixer_scroll_to_output", "mixer_scroll_to_audio"] where !drawEffects.attempted.contains(step) {
-                drawEffects.attempted.append(step); drawEffects.changed.append(step)
-            }
-            guard !draw.restored else { return }
-            if !drawEffects.changed.contains("mixer_horizontal_viewport") { drawEffects.changed.append("mixer_horizontal_viewport") }
-            drawEffects.restoration = "partially_restored"
-            drawEffects.mixerOriginBefore = drawEffects.mixerOriginBefore ?? draw.before
-            drawEffects.mixerOriginAfter = draw.after
-        }
         var associationFocusPreparation: Bool?
         if request.allowUINavigation, (request.domains.contains(.routing) || request.domains.contains(.strips)),
            !request.domains.contains(.associations),
@@ -659,8 +646,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // visit both ends of the Mixer once if a hidden strip shows no route.
             if request.allowUINavigation, request.domains.contains(.strips) || request.domains.contains(.routing),
                let target = association.map({ MixerDrawTarget($0) }) ?? MixerDrawTarget(runtime: runtime.logicRuntime) {
-                noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
-                    referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
+                Self.noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
+                    referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
             }
             if request.allowUINavigation, request.scope == .selection, let association {
                 associationFocusPreparation = await association.prepareSelectedChildFocusForPopulation(
@@ -934,8 +921,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             if ready, !slotReads() {
                                 // An earlier menu made Logic replace this strip outside the view.
                                 if !job.optional {
-                                    noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
-                                        referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
+                                    Self.noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
+                                        referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
                                 }
                                 ready = !job.optional && renewCensus(census) && slotReads()
                             }
@@ -1124,8 +1111,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     var held = renewCensus(census)
                     if held, Self.routesFaded(since: rows, strips: census.owners.map(\.strip), in: census.scope.mixer,
                                               runtime: runtime.logicRuntime.ax) {
-                        noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
-                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
+                        Self.noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
+                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
                         held = renewCensus(census)
                     }
                     let boundary = await associationReadbackBoundary()
@@ -1197,8 +1184,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                        let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
                            in: target.mixer, runtime: runtime.logicRuntime.ax)?.strips,
                        Self.routesFaded(since: population.strips ?? [], strips: strips, in: target.mixer, runtime: runtime.logicRuntime.ax) {
-                        noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
-                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
+                        Self.noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
+                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
                     }
                     let boundary = renewals.isEmpty
                         ? population.associationReadbackBoundary : await associationReadbackBoundary()
