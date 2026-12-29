@@ -784,6 +784,7 @@ actor MCUChannel: Channel {
         let restore: @Sendable (Membership) -> Void
 
         var proven = true
+        var proofEffects = SessionPopulationObservation.UIEffects()
         var modifiersReleased: @Sendable () -> Bool = { true }
 
         static func address(_ track: Int, headers: [String], strips: [String], before: Membership) -> Int? {
@@ -849,6 +850,7 @@ actor MCUChannel: Channel {
                   let position = address(track, headers: headers, strips: labels, before: before) else { return nil }
             let held = Held(runtime: runtime, rail: rail, mixer: mixer, labels: labels, headers: headers)
             let proven: Bool
+            var proofEffects = SessionPopulationObservation.UIEffects()
             if AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips, runtime: runtime) != nil,
                before.headers != [track] {
                 let pair = AccessibilityChannel.HeldSelectionAssociation.Pair(
@@ -856,6 +858,7 @@ actor MCUChannel: Channel {
                                  runtime: runtime, observedHeaders: rail.headers),
                     strip: .init(window: mixer.window, mixer: mixer.owner, strip: mixer.strips[position], document: document))
                 let proof = await AccessibilityChannel.proveMixerTarget(pair, runtime: runtime)
+                proofEffects = proof.effects
                 proven = proof.pair != nil && proof.pair?.source != "held_shared_channel"
                 if !proven && !proof.effects.navigationPerformed { return nil }
             } else {
@@ -866,7 +869,7 @@ actor MCUChannel: Channel {
                 guard let (now, live) = held.current(), now == expected, runtime.modifiersDown().isEmpty else { return }
                 _ = AXHelpers.setAttribute(live.owner, kAXSelectedChildrenAttribute,
                     before.strips.map { live.strips[$0] } as CFArray, runtime: runtime.ax)
-            }, proven: proven, modifiersReleased: { runtime.modifiersDown().isEmpty })
+            }, proven: proven, proofEffects: proofEffects, modifiersReleased: { runtime.modifiersDown().isEmpty })
         }
     }
 
@@ -974,9 +977,10 @@ actor MCUChannel: Channel {
             return await bankedStripWrite(targetTrack: track, operation: operation) { await write($0, false) }
         }
         guard let binding = await resolve(track) else { return Self.unpaired(track, operation) }
-        return await selectBound(binding, track: track, operation: operation) { button in
+        let result = await selectBound(binding, track: track, operation: operation) { button in
             await write(button, true)
         }
+        return AccessibilityChannel.reportingMixerFocus(binding.proofEffects, in: result)
     }
 
     private static func unpaired(_ track: Int, _ operation: String) -> ChannelResult {
@@ -1019,9 +1023,10 @@ actor MCUChannel: Channel {
                 guard let binding = await resolve(track) else {
                     return Self.unpaired(track, operation)
                 }
-                return await self.selectBound(binding, track: track, operation: operation) { _ in
+                let result = await self.selectBound(binding, track: track, operation: operation) { _ in
                     Self.unpaired(track, operation)
                 }
+                return AccessibilityChannel.reportingMixerFocus(binding.proofEffects, in: result)
             }
             var extras = receipt()
             guard let readback = self.axReadback else {
