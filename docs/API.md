@@ -614,7 +614,7 @@ These modes share the existing Saga lifecycle deadline, mutation claim and sessi
 
 For an open project, `organize_plan` accepts a named `color` in a `target_ref` override. Color steps can be approved when the snapshot was taken with the `color` domain. Unclassified tracks keep their names unless an override supplies a name or classifies the track.
 
-With an open project and `steps: ["name"]`, `organize_plan` requests a retained canonical repair plan for 1–128 name changes. Review its blocked reasons before submitting its ID and digest to `apply_session_repair`. Use the same idempotency key for retries. The journal reports `step_status` by canonical step ID. `live_plan` also holds colors, a move that equals a sort by name, and new stacks of neighbouring tracks, as long as the project has no stack header and no Aux or Bus row in its track list. What cannot run in the open project is listed in `copy_only` with its reason.
+With an open project and `steps: ["name"]`, `organize_plan` requests a retained canonical repair plan for 2–128 name changes. Use `logic_tracks rename` for a single one: on Logic Pro 13.0.1 such a plan is refused before anything is written. Review its blocked reasons before submitting its ID and digest to `apply_session_repair`. Use the same idempotency key for retries. The journal reports `step_status` by canonical step ID. `live_plan` also holds colors, a move that equals a sort by name, and new stacks of neighbouring tracks, as long as the project has no stack header and no Aux or Bus row in its track list. What cannot run in the open project is listed in `copy_only` with its reason.
 
 #### Organize a closed project
 

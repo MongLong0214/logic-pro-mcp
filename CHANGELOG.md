@@ -24,11 +24,11 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 - An input, send or output menu that is interrupted is closed again. A cancelled or expired menu command no longer makes the change afterwards (#2010).
 - `organize_plan` keeps the names of tracks it could not classify. A saved plan is refused if its source file, options or physical tracks no longer match (#969).
 - `organize_plan` accepts a named `color` in a `target_ref` override (#970).
-- With an open project and `steps: ["name"]`, `organize_plan` makes a repair plan for up to 128 name changes. Review it, then pass its ID and digest to `apply_session_repair`, which still needs `LOGIC_MCP_ADR004_MUTATION_SAGA=1` in the server's environment. If a run fails or is cancelled, `residual` lists the steps whose effects are still in the copy (#971).
+- With an open project and `steps: ["name"]`, `organize_plan` makes a repair plan for 2 to 128 name changes. A plan with a single name change is refused on Logic Pro 13.0.1 before anything is written; use `logic_tracks rename` for it. Review it, then pass its ID and digest to `apply_session_repair`, which still needs `LOGIC_MCP_ADR004_MUTATION_SAGA=1` in the server's environment. If a run fails or is cancelled, `residual` lists the steps whose effects are still in the copy (#971).
 - `apply_session_repair` can create a new Aux return when you approve it by name, then checks routing and the receiving strip. Creating one without a proven source track is still refused (#967).
 - `instrument_component` reports a plug-in’s manufacturer and component codes when Logic gives them. Only recognized Logic codes place an instrument in a group. Tracks without a match get no automatic name cleanup.
 - Track-stack creation and folder flattening no longer fail when Logic redraws headers while the Mixer is open. Mismatches are reported apart from relationships that could not be checked. Moving a stack to an exact position is not supported yet (#969).
-- Approved session repairs with many tracks finish on Logic Pro 13.0.1: colors, names, order and stacks are each checked against the rows that were approved, also when Logic redraws the track list in between (#1688).
+- Approved session repairs with many tracks finish on Logic Pro 13.0.1: colors, names, order and stacks are each checked against the rows that were approved, also when Logic redraws the track list in between. Measured with 30 tracks. With 60 tracks, a plan that also makes folders has not passed yet (#1688).
 - The saved color check says which part of the project differs instead of only refusing, and no longer counts a session number that Logic changes on every open (#970, #1688).
 
 ### Mixer, routing and plug-ins
