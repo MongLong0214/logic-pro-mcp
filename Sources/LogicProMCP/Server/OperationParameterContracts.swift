@@ -693,13 +693,15 @@ extension OperationRegistry {
                 "names": .unconstrained("an array of strings or comma-separated text; checked against the plan step"),
             ], required: [["step_id", "stepId"], ["confirmed"]]),
             "project.organize_plan": .init(params: [
+                "detail": .enforced(.string, .string("changes"), allowed: ["changes"]),
+                "capture_current": .enforced(.boolean, .bool(true)),
                 "snapshot_id": .enforced(.string, .string("snap_probe")),
                 "path": .unconstrained("an absolute .logicx path of a closed project; instead of snapshot_id", sample: .string("/tmp/lpm-1688.logicx")),
                 "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides, with path by OfflineOrganize.parseOptions"),
                 "order": .unconstrained("with path: channel labels in the wanted order"),
                 "steps": .unconstrained("any of name, color, order, stack; all when left out"),
                 "stack_type": .unconstrained("folder (default) or summing"),
-            ], required: [["snapshot_id", "path"]]),
+            ], required: [["snapshot_id", "path", "capture_current"]]),
             // #1906 phase 3: OfflineProjectEditor.parse checks every edit and refuses before any write.
             "project.offline_read": .init(params: [
                 "path": .unconstrained("an existing absolute .logicx path", sample: .string("/tmp/lpm-1906.logicx")),

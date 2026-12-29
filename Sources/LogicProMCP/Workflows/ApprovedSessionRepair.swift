@@ -1079,6 +1079,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
     }
     private let colorGoals: [TargetReference: ColorGoal]
+    private var selectionMoved = false
     private var writtenColors = Set<TargetReference>()
     private var savedDigest: String?
     private var orderedBatch: ExactTrackNameAdapter.OrderedBatch?
@@ -2882,7 +2883,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard writtenColors.contains(ref) == restoring else { return refused() }
         guard let reader = colorReader(goal, batch: batch) else { return refused() }
         let writer = SavedTrackColor.Writer(reader: reader, select: {
-            batch.exclusive(goal.track) || batch.select(goal.track, permitting: { batch.exclusive(origin) }, willWrite: {})
+            batch.exclusive(goal.track) || batch.select(goal.track, permitting: { batch.exclusive(origin) }, willWrite: { self.selectionMoved = true })
         }, selected: { batch.exclusive(goal.track) ? [goal.index] : nil },
             press: SavedTrackColor.pressSwatch, save: OfflineProjectEditor.Session.live(router: router).save,
             clearRegions: SavedTrackColor.clearRegionSelection)
@@ -4993,6 +4994,34 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
     }
 
+    private var savedDuringUndo = false
+
+    static func restoredColorDigest(path: String, expected: String, reader: SavedTrackColor.Reader,
+                                    save: (String) async -> Bool,
+                                    colorsMatch: (SavedTrackColor.Snapshot) -> Bool) async -> (Bool, String?) {
+        guard reader.document()?.path.utf8.elementsEqual(path.utf8) == true,
+              let file = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)),
+              let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == expected,
+              ExactTrackNameAdapter.operationPermitted(), await save(path) else { return (false, nil) }
+        guard let saved = try? reader.read(path), colorsMatch(saved) else { return (true, nil) }
+        return (true, saved.sha)
+    }
+
+    private func saveRestoredNames(router: ChannelRouter) async {
+        let expected = savedDigest
+        // Never let a failed save or a mismatched peer authorize a later color inverse.
+        savedDigest = nil
+        guard let expected, let path = renameCapture?.project.filePath,
+              await projectIsCurrent(allowPendingCancellation: true) else { return }
+        (savedDuringUndo, savedDigest) = await Self.restoredColorDigest(
+            path: path, expected: expected, reader: .live, save: OfflineProjectEditor.Session.live(router: router).save
+        ) { saved in
+            colorGoals.allSatisfy { ref, goal in
+                goal.observed(saved)?.value == .int(writtenColors.contains(ref) ? goal.after : goal.before)
+            }
+        }
+    }
+
     private func performHeldName(_ step: SagaStep, router: ChannelRouter,
         restoredInput: AccessibilityChannel.ChangedInputObservation?) async -> CallTool.Result {
         guard supports(step), let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }),
@@ -5173,6 +5202,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     nameExecutions[goal.reference, default: .init()].restoredInputControl = owned.control
                 }
             }
+            if receipt.status == .applied, !writtenColors.isEmpty, ownedNameEffects.isEmpty {
+                await saveRestoredNames(router: router)
+            }
         } else {
             guard execution?.ran != true, step.params["name"] == .string(goal.name) else {
                 return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
@@ -5186,6 +5218,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 ownedPeerEffects: ownedNameEffects, selectionOrigin: selectionOrigin, preservingFootprint: preserving,
                 afterVerifiedWrite: afterVerifiedWrite, restoringMixerFocus: sendNameUsesInputFootprint)
             nameExecutions[goal.reference, default: .init()].inverse = receipt.inverse
+        }
+        if let effects = decodedJSONObject(sharedOutputText(receipt.result))?["track_selection_effects"] as? [String: Any],
+           (effects["changed"] as? [String])?.contains("track_selection") == true {
+            selectionMoved = true
         }
         return receipt.result
     }
@@ -5547,6 +5583,44 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return result
     }
 
+    /// A final observation only. Never select, navigate or renew a binding here.
+    func includingView(_ result: SagaJournal.StoredOutcome) -> SagaJournal.StoredOutcome {
+        guard var body = decodedJSONObject(result.body) else { return result }
+        let capture = renameCapture ?? outputTask?.capture ?? inputTask?.capture ?? sendTask?.capture
+        let presentation = mixerTask?.binding ?? sortTask?.binding ?? capture?.freshPopulation?.presentationBinding
+        let tracks = capture?.tracks ?? sortTask?.rows ?? []
+        let first = tracks.first?.physicalBinding
+        var view = ["selection": "unread", "mixer_visible": "unread"]
+        if let window = presentation?.window ?? first?.window,
+           let runtime = presentation?.runtime ?? first?.runtime,
+           ExactTrackNameAdapter.operationPermitted(),
+           AccessibilityChannel.document(of: window, runtime: runtime) == document {
+            if let before = mixerTask?.before ?? capture?.freshPopulation?.presentationObservation?.mixerVisible,
+               let visible = AccessibilityChannel.mixerVisibility(in: window, runtime: runtime) {
+                view["mixer_visible"] = visible != before ? "changed" : (ownedVisibility == before ? "restored" : "unchanged")
+            }
+            if !tracks.isEmpty, tracks.allSatisfy({ $0.selectionReadback != nil }),
+               case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime),
+               !headers.isEmpty {
+                let flags: [Bool] = headers.compactMap { AXHelpers.getAttribute($0, kAXSelectedAttribute as String, runtime: runtime.ax) }
+                let original = tracks.filter { $0.selectionReadback == true }
+                let expected = original.compactMap { row in
+                    capture?.issued?.byTrackIndex[row.id].flatMap { renewedHeaders[$0.rawValue] } ?? row.physicalBinding?.header
+                }
+                if flags.count == headers.count, expected.count == original.count {
+                    let selected = zip(headers, flags).compactMap { $0.1 ? $0.0 : nil }
+                    let same = selected.count == expected.count && expected.allSatisfy { prior in
+                        selected.contains { CFEqual($0, prior) }
+                    }
+                    view["selection"] = same ? (selectionMoved ? "restored" : "unchanged") : "changed"
+                }
+            }
+        }
+        if savedDuringUndo { body["saved_during_undo"] = true }
+        body["view"] = view
+        return .init(body: HonestContract.jsonString(body), isError: result.isError, auxReceipt: result.auxReceipt)
+    }
+
     // Preserve the Saga's own disposition. The nested native receipt describes
     // what happened at creation, never a claim about what still exists on replay.
     func includingAllocation(_ proposed: SagaJournal.StoredOutcome) async -> SagaJournal.StoredOutcome {
@@ -5623,8 +5697,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                let route = AccessibilityChannel.routing(of: element, runtime: task.pair.track.runtime.ax)
                return route.inputBus == bus || route.feeds(bus)
            }) {
-            return toolStateCResult(.staleSnapshot, hint: "An approved free bus is now occupied.",
+            let refusal = toolStateCResult(.staleSnapshot, hint: "An approved free bus is now occupied.",
                 extras: ["reason": "allocation_bus_occupied", "bus": bus, "write_attempted": false])
+            let stored = SagaWire.storedOutcome(from: refusal, finalDisposition: .refusedBeforeWrite)
+            return toolTextResult(approval.includingView(stored).body, isError: true)
         }
         // Admit another name only while a full write/read budget remains.
         // The journal keeps the verified prefix when the 60s work slice ends.

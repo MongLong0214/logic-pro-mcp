@@ -1380,8 +1380,8 @@ actor LogicProServer {
         // MCP mutations even when navigation is disabled; this is exclusive
         // Logic access, not permission to change project or audio state.
         // Retained snapshot lookup never reads Logic or generates a replacement.
-        let freshPopulationRead = tool == "logic_project" && command == "inspect_session"
-            && commandParams["snapshot_id"] == nil
+        let freshPopulationRead = tool == "logic_project" && commandParams["snapshot_id"] == nil
+            && (command == "inspect_session" || (command == "organize_plan" && commandParams["capture_current"] == .bool(true)))
         let selectedRegionEventRead = tool == "logic_midi"
             && (command == "read_selected_region_events" || command == "read_region_events")
         let mutatingCommand = isMutatingCommand(tool: tool, command: command)

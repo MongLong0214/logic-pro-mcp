@@ -33,7 +33,7 @@ struct SavedTrackColorTests {
     }
 
     // Only this test's sequential calls mutate the disposable document.
-    private final class Document: @unchecked Sendable {
+    final class Document: @unchecked Sendable {
         let url: URL
         var dirty = false
         var unreadable = false

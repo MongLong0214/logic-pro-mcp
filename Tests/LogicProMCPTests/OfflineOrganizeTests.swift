@@ -139,6 +139,29 @@ struct OfflineOrganizeTests {
         }
     }
 
+    @Test func explicitNameClassifiesWithoutAutomaticCleaning() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Audio 14", "Kick_1.wav"]))
+        let options = OfflineOrganize.Options(overrides: [
+            .init(channel: "Audio 1", group: nil, name: "Lead Vox", color: nil)
+        ], steps: [.color])
+        let rows = try OfflineOrganize.plan(data, options: options).result
+        #expect(rows.map(\.name) == ["Lead Vox", "Kick_1.wav"])
+        #expect(rows.first?.color == 73)
+    }
+
+    @Test func finalNamesPermitSwapsAndExistingTwins() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Kick", "Bass", "Pad", "Pad", "Vox.wav"]))
+        var options = OfflineOrganize.Options(overrides: [
+            .init(channel: "Audio 1", group: nil, name: "Bass", color: nil),
+            .init(channel: "Audio 2", group: nil, name: "Kick", color: nil)
+        ], steps: [.name])
+        #expect(try OfflineOrganize.plan(data, options: options).result.map(\.name) == ["Bass", "Kick", "Pad", "Pad", "Vox"])
+        options.overrides[0] = .init(channel: "Audio 1", group: nil, name: "Vox", color: nil)
+        #expect(throws: SessionOrganizePlanner.DuplicateNames.self) {
+            try OfflineOrganize.plan(data, options: options)
+        }
+    }
+
     @Test func explicitOtherStillCleansName() throws {
         let data = try LogicProjectData(bytes: Self.projectBytes(["Kick_01.wav", "Take_02.wav"]))
         let options = OfflineOrganize.Options(overrides: [
@@ -285,6 +308,19 @@ struct OfflineOrganizeTests {
         let path = try Base.makeProject(in: dir, bytes: edited.bytes).path
         #expect(try OfflineOrganize.rows(edited).map(\.json) == plan.result.map(\.json))
         #expect(!OfflineOrganize.readback(plan, path: path).matches)
+    }
+
+    @Test func changesDetailDoesNotChangeApproval() async throws {
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let source = try Base.makeProject(in: dir, bytes: Self.projectBytes(["Take", "Kick.wav", "Bass"]))
+        let args: [String: Value] = ["path": .string(source.path), "steps": .array([.string("name")])]
+        let full = try await Self.call("organize_plan", args)
+        let short = try await Self.call("organize_plan", args.merging(["detail": .string("changes")]) { _, new in new })
+        #expect(short["digest"] as? String == full["digest"] as? String)
+        #expect((short["tracks"] as? [[String: Any]])?.count == 1)
+        #expect((short["summary"] as? [String: Int])?["changed"] == 1)
+        #expect(short["expires_in_seconds"] == nil)
     }
 
     @Test func projectSwitchAndRetry() async throws {
@@ -494,15 +530,18 @@ struct OfflineOrganizeTests {
 
     @Test("overrides decide name, group and color; a cleaned name that is taken already is not written")
     func overrides() throws {
-        let data = try LogicProjectData(bytes: Self.projectBytes(["Take", "Vox.wav", "Vox", "Bass"]))
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Take", "Vox.wav", "Vox 2", "Bass"]))
         let options = try OfflineOrganize.parseOptions(["overrides": .array([
             .object(["channel": .string("Audio 1"), "group": .string("bass"), "name": .string("Sub"), "color": .string("pink")]),
         ])])
         let plan = try OfflineOrganize.plan(data, options: options)
         let first = try #require(plan.result.first { $0.channel == "Audio 1" })
         #expect(first.name == "Sub" && first.color == 24 && first.depth == 1)
-        #expect(plan.steps.filter { $0.reason != nil }.map(\.channels) == [["Audio 2"]])
-        #expect(plan.result.first { $0.channel == "Audio 2" }?.name == "Vox.wav")
+        #expect(plan.result.first { $0.channel == "Audio 2" }?.name == "Vox")
+        let duplicate = try LogicProjectData(bytes: Self.projectBytes(["Take", "Vox.wav", "Vox", "Bass"]))
+        #expect(throws: SessionOrganizePlanner.DuplicateNames.self) {
+            try OfflineOrganize.plan(duplicate, options: options)
+        }
         #expect(throws: LogicProjectData.Failure.self) {
             try OfflineOrganize.plan(data, options: .init(overrides: [.init(channel: "Audio 9", group: .bass, name: nil, color: nil)]))
         }
@@ -592,7 +631,7 @@ struct OfflineOrganizeTests {
     }
 
     @Test("the Library patch of a strip decides over a name that says nothing or lies, in English and Korean", arguments: [
-        ["Audio 1", "Vocal", "Bass", "Guitar", "Untitled"], ["오디오 1", "보컬", "베이스", "기타", "무제"],
+        ["Audio 1", "Vocal", "Bass", "Guitar", "Untitled"], ["오디오 1", "보컬", "베이스", "일렉기타", "무제"],
     ])
     func patchOverName(names: [String]) throws {
         let bytes = Self.projectBytes(names, patches: [
@@ -638,7 +677,7 @@ struct OfflineOrganizeTests {
         #expect(OfflineOrganize.decide(drums)?.signal == "session_player_region" && drums.map(\.group) == [.drums, .vocals])
         let both = OfflineOrganize.evidence(name: "Inst 3", type: .softwareInstrument, patch: .init(name: "Felt", folder: "Acoustic Piano"),
                                             players: ["Type_ElectricBassV2"], instrument: "Drum Kit Designer")
-        #expect(OfflineOrganize.decide(both)?.group == .keys && both.map(\.signal) == ["patch", "session_player_region", "instrument"])
+        #expect(OfflineOrganize.decide(both) == nil && both.map(\.signal) == ["patch", "session_player_region", "instrument"])
     }
 
     @Test("malformed options are refused", arguments: [

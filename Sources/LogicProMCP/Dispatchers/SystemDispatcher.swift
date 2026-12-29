@@ -1881,7 +1881,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 else if approval.verifiesReceiverKeepsOnly { proposed = await approval.verifyReceiverKeeps() }
                                 else { proposed = await approval.verifyMatchingNames() }
                                 let (winner, _) = await sagaJournal.finalizeReturningWinner(
-                                    journalClaim, proposed: proposed, verifiedIfCancelled: true
+                                    journalClaim, proposed: approval.includingView(proposed), verifiedIfCancelled: true
                                 )
                                 lease?.release()
                                 let didWin = race.resume(continuation,
@@ -1893,7 +1893,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                             if let approval = approvedSessionRepair, approval.hasMatchingNameGoals {
                                 guard let evidence = await approval.nameGoalEvidence() else {
                                     let (winner, _) = await sagaJournal.finalizeReturningWinner(
-                                        journalClaim, proposed: approval.nameGoalRefusal(prefix: verifiedPrefix), verifiedIfCancelled: true
+                                        journalClaim, proposed: approval.includingView(approval.nameGoalRefusal(prefix: verifiedPrefix)), verifiedIfCancelled: true
                                     )
                                     lease?.release()
                                     let didWin = race.resume(continuation,
@@ -1909,7 +1909,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 guard let reader,
                                       let evidence = await approval.matchingInputGoalEvidence(using: reader) else {
                                     let (winner, _) = await sagaJournal.finalizeReturningWinner(journalClaim,
-                                        proposed: approval.matchingInputGoalRefusal(reader: reader), verifiedIfCancelled: true)
+                                        proposed: approval.includingView(approval.matchingInputGoalRefusal(reader: reader)), verifiedIfCancelled: true)
                                     lease?.release()
                                     let didWin = race.resume(continuation,
                                         returning: toolTextResult(winner.body, isError: winner.isError))
@@ -1955,12 +1955,11 @@ struct SystemDispatcher: OperationTraceDispatching {
                                         "before_state_availability": SagaWire.availabilityObjects(availability, plan: plan),
                                     ]
                                 )
+                                let refused = SagaWire.storedOutcome(from: result,
+                                    finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite)
                                 let (winner, _) = await sagaJournal.finalizeReturningWinner(
                                     journalClaim,
-                                    proposed: SagaWire.storedOutcome(
-                                        from: result,
-                                        finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite
-                                    ),
+                                    proposed: approvedSessionRepair?.includingView(refused) ?? refused,
                                     verifiedIfCancelled: true
                                 )
                                 lease?.release()
@@ -2039,8 +2038,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     }
                                 }
                             }
+                            let expired = deadlineReached()
                             var proposed = SagaWire.storedOutcome(plan: plan, outcome: finalOutcome,
-                                deadlineExpired: deadlineReached())
+                                deadlineExpired: expired)
                             if let finalNameEvidence, var body = decodedJSONObject(proposed.body) {
                                 body["goal_evidence"] = finalNameEvidence
                                 proposed = .init(body: HonestContract.jsonString(body), isError: proposed.isError)
@@ -2052,7 +2052,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                             }
                             if let approval = approvedSessionRepair {
                                 proposed = await approval.includingAllocation(proposed)
-                                if nameBatch, finalOutcome.state == .running {
+                                proposed = approval.includingView(proposed)
+                                if nameBatch, !expired, finalOutcome.state == .running {
                                     proposed.checkpoint = .init(approval, finalOutcome)
                                 }
                             }
