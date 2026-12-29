@@ -149,7 +149,7 @@ def run(args, bundle, result):
         it.start()
         with it.mixer_for_read():
             baseline = set(external_windows())
-            measure(it, set(), {}, maker=result["maker"], plugin=slot_name,
+            measure(it, set(), {}, maker=result["maker"], plugin=result["name"],
                     inspect=lambda table, slot: inspect_rows(it, table, slot, result), check_windows=check_windows)
         result["removed"] = True
     finally:
