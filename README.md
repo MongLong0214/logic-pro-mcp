@@ -174,7 +174,7 @@ Other CLI flags (from `LogicProMCP --help`): `--version`, `--help`, `lifecycle <
 
 In the app where the problem happened, ask **“Run `logic_system doctor`.”** It checks that app’s server, tells you what Logic answered and suggests one next step. Ask for `report=true` to get Markdown for a bug report. Review it before sharing. Nothing is sent automatically.
 
-If the app cannot connect, use Terminal. Its permissions can differ from the app’s.
+If the app cannot connect, use Terminal. Its permissions can differ from the app’s. The JSON output uses schema logic_pro_mcp_doctor.v6 and retains the v5 fields.
 
 ```bash
 LogicProMCP doctor                 # first action

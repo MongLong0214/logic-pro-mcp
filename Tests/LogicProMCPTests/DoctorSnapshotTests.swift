@@ -32,10 +32,11 @@ import Testing
     #expect(!snapshot.screen.contains("typing"))
 }
 
-@Test func doctorReportRejectsRawClientFields() {
+@Test func doctorReportRejectsRawClientFields() throws {
     var snapshot = DoctorSnapshot(client: .init(name: "/secret", version: "3.19.secret"))
     snapshot.diagnose([], intended: nil)
-    #expect(snapshot.markdown.removingPercentEncoding?.contains("secret") == false)
+    let decoded = try #require(snapshot.markdown.removingPercentEncoding)
+    #expect(!decoded.contains("secret"))
 }
 
 @Test func doctorSlowAndSilentReads() {
@@ -78,14 +79,15 @@ import Testing
     #expect(snapshot.cause != "cover")
 }
 
-@Test func doctorConditionsAreAdvisory() {
+@Test func doctorConditionsAreAdvisory() throws {
     let snapshot = DoctorSnapshot(client: .init(name: "Codex"), principal: "Codex", os: "27.3.1",
                                   logic: "99.0", variant: "creator_studio")
     #expect(snapshot.applicable.map(\.source) == ["#1546", "#1585", "#1967", "#2051"])
     #expect(DoctorSnapshot(logic: "12.4").applicable.map(\.source) == ["docs/SETUP.md"])
     let check = SetupDoctor.check(id: "logic.version_support", domain: "logic", status: .warn,
                                   summary: "", evidence: [:], remediationType: .docs)
-    #expect(SetupDoctor.healthSnapshot(from: [check]).satisfied["logic.version_support"] == true)
+    let supported = try #require(SetupDoctor.healthSnapshot(from: [check]).satisfied["logic.version_support"])
+    #expect(supported)
 }
 
 @Test func doctorActionOnlyBeforeWrites() {

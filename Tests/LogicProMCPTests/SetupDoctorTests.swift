@@ -1337,7 +1337,7 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
 
 // Replay the observable part of each report. A layout is never proof of a
 // historical write, a product defect, or an unsupported language.
-@Test func doctorOutsideReportReplays() {
+@Test func doctorOutsideReportReplays() throws {
     let cases: [(Int, String)] = [
         (1626, "stale"), (1626, "cover"), (1370, "stale"), (1596, "PostEvent"),
         (1967, "PostEvent"), (2051, "Automation Logic"), (1655, "Accessibility"),
@@ -1408,7 +1408,8 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
         snapshot.diagnose(checks, intended: nil)
         #expect(snapshot.cause == expected, "#\(issue) — \(snapshot.screen)")
         #expect(snapshot.screen.split(separator: "\n").count <= 12)
-        #expect(snapshot.markdown.removingPercentEncoding?.contains("secret") == false)
+        let decoded = try #require(snapshot.markdown.removingPercentEncoding)
+        #expect(!decoded.contains("secret"))
         if expected == "unknown" { #expect(snapshot.screen.contains("report=true")) }
         if expected == "PostEvent" {
             #expect(snapshot.screen.contains("#1967"))

@@ -669,6 +669,12 @@ struct SystemDispatcher: OperationTraceDispatching {
         cache: StateCache,
         poller: StatePoller? = nil,
         supportBundleExporter: SupportBundleExporter? = nil,
+        doctor: @Sendable () async -> SetupDoctor.Report = {
+            await SetupDoctor.runDoctor(
+                arguments: [CommandLine.arguments.first ?? "LogicProMCP", "doctor"],
+                runtime: .production, store: ManualValidationStore(), client: DoctorClient.session.value
+            )
+        },
         targetRegistry: TargetRegistry = TargetRegistry(),
         dialogPresent: @escaping @Sendable () -> Bool = { false },
         sagaJournal: SagaJournal = SagaJournal(),
@@ -908,11 +914,17 @@ struct SystemDispatcher: OperationTraceDispatching {
             return toolTextResult(json)
 
         case "doctor":
-            let result = await SetupDoctor.runDoctor(
-                arguments: [CommandLine.arguments.first ?? "LogicProMCP", "doctor"],
-                runtime: .production, store: ManualValidationStore(), client: DoctorClient.session.value
-            )
-            let text = params["report"] == .bool(true)
+            let report: Bool
+            if let value = params["report"] {
+                guard case .bool(let requested) = value else {
+                    return toolInvalidParamsResult("doctor 'report' must be a boolean.")
+                }
+                report = requested
+            } else {
+                report = false
+            }
+            let result = await doctor()
+            let text = report
                 ? result.snapshot?.markdown ?? SetupDoctor.renderHuman(result)
                 : SetupDoctor.renderHuman(result)
             return toolTextResult(text: text, structured: .object([

@@ -109,6 +109,7 @@ struct Issue957ParameterContractCensusTests {
                 params: params,
                 router: router,
                 cache: cache,
+                doctor: { SetupDoctor.deadlineReport(DoctorSnapshot(screen: "Fixture doctor response.")) },
                 midiKeyCommandSetup: { _, _ in .checked([.init(operation: "transport.toggle_metronome", inspection: .missing)]) }
             )
         case .logicPlugins:
