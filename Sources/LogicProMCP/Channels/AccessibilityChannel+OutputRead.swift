@@ -1520,6 +1520,34 @@ extension AccessibilityChannel {
                 return refuse(.unsupportedState, "Send compensation requires a single occupied Send.")
             }
         }
+        // The writer reads the target itself. Only indistinguishable neighbours need extra menus (LB-239).
+        var equalOrdinals: [Int] = []
+        if let mode = sendReplacement?.modeChange, mode.expected != mode.desired,
+           let initialRows, let sendOrdinal, initialRows.slots.indices.contains(sendOrdinal) {
+            let target = initialRows.slots[sendOrdinal]
+            equalOrdinals = initialRows.slots.filter {
+                $0.ordinal != sendOrdinal && $0.destinationDisplay == target.destinationDisplay
+                    && $0.bypassed == target.bypassed && $0.levelRaw == target.levelRaw
+            }.map(\.ordinal)
+        }
+        func peerModes(_ owner: AXMixerStripBinding.Binding, scope: HeldSelectionAssociation?)
+            async -> [(OutputAssignment, SendModeState)]? {
+            guard let initialRows else { return nil }
+            var modes: [(OutputAssignment, SendModeState)] = []
+            for ordinal in equalOrdinals {
+                guard let rows = SendRows(owner.strip, runtime: runtime.ax), rows.slots == initialRows.slots,
+                      let control = rows.target(ordinal) else { return nil }
+                let read = await AXMixerStripBinding.$current.withValue(owner) {
+                    await getOutputObservation(runtime: runtime, sendOrdinal: ordinal, timing: timing,
+                        observingSendMode: true, requiringOriginalSendControl: control, readingOriginalScope: scope)
+                }
+                guard read.sendControl.map(control.matches) == true, let destination = read.assignment,
+                      let mode = read.sendMode else { return nil }
+                modes.append((destination, mode))
+            }
+            return modes
+        }
+        let peersBefore = equalOrdinals.isEmpty ? nil : await peerModes(physical, scope: readingOriginalScope)
         let formats = sendReplacement.flatMap { _ in
             RouteFormats(physical.strip, receivers: auxEvidence.receivers ?? [], runtime: runtime.ax)
         }
@@ -3096,13 +3124,6 @@ extension AccessibilityChannel {
                     return uncertain("Renewal did not retain the exact surviving source and Send controls.",
                         checkpoint: "surviving_control")
                 }
-                // Unchanged layout fixes the occupied rank. A new destination is proved by the whole ordered list: its
-                // place shows it, every other place is as before, also beside an equal Send (#2046). A row does not
-                // show the mode, so a changed mode needs a target that differs from its peers.
-                if multipleSends, request.modeChange != nil, !SendRows.distinguishable(protectedSends, ordinal: sendOrdinal)
-                    || !SendRows.distinguishable(renewed.slots, ordinal: sendOrdinal) {
-                    return uncertain("The Send cannot be distinguished from another row after redraw.", checkpoint: "ambiguous_send")
-                }
                 guard normalized(renewed.slots) == normalized(originalTarget.slots) else {
                     return uncertain("Renewal's complete slot/protected-state projection did not match its original.",
                         checkpoint: "protected_footprint")
@@ -3136,6 +3157,14 @@ extension AccessibilityChannel {
                     extras["send_checks_before"] = sendChecks
                     extras["send_checks_after"] = after.sendNonRoutingChecks as Any? ?? NSNull()
                     return uncertain("Protected Send menu checks changed or became unreadable.", checkpoint: "deciding_menu")
+                }
+                if !equalOrdinals.isEmpty {
+                    guard let peersBefore, let peersAfter = await peerModes(renewedOwner, scope: source.observation),
+                          peersBefore.elementsEqual(peersAfter, by: { $0 == $1 }),
+                          peersBefore.allSatisfy({ $0.0 == request.destination }) else {
+                        return uncertain("An equal Send changed or its own mode could not be checked.",
+                                         checkpoint: "ambiguous_send")
+                    }
                 }
                 guard let final = occupiedTarget(renewedOwner.strip) else {
                     return uncertain("The final occupied Send was not unique and readable.",

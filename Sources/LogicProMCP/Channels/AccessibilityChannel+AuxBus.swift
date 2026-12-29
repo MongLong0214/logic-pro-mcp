@@ -294,6 +294,41 @@ extension AccessibilityChannel {
             return true
         }
 
+        // The edge strip can lack only its input. Strips without an input can lack only
+        // their output. Never treat an unclassified destination or a missing Send as paint.
+        static func genericOutput(_ row: AuxBus.Strip) -> Bool {
+            guard case .destination(let label) = row.output else { return false }
+            return AXLocalePolicy.outputPopupOutputSubmenuTitle.matches(label, mode: .exact)
+        }
+
+        static func undrawnRoutes(_ routes: [AuxBus.Strip]) -> [Int] {
+            let missing = routes.indices.filter { !routes[$0].complete }
+            for i in missing {
+                let row = routes[i]
+                let gaps = (row.input == .unreadable ? 1 : 0) + (genericOutput(row) ? 1 : 0)
+                guard gaps > 0, row.unknown.count == gaps, row.name?.isEmpty == false,
+                      let sends = row.sends, SendEvidence(slots: sends, clusters: row.knobs).isComplete else { return [] }
+            }
+            return missing
+        }
+
+        // Only this exact incomplete reading on the same native element may recur on the way back.
+        var clippedBefore: [Int: AuxBus.Strip] = [:]
+
+        mutating func observeDrawn(_ row: AuxBus.Strip, at index: Int, element: AXUIElement, original: AuxBus.Strip) {
+            guard row != original else { return }
+            guard row.name == original.name, row.identifier == original.identifier,
+                  original.input == .unreadable || row.input == original.input,
+                  Self.genericOutput(original) || row.output == original.output,
+                  row.sameSends(as: original), rows[index].map({ $0.baseline == row }) ?? true else {
+                valid = false
+                return
+            }
+            guard row.complete else { return }
+            rows[index] = (element, row)
+            clippedBefore[index] = original
+        }
+
         /// The one place whose removal leaves the names as they were; nil when none or several do.
         static func insertedRow(_ now: [String?], _ before: [String?]) -> Int? {
             guard now.count == before.count + 1 else { return nil }
@@ -315,6 +350,11 @@ extension AccessibilityChannel {
             var live = elements.map { routing(of: $0, runtime: ax) }
             for (i, peer) in rows where live.indices.contains(i) && CFEqual(elements[i], peer.element) {
                 let row = live[i], old = peer.baseline
+                if let clipped = clippedBefore[i] {
+                    if row == clipped { live[i] = old }
+                    else if row != old { return nil }
+                    continue
+                }
                 guard Self.placeholder(row) else { continue }
                 live[i] = .init(name: row.name, input: old.input, output: old.output,
                                 sends: row.sends, knobs: row.knobs, identifier: row.identifier)
@@ -599,14 +639,57 @@ extension AccessibilityChannel {
 
         func connect(_ whole: WholeMixer) async -> ChannelResult {
             guard let project = document(of: whole.window, runtime: runtime),
-                  let elements = whole.strips(runtime: ax), let before = whole.routing(runtime: ax), elements.count == before.count
+                  let elements = whole.strips(runtime: ax), let initial = whole.routing(runtime: ax), elements.count == initial.count
             else { return refuse(.readbackUnavailable, "The Mixer or document did not read.") }
+            var drawn = AuxPeers()
+            let before: [AuxBus.Strip]
+            let missing = AuxPeers.undrawnRoutes(initial)
+            if !missing.isEmpty, asked.map({ AuxBus.receivers(of: $0, in: initial).isEmpty }) ?? true,
+               let view = AXLogicProElements.elementFrame(whole.mixer, runtime: ax),
+               let scope = HeldSelectionAssociation(window: whole.window, logic: runtime, expectedProject: nil,
+                    requiresProjectReference: false, allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true),
+               CFEqual(scope.mixer, whole.mixer), scope.document == project,
+               scope.strips.elementsEqual(elements, by: { CFEqual($0, $1) }),
+               let geometry = scope.observedMixerViewportGeometry(),
+               geometry.frames.count == elements.count,
+               missing.allSatisfy({ geometry.frames[$0].minX < view.minX || geometry.frames[$0].maxX > view.maxX }) {
+                let restored = await scope.recoverMixerReadability(restoring: geometry, drawingAll: true, readShown: {
+                    // Menu dismissal can precede the labels. Wait for paint without another scroll.
+                    _ = await poll(timing.popup, every: timing.poll) { () -> Bool? in
+                        guard drawn.valid, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
+                        for i in missing where drawn.rows[i] == nil {
+                            drawn.observeDrawn(routing(of: elements[i], runtime: ax), at: i,
+                                               element: elements[i], original: initial[i])
+                        }
+                        return drawn.rows.count == missing.count ? true : nil
+                    }
+                }, referenceIsCurrent: { OperationTraceContext.canPrepareMenu },
+                   stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil })
+                extras["mixer_scroll_restored"] = restored
+                guard let live = whole.strips(runtime: ax), live.elementsEqual(elements, by: { CFEqual($0, $1) }) else {
+                    return refuse(.staleSnapshot, "The Mixer population changed during the scroll.")
+                }
+                for i in missing {
+                    drawn.observeDrawn(routing(of: live[i], runtime: ax), at: i, element: live[i], original: initial[i])
+                }
+                guard let fresh = drawn.routes(live, ax), AuxBus.uniformRows(fresh),
+                      initial.indices.allSatisfy({ missing.contains($0) || initial[$0] == fresh[$0] }) else {
+                    return refuse(.staleSnapshot, "The Mixer changed while reading offscreen strips.")
+                }
+                before = fresh
+                let unread = missing.filter { !fresh[$0].complete }
+                if !unread.isEmpty {
+                    return refuse(.routingDependencyUnknown, "Offscreen strips still have unread routes. Nothing was changed.",
+                        ["strips": unread.map { ["strip_index": $0, "name": fresh[$0].name as Any, "unread": fresh[$0].unknown] }])
+                }
+                guard restored else { return refuse(.readbackUnavailable, "The Mixer could not return to its original position.") }
+            } else { before = initial }
             let outputEdge = elements.last.flatMap { AXLogicProElements.elementFrame($0, runtime: ax) }?.maxX
             let original = AuxBus.Drawing(elements: elements, routes: before)
             let source: Int
             if let reference, let visible, let visibleIndex {
                 guard CFEqual(whole.window, reference.window), project.utf8.elementsEqual(reference.document.utf8),
-                      let full = auxDrawing(whole, runtime: ax), full.routes == before, original.held(in: whole, runtime: ax)
+                      let full = auxDrawing(whole, runtime: ax, peers: drawn), full.routes == before, original.held(in: whole, runtime: ax)
                 else { return staleReference("all_view_unreadable") }
                 // All may interleave hidden strips. Every visible strip must
                 // occur uniquely, in order, with no surviving element moved.
@@ -656,7 +739,7 @@ extension AccessibilityChannel {
             func unchanged(stopped: Bool? = nil) -> Bool {
                 guard current(stopped: stopped), let fresh = whole.strips(runtime: ax),
                       fresh.elementsEqual(elements, by: { CFEqual($0, $1) }) else { return false }
-                return whole.routing(runtime: ax) == before
+                return drawn.routingIn(whole, ax) == before
             }
 
             // Which bus: the one asked for, or the one the return of that name reads, or a free one.
@@ -771,7 +854,7 @@ extension AccessibilityChannel {
                   AXHelpers.getAttribute(item, kAXEnabledAttribute as String, runtime: ax) as Bool? == true else {
                 return await leave(.elementNotFound, "The menu does not offer bus \(bus) exactly once.")
             }
-            guard let baseline = auxDrawing(whole, runtime: ax), baseline.routes == before,
+            guard let baseline = auxDrawing(whole, runtime: ax, peers: drawn), baseline.routes == before,
                   original.held(in: whole, runtime: ax) else {
                 return await leave(.readbackUnavailable, "The ordered Mixer population is ambiguous, incomplete or changed.")
             }

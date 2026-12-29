@@ -668,6 +668,28 @@ private final class FakeMixer: @unchecked Sendable {
 
 @Suite("#967 a track's return: made, found again, taken back", .serialized)
 struct Issue967AuxBusTests {
+    @Test func allocationUsesOnlyDrawnRoutesFromTheSameStrip() {
+        let empty = [SendSlotObservation(ordinal: 0, state: .observedEmpty)]
+        let missing = AuxBus.Strip(name: "Peer", input: .unreadable, output: .destination("output"), sends: empty)
+        let shown = AuxBus.Strip(name: "Peer", input: .source("Bus 7"), output: .destination("Stereo Output"), sends: empty)
+        var bad = shown
+        bad.output = .unreadable
+        let element = FakeAXRuntimeBuilder().element(967)
+        var peers = AccessibilityChannel.AuxPeers()
+        let edge = AuxBus.Strip(name: "Edge", input: .unreadable, output: shown.output, sends: empty)
+        let outputOnly = AuxBus.Strip(name: "Click", input: .noSlot, output: .destination("sortie"), sends: empty)
+        #expect(AccessibilityChannel.AuxPeers.undrawnRoutes([shown, missing, edge, outputOnly]) == [1, 2, 3])
+        #expect(AccessibilityChannel.AuxPeers.undrawnRoutes([bad, missing]).isEmpty)
+        peers.observeDrawn(missing, at: 1, element: element, original: missing)
+        #expect(peers.rows.isEmpty)
+        peers.observeDrawn(shown, at: 1, element: element, original: missing)
+        #expect(peers.rows[1]?.baseline.inputBus == 7)
+        var changed = shown
+        changed.output = .destination("Bus 3")
+        peers.observeDrawn(changed, at: 1, element: element, original: missing)
+        #expect(!peers.valid)
+    }
+
     @Test func passiveAllocationNamesOnlyUnreadRoutes() {
         var row = ChannelStripState(trackIndex: 0)
         row.name = "Source"
@@ -1903,6 +1925,16 @@ struct Issue967AuxBusTests {
         let mixerViewRestored = try #require(result["mixer_view_restored"] as? Bool)
         #expect(mixerViewRestored)
         #expect(f.strips.count == 4)
+    }
+
+    @Test func stillUndrawnStripIsNamedBeforeAnyRoutingPress() async throws {
+        let f = FakeMixer()
+        f.strips[1].output = "output"
+        let reply = try await ensure(f, SagaJournal(), ["bus": "7"])
+        #expect(reply["error"] as? String == "routing_dependency_unknown")
+        let rows = try #require(reply["strips"] as? [[String: Any]])
+        #expect(rows.compactMap { $0["name"] as? String } == ["오디오 2"])
+        #expect(f.routingSelections.isEmpty)
     }
 
     @Test func noFreeBusIsNamedWhileAStripDoesNotSayWhereItGoes() async throws {

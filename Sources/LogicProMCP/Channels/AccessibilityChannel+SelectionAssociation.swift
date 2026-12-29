@@ -2361,6 +2361,7 @@ extension AccessibilityChannel {
             restoring original: MixerViewportGeometry,
             onlyLeaf: String? = nil,
             drawingAll: Bool = false,
+            readShown: () async -> Void = {},
             referenceIsCurrent: @Sendable () async -> Bool,
             stoppingWhen stop: @Sendable () -> Bool
         ) async -> Bool {
@@ -2563,10 +2564,11 @@ extension AccessibilityChannel {
                         if ContinuousClock.now >= end { break }
                         do { try await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) } catch { return false }
                     } while true
-                    if returned { break }
+                    if returned { await readShown(); break }
                 } else if onlyLeaf == nil, original.horizontal == nil, name == ends.first {
                     firstEnd = observedMixerViewportGeometry()
                 }
+                await readShown()
             }
             recoveryStage = "final_geometry_read"
             guard var final = observedMixerViewportGeometry() else { return false }

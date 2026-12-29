@@ -37,6 +37,29 @@ struct ExportByPanelTests {
         func save() throws { try Data([1, 2]).write(to: URL(fileURLWithPath: mine + "/Alternatives/000/ProjectData")) }
     }
 
+    @Test(arguments: ["on", "off", "unreadable"])
+    func bounceReportsMetronomeWithoutBlocking(_ state: String) throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        var logic = model.logic
+        var reads = 0
+        logic.metronome = {
+            reads += 1
+            #expect(model.front == 0 && model.presses == 0)
+            return state == "unreadable" ? nil : state == "on"
+        }
+        let request = place.request()
+        let outcome = ProjectBounce.perform(request, logic: logic)
+        let result = ProjectBounce.envelope(outcome, request)
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(result.message.utf8)) as? [String: Any])
+        #expect(reads == 1 && model.presses == 1)
+        #expect(body["state"] as? String == "A")
+        #expect(body["metronome"] as? String == state)
+        #expect((body["advice"] != nil) == (state == "on"))
+        let refused = ProjectBounce.perform(request, logic: logic)
+        #expect(refused.stage == "artifact_exists" && reads == 1 && model.presses == 1)
+    }
+
     @Test func destinationRowsRebuiltAfterDisablingMP3() throws {
         let place = try Place(), model = place.logic()
         defer { place.scratch.remove() }

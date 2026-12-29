@@ -292,12 +292,16 @@ def side_source(it):
             wait_for(lambda: window not in windows())
 
 
-def send_settings(it, destination=BUS):
+def send_settings(it, destination=BUS, *, occurrence=None):
     """A knob or an Aux alone cannot prove a Send destination."""
     row = strip(it, 0)
     groups = [g for g in it.ax.children(row) if it.get(g, "AXRole") == "AXGroup"
               and it.route(it.get(g, "AXDescription") or "") == destination]
-    group, = groups
+    if occurrence is None:
+        group, = groups
+    else:
+        require(len(groups) == 2, "expected two equal Sends")
+        group = groups[occurrence]
     children = it.ax.children(group)
     bypass, = [e for e in children if it.get(e, "AXRole") == "AXCheckBox"
                and it.L.matches(it.get(e, "AXDescription"), "pluginBypassControl")]
@@ -858,6 +862,34 @@ def unreadable_after(it, info, results):
               for a, b in zip(expected, observed) if a != b][:4], len(expected), len(observed)])
 
 
+def equal_sends(it, info):
+    """#2046. The parallel track already has two active Sends at the same level."""
+    from session_fixture import select_track
+    from recipe_runner import level_db
+    name = info["parallel"]
+    track = select_track(it, name)
+    it.names["track0"] = it.names[f"track{track}"] = name
+    first, second = [row[0] for row in it.read_strip(0, "sends")]
+    require(first != second and first["kind"] == second["kind"] == "bus", [first, second])
+    def occupied():
+        return [i for i, used in enumerate(send_census(it)) if used]
+    owned(it)
+    it.call("mixer.set_send_output_verified", dict(target_ref=it.reference(track), ordinal=occupied()[1],
+            expected_current=second, destination=first, replace_existing=True))
+    def read_pair():
+        owned(it)
+        require(it.read_strip(0, "sends") == [[first, False]] * 2, "not a pair")
+        require([level_db(x) for x in it.read_strip(0, "levels")] == ["-12", "-12"], "unequal levels")
+        return [send_settings(it, first, occurrence=i) for i in range(2)]
+    before = read_pair()
+    want = "pre_fader" if before[1][0] != "pre_fader" else "post_fader"
+    body, refused = it.call("mixer.set_send_mode_verified", dict(target_ref=it.reference(track),
+                            ordinal=occupied()[1], expected_current=before[1][0], mode=want))
+    after = read_pair()
+    require(not refused and body.get("state") == "A" and after == [before[0], (want, first)],
+            [before, after, body.get("verification_checkpoint")])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
@@ -866,6 +898,7 @@ def main():
     parser.add_argument("--tail", action="store_true", help="only the points from the side chain on")
     parser.add_argument("--head", action="store_true", help="only the points up to the graph of the receivers")
     parser.add_argument("--last", action="store_true", help="only the lost readback on the flat fixture")
+    parser.add_argument("--equal-sends", action="store_true", help="only the equal Send pair of #2046")
     args = parser.parse_args()
     results = {}
     failure = "not reached"
@@ -878,7 +911,7 @@ def main():
         raise TimeoutError("probe time limit")
 
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(2250)
+    signal.alarm(510 if args.equal_sends else 2250)
     try:
         from session_fixture import copy as copy_session, report_window, unexpected
 
@@ -907,10 +940,14 @@ def main():
         locale = it.locale()
         it.note(locale=locale)
         require(locale in ("en-US", "ko-KR"), locale)
-        if not args.last:
+        if args.equal_sends:
+            with it.mixer_for_read(), report_window(it):
+                equal_sends(it, facts)
+                results["equal-sends"] = None
+        elif not args.last:
             with it.mixer_for_read(), report_window(it):
                 exercise(it, results, facts)
-        if not args.head:
+        if not args.head and not args.equal_sends:
             it.close_own()
             flat = folder / "LostReadback291.logicx"
             shutil.copytree(Path(facts["flat"]), flat)
@@ -950,6 +987,8 @@ def main():
         signal.alarm(0)
     passed = 0
     points = [p for p in POINTS if p in (HEAD if args.head else TAIL if args.tail else ("unreadable-after", "cleanup") if args.last else POINTS)]
+    if args.equal_sends:
+        points = ["equal-sends", "cleanup"]
     for point in points:
         problem = results.get(point, failure)
         if problem is None:

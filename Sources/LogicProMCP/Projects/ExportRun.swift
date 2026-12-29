@@ -21,6 +21,7 @@ struct ExportRun {
         var bounce: (_ request: ProjectBounce.Request, _ file: String, _ marker: String, _ beforePress: BeforePress) throws -> Void
         var exportStems: (_ project: String, _ folder: String, _ marker: String, _ beforePress: BeforePress) throws -> Void
         var restoreCycle: (_ before: Bool, _ project: String) -> Bool
+        var metronome: () -> Bool? = { nil }
         var pid: () -> pid_t? = { nil }
         var capture: () -> ExportCapture? = { nil }
         var pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
@@ -41,6 +42,8 @@ struct ExportRun {
                 bounce: { try bounce.bounce($0, into: $1, marker: $2, beforePress: $3) },
                 exportStems: { try StemPanel(panel: panel).export($0, into: $1, marker: $2, beforePress: $3) },
                 restoreCycle: { bounce.restoreCycle(to: $0, of: $1) },
+                metronome: { AXLogicProElements.readControlBarCheckboxValue(
+                    matching: AXLocalePolicy.transportMetronomeControl, runtime: panel.runtime) },
                 pid: { panel.capturePID ?? panel.runtime.logicProPID() }, capture: { panel.capture }, pause: panel.pause, now: panel.now
             )
         }
