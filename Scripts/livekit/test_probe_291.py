@@ -275,7 +275,7 @@ class Probe291Tests(unittest.TestCase):
                     patch.object(probe, "graph_layout", return_value=[("A", (90, 0, 73, 10), False)]):
                 return probe.drawn_strips(it), scrolls, notes
 
-        both = ["mixerScrollToOutputsMenuItem", "mixerTypeFilterAudio"]
+        both = ["mixerScrollToOutputsMenuItem", "mixerTypeFilterMasterVCA", "mixerTypeFilterAudio"]
         shown = [dict(name="A", automation="read", output=dict(kind="stereo_output"))]
         self.assertEqual(fixture(True, True), (shown, [], []))
         self.assertEqual(fixture(False, True), (shown, both, [dict(drawn=[0], still_undrawn=[], no_mode={end: [] for end in both})]))
