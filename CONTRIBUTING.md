@@ -174,7 +174,7 @@ artifacts/               generated local artifacts; only explicitly published fi
 
 ## Documentation Policy
 
-Keep `docs/` intentionally public-facing. Default end-user docs are `SETUP.md`, `API.md`, and `TROUBLESHOOTING.md`; README media is limited to the demo GIF/MP4 plus the registry/social thumbnail. Public issue PRDs and ticket checklists may live under `docs/prd/` and `docs/tickets/` when they explain active or shipped user-visible remediation. Release detail belongs in `CHANGELOG.md` or GitHub Releases, maintainer process belongs in `CONTRIBUTING.md`, and architecture summaries belong in README/API unless they become too large.
+Keep `docs/` intentionally public-facing. Default end-user docs are `SETUP.md`, `API.md`, and `TROUBLESHOOTING.md`; README media is limited to the demo GIF/MP4 plus the registry/social thumbnail. Planned work has two places: the [roadmap](docs/roadmap/README.md) says what comes and in which order, and the body of each issue says how it is built and accepted. There are no ticket or PRD files. Release detail belongs in `CHANGELOG.md` or GitHub Releases, maintainer process belongs in `CONTRIBUTING.md`, and architecture summaries belong in README/API unless they become too large.
 
 Do not commit internal PRDs, private ticket boards, spike notes, private reviews, session handoffs, local workspace paths, personal identifiers, chat transcripts, or community-user provenance.
 
