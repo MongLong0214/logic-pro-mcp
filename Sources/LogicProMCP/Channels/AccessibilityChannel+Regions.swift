@@ -107,13 +107,17 @@ extension AccessibilityChannel {
         /// this; the default best-effort walk cannot tell.
         var layoutTraversalIncomplete: Bool = false
 
+        /// A header or region gave no place, or a region stands in no single row. Every region is still read,
+        /// so a selection can be kept, but no row can be said to hold exactly these regions.
+        var rowsUnresolved: Bool = false
+
         /// #1733: the window's visible frame, so a caller can require a region to be wholly in view.
         var visibleFrame: CGRect? = nil
 
         /// `coversWholeArrangement`, the layout-item walk read every child list and role, and every
         /// layout item was classified: the evidence duplicate's readback needs.
         var coversWholePopulation: Bool {
-            coversWholeArrangement && !layoutTraversalIncomplete && layoutItemsWithUnreadableHelp == 0
+            coversWholeArrangement && !layoutTraversalIncomplete && !rowsUnresolved && layoutItemsWithUnreadableHelp == 0
         }
 
         /// Every header, region and help text in the tree read, wherever the window is scrolled, and no
@@ -435,7 +439,8 @@ extension AccessibilityChannel {
 
         // #1692: a population claim walks with every child-list and role read checked. A failed
         // read is not an absent subtree, so the walk then counts as incomplete.
-        var layoutTraversalIncomplete = !railResolved
+        var layoutTraversalIncomplete = railIncomplete
+        var rowsUnresolved = !railResolved
         let items: [AXUIElement]
         if requiringCompleteTraversal {
             switch AXHelpers.censusDescendantResult(
@@ -495,7 +500,7 @@ extension AccessibilityChannel {
                 }
                 if hits.count == 1 { trackIndex = hits[0] }
             }
-            if trackIndex < 0 { layoutTraversalIncomplete = true }
+            if trackIndex < 0 { rowsUnresolved = true }
 
             let kind: String
             if startBar > 0, endBar >= startBar, classifyRegionKind(name: "", help: help) == "unknown" {
@@ -521,7 +526,7 @@ extension AccessibilityChannel {
         }
         let visibleFrame: CGRect?
         if requiringWholePage {
-            guard requiringCompleteTraversal, !layoutTraversalIncomplete, nonRegionCount == 0,
+            guard requiringCompleteTraversal, !layoutTraversalIncomplete, !rowsUnresolved, nonRegionCount == 0,
                   let page = wholeArrangePage(window: window, content: content, headers: headers,
                                               regions: regions, runtime: runtime) else {
                 return .failure(RegionEnumerationError("Cannot verify a complete, focused Tracks page"))
@@ -544,7 +549,7 @@ extension AccessibilityChannel {
             regionItemsOutsideViewport: regionItemsOutsideViewport,
             trackHeadersWithStackVisibilityGaps: stackVisibilityGaps, hasClosedStack: hasClosedStack,
             layoutItemsWithUnreadableHelp: layoutItemsWithUnreadableHelp,
-            layoutTraversalIncomplete: layoutTraversalIncomplete,
+            layoutTraversalIncomplete: layoutTraversalIncomplete, rowsUnresolved: rowsUnresolved,
             visibleFrame: visibleFrame
         ))
     }

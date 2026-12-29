@@ -255,7 +255,8 @@ struct RegionEditCommandTests {
         p.b.setAttribute(header ? p.b.element(10) : p.regions[0], kAXPositionAttribute, "unreadable")
         let inventory = try AccessibilityChannel.enumerateRegionItems(
             runtime: p.runtime, requiringCompleteTraversal: true, keepingOutOfView: true).get()
-        #expect(!inventory.readsWholeTree)
+        #expect(inventory.readsWholeTree)
+        #expect(inventory.rowsUnresolved)
         #expect(!inventory.coversWholePopulation)
         #expect(inventory.regions.first?.info.trackIndex == -1)
     }

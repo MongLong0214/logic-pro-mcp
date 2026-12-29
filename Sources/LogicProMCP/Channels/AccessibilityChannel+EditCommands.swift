@@ -102,7 +102,7 @@ struct RegionScene: Sendable {
     /// Nil unless the whole arrangement and every selection flag read.
     init?(_ runtime: AXLogicProElements.Runtime) {
         guard case .success(let read) = AccessibilityChannel.enumerateRegionItems(
-            runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true), read.readsWholeTree else { return nil }
+            runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true), read.readsWholeTree, !read.rowsUnresolved else { return nil }
         var regions: [Region] = [], selected: [Region] = []
         for entry in read.regions {
             guard entry.info.trackIndex >= 0, let help = entry.info.rawHelp,

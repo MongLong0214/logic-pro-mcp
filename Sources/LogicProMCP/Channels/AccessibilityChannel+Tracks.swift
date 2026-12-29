@@ -6675,7 +6675,7 @@ extension AccessibilityChannel {
                        case .found(let window) = arrangeWindow,
                        case .success(let inventory) = enumerateRegionItems(
                            runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true, in: window
-                       ), inventory.readsWholeTree, inventory.trackHeaderCount == currentTracks.count,
+                       ), inventory.readsWholeTree, !inventory.rowsUnresolved, inventory.trackHeaderCount == currentTracks.count,
                        inventory.regions.allSatisfy({ currentTracks.indices.contains($0.info.trackIndex) }) {
                         rowRegions = inventory.regions.filter { $0.info.trackIndex == observedTrack.id }.map(\.info)
                     }
