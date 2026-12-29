@@ -2007,15 +2007,17 @@ extension AccessibilityChannel {
             var isComplete: Bool { horizontal != nil && vertical != nil }
 
             /// This place in the Mixer with the rows of `current`. A Send that comes or goes gives every strip a row more
-            /// or less, so all of them get another top and height at once (13.0.1, 12-29); only the horizontal place is
-            /// ours to bring back then. Nil when the strips differ in any other way.
+            /// or less: all of them get another top and height at once and keep their lower edge (13.0.1, 12-29). Only
+            /// the horizontal place is ours to bring back then. Strips of the same height at another top were scrolled
+            /// up or down, and that is brought back as well. Nil when they differ in any other way.
             func withRows(of current: Self) -> Self? {
                 guard frames.count == current.frames.count, let old = frames.first, let new = current.frames.first else { return nil }
                 let down = new.minY - old.minY, taller = new.height - old.height
                 guard zip(frames, current.frames).allSatisfy({ before, after in
                     after.width == before.width && after.minY - before.minY == down && after.height - before.height == taller
                 }) else { return nil }
-                if down == 0, taller == 0 { return self }
+                if taller == 0 { return self }
+                guard down == -taller else { return nil }
                 var bar = current.horizontal
                 if let before = horizontal, let after = current.horizontal {
                     guard CFEqual(before.control, after.control), CFEqual(before.owner, after.owner) else { return nil }

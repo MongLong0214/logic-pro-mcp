@@ -1193,7 +1193,8 @@ struct Issue291AssignedSendMenuTests {
     /// 13.0.1, 30 tracks, 2026-12-29: Logic drew the strips one strip further on after a mode press, and that place was taken
     /// for the original one: the Mixer was scrolled there again and called restored.
     @Test("the place before the write is the target, with the rows Logic shows now",
-          arguments: ["same_rows", "row_more", "moved_and_row_more", "one_taller", "one_wider", "strip_more"])
+          arguments: ["same_rows", "row_more", "moved_and_row_more", "scrolled_down", "other_lower_edge", "one_taller", "one_wider",
+                      "strip_more"])
     func placeBeforeTheWriteIsTheTarget(change: String) throws {
         let f = try Issue291PhysicalStripReferenceTests.Fixture()
         defer { try? FileManager.default.removeItem(at: f.bundle) }
@@ -1209,6 +1210,8 @@ struct Issue291AssignedSendMenuTests {
         switch change {
         case "row_more": now = strips(19, y: 356, height: 707)
         case "moved_and_row_more": now = strips(92, y: 356, height: 707)
+        case "scrolled_down": now = strips(19, y: 246)
+        case "other_lower_edge": now = strips(19, y: 356, height: 717 + 10)
         case "one_taller": now[1].size.height += 10
         case "one_wider": now[1].size.width += 10
         case "strip_more": now = strips(92, count: 4)
@@ -1216,7 +1219,7 @@ struct Issue291AssignedSendMenuTests {
         }
         let target = before.withRows(of: geometry(now))
         switch change {
-        case "same_rows": #expect(target?.frames == strips(19))
+        case "same_rows", "scrolled_down": #expect(target?.frames == strips(19))
         case "row_more", "moved_and_row_more": #expect(target?.frames == strips(19, y: 356, height: 707))
         default: #expect(target == nil)
         }

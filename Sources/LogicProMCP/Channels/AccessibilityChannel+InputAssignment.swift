@@ -68,9 +68,12 @@ extension AccessibilityChannel {
                         let prior = effects[field] as? [String] ?? []
                         effects[field] = prior + (incoming[field] as? [String] ?? []).filter { !prior.contains($0) }
                     }
+                    let earlier = effects["restoration"] as? String
                     if let restoration = incoming["restoration"] as? String,
                        restoration != "restored" || effects["restoration"] == nil { effects["restoration"] = restoration }
-                    if let reason = incoming["reason"] as? String, effects["reason"] as? String == nil { effects["reason"] = reason }
+                    // The first failure keeps its reason. "Not verified" is none: a failure after it says why itself.
+                    let fails = earlier != "not_restored" && incoming["restoration"] as? String == "not_restored"
+                    if let reason = incoming["reason"] as? String, fails || effects["reason"] as? String == nil { effects["reason"] = reason }
                     extras["ui_effects"] = effects
                 }
             }
