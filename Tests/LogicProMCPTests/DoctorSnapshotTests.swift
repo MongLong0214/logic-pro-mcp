@@ -94,6 +94,9 @@ import Testing
         #expect(!HonestContract.jsonString(fields.merging(["write_attempted": true]) { _, new in new }).contains("diagnostic"))
     }
     #expect(!HonestContract.jsonString(["state": "C", "error": "operation_timeout"]).contains("diagnostic"))
+    let own = HonestContract.encodeStateC(error: .operationTimeout, extras: ["operation": "logic_system.doctor", "write_attempted": false])
+    #expect(!own.contains("diagnostic"))
+    #expect(HonestContract.encodeStateC(error: .permissionDenied).contains("logic_system"))
 }
 
 @Test func doctorPreRecordUpgradeAndCurrentPeers() {

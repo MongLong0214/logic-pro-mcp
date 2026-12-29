@@ -516,7 +516,10 @@ enum HonestContract {
     /// encode fall back to `String(describing:)`.
     static func jsonString(_ dict: [String: Any]) -> String {
         var payload = dict
-        if dict["state"] as? String == "C", dict["write_attempted"] as? Bool != true,
+        let operation = dict["operation"] as? String
+        if operation != "logic_system.doctor", operation != "system.doctor",
+           dict["state"] as? String == "C", dict["write_attempted"] as? Bool != true,
+           dict["effect_unknown"] as? Bool != true,
            let error = dict["error"] as? String {
             let blocked = ["post_event_denied", "permission_denied", "ax_unresponsive",
                            "activation_timed_out", "logic_not_frontmost"].contains(error)

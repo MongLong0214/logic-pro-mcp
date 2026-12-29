@@ -1,11 +1,8 @@
 # Troubleshooting
 
-Start with:
+Ask the affected assistant to run **`logic_system doctor`**. Follow the first action and check again. If it persists, ask for `report=true` and paste the reviewed Markdown into the bug form with the action you tried and what happened.
 
-```bash
-LogicProMCP doctor
-LogicProMCP --check-permissions
-```
+If the server cannot connect, run `LogicProMCP doctor --report` in Terminal. This measures Terminal’s launch context.
 
 ## Install
 
@@ -114,9 +111,9 @@ LogicProMCP doctor --json
 
 ### Permissions look granted but another client still fails
 
-TCC permissions belong to the server's responsible process, which depends on the launcher (see [Which process needs the permission](#which-process-needs-the-permission)). A Terminal-run doctor can pass while Claude Desktop, launchd, or another wrapper is evaluated as a different principal. Check `permissions.launch_context` (its `tcc_principal` evidence) and `permissions.tcc_cross_context` in `LogicProMCP doctor --json`, then rerun the check from the app that will actually spawn the server.
+Run `logic_system doctor` in that client. [Which process needs the permission](#which-process-needs-the-permission) explains how the launcher affects the result. An unavailable System Events check can mean that System Events is closed. A request for first-time Automation consent and a refusal require different actions.
 
-If `permissions.tcc_cross_context` is `skipped`, the live permission probes remain authoritative. The skipped `reason` tells you why the database enrichment could not answer: `full_disk_access_unavailable`, `tcc_query_unavailable`, `tcc_schema_mismatch`, or `principal_not_found`.
+When control access is already granted but key presses are refused, send the Markdown report. Users reported this on [macOS 27](https://github.com/MongLong0214/logic-pro-mcp/issues/1967). The maintainers have not reproduced it.
 
 ### Stale installed binary or helper assets
 
