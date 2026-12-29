@@ -663,6 +663,8 @@ def controls(it, shape, base, results):
 
 def batch_colors(it):
     with project(it, it.seed, "batch"):
+        # Logic's first save of a project rewrites flags by itself, so the comparison starts after one.
+        it.save_rail(force=True)
         it.call("system.refresh_cache")
         before, after = [], []
         rows = saved_rows(data(it.copy), inventory=before)
