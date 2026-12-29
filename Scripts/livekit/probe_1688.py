@@ -3,6 +3,7 @@
 Generate one size per run from the standard recipe fixture. Time preview and apply.
 The 100x figure is the manual time needed for that speedup.
 """
+from contextlib import contextmanager
 import hashlib
 import json
 import subprocess
@@ -554,18 +555,29 @@ def one_call(it, source, size, results):
     results["capture-current"] = True
 
 
+@contextmanager
+def second_server(it, point):
+    out = it.out / ("writer-" + point)
+    out.mkdir()
+    writer = Live(it.binary, out, False)
+    writer.copy, writer.pinned_document = it.copy, it.pinned_document
+    try:
+        writer.start()
+        yield writer
+    finally:
+        try:
+            stop_server(writer)
+        finally:
+            writer.record.close()
+
+
 def intervening_rename(it, index, before):
     # The approving server must not see a mutation request. Read both effects
     # on the original rail, independently of what the second server reports.
     require(before[index] != "Manual", "rename would be a no-op")
     expected = list(before)
     expected[index] = "Manual"
-    out = it.out / "writer-changed-project"
-    out.mkdir()
-    writer = Live(it.binary, out, False)
-    writer.copy, writer.pinned_document = it.copy, it.pinned_document
-    try:
-        writer.start()
+    with second_server(it, "changed-project") as writer:
         owned(it)
         require(it.read_tracks() == before, "rail changed before selection")
         writer.call("tracks.select", dict(index=index))
@@ -576,11 +588,6 @@ def intervening_rename(it, index, before):
         writer.call("tracks.rename", dict(index=index, name="Manual"))
         require(wait_for(it.read_tracks, lambda names: names == expected, 3) == expected, "intervening rename failed")
         return expected
-    finally:
-        try:
-            stop_server(writer)
-        finally:
-            writer.record.close()
 
 
 def retention(it, results, point):
@@ -787,7 +794,317 @@ def chain(it, results, mixed=None):
                 results.setdefault("14-preserved", diagnostic(exc))
 
 
+STOPS = ("cancel-colors", "cancel-folder", "folded", "reordered", "swap", "same-name", "cancel-swap")
+
+
+def stop_plan(it, point, rows, *, empty=False):
+    rail = it.read_tracks()
+    report = inspect(it, rail)
+    refs = {r["track_ref"]: r["name"] for r in report["tracks"]["rows"] if r.get("track_ref")}
+    require([name for name in refs.values() if name in rail] == rail, "unexpected inspected rail")
+    keep = {r["name"] for r in rows if r["channel"].startswith("Inst ")}
+    args = dict(snapshot_id=report["snapshot_id"], exclude=[ref for ref, name in refs.items() if name in keep])
+    if point in ("cancel-colors", "cancel-folder"):
+        args.update(steps=["color", "stack"])
+    else:
+        names = [r["name"] for r in rows]
+        if point.endswith("swap"):
+            # After completion the same UUIDs already have the requested names.
+            goals = dict(zip(names[:2], names[:2] if empty else names[1::-1]))
+        else:
+            goals = {names[0]: "Approved"}
+        args.update(steps=["name"], overrides=[dict(target_ref=ref, name=goals[name])
+                                               for ref, name in refs.items() if name in goals])
+    full, refused = it.call("project.organize_plan", args)
+    if empty:
+        require(not refused and full.get("steps") == [] and not full.get("apply"), "work remains after completion")
+        return
+    plan = full.get("live_plan", full)
+    require(not refused and not full.get("copy_only") and plan.get("executable") and plan.get("steps")
+            and it.read_tracks() == rail, f"{point} plan unavailable {full.get('hint')}")
+    params = dict(plan_id=plan["plan_id"], digest=plan["digest"], confirmed=True,
+                  idempotency_key="stops-" + plan["plan_id"])
+    return params, plan["steps"], refs
+
+
+def stop_effects(steps, refs):
+    effects = []
+    for s in steps:
+        if s["kind"] == "color":
+            effects.append(("color", tuple(sorted((refs[c["target_ref"]], c["before"]["color"], c["after"]["color"])
+                                                  for c in s["colors"]))))
+        elif s["kind"] == "stack" and s["stack"] == "folder":
+            effects.append(("stack", s["name"], tuple(refs[r] for r in s["members"])))
+        else:
+            require(s["kind"] == "name" and s["before"]["name"] == refs[s["target_ref"]], "unexpected step")
+            effects.append(("name", s["before"]["name"], s["after"]["name"]))
+    return effects
+
+
+def check_stop_rows(rows, effects, saved, rail):
+    # Compare by original UUID and position. Never look up a renamed track by its new name.
+    expected = [dict(r) for r in rows]
+    originals = {r["name"]: copy for r, copy in zip(rows, expected)}
+    for kind, target, *values in effects:
+        if kind == "color":
+            for name, old, new in target:
+                require(originals[name]["color"] == old, "wrong starting color")
+                originals[name]["color"] = new
+        elif kind == "name":
+            originals[target]["name"] = values[0]
+        else:
+            members = [originals[n] for n in values[0]]
+            i = expected.index(members[0])
+            require(expected[i:i+len(members)] == members and saved[i]["name"] == target
+                    and not saved[i]["depth"] and saved[i]["channel"].startswith("Sub "), "wrong folder")
+            expected.insert(i, saved[i])
+            for member in members:
+                member["depth"] = 1
+    require(saved == expected and len({r["uuid"] for r in saved}) == len(saved), "saved rows differ from receipt")
+    visible = []
+    for i, row in enumerate(saved):
+        if not row["depth"] or not saved[i-1]["depth"]:
+            show = not row["depth"] or row["name"] in rail
+        if show:
+            visible.append(row["name"])
+    require(rail == visible, f"rail {rail} expected {visible}")
+
+
+def cancel_at(it, params, observed):
+    front, start = it.front(), time.monotonic()
+    request = it.submit("tools/call", {"name": "logic_project", "arguments": {
+        "command": "apply_session_repair", "params": params}})
+    try:
+        while it.lines.empty() and time.monotonic() - start < 80:
+            if observed():
+                key = params["idempotency_key"]
+                ack, refused = it.call("system.saga_cancel", dict(idempotency_key=key))
+                require(not refused and ack.get("status") == "cancellation_requested"
+                        and ack.get("idempotency_key") == key, f"cancel {ack}")
+                break
+            time.sleep(.01)
+        else:
+            raise RuntimeError("missed cancellation boundary")
+    finally:
+        answer = it.receive(request, limit=150)["result"]
+        result = it.record_reply("project.apply_session_repair", params, front, start, answer)
+    return result
+
+
+def stop_selection(it, steps):
+    indices = it.read_tracks_selected()
+    if any(s["kind"] == "name" for s in steps):
+        return indices
+    # A new folder can take the original selection's index.
+    rail = it.read_tracks()
+    return [rail[i] for i in indices]
+
+
+def stop_answer(it, reply, steps, selected, disposition):
+    finished = disposition == "completed_verified"
+    stale = disposition == "refused_before_write"
+    view = reply.get("view", {})
+    after = stop_selection(it, steps)
+    selection = ("restored", "unchanged") if selected == after else ("changed",)
+    mixer = ("unchanged", "restored") if it.read_mixer_visible() else ("changed",)
+    require(reply.get("run") == ("finished" if finished else "stopped") and reply.get("safe_to_retry") is False
+            and reply.get("next_action") == ("none" if finished else "inspect_and_plan_again")
+            and reply.get("final_disposition") == disposition
+            and view.get("selection") in selection + (("unread",) if stale else ())
+            and view.get("mixer_visible") in mixer + (("unread",) if stale else ()),
+            f"wrong answer {reply.get('final_disposition')} {view} selection {selected} -> {after}")
+    statuses = reply.get("step_status", [])
+    if stale:
+        require(reply.get("write_attempted") is False, "stale plan attempted a write")
+        if statuses:
+            receipt(steps, statuses, ["not_run"] * len(steps))
+    elif finished:
+        require(reply.get("verified") is True, "unverified completion")
+        receipt(steps, statuses, ["done"] * len(steps))
+
+
+def stop_run(it, point, rows, writer):
+    swap = point.endswith("swap")
+    names = [r["name"] for r in rows]
+    goals = ([("name", names[0], names[1]), ("name", names[1], names[0])] if swap else [
+        ("color", tuple(sorted((name, 81, 73) for name in names[:3]))),
+        ("stack", "Vocals", tuple(names[:5])), ("stack", "Drums", tuple(names[5:10]))])
+    params, steps, refs = stop_plan(it, point, rows)
+    effects = stop_effects(steps, refs)
+    require(effects == goals, f"unexpected plan {effects}")
+    if point != "swap":
+        colored = [dict(r, color=73) if i < 3 else r for i, r in enumerate(rows)]
+        if swap:
+            fields = [next(c for c in it.ax.children(h) if it.get(c, "AXRole") == "AXTextField")
+                      for h in it.headers()[:2]]
+
+        def observed():
+            if swap:
+                return [it.get(f, "AXDescription") for f in fields] == [names[1], names[1]]
+            if point == "cancel-colors":
+                try:
+                    return saved_rows(data(it.copy)) == colored
+                except (FileNotFoundError, ValueError, RuntimeError):
+                    return False
+            try:
+                current = it.read_tracks()
+            except StopIteration:  # LB-227, the rail is redrawn during a stack.
+                return False
+            return "Vocals" in current and "Drums" not in current
+        selected = stop_selection(it, steps)
+        stopped(it)
+        reply, _ = cancel_at(it, params, observed)
+        require(reply.get("digest") == params["digest"] and reply.get("idempotency_key") == params["idempotency_key"],
+                "foreign cancellation")
+        statuses = reply["step_status"]
+        states = [s["status"] for s in statuses]
+        receipt(steps, statuses, states)
+        count = sum(s in ("recovered", "residual") for s in states)
+        boundary = 2 if point == "cancel-folder" else 1
+        require(boundary <= count <= boundary+1 and all(s in ("recovered", "residual") for s in states[:count])
+                and all(s == "not_run" for s in states[count:]), f"wrong cancellation prefix {states}")
+        left = [e for e, state in zip(effects, states) if state == "residual"]
+        stop_answer(it, reply, steps, selected, "stopped_with_residuals" if left else "stopped_fully_compensated")
+        require(not swap or not left, "swap was not undone")
+        owned(writer)
+        rail = it.read_tracks()
+        if not left:
+            check_stop_rows(rows, [], saved_rows(data(it.copy)), rail)
+        if document(it):
+            writer.save_rail(force=True)
+        require(rail == it.read_tracks(), "rail changed while saving")
+        saved = saved_rows(data(it.copy))
+        it.note(stopped_rows=saved, residual=left, rail=it.read_tracks())
+        check_stop_rows(rows, left, saved, it.read_tracks())
+        remaining = [e for e in goals if e not in left]
+        if not remaining:
+            return stop_plan(it, point, saved, empty=True)
+        params, steps, refs = stop_plan(it, point, saved)
+        require(stop_effects(steps, refs) == remaining, "new plan differs from remaining work")
+    selected = stop_selection(it, steps)
+    stopped(it)
+    reply, refused = apply_names(it, params)
+    require(not refused and reply.get("digest") == params["digest"]
+            and reply.get("idempotency_key") == params["idempotency_key"], f"completion refused {reply.get('error')}")
+    stop_answer(it, reply, steps, selected, "completed_verified")
+    owned(writer)
+    if swap:
+        require(it.read_tracks() == names[1::-1] + names[2:], "swap did not reach the rail")
+        writer.save_rail(force=True)
+    require(not document(it), "unsaved final changes")
+    final = saved_rows(data(it.copy))
+    it.note(final_rows=final, rail=it.read_tracks())
+    check_stop_rows(rows, goals, final, it.read_tracks())
+    stop_plan(it, point, final, empty=True)
+
+
+def stale_run(it, writer, point, rows):
+    from probe_969 import disclose
+    names = [r["name"] for r in rows]
+    owned(writer)
+    if point == "folded":
+        writer.call("tracks.stack", dict(action="create", kind="folder", indices=[8, 9], name="Old Folder"))
+        folded = names[:8] + ["Old Folder"] + names[10:]
+        if it.read_tracks() == folded:
+            disclose(writer, 8, "Old Folder")
+        names.insert(8, "Old Folder")
+        require(wait_for(it.read_tracks, lambda x: x == names, 4) == names, "old folder not open")
+        writer.save_rail(force=True)
+        rows = saved_rows(data(it.copy))
+        require([r["name"] for r in rows] == names and [r["depth"] for r in rows] == [0]*9+[1, 1, 0, 0],
+                "old folder membership")
+    params, steps, refs = stop_plan(it, point, rows)
+    require(stop_effects(steps, refs) == [("name", names[0], "Approved")], "wrong stale target")
+    selected = stop_selection(it, steps)
+    original = it.copy
+    owned(writer)
+    if point == "folded":
+        # No fold command. Use the second client's Mixer switch, as in the stack probe.
+        disclose(writer, 8, "Old Folder")
+        names = folded
+    elif point == "reordered":
+        writer.call("tracks.stack", dict(action="move", indices=[2], after_index=0, confirmed=True))
+        names[1], names[2] = names[2], names[1]
+        rows = rows.copy()
+        rows[1], rows[2] = rows[2], rows[1]
+    else:
+        other = it.work / "Other" / original.name
+        shutil.copytree(original, other)
+        it.restore_mixer()
+        writer.call("project.close", dict(path=str(original), saving="no", confirmed=True))
+        require(it.read_document_count() == 0, "original did not close")
+        for client in (it, writer):
+            client.copy, client.pinned_document, client.held = other, str(other), None
+        writer.call("project.open", dict(path=str(other), confirmed=True))
+        it.ready()
+        window = owned(it)
+        if it.get(it.app(), "AXMainWindow") != window:
+            writer.ax.perform(writer.window(), "AXRaise")
+            require(wait_for(lambda: it.get(it.app(), "AXMainWindow") == window, bool, 3), "namesake not in front")
+    require(wait_for(it.read_tracks, lambda x: x == names, 4) == names, "manual change not observed")
+    stopped(it)
+    if point == "reordered":
+        writer.save_rail(force=True)
+    prior = snapshot(original)[0]
+    current = snapshot(it.copy)[0]
+    dirty = document(it)
+    require(saved_rows(data(it.copy)) == rows and it.read_tracks() == names, "unexpected saved change")
+    it.note(manual_rail=names, saved=rows, hashes=[prior[-1], current[-1]])
+    reply, refused = apply_names(it, params)
+    owned(it)
+    require(refused and it.read_tracks() == names and document(it) == dirty
+            and snapshot(original)[0] == prior and snapshot(it.copy)[0] == current, "stale plan wrote or did not refuse")
+    stop_answer(it, reply, steps, selected, "refused_before_write")
+    with it.mixer_for_read():
+        _, fresh, refs = stop_plan(it, point, rows)
+        require(stop_effects(fresh, refs) == [("name", names[0], "Approved")], "stale replan differs")
+
+
+def stops(it, results):
+    # Leave both instrument tracks and their region intact. No setup opening.
+    base = edit(it, it.seed, "Twelve", fixture_edits(saved_rows(data(it.seed)), 12))
+    edits = []
+    for i, row in enumerate(saved_rows(data(base))[:10]):
+        require(row["channel"].startswith("Audio "), "expected ten audio tracks first")
+        stem, color = ("Lead Vox", 73) if i < 5 else ("Snare", 77)
+        edits.extend([dict(field="track_name", channel=row["channel"], value=f"{stem} {i+1:02d}"),
+                      dict(field="track_color", channel=row["channel"], value=81 if i < 3 else color)])
+    source = edit(it, base, "Stops", edits)
+    rows = saved_rows(data(source))
+    require(len(rows) == 12, "expected twelve tracks")
+    for point in STOPS:
+        if point == "same-name":
+            continue  # Share the swap opening, then open its namesake once.
+        try:
+            with project(it, source, point), second_server(it, point) as writer:
+                require(it.read_tracks() == [r["name"] for r in rows], "unexpected initial rail")
+                if point in ("folded", "reordered"):
+                    stale_run(it, writer, point, rows)
+                elif point == "swap":
+                    try:
+                        stop_run(it, point, rows, writer)
+                        results[point] = True
+                    except TimeoutError:
+                        raise
+                    except Exception as exc:
+                        results[point] = diagnostic(exc)
+                    point = "same-name"
+                    owned(writer)
+                    writer.save_rail()
+                    stale_run(it, writer, point, saved_rows(data(it.copy)))
+                else:
+                    stop_run(it, point, rows, writer)
+                results[point] = True
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            results[point] = diagnostic(exc)
+
+
 def main(size):
+    if "--stops" in sys.argv:
+        sys.argv.remove("--stops")
+        return run(STOPS, stops, timeout_seconds=460)
     if "--chain" in sys.argv:
         sys.argv.remove("--chain")
         mixed = None

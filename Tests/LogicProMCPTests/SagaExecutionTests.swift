@@ -211,6 +211,10 @@ struct SagaExecutionTests {
         }
         for answer in [stored, SagaWire.duplicateOutcome(stored)] {
             let body = try #require(sharedJSONObject(answer.body))
+            if kind == "refused" {
+                let attempted = try #require(body["write_attempted"] as? Bool)
+                #expect(!attempted)
+            }
             let safe = try #require(body["safe_to_retry"] as? Bool)
             do {
                 let held = safe == (kind == "running")

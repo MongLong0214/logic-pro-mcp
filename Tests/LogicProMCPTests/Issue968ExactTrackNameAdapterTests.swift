@@ -1390,7 +1390,7 @@ struct Issue968ExactTrackNameAdapterTests {
     }
 
     @Test(arguments: ["healthy", "passive_name", "passive_mixer", "passive_mixer_editor", "passive_mixer_settable", "passive_mixer_value", "passive_mixer_unread", "passive_mixer_window", "passive_mixer_document", "passive_mixer_retired", "passive_mixer_unheld_focus", "refuse_second", "cancel_second", "newer_first", "selection_ack_only", "peer_after_first", "editing_after_first", "project_after_first",
-        "swap", "duplicate", "swap_refuse_second", "duplicate_cancel_second", "swap_cancel_after_both", "duplicate_cancel_after_both", "swap_newer_first", "duplicate_peer_after_first"])
+        "swap", "duplicate", "swap_refuse_second", "swap_cancel_second", "duplicate_cancel_second", "swap_cancel_after_both", "duplicate_cancel_after_both", "swap_newer_first", "duplicate_peer_after_first"])
     func canonicalDistinctNamesShareOrderedReceiptsAndOwnedCompensation(_ scenario: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
@@ -1551,6 +1551,12 @@ struct Issue968ExactTrackNameAdapterTests {
                         sagaLiveReadback: .unavailable, approvedSessionRepair: approval)
                 }
                 let body = try #require(sharedJSONObject(sharedToolText(await run())))
+                if scenario == "swap_cancel_second" {
+                    let statuses = try #require(body["step_status"] as? [[String: String]])
+                    let states = statuses.compactMap { $0["status"] }
+                    #expect(states == ["recovered", "not_run"])
+                    #expect(f.builder.attributeValue(f.field, kAXDescriptionAttribute as String) as? String == "A")
+                }
                 if change.hasPrefix("passive_mixer_") {
                     #expect(body["saga_state"] as? String != "completed")
                     #expect(f.writes.isEmpty && f.menuEditorValueWrites.isEmpty && f.selectionWrites.isEmpty)
