@@ -639,6 +639,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         permitsExpansion = true
                     }
                 }
+                if permitsExpansion, request.nameAssociationsOnly, !candidate.hasPendingHiddenTrackViewExposure {
+                    let rows = candidate.originalHeaders.compactMap { header -> SavedTrackRail.Row? in
+                        guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
+                            from: header, runtime: runtime.logicRuntime.ax) else { return nil }
+                        let state = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.logicRuntime.ax)
+                        return .init(name: name, isStackHeader: state.isStackHeader, collapsed: state.collapsed)
+                    }
+                    if rows.count == candidate.originalHeaders.count,
+                       SavedTrackRail.read(document: candidate.document, window: window, ax: runtime.logicRuntime.ax,
+                                           reader: fileReader, live: rows) != nil { permitsExpansion = false }
+                }
                 if permitsExpansion {
                     readFocusScope?.retain(expansionCandidate)
                     await expansionCandidate.expand(stoppingWhen: stop)
@@ -1335,7 +1346,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 let associationStart = ContinuousClock.now
                 if request.scope == .wholeProject, !stackNavigationPerformed, !mixerNavigationPerformed,
                    request.nameAssociationsOnly || Set(request.domains).subtracting([.routing]) == Set([.tracks, .strips, .associations]),
-                   !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population),
+                   !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population, allowingStacks: request.nameAssociationsOnly),
                    await navigationReferenceIsCurrent(), !stop() {
                     population.selectionAssociations = pairs
                 } else if request.inspectionReport, !request.allowUINavigation || request.scope == .wholeProject,
@@ -2449,6 +2460,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             mixerOwners: before.mixerOwners) : nil,
                     hiddenTracksShown: stable ? before.hiddenView?.shown : nil,
                     populationEndSource: stable ? endSource : nil,
+                    savedDepths: stable && savedOrderMatches ? saved?.depths : nil,
                     savedArrangeTypes: stable && savedOrderMatches ? saved?.types : nil,
                     savedArrangeDigest: stable && savedOrderMatches ? saved?.sourceDigest : nil,
                     audioOrder: stable && savedOrderMatches && saved?.audioOrder == true,

@@ -500,6 +500,57 @@ struct OfflineOrganizeTests {
         }
     }
 
+    @Test func groupPreferences() throws {
+        let data = try LogicProjectData(bytes: Self.projectBytes(["Vox", "Kick", "Take"]))
+        let options = try OfflineOrganize.parseOptions(["group_order": .array([.string("drums")]),
+            "group_colors": .object(["vocals": .int(11), "drums": .string("yellow"), "other": .int(96)]),
+            "overrides": .array([.object(["channel": .string("Audio 2"), "color": .int(245)])])])
+        let plan = try OfflineOrganize.plan(data, options: options)
+        #expect(plan.result.map(\.color) == [245, 11, 96])
+        #expect(options.palette["drums"] == 77)
+        let invalid: [[String: Value]] = [
+            ["group_order": .array([.string("other")])], ["group_order": .array([.string("bad")])],
+            ["group_order": .array([.string("bass"), .string("bass")])],
+            ["group_order": .array([]), "steps": .array([.string("color")])],
+            ["group_colors": .object([:]), "steps": .array([.string("name")])],
+            ["group_colors": .object(["bad": .int(2)])],
+        ] + [Value.int(0), .int(97), .double(1.5)].map { ["group_colors": .object(["bass": $0])] }
+        for params in invalid {
+            #expect(throws: LogicProjectData.Failure.self) { try OfflineOrganize.parseOptions(params) }
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func oldStacksKeepRawNamesAndColors(summing: Bool) throws {
+        var data = try LogicProjectData(bytes: Self.projectBytes(["Kick_01.wav", "Snare_02.wav", "Audio 3"], aux: true))
+        try data.createTrackStack(name: "Drums", members: ["Audio 1", "Audio 2"], summing: summing)
+        let before = try OfflineOrganize.rows(data)
+        let plan = try OfflineOrganize.plan(data, options: .init())
+        #expect(plan.steps.isEmpty)
+        #expect(plan.result == before)
+        let color = try OfflineOrganize.plan(data, options: .init(overrides: [
+            .init(channel: "Audio 1", group: nil, name: nil, color: 45)]))
+        #expect(color.steps.map(\.kind) == [.color])
+        #expect(color.result.map(\.name) == before.map(\.name))
+        #expect(color.result.map(\.depth) == before.map(\.depth))
+    }
+
+    @Test func excludedAndOldMembers() throws {
+        let data = try LogicProjectData(bytes: Create.addProjectBytes())
+        let kept = try OfflineOrganize.plan(data, options: .init(exclude: ["Audio 1"]))
+        #expect(kept.steps.isEmpty)
+        let changed = try OfflineOrganize.plan(data, options: .init(overrides: [
+            .init(channel: "Audio 2", group: .drums, name: "Kick", color: nil)], exclude: ["Audio 1"]))
+        #expect(changed.steps.map(\.kind) == [.name])
+        #expect(throws: LogicProjectData.Failure.self) { try OfflineOrganize.plan(data, options: .init(exclude: ["missing"])) }
+        for list in [["Audio 1"], ["Audio 2", "Audio 2"]] {
+            #expect(throws: LogicProjectData.Failure.self) {
+                try OfflineOrganize.parseOptions(["exclude": .array(list.map(Value.string)),
+                    "overrides": .array([.object(["channel": .string("Audio 1"), "color": .int(11)])])])
+            }
+        }
+    }
+
     @Test("an exact order works at the top level and inside a stack; an existing stack is kept whole")
     func exactOrder() throws {
         let data = try LogicProjectData(bytes: Create.addProjectBytes())     // Audio 1, Drums (Sub 1) { Inst 1, Audio 2 }

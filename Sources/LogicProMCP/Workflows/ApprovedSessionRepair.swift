@@ -2727,6 +2727,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
     private var verifiedMixer: AuxBus.Drawing?
     private var createdStacks = Set<String>()
+    private var originalStacks: [SavedTrackRail.Row]?
+    private var originalKinds: [TrackStackKind?]?
+    private var beforeGather: [TargetReference: [String]] = [:]
     /// The whole list as the final layout check read it, with the rows of closed stacks.
     private var finalStructure: TrackStackStructure?
     private var folderReceipts: [TargetReference: UUID] = [:]
@@ -2777,10 +2780,21 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return same.count == 1 ? same[0] : nil
         }
         var order: [String] = [], entries: [String: Int] = [:], groups: [String: TrackStackNode] = [:]
-        for (position, entry) in live.entries.enumerated() where entry.row.isStackHeader != true {
+        // Preserve the original subtrees, including children that had no visible reference.
+        let oldHeaders = Set(capture.tracks.filter { $0.isStackHeader == true }.map(\.name))
+        var old: [SavedTrackRail.Row] = []
+        var oldParent = false, oldPositions = Set<Int>()
+        for (position, entry) in live.entries.enumerated() {
+            if entry.depth == 0 { oldParent = entry.row.isStackHeader == true && oldHeaders.contains(entry.row.name) }
+            if oldParent {
+                oldPositions.insert(position)
+                old.append(.init(name: entry.row.name, isStackHeader: entry.row.isStackHeader,
+                                 collapsed: entry.row.collapsed, depth: entry.depth))
+                if entry.visibleIndex == nil { continue }
+            } else if entry.row.isStackHeader == true { continue }
             guard let binding = entry.row.binding, binding.document == document, CFEqual(binding.window, first.window),
                   let i = track(of: entry.row, header: binding.header, at: order.count), let ref = issued.byTrackIndex[capture.tracks[i].id], entries[ref.rawValue] == nil,
-                  entry.row.isStackHeader == false else { return unread("row \(position) is none of the held rows") }
+                  entry.row.isStackHeader == capture.tracks[i].isStackHeader else { return unread("row \(position) is none of the held rows") }
             guard entry.row.name.utf8.elementsEqual(expectedName(capture.tracks[i], ref).utf8) else {
                 return unread("row \(position) has another name")
             }
@@ -2789,7 +2803,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             if layoutChanged { renewedHeaders[ref.rawValue] = binding.header }
         }
         guard order.count == capture.tracks.count else { return unread("rows \(order.count) of \(capture.tracks.count)") }
-        for node in live.stacks {
+        let kinds = live.stacks.filter { oldPositions.contains($0.position) }.map(\.kind)
+        guard originalStacks == nil || (originalStacks == old && originalKinds == kinds) else {
+            return unread("existing stack changed")
+        }
+        for node in live.stacks where !oldPositions.contains(node.position) {
             guard let goal = layoutSteps.first(where: { step in
                 guard step.operationID == .tracksStack, let refs = step.params["members"]?.arrayValue else { return false }
                 if let name = step.params["name"]?.stringValue, !node.header.utf8.elementsEqual(name.utf8) { return false }
@@ -2800,6 +2818,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }
             groups[key] = node
         }
+        if originalStacks == nil { originalStacks = old; originalKinds = kinds }
         return LayoutRead(surface: surface, structure: live, order: order, entries: entries, groups: groups)
     }
 
@@ -2863,15 +2882,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             var surface = current.surface
             surface.watch = watch
             let indices = desired.compactMap { order.firstIndex(of: $0) }
-            result = TrackStackEngine.move(surface, from: current.structure.entries.map(\.row), to: indices)
+            result = TrackStackEngine.move(surface, from: current.structure.entries.filter { $0.visibleIndex != nil }.map(\.row),
+                                           to: indices, preservingStacks: true)
             if let strips = decodedJSONObject(result.message)?["leftover_strips"] as? [String] {
                 leftoverStrips.append(contentsOf: strips)
             }
             if channelResultIsVerified(result) { movedOrder = desired }
         } else if forward {
             guard current.groups[ref.rawValue] == nil, let members = step.params["members"]?.arrayValue,
-                  let kind = step.params["kind"]?.stringValue, let first = order.firstIndex(of: ref.rawValue),
-                  order.dropFirst(first).prefix(members.count).map(Value.string) == members else { return refuse() }
+                  let kind = step.params["kind"]?.stringValue else { return refuse() }
+            let refs = members.compactMap(\.stringValue)
+            guard refs.first == ref.rawValue, order.filter(refs.contains) == refs,
+                  refs.allSatisfy({ key in
+                      guard let position = current.entries[key] else { return false }
+                      let entry = current.structure.entries[position]
+                      return entry.parent == nil && entry.row.isStackHeader == false
+                  }) else { return refuse() }
             let entries = current.structure.entries
             let indices = members.compactMap { $0.stringValue.flatMap { current.entries[$0] } }.compactMap { entries[$0].visibleIndex }
             guard indices.count == members.count, let runtime = capture.tracks.first?.physicalBinding?.runtime else { return refuse() }
@@ -2901,6 +2927,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                              "observed": result.message]), isError: true)
             }
             if channelResultIsVerified(result) {
+                beforeGather[ref] = order
+                movedOrder = TrackStackEngine.gathered(order, pass: refs)
                 createdStacks.insert(ref.rawValue)
             }
             if channelResultIsVerified(result), let raw = decodedJSONObject(result.message)?["folder_receipt"] as? String {
@@ -2909,8 +2937,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         } else {
             guard let receipt = folderReceipts[ref], let node = current.groups[ref.rawValue],
                   let index = current.structure.entries[node.position].visibleIndex else { return refuse() }
-            result = TrackStackEngine.flatten(current.surface, index: index, compensating: receipt)
+            guard let owner = current.surface.project?.owner,
+                  let watch = AccessibilityChannel.PanelWatch(owner: owner, runtime: current.surface.runtime, kind: .stack)
+            else { return refuse() }
+            var surface = current.surface
+            surface.watch = watch
+            result = TrackStackEngine.flatten(surface, index: index, compensating: receipt)
             if channelResultIsVerified(result) {
+                movedOrder = beforeGather.removeValue(forKey: ref)
                 createdStacks.remove(ref.rawValue)
             }
         }
@@ -4905,6 +4939,12 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard step.operationID == .tracksStack, step.params["members"] != nil, let ref = step.targetRef else { return nil }
             return order.firstIndex(of: ref.rawValue)
         })
+        if let finalStructure {
+            guard finalStructure.entries.count == current.rows.count,
+                  zip(finalStructure.entries, current.rows).allSatisfy({ entry, row in
+                      entry.depth == row.depth && entry.row.name.utf8.elementsEqual(row.name.utf8)
+                  }) else { return "saved hierarchy differs" }
+        }
         var cursor = 0
         for (i, ref) in order.enumerated() {
             if headers.contains(i) { cursor += 1 }
@@ -4915,6 +4955,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             if let id = colorGoals[TargetReference(rawValue: ref)]?.reading.row_uuid,
                Data(current.rows[cursor].rowID).base64EncodedString() != id { return "row identity at \(cursor)" }
             cursor += 1
+            if let original = capture.tracks.first(where: { issued.byTrackIndex[$0.id]?.rawValue == ref }),
+               original.stackCollapsed == true {
+                cursor = LogicProjectData.spanEnd(current.rows.map(\.depth), cursor - 1)
+            }
         }
         guard cursor == current.rows.count else { return "rows \(cursor) of \(current.rows.count)" }
         let byRow = Dictionary(grouping: current.rows.indices, by: { Data(current.rows[$0].rowID).base64EncodedString() })

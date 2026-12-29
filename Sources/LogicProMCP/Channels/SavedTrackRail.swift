@@ -19,6 +19,7 @@ struct SavedTrackRail {
     private let file: URL
     private let modified: Date
     private let names: [String]
+    let depths: [Int]
     let types: [TrackType]
     let sourceDigest: String
     private let data: LogicProjectData
@@ -154,7 +155,7 @@ struct SavedTrackRail {
               let indices = visibleRows(saved: rail.rows, live: live ?? rail.rows),
               reader.mtime(file) == modified else { return nil }
         return Self(document: document, file: file, modified: modified, names: indices.map { rail.rows[$0].name },
-                    types: indices.map { rail.types[$0] },
+                    depths: indices.map { rail.rows[$0].depth }, types: indices.map { rail.types[$0] },
                     sourceDigest: OfflineOrganize.sha256(data.bytes), data: data, indices: indices)
     }
 

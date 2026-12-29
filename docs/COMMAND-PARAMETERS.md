@@ -141,7 +141,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `offline_edit` | `confirmed`: boolean, `destination`, `edits`: array, `mode`, `organize_plan`, `owned`, `repair_plan`, `source` | `source`; `confirmed`; `destination` or `owned`; `edits` or `mode` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `offline_read` | `midi_destination`, `midi_region`, `path` | `path`; if `midi_destination`: `midi_region`; if `midi_region`: `midi_destination` | closed | read_only | none | none | none | never_automatic | default_install |
 | `open` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
-| `organize_plan` | `capture_current`: boolean, `detail`: string (changes), `order`, `overrides`, `path`, `snapshot_id`: string, `stack_type`, `steps` | `snapshot_id` or `path` or `capture_current` | closed | read_only | none | none | none | never_automatic | default_install |
+| `organize_plan` | `capture_current`: boolean, `detail`: string (changes), `exclude`, `group_colors`, `group_order`, `order`, `overrides`, `path`, `snapshot_id`: string, `stack_type`, `steps` | `snapshot_id` or `path` or `capture_current` | closed | read_only | none | none | none | never_automatic | default_install |
 | `plan_session_repair` | `allow_create_aux`, `allow_replace_send`, `allow_stack_membership_change`, `digest`, `names`, `on_ambiguity`, `plan_id`, `policy`, `snapshot_id` | `plan_id` or `snapshot_id` and `policy` | closed | read_only | none | none | none | never_automatic | default_install |
 | `quit` | `confirmed`: boolean, `saving`: string | none | closed | mutating | l3 | none | readback_required | never_automatic | default_install |
 | `save` | `path`: scalar, `project_ref` | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
@@ -196,7 +196,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `set_instrument` | `category`, `expected_name`, `index`: integer, `path`, `preset`, `project_ref`, `target_ref` | `index` or `target_ref`; `path` or `category` and `preset`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `solo` | `enabled`: booleanLike, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `sort_verified` | `confirmed`, `criterion`: scalar (midi_channel, audio_channel, output_channel, instrument_name, track_name, used, creation_date), `expected_order`: array | `criterion`; `expected_order` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
-| `stack` | `action`: string (read, create, flatten, move), `after_index`: integer, `confirmed`: boolean, `indices`: array, `kind`: string (folder, summing), `name`: string, `stack_index`: integer | `action` | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `stack` | `action`: string (read, create, flatten, move, add, remove), `after_index`: integer, `confirmed`: boolean, `indices`: array, `kind`: string (folder, summing), `name`: string, `save`: boolean, `stack_index`: integer | `action` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_transport`
 

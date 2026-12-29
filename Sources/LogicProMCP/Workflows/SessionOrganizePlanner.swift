@@ -24,6 +24,7 @@ enum SessionOrganizePlanner {
         let type: TrackType
         let isStackHeader: Bool?
         let targetRef: String?
+        var inStack = false
         var evidence: [OfflineOrganize.Evidence]? = nil
     }
 
@@ -54,6 +55,7 @@ enum SessionOrganizePlanner {
         let group: Group?
         let name: String?
         var color: String? = nil
+        var palette: Int? = nil
     }
 
     /// Whole tokens for ambiguous words and substrings for distinct CJK signs. The words are track-name
@@ -241,15 +243,16 @@ enum SessionOrganizePlanner {
 
     /// Tracks the organize never touches: Master/Output, Aux, Bus and stack headers (existing
     /// stacks are preserved). A track whose stack state is unread is excluded too.
-    static func excludedReason(_ input: Input) -> String? {
+    static func excludedReason(_ input: Input, overridden: Bool = false) -> String? {
+        if input.isStackHeader == true { return "stack_header_preserved" }
+        if input.inStack && !overridden { return "existing_stack_member" }
         switch input.type {
         case .master: return "master_or_output_preserved"
         case .aux, .bus: return "aux_or_bus_preserved"
         case .unknown: return "track_type_unverified"
         case .audio, .softwareInstrument, .drummer, .externalMIDI: break
         }
-        guard let stack = input.isStackHeader else { return "stack_state_unreadable" }
-        if stack { return "stack_header_preserved" }
+        guard input.isStackHeader != nil else { return "stack_state_unreadable" }
         if input.targetRef == nil { return "no_target_ref" }
         return nil
     }
@@ -270,7 +273,8 @@ enum SessionOrganizePlanner {
 
     static func plan(
         snapshotID: String, projectRef: String?, inputs: [Input], overrides: [Override],
-        coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = [], cleanNames: Bool = true
+        coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = [], cleanNames: Bool = true, exclude: Set<String> = [],
+        options: OfflineOrganize.Options = .init()
     ) -> [String: Any] {
         let overrideByRef = Dictionary(overrides.map { ($0.targetRef, $0) }, uniquingKeysWith: { first, _ in first })
         var trackRows: [[String: Any]] = []
@@ -280,7 +284,9 @@ enum SessionOrganizePlanner {
         var finalNames: [Int: String] = [:]
         var assigned = Set(overrides.compactMap(\.name)), kept: [[String: Any]] = []
         for input in inputs.sorted(by: { $0.trackIndex < $1.trackIndex }) {
-            if let reason = excludedReason(input) {
+            let override = input.targetRef.flatMap { overrideByRef[$0] }
+            let excluded = input.targetRef.map(exclude.contains) ?? false
+            if let reason = excluded ? "excluded_by_request" : excludedReason(input, overridden: override != nil) {
                 trackRows.append([
                     "track_index": input.trackIndex, "track_ref": input.targetRef ?? NSNull(),
                     "name": input.name, "excluded": reason, "evidence": [] as [String],
@@ -288,9 +294,8 @@ enum SessionOrganizePlanner {
                 continue
             }
             let ref = input.targetRef!
-            let override = overrideByRef[ref]
             let cleaned = clean(input.name, taken: assigned.union(inputs.filter { $0.trackIndex != input.trackIndex }.map { cleanName($0.name) }))
-            let candidate = override?.name ?? (cleanNames ? cleaned.name : input.name)
+            let candidate = override?.name ?? (cleanNames && !input.inStack ? cleaned.name : input.name)
             var classification = classify(name: candidate, type: input.type)
             var evidence = (input.evidence ?? []).filter { $0.signal != Signal.nameKeyword.rawValue }
             if classification.signal == .nameKeyword {
@@ -315,7 +320,7 @@ enum SessionOrganizePlanner {
             let newName = override?.name ?? (classification.signal == .none ? input.name : candidate)
             finalNames[input.trackIndex] = newName
             assigned.insert(newName)
-            if cleanNames, override?.name == nil, let reason = cleaned.left { kept.append(["target_ref": ref, "name": input.name, "reason": reason]) }
+            if cleanNames, !input.inStack, override?.name == nil, let reason = cleaned.left { kept.append(["target_ref": ref, "name": input.name, "reason": reason]) }
             if !newName.isEmpty, !newName.utf8.elementsEqual(input.name.utf8) {
                 var step: [String: Any] = [
                     "kind": "rename", "target_ref": ref, "from": input.name, "to": newName,
@@ -332,7 +337,13 @@ enum SessionOrganizePlanner {
                 }
                 steps.append(step)
             }
-            if let color = override?.color ?? groupColor[classification.group] {
+            let color: Any?
+            if let label = override?.color { color = label }
+            else if let index = override?.palette { color = index }
+            else if input.inStack { color = nil }
+            else if let index = options.groupColors[classification.group] { color = index }
+            else { color = groupColor[classification.group] }
+            if let color {
                 steps.append([
                     "kind": "color", "target_ref": ref, "group": classification.group.rawValue,
                     "color": color, "executable": false,
@@ -348,16 +359,17 @@ enum SessionOrganizePlanner {
         // Moves. Unclassified tracks and the "other" group keep their positions; classified
         // tracks fill the remaining positions in group order (stable). Each move is computed
         // against the order the previous move left, so replaying the steps in order by
-        // target_ref yields the planned order. A session with a stack header or a row whose
-        // stack state is unread gets no moves: stack membership cannot be shown preserved.
-        let order = Group.allCases
+        // target_ref yields the planned order. Existing groups take only names and colors.
+        let order = options.groupOrder
         var moveWithheld: String?
         if coverage != .complete {
             moveWithheld = "incomplete_track_population"
-        } else if inputs.contains(where: { $0.isStackHeader != false }) {
-            moveWithheld = "stack_present_or_unread: moves are withheld so existing stack membership is preserved"
         }
-        let fixed = Set(organizable.indices.filter { organizable[$0].group == .other })
+        let headers = Set(inputs.filter { $0.isStackHeader == true }.map(\.name))
+        let existing = Set(OfflineOrganize.stackName.compactMap { headers.contains($0.value) ? $0.key : nil })
+        let fixed = Set(organizable.indices.filter {
+            organizable[$0].input.inStack || organizable[$0].group == .other || existing.contains(organizable[$0].group)
+        })
         let movable = organizable.indices.filter { !fixed.contains($0) }
             .sorted { lhs, rhs in
                 let l = order.firstIndex(of: organizable[lhs].group)!, r = order.firstIndex(of: organizable[rhs].group)!
@@ -388,8 +400,8 @@ enum SessionOrganizePlanner {
             }
         }
         if moveWithheld == nil {
-            for group in order where group != .other {
-                let members = organizable.filter { $0.group == group }.compactMap { $0.input.targetRef }
+            for group in order where group != .other && !existing.contains(group) {
+                let members = organizable.filter { !$0.input.inStack && $0.group == group }.compactMap { $0.input.targetRef }
                 guard members.count > 1 else { continue }
                 steps.append(["kind": "stack", "stack": "folder", "group": group.rawValue,
                               "members": members, "executable": false,
@@ -403,6 +415,7 @@ enum SessionOrganizePlanner {
             "write_attempted": false,
             "snapshot_id": snapshotID,
             "project_ref": projectRef ?? NSNull(),
+            "group_colors": options.palette,
             "group_order": order.map(\.rawValue),
             "moves_withheld": moveWithheld ?? NSNull(),
             "track_coverage": coverage.rawValue,
@@ -490,6 +503,7 @@ enum SessionOrganizePlanner {
             channels[ref] = channel
             var fields: [String: Value] = ["channel": .string(channel), "group": .string(group), "name": .string(name)]
             for step in steps where step["target_ref"] as? String == ref {
+                if let index = step["color"] as? Int { fields["color"] = .int(index) }
                 if let color = step["color"] as? String { fields["color"] = .string(color) }
                 if let to = step["to"] as? String { fields["name"] = .string(to) }
             }
@@ -524,12 +538,6 @@ enum SessionOrganizePlanner {
         if let unmatched = plan["unmatched_overrides"] as? [String], !unmatched.isEmpty {
             return "Unbound or excluded override targets: \(unmatched)."
         }
-        for row in plan["tracks"] as? [[String: Any]] ?? [] {
-            if let reason = row["excluded"] as? String,
-               ["track_type_unverified", "stack_state_unreadable", "no_target_ref"].contains(reason) {
-                return "Track \(row["track_index"] as? Int ?? -1) (\(row["name"] as? String ?? "")): \(reason)."
-            }
-        }
         let changes = (plan["steps"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "rename" }
         for change in changes where change["executable"] as? Bool != true {
             return "Invalid name \(change["to"] as? String ?? "") for \(change["target_ref"] as? String ?? "unbound track")."
@@ -543,16 +551,19 @@ enum SessionOrganizePlanner {
     // A native name sort is admissible only when its entire expected
     // permutation equals the preview. Otherwise try temporary folder passes.
     static func nativeLayout(steps: inout [[String: Any]], inputs: [Input], desired: [String],
-                             summing: Bool, inverse: TrackSortCriterion? = nil) -> (order: [String], actions: [Value]) {
+                             summing: Bool, inverse: TrackSortCriterion? = nil, excluded: Set<String> = []) -> (order: [String], actions: [Value]) {
         var order = inputs.compactMap(\.targetRef)
         var actions: [Value] = []
-        guard inputs.count == order.count, Set(order).count == inputs.count,
-              inputs.allSatisfy({ $0.isStackHeader == false && excludedReason($0) == nil }) else { return (order, []) }
+        guard inputs.count == order.count, Set(order).count == inputs.count else { return (order, []) }
+        let protected = excluded.union(inputs.filter { excludedReason($0) != nil }.compactMap(\.targetRef))
+        let requested = Set(desired)
+        var iterator = desired.makeIterator()
+        let desired = order.map { requested.contains($0) ? (iterator.next() ?? $0) : $0 }
         var names = Dictionary(uniqueKeysWithValues: zip(order, inputs.map(\.name)))
         for row in steps where row["kind"] as? String == "rename" {
             if let ref = row["target_ref"] as? String, let name = row["to"] as? String { names[ref] = name }
         }
-        if Set(names.values).count == names.count, let inverse, desired != order, desired.count == order.count, Set(desired) == Set(order),
+        if protected.isEmpty, Set(names.values).count == names.count, let inverse, desired != order, desired.count == order.count, Set(desired) == Set(order),
            zip(desired, desired.dropFirst()).allSatisfy({ names[$0]!.localizedStandardCompare(names[$1]!) == .orderedAscending }) {
             actions.append(.object(["kind": .string("sort"), "id": .string("organize_sort"),
                 "criterion": .string("track_name"), "inverse_criterion": .string(inverse.rawValue), "before": .array(order.map(Value.string)),
@@ -565,7 +576,8 @@ enum SessionOrganizePlanner {
             }
         }
         if desired != order, Set(names.values).count == names.count,
-           let passes = TrackStackEngine.passes(from: order, to: desired) {
+           let passes = TrackStackEngine.passes(from: order, to: desired),
+           passes.allSatisfy({ protected.isDisjoint(with: $0) }) {
             for (i, pass) in passes.enumerated() {
                 let before = order
                 order = TrackStackEngine.gathered(order, pass: pass)
@@ -582,11 +594,8 @@ enum SessionOrganizePlanner {
         }
         for i in steps.indices where steps[i]["kind"] as? String == "stack" {
             guard let members = steps[i]["members"] as? [String], members.count > 1,
-                  let start = order.firstIndex(of: members[0]),
-                  order.dropFirst(start).prefix(members.count).elementsEqual(members) else {
-                steps[i]["reason"] = "deferred_969_noncontiguous_members"
-                continue
-            }
+                  protected.isDisjoint(with: members), order.filter(members.contains) == members else { continue }
+            order = TrackStackEngine.gathered(order, pass: members)
             steps[i]["executable"] = true
             steps[i].removeValue(forKey: "reason")
             let targets = Value.array(members.map(Value.string))
@@ -603,6 +612,14 @@ enum SessionOrganizePlanner {
                     "source_outputs": .string("new_bus"), "output": .string("original_common_output")])
             }
             actions.append(.object(action))
+        }
+        // Gathering can itself satisfy the requested group order without a separate move.
+        let active = Set(steps.flatMap { ($0["members"] as? [String]) ?? [] })
+        if order.filter(active.contains) == desired.filter(active.contains) {
+            steps.removeAll { step in
+                step["kind"] as? String == "move" && step["executable"] as? Bool != true
+                    && (step["target_ref"] as? String).map(active.contains) == true
+            }
         }
         return (order, actions)
     }
@@ -674,12 +691,13 @@ enum SessionOrganizePlanner {
                 name = text
             }
             var color: String?
+            var palette: Int?
             if let raw = object["color"] {
-                guard case .string(let text) = raw, groupColor.values.contains(text) else { return nil }
-                color = text
+                guard let index = OfflineOrganize.paletteNumber(raw) else { return nil }
+                if case .string(let text) = raw { color = text } else { palette = index }
             }
-            guard group != nil || name != nil || color != nil, !result.contains(where: { $0.targetRef == ref }) else { return nil }
-            result.append(.init(targetRef: ref, group: group, name: name, color: color))
+            guard group != nil || name != nil || color != nil || palette != nil, !result.contains(where: { $0.targetRef == ref }) else { return nil }
+            result.append(.init(targetRef: ref, group: group, name: name, color: color, palette: palette))
         }
         return result
     }
