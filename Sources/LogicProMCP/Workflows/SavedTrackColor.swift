@@ -169,7 +169,9 @@ enum SavedTrackColor {
             for sequence in d.sequences() {
                 for event in d.events(of: sequence.events) where event.lines.count >= 4 &&
                     (event.type == LogicProjectData.Regions.audioEntry || event.type == LogicProjectData.Regions.midiEntry) {
-                    items.append(("placement", Data(d.bytes[event.head..<(event.head + 80)])))
+                    var entry = Data(d.bytes[event.head..<(event.head + 80)])
+                    entry[15] &= 0x7f   // whether the region is selected (13.0.1, 12-29); the selection makes way for the palette
+                    items.append(("placement", entry))
                     if event.type == LogicProjectData.Regions.midiEntry {
                         placed.insert(LogicProjectData.u32(d.bytes, event.head + LogicProjectData.Regions.slotAt))
                     }
