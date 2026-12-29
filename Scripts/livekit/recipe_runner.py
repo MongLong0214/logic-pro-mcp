@@ -3416,8 +3416,12 @@ RunLoop.main.run()
                 applied, denied = self.call("plugins.apply_parameters_verified",dict(
                     target_ref=self.names["eq_ref"], idempotency_key=self.names["eq_key"],confirmed=True,
                     changes=[dict(param="Peak1Gai",value=-3)]))
-                if denied or applied.get("state") != "A" or self.whole() != original:
+                now = self.whole()
+                if denied or applied.get("state") != "A" or now != effect_view(original, now, r.get("effect"), applied):
                     raise RuntimeError("EQ preparation not verified")
+                if now != original:      # the write leaves its track selected, and says so
+                    self.steps([{"call": "tracks.select", "params": {"index": original["tracks_selected"][0]}}], states)
+                    self.restore_selection(original)
         if what == "saved_colors":
             baseline = self.read_saved_colors()
             initial = baseline["rows"]
@@ -3454,7 +3458,8 @@ RunLoop.main.run()
             before, view = self.read(what), self.whole()
         if r["op"] == "midi.transform_region":
             from probe_302 import event_table
-            table = event_table(self, 3)     # record_sequence keeps its placement controller at 1 1 1 1 in the region
+            # At bar 1 record_sequence needs no placement controller: a region that holds one is not only notes, and the edit refuses it.
+            table = event_table(self, 2)
             row, = [item for item in self.get(table, "AXRows")
                     if self.get(self.ax.children(self.ax.children(item)[5])[0], "AXValue") == 60]
             self.ax.set(table, "AXSelectedRows", [row])
@@ -3727,7 +3732,7 @@ RunLoop.main.run()
             self.prepared = start_view, clean, current, witness
             return wrong, lost, before, after
         # Four renames before the sort can leave a fifth, unseen step in Logic's Undo list.
-        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") == "event_sequence" else 8 if r.get("state") == "sequence" or r["op"] == "tracks.sort_verified" else 4):
+        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") in ("event_sequence", "note_sequence") else 8 if r.get("state") == "sequence" or r["op"] == "tracks.sort_verified" else 4):
             lost.append("preparation not undone")
         # These readers do not touch Logic's UI. With no inverse or preparation
         # left to run, the post-refusal snapshot is also the final snapshot.
