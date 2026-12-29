@@ -738,7 +738,7 @@ def cancel_after(it, plan, observed):
     def seen():
         try:
             return observed()
-        except ValueError:   # the strips are being drawn again: for a moment none has the name
+        except (ValueError, RuntimeError):   # the strips are being drawn again: for a moment none has the name, or a child of one has no role
             return None
     wait_for(seen, 120)
     pending, refused = it.call("system.saga_cancel", key)
