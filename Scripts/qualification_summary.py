@@ -59,13 +59,18 @@ def observed_tests(directory, inventory):
     return lanes
 
 
+def release_keys(listed, locale=None):
+    return [recipe_runner.row_key(r) for r in recipe_runner.read_table()["recipes"]
+            if recipe_runner.released(r) and r["op"] not in listed
+            and (locale is None or locale in recipe_runner.row_locales(r))]
+
+
 def recipe_results(path, listed):
-    expected = [r["op"] for r in recipe_runner.read_table()["recipes"]
-                if recipe_runner.released(r) and r["op"] not in listed]
     # The runner exits without creating an output directory for an empty release selection.
-    if not expected and not path.parent.exists():
+    if not path.parent.exists() and not release_keys(listed):
         return None
     report = json.loads(path.read_text(), object_pairs_hook=unique)
+    expected = release_keys(listed, report["locale"])
     if not expected or report["selected"] != expected:
         raise ValueError("wrong release recipe selection")
     return report
@@ -82,7 +87,11 @@ def dispositions(gate, report, digest):
                 or report["locale"] not in recipe_runner.LOCALES
                 or report["results"] != dict.fromkeys(selected, "pass")):
             raise ValueError("incomplete, failed or mismatched release recipes")
-        delegated = set(selected)
+        for key in selected:
+            match = re.fullmatch(r"([^\[\]]+)(?:\[[^,\[\]\s]+(?: [^,\[\]\s]+)*\])?", key)
+            if not match:
+                raise ValueError("invalid recipe key")
+            delegated.add(match[1])
     if not delegated <= gate.keys():
         raise ValueError("recipe without gate observation")
     exercised, unqualified = [], {}
@@ -435,9 +444,8 @@ def check_release(summary, version, root=ROOT):
         host = lane == "host-tests"
         require(tests == manifest.listed_ids(inventory, "logic_host" if host else "live", None if host else lane),
                 "wrong test inventory")
-    recipes = [r["op"] for r in recipe_runner.read_table()["recipes"]
-               if recipe_runner.released(r) and r["op"] not in listed]
     for axis in summary["projections"].values():
+        recipes = release_keys(listed, axis["locale"])
         require((axis["recipes"] or {}).get("selected", []) == recipes, "wrong recipe selection")
         require(dispositions(axis["verdicts"], axis["recipes"], summary["binary_sha256"])[1] == listed,
                 "wrong native exceptions")

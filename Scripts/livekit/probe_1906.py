@@ -1140,7 +1140,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
 
     def run_points(self, results, points=POINTS):
         table = read_table()
-        recipes = {r["op"]: r for r in table["recipes"]}
+        recipes = {r["op"]: r for r in table["recipes"] if "case" not in r}
         states = dict(table["states"], compressor=[], send=[])
         active = None
         self.apart = False

@@ -2,6 +2,7 @@
 """Under logic-run.sh, Logic running with no documents. Repeat in each locale.
 --previous points at the same locale's earlier atlas.json. Never replay a raw
 action just because AX advertised it (Delete, Record, Save, etc.).
+Publish both full runs with python3 -m Scripts.ui_flows --evidence EN/atlas.json KO/atlas.json.
 """
 import argparse
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -356,9 +357,11 @@ def attempt(it, stamp, name, path, resolve, expected, observe):
     caps = capabilities(it, element)
     if path == "AXPress":
         require(path in (caps["actions"] or []), f"{name} {caps}")
+        it.tried = True
         rc = it.ax.perform(element, path)
     else:
         require(path == "AXValue" and caps["settable"], f"{name} {caps}")
+        it.tried = True
         rc = it.ax.set(element, path, expected)
     end = time.monotonic() + 2
     after = observe()
@@ -489,6 +492,7 @@ def toggle_trial(it, driver, stamp, name, path, resolve, observe, target):
         time.sleep(.65)
 
     dispatch(1 - original)
+    it.tried = True
     seen = observe()
     require(seen == target and read_value() == 1 - original, f"read {seen}, wanted {target}")
     if name == "track_focus":
@@ -527,6 +531,7 @@ def product_pane(it, stamp, view):
     initial = pane_visible(it, spec)
     for desired in (not initial, initial):
         owned(it)
+        it.tried = True
         it.call("navigate.toggle_view", {"view": view})
         end = time.monotonic() + 3
         while time.monotonic() < end and pane_visible(it, spec) != desired:
@@ -610,8 +615,13 @@ EXPECTATIONS = {"equals", "delta", "adds", "removes", "differs", "grows"}
 
 def trials(rows, todo):
     keys = {rows[k]["find"]["operation"]: k for k in todo if k in rows and "operation" in rows[k]["find"]}
-    return [(keys[r["op"]], r) for r in read_table()["recipes"]
-            if r["op"] in keys and r["read"] in READINGS
+    recipes = read_table()["recipes"]
+    views = {"score": "view.toggle_score_editor", "step_editor": "view.toggle_step_editor",
+             "automation": "view.toggle_automation"}
+    cases = [(views[r["case"]], r) for r in recipes if r["op"] == "navigate.toggle_view"
+             and views.get(r.get("case")) in todo]
+    return cases + [(keys[r["op"]], r) for r in recipes
+            if "case" not in r and r["op"] in keys and r["read"] in READINGS
             and r["op"] not in {"edit.cut", "edit.paste", "edit.bounce_in_place", "midi.import_file",
                                 "tracks.record_sequence", "tracks.sort_verified"}
             and r["expect"].keys() & EXPECTATIONS and r["expect"].get("differs") is not False
@@ -647,6 +657,11 @@ def verified_change(expect, before, after):
 
 
 class AtlasLive(Live):
+    def recipe_call(self, op, params):
+        if op == getattr(self, "trial_operation", None) and self.timing.phase == "call":
+            self.tried = True
+        return super().recipe_call(op, params)
+
     def read_send0_level(self):
         tracks = self.read_tracks()
         require(tracks[0] == self.names["track0"] and tracks.count(tracks[0]) == 1, "send owner changed")
@@ -664,7 +679,9 @@ def recipe_verified(recipe, expected, before, after):
     if read == "chords":
         old, new = Counter(map(tuple, before)), Counter(map(tuple, after))
         return not old - new and target_matches(read, recipe["params"], list((new - old).elements()))
-    if read == "mixer_visible":
+    if read == "automation_visible":
+        return isinstance(before, int) and isinstance(after, int) and min(before, after) > 0 and before != after
+    if read in ("mixer_visible", "score_visible", "step_editor_visible"):
         return isinstance(before, bool) and after is (not before)
     return verified_change(expected, before, after)
 
@@ -719,12 +736,9 @@ def select_first_track(it):
     require(selected == [0] and it.read_tracks() == names, "first strip selection not confirmed")
 
 
-def reversible(it, stamp, key, path, spec, recipe, report, deadline):
+def reversible(it, stamp, key, path, spec, recipe, report):
     """One disposable project per attempt. Never replay a command solely on an AX capability."""
     point = key + "/" + path
-    if time.monotonic() >= deadline:
-        report(point, False, "time limit")
-        return
     reopen_fixture(it)
     owned(it)
     require(not it.overlays(), "unexpected overlay before attempt")
@@ -758,8 +772,12 @@ def reversible(it, stamp, key, path, spec, recipe, report, deadline):
     elif key in ("transport.toggle_cycle", "track.set_mute"):
         restrict_channel(it, path)
         offset = (it.out / "server.stderr").stat().st_size
-        (product_cycle if key == "transport.toggle_cycle" else product_mute)(it, stamp, path)
-        require(witnessed(it, offset, key, path), "channel restriction not confirmed")
+        try:
+            (product_cycle if key == "transport.toggle_cycle" else product_mute)(it, stamp, path)
+        finally:
+            it.tried = witnessed(it, offset, key, path)
+            it.unwitnessed = not it.tried
+        require(it.tried, "channel restriction not confirmed")
     else:
         require(recipe is not None, "no reversible recipe")
         forced = path if len(ui.flows(locale)[key]["preferred"]) > 1 else None
@@ -779,13 +797,16 @@ def run_recipe(it, stamp, control, recipe, path, forced):
     require(not original, "unexpected overlay before recipe")
     try:
         offset = (it.out / "server.stderr").stat().st_size
-        with recipe_context(it, recipe["op"]):
-            wrong, lost, before, after = it.row(recipe, read_table()["states"])
+        it.trial_operation = recipe["op"]
+        try:
+            with recipe_context(it, recipe["op"]):
+                wrong, lost, before, after = it.row(recipe, read_table()["states"])
+        finally:
+            if forced and it.tried:
+                it.unwitnessed = not witnessed(it, offset, control, forced)
+        require(not it.unwitnessed, "channel restriction not confirmed")
         expected = fill(recipe["expect"], it.names)
         verified = recipe_verified(recipe, expected, before, after) and not wrong and not lost
-        if forced and not witnessed(it, offset, control, forced):
-            verified = False
-            wrong.append("no restricted channel witness")
         entry = dict(stamp, control=control, path=path, verified=verified, before=before,
                      observed=after, read=recipe["read"], expected=expected,
                      requested=recipe.get("params", {}), wrong=wrong, lost=lost)
@@ -1038,6 +1059,7 @@ def room_trial(it, stamp, key, spec):
             require("AXPress" in (caps["actions"] or []) and caps["settable"] is not None, "popup flags")
             before = it.get(popup, "AXValue")
             require(before and before != value, "no room change")
+            it.tried = True
             it.ax.perform(popup, "AXPress")
             time.sleep(.5)
             item, = [e for e, _ in it.ax.walk(popup, 4) if it.get(e, "AXRole") == "AXMenuItem"
@@ -1117,6 +1139,7 @@ def sampler_fixture(it, stamp, trial):
             new_headers=[i for i, h in enumerate(headers) if h not in prior_headers])
     index = new_track(before, names, selected, prior_headers, headers, prior_selected)
     owned(it)
+    it.tried = it.trial_control == "track.set_instrument"
     it.call("tracks.set_instrument", dict(index=index, expected_name=names[index], category="Bass", preset=patch))
     expected = names[:index] + [patch] + names[index + 1:]
     observed = it.settle("tracks", lambda value: value == expected)
@@ -1294,6 +1317,7 @@ def inspect_fixture(it, previous, report, deadline, part, locale, logic):
                            if s.get("verified") is True and s.get("logic") == logic and s.get("locale") == locale
                            and outcomes.get(s["control"], {}).get(s["path"]) is True]
     it.atlas_snapshot, it.required = current, {}
+    current["reasons"] = {}
     report("windows-menus-inspector", all(controls[k] for k in (
         "track_focus", "bounce_project", "mixer_fader", "controlBar/inspectorButton")), f"{len(nodes)} nodes")
     pressed = press_roles(rows)
@@ -1315,14 +1339,44 @@ def inspect_fixture(it, previous, report, deadline, part, locale, logic):
         report("actions", False, f"{logic} {locale} census only, no writes")
         return
     recipes = dict(trials(rows, todo))
+    # Establish all exclusions before the first live attempt. A slow editor
+    # must not hide why an unrelated action could never run on this fixture.
+    runnable = []
     for key, paths in todo.items():
         spec = rows[key]["find"]
         for path in paths:
+            point = key + "/" + path
             if not can_reverse(key, path, spec, recipes):
-                report(key + "/" + path, False, f"read only, {len(controls[key])} AX matches, no verified inverse")
-                continue
-            isolate(it, key + "/" + path,
-                    lambda: reversible(it, stamp, key, path, spec, recipes.get(key), report, deadline), report)
+                reason = f"No verified inverse on the fixture ({len(controls[key])} AX matches)"
+                current["reasons"][point] = reason
+                report(point, False, reason)
+            else:
+                runnable.append((key, path, spec))
+    # Try competing paths together before spending the remaining time on single routes.
+    runnable.sort(key=lambda entry: len(rows[entry[0]]["preferred"]) == 1)
+    for key, path, spec in runnable:
+        point = key + "/" + path
+        it.tried, it.unwitnessed = False, False
+        it.trial_control, it.trial_operation = key, None
+        if time.monotonic() >= deadline:
+            current["reasons"][point] = "Fixture time limit reached before trial"
+            report(point, False, current["reasons"][point])
+            continue
+        try:
+            reversible(it, stamp, key, path, spec, recipes.get(key), report)
+        except Exception as exc:
+            # Keep raw diagnostics (including paths and window titles) in the local log only.
+            stage = "Trial did not verify" if it.tried else "Fixture preparation or control lookup failed"
+            frame = traceback.extract_tb(exc.__traceback__)[-1]
+            current["reasons"][point] = f"{stage} ({frame.name}, {type(exc).__name__})"
+            if it.unwitnessed:
+                current["reasons"][point] = "No debug witness for the requested channel"
+                current.setdefault("unwitnessed", []).append(point)
+            elif it.tried:
+                current.setdefault("attempted", []).append(point)
+            if isinstance(exc, TimeoutError):
+                raise
+            report(point, False, diagnostic(it, exc))
 
 
 def can_reverse(key, path, spec, recipes):
@@ -1345,6 +1399,12 @@ def finish(it, results, report):
     outcomes = snapshot["outcomes"]
     evidence = it.out / "evidence.jsonl"
     samples = [json.loads(line) for line in evidence.read_text().splitlines()] if evidence.exists() else []
+    qualified = supported_host(snapshot.get("logic", {})) and snapshot["locale"] in ui.LOCALES
+    if qualified:
+        for sample in samples:
+            if (sample.get("locale") != snapshot["locale"] or sample.get("logic") != snapshot["logic"]
+                    or sample["path"] not in it.required.get(sample["control"], [])):
+                raise ValueError("unexpected route in trial log")
     for key, paths in it.required.items():
         for path in paths:
             point = key + "/" + path
@@ -1354,17 +1414,29 @@ def finish(it, results, report):
             if path == "coordinate_click" and key == "track_focus":
                 success = success and results.get("offscreen-refusal", False) and results.get("wrong-hit-refusal", False)
             outcomes[key][path] = success
+            reason = snapshot.get("reasons", {}).get(point, "Probe stopped before trial")
+            if point in snapshot.get("unwitnessed", []):
+                for sample in attempts:
+                    sample.update(verified=False, attempted=False, reason=reason)
+            if not success and attempts:
+                reason = ("Fixture cleanup failed" if not results.get("cleanup") else
+                          snapshot.get("reasons", {}).get(point, "Readback, restoration or route witness failed"))
+                if all(a["verified"] is True for a in attempts):
+                    attempts[-1].update(verified=False, reason=reason)
+                for sample in attempts:
+                    if sample["verified"] is False:
+                        sample.setdefault("reason", reason)
+            elif not attempts and qualified:
+                samples.append(dict(logic=snapshot["logic"], locale=snapshot["locale"], date=snapshot["date"],
+                                    control=key, path=path, verified=False, reason=reason,
+                                    attempted=point in snapshot.get("attempted", [])))
             if point not in results:
-                report(point, success, f"observed {attempts[-1]['observed']!s:.180}" if success
-                       else "unattempted or unverified path")
-    for sample in samples:
-        if not outcomes.get(sample["control"], {}).get(sample["path"]):
-            sample["verified"] = False
-    if supported_host(snapshot.get("logic", {})) and snapshot["locale"] in ui.LOCALES:
+                report(point, success, f"observed {attempts[-1]['observed']!s:.180}" if success else reason)
+    if qualified:
         measured = json.loads(ui.FILE.read_text())
         retained = snapshot.get("evidence", [])
         ui.apply_evidence(measured, retained + samples, host=snapshot["logic"])
-        snapshot["evidence"] = retained + [s for s in samples if s.get("verified") is True]
+        snapshot["evidence"] = retained + samples
         forms = snapshot.get("folds", {})
         for action in measured["actions"].values():
             action["foldedForms"] = [forms[k] for k in related_folds(forms, action["controls"])]
@@ -1395,8 +1467,8 @@ def main():
     opened = copied = False
     for sig in (signal.SIGALRM, signal.SIGTERM, signal.SIGINT):
         signal.signal(sig, stop)
-    deadline = time.monotonic() + 1370
-    signal.alarm(1390)  # reserve 105 seconds for cleanup within 25 minutes
+    deadline = time.monotonic() + 470
+    signal.alarm(485)  # reserve 105 seconds for cleanup and 10 for publication
     try:
         out = args.out.resolve()
         out.mkdir(parents=True)
