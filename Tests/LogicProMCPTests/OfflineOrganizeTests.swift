@@ -384,6 +384,12 @@ struct OfflineOrganizeTests {
         #expect(OfflineOrganize.component(.au(type: "aufx", subtype: "InWr", manufacturer: "Fake")) == nil)
         #expect(OfflineOrganize.instrumentName(.coded("InWr", 5)) == "Studio Bass")
         #expect(OfflineOrganize.instrumentName(.coded("InWr", nil)) == nil)
+        #expect(OfflineOrganize.component(.nativeType(213)) == .object(["manufacturer": .string("EMAG"), "code": .string("213")]))
+        for (type, group) in [(213, "keys"), (216, "keys"), (223, "keys"), (238, "drums"), (281, "drums")] {
+            let name = OfflineOrganize.instrumentName(.nativeType(type))
+            #expect(name.flatMap { OfflineOrganize.instrumentGroup[$0]?.rawValue } == group)
+            #expect(OfflineOrganize.instrumentName(.nativeType(type + 1)) == nil)
+        }
         #expect(OfflineOrganize.instrumentName(.au(type: "aumu", subtype: "InWr", manufacturer: "Fake")) == nil)
     }
 

@@ -685,7 +685,7 @@ An explicit group wins. Otherwise, strong signs must agree. The preview lists th
 
 A folder that holds several kinds, such as `Mellotron`, is not sure. When nothing is sure and the evidence disagrees, the track is left alone and the reason names both sides. `regions` counts the audio, MIDI and Session Player regions; audio and MIDI alone do not tell a kind.
 
-`instrument_component` records a uniquely identified instrument’s manufacturer and component codes when available. Only recognized Logic codes establish an instrument group. A display name alone cannot identify a plug-in. Unclassified tracks receive no automatic name cleanup.
+`instrument_component` records a uniquely identified instrument’s manufacturer and component codes when available. Only recognized Logic codes establish an instrument group: Drum Kit Designer, Ultrabeat, Drum Synth, Studio Bass, Studio Piano, Vintage Electric Piano, Vintage B3 Organ, Vintage Clav, Studio Strings and Studio Horns. A display name alone cannot identify a plug-in. Unclassified tracks receive no automatic name cleanup.
 
 Name cleanup removes audio file extensions, underscores, double spaces and the marks of a copy: Logic's `*copied` and `Copy of …` and the Finder's `copy`, `copy 2`, in the ten languages of Logic. `rules` in the step says which applied. A single "copy" may be part of the name, so it is removed only when a track with the bare name exists, and the copy becomes `Kick 2`; otherwise the name stays and is listed in `left_alone`.
 

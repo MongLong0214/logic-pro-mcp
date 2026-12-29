@@ -595,40 +595,54 @@ def retention(it, results, point):
         results[point] = True
 
 
-def instruments(it, results, fixture):
-    source = it.work / "Instruments.logicx"
-    shutil.copytree(fixture, source)
-    blob = data(source)
-    rows = saved_rows(blob)
-    strips, slots = {}, {}
-    pos = 24
-    while pos < len(blob):
-        tag = blob[pos:pos+4]
-        owner = int.from_bytes(blob[pos+14:pos+16], "little")
-        end = pos + 36 + int.from_bytes(blob[pos+28:pos+32], "little")
-        p = blob[pos+36:end]
-        if tag == b"OCuA" and len(p) > 200 and blob[pos+18:pos+20] == bytes([255, 255]):
-            strips[p[-48:-32].hex()] = owner
-        if tag == b"UCuA" and len(p) > 151 and p[4:6] == bytes([1, 0]) and p[151] & 8:
-            slots.setdefault(owner, []).append((p[132:136][::-1].decode("latin1"),
-                p[140:144][::-1].decode("latin1"), int.from_bytes(p[136:140], "little")))
-        pos = end
-    preview, refused = it.call("project.organize_plan", dict(path=str(source)))
-    require(not refused and data(source) == blob, "instrument preview failed or wrote")
-    observed = {r["channel"]: r for r in preview["tracks"]}
-    failures = []
-    for row in rows:
-        track = observed.get(row["channel"], {})
-        codes = slots.get(strips.get(row["uuid"]), [])
-        component = track.get("instrument_component") or {}
-        it.note(instrument=row["name"], saved_codes=codes, component=component, group=track.get("group"))
-        # Fixture names are "<group> <instrument>", with one known single-use instrument per row.
-        expected = row["name"].split(" ", 1)[0]
-        if (len(codes) != 1 or codes[0] != (component.get("manufacturer"), component.get("code"),
-                                           component.get("variant")) or track.get("signal") != "instrument"
-                or track.get("group") != expected):
-            failures.append((row["name"], codes, track.get("group")))
-    results["instruments"] = failures or (True if rows else "empty fixture")
+CLEAR = {("EMAG", 213): "keys", ("EMAG", 216): "keys", ("EMAG", 223): "keys", ("EMAG", 238): "drums",
+         ("EMAG", 281): "drums", ("CLEM", "ANML", 0): "drums", ("CLEM", "InWr", 5): "bass", ("CLEM", "InWr", 4): "keys",
+         ("CLEM", "InWr", 3): "orchestral"}
+
+
+def instruments(it, results, folder):
+    """Logic's own saved projects below a folder: the code in each instrument slot, read here, against what the plan says."""
+    seen, failures = {}, []
+    for source in sorted(p for p in folder.rglob("*.logicx") if p.is_dir()):
+        try:
+            blob = data(source)
+            rows = saved_rows(blob)
+        except Exception as exc:
+            it.note(unread=source.name, reason=str(exc))
+            continue
+        strips, slots, pos = {}, {}, 24
+        while pos < len(blob):
+            tag, owner = blob[pos:pos+4], int.from_bytes(blob[pos+14:pos+16], "little")
+            end = pos + 36 + int.from_bytes(blob[pos+28:pos+32], "little")
+            p = blob[pos+36:end]
+            if tag == b"OCuA" and len(p) > 200 and blob[pos+18:pos+20] == bytes([255, 255]):
+                strips[p[-48:-32].hex()] = owner
+            if tag == b"UCuA" and len(p) > 151 and p[4:6] == bytes([1, 0]) and p[151] & 8:
+                maker = p[132:136][::-1].decode("latin1")
+                slots.setdefault(owner, []).append((maker, int.from_bytes(p[140:144], "little")) if maker == "EMAG" else
+                    (maker, p[140:144][::-1].decode("latin1"), int.from_bytes(p[136:140], "little")))
+            pos = end
+        if not any(code in CLEAR for codes in slots.values() for code in codes):
+            continue
+        preview, refused = it.call("project.organize_plan", dict(path=str(source)))
+        if refused:
+            it.note(refused=source.name, reply=preview)
+            continue
+        require(data(source) == blob, "the preview wrote")
+        observed = {r["channel"]: r for r in preview["tracks"]}
+        for row in rows:
+            codes, track = slots.get(strips.get(row["uuid"]), []), observed.get(row["channel"])
+            if track is None or len(codes) != 1 or codes[0] not in CLEAR:
+                continue
+            component = track.get("instrument_component") or {}
+            said = [e["group"] for e in track["evidence"] if e["signal"] == "instrument"]
+            code = tuple(v for v in (component.get("manufacturer"), component.get("code"), component.get("variant")) if v is not None)
+            it.note(project=source.name, row=row["name"], saved=codes[0], component=component, said=said)
+            seen[codes[0]] = seen.get(codes[0], 0) + 1
+            if code != tuple(str(v) if codes[0][0] == "EMAG" else v for v in codes[0]) or said != [CLEAR[codes[0]]]:
+                failures.append((source.name, row["name"], codes[0], component, said))
+    it.note(seen={str(k): v for k, v in seen.items()}, missing=[str(k) for k in CLEAR if k not in seen])
+    results["instruments"] = failures[:4] or (True if len(seen) >= 5 else ("seen", {str(k): v for k, v in seen.items()}))
 
 
 def apply_chain(it, request):

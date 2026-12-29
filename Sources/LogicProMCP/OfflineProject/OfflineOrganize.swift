@@ -31,6 +31,8 @@ enum OfflineOrganize {
     static let instrumentGroup: [String: SessionOrganizePlanner.Group] = [
         "Drum Kit Designer": .drums, "Studio Bass": .bass, "Studio Piano": .keys,
         "Studio Strings": .orchestral, "Studio Horns": .orchestral,
+        "Vintage Electric Piano": .keys, "Vintage B3 Organ": .keys, "Vintage Clav": .keys,
+        "Ultrabeat": .drums, "Drum Synth": .drums,
     ]
 
     /// The Library's folders by the kind of track their settings make: the folder names in Logic's
@@ -346,6 +348,7 @@ enum OfflineOrganize {
             let label = full.components(separatedBy: ": ").last ?? full
             return instrumentGroup[label] == nil ? nil : label
         }
+        if case .nativeType(let type) = identity { return OfflinePlugins.nativeInstrumentNames[type] }
         guard case .coded(let code, let variant?) = identity else { return nil }
         return OfflinePlugins.codedNames[code + String(variant)]
     }
@@ -376,6 +379,8 @@ enum OfflineOrganize {
             return .object(["type": .string(type), "subtype": .string(subtype), "manufacturer": .string(manufacturer)])
         case .coded(let code, let variant?):
             return .object(["manufacturer": .string(OfflinePlugins.codedMaker), "code": .string(code), "variant": .int(variant)])
+        case .nativeType(let type):
+            return .object(["manufacturer": .string(OfflinePlugins.nativeMaker), "code": .string(String(type))])
         default: return nil
         }
     }
