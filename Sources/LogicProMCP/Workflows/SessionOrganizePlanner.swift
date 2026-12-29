@@ -56,7 +56,7 @@ enum SessionOrganizePlanner {
         var color: String? = nil
     }
 
-    /// Whole-token keywords for Latin-script names, substrings for CJK names. The words are track-name
+    /// Whole tokens for ambiguous words and substrings for distinct CJK signs. The words are track-name
     /// vocabulary in the ten UI languages and live in `AXLocalePolicy` with every other localized literal.
     static let tokenKeywords: [(Group, Set<String>)] = AXLocalePolicy.organizeTokenKeywords.compactMap { key, words in
         Group(rawValue: key).map { ($0, words) }
@@ -135,11 +135,11 @@ enum SessionOrganizePlanner {
             let stem = String(token.reversed().drop(while: { $0.isNumber }).reversed())
             return stem.isEmpty ? token : stem
         }).union(tokens)
-        for (group, words) in tokenKeywords where !words.isDisjoint(with: stems) {
-            return .init(group: group, signal: .nameKeyword)
-        }
-        for (group, words) in substringKeywords where words.contains(where: { lowered.contains($0) }) {
-            return .init(group: group, signal: .nameKeyword)
+        for (group, words) in tokenKeywords {
+            let phrases = substringKeywords.first { $0.0 == group }?.1 ?? []
+            if !words.isDisjoint(with: stems) || phrases.contains(where: { lowered.contains($0) }) {
+                return .init(group: group, signal: .nameKeyword)
+            }
         }
         return .init(group: .other, signal: .none)
     }
@@ -254,30 +254,51 @@ enum SessionOrganizePlanner {
         return nil
     }
 
+    struct DuplicateNames: Error {
+        let groups: [String: [String]]
+        var rows: [[String: Any]] {
+            groups.keys.sorted().map { ["name": $0, "tracks": groups[$0] ?? []] }
+        }
+    }
+
+    static func duplicates(_ rows: [(id: String, before: String, after: String)]) -> DuplicateNames? {
+        let groups = Dictionary(grouping: rows, by: \.after).filter { _, members in
+            members.count > 1 && Set(members.map(\.before)).count > 1
+        }
+        return groups.isEmpty ? nil : DuplicateNames(groups: groups.mapValues { $0.map(\.id) })
+    }
+
     static func plan(
         snapshotID: String, projectRef: String?, inputs: [Input], overrides: [Override],
-        coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = []
+        coverage: SessionPopulationObservation.Coverage = .complete, coverageReasons: [String] = [], cleanNames: Bool = true
     ) -> [String: Any] {
         let overrideByRef = Dictionary(overrides.map { ($0.targetRef, $0) }, uniquingKeysWith: { first, _ in first })
         var trackRows: [[String: Any]] = []
         var steps: [[String: Any]] = []
         var organizable: [(input: Input, group: Group)] = []
         var classifiedCount = 0
+        var finalNames: [Int: String] = [:]
         var assigned = Set(overrides.compactMap(\.name)), kept: [[String: Any]] = []
         for input in inputs.sorted(by: { $0.trackIndex < $1.trackIndex }) {
             if let reason = excludedReason(input) {
                 trackRows.append([
                     "track_index": input.trackIndex, "track_ref": input.targetRef ?? NSNull(),
-                    "name": input.name, "excluded": reason,
+                    "name": input.name, "excluded": reason, "evidence": [] as [String],
                 ])
                 continue
             }
             let ref = input.targetRef!
             let override = overrideByRef[ref]
-            var classification = classify(name: input.name, type: input.type)
-            if input.type == .softwareInstrument, input.evidence?.contains(where: { $0.sure }) != true {
+            let cleaned = clean(input.name, taken: assigned.union(inputs.filter { $0.trackIndex != input.trackIndex }.map { cleanName($0.name) }))
+            let candidate = override?.name ?? (cleanNames ? cleaned.name : input.name)
+            var classification = classify(name: candidate, type: input.type)
+            var evidence = (input.evidence ?? []).filter { $0.signal != Signal.nameKeyword.rawValue }
+            if classification.signal == .nameKeyword {
+                evidence.append(.init(signal: Signal.nameKeyword.rawValue, value: candidate, group: classification.group, sure: false))
+            }
+            if input.type == .softwareInstrument, !evidence.contains(where: { $0.sure }) {
                 classification = .init(group: .other, signal: .none)
-            } else if input.type != .drummer, let evidence = input.evidence {
+            } else if input.type != .drummer {
                 if let winner = OfflineOrganize.decide(evidence), let signal = Signal(rawValue: winner.signal) {
                     classification = .init(group: winner.group, signal: signal)
                 } else { classification = .init(group: .other, signal: .none) }
@@ -288,12 +309,13 @@ enum SessionOrganizePlanner {
             trackRows.append([
                 "track_index": input.trackIndex, "track_ref": ref, "name": input.name,
                 "type": input.type.rawValue, "group": classification.group.rawValue,
-                "signal": classification.signal.rawValue,
+                "signal": classification.signal.rawValue, "disagree": Set(evidence.map(\.group)).count > 1,
+                "evidence": evidence.map { ["signal": $0.signal, "value": $0.value, "group": $0.group.rawValue, "sure": $0.sure] as [String: Any] },
             ])
-            let cleaned = clean(input.name, taken: assigned.union(inputs.filter { $0.trackIndex != input.trackIndex }.map { cleanName($0.name) }))
-            let newName = override?.name ?? (classification.signal == .none ? input.name : cleaned.name)
+            let newName = override?.name ?? (classification.signal == .none ? input.name : candidate)
+            finalNames[input.trackIndex] = newName
             assigned.insert(newName)
-            if override?.name == nil, let reason = cleaned.left { kept.append(["target_ref": ref, "name": input.name, "reason": reason]) }
+            if cleanNames, override?.name == nil, let reason = cleaned.left { kept.append(["target_ref": ref, "name": input.name, "reason": reason]) }
             if !newName.isEmpty, !newName.utf8.elementsEqual(input.name.utf8) {
                 var step: [String: Any] = [
                     "kind": "rename", "target_ref": ref, "from": input.name, "to": newName,
@@ -317,6 +339,11 @@ enum SessionOrganizePlanner {
                     "reason": "set_color_verified requires separate save consent and clean color evidence.",
                 ])
             }
+        }
+        if let conflict = duplicates(inputs.map {
+            ($0.targetRef ?? "row_\($0.trackIndex)", $0.name, finalNames[$0.trackIndex] ?? $0.name)
+        }) {
+            return ["error": "invalid_params", "duplicate_names": conflict.rows, "write_attempted": false]
         }
         // Moves. Unclassified tracks and the "other" group keep their positions; classified
         // tracks fill the remaining positions in group order (stable). Each move is computed
@@ -391,6 +418,56 @@ enum SessionOrganizePlanner {
             "unmatched_overrides": overrides.map(\.targetRef)
                 .filter { ref in !organizable.contains { $0.input.targetRef == ref } },
         ]
+    }
+
+    static func isColorKeep(_ step: [String: Any]) -> Bool {
+        guard step["kind"] as? String == "color", let before = step["before"] as? Int else { return false }
+        return before == step["after"] as? Int
+    }
+
+    /// Called only after binding saved colors and resolving native layout.
+    static func preview(_ plan: inout [String: Any], changesOnly: Bool, expires: Int) {
+        let rows = plan["tracks"] as? [[String: Any]] ?? []
+        let steps = plan["steps"] as? [[String: Any]] ?? []
+        var changed = Set<String>(), blocked = Set<String>()
+        var stacks = 0, buses = 0
+        for step in steps {
+            if let ref = step["target_ref"] as? String {
+                if step["kind"] as? String == "rename", step["executable"] as? Bool == false {
+                    blocked.insert(ref)
+                } else { changed.insert(ref) }
+            }
+            if let members = step["members"] as? [String] {
+                changed.formUnion(members)
+                stacks += 1
+                if step["stack"] as? String == "summing" { buses += 1 }
+            }
+        }
+        var first: [[String: Any]] = [], rest: [[String: Any]] = []
+        var unknown = 0, unavailable = 0
+        for var row in rows {
+            let ref = row["track_ref"] as? String ?? ""
+            if changed.contains(ref) { first.append(row); continue }
+            if let reason = row["excluded"] as? String {
+                row["left_alone"] = reason
+                if ["track_type_unverified", "stack_state_unreadable", "no_target_ref"].contains(reason) { unavailable += 1 }
+            } else if blocked.contains(ref) {
+                unavailable += 1
+                row["left_alone"] = plan["live_blocked"] as? String ?? "invalid name"
+            } else if row["signal"] as? String == "none" {
+                unknown += 1
+                row["left_alone"] = row["disagree"] as? Bool == true ? "signs disagree" : "no sign of a kind"
+            } else { row["left_alone"] = "already right" }
+            rest.append(row)
+        }
+        plan["summary"] = ["tracks": rows.count, "changed": first.count, "kept": rest.count - unknown - unavailable,
+                           "unclassified": unknown, "blocked": unavailable, "new_stacks": stacks, "new_buses": buses]
+        plan["tracks"] = changesOnly ? first : first + rest
+        plan["expires_in_seconds"] = expires
+        if steps.isEmpty {
+            plan["execution_mode"] = "no_changes"
+            plan.removeValue(forKey: "apply")
+        }
     }
 
     /// Reproduce the entire preview in a new bundle from the inspected saved
@@ -547,7 +624,7 @@ enum SessionOrganizePlanner {
         body["preview"] = body["steps"]
         if !colors.isEmpty {
             body["save"] = .bool(true)
-            body["save_scope"] = .string("Save the changed colors together and save any later name or layout changes for verification.")
+            body["save_scope"] = .string("Save the changed colors together and save any later name or layout changes for verification. Undo may save restored names and other pending edits before restoring colors.")
         }
         body.removeValue(forKey: "plan_id")
         body.removeValue(forKey: "digest")

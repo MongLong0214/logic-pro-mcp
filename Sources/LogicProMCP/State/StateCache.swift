@@ -7,7 +7,7 @@ actor StateCache {
     /// refresh on lookup and cannot be looked up in a different cache or project epoch.
     static let sessionCaptureLimit = 8
     static let sessionCaptureByteLimit = 2 * 1024 * 1024
-    static let sessionCaptureLifetimeSeconds = 60
+    static let sessionCaptureLifetimeSeconds = 600
     static let sessionCaptureLifetime: Duration = .seconds(sessionCaptureLifetimeSeconds)
     private struct RetainedSessionReport: Sendable {
         let id: String
@@ -145,6 +145,10 @@ actor StateCache {
         let now = sessionCaptureNow()
         pruneReports(at: now)
         return sessionReports.first { $0.id == id }?.json
+    }
+
+    func remainingSeconds(_ inspection: RetainedInspection) -> Int {
+        max(0, Int(sessionCaptureNow().duration(to: inspection.expiresAt).components.seconds))
     }
 
     func retainedInspection(id: String) -> RetainedInspection? {
