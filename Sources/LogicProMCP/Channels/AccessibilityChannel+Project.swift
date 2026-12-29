@@ -1810,8 +1810,11 @@ extension AccessibilityChannel {
         await clock.pause(300_000_000)
         clock.mark("filename_entered")
 
+        // With the panel's Folder radio on, Logic saves into a new folder named after the project.
+        let pathInFolder = ((directory as NSString).appendingPathComponent(baseName) as NSString)
+            .appendingPathComponent(baseName + ".logicx")
         let modifiedBefore: [String: Date?] = Dictionary(uniqueKeysWithValues: [
-            path, path.hasSuffix(".logicx") ? path : path + ".logicx",
+            path, path.hasSuffix(".logicx") ? path : path + ".logicx", pathInFolder,
         ].map { ($0, fileExists($0) ? modificationDate($0) : nil) }.reduce(into: [(String, Date?)]()) { acc, pair in
             if !acc.contains(where: { $0.0 == pair.0 }) { acc.append(pair) }
         })
@@ -1849,6 +1852,10 @@ extension AccessibilityChannel {
                 clock.mark("file_observed")
                 return .saved(observed: path, via: "save-dialog")
             }
+            if written(pathInFolder) {
+                clock.mark("file_observed")
+                return .saved(observed: pathInFolder, via: "save-dialog-in-folder")
+            }
         }
         if written(pathWithExt) {
             clock.mark("file_observed")
@@ -1857,7 +1864,7 @@ extension AccessibilityChannel {
         clock.mark("file_missing")
         return .refused(
             .axWriteFailed,
-            "Save was pressed, but no write at \(path) was confirmed within 5s. A save may still complete "
+            "Save was pressed, but no write at \(path) or \(pathInFolder) was confirmed within 5s. A save may still complete "
                 + "(a project already there must be newer than before Save was pressed).",
             ["requested": path, "base_name": baseName, "directory": directory, "write_attempted": true]
         )
