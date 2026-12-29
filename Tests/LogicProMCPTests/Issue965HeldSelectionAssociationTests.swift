@@ -2114,6 +2114,7 @@ struct Issue965HeldSelectionAssociationTests {
         f.builder.setChildren(root, [scroll]); f.builder.setChildren(view, [])
         f.builder.setChildren(toolbar, [view]); f.builder.setChildren(controls, [toolbar])
         f.builder.setChildren(f.window, f.builder.makeAXRuntime().children(f.window) + [controls, foreignControls])
+        let transient = fault.contains("_transient")
         let nativeHorizontal = fault.hasPrefix("native_hidden_horizontal")
         let nativeVertical = fault.hasPrefix("native_hidden_vertical")
         let nativeViewport = nativeHorizontal || nativeVertical
@@ -2160,7 +2161,12 @@ struct Issue965HeldSelectionAssociationTests {
                 f.builder.setFrame(otherThumb, x: 984, y: 350, width: 15, height: 400)
                 f.builder.setChildren(otherAxis, [otherThumb]); f.builder.setChildren(otherThumb, [])
             }
-            f.routingFocusHit = { _, point in .success(mixedViewport && point.y < 800 ? otherThumb : thumb) }
+            f.routingFocusHit = { _, point in
+                if transient && (probe.leafPresses == 0 || fault.hasSuffix("_gone") && probe.injected) {
+                    return .success(nil)
+                }
+                return .success(mixedViewport && point.y < 800 ? otherThumb : thumb)
+            }
             for (index, strip) in f.strips.enumerated() {
                 f.builder.setFrame(strip, x: CGFloat(index) * 100 - (nativeVertical ? 0 : 55),
                     y: nativeVertical || mixedViewport ? 337 : 350, width: 100, height: 300)
@@ -2174,6 +2180,18 @@ struct Issue965HeldSelectionAssociationTests {
                     probe.foreignActions += 1
                 }
                 if fault.hasSuffix("_ack_only") { return true }
+                if transient {
+                    let stored = number.floatValue
+                    f.builder.setAttribute(element, attribute, NSNumber(value: stored))
+                    let travel = fault.hasSuffix("_short") ? 80.0 : 144 / 0.656
+                    let offset = (Double(stored) * travel).rounded()
+                    for (index, strip) in f.strips.enumerated() {
+                        let error: CGFloat = fault.hasSuffix("_off_one") && index == 1 ? 1 : 0
+                        f.builder.setFrame(strip, x: CGFloat(index) * 100 - CGFloat(offset) + error,
+                            y: 350, width: 100, height: 300)
+                    }
+                    return true
+                }
                 f.builder.setAttribute(element, attribute, number)
                 if fault.hasSuffix("_mixed_late_peer"), probe.viewportWrites == 1 {
                     probe.injected = true
@@ -2299,6 +2317,13 @@ struct Issue965HeldSelectionAssociationTests {
                     }
                 }
                 if probe.firstLeafChildrenRead == nil { probe.firstLeafChildrenRead = probe.viewChildrenReads }
+                if fault.contains("_transient"), CFEqual(element, output) {
+                    let short = fault.hasSuffix("_short")
+                    f.builder.setAttribute(horizontal, kAXValueAttribute as String, NSNumber(value: short ? 1.0 : 0.656))
+                    for (index, strip) in f.strips.enumerated() {
+                        f.builder.setFrame(strip, x: CGFloat(index) * 100 - (short ? 80 : 144), y: 350, width: 100, height: 300)
+                    }
+                }
                 if nativeViewport, CFEqual(element, audio) {
                     f.builder.setAttribute(horizontal, kAXValueAttribute as String, NSNumber(value: 0))
                     if mixedViewport { f.builder.setAttribute(otherAxis, kAXValueAttribute as String, NSNumber(value: 0)) }
@@ -2333,6 +2358,7 @@ struct Issue965HeldSelectionAssociationTests {
                     }
                 }
             }
+            if probe.leafPresses == 2, fault.hasSuffix("_transient_gone") { probe.injected = true }
             if probe.leafPresses == 2, fault.contains("_late_reference_"), !probe.injected {
                 probe.injected = true
                 if fault.hasSuffix("_project") {
@@ -2421,6 +2447,14 @@ struct Issue965HeldSelectionAssociationTests {
         } else if publicationReferenceFault != nil || publicationStopFault != nil || fault.hasSuffix("_mixed_late_peer") {
             #expect(!recovered)
             #expect(probe.foreignActions == 0)
+        } else if fault.contains("_transient") {
+            #expect(geometry.horizontal == nil)
+            #expect(probe.leafPresses == 2 && probe.foreignActions == 0)
+            #expect(recovered == (fault.hasSuffix("_transient") || fault.hasSuffix("_short")))
+            let blocked = fault.hasSuffix("_gone") || fault.hasSuffix("_project")
+            #expect(probe.viewportWrites == (blocked ? 0 : 1))
+            if blocked { #expect(probe.injected) }
+            if recovered { #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames) }
         } else if nativeViewport && !["native_hidden_horizontal", "native_hidden_vertical",
             "native_hidden_horizontal_initial_observation", "native_hidden_vertical_initial_observation",
             "native_hidden_horizontal_initial_observation_stop_reference",
@@ -2454,6 +2488,9 @@ struct Issue965HeldSelectionAssociationTests {
           arguments: ["late_open", "late_leaf", "failed_open", "delayed_root", "native_container_parent",
                       "foreign_container_parent", "wrong_depth_parent", "missing_parent", "unread_parent", "late_competing_root",
                       "native_english_outputs", "native_korean_outputs", "native_japanese_outputs", "singular_filter_output",
+                      "native_hidden_horizontal_transient", "native_hidden_horizontal_transient_short",
+                      "native_hidden_horizontal_transient_gone",
+                      "native_hidden_horizontal_transient_off_one", "native_hidden_horizontal_transient_late_reference_project",
                       "native_hidden_horizontal", "native_hidden_horizontal_vertical", "native_hidden_horizontal_foreign",
                       "native_hidden_horizontal_boolean", "native_hidden_horizontal_ack_only", "native_hidden_horizontal_late_document",
                       "native_hidden_horizontal_late_reference_project", "native_hidden_horizontal_late_reference_control",

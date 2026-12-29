@@ -1179,7 +1179,7 @@ struct Issue291AssignedSendMenuTests {
         }
         func geometry(_ position: Held.MixerViewportPosition?, moved: Bool = false) -> Held.MixerViewportGeometry {
             .init(window: f.window, mixer: f.mixer, headers: [], document: f.bundle.absoluteString,
-                  frames: [CGRect(x: moved ? 545 : 0, y: 40, width: 70, height: 700)], horizontal: position, vertical: nil)
+                  frames: [CGRect(x: moved ? 1 : 0, y: 40, width: 70, height: 700)], horizontal: position, vertical: nil)
         }
         let before = geometry(["faded", "faded_strip_moved", "same", "bar_moved"].contains(state) ? bar(0.6) : nil)
         let after = geometry(["appeared", "appeared_strip_moved", "same"].contains(state) ? bar(0.6) : state == "bar_moved" ? bar(0) : nil,
