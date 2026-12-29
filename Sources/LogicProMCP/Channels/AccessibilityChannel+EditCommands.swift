@@ -190,6 +190,15 @@ extension AccessibilityChannel {
         }
         func text(_ parts: [Int]) -> String { parts.map(String.init).joined(separator: ".") }
         func distance(_ a: [Int], _ b: [Int]) -> [Int] { zip(a, b).map { $0 - $1 } }
+        // The help supplies no meter map or division size. Opposing differences
+        // can be a carry across a beat or bar, not proof of a wrong length.
+        func lengthFailure(_ old: RegionSpan, _ new: RegionSpan) -> HonestContract.UncertainReason? {
+            let a = distance(old.end, old.start), b = distance(new.end, new.start)
+            if a == b { return nil }
+            let pairs = zip(a, b)
+            return pairs.contains(where: { $0 < $1 }) && pairs.contains(where: { $0 > $1 })
+                ? .readbackUnavailable : .readbackMismatch
+        }
         // Bars can be counted without the meter only between places at the same beat, division and tick.
         func sameBeat(_ a: [Int], _ b: [Int]) -> Bool { a.dropFirst().elementsEqual(b.dropFirst()) }
         if let playhead { extras["playhead"] = text(playhead) }
@@ -216,6 +225,10 @@ extension AccessibilityChannel {
                 guard let selectedTracks, selectedTracks.count == 1 else { return .readbackUnavailable }
                 target = selectedTracks[0]
             }
+            if originals.count == 1, let old = originals.first, let new = added.first {
+                guard new.region.track == target, old.region.name == new.region.name else { return .readbackMismatch }
+                return lengthFailure(old.span, new.span)
+            }
             for old in originals {
                 guard let i = added.firstIndex(where: { new in
                     (target ?? old.region.track) == new.region.track && old.region.name == new.region.name
@@ -230,6 +243,10 @@ extension AccessibilityChannel {
                   let start = originals.map({ $0.span.start }).min(by: { $0.lexicographicallyPrecedes($1) }),
                   let end = originals.map({ $0.span.end }).max(by: { $0.lexicographicallyPrecedes($1) }),
                   originals.count == 1 || sameBeat(start, end) else { return .readbackUnavailable }
+            if originals.count == 1, let old = originals.first, let new = added.first {
+                guard new.span.start == end else { return .readbackMismatch }
+                return lengthFailure(old.span, new.span)
+            }
             let shift = distance(end, start)
             for old in originals {
                 guard let i = added.firstIndex(where: { new in
@@ -247,16 +264,25 @@ extension AccessibilityChannel {
         case .split:
             guard let playhead, let gone = locate(RegionScene.subtract(after.regions, from: before.regions))
             else { return .readbackUnavailable }
+            guard let selected = locate(before.selected) else { return .readbackUnavailable }
+            var splitPosition: [Int]?
             for old in gone {
                 guard let left = added.firstIndex(where: {
                     $0.region.track == old.region.track && $0.span.start == old.span.start && $0.span.end.starts(with: playhead)
                 }) else { return .readbackMismatch }
                 let cut = added.remove(at: left).span.end
+                if let splitPosition, splitPosition != cut { return .readbackMismatch }
+                splitPosition = cut
                 guard let right = added.firstIndex(where: {
                     $0.region.track == old.region.track && $0.span.start == cut && $0.span.end == old.span.end
                 }) else { return .readbackMismatch }
                 added.remove(at: right)
             }
+            guard let cut = splitPosition else { return .readbackUnavailable }
+            let crossing = selected.filter {
+                $0.span.start.lexicographicallyPrecedes(cut) && cut.lexicographicallyPrecedes($0.span.end)
+            }
+            guard crossing.map(\.region).sorted() == gone.map(\.region).sorted() else { return .readbackMismatch }
         default: break
         }
         return nil

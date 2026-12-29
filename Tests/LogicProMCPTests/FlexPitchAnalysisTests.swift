@@ -489,6 +489,21 @@ extension FlexPitchAnalysisTests {
         #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, other) }
     }
 
+    @Test func timingRejectsDuplicateAndOccupiedDestination() throws {
+        let a = 2400..<12000, b = 50400..<60000
+        let moved = signal(b)
+        var old = moved.left
+        old.replaceSubrange(b, with: repeatElement(Float.zero, count: b.count))
+        old.replaceSubrange(a, with: signal(a).left[a])
+        let original = FlexNoteSound.Audio(left: old, right: old, region: 0)
+        let mixed = zip(old, moved.left).map(+)
+        let both = FlexNoteSound.Audio(left: mixed, right: mixed, region: 0)
+        let plan = FlexNoteSound(before: a, after: b, change: .timing)
+        #expect(try plan.compare(original, moved) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(original, both) }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(both, moved) }
+    }
+
     @Test func audibleEdgesAndSplit() throws {
         let a = 2400..<16800, b = 3840..<15600
         let plain = signal(a), moved = signal(b)

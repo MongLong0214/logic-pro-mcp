@@ -55,6 +55,7 @@ extension OSCChannel {
         var response: String
         var succeeded: Bool
         var measuredControl: MeasuredControl?
+        var undoBinding: MeasuredControl.Binding.Entry?
         var before: [SurfaceValue] = []
 
         // A partial undo may leave work for a later call. It may never reacquire
@@ -634,6 +635,7 @@ extension OSCChannel {
             }
             var record = AppliedParameters(digest: digest, target: target, originalCircuit: nil, written: [], response: "{}", succeeded: false)
             record.measuredControl = control
+            let binding = MeasuredControl.binding.retainForUndo(change.ref)
             applied[key] = record
             let result = await measuredWrite(params, control: control, ref: change.ref, value: change.value, expected: change.expected)
             guard result.isSuccess, let data = Self.measuredReceipt(result, control: control, ref: change.ref, value: change.value) else {
@@ -642,7 +644,10 @@ extension OSCChannel {
                 applied[key] = record
                 return failed
             }
-            if data.before != change.value { record.written = [data.item] }
+            if data.before != change.value {
+                record.written = [data.item]
+                record.undoBinding = binding
+            }
             let entry: [String: Any] = ["param": change.ref, "before": data.before, "observed_after": change.value,
                                         "status": record.written.isEmpty ? "unchanged" : "applied"]
             let message = HonestContract.encodeV2StateA(extras: [
@@ -1023,6 +1028,7 @@ extension OSCChannel {
             guard result.isSuccess, let receipt = Self.measuredReceipt(result, control: control, ref: item.param, value: original),
                   receipt.before == expected else { return Self.measuredFailure(operation, result) }
             record.written = []
+            record.undoBinding = nil
             applied[key] = record
             return .success(HonestContract.encodeV2StateA(extras: [
                 "operation": operation, "idempotency_key": key, "write_attempted": true,

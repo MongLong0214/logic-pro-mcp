@@ -576,6 +576,7 @@ enum ControlBarDisplayMode {
         }
         let acknowledged: Bool
         if press {
+            guard OperationTraceContext.canPrepareMenu else { return .unavailable("menu_interrupted") }
             // The menu itself proves opening even if AXPress times out (LB-213).
             _ = AXHelpers.pressOpeningMenu(popup, runtime: runtime)
             acknowledged = true
@@ -654,6 +655,17 @@ enum ControlBarDisplayMode {
         in popup: AXUIElement, from initial: ProjectTempoMode, to requested: ProjectTempoMode,
         runtime: AXHelpers.Runtime, permitted: () -> Bool
     ) -> Bool {
+        // A popup admitted just before expiry still needs a census and dismissal.
+        // Both the opener and the choice independently check forward admission.
+        return OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+            chooseFromTempoMenu(in: popup, from: initial, to: requested, runtime: runtime, permitted: permitted)
+        }
+    }
+
+    private static func chooseFromTempoMenu(
+        in popup: AXUIElement, from initial: ProjectTempoMode, to requested: ProjectTempoMode,
+        runtime: AXHelpers.Runtime, permitted: () -> Bool
+    ) -> Bool {
         guard case .observed(let observation) = openMenu(in: popup, runtime: runtime, press: true) else { return false }
         defer {
             if !waitForMenuClosure(under: popup, runtime: runtime) {
@@ -665,7 +677,7 @@ enum ControlBarDisplayMode {
               ProjectTempoMode.displayed(observation.selectedTitle) == initial,
               let item = observation.items.first(where: { ProjectTempoMode.displayed($0.title) == requested }),
               item.enabled, permitted(), let current = currentMenu(under: popup, runtime: runtime),
-              CFEqual(current, observation.menu), !Task.isCancelled else { return false }
+              CFEqual(current, observation.menu), !Task.isCancelled, OperationTraceContext.admitMenuChoice() else { return false }
         var attempted = false
         _ = AXHelpers.performActionResult(item.element, kAXPressAction as String, runtime: runtime) {
             attempted = true

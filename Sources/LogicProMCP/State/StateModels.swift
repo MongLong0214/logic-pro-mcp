@@ -821,7 +821,7 @@ struct RegionInventoryPayload: Codable, Sendable {
     /// cache exhaustively read. Two callers feed this straight into `cache.updateRegions(complete:)`.
     ///
     /// Fail closed instead. Silence is not coverage.
-    var isComplete: Bool { complete ?? false }
+    var isComplete: Bool { complete == true && regions.allSatisfy { $0.trackIndex >= 0 } }
 
     enum CodingKeys: String, CodingKey {
         case regions

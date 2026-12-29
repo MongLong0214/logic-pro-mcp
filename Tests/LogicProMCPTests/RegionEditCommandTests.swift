@@ -249,6 +249,42 @@ struct RegionEditCommandTests {
         #expect(!pressReturned)
     }
 
+    @Test(arguments: [true, false])
+    func unresolvedRowCannotProveEmptyTrack(_ header: Bool) throws {
+        let p = Project(regions: [("Piano", 0, 1, 5, true)])
+        p.b.setAttribute(header ? p.b.element(10) : p.regions[0], kAXPositionAttribute, "unreadable")
+        let inventory = try AccessibilityChannel.enumerateRegionItems(
+            runtime: p.runtime, requiringCompleteTraversal: true, keepingOutOfView: true).get()
+        #expect(!inventory.readsWholeTree)
+        #expect(!inventory.coversWholePopulation)
+        #expect(inventory.regions.first?.info.trackIndex == -1)
+    }
+
+    @Test func duplicateAcrossBarWithoutMeterIsUnproven() async {
+        let p = Project(regions: [("A", 0, 1, 2, true)])
+        p.b.setAttribute(p.regions[0], kAXHelpAttribute,
+            "Region starts at 1 bar 3 beats and ends at 1 bar 4 beats, MIDI region.")
+        p.effect = { _ in
+            let copy = p.make("A", 0, 1, 2, true)
+            p.b.setAttribute(copy, kAXHelpAttribute,
+                "Region starts at 1 bar 4 beats and ends at 2 bars, MIDI region.")
+            p.regions.append(copy)
+        }
+        let reply = await p.run(.duplicate)
+        #expect(reply["reason"] as? String == "readback_unavailable")
+    }
+
+    @Test func splitMustCoverEveryCrossingSelection() async {
+        let p = Project(regions: [("A", 0, 1, 5, true), ("B", 1, 2, 6, true)])
+        p.playhead(3)
+        p.effect = { _ in
+            p.regions = [p.make("A", 0, 1, 3, false), p.make("A", 0, 3, 5, true), p.regions[1]]
+        }
+        let reply = await p.run(.split)
+        #expect(reply["state"] as? String == "B")
+        #expect(reply["reason"] as? String == "readback_mismatch")
+    }
+
     @Test(arguments: ["wrong_start", "wrong_end", "unread", "beat"])
     func placementRequiresBothBoundaries(_ fault: String) async throws {
         for command in [RegionEditCommand.split, .join, .duplicate, .paste] {

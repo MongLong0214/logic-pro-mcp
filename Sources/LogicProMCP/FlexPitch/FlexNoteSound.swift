@@ -113,7 +113,19 @@ struct FlexNoteSound {
         guard a.region >= 0, a.region + max(before.upperBound, after.upperBound) <= a.left.count else { return nil }
         for i in a.left.indices {
             let frame = i - a.region
-            if before.contains(frame) || after.contains(frame) { continue }
+            if before.contains(frame) || after.contains(frame) {
+                if case .timing = change {
+                    // Outside the possible acoustic edges (10 ms), the other
+                    // bounce must be silent on both channels.
+                    if frame < before.lowerBound - 480 || frame >= before.upperBound + 480 {
+                        guard abs(a.left[i]) <= 0.005, abs(a.right[i]) <= 0.005 else { throw mismatch }
+                    }
+                    if frame < after.lowerBound - 480 || frame >= after.upperBound + 480 {
+                        guard abs(b.left[i]) <= 0.005, abs(b.right[i]) <= 0.005 else { throw mismatch }
+                    }
+                }
+                continue
+            }
             guard a.left[i] == b.left[i], a.right[i] == b.right[i] else { throw mismatch }
         }
         guard let x = reading(a, before), let y = reading(b, after) else { return nil }

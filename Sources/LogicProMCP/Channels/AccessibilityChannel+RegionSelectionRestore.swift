@@ -34,6 +34,11 @@ extension AccessibilityChannel {
     struct RegionSelectionReading<Item> {
         let scopeComplete: Bool
         let regions: [(item: Item, info: RegionInfo, selected: Bool)]
+
+        var selectedKeysAreUnique: Bool {
+            let counts = Dictionary(grouping: regions) { RegionSelectionKey($0.info) }
+            return regions.allSatisfy { !$0.selected || counts[RegionSelectionKey($0.info)]?.count == 1 }
+        }
     }
 
     /// The identity a region is matched by across two reads. AX elements are not reused across a

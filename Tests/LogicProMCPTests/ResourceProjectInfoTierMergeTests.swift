@@ -420,3 +420,14 @@ func cacheUnpoisoned_afterFileRead() async throws {
     #expect(data["timeSignature"] as? String == "4/4")
     #expect(data["trackCount"] as? Int == 0)
 }
+
+@Test func subscriptionBaselineCannotRetargetClose() async throws {
+    let cache = StateCache()
+    let bundle = ensureFixtureBundle(at: FileManager.default.temporaryDirectory
+        .appendingPathComponent("BaselineB.logicx", isDirectory: true))
+    await cache.setSessionProject("/tmp/A.logicx")
+    let result = try await ResourceHandlers.read(uri: "logic://project/info", cache: cache,
+        router: ChannelRouter(), fileReader: makeFileReaderRuntime(bundlePath: bundle), countsAsAccess: false)
+    #expect(await cache.sessionProject == "/tmp/A.logicx")
+    #expect(LogicProServer.sessionPath(from: result) == bundle.path)
+}

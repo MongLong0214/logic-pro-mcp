@@ -2753,7 +2753,7 @@ enum SemanticOracleTable {
         semantics: [
             .valueEquals(key: "verification_source", expected: .string("transport_state")),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .typedField(key: "observed_time_position", type: .string),
+            .optionalTypedField(key: "observed_time_position", type: .string),
         ]
     )
 
@@ -2768,7 +2768,7 @@ enum SemanticOracleTable {
         semantics: [
             .valueEquals(key: "verification_source", expected: .string("transport_state")),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .typedField(key: "observed_time_position", type: .string),
+            .optionalTypedField(key: "observed_time_position", type: .string),
         ]
     )
 
@@ -2785,7 +2785,7 @@ enum SemanticOracleTable {
         semantics: [
             .valueEquals(key: "verification_source", expected: .string("transport_state")),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .typedField(key: "observed_time_position", type: .string),
+            .optionalTypedField(key: "observed_time_position", type: .string),
         ]
     )
 
@@ -3358,7 +3358,7 @@ enum SemanticOracleTable {
         semantics: [
             .valueEquals(key: "verification_source", expected: .string("transport_state")),
             .fieldsEqual(keyA: "requested", keyB: "observed"),
-            .typedField(key: "observed_time_position", type: .string),
+            .optionalTypedField(key: "observed_time_position", type: .string),
         ]
     )
 

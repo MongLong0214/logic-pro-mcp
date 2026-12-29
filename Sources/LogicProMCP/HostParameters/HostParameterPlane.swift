@@ -282,28 +282,63 @@ struct MeasuredControl: Sendable {
     }
 
     // Retain the endpoints, not their hashes. A replacement with identical
-    // labels must obtain a new reference. Only the last verified binding lives.
+    // labels must obtain a new reference.
     final class Binding: @unchecked Sendable {
+        final class Entry: @unchecked Sendable {
+            let key: String
+            let owner: pid_t
+            let signature: String
+            let elements: [AXUIElement]
+
+            init(_ owner: pid_t, _ signature: String, _ elements: [AXUIElement]) {
+                key = signature + "/" + UUID().uuidString
+                self.owner = owner
+                self.signature = signature
+                self.elements = elements
+            }
+        }
+
         private let lock = NSLock()
-        private var held: (key: String, owner: pid_t, signature: String, elements: [AXUIElement])?
+        private var latest: Entry?
+        // The last manifest and outstanding inverses own the only strong references.
+        private let entries = NSMapTable<NSString, Entry>.strongToWeakObjects()
+
+        func retainForUndo(_ key: String) -> Entry? {
+            lock.lock()
+            defer { lock.unlock() }
+            return entries.object(forKey: key as NSString)
+        }
 
         func resolve(_ key: String?, owner: pid_t, signature: String, elements: [AXUIElement]) -> String? {
             lock.lock()
             defer { lock.unlock() }
-            if let old = held, old.owner == owner, old.signature == signature,
-               old.elements.elementsEqual(elements, by: { CFEqual($0, $1) }) {
-                return key == nil || key == old.key ? old.key : nil
+            func matches(_ entry: Entry) -> Bool {
+                entry.owner == owner && entry.signature == signature &&
+                    entry.elements.elementsEqual(elements, by: { CFEqual($0, $1) })
             }
-            held = nil
-            guard key == nil else { return nil }
-            let fresh = signature + "/" + UUID().uuidString
-            held = (fresh, owner, signature, elements)
-            return fresh
+            if let key {
+                guard let old = entries.object(forKey: key as NSString) else { return nil }
+                guard matches(old) else {
+                    entries.removeObject(forKey: key as NSString)
+                    if latest === old { latest = nil }
+                    return nil
+                }
+                return key
+            }
+            if let old = entries.objectEnumerator()?.allObjects.compactMap({ $0 as? Entry }).first(where: matches) {
+                latest = old
+                return old.key
+            }
+            let fresh = Entry(owner, signature, elements)
+            latest = fresh
+            entries.setObject(fresh, forKey: fresh.key as NSString)
+            return fresh.key
         }
 
-        func invalidate() {
+        func invalidate(_ key: String) {
             lock.lock()
-            held = nil
+            entries.removeObject(forKey: key as NSString)
+            if latest?.key == key { latest = nil }
             lock.unlock()
         }
     }

@@ -510,6 +510,15 @@ final class LogicMutationGate: @unchecked Sendable {
 /// Exposes 10 dispatcher tools + 19 resources + 12 templates, routing through
 /// the ChannelRouter to the appropriate macOS communication channel.
 actor LogicProServer {
+    // Only the explicit reply that won the deadline race may retarget save/close.
+    static func sessionPath(from result: ReadResource.Result) -> String? {
+        guard let text = result.contents.first?.text, let envelope = decodedJSONObject(text),
+              envelope["success"] as? Bool != false,
+              let data = envelope["data"] as? [String: Any],
+              let path = data["filePath"] as? String, !path.isEmpty else { return nil }
+        return path
+    }
+
     private let server: Server
     private let router: ChannelRouter
     private let cache: StateCache
@@ -983,7 +992,7 @@ actor LogicProServer {
                 // as tool calls. A live-route-backed read on a wedged Logic
                 // session must return a typed operation_timeout body, never leave
                 // the client with no JSON-RPC response.
-                try await Self.runResourceReadWithDeadline(
+                let result = try await Self.runResourceReadWithDeadline(
                     uri: params.uri, livenessProbe: LogicLivenessProbe.liveWindowOnly,
                     cpuObserver: LogicCPUObserver.shared
                 ) {
@@ -1003,6 +1012,10 @@ actor LogicProServer {
                         }
                     )
                 }
+                if params.uri == "logic://project/info", let path = Self.sessionPath(from: result) {
+                    await cache.setSessionProject(path)
+                }
+                return result
             },
             listResourceTemplates: { _ in
                 ListResourceTemplates.Result(
@@ -1064,7 +1077,7 @@ actor LogicProServer {
     /// Mutations that make one bounded change and read it back. Their deadline admits effects
     /// rather than abandoning them: recording and saga lifecycles keep their own semantics.
     static let singleStepMutations: Set<OperationID> = [
-        .transportSetTempo, .projectTempoMode, .projectSetTempoEvent, .mixerSetVolume, .mixerSetPan,
+        .transportSetTempo, .projectSetTempoEvent, .mixerSetVolume, .mixerSetPan,
         .tracksMute, .tracksSolo, .tracksArm, .tracksRename,
     ]
 
@@ -1341,7 +1354,7 @@ actor LogicProServer {
         // known to reserve its first write at admitMenuChoice().
         let menuRoute: String?
         switch operationID {
-        case .editRegionTempo, .editQuantize, .projectNew, .mixerSetOutputVerified, .mixerSetInputBusVerified,
+        case .projectTempoMode, .editRegionTempo, .editQuantize, .projectNew, .mixerSetOutputVerified, .mixerSetInputBusVerified,
              .mixerSetSendOutputVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified,
              .mixerRemoveAuxBusVerified:
             menuRoute = operationID?.rawValue
@@ -1410,7 +1423,7 @@ actor LogicProServer {
             [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate].contains($0.id)
         } ?? false
         let organize = tool == "logic_project" && command == "offline_edit" && commandParams["organize_plan"] != nil
-        let forwardsCallerCancellation = organize || operationID == .projectTempoMode || operationID == .projectSetTempoEvent || operationID == .projectBounce
+        let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent || operationID == .projectBounce
             || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             // OSC stops between rows and shields the inverse of an interrupted apply.
             || operationID == .pluginsApplyParametersVerified || operationID == .pluginsUndoParametersVerified
@@ -1544,7 +1557,7 @@ actor LogicProServer {
                     callerCancellation.clear()
                     // Invalidate before the gate opens, so no reader or successor sees an
                     // observation taken before this write as current.
-                    if singleStep, race.physicalEffectStarted {
+                    if (singleStep || operationID == .projectTempoMode), race.physicalEffectStarted {
                         await observationCache?.invalidateMutatedObservations()
                     }
                     if let heldClaim { heldMutationGate?.release(heldClaim) }
@@ -1796,7 +1809,7 @@ actor LogicProServer {
             self.now = now
         }
 
-        var physicalEffectStarted: Bool { lock.withLock { physicalStarted } }
+        var physicalEffectStarted: Bool { lock.withLock { physicalStarted || menuChoiceStarted } }
 
         /// Called immediately before every physical effect of a single-step mutation.
         func admitPhysicalEffect() -> Bool {

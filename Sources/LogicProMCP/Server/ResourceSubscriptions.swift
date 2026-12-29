@@ -28,9 +28,8 @@ actor ResourceSubscriptionRegistry {
         guard subscriptions[uri] == nil else { return }
         var entry = Subscription()
         subscriptions[uri] = entry
-        if let baseline, let result = try? await baseline(), let text = result.contents.first?.text,
-           HonestContract.stateCErrorCode(text) == nil {
-            entry.hash = try? ResourceContentHasher.stableDataHash(fromResourceText: text)
+        if let baseline, let result = try? await baseline() {
+            entry.hash = try? ResourceContentHasher.hash(result)
         }
         // A slow baseline must not revive a subscription removed during the read.
         guard subscriptions[uri]?.id == entry.id else { return }
@@ -154,12 +153,18 @@ enum ResourceContentHasher {
         "source", "lastSavedAgeSec", "data_source", "osc_echo", "observed_at_unix", "acquisition",
     ]
 
-    static func hash(_ result: ReadResource.Result) throws -> String {
-        try stableDataHash(fromResourceText: result.contents.first?.text ?? "")
+    static func hash(_ result: ReadResource.Result) throws -> String? {
+        guard let text = result.contents.first?.text else { return nil }
+        let raw = try JSONSerialization.jsonObject(with: Data(text.utf8))
+        if let envelope = raw as? [String: Any], envelope["success"] as? Bool == false { return nil }
+        return try stableDataHash(raw)
     }
 
     static func stableDataHash(fromResourceText text: String) throws -> String {
-        let raw = try JSONSerialization.jsonObject(with: Data(text.utf8))
+        try stableDataHash(JSONSerialization.jsonObject(with: Data(text.utf8)))
+    }
+
+    private static func stableDataHash(_ raw: Any) throws -> String {
         let stablePayload: Any
         if let object = raw as? [String: Any], let data = object["data"] {
             stablePayload = strippingVolatileKeys(from: data)
@@ -221,7 +226,7 @@ actor ResourceUpdateNotifier {
                 // Editing that began during the read may have cut it short (the help-read guard
                 // refuses help reads once it has), so its content is not published.
                 if stopBeforeEachRead() { return false }
-                let hash = try ResourceContentHasher.hash(result)
+                guard let hash = try ResourceContentHasher.hash(result) else { continue }
                 guard await registry.changed(uri: uri, id: id, hash: hash) else { continue }
                 do {
                     try await notify(uri)

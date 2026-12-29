@@ -90,6 +90,21 @@ struct Issue304SmartTempoModeTests {
         #expect(f.popupPresses == 0)
     }
 
+    @Test func unreadAnalysisWindowsCannotVerifyFlex() async throws {
+        let f = fixture()
+        let press = f.extraPress
+        f.extraPress = { [weak f] element in
+            guard let f, press?(element) == true else { return false }
+            if CFEqual(element, f.algorithm) { f.missNextWindowList = true }
+            return true
+        }
+        let reply = try await visit(f, ["flex": "false", "confirmed": "true"])
+        #expect(!f.missNextWindowList)
+        #expect(reply["state"] as? String == "B")
+        let restored = try #require(reply["sections_restored"] as? Bool)
+        #expect(restored)
+    }
+
     @Test func regionRefusals() async throws {
         let reply = try await visit(fixture(), stopped: false)
         #expect(reply["error"] as? String == "unsupported_state")
@@ -209,4 +224,30 @@ extension Issue304SmartTempoModeTests {
             #expect(attempted)
         }
     }
+}
+
+@Test func settingsRequireDocumentOrUnambiguousTitle() {
+    let a = "/a/Song.logicx", b = "/b/Song.logicx"
+    #expect(!ProjectTempoMode.bound(pageDocument: b, to: a, matchingDocuments: [a]))
+    #expect(!ProjectTempoMode.bound(pageDocument: nil, to: a, matchingDocuments: [a, b]))
+    #expect(ProjectTempoMode.bound(pageDocument: a, to: a, matchingDocuments: [a, b]))
+    #expect(ProjectTempoMode.bound(pageDocument: nil, to: a, matchingDocuments: [a]))
+}
+
+@Test func tempoDeadlineStillClosesOwnedPage() {
+    let expired = SagaAbandonFlag(), reserved = SagaAbandonFlag()
+    let end = ContinuousClock.now.advanced(by: .seconds(8))
+    let context = OperationTraceContext(menuChoiceRefusal: { _, _ in expired.value ? .operationTimeout : nil },
+        reserveMenuCleanup: { reserved.set(true) }, menuReadbackDeadline: { $0 && reserved.value ? end : nil })
+    var dismissed = false
+    OperationTraceContext.$current.withValue(context) {
+        _ = ProjectTempoMode.visit(requested: .adapt, alreadyOpen: false, stopped: { true },
+            open: { expired.set(true); return true }, read: { nil },
+            choose: { _, _ in Issue.record("late choice"); return false },
+            close: {
+                dismissed = context.deadline == end && !OperationTraceContext.canPrepareMenu
+                return true
+            })
+    }
+    #expect(dismissed)
 }

@@ -110,7 +110,7 @@ extension AccessibilityChannel {
         let targets = before.regions.filter(\.selected)
         guard quantizeSameSet(targets.map(\.item), scope.selected),
               targets.allSatisfy({ !$0.info.name.isEmpty && $0.info.trackIndex >= 0 && $0.info.startBar > 0 }),
-              Set(targets.map { RegionSelectionKey($0.info) }).count == targets.count else {
+              before.selectedKeysAreUnique else {
             return refuse(.readbackUnavailable, "selection_incomplete")
         }
 

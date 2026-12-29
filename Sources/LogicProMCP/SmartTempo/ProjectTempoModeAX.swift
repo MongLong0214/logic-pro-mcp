@@ -2,6 +2,13 @@ import AppKit
 @preconcurrency import ApplicationServices
 
 extension ProjectTempoMode {
+    static func bound(pageDocument: String?, to document: String, matchingDocuments: [String?]) -> Bool {
+        if let pageDocument { return pageDocument.utf8.elementsEqual(document.utf8) }
+        return !matchingDocuments.isEmpty && matchingDocuments.allSatisfy {
+            $0?.utf8.elementsEqual(document.utf8) == true
+        }
+    }
+
     var parameter: String { self == .autoMatch ? "automatic" : rawValue }
 
     static func displayed(_ value: String?) -> Self? {
@@ -46,16 +53,21 @@ extension ProjectTempoMode {
                 guard attempted else { return }
             }
             extras["inverse"] = ["mode": before.parameter, "confirmed": true] as [String: Any]
+            guard OperationTraceContext.canPrepareMenu else { return }
             closed = close()
             guard closed else { return }
             ownsPage = false
-            guard open() else { return }
+            let reopened = OperationTraceContext.$dismissingOwnedMenu.withValue(alreadyOpen) { open() }
+            guard reopened else { return }
             opened = true
             ownsPage = !alreadyOpen
             observed = read()
         }
+        OperationTraceContext.current?.reserveMenuCleanup?()
         drive()
-        if ownsPage { closed = close() }
+        if ownsPage {
+            closed = OperationTraceContext.$dismissingOwnedMenu.withValue(true) { close() }
+        }
         extras["settings_opened"] = opened
         extras["settings_closed"] = closed
         extras["write_attempted"] = attempted
@@ -98,6 +110,22 @@ extension AccessibilityChannel {
             guard let name = AXHelpers.getTitle(window, runtime: ax) else { return false }
             return AXLocalePolicy.projectSettingsMenuItem.labels.contains { name == project + " - " + $0 }
         }
+        func bound(_ page: AXUIElement, in list: [AXUIElement]) -> Bool {
+            guard case .success(let path) = AXLogicProElements.projectPickerDocumentRead(page, runtime: runtime)
+            else { return false }
+            var documents: [String?] = []
+            if path == nil {
+                for window in list {
+                    let title: Result<String?, AXHelpers.AXStatusError> =
+                        AXHelpers.getAttributeResult(window, kAXTitleAttribute, runtime: ax)
+                    if case .failure(let error) = title, !error.isDefinitiveAbsence { return false }
+                    guard let name = try? title.get(), arrangeWindowTitleComponents(name)?.projectName == project
+                    else { continue }
+                    documents.append(try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get())
+                }
+            }
+            return ProjectTempoMode.bound(pageDocument: path, to: document, matchingDocuments: documents)
+        }
         func held() -> Bool {
             guard !Task.isCancelled, runtime.logicProPID() == pid, ProcessUtils.focusedApplicationPID() == pid,
                   case .found(let current) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
@@ -119,7 +147,8 @@ extension AccessibilityChannel {
         guard stopped() else { return refuse(.unsupportedState) }
         let front = ProcessUtils.keyboardOwnershipObservation()
         guard let previous = front.focusedApplicationPID ?? front.keyboardOwnerPID,
-              let prior = NSRunningApplication(processIdentifier: previous) else { return refuse(.unsupportedState) }
+              let prior = NSRunningApplication(processIdentifier: previous),
+              OperationTraceContext.canPrepareMenu else { return refuse(.unsupportedState) }
         defer {
             if previous != pid, !prior.isTerminated, ProcessUtils.focusedApplicationPID() == pid {
                 _ = prior.activate()
@@ -133,7 +162,7 @@ extension AccessibilityChannel {
                                     activate: activate, sleepMicros: { usleep($0) }).isReady,
               held(), let baseline = windows() else { return refuse(.unsupportedState) }
         let existing = baseline.filter(matches)
-        guard existing.count <= 1 else { return refuse(.unsupportedState) }
+        guard existing.count <= 1, existing.allSatisfy({ bound($0, in: baseline) }) else { return refuse(.unsupportedState) }
         var page = existing.first
         func wait(_ check: () -> Bool) -> Bool {
             for _ in 0..<40 {
@@ -142,21 +171,27 @@ extension AccessibilityChannel {
             }
             return check()
         }
+        let initiallyOpen = page != nil
         func open() -> Bool {
             guard held(), let old = windows(), !old.contains(where: matches),
                   case .found(let item) = AXLogicProElements.menuItemRead(labelPath: [
                     AXLocalePolicy.fileMenuBar, AXLocalePolicy.projectSettingsMenuItem,
                     AXLocalePolicy.smartTempoSettingsMenuItem], runtime: runtime), held() else { return false }
+            guard initiallyOpen || OperationTraceContext.canPrepareMenu else { return false }
             _ = AXHelpers.performAction(item, "AXPress", runtime: ax)
-            return wait {
-                guard let found = windows()?.filter(matches), found.count == 1, let new = found.first,
-                      !old.contains(where: { CFEqual($0, new) }) else { return false }
-                page = new
-                return true
+            return OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                wait {
+                    guard let found = windows()?.filter(matches), found.count == 1, let new = found.first,
+                          !old.contains(where: { CFEqual($0, new) }) else { return false }
+                    page = new
+                    return true
+                }
             }
         }
         func close() -> Bool {
-            guard let window = page, matches(window), ProcessUtils.focusedApplicationPID() == pid,
+            guard let window = page, matches(window), let list = windows(),
+                  list.contains(where: { CFEqual($0, window) }), bound(window, in: list),
+                  ProcessUtils.focusedApplicationPID() == pid,
                   let button: AXUIElement = AXHelpers.getAttribute(window, "AXCloseButton", runtime: ax)
             else { return false }
             _ = AXHelpers.performAction(button, "AXPress", runtime: ax)
@@ -165,7 +200,8 @@ extension AccessibilityChannel {
         func popup() -> (AXUIElement, ProjectTempoMode)? {
             // 13.0.1: both are direct children. The popup has neither a title
             // nor a description. Its separate static label identifies the page.
-            guard let page, matches(page), windows()?.contains(where: { CFEqual($0, page) }) == true,
+            guard let page, matches(page), let list = windows(), bound(page, in: list),
+                  list.contains(where: { CFEqual($0, page) }),
                   case .success(let children) = AXHelpers.childrenResult(page, runtime: ax),
                   children.contains(where: {
                       AXHelpers.getRole($0, runtime: ax) == "AXStaticText" &&

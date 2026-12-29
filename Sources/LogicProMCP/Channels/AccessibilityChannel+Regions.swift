@@ -12,9 +12,8 @@ extension AccessibilityChannel {
     /// AXLayoutItem children whose AXHelp matches Logic's region-description pattern,
     /// and parse bar positions from the localized help string.
     ///
-    /// Track index is assigned by matching region Y-midpoint to the closest track-header
-    /// Y-midpoint. If no track headers can be read (e.g. scrolled offscreen), returns
-    /// index -1 so the caller can still see the regions.
+    /// A region midpoint must fall in exactly one row of the measured rail.
+    /// Unassigned regions remain visible with index -1 and incomplete coverage.
     /// What the AX region enumeration can see, and why it can never claim more.
     ///
     /// Logic exposes region layout items only for the part of the arrangement currently in view, so
@@ -428,15 +427,15 @@ extension AccessibilityChannel {
             if stack.isStackHeader == false { return false }
             return !(stack.isStackHeader == true && stack.collapsed == false)
         }.count
-        let headerYs: [(index: Int, y: CGFloat)] = headers.enumerated().compactMap { pair in
-            guard let p = AXHelpers.getPosition(pair.element, runtime: runtime.ax),
-                  let s = AXHelpers.getSize(pair.element, runtime: runtime.ax) else { return nil }
-            return (pair.offset, p.y + s.height / 2)
+        let headerFrames = headers.map { frame(of: $0, runtime: runtime.ax) }
+        let railResolved = !railIncomplete && headerFrames.allSatisfy {
+            guard let rect = $0 else { return false }
+            return rect.height > 0 && rect.minY.isFinite && rect.maxY.isFinite
         }
 
         // #1692: a population claim walks with every child-list and role read checked. A failed
         // read is not an absent subtree, so the walk then counts as incomplete.
-        var layoutTraversalIncomplete = railIncomplete
+        var layoutTraversalIncomplete = !railResolved
         let items: [AXUIElement]
         if requiringCompleteTraversal {
             switch AXHelpers.censusDescendantResult(
@@ -489,18 +488,18 @@ extension AccessibilityChannel {
             let (startBar, endBar) = parseRegionBars(from: help)
 
             var trackIndex = -1
-            if let pos = AXHelpers.getPosition(item, runtime: runtime.ax),
-               let size = AXHelpers.getSize(item, runtime: runtime.ax),
-               !headerYs.isEmpty {
-                let regionMidY = pos.y + size.height / 2
-                let best = headerYs.min(by: { abs($0.y - regionMidY) < abs($1.y - regionMidY) })
-                trackIndex = best?.index ?? -1
+            if railResolved, let rect = frame(of: item, runtime: runtime.ax), rect.height > 0 {
+                let hits = headerFrames.indices.filter { index in
+                    guard let row = headerFrames[index] else { return false }
+                    return row.minY <= rect.midY && rect.midY < row.maxY
+                }
+                if hits.count == 1 { trackIndex = hits[0] }
             }
+            if trackIndex < 0 { layoutTraversalIncomplete = true }
 
             let kind: String
             if startBar > 0, endBar >= startBar, classifyRegionKind(name: "", help: help) == "unknown" {
-                // Nearest Y alone is weak evidence when a header failed to read.
-                if !railIncomplete, headerYs.count == headers.count, trackKinds[trackIndex] == nil {
+                if trackIndex >= 0, trackKinds[trackIndex] == nil {
                     trackKinds[trackIndex] = regionTrackKind(trackIndex, headers: headers, window: window, runtime: runtime)
                 }
                 kind = trackKinds[trackIndex] ?? "unknown"
@@ -522,7 +521,7 @@ extension AccessibilityChannel {
         }
         let visibleFrame: CGRect?
         if requiringWholePage {
-            guard requiringCompleteTraversal, nonRegionCount == 0,
+            guard requiringCompleteTraversal, !layoutTraversalIncomplete, nonRegionCount == 0,
                   let page = wholeArrangePage(window: window, content: content, headers: headers,
                                               regions: regions, runtime: runtime) else {
                 return .failure(RegionEnumerationError("Cannot verify a complete, focused Tracks page"))
