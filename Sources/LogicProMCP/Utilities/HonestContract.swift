@@ -51,6 +51,10 @@ enum HonestContract {
         /// The value landed, but the user's track selection, moved to bind the strip, could not
         /// be put back (#1906).
         case selectionNotRestored
+        case sharedChannel
+        case inputAlreadyArmed
+        case peersNotRead
+        case selectionChanged
         /// The server deadline fired after the operation had already crossed its first write
         /// boundary (#1565). The write may still land after the reply, so this is neither a clean
         /// failure (State C) nor a confirmed success: the caller must re-verify with a read.
@@ -69,6 +73,10 @@ enum HonestContract {
             case .sagaCancellationPending: return "saga_cancellation_pending"
             case .modalLeftOpen: return "modal_left_open"
             case .frontmostChanged: return "frontmost_changed"
+            case .sharedChannel: return "shared_channel"
+            case .inputAlreadyArmed: return "input_already_armed"
+            case .peersNotRead: return "peers_not_read"
+            case .selectionChanged: return "selection_changed"
             case .selectionNotRestored: return "selection_not_restored"
             case .effectUnknownAfterTimeout: return "effect_unknown_after_timeout"
             }
@@ -80,6 +88,7 @@ enum HonestContract {
         /// Cooperative cancellation before an operation can publish a verified result.
         case cancelled = "cancelled"
         case mutationGateNotOwned = "mutation_gate_not_owned"
+        case axUnresponsive = "ax_unresponsive"
         case axWriteFailed = "ax_write_failed"
         case elementNotFound = "element_not_found"
         case permissionDenied = "permission_denied"
@@ -465,7 +474,7 @@ enum HonestContract {
     }
 
     /// 이미 직렬화된 HC envelope (raw JSON) 의 top-level 에 caller-side extras
-    /// 를 merge 한다. State C(`success == false`) 응답은 보존 — error payload
+    /// 를 merge 한다. State C 응답은 보존 — error payload
     /// 에 caller-side context 가 섞이면 진단성이 떨어지므로. 비-JSON / parse
     /// 실패 입력도 원본 그대로 반환 (defensive).
     static func addExtras(_ extras: [String: Any], into rawJSON: String) -> String {
@@ -473,7 +482,8 @@ enum HonestContract {
               var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return rawJSON
         }
-        if (object["success"] as? Bool) == false {
+        if object["success"] as? Bool == false,
+           !(object["state"] as? String == "B" && extras.count == 1 && extras["trace_id"] is String) {
             return rawJSON
         }
         for (k, v) in extras { object[k] = v }
@@ -495,7 +505,7 @@ enum HonestContract {
               let obj = raw as? [String: Any] else {
             return nil
         }
-        // State A / B both carry `success:true`; only State C is `false`.
+        // An explicit State B can also carry success:false, without an error code.
         guard let success = obj["success"] as? Bool, success == false else {
             return nil
         }

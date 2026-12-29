@@ -93,6 +93,19 @@ class ParameterPlanReceiptTests(unittest.TestCase):
         self.assertTrue(verdict["pass"])
         self.assertTrue(all(verdict["checks"].values()))
 
+    def test_declared_alternate_source_still_requires_stable_observations(self) -> None:
+        body = plan_body()
+        for entry in body["entries"]:
+            for observation in entry["read_observations"]:
+                observation["response"]["verify_source"] = "osc_echo"
+        self.assertTrue(evaluate_plan(body, TARGET_REF, 13, 1)["pass"])
+        final = body["entries"][0]["read_observations"][1]["response"]
+        final["verify_source"] = "unknown"
+        self.assertFalse(evaluate_plan(body, TARGET_REF, 13, 1)["pass"])
+        final["verify_source"] = "osc_echo"
+        final["observed_raw"] = 52
+        self.assertFalse(evaluate_plan(body, TARGET_REF, 13, 1)["pass"])
+
     def test_rejects_application_authority(self) -> None:
         body = plan_body()
         body["application_authorized"] = True

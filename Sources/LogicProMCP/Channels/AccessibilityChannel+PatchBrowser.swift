@@ -97,7 +97,10 @@ struct PatchBrowser {
     // The More menu also contains a Name item under Show Columns.
     // Only inspect direct children of Sort By.
     enum SortError: Error { case ambiguousTarget }
-    func sort(_ more: AXUIElement, app: AXUIElement, window: AXUIElement, to desired: Sort? = nil) async throws -> Sort? {
+    /// The sort that is shown, and whether an item was pressed to come nearer to `desired` (Name when nil). Logic
+    /// builds the list and the More button anew after a press, so the caller takes both again before the next look.
+    func sort(_ more: AXUIElement, app: AXUIElement, window: AXUIElement,
+              to desired: Sort? = nil) async throws -> (found: Sort, pressed: Bool)? {
         func children(_ e: AXUIElement) -> [AXUIElement] { AXHelpers.getChildren(e, runtime: runtime) }
         let known = [AXLocalePolicy.patchBrowserName, AXLocalePolicy.patchBrowserRelevance,
                      AXLocalePolicy.patchBrowserAscending, AXLocalePolicy.patchBrowserDescending]
@@ -119,7 +122,7 @@ struct PatchBrowser {
             let mark: String? = AXHelpers.getAttribute(e, "AXMenuItemMarkChar", runtime: runtime)
             return !(mark ?? "").isEmpty
         }
-        for _ in 0..<4 {
+        do {
             let began = ProcessInfo.processInfo.systemUptime
             guard press(more) else {
                 Log.info("patch_sort more_press_failed", subsystem: "ax")
@@ -178,7 +181,7 @@ struct PatchBrowser {
                 let next = current.key != target.key ? target.key : target.direction
                 if next == nil || current == target || (desired == nil && current.key == AXLocalePolicy.patchBrowserName.canonical) {
                     guard AXHelpers.performAction(root, "AXCancel", runtime: runtime) else { return nil }
-                    return current
+                    return (current, false)
                 }
                 let candidates = items.filter { title($0) == next }
                 guard candidates.count <= 1 else {
@@ -187,15 +190,12 @@ struct PatchBrowser {
                 }
                 if let chosen = candidates.first,
                    AXHelpers.getAttribute(chosen, "AXEnabled", runtime: runtime) as Bool? == true, press(chosen) {
-                    if desired == nil { return current }
-                    try? await Task.sleep(for: .milliseconds(60))
-                    continue
+                    return (current, true)
                 }
             }
             _ = AXHelpers.performAction(root, "AXCancel", runtime: runtime)
             return nil
         }
-        return nil
     }
 
     var rows: [AXUIElement] { AXHelpers.getAttribute(table, kAXRowsAttribute as String, runtime: runtime) ?? [] }
@@ -282,8 +282,7 @@ struct PatchBrowser {
 extension AccessibilityChannel {
     /// Loads one patch on one software instrument track by selecting its row in Logic's Browser. No click.
     ///
-    /// The proof is read on the track, never in the Browser: its name became the patch's, or the Setting button of
-    /// its strip now names the patch and did not before. A search the user typed, his filters, and whether the
+    /// The strip's Setting must change to the patch. A track name alone cannot establish a load. A search the user typed, his filters, and whether the
     /// Browser was open are left as they were found.
     static func setTrackInstrument(
         params: [String: String],
@@ -296,10 +295,11 @@ extension AccessibilityChannel {
             case .undetermined: nil
             }
         },
-        stripButtons: (String) -> [String]? = { AXLogicProElements.inspectorStripButtons(expectedName: $0) },
         ranges: PatchBrowser.Rows = .live,
         readSetting: ((String) -> String?)? = nil,
-        seconds: Double = 10
+        readMixerSetting: ((String) -> String?)? = nil,
+        seconds: Double = 10,
+        rebuild: Double = 1.5
     ) async -> ChannelResult {
         let operation = "track.set_instrument"
         let started = ProcessInfo.processInfo.systemUptime
@@ -386,20 +386,82 @@ extension AccessibilityChannel {
             guard opened, PatchBrowser(in: window, runtime: runtime.ax) != nil else { return true }
             return await toggle(open: false)
         }
-        guard let browser = opening else {
+        guard var browser = opening else {
             let closed = await close()
             return refuse(.libraryPanelUnavailable, "Logic's Browser did not show its list", ["browser_restored": closed])
         }
-        guard browser.replaces == true else {
-            let closed = await close()
-            // Not switched here: it is the user's setting for the whole Browser, and off means that selecting a
-            // patch must not replace his sound.
-            return refuse(.unsupportedState, "the Browser's \"replace on selection\" is off or could not be read, and Logic then loads nothing when a patch is selected. Switch it on in the Browser", ["browser_restored": closed])
+        // Not switched here: it is the user's setting, and off means that selecting a patch must not replace his
+        // sound. Logic 13.0.1 keeps it per category (off in All, on in Instruments), so it counts where the patch
+        // is selected: Instruments for the lookup by name, the category that is shown for the search.
+        let replaceOff = "the Browser's \"replace on selection\" is off or could not be read, and Logic then loads nothing when a patch is selected. Switch it on in the Browser"
+        func settingButton(_ strip: AXUIElement) -> String? {
+            let ax = runtime.ax
+            let settings = AXHelpers.getChildren(strip, runtime: ax).filter { button in
+                guard AXHelpers.getRole(button, runtime: ax) == "AXButton",
+                      let help: String = AXHelpers.getAttribute(button, "AXHelp", runtime: ax) else { return false }
+                return AXLocalePolicy.patchBrowserSetting.hasPrefixAny(help)
+            }
+            guard settings.count == 1 else { return nil }
+            return AXHelpers.getDescription(settings[0], runtime: ax)
         }
-        sortedLookup: if let more = sortButton {
+        func setting(_ track: String) -> String? {
+            let primary: String?
+            if let readSetting { primary = readSetting(track) }
+            else {
+                primary = AXLogicProElements.inspectorChannelStrip(named: track, in: window,
+                    settleAttempts: 1, runtime: runtime.ax).flatMap(settingButton)
+            }
+            if let primary, !primary.isEmpty { return primary }
+            if let readMixerSetting { return readMixerSetting(track) }
+            guard case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
+                  let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax)?.strips,
+                  strips.indices.contains(index),
+                  case .observed(let selected) = AXMixerStripBinding.selectedChildRead(of: mixer, census: strips, runtime: runtime.ax),
+                  CFEqual(selected, strips[index]), AXPluginInstanceIdentity.stripName(selected, runtime: runtime.ax) == track,
+                  AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer, census: strips, runtime: runtime) == nil
+            else { return nil }
+            return settingButton(selected)
+        }
+        func targetHeld() -> Bool {
+            guard case .found(let live) = AXLogicProElements.arrangeWindowRead(runtime: runtime), CFEqual(window, live),
+                  let last = TrackRows(in: live, runtime: runtime),
+                  last.names.elementsEqual(before.names, by: { $0.utf8.elementsEqual($1.utf8) }),
+                  last.refusal(for: track, at: index) == nil else { return false }
+            return true
+        }
+        // LB-133: with Replace off a change of selection previews only.
+        // Use only the track's own Setting, never a neighbouring patch.
+        func releaseRetained(_ wanted: AXUIElement, prior: AXUIElement, settingName: String) async -> Bool {
+            let ax = runtime.ax
+            func held() -> Bool {
+                !Task.isCancelled && !AXHelpers.requestDeadlineReached &&
+                    browser.name(of: wanted) == patch && browser.name(of: prior) == settingName &&
+                    setting(before.names[index]) == settingName && targetHeld()
+            }
+            guard !settingName.isEmpty, settingName != patch, !CFEqual(prior, wanted),
+                  AXHelpers.getRole(prior, runtime: ax) == "AXRow", held(),
+                  browser.replaces == true else { return false }
+            let pressed = browser.press(browser.replaceSwitch)
+            var moved = false
+            if await waitForEffect(0.5, { browser.replaces == false }), pressed, held(), browser.replaces == false,
+               AXHelpers.setAttribute(prior, "AXSelected", kCFBooleanTrue, runtime: ax) {
+                moved = await waitForEffect(0.5) {
+                    AXHelpers.getAttribute(prior, "AXSelected", runtime: ax) as Bool? == true &&
+                    AXHelpers.getAttribute(wanted, "AXSelected", runtime: ax) as Bool? == false
+                }
+            }
+            if browser.replaces == false { _ = browser.press(browser.replaceSwitch) }
+            guard await waitForEffect(0.5, { browser.replaces == true }) else {
+                extras["replace_unrestored"] = true
+                return false
+            }
+            return moved && held() && browser.replaces == true &&
+                AXHelpers.getAttribute(wanted, "AXSelected", runtime: ax) as Bool? == false
+        }
+        sortedLookup: if var more = sortButton {
             extras["lookup_method"] = "sorted_name"
             let ax = runtime.ax
-            let table = browser.table
+            var table = browser.table
             let old = before.names[index]
             let categories = browser.categories
             let instrumentControls = categories.filter { AXLocalePolicy.patchBrowserInstruments.matches(browser.description($0)) }
@@ -412,31 +474,71 @@ extension AccessibilityChannel {
             }
             let category = active[0]
             let switched = !CFEqual(instruments, category)
-            let scroll: AXUIElement? = AXHelpers.getAttribute(table, "AXParent", runtime: ax)
-            let bar: AXUIElement? = scroll.flatMap { AXHelpers.getAttribute($0, "AXVerticalScrollBar", runtime: ax) }
+            func scrollBar() -> AXUIElement? {
+                let scroll: AXUIElement? = AXHelpers.getAttribute(table, "AXParent", runtime: ax)
+                return scroll.flatMap { AXHelpers.getAttribute($0, "AXVerticalScrollBar", runtime: ax) }
+            }
+            var bar = scrollBar()
+            /// Logic 13.0.1 builds the More button and the table anew after a press on a category or a sort, about
+            /// half a second later (LB-212). Until then the old ones still answer, and afterwards they are dead: wait
+            /// for the new ones, and take them once two looks agree. An older panel keeps its table; then the wait ends.
+            func renew() async -> Bool {
+                let held = table, end = ContinuousClock.now + .seconds(rebuild)
+                var last: AXUIElement?
+                return await waitForEffect(rebuild + 2) {
+                    guard let fresh = PatchBrowser(in: window, runtime: ax), let button = fresh.more,
+                          ranges.count(fresh.table) > 0 else { last = nil; return false }
+                    if CFEqual(fresh.table, held), ContinuousClock.now < end { return false }
+                    defer { last = fresh.table }
+                    guard let last, CFEqual(last, fresh.table) else { return false }
+                    browser = fresh; more = button; table = fresh.table; bar = scrollBar()
+                    return true
+                }
+            }
+            /// Name when nil. The sort that was found first, once the wanted one reads back; nil when it does not.
+            func setSort(app: AXUIElement, to desired: PatchBrowser.Sort? = nil) async throws -> PatchBrowser.Sort? {
+                var first: PatchBrowser.Sort?
+                for _ in 0..<4 {
+                    guard let look = try await browser.sort(more, app: app, window: window, to: desired) else { return nil }
+                    first = first ?? look.found
+                    guard look.pressed else { return desired == nil ? first : look.found }
+                    guard await renew() else { return nil }
+                }
+                return nil
+            }
             func position() -> NSNumber? { bar.flatMap { AXHelpers.getAttribute($0, "AXValue", runtime: ax) } }
-            let offset = position()
+            var offset = position()
+            if bar != nil, offset == nil {
+                _ = await waitForEffect(0.5, {
+                    offset = position()
+                    return offset != nil
+                })
+            }
             // A direct child of the panel may have no scrollbar at all.
             let scrollUnreadable = bar != nil && offset == nil
             if scrollUnreadable { extras["scroll_unreadable"] = true }
             let priorCount = ranges.count(table)
             var saved: PatchBrowser.Sort?
             func text(_ value: String) -> Bool {
-                browser.searchText == value || (AXHelpers.setAttribute(browser.field, "AXValue", value as CFString, runtime: ax) && browser.searchText == value)
+                guard browser.searchText == (value.isEmpty ? typed : "") else { return false }
+                if value.isEmpty && typed.isEmpty { return true }
+                return AXHelpers.setAttribute(browser.field, "AXValue", value as CFString, runtime: ax) && browser.searchText == value
             }
             func restoreSorted(forFallback: Bool = false) async -> [String: Any] {
                 mark("restore_start")
                 var failed: [String] = scrollUnreadable ? ["scroll_unreadable"] : []
+                if extras["replace_unrestored"] != nil { failed.append("replace") }
                 if let saved {
-                    if saved.key != AXLocalePolicy.patchBrowserName.canonical, (try? await browser.sort(more, app: app, window: window, to: saved)) != saved { failed.append("sort_or_direction") }
+                    if saved.key != AXLocalePolicy.patchBrowserName.canonical, (try? await setSort(app: app, to: saved)) != saved { failed.append("sort_or_direction") }
                 } else if !forFallback { failed.append("sort_unverified") }
                 if switched && PatchBrowser.number(category, runtime: ax) != 1 {
                     _ = browser.press(category)
                 }
                 if !(await waitForEffect(0.4, { PatchBrowser.number(category, runtime: ax) == 1 })) { failed.append("filter") }
+                if switched { _ = await renew() }
                 for chip in chips where browser.filterButtons(chip).isEmpty {
-                    guard text(chip), AXHelpers.performAction(browser.field, "AXConfirm", runtime: ax),
-                          await waitForEffect(0.5, { browser.filterButtons(chip).count == 1 }) else { break }
+                    guard text(chip), browser.searchText == chip, AXHelpers.performAction(browser.field, "AXConfirm", runtime: ax),
+                          await waitForEffect(0.5, { browser.filterButtons(chip).count == 1 && browser.searchText == "" }) else { break }
                 }
                 // AXConfirm can publish the chip before rebuilding the table and
                 // clearing the editor. Restore unconfirmed text after that redraw.
@@ -481,9 +583,10 @@ extension AccessibilityChannel {
             if switched { _ = browser.press(instruments) }
             guard await waitForEffect(0.5, { PatchBrowser.number(instruments, runtime: ax) == 1 }),
                   browser.chips == [], browser.searchText == "" else { return await stop("Instruments view unavailable") }
+            if switched, !(await renew()) { return await stop("Instruments table unavailable") }
             mark("filters_clear")
             do {
-                saved = try await browser.sort(more, app: app, window: window)
+                saved = try await setSort(app: app)
             } catch {
                 return await stop("Ambiguous Browser sort menu", .ambiguousTargetName)
             }
@@ -503,6 +606,7 @@ extension AccessibilityChannel {
                 break sortedLookup
             }
             mark("sort_selected")
+            guard await waitForEffect(0.5, { browser.replaces == true }) else { return await stop(replaceOff, .unsupportedState) }
             var count = 0
             var ascending = true
             func permitted() -> Bool { !Task.isCancelled && !AXHelpers.requestDeadlineReached }
@@ -577,18 +681,6 @@ extension AccessibilityChannel {
                       browser.name(of: item) == wanted else { return nil }
                 return item
             }
-            func setting(_ track: String) -> String? {
-                if let readSetting { return readSetting(track) }
-                guard let strip = AXLogicProElements.inspectorChannelStrip(named: track, in: window, settleAttempts: 1, runtime: ax)
-                else { return nil }
-                let settings = AXHelpers.getChildren(strip, runtime: ax).filter { button in
-                    guard AXHelpers.getRole(button, runtime: ax) == "AXButton",
-                          let help: String = AXHelpers.getAttribute(button, "AXHelp", runtime: ax) else { return false }
-                    return AXLocalePolicy.patchBrowserSetting.hasPrefixAny(help)
-                }
-                guard settings.count == 1 else { return nil }
-                return AXHelpers.getDescription(settings[0], runtime: ax)
-            }
             // The Setting can corroborate a load, but does not identify the
             // destination. The exclusive track and exact row do that.
             let initial = setting(old).flatMap { $0.isEmpty ? nil : $0 }
@@ -605,8 +697,13 @@ extension AccessibilityChannel {
             }
             if retained {
                 extras["row_already_selected"] = true
-                extras["safe_to_retry"] = false
-                return await stop("The Browser already selects this row, even across track changes. No patch load was attempted.", .unsupportedState)
+                guard let original, original != patch, let other = locate(original), unique(other, original),
+                      let prior = currentRow(other, original),
+                      await releaseRetained(item, prior: prior, settingName: original),
+                      let fresh = currentRow(hit, patch), CFEqual(item, fresh), targetHeld() else {
+                    extras["safe_to_retry"] = false
+                    return await stop("Could not release the retained selection without replacing the track’s sound.", .unsupportedState)
+                }
             }
             guard permitted(), OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else {
                 return await stop("The request ended before the patch was selected", .cancelled)
@@ -620,9 +717,8 @@ extension AccessibilityChannel {
             let landed = await waitForEffect(seconds) {
                 observed = target()
                 guard let now = observed else { return false }
-                if old != patch && now.utf8.elementsEqual(patch.utf8) {
-                    proof = "track_name"
-                } else if now.utf8.elementsEqual(old.utf8), let original, original != patch, setting(now) == patch {
+                if (now.utf8.elementsEqual(old.utf8) || now.utf8.elementsEqual(patch.utf8)),
+                   let original, original != patch, setting(now) == patch {
                     proof = "channel_strip_setting"
                 }
                 return proof != nil
@@ -642,12 +738,18 @@ extension AccessibilityChannel {
         }
         extras["lookup_method"] = "browser_search"
         let scrollVerified = extras["scroll_unreadable"] == nil
+        guard browser.replaces == true else {
+            let closed = await close()
+            return refuse(.unsupportedState, replaceOff, ["browser_restored": closed && scrollVerified])
+        }
         let originalCount = browser.rows.count
         guard originalCount > 0 else {
             let closed = await close()
             return refuse(.libraryPanelUnavailable, "Browser rows unavailable", ["browser_restored": closed && scrollVerified])
         }
-        let typed = browser.searchText ?? ""
+        guard let typed = browser.searchText else {
+            return refuse(.readbackUnavailable, "Browser search unreadable", ["browser_restored": await close()])
+        }
         guard browser.filterButtons(patch).isEmpty else {
             let closed = await close()
             return refuse(.unsupportedState, "the Browser is already filtered by \"\(patch)\"; remove that filter", ["browser_restored": closed && scrollVerified])
@@ -656,17 +758,23 @@ extension AccessibilityChannel {
 
         mark("confirm_filter rows=\(originalCount)")
         // Search, exact row, last look at the track, one write.
-        _ = AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, patch as CFString, runtime: runtime.ax)
-        _ = AXHelpers.performAction(browser.field, kAXConfirmAction as String, runtime: runtime.ax)
+        let wrote = browser.searchText == typed &&
+            AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, patch as CFString, runtime: runtime.ax)
+        let confirmed = wrote && browser.searchText == patch &&
+            AXHelpers.performAction(browser.field, kAXConfirmAction as String, runtime: runtime.ax)
         func restore() async -> Bool {
             mark("restore_start")
             for filter in browser.filterButtons(patch) { _ = AXHelpers.performAction(filter, kAXPressAction as String, runtime: runtime.ax) }
             let removed = await waitForEffect(2) { browser.filterButtons(patch).isEmpty }
-            if (browser.searchText ?? "") != typed { _ = AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, typed as CFString, runtime: runtime.ax) }
-            let text = (browser.searchText ?? "") == typed
+            if let current = browser.searchText, current != typed,
+               current.isEmpty || (wrote && current == patch) { _ = AXHelpers.setAttribute(browser.field, kAXValueAttribute as String, typed as CFString, runtime: runtime.ax) }
+            let text = browser.searchText == typed
             let closed = await close()
             mark("restore_end")
-            return removed && text && closed && scrollVerified
+            return removed && text && closed && scrollVerified && extras["replace_unrestored"] == nil
+        }
+        guard confirmed else {
+            return refuse(.readbackUnavailable, "The Browser did not confirm the search", ["browser_restored": await restore()])
         }
         // A filter chip can appear before Logic replaces the previous results.
         // Confirm once and select at most once. Removing our chip can
@@ -677,6 +785,7 @@ extension AccessibilityChannel {
             !Task.isCancelled && !AXHelpers.requestDeadlineReached && ContinuousClock.now < limit
         }
         let old = before.names[index]
+        var priorSetting: String?
         var shownBefore: Bool?
         var candidate: AXUIElement?
         var hitCount = 0
@@ -756,7 +865,8 @@ extension AccessibilityChannel {
                         let restored = await restore()
                         return refuse(.targetIdentityMismatch, "the tracks or the selection changed while the Browser was read", ["browser_restored": restored])
                     }
-                    shownBefore = stripButtons(old)?.contains(patch)
+                    priorSetting = setting(old)
+                    shownBefore = priorSetting.flatMap { $0.isEmpty ? nil : $0 == patch }
                     mark("strip_read")
                     if let fresh = currentRow(), searching() {
                         candidate = fresh
@@ -774,7 +884,8 @@ extension AccessibilityChannel {
                       AXHelpers.performAction(chips[0], kAXPressAction as String, runtime: runtime.ax)
                 else { break }
                 originalList = true
-                limit = max(limit, ContinuousClock.now + .milliseconds(1500))
+                // The whole list is drawn again; a busy Mac needs more than the 1.2 s measured here.
+                limit = max(limit, ContinuousClock.now + .seconds(3))
                 mark("retry_original rows=\(originalCount)")
             }
         }
@@ -798,12 +909,20 @@ extension AccessibilityChannel {
                               : "the Browser shows \(hitCount) rows named \"\(patch)\", and not which folder they are from",
                           ["browser_restored": restored, "patches_with_this_name": hitCount])
         }
-        // Selection belongs to the Browser, not the track. Reselecting can acknowledge
-        // without loading. A detour would add an undo step and could strand the wrong patch.
         if AXHelpers.getAttribute(row, kAXSelectedAttribute as String, runtime: runtime.ax) as Bool? == true {
-            let restored = await restore()
-            return refuse(.unsupportedState, "The Browser already selects this row, even across track changes. No patch load was attempted.",
-                          ["browser_restored": restored, "row_already_selected": true, "safe_to_retry": false])
+            extras["row_already_selected"] = true
+            let rows = browser.rows
+            let matches = rows.filter { searching() && priorSetting != nil && browser.name(of: $0) == priorSetting }
+            guard let priorSetting, matches.count == 1, searching(), expectedFilter(),
+                  await releaseRetained(row, prior: matches[0], settingName: priorSetting),
+                  expectedFilter(), browser.rows.contains(where: { CFEqual(row, $0) }),
+                  browser.name(of: row) == patch, browser.replaces == true else {
+                return refuse(.unsupportedState, "Could not release the retained selection without replacing the track’s sound.",
+                              ["browser_restored": await restore(), "safe_to_retry": false])
+            }
+        }
+        guard targetHeld() else {
+            return refuse(.targetIdentityMismatch, "The track or selection changed before loading", ["browser_restored": await restore()])
         }
         guard OperationTraceContext.claimDeadlineEffect("set_instrument", rejectTaskCancellationWithoutContext: true) else {
             let restored = await restore()
@@ -815,8 +934,7 @@ extension AccessibilityChannel {
             after = TrackRows(in: window, runtime: runtime)
             guard let names = after?.names, names.count == before.names.count, after?.selected == before.selected,
                   names.indices.allSatisfy({ $0 == index || names[$0] == before.names[$0] }), [old, patch].contains(names[index]) else { return false }
-            if names[index] == patch, old != patch { proof = "track_name" }
-            else if shownBefore == false, stripButtons(names[index])?.contains(patch) == true { proof = "channel_strip_setting" }
+            if shownBefore == false, setting(names[index]) == patch { proof = "channel_strip_setting" }
             return proof != nil
         }
         let restored = await restore()

@@ -148,6 +148,10 @@ extension MIDIDispatcher {
                     && uiEffects["temporary_track_name"] as? String != "unconfirmed"
                 if panel == "closed" { uiEffects["last_export_folder"] = "not_restored" }
             }
+            if let file = await ui.unfinished {
+                uiEffects["unfinished"] = file
+                uiEffects["restoration"] = false
+            }
             let terminalHint: String
             if path != nil {
                 terminalHint = "No completed export is reported. The explicit destination and any "

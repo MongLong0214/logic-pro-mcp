@@ -4,6 +4,40 @@ import Foundation
 /// Low-level wrappers around the macOS Accessibility (AX) API.
 /// All functions are synchronous; they block briefly while the AX subsystem responds.
 enum AXHelpers {
+    struct ReadTiming: Sendable {
+        var now: @Sendable () -> ContinuousClock.Instant = { .now }
+        var pauseBeforeReread: @Sendable () -> Void = { usleep(200_000) }
+    }
+    @TaskLocal static var readTiming = ReadTiming()
+
+    /// One synchronous preflight or state read. Never share evidence across requests, or
+    /// count a synthetic failure from cancellation. A fresh process often misses once (#608).
+    final class ReadFailures: @unchecked Sendable {
+        private let lock = NSLock()
+        private var misses = 0
+        var unanswered: Bool { lock.withLock { misses >= 2 } }
+
+        // Redraws can fail immediately with -25204. One second filters that burst
+        // while staying below both the 2.5 s app and ~6 s element messaging waits.
+        static let slow = Duration.seconds(1)
+
+        func observe<T>(_ read: @autoclosure () -> Result<T, AXStatusError>) -> Result<T, AXStatusError> {
+            let now = AXHelpers.readTiming.now
+            let start = now()
+            let result = read()
+            let elapsed = start.duration(to: now())
+            lock.withLock {
+                guard misses < 2 else { return }
+                if case .failure(let error) = result, error.raw == AXError.cannotComplete.rawValue {
+                    if elapsed >= Self.slow { misses += 1 }
+                } else {
+                    misses = 0
+                }
+            }
+            return result
+        }
+    }
+
     struct Runtime: @unchecked Sendable {
         let axApp: @Sendable (pid_t) -> AXUIElement
         let attributeValue: @Sendable (AXUIElement, String) -> AnyObject?
@@ -36,6 +70,10 @@ enum AXHelpers {
         /// Both scalar seams delegate through the helpers and therefore perform
         /// their own fresh Help guard. This is delegation, not stored permission.
         let helpReadsAreGuarded: Bool
+        /// Injected AX fixtures have no WindowServer unless supplied by the test.
+        var popupWindowsClear: @Sendable (AXUIElement) -> Bool
+        /// One Escape to the only pop-up menu of the element's process, for a menu that took AXCancel and stayed open.
+        var escapePopup: @Sendable (AXUIElement) -> Void
 
         /// Explicit memberwise initializer, replacing the compiler-synthesized one so
         /// `childrenResult` can default to `nil`. Every existing construction that omits
@@ -55,7 +93,9 @@ enum AXHelpers {
             performActionResult: (@Sendable (AXUIElement, String) -> Result<Void, AXStatusError>)? = nil,
             elementAtPosition: (@Sendable (AXUIElement, CGPoint) -> Result<AXUIElement?, AXStatusError>)? = nil,
             attributeValuesResult: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXStatusError>)? = nil,
-            helpReadsAreGuarded: Bool = false
+            helpReadsAreGuarded: Bool = false,
+            popupWindowsClear: @escaping @Sendable (AXUIElement) -> Bool = { _ in true },
+            escapePopup: @escaping @Sendable (AXUIElement) -> Void = { _ in }
         ) {
             self.axApp = axApp
             self.attributeValue = attributeValue
@@ -72,6 +112,8 @@ enum AXHelpers {
             self.elementAtPosition = elementAtPosition
             self.attributeValuesResult = attributeValuesResult
             self.helpReadsAreGuarded = helpReadsAreGuarded
+            self.popupWindowsClear = popupWindowsClear
+            self.escapePopup = escapePopup
         }
 
         /// #1565 review: the same runtime, except that once the current task is cancelled no
@@ -83,11 +125,15 @@ enum AXHelpers {
         }
 
         /// #1917: the same guard for any stop condition, e.g. an operation's time budget running out.
-        func stopping(when stop: @escaping @Sendable () -> Bool) -> Runtime {
+        func stopping(failures: ReadFailures? = nil, when stop: @escaping @Sendable () -> Bool) -> Runtime {
             let base = self
             let gone = AXStatusError(raw: AXError.cannotComplete.rawValue)
             let attributeValue: @Sendable (AXUIElement, String) -> AnyObject? = {
-                stop() ? nil : base.attributeValue($0, $1)
+                guard !stop() else { return nil }
+                if let failures, let read = base.attributeValueResult {
+                    return try? failures.observe(read($0, $1)).get()
+                }
+                return base.attributeValue($0, $1)
             }
             let attributeIsSettable: @Sendable (AXUIElement, String) -> Bool? = {
                 stop() ? nil : base.attributeIsSettable($0, $1)
@@ -107,11 +153,15 @@ enum AXHelpers {
             }
             // Always supplied: a nil seam would fall through to the native read unguarded.
             let childrenResult: @Sendable (AXUIElement) -> Result<[AXUIElement], AXStatusError> = {
-                stop() ? .failure(gone) : AXHelpers.childrenResult($0, runtime: base)
+                guard !stop() else { return .failure(gone) }
+                return failures?.observe(AXHelpers.childrenResult($0, runtime: base)) ?? AXHelpers.childrenResult($0, runtime: base)
             }
             var attributeValueResult: (@Sendable (AXUIElement, String) -> Result<AnyObject?, AXStatusError>)?
             if let read = base.attributeValueResult {
-                attributeValueResult = { stop() ? .failure(gone) : read($0, $1) }
+                attributeValueResult = {
+                    guard !stop() else { return .failure(gone) }
+                    return failures?.observe(read($0, $1)) ?? read($0, $1)
+                }
             }
             var performActionResult: (@Sendable (AXUIElement, String) -> Result<Void, AXStatusError>)?
             if let act = base.performActionResult {
@@ -123,7 +173,10 @@ enum AXHelpers {
             }
             var attributeValuesResult: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXStatusError>)?
             if let read = base.attributeValuesResult {
-                attributeValuesResult = { stop() ? .failure(gone) : read($0, $1) }
+                attributeValuesResult = {
+                    guard !stop() else { return .failure(gone) }
+                    return failures?.observe(read($0, $1)) ?? read($0, $1)
+                }
             }
             return Runtime(
                 axApp: base.axApp, attributeValue: attributeValue, attributeIsSettable: attributeIsSettable,
@@ -131,7 +184,9 @@ enum AXHelpers {
                 childCount: childCount, actionNames: actionNames, actionNamesResult: actionNamesResult,
                 childrenResult: childrenResult, attributeValueResult: attributeValueResult,
                 performActionResult: performActionResult, elementAtPosition: elementAtPosition,
-                attributeValuesResult: attributeValuesResult, helpReadsAreGuarded: base.helpReadsAreGuarded)
+                attributeValuesResult: attributeValuesResult, helpReadsAreGuarded: base.helpReadsAreGuarded,
+                popupWindowsClear: { !stop() && base.popupWindowsClear($0) },
+                escapePopup: { if !stop() { base.escapePopup($0) } })
         }
 
         static let production = Runtime(
@@ -162,7 +217,8 @@ enum AXHelpers {
                 return isSettable.boolValue
             },
             setAttributeValue: { element, attribute, value in
-                AXUIElementSetAttributeValue(element, attribute as CFString, value) == .success
+                AXHelpers.trace("set " + attribute, element)
+                return AXUIElementSetAttributeValue(element, attribute as CFString, value) == .success
             },
             children: { element in
                 var value: AnyObject?
@@ -173,7 +229,14 @@ enum AXHelpers {
                 return AXHelpers.decodeChildrenArray(value)
             },
             performAction: { element, action in
-                AXUIElementPerformAction(element, action as CFString) == .success
+                AXHelpers.trace(action, element)
+                let status = AXUIElementPerformAction(element, action as CFString)
+                #if FAULT_TEST_SEAM
+                if action == kAXPressAction as String || action == kAXPickAction as String {
+                    OperationTraceContext.menuPressReturned()
+                }
+                #endif
+                return status == .success
             },
             childCount: { element in
                 var count: CFIndex = 0
@@ -210,7 +273,13 @@ enum AXHelpers {
                 return .success(value)
             },
             performActionResult: { element, action in
+                AXHelpers.trace(action, element)
                 let status = AXUIElementPerformAction(element, action as CFString)
+                #if FAULT_TEST_SEAM
+                if action == kAXPressAction as String || action == kAXPickAction as String {
+                    OperationTraceContext.menuPressReturned()
+                }
+                #endif
                 guard status == .success else {
                     return .failure(AXStatusError(raw: status.rawValue))
                 }
@@ -228,6 +297,17 @@ enum AXHelpers {
                 guard status == .success else { return .failure(AXStatusError(raw: status.rawValue)) }
                 guard let values else { return .failure(AXStatusError(raw: AXError.cannotComplete.rawValue)) }
                 return .success(values as [AnyObject])
+            },
+            popupWindowsClear: { owner in
+                var pid: pid_t = 0
+                guard AXUIElementGetPid(owner, &pid) == .success, pid > 0,
+                      let windows = AXLogicProElements.Runtime.liveOnScreenWindowList() else { return false }
+                return LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0
+            },
+            escapePopup: { owner in
+                var pid: pid_t = 0
+                guard AXUIElementGetPid(owner, &pid) == .success, pid > 0 else { return }
+                AccessibilityChannel.PopupWatch.escape(pid)
             }
         )
     }
@@ -711,6 +791,18 @@ enum AXHelpers {
     /// production API. This is deliberately separate from the legacy Boolean
     /// wrapper so existing callers retain their behavior while safety-critical
     /// reconciliation can surface element-staleness diagnostics.
+    /// With LOG_LEVEL=debug, one line for every press, write and activation: what raised Logic or moved the focus.
+    static func trace(_ what: String, _ element: AXUIElement? = nil) {
+        guard Log.minLevel == .debug else { return }
+        func text(_ key: String) -> String? {
+            var value: AnyObject?
+            guard let element, AXUIElementCopyAttributeValue(element, key as CFString, &value) == .success else { return nil }
+            return value as? String
+        }
+        let name = [kAXTitleAttribute, kAXDescriptionAttribute, kAXIdentifierAttribute].compactMap { text($0 as String) }.first { !$0.isEmpty }
+        Log.debug("action \(what) \(text(kAXRoleAttribute as String) ?? "") \(name ?? "")", subsystem: "ax")
+    }
+
     static func performActionResult(
         _ element: AXUIElement,
         _ action: String,
@@ -725,6 +817,15 @@ enum AXHelpers {
         return runtime.performAction(element, action)
             ? .success(())
             : .failure(.statusUnavailable)
+    }
+
+    /// AXPress on a control that opens a menu. Logic answers it only when the messaging time runs out (-25204),
+    /// while the menu is there after 0.06 s and stays (LB-213): the ordinary wait cost a session inspection 9 of
+    /// 32 s. The answer says nothing about the menu either way; the caller looks for it.
+    static func pressOpeningMenu(_ element: AXUIElement, runtime: Runtime = .production) -> Result<Void, AXActionError> {
+        AXUIElementSetMessagingTimeout(element, 0.25)
+        defer { AXUIElementSetMessagingTimeout(element, 0) }
+        return performActionResult(element, kAXPressAction as String, runtime: runtime)
     }
 
     /// Enumerate the named actions that an element currently advertises.
@@ -773,7 +874,7 @@ enum AXHelpers {
 
     // Cancellation belongs to the caller's pre-write decision, never to tree traversal.
     static var controlLookupStopped: Bool {
-        requestDeadlineReached || Task.isCancelled || OperationTraceContext.current?.cancellationRequested() == true
+        requestDeadlineReached || BlockingWork.isCancelled || OperationTraceContext.current?.cancellationRequested() == true
     }
 
     /// Find a child element matching optional criteria.

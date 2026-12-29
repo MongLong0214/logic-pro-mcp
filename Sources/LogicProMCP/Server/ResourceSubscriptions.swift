@@ -150,6 +150,10 @@ enum ResourceContentHasher {
 }
 
 actor ResourceUpdateNotifier {
+    /// True while the server reads a resource for its own notification. Such a read tells the client nothing,
+    /// so it does not move the project that `close` and `save` act on.
+    @TaskLocal static var isPublishing = false
+
     private let registry: ResourceSubscriptionRegistry
     private var lastHashes: [String: String] = [:]
 
@@ -181,7 +185,7 @@ actor ResourceUpdateNotifier {
             // poller can publish these sections later.
             if stopBeforeEachRead() { return false }
             do {
-                let result = try await readResource(uri, cache, router)
+                let result = try await Self.$isPublishing.withValue(true) { try await readResource(uri, cache, router) }
                 // Editing that began during the read may have cut it short (the help-read guard
                 // refuses help reads once it has), so its content is not published.
                 if stopBeforeEachRead() { return false }

@@ -259,8 +259,18 @@ extension AccessibilityChannel {
 
         var originalReceivers: [AXUIElement] = []
         if case .bus(let number) = destination {
-            switch busCheck(into: number, from: index, strips: strips, runtime: runtime.ax, previous: originalReceivers,
-                        report: { mergeDependencies($0, into: &extras) }) {
+            var dependencies: [String: Any] = [:]
+            var decision = busCheck(into: number, from: index, strips: strips, runtime: runtime.ax, previous: originalReceivers,
+                                    report: { mergeDependencies($0, into: &dependencies) })
+            // The receiver can be a strip that Logic has not drawn yet. Show the hidden strips once, then ask again.
+            if case .refused = decision, let physical, let draw = await drawPeersForBus(of: physical, runtime: runtime) {
+                extras.merge(draw.fields) { _, new in new }
+                dependencies = [:]
+                decision = busCheck(into: number, from: index, strips: strips, runtime: runtime.ax, previous: originalReceivers,
+                                    report: { mergeDependencies($0, into: &dependencies) })
+            }
+            mergeDependencies(dependencies, into: &extras)
+            switch decision {
             case .receivers(let receivers):
                 originalReceivers = receivers.map { strips[$0] }
                 extras["bus_receivers"] = receivers
@@ -409,7 +419,7 @@ extension AccessibilityChannel {
                 return refusal(.staleTargetReference, "The No Output source changed during final acquisition reads; nothing was pressed.")
             }
         }
-        _ = AXHelpers.performAction(slotButton, kAXPressAction, runtime: runtime.ax)
+        _ = AXHelpers.pressOpeningMenu(slotButton, runtime: runtime.ax)
         var opened = await newPopupMenus(in: mixer, excluding: menusBefore, timing: timing, runtime: runtime.ax)
         if before == .noOutput, opened.isEmpty, let physical,
            let app = AXLogicProElements.appRoot(runtime: runtime), physical.currentIndex(runtime: runtime) == index,
@@ -595,6 +605,7 @@ extension AccessibilityChannel {
         var countAfter: Int?
         var populationAfter: [AXUIElement]?
         var changedRenewal: OriginalHeaderSourceRenewal?
+        var readSource: AXMixerStripBinding.Binding?
         var attemptedAssociation = false
         var stage = "strips"
         func slotLabel(_ source: AXUIElement) -> String? {
@@ -602,6 +613,29 @@ extension AccessibilityChannel {
             case .destination(let label): stage = "path_legend"; return label
             case .noSlot: stage = "slot_missing"
             case .unreadable: stage = "slot_unreadable"
+            }
+            return nil
+        }
+        // Logic shows an Output strip while something plays to it: the first strip sent to Output 3-4 makes one (13.0.1,
+        // 37 to 38 strips), and the last one that leaves can take it away. That one strip, to the right of the source and
+        // named after this very output, is part of the change; every other strip has to stand where it stood.
+        var outputStrip: (name: String, place: Int, created: Bool)?
+        func aligned(_ live: [AXUIElement]) -> (live: [AXUIElement], held: [AXUIElement], names: [String?])? {
+            outputStrip = nil
+            if live.count == strips.count { return (live, strips, sourceNames) }
+            let names = live.map { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
+            if live.count == strips.count + 1, case .physical = destination,
+               let place = AuxPeers.insertedRow(names, sourceNames), place > index, let name = names[place],
+               OutputAssignment.observed(slotLabel: name) == destination,
+               !strips.contains(where: { CFEqual($0, live[place]) }) {
+                outputStrip = (name, place, true)
+                return (live.enumerated().filter { $0.offset != place }.map(\.element), strips, sourceNames)
+            }
+            if live.count == strips.count - 1, case .physical = before,
+               let place = AuxPeers.insertedRow(sourceNames, names), place > index, let name = sourceNames[place],
+               OutputAssignment.observed(slotLabel: name) == before {
+                outputStrip = (name, place, false)
+                return (live, strips.enumerated().filter { $0.offset != place }.map(\.element), names)
             }
             return nil
         }
@@ -616,9 +650,10 @@ extension AccessibilityChannel {
             }
             let enumeration = area.flatMap { AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: $0, runtime: runtime.ax) }
             countAfter = enumeration?.strips.count
-            populationAfter = enumeration?.strips
+            let population = enumeration.flatMap { aligned($0.strips) }
+            populationAfter = population?.live
             afterLabel = nil
-            if let enumeration, enumeration.strips.count == strips.count {
+            if let population {
                 stage = "strip_identity"
                 if let physical {
                     var source: AXMixerStripBinding.Binding?
@@ -629,13 +664,13 @@ extension AccessibilityChannel {
                         extras["original_strip_check"] = check
                         if check == "strip_not_in_mixer", outputChangeObserver == nil, !noOutputChange,
                            let selection, selection.owner.matches(physical),
-                           strips.indices.allSatisfy({ $0 == index || CFEqual(strips[$0], enumeration.strips[$0]) }),
-                           let renewed = selectedOutputSource(mixer: mixer, strips: enumeration.strips,
+                           population.held.indices.allSatisfy({ $0 == index || CFEqual(population.held[$0], population.live[$0]) }),
+                           let renewed = selectedOutputSource(mixer: mixer, strips: enumeration?.strips ?? [],
                                                               track: selection.track, runtime: runtime),
                            CFEqual(selection.header, renewed.header), selection.name.utf8.elementsEqual(renewed.name.utf8),
                            CFEqual(physical.window, renewed.owner.window),
                            physical.document.utf8.elementsEqual(renewed.owner.document.utf8),
-                           CFEqual(renewed.owner.strip, enumeration.strips[index]) {
+                           CFEqual(renewed.owner.strip, population.live[index]) {
                             source = renewed.owner
                             extras["source_renewal"] = "original_selected_header_and_mixer_child"
                             extras["reference_reread_required"] = true
@@ -643,7 +678,7 @@ extension AccessibilityChannel {
                            outputChangeObserver == nil, !noOutputChange,
                            let name = sourceNames[index],
                            sourceNames.filter({ $0 == name }).count == 1,
-                           enumeration.strips.map({ AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }) == sourceNames,
+                           population.live.map({ AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }) == population.names,
                            case .bound(let renewed) = AXMixerStripBinding.liveStrip(index: index, name: name, runtime: runtime,
                                acceptingDocument: { physical.document.utf8.elementsEqual($0.utf8) }),
                            CFEqual(renewed.window, physical.window) {
@@ -652,8 +687,9 @@ extension AccessibilityChannel {
                             extras["reference_reread_required"] = true
                         }
                     }
-                    if let source, CFEqual(enumeration.strips[index], source.strip) {
-                        afterLabel = slotLabel(enumeration.strips[index])
+                    if let source, CFEqual(population.live[index], source.strip) {
+                        afterLabel = slotLabel(population.live[index])
+                        readSource = source
                         if source.currentIndex(runtime: runtime) != index { afterLabel = nil; stage = "strip_identity" }
                     }
                 } else if let current = AXPluginTrackBinding.requestedStrip(track: requestedIndex, mixer: mixer, runtime: runtime) {
@@ -661,8 +697,7 @@ extension AccessibilityChannel {
                 }
             }
             after = afterLabel.flatMap(OutputAssignment.observed(slotLabel:))
-            if !attemptedAssociation, let physical, let outputAssociation,
-               enumeration?.strips.count == strips.count {
+            if !attemptedAssociation, let physical, let outputAssociation, population != nil {
                 let currentIndex = physical.currentIndex(runtime: runtime)
                 let retired = afterLabel == nil && currentIndex == nil
                 // A No Output transition can commit while the exact surviving
@@ -673,7 +708,8 @@ extension AccessibilityChannel {
                     attemptedAssociation = true
                     let observed = await readOutputThroughOriginalHeader(outputAssociation, original: physical, runtime: runtime,
                         sourceDisposition: retired ? .retiredOriginal : .survivingOriginal,
-                        restoringMixerGeometry: outputRestorationGeometry)
+                        // The layout held before the press has one strip more or less than this one.
+                        restoringMixerGeometry: outputStrip == nil ? outputRestorationGeometry : nil)
                     extras["ui_effects"] = ["navigation_performed": observed.effects.navigationPerformed,
                         "attempted": observed.effects.attempted, "changed": observed.effects.changed,
                         "restoration": observed.effects.restoration, "reason": observed.effects.reason as Any? ?? NSNull()]
@@ -699,7 +735,10 @@ extension AccessibilityChannel {
         extras["changed"] = after.map { $0 != before } ?? NSNull()
         extras["strip_count_after"] = countAfter ?? NSNull()
 
-        if let countAfter, countAfter != strips.count {
+        if let outputStrip {
+            extras[outputStrip.created ? "created_output_strip" : "removed_output_strip"] =
+                ["name": outputStrip.name, "strip_index": outputStrip.place]
+        } else if let countAfter, countAfter != strips.count {
             let sideEffect = countAfter > strips.count ? "strip_created" : "strip_removed"
             return refusal(.unexpectedSideEffect, "The output was pressed and the Mixer's strip count "
                 + "moved from \(strips.count) to \(countAfter), so strip \(index) may no longer be "
@@ -745,10 +784,12 @@ extension AccessibilityChannel {
             extras["hint"] = "The output was verified, but its exact changed native source/control effect could not be retained for the owning Saga."
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
         }
-        if let owner = currentPair?.strip ?? physical, CFEqual(owner.strip, populationAfter[finalIndex]),
+        // Logic often draws a new strip after the change. The inverse belongs to the strip the output was read back from.
+        if let owner = changedRenewal?.pair.strip ?? readSource ?? currentPair?.strip ?? physical,
+           CFEqual(owner.strip, populationAfter[finalIndex]),
            let control = AXLogicProElements.outputSlotButton(in: owner.strip, runtime: runtime.ax) {
             extras["inverse"] = RoutingInverse(command: "set_output_verified", owner: owner,
-                before: before, after: destination, control: control).issue()
+                before: before, after: destination, control: control, runtime: runtime.ax).issue()
         }
         return .success(HonestContract.encodeStateA(extras: extras))
     }
@@ -785,7 +826,8 @@ extension AccessibilityChannel {
     ) async -> (label: String?, index: Int?, source: String?, renewal: OriginalHeaderSourceRenewal?,
         effects: SessionPopulationObservation.UIEffects, stage: String) {
         let observed = await renewSourceThroughOriginalHeader(originalPair, original: original, runtime: runtime,
-            sourceDisposition: sourceDisposition, restoringMixerGeometry: restoringMixerGeometry)
+            sourceDisposition: sourceDisposition, restoringMixerGeometry: restoringMixerGeometry,
+            observingPeerHeaders: SendRemovalSagaAdapter.checkedReadPeerHeaders ?? [])
         guard let source = observed.source else { return (nil, nil, nil, nil, observed.effects, "association") }
         switch AXLogicProElements.outputSlotReading(in: source.pair.strip.strip, runtime: runtime.ax) {
         case .noSlot: return (nil, nil, nil, nil, observed.effects, "slot_missing")
@@ -895,9 +937,29 @@ extension AccessibilityChannel {
                       observation.permitsOwnedPopupRead(ownedPopup, nativeSource: pair.strip),
                       originalWindowCurrent() else { return false }
             }
+            // The proof above may itself have bound a redraw. This pair is then the retired one.
+            guard !usesOriginalHeaderScope || (observation.strips.indices.contains(index)
+                && CFEqual(observation.strips[index], pair.strip.strip)) else { return false }
             guard runtime.logicProPID() == observation.pid, runtime.focusedApplicationPID() == observation.pid,
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
             return true
+        }
+
+        /// This renewal, or the same one over a redraw its scope has bound: the source and every
+        /// observed peer at their new elements. nil when neither is proved. Routes and the other
+        /// facts are not part of it; the caller's footprint compares them with the capture.
+        func current(runtime: AXLogicProElements.Runtime) -> OriginalHeaderSourceRenewal? {
+            if permits(runtime: runtime) { return self }
+            func following(_ held: HeldSelectionAssociation.Pair) -> HeldSelectionAssociation.Pair {
+                .init(track: held.track, strip: observation.successor(of: held.strip), source: held.source)
+            }
+            let next = following(pair)
+            guard !next.strip.matches(pair.strip) || observedPairs.contains(where: {
+                !following($0).strip.matches($0.strip)
+            }) else { return nil }
+            let renewed = OriginalHeaderSourceRenewal(pair: next, index: index, original: original,
+                originalTrack: originalTrack, observation: observation, observedPairs: observedPairs.map(following))
+            return renewed.permits(runtime: runtime) ? renewed : nil
         }
     }
 
@@ -917,8 +979,34 @@ extension AccessibilityChannel {
         }
     }
 
+    /// Where the Mixer stands before a write opens its menu. Logic draws the strips again after the press and can move them
+    /// by a strip while it does (13.0.1, 30 tracks, 12-29), so a place read later is not the one to come back to.
+    static func mixerGeometry(beforeWriteOn physical: AXMixerStripBinding.Binding, pair: HeldSelectionAssociation.Pair?,
+                              runtime: AXLogicProElements.Runtime) -> HeldSelectionAssociation.MixerViewportGeometry? {
+        guard let pair, pair.strip.matches(physical),
+              let proof = HeldSelectionAssociation(window: physical.window, logic: runtime,
+                expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                allowsMixerGroupEntry: true, retainedMixerSource: physical),
+              CFEqual(proof.mixer, physical.mixer), proof.document.utf8.elementsEqual(physical.document.utf8),
+              proof.headers.filter({ CFEqual($0, pair.track.header) }).count == 1 else { return nil }
+        // Presentation restoration duty only: this supplies no source or control identity.
+        return proof.observedMixerViewportGeometry()
+    }
+
+    /// `restored` is said only against a place that was read before the write.
+    static func uiEffects(of effects: SessionPopulationObservation.UIEffects,
+                          mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?) -> [String: Any] {
+        let isKnown = mixerBefore != nil || effects.restoration != "restored"
+        return ["navigation_performed": effects.navigationPerformed, "attempted": effects.attempted, "changed": effects.changed,
+                "restoration": isKnown ? effects.restoration : "not_verified",
+                "reason": effects.reason as Any? ?? (isKnown ? NSNull() : "association_mixer_viewport_baseline_unavailable")]
+    }
+
     /// Shared physical observation only: callers retain their own slot/readback contract.
     /// A successful inverse and original header CF are required; no reference is rebound.
+    /// `observingPeerHeaders` names the other tracks whose strips the caller needs as well. Nil walks over every
+    /// track: 24 s with 32 tracks, and it ends at the first one that shares its name (13.0.1). Writers need only
+    /// their own source and pass an empty list.
     static func renewSourceThroughOriginalHeader(
         _ originalPair: HeldSelectionAssociation.Pair, original: AXMixerStripBinding.Binding,
         runtime: AXLogicProElements.Runtime, selectedHeaderRequired: Bool = true,
@@ -995,13 +1083,48 @@ extension AccessibilityChannel {
         // Assignment authority still requires the actual pair and inverse below.
         observingReadFocus(observation)
         let originalMixerGeometry = restoringMixerGeometry ?? observation.observedMixerViewportGeometry()
+        // Challenging a clipped strip can scroll the selected source out of view.
+        // Scroll To cannot restore an arbitrary offset. Names only order the
+        // challenge. The reciprocal selection and return still prove both pairs.
+        func visibleChallenge() -> (track: AXTrackBinding.Binding, strip: AXMixerStripBinding.Binding)? {
+            // All-view inspection requests the selected header itself. Its
+            // reciprocal return already proves that header, just as for a scalar read.
+            guard let observingPeerHeaders, observingPeerHeaders.allSatisfy({ $0.matches(originalPair.track) }),
+                  observingPeerStrips == nil, prioritizingMixerStrip == nil, addedStrips == 0,
+                  CFEqual(observation.headers[observation.originalIndex], originalPair.track.header),
+                  let geometry = originalMixerGeometry, geometry.frames.count == observation.strips.count,
+                  let bounds = AXLogicProElements.elementFrame(original.mixer, runtime: runtime.ax),
+                  let first = geometry.frames.first, !bounds.intersects(first) else { return nil }
+            var names: [String] = []
+            for header in observation.headers {
+                guard case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
+                    from: header, runtime: runtime.ax) else { return nil }
+                names.append(name)
+            }
+            var labels: [String?] = []
+            for strip in observation.strips {
+                guard case .success(let label) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime.ax)
+                else { return nil }
+                labels.append(label)
+            }
+            for i in names.indices where i != observation.originalIndex {
+                guard let j = HeldSelectionAssociation.allViewCandidate(index: i, tracks: names,
+                    strips: labels, input: { _ in nil }), bounds.contains(geometry.frames[j]) else { continue }
+                return (track: .init(window: original.window, header: observation.headers[i],
+                    document: original.document, runtime: runtime, observedHeaders: observation.headers),
+                    strip: .init(window: original.window, mixer: original.mixer, strip: observation.strips[j],
+                        document: original.document))
+            }
+            return nil
+        }
+        let challenge = visibleChallenge()
         let pairs = await observation.observe(referenceIsCurrent: {
             originalPair.track.currentIndex(in: observation) != nil
                 && (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
         }, stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil },
-            allHeldHeaders: true, prioritizingHeader: originalPair.track,
-            prioritizingMixerStrip: prioritizingMixerStrip,
-            observingPeerHeaders: observingPeerHeaders, observingPeerStrips: observingPeerStrips)
+            allHeldHeaders: true, prioritizingHeader: challenge?.track ?? originalPair.track,
+            prioritizingMixerStrip: challenge?.strip ?? prioritizingMixerStrip,
+            observingPeerHeaders: challenge == nil ? observingPeerHeaders : [], observingPeerStrips: observingPeerStrips)
         // With strips added, frames necessarily moved: the caller compares the layout once it has verified
         // which strip is new (`hasSameScrollPosition(as:insertedAt:)`), and this recovery would try to undo it.
         if let originalMixerGeometry, addedStrips == 0, observation.effects.restoration == "restored" {
@@ -1010,10 +1133,11 @@ extension AccessibilityChannel {
             // its controls offscreen. Reuse the existing owned native recovery;
             // an acknowledgement without exact layout readback is not restoration.
             let mixerRestored: Bool
-            if let currentGeometry = observation.observedMixerViewportGeometry() {
-                if currentGeometry.hasSameViewportPosition(as: originalMixerGeometry) { mixerRestored = true }
+            if let currentGeometry = observation.observedMixerViewportGeometry(),
+               let target = originalMixerGeometry.withRows(of: currentGeometry) {
+                if currentGeometry.hasSameViewportPosition(as: target) { mixerRestored = true }
                 else {
-                    mixerRestored = await observation.recoverMixerReadability(restoring: originalMixerGeometry,
+                    mixerRestored = await observation.recoverMixerReadability(restoring: target,
                         referenceIsCurrent: { originalPair.track.currentIndex(in: observation) != nil },
                         stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil })
                 }
@@ -1026,6 +1150,8 @@ extension AccessibilityChannel {
             }
         }
         let candidates = pairs.filter { $0.track.matches(originalPair.track) }
+        // Later reads use this scope and open menus; the final proof below covers these names.
+        observation.retainCensusLabels()
         guard candidates.count == 1, let pair = candidates.first,
               pairs.filter({ $0.strip.matches(pair.strip) }).count == 1,
               observation.effects.restoration == "restored",
@@ -1213,10 +1339,12 @@ extension AccessibilityChannel {
     static func currentOutputMenuAssignment(
         in root: AXUIElement, runtime: AXHelpers.Runtime,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
-        observingBusNumbers: (([Int]) -> Void)? = nil
+        observingBusNumbers: (([Int]) -> Void)? = nil,
+        observingBusReaders: (([Int: String]) -> Void)? = nil
     ) -> OutputAssignment? {
         currentRoutingMenuAssignment(in: root, runtime: runtime, inputBusOnly: false,
-            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
+            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers,
+            observingBusReaders: observingBusReaders)
     }
 
     enum SendMode: String, Sendable, CaseIterable {
@@ -1365,7 +1493,8 @@ extension AccessibilityChannel {
         in root: AXUIElement, runtime: AXHelpers.Runtime, inputBusOnly: Bool,
         observingUnmarkedMenu: (() -> Void)? = nil,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
-        observingBusNumbers: (([Int]) -> Void)? = nil
+        observingBusNumbers: (([Int]) -> Void)? = nil,
+        observingBusReaders: (([Int: String]) -> Void)? = nil
     ) -> OutputAssignment? {
         if inputBusOnly {
             guard case .bus(let number)? = currentInputMenuAssignment(in: root, runtime: runtime) else { return nil }
@@ -1381,7 +1510,8 @@ extension AccessibilityChannel {
         return checkedRoutingMenuAssignment(in: root, runtime: runtime, isInput: false, neutral: .noOutput,
             destination: destination, isBus: { if case .bus = $0 { return true }; return false },
             observingUnmarkedMenu: observingUnmarkedMenu,
-            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers)
+            observingAllocationCandidates: observingAllocationCandidates, observingBusNumbers: observingBusNumbers,
+            observingBusReaders: observingBusReaders)
     }
 
     private static func checkedRoutingMenuAssignment<Assignment: Equatable>(
@@ -1389,7 +1519,8 @@ extension AccessibilityChannel {
         destination: (String) -> Assignment?, isBus: (Assignment) -> Bool,
         observingUnmarkedMenu: (() -> Void)? = nil,
         observingAllocationCandidates: (([Int]) -> Void)? = nil,
-        observingBusNumbers: (([Int]) -> Void)? = nil
+        observingBusNumbers: (([Int]) -> Void)? = nil,
+        observingBusReaders: (([Int: String]) -> Void)? = nil
     ) -> Assignment? {
         let receiverArrow: Character = isInput ? "←" : "→"
         func mark(_ item: AXUIElement) -> String? {
@@ -1438,6 +1569,7 @@ extension AccessibilityChannel {
             }
         }
         var observedBusNumbers: [Int]?
+        var observedBusReaders: [Int: String] = [:]
         for (title,menu) in branches {
             guard let leaves = leafItems(under: menu, path: [title], depth: 0, runtime: runtime, readingMarks: true) else { return nil }
             var busNumbers: [Int]?
@@ -1452,6 +1584,9 @@ extension AccessibilityChannel {
                 // withheld without erasing an independently checked assignment.
                 if !numbers.isEmpty, numbers.count == leaves.count, Set(numbers).count == numbers.count {
                     observedBusNumbers = numbers.sorted()
+                    for (number, leaf) in zip(numbers, leaves) {
+                        observedBusReaders[number] = OutputAssignment.busReader(ofMenuItemTitle: leaf.title)
+                    }
                     busNumbers = numbers
                 }
             }
@@ -1485,7 +1620,10 @@ extension AccessibilityChannel {
         }
         let agrees = current == neutral ? checkedLeaves.isEmpty : checkedLeaves.count == 1 && checkedLeaves.first == current
         guard agrees else { return nil }
-        if let observedBusNumbers { observingBusNumbers?(observedBusNumbers) }
+        if let observedBusNumbers {
+            observingBusNumbers?(observedBusNumbers)
+            observingBusReaders?(observedBusReaders)
+        }
         return current
     }
 
@@ -1742,10 +1880,8 @@ extension AccessibilityChannel {
                 : "This strip reads a bus as its input, and the strip at index \(ordinal), which the "
                     + "check had to follow from Bus \(number), did not say where its signal goes (\(part))"
             let facts: [String: Any] = ["dependency_strip": ordinal, "dependency_unread": part]
-            // A reachable receiver with an unresolved output or Send could return to the source.
-            guard ordinal != index, part == "input", report != nil else { return .refused(.routingDependencyUnknown, unread, facts) }
-            diagnostics.merge(facts) { _, new in new }
-            unverified(unread, &diagnostics)
+            // A bus-fed source needs the complete reachable return path.
+            return .refused(.routingDependencyUnknown, unread, facts)
         }
         // A bus needs a receiver that already exists: Logic creates an aux for an unused bus, and
         // this operation has no creation authority (#967). An input that did not read is listed,

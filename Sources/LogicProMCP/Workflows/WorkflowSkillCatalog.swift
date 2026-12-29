@@ -515,7 +515,7 @@ enum WorkflowSkillCatalog {
         "logic_tracks": [
             "select", "create_audio", "create_instrument", "create_drummer",
             "create_external_midi", "delete", "duplicate", "rename",
-            "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified", "stack",
+            "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified", "stack", "set_color_verified",
             "set_automation", "set_instrument", "set_input_monitoring",
             "resolve_path", "list_library", "scan_library", "scan_plugin_presets",
         ],
@@ -533,6 +533,7 @@ enum WorkflowSkillCatalog {
             "send_sysex", "import_file", "list_ports", "create_virtual_port",
             "export_track_midi", "read_track_notes", "read_selected_region_events",
             "read_region_events",
+            "transform_region",
             "mmc_play", "mmc_stop", "mmc_record", "mmc_locate", "step_input",
         ],
         "logic_edit": [

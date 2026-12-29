@@ -6,10 +6,12 @@ extension AccessibilityChannel {
     // different from the receiver. Reprove the held pair and its inverse.
     static func renewInputWriterSource(_ pair: HeldSelectionAssociation.Pair,
         original: AXMixerStripBinding.Binding, runtime: AXLogicProElements.Runtime,
-        sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal
+        sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal,
+        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry? = nil
     ) async -> (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects) {
         await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
-            selectedHeaderRequired: false, sourceDisposition: sourceDisposition, observingPeerHeaders: [])
+            selectedHeaderRequired: false, sourceDisposition: sourceDisposition,
+            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [])
     }
 
     static func finishVerifiedInput(_ fields: [String: Any], restoring: () -> Bool?) -> ChannelResult {
@@ -66,9 +68,12 @@ extension AccessibilityChannel {
                         let prior = effects[field] as? [String] ?? []
                         effects[field] = prior + (incoming[field] as? [String] ?? []).filter { !prior.contains($0) }
                     }
+                    let earlier = effects["restoration"] as? String
                     if let restoration = incoming["restoration"] as? String,
                        restoration != "restored" || effects["restoration"] == nil { effects["restoration"] = restoration }
-                    if let reason = incoming["reason"] as? String, effects["reason"] as? String == nil { effects["reason"] = reason }
+                    // The first failure keeps its reason. "Not verified" is none: a failure after it says why itself.
+                    let fails = earlier != "not_restored" && incoming["restoration"] as? String == "not_restored"
+                    if let reason = incoming["reason"] as? String, fails || effects["reason"] as? String == nil { effects["reason"] = reason }
                     extras["ui_effects"] = effects
                 }
             }
@@ -158,6 +163,7 @@ extension AccessibilityChannel {
             guard direct, !OperationTraceContext.canPrepareMenu else { return nil }
             return refuseAfterRead(OperationTraceContext.menuChoiceError, "Stopped before selecting the input.")
         }
+        let mixerBefore = mixerGeometry(beforeWriteOn: original, pair: AXMixerStripBinding.outputAssociation, runtime: runtime)
         let before: CheckedOutputReading
         if let ownedCreation {
             guard let checked = ownedCreation.retainedCheckedRead() else {
@@ -177,7 +183,7 @@ extension AccessibilityChannel {
             before = await OperationTraceContext.$checkingInputBeforeWrite.withValue(true) {
                 await getInputBusObservation(runtime: runtime, timing: timing,
                     requiringOriginalInputControl: InputBusSagaAdapter.requiredInputControl,
-                    observingPeerHeaders: standalone ? [] : nil)
+                    observingPeerHeaders: standalone ? [] : nil, readingOriginalScope: InputBusSagaAdapter.heldWriteFocus)
             }
             recordRead(before, key: "before_acquisition")
         }
@@ -210,22 +216,23 @@ extension AccessibilityChannel {
             extras["reference_reread_required"] = true
             extras["source_renewal"] = before.inputRenewal?.pair.source
         }
-        guard let heldInput = before.inputSlot, heldInput.owner.matches(owner),
+        guard let checkedInput = before.inputSlot, checkedInput.owner.matches(owner),
               let population = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: owner.mixer, runtime: runtime.ax) else {
             return refuseAfterRead(.staleTargetReference, "The checked input has no current physical source/control binding.")
         }
         extras["strip_count_before"] = population.strips.count
         let inverseProtection: ChangedInputObservation?
         if let ownedInverse {
-            guard ownedInverse.current.strip.matches(owner), ownedInverse.control.matches(heldInput),
+            guard ownedInverse.current.strip.matches(owner), ownedInverse.control.matches(checkedInput),
                   ownedInverse.sink == sink, ownedInverse.permits() else {
                 return refuseAfterRead(.staleTargetReference, "The original changed input control is no longer current.")
             }
             inverseProtection = ownedInverse
         } else { inverseProtection = nil }
-        func checkedSink(_ source: AXMixerStripBinding.Binding) async -> CheckedOutputReading {
+        let beforeScope = before.inputRenewal?.observation ?? InputBusSagaAdapter.heldWriteFocus
+        func checkedSink(_ source: AXMixerStripBinding.Binding, scope: HeldSelectionAssociation?) async -> CheckedOutputReading {
             await AXMixerStripBinding.$current.withValue(source) {
-                await getOutputObservation(runtime: runtime, timing: timing)
+                await getOutputObservation(runtime: runtime, timing: timing, readingOriginalScope: scope)
             }
         }
         if let stopped = interruptedInput() { return stopped }
@@ -233,7 +240,7 @@ extension AccessibilityChannel {
         OperationTraceContext.traceMenuProbe("sink_read")
         #endif
         let renewedOutput = await OperationTraceContext.$checkingInputBeforeWrite.withValue(direct) {
-            await checkedSink(owner)
+            await checkedSink(owner, scope: beforeScope)
         }
         recordRead(renewedOutput, key: "output_acquisition")
         recordRead(renewedOutput, key: "output_before_write")
@@ -241,6 +248,20 @@ extension AccessibilityChannel {
         guard renewedOutput.assignment == sink else {
             return refuseAfterRead(.routingDependencyUnknown, "The current receiver's checked physical output changed during input acquisition.")
         }
+        // The intervening output popup can redraw the input as well.
+        guard let returned = routingControlAfterMenu(ownerCurrent: {
+            owner.currentIndex(runtime: runtime) != nil
+        }, resolve: {
+            let slot = AXLogicProElements.inputSlotRead(in: owner.strip, runtime: runtime.ax)
+            guard case .source(let label) = slot.reading,
+                  label.utf8.elementsEqual(checkedInput.source.utf8) else { return nil }
+            return slot.control
+        }, endpointMatches: { control in
+            AXHelpers.getDescription(control, runtime: runtime.ax)?.utf8.elementsEqual(checkedInput.source.utf8) == true
+        }) else {
+            return refuseAfterRead(.staleTargetReference, "The checked input changed during output inspection.")
+        }
+        let heldInput = AXMixerInputSlotBinding(owner: owner, control: returned, source: checkedInput.source)
         @Sendable func sinkStillCurrent(_ source: AXMixerStripBinding.Binding) -> Bool {
             guard let label = AXLogicProElements.outputSlotDestination(in: source.strip, runtime: runtime.ax),
                   OutputAssignment.observed(slotLabel: label) == sink,
@@ -301,6 +322,14 @@ extension AccessibilityChannel {
             return refuseAfterRead(.routingDependencyUnknown, "The source must remain a stopped physical-output sink with every send observed empty.")
         }
         if observed == .bus(destination) {
+            let deciding = await AXMixerStripBinding.$current.withValue(owner) {
+                await getInputBusObservation(runtime: runtime, timing: timing,
+                    requiringOriginalInputControl: heldInput, observingPeerHeaders: [], readingOriginalScope: beforeScope)
+            }
+            guard deciding.assignment == .bus(destination), let current = deciding.inputSlot,
+                  current.owner.matches(owner), sinkStillCurrent(owner), owner.currentIndex(runtime: runtime) != nil else {
+                return refuseAfterRead(.staleSnapshot, "The deciding input menu did not confirm the requested bus.")
+            }
             extras["after"] = OutputAssignment.bus(destination).json; extras["changed"] = false
             extras["verify_source"] = "ax_input_menu_checkmark"
             return finishVerifiedInput(extras, restoring: restoreInputSelection)
@@ -320,7 +349,7 @@ extension AccessibilityChannel {
         #if FAULT_TEST_SEAM
         OperationTraceContext.traceMenuProbe("input_popup")
         #endif
-        let press = AXHelpers.performActionResult(heldInput.control, kAXPressAction as String, runtime: runtime.ax)
+        let press = AXHelpers.pressOpeningMenu(heldInput.control, runtime: runtime.ax)
         let pressSucceeded: Bool
         if case .success = press { pressSucceeded = true } else { pressSucceeded = false }
         extras["popup_press_succeeded"] = pressSucceeded
@@ -402,12 +431,23 @@ extension AccessibilityChannel {
                     try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs))
                 } while Date() < end
             }
-            guard checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax)?.isEmpty == true,
-                  let windows = runtime.onScreenWindowList(),
-                  LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 else {
-                return ["popup_menu_state": popupOwned() ? "not_restored" : "custody_lost"]
+            // The choice makes Logic draw the strips again, and one read of the Mixer's children can fail meanwhile
+            // (13.0.1, 12-29: 1 of 2 changes of an input). A failed read says nothing about the menu, so it is taken
+            // again within the same limit. Only the held menu may still be there; nothing is pressed.
+            let end = Date().addingTimeInterval(waitForSelfClose ? Double(timing.popupCloseTimeoutMs) / 1_000 : 0)
+            var rereads = 0
+            while true {
+                let menus = checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax)
+                if menus?.isEmpty == true, let windows = runtime.onScreenWindowList(),
+                   LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 {
+                    return rereads > 0 ? ["popup_menu_state": "closed"] : result
+                }
+                guard menus?.allSatisfy({ CFEqual($0, root) }) ?? true, !Task.isCancelled,
+                      Date() < end || (waitForSelfClose && rereads < 3) else { break }
+                rereads += 1
+                if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
             }
-            return result
+            return ["popup_menu_state": popupOwned() ? "not_restored" : "custody_lost"]
         }
         func refuseAndClose(_ error: HonestContract.FailureError, _ hint: String) async -> ChannelResult {
             // The request deadline cannot revoke the exact-root dismissal.
@@ -473,13 +513,12 @@ extension AccessibilityChannel {
             }
             let renewal: (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects)
             if standalone {
-                renewal = await renewInputWriterSource(pair, original: owner, runtime: runtime)
+                renewal = await renewInputWriterSource(pair, original: owner, runtime: runtime, mixerBefore: mixerBefore)
             } else {
-                renewal = await renewSourceThroughOriginalHeader(pair, original: owner, runtime: runtime)
+                renewal = await renewSourceThroughOriginalHeader(pair, original: owner, runtime: runtime,
+                    restoringMixerGeometry: mixerBefore, observingPeerHeaders: [])
             }
-            extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
-                "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
-                "restoration": renewal.effects.restoration]
+            extras["ui_effects"] = uiEffects(of: renewal.effects, mixerBefore: mixerBefore)
             guard let source = renewal.source, source.permits(runtime: runtime) else {
                 return uncertain(.readbackUnavailable, "The source retired and no verified original-header renewal survived; stop dependent writes.")
             }
@@ -497,11 +536,13 @@ extension AccessibilityChannel {
         #if FAULT_TEST_SEAM
         OperationTraceContext.traceMenuProbe("sink_after")
         #endif
-        let finalOutput = await checkedSink(afterOwner)
+        let afterScope = writerRenewal?.observation ?? beforeScope
+        let finalOutput = await checkedSink(afterOwner, scope: afterScope)
         recordRead(finalOutput, key: "output_after_write")
         let after = await AXMixerStripBinding.$current.withValue(afterOwner) {
             await AXMixerStripBinding.$outputAssociation.withValue(afterPair) {
-                await getInputBusObservation(runtime: runtime, timing: timing, observingPeerHeaders: standalone ? [] : nil)
+                await getInputBusObservation(runtime: runtime, timing: timing, observingPeerHeaders: standalone ? [] : nil,
+                    readingOriginalScope: afterScope)
             }
         }
         #if FAULT_TEST_SEAM
@@ -579,7 +620,7 @@ extension AccessibilityChannel {
         }
         if let old = observed.busOutputAssignment {
             extras["inverse"] = RoutingInverse(command: "set_input_bus_verified", owner: finalOwner,
-                before: old, after: .bus(actual), control: finalControl).issue()
+                before: old, after: .bus(actual), control: finalControl, runtime: runtime.ax).issue()
         }
         return finishVerifiedInput(extras, restoring: restoreInputSelection)
     }

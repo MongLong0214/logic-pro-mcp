@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Use under LIVE.lock with no documents open. Build and discard a private mixed session."""
+"""Use under LIVE.lock with no documents open. Copy and discard a private mixed session."""
 import argparse
 import json
 import shutil
@@ -11,7 +11,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from recipe_runner import Live, label_matches
-from session_fixture import make, prepare_mixer, report_window, select_track, unexpected
+from session_fixture import copy as copy_session, rail_access, prepare_mixer, report_window, reveal_headers, select_track, unexpected
 from probe_slot_kinds import modes, owned
 
 
@@ -77,23 +77,71 @@ def bus_leaf(it, source, bus, *, choose=False):
             raise RuntimeError("output menu did not close")
 
 
+def reply_summary(operation, reply):
+    fields = " ".join(f"{key}={reply.get(key, '-')}" for key in ("state", "error", "hint"))
+    if reply.get("issues"):
+        fields += f" issues={reply['issues']}"
+    for step in reply.get("steps") or []:
+        result = step.get("result") or {}
+        if result.get("state") == "C":
+            fields += f" step={step.get('step_index')} operation={step.get('operation_id')} detail={result.get('detail')}"
+    return " ".join(f"call={operation} {fields}".splitlines())
+
+
+class RepairLive(Live):
+    last_reply = ""
+
+    def submit(self, method, params):
+        if method == "tools/call":
+            op = params["name"].removeprefix("logic_") + "." + params["arguments"]["command"]
+            if op != "navigate.toggle_view":
+                self.last_reply = reply_summary(op, {"hint": "no reply read yet"})
+        return super().submit(method, params)
+
+    def record_reply(self, op, params, front, start, result):
+        reply, refused = super().record_reply(op, params, front, start, result)
+        if op != "navigate.toggle_view" or refused:
+            self.last_reply = reply_summary(op, reply)
+        return reply, refused
+
+    def failure(self, exc):
+        message = unexpected(self, exc)
+        if self.last_reply and self.last_reply not in message:
+            return f"{self.last_reply} {message}"
+        return message
+
+
+# DeadlineClass.saga in OperationRegistry.swift: what the server itself allows one apply.
+SAGA_SECONDS = 900
+
+
 def call(it, operation, params):
     owned(it)
     tool, command = operation.split(".")
     front, start = it.front(), time.monotonic()
     result = it.send("tools/call", {"name": "logic_" + tool, "arguments": {
-        "command": command, "params": params}}, limit=240)["result"]
+        "command": command, "params": params}},
+        limit=SAGA_SECONDS + 30 if operation == "project.apply_session_repair" else 240)["result"]
     reply, refused = it.record_reply(operation, params, front, start, result)
     if refused:
-        raise RuntimeError(f"{operation} refused {reply.get('error')}")
+        raise RuntimeError(reply_summary(operation, reply))
     return reply
 
 
+def project_reference(report):
+    project = report.get("project") or {}
+    if not project.get("project_ref"):
+        raise RuntimeError(f"project.inspect_session project={project.get('status')} "
+                           f"ui_effects={report.get('ui_effects')} tracks={report.get('tracks', {}).get('reasons')}")
+    return project["project_ref"]
+
+
 def inspect(it, scope="selection"):
-    report = call(it, "project.inspect_session", dict(allow_ui_navigation=True, scope=scope,
+    report = call(it, "project.inspect_session", dict(allow_ui_navigation=scope != "whole_project", scope=scope,
                   domains=["tracks", "strips", "associations", "routing"]))
+    reference = project_reference(report)
     row, = [r for r in report["tracks"]["rows"] if r["is_selected"]]
-    return report, dict(schema="logic_pro_mcp_repair_policy.v1", project_ref=report["project"]["project_ref"],
+    return report, dict(schema="logic_pro_mcp_repair_policy.v1", project_ref=reference,
                         targets=[dict(handle="source", track_ref=row["track_ref"])])
 
 
@@ -101,6 +149,21 @@ def approval(plan):
     if not plan["executable"]:
         raise RuntimeError(f"blocked {plan['reasons']}")
     return dict(plan_id=plan["plan_id"], digest=plan["digest"], confirmed=True, idempotency_key=str(uuid.uuid4()))
+
+
+def observe_redraw(it):
+    # Inserting or removing a strip discards Logic's painted peer labels.
+    # Repaint both banks without changing mode, width, selection or filters.
+    from session_fixture import _scroll_outputs
+    current = observe(it)
+    if not any(row.get("output") == {"text": "output"} for row in current["strips"]):
+        return current
+    window = owned(it)
+    area, = it.project_mixers(window)
+    parent = it.get(area, "AXParent")
+    for key in ("mixerTypeFilterAudio", "mixerScrollToOutputsMenuItem"):
+        _scroll_outputs(it, window, area, parent, key)
+    return observe(it)
 
 
 def collision(it, check, info):
@@ -113,13 +176,13 @@ def collision(it, check, info):
     peer, = before["mixer"]
     route = dict(kind="bus", number=bus)
     bus_leaf(it, peer, bus, choose=True)
-    occupied = observe(it)
+    occupied = observe_redraw(it)
     rows = list(occupied["strips"])
     aux, = [i for i, row in enumerate(rows) if row["input"] == route]
     rows.pop(aux)
     expected = list(before["strips"])
     expected[peer] = dict(expected[peer], output=route)
-    check("competing_allocation", rows == expected and occupied["tracks"] == before["tracks"], rows)
+    check("competing_allocation", restored_baseline(dict(strips=expected), dict(strips=rows)) and occupied["tracks"] == before["tracks"], rows)
     for point in ("occupied_refusal", "occupied_retry"):
         owned(it)
         reply, refused = it.call("project.apply_session_repair", params)
@@ -133,7 +196,32 @@ def collision(it, check, info):
              if it.get(e, "AXIdentifier") == "undo:" and it.get(e, "AXEnabled")]
     it.ax.perform(undo, "AXPress")
     time.sleep(.8)
-    check("competitor_inverse", observe(it) == before, "host undo did not restore the baseline")
+    restored = observe_redraw(it)
+    check("competitor_inverse", restored_baseline(before, restored), "host undo did not restore the baseline")
+
+
+def same_population(expected, actual, changed=()):
+    """Logic does not draw the controls of strips outside the view: after a route change Stereo Out
+    and Master lost only `automation` (13.0.1, 12-28). A key missing on one side of a strip other
+    than the changed ones is unread, not a change. A value read on both sides must match, and a
+    changed strip is compared strictly, as is everything outside the strips."""
+    old, new = expected["strips"], actual["strips"]
+    return (dict(expected, strips=None) == dict(actual, strips=None) and len(old) == len(new)
+            and all(a == b if i in changed else all(a[k] == b[k] for k in a.keys() & b.keys())
+                    for i, (a, b) in enumerate(zip(old, new))))
+
+
+def restored_baseline(before, restored):
+    # A stack off the edge can first expose automation after Undo. Compare
+    # every observed value, including loss of any previously readable mode.
+    rows = []
+    for i, (old, new) in enumerate(zip(before["strips"], restored["strips"])):
+        if ("automation" not in old and new.get("automation") == "read" and old.get("sliders") == 1
+                and old.get("input") is None and old.get("output") is None):
+            print("DIAG automation previously unread", i, new["name"], new["automation"], flush=True)
+            new = {k: v for k, v in new.items() if k != "automation"}
+        rows.append(new)
+    return len(rows) == len(restored["strips"]) and dict(restored, strips=rows) == before
 
 
 def verify_duplicate(outcome, duplicate, refused, terminal, events, undo_changed):
@@ -234,7 +322,7 @@ def seed_wrong_send(it, info):
     it.names["track0"] = original["name"]
     mode = it.read_send0_mode()["mode"]
     if mode != "post_fader":
-        report, _ = inspect(it)
+        report, _ = inspect(it, "whole_project")
         row, = [r for r in report["strips"]["rows"] if r.get("name") == original["name"]]
         occupied, = [r for r in row["send_slots"] if r["state"].startswith("occupied")]
         call(it, "mixer.set_send_mode_verified", dict(target_ref=row["mixer_strip_ref"],
@@ -274,7 +362,7 @@ def lifecycle(it, check, info, with_name=False):
     check("preview_preserves_selection", before == observe(it), "population or selection changed")
     params = approval(plan)
     created = call(it, "project.apply_session_repair", params)
-    after = observe(it)
+    after = observe_redraw(it)
     if with_name:
         names, strips = list(before["tracks"]), list(strips)
         names[selected] = renamed
@@ -298,7 +386,7 @@ def lifecycle(it, check, info, with_name=False):
     expected = list(strips)
     expected[source] = dict(expected[source], output=route)
     title, marked = bus_leaf(it, source + int(aux <= source), bus)
-    check("connection_and_peers", rows == expected and marked and "→" in title, [title, rows])
+    check("connection_and_peers", restored_baseline(dict(strips=expected), dict(strips=rows)) and marked and "→" in title, [title, rows])
     check("headers_and_selection", after == dict(before, strips=after["strips"],
           mixer=[source + int(aux <= source)]), after["selected"])
     replay(it, params, aux=True)
@@ -320,33 +408,42 @@ def lifecycle(it, check, info, with_name=False):
         shared = observe(it)
         expected = list(after["strips"])
         expected[peer] = dict(expected[peer], output=route)
-        check("reuse", shared == dict(after, strips=expected), "second source did not reuse the return")
+        check("reuse", same_population(dict(after, strips=expected), shared, changed={peer}),
+              "second source did not reuse the return")
         owned(it)
         _, refused = it.call("mixer.remove_aux_bus_verified", removal)
         check("foreign_consumer", refused and observe(it) == shared, "shared return was not protected")
         call(it, "mixer.remove_aux_bus_verified", dict(receipt=other["receipt"], confirmed=True))
-        check("unlink_only", observe(it) == after, "second unlink changed another route")
+        check("unlink_only", same_population(after, observe(it), changed={peer}), "second unlink changed another route")
     call(it, "mixer.remove_aux_bus_verified", removal)
-    check("owned_inverse", observe(it) == before, "baseline not restored")
+    restored = observe_redraw(it)
+    check("owned_inverse", restored_baseline(before, restored), "baseline not restored")
     if with_name:
         replay(it, params, aux=True)
-        check("replay_after_removal", observe(it) == before, "historical repair ran again")
+        check("replay_after_removal", observe(it) == restored, "historical repair ran again")
 
 
 LIFECYCLE = ["free_bus", "preview_preserves_selection", "created_return", "connection_and_peers",
              "headers_and_selection", "replay", "owned_inverse"]
 
 
+def check_population(info, names):
+    if (info["tracks"] != 32 or len(info["rows"]) != 32 or len(names) != 32
+            or names != [r["name"] for r in info["rows"]]):
+        raise RuntimeError(f"expected 32 saved and reopened headers, saw {len(info['rows'])} and {names}")
+
+
 def run(points, body, variants=()):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--session", type=Path, help="session_build cache directory")
     args = parser.parse_args()
     runs = [("repair", points, body), *variants]
     points = ["fixture"] + [name for _, labels, _ in runs for name in labels]
     args.out = args.out.resolve()
     args.out.mkdir(parents=True)
-    it = Live(args.binary, args.out, False)
+    it = RepairLive(args.binary, args.out, False)
     # A full Mixer scan matches thousands of AX labels. Reuse Live's loaded
     # ledger without changing logic_live_ax for other callers.
     it.L = SimpleNamespace(**vars(it.L))
@@ -364,11 +461,17 @@ def run(points, body, variants=()):
 
     problem = "not reached"
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(480)
+    signal.alarm(120)
     problems = {}
     try:
-        project, info = make(it, folder)
+        project, info = copy_session(folder, args.session)
+        it.note(session_fixture=info)
+        it.start()
         for scenario, labels, test in runs:
+            # Each scenario has its own limit. One limit for all five ended the last
+            # apply after 18 s, because the four before it had used 520 of 540 s.
+            signal.alarm(SAGA_SECONDS + 120)
+            it.last_reply = ""
             if it.osa("get count of documents") != "0":
                 raise RuntimeError("expected all documents closed")
             it.copy = Path(info["flat"]) if scenario == "sort" else project
@@ -381,23 +484,15 @@ def run(points, body, variants=()):
             with it.mixer_for_read(), report_window(it):
                 prepare_mixer(it)
                 if scenario != "sort":
-                    names = it.read_tracks()
-                    if names != info["visible"]:
-                        raise RuntimeError(f"reopened rail differs: {names}")
                     saved_strips = it.strips()
-                    # Show hidden headers without clearing any track's hidden flag.
-                    toggle, = [e for e, _ in it.ax.walk(it.window(), 12)
-                               if it.get(e, "AXRole") == "AXCheckBox"
-                               and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0],
-                                                "trackHiddenViewControl")]
-                    if it.get(toggle, "AXValue") != 0:
-                        raise RuntimeError("unexpected hidden-track view before inspection")
-                    it.ax.perform(toggle, "AXPress")
-                    time.sleep(.6)
-                    names = it.read_tracks()
-                    if names != [r["name"] for r in info["rows"]]:
-                        raise RuntimeError("all headers did not return in saved order")
-                    index = select_track(it, info["source"])
+                    with rail_access(it):
+                        names = it.read_tracks()
+                        if names != info["visible"]:
+                            raise RuntimeError(f"reopened rail differs: {names}")
+                        names = reveal_headers(it, [row["name"] for row in info["rows"]])
+                        check_population(info, names)
+                        index = select_track(it, info["source"], rail_only=True)
+                    prepare_mixer(it)
                     if scenario == "repair":
                         state = observe(it)
                         def routing(rows):
@@ -412,14 +507,14 @@ def run(points, body, variants=()):
                 except TimeoutError:
                     raise
                 except Exception as exc:
-                    failure = unexpected(it, exc)
+                    failure = it.failure(exc)
                     for label in labels:
                         problems[label] = failure
             owned(it)
             it.osa(f"close (every document whose path is {json.dumps(str(it.copy))}) saving no")
             it.pinned_document = it.held = None
     except Exception as exc:
-        problem = unexpected(it, exc)
+        problem = it.failure(exc)
     finally:
         signal.alarm(45)
         try:
@@ -443,7 +538,7 @@ def run(points, body, variants=()):
                 shutil.rmtree(folder)
                 results["cleanup"] = True
         except Exception as exc:
-            problem += " cleanup " + unexpected(it, exc)
+            problem += " cleanup " + it.failure(exc)
         signal.alarm(0)
         it.record.close()
     for point in points + ["cleanup"]:

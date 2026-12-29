@@ -4,7 +4,7 @@ import MCP
 /// Standalone `project.bounce` with an explicit PCM contract (#1695).
 ///
 /// The caller names the container, bit depth, sample rate, range, destination, overwrite policy and
-/// timeout. Logic writes into the destination under a name of its own (`ExportStaging`); the finished file
+/// timeout. Logic writes under a UUID in its remembered folder. The finished file passes through staging and
 /// then gets the final name under the overwrite policy, and every PCM property in the answer
 /// is read back from the file's own header (`PCMFileHeader`), never echoed from the request.
 /// `project.export_run` and `project.export_resume` make their bounces here too.
@@ -214,7 +214,7 @@ enum ProjectBounce {
             logic: logic, staging: staging, project: request.projectPath, target: target, asked: request.asked,
             range: request.range, timeout: request.timeoutSeconds,
             press: { try logic.bounce(request, file, $0, $1) },
-            incomplete: { intent, _ in incomplete(intent, file: file, pause: logic.pause) }
+            incomplete: { intent, files in incomplete(intent, file: files.first ?? file, pause: logic.pause) }
         ).run()
         switch end {
         case .refused(let problem, let cycle):
@@ -225,6 +225,9 @@ enum ProjectBounce {
         case .finished(let intent, _, let fired, let cycle):
             guard case .success(let header) = PCMFileHeader.read(path: file) else {
                 return uncertain(.init(stage: "header_unreadable", hint: "The bounced file's header could not be read."), fired: fired, cycle: cycle)
+            }
+            if let delivered = intent.delivered, delivered[file] != ExportStaging.identity(file) {
+                return uncertain(.init(stage: "staging_changed", hint: "The staged audio changed before publication."), fired: fired, cycle: cycle)
             }
             if let reason = ExportStaging.rename(file, to: target, replace: request.overwrite == .replace) {
                 return uncertain(.init(stage: "artifact_place_failed", hint: "The bounce is finished at \(file), but \(reason)."), fired: fired, cycle: cycle)

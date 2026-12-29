@@ -335,11 +335,11 @@ extension Issue965HeldSelectionAssociationTests {
                     f.routingLateScopeInjected = true
                     f.builder.setChildren(f.mixer, [replacement, otherReplacement])
                 }
-                if decidingDescription, condition == "deciding_read" || condition == "deciding_control_replaced" {
+                if decidingDescription, ["deciding_read", "deciding_control_replaced", "deciding_endpoint_changed"].contains(condition) {
                     f.routingLateScopeInjected = true
-                    if condition == "deciding_control_replaced" {
+                    if condition != "deciding_read" {
                         let changedInput = f.builder.element(1_965_972)
-                        f.builder.setButton(changedInput, description: "Bus 256",
+                        f.builder.setButton(changedInput, description: condition == "deciding_endpoint_changed" ? "Bus 2" : "Bus 256",
                             help: "Input slot. Choose the channel strip input source.",
                             x: 0, y: 0, width: 1, height: 1)
                         f.builder.setChildren(changedInput, [])
@@ -428,56 +428,14 @@ extension Issue965HeldSelectionAssociationTests {
             }
             if condition == "force_fresh_retired_source" {
                 let body = try #require(sharedJSONObject(read.result.message))
-                let receipt = try #require(body["input_source_renewal"] as? [String: Any])
-                let sourceNeedsRenewal = try #require(receipt["source_needs_renewal"] as? Bool)
-                let dataOwned = try #require(receipt["data_owned"] as? Bool)
-                let checkedEvidenceAgrees = try #require(receipt["checked_evidence_agrees"] as? Bool)
-                let originalAssociationPresent = try #require(receipt["original_association_present"] as? Bool)
-                let originalAssociationMatches = try #require(receipt["original_association_matches"] as? Bool)
-                let oldSourceAbsent = try #require(receipt["old_source_absent"] as? Bool)
-                let pidMatch = try #require(receipt["pid_match"] as? Bool)
-                let focusMatch = try #require(receipt["focus_match"] as? Bool)
-                let windowMatch = try #require(receipt["window_match"] as? Bool)
-                let documentMatch = try #require(receipt["document_match"] as? Bool)
-                let attempted = try #require(receipt["attempted"] as? Bool)
-                let sourceObserved = try #require(receipt["source_observed"] as? Bool)
-                let replacementSource = try #require(receipt["replacement_source"] as? Bool)
-                let permitted = try #require(receipt["permitted"] as? Bool)
-                #expect(sourceNeedsRenewal)
-                #expect(dataOwned)
-                #expect(checkedEvidenceAgrees)
-                #expect(originalAssociationPresent)
-                #expect(originalAssociationMatches)
-                #expect(receipt["eligibility"] as? String == "eligible", "\(receipt)")
-                #expect(receipt["popup_absence"] as? String == "observed")
-                #expect(receipt["census"] as? String == "read")
-                #expect(oldSourceAbsent)
-                #expect(pidMatch)
-                #expect(focusMatch)
-                #expect(receipt["window_read"] as? String == "found")
-                #expect(windowMatch)
-                #expect(receipt["document_read"] as? String == "read")
-                #expect(documentMatch)
-                #expect(receipt["acquisition"] as? String == "current")
-                #expect(attempted)
-                #expect(sourceObserved)
-                #expect(replacementSource)
-                #expect(receipt["restoration"] as? String == "restored")
-                #expect(receipt["reason"] as? String == "none")
-                #expect(permitted)
-                #expect(receipt["renewed_control_stage"] as? String == "accepted")
+                #expect(body["popup_menu_state"] as? String == "closed")
+                #expect(read.renewalEffects?.restoration == "restored")
+                #expect(permittedInClaim)
+                let slot = try #require(read.inputSlot)
+                #expect(CFEqual(slot.owner.strip, replacement))
             }
             if ["force_fresh_missing_pair", "force_fresh_wrong_pair"].contains(condition) {
                 let body = try #require(sharedJSONObject(read.result.message))
-                let receipt = try #require(body["input_source_renewal"] as? [String: Any])
-                let originalAssociationPresent = try #require(receipt["original_association_present"] as? Bool)
-                let originalAssociationMatches = try #require(receipt["original_association_matches"] as? Bool)
-                if condition == "force_fresh_wrong_pair" {
-                    #expect(originalAssociationPresent, "\(receipt)")
-                } else {
-                    #expect(!originalAssociationPresent, "\(receipt)")
-                }
-                #expect(!originalAssociationMatches)
                 #expect(body["state"] as? String == "C")
                 #expect(read.assignment == nil && read.inputRenewal == nil)
                 #expect(f.inputMenuPresses == 0 && f.inputMenuCancels == 0)
@@ -779,11 +737,19 @@ extension Issue965HeldSelectionAssociationTests {
         #expect(!current.strips.contains { CFEqual($0, f.strips[1]) }, "The original source is genuinely absent, not renamed in place")
         let succeeded = condition == "paired" || condition == "unselected_pair" || condition == "selected_child"
             || condition == "missing_pair"
-            || condition == "public_input_unrequested_peer"
+            || condition == "public_input_unrequested_peer" || condition == "deciding_control_replaced"
         #expect(body["state"] as? String == (succeeded ? "A" : "C"), "Input renewal response: \(sharedToolText(result))")
         let attempted = try #require(body["write_attempted"] as? Bool)
         #expect(!attempted)
         if succeeded {
+            if condition == "deciding_control_replaced" {
+                #expect(f.routingLateScopeInjected)
+                let children = f.builder.makeAXRuntime().children(replacement)
+                #expect(children.count == 1)
+                let button = try #require(children.first)
+                #expect(CFEqual(button, f.builder.element(1_965_972)))
+                #expect(!CFEqual(button, newInput))
+            }
             #expect(f.inputMenuHadOwnedClaim, "The real read-only deadline path must hold the existing observation claim")
             let expectedSelections = condition == "missing_pair" ? [1, 0, 1, 0, 1, 0]
                 : condition == "unselected_pair" ? [1, 0, 0, 1] : [1, 0, 1, 0]
@@ -806,7 +772,7 @@ extension Issue965HeldSelectionAssociationTests {
             #expect(!gate.isHeldByEntitledHolder())
         } else {
             #expect(body["current_input"] == nil)
-            if condition == "partial_restore" || condition == "deciding_read" || condition == "deciding_control_replaced" {
+            if ["partial_restore", "deciding_read", "deciding_endpoint_changed"].contains(condition) {
                 #expect(f.routingLateScopeInjected, "The refusing late boundary must actually be reached")
             } else { #expect(f.selections == [1, 0], "Unavailable original authority must not acquire by duplicate name or ordinal") }
         }
@@ -1360,7 +1326,16 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                 }
             }
+            let menusAtAdmission = f.inputMenuPresses
             let result = await apply(dependencies, params)
+            // A matching name is still a second approved goal and keeps separate admission.
+            let menusThroughJournal = menusAtAdmission + (retainedName ? 2 : 1)
+            if outcome == "completed" {
+                #expect(f.routingMenusAtFirstWrite == menusThroughJournal + 2, "Writer check and deciding Input")
+            }
+            if outcome == "dispatch_peer" {
+                #expect(f.inputMenusAtDispatch == menusThroughJournal, "Inject peer drift just after the journal")
+            }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             let prewriteRefusal = ["wrong_digest", "replaced_control", "foreign_project", "changed_peer", "changed_name", "foreign_focus", "dispatch_control", "dispatch_peer", "dispatch_focus", "dispatch_name", "late_proof_document"].contains(outcome)
             if prewriteRefusal {
@@ -1838,6 +1813,7 @@ extension Issue965HeldSelectionAssociationTests {
                         f.inputInverseScopeOrderedAtWrite = f.inputInverseLastInput > 0
                             && f.inputInverseLastDocument > f.inputInverseLastInput
                     }
+                    if f.routingDestinationPresses == 0 { f.routingMenusAtFirstWrite = f.inputMenuPresses }
                     f.routingDestinationPresses += 1
                     let title = CFEqual(element, one) ? "Bus 1" : "Bus 2"
                     b.setAttribute(input, kAXDescriptionAttribute as String, title); b.setAttribute(echo, kAXTitleAttribute as String, title)
@@ -2104,6 +2080,7 @@ extension Issue965HeldSelectionAssociationTests {
                     } else if outcome == "dispatch_focus" {
                         injectForeignInputEditor(f)
                     } else if outcome == "dispatch_peer" {
+                        f.inputMenusAtDispatch = f.inputMenuPresses
                         b.setAttribute(b.element(1_291_401), kAXValueAttribute as String, NSNumber(value: 0.4))
                     } else {
                         b.setButton(replacementInput, description: "Bus 1", help: "Input slot. Choose the channel strip input source.", x: 0, y: 0, width: 60, height: 20)
@@ -2411,7 +2388,11 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertInputBusRenewal(number: 1, condition: "missing_pair")
     }
 
-    @Test(arguments: ["replaced_header", "foreign_project", "foreign_focus", "partial_restore", "deciding_read", "deciding_control_replaced", "popup_still_open"])
+    @Test func inputBusRenewalAcceptsRedrawnSameInputSlot() async throws {
+        try await assertInputBusRenewal(number: 1, condition: "deciding_control_replaced")
+    }
+
+    @Test(arguments: ["replaced_header", "foreign_project", "foreign_focus", "partial_restore", "deciding_read", "deciding_endpoint_changed", "popup_still_open"])
     func inputBusRenewalRefusesLostOriginalAuthority(condition: String) async throws {
         try await assertInputBusRenewal(number: 1, condition: condition)
     }

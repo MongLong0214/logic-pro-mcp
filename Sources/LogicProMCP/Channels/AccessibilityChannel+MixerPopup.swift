@@ -19,7 +19,8 @@ extension AccessibilityChannel {
     }
 
     /// One pop-up menu of Logic, opened by AXPress on the control it belongs to and closed on the menu itself.
-    /// AXCancel on the control, or an Escape, can leave Logic in a menu session in which it answers nobody (LB-155).
+    /// AXCancel on the control, or an Escape while the menu still opens, can leave Logic in a menu session in which it
+    /// answers nobody (LB-155). So Escape comes last, to a menu that is open and took AXCancel without closing.
     struct MixerPopup {
         let menu: AXUIElement
         let hosts: [AXUIElement]
@@ -27,11 +28,23 @@ extension AccessibilityChannel {
         /// Logic hangs the menu under an ancestor of the control, for a slot under the Mixer (LB-85).
         /// The same menu can be a child of two of them.
         static func menus(in hosts: [AXUIElement], runtime: AXHelpers.Runtime) -> [AXUIElement] {
+            observedMenus(in: hosts, runtime: runtime) ?? []
+        }
+
+        private static func observedMenus(in hosts: [AXUIElement], runtime: AXHelpers.Runtime) -> [AXUIElement]? {
             var found: [AXUIElement] = []
             for host in hosts {
-                for child in AXHelpers.getChildren(host, runtime: runtime)
-                where AXHelpers.getRole(child, runtime: runtime) == kAXMenuRole as String && !found.contains(where: { CFEqual($0, child) }) {
-                    found.append(child)
+                let children: [AXUIElement]
+                switch AXHelpers.childrenResult(host, runtime: runtime) {
+                case .success(let elements): children = elements
+                case .failure(let error) where error.isDefinitiveAbsence: continue
+                case .failure: return nil
+                }
+                for child in children {
+                    guard let role = AXHelpers.getRole(child, runtime: runtime) else { return nil }
+                    if role == kAXMenuRole as String && !found.contains(where: { CFEqual($0, child) }) {
+                        found.append(child)
+                    }
                 }
             }
             return found
@@ -39,12 +52,19 @@ extension AccessibilityChannel {
 
         static func open(_ control: AXUIElement, in hosts: [AXUIElement], timing: MixerPopupTiming, runtime: AXHelpers.Runtime,
                          action: String = kAXPressAction as String) async -> MixerPopup? {
-            guard menus(in: hosts, runtime: runtime).isEmpty else { return nil }
+            guard observedMenus(in: hosts, runtime: runtime)?.isEmpty == true else { return nil }
+            if !runtime.popupWindowsClear(control) {
+                guard await AccessibilityChannel.poll(timing.popup, every: timing.poll, {
+                    runtime.popupWindowsClear(control) ? true : nil
+                }) == true, observedMenus(in: hosts, runtime: runtime)?.isEmpty == true else { return nil }
+            }
+            guard !Task.isCancelled else { return nil }
             // Answers -25204 although the menu opens; the menu is looked for, not the answer.
-            _ = AXHelpers.performAction(control, action, runtime: runtime)
-            let found = await AccessibilityChannel.poll(timing.popup, every: timing.poll) {
-                let open = menus(in: hosts, runtime: runtime)
-                return open.count == 1 ? open[0] : nil
+            if action == kAXPressAction as String { _ = AXHelpers.pressOpeningMenu(control, runtime: runtime) }
+            else { _ = AXHelpers.performAction(control, action, runtime: runtime) }
+            let found: AXUIElement? = await AccessibilityChannel.poll(timing.popup, every: timing.poll) {
+                guard let open = observedMenus(in: hosts, runtime: runtime), open.count == 1 else { return nil }
+                return open[0]
             }
             return found.map { MixerPopup(menu: $0, hosts: hosts) }
         }
@@ -53,12 +73,27 @@ extension AccessibilityChannel {
             MixerPopup.menus(in: hosts, runtime: runtime).contains { CFEqual($0, menu) }
         }
 
-        /// True when the menu is gone, by itself after a choice or by AXCancel.
+        /// True when the menu is gone: by itself after a choice, by AXCancel, or by Escape where AXCancel does nothing
+        /// (reported on macOS 27.2.1, 2026-12-29, #2048). The cleanup after the command sent the same Escape, too late for it.
         func close(chosen: Bool = false, timing: MixerPopupTiming, runtime: AXHelpers.Runtime) async -> Bool {
-            if chosen, await AccessibilityChannel.poll(1, every: timing.poll, { isOpen(runtime: runtime) ? nil : true }) == true { return true }
-            guard isOpen(runtime: runtime) else { return true }
-            _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime)
-            return await AccessibilityChannel.poll(timing.popup, every: timing.poll, { isOpen(runtime: runtime) ? nil : true }) == true
+            guard let owner = hosts.first else { return false }
+            // A replacement menu is neither the original cancel target nor proof of closure.
+            func released() -> Bool? {
+                guard MixerPopup.observedMenus(in: hosts, runtime: runtime)?.isEmpty == true,
+                      runtime.popupWindowsClear(owner) else { return nil }
+                return true
+            }
+            if chosen, await AccessibilityChannel.poll(1, every: timing.poll, released) == true { return true }
+            func shown() -> [AXUIElement]? { MixerPopup.observedMenus(in: hosts, runtime: runtime) }
+            let cancelled = shown().map { $0.count == 1 && CFEqual($0[0], menu) } == true
+            if cancelled { _ = AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime) }
+            if await AccessibilityChannel.poll(cancelled ? min(1, timing.popup) : timing.popup, every: timing.poll, released) == true {
+                return true
+            }
+            // The window can outlive the menu's element. Another menu in its place is not ours to close.
+            guard cancelled, !Task.isCancelled, shown()?.allSatisfy({ CFEqual($0, menu) }) == true else { return false }
+            runtime.escapePopup(owner)
+            return await AccessibilityChannel.poll(timing.popup, every: timing.poll, released) == true
         }
     }
 
@@ -173,11 +208,14 @@ extension AccessibilityChannel {
 
         /// Every type must occur once. Modes come from the radios or a complete
         /// marked mode group. If both are present they must agree.
-        private func read(_ menu: AXUIElement, visibleMode: String?) -> (state: State, items: [String: AXUIElement])? {
+        private static func read(_ menu: AXUIElement, visibleMode: String?, ax: AXHelpers.Runtime) -> (state: State, items: [String: AXUIElement])? {
             guard let children = AXLogicProElements.childrenIfRead(menu, runtime: ax) else { return nil }
             var items: [String: AXUIElement] = [:], on: Set<String> = []
             for item in children where !(AXHelpers.getTitle(item, runtime: ax) ?? "").isEmpty {
                 let keys = (MixerView.modes + MixerView.types).filter { $0.label.containsNormalized(AXHelpers.getTitle(item, runtime: ax)) }
+                // The narrower the toolbar, the more it folds into this menu, the strip width too (13.0.1, 15 rows).
+                // Such a row says nothing about modes and types; the complete set of those proves the menu.
+                if keys.isEmpty { continue }
                 guard keys.count == 1, items[keys[0].key] == nil else { return nil }
                 items[keys[0].key] = item
                 // A failed mark read is not evidence that the filter was off.
@@ -204,6 +242,72 @@ extension AccessibilityChannel {
             return (State(mode: mode, types: Dictionary(uniqueKeysWithValues: MixerView.types.map { ($0.key, on.contains($0.key)) })), items)
         }
 
+        // The selection ladder is synchronous. A failed AX read never proves
+        // absence, including during dismissal of an already owned menu.
+        static func selectionState(button: AXUIElement, hosts: [AXUIElement], visibleMode: String?,
+                                   ax: AXHelpers.Runtime) -> State? {
+            func menus() -> [AXUIElement]? {
+                var found: [AXUIElement] = []
+                for host in hosts {
+                    guard case .success(let children) = AXHelpers.childrenResult(host, runtime: ax) else { return nil }
+                    for child in children {
+                        guard case .success(let role?) = AXHelpers.getAttributeResult(child, kAXRoleAttribute,
+                            runtime: ax) as Result<String?, AXHelpers.AXStatusError> else { return nil }
+                        if role == kAXMenuRole as String && !found.contains(where: { CFEqual($0, child) }) {
+                            found.append(child)
+                        }
+                    }
+                }
+                return found
+            }
+            // A menu of the command before can still be closing.
+            guard ReadbackPoll.until(bound: 600_000, step: 20_000, confirm: false, check: { menus()?.isEmpty == true }) else {
+                Log.info("Folded Mixer menu not opened: another menu is open or unread", subsystem: "ax")
+                return nil
+            }
+            guard !AXHelpers.controlLookupStopped,
+                  OperationTraceContext.canPrepareMenu, OperationTraceContext.admitPhysicalEffect() else { return nil }
+            OperationTraceContext.current?.reserveMenuCleanup?()
+            _ = ax.performAction(button, kAXPressAction as String)
+            let observed: State? = OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                var owned: AXUIElement?
+                func arrived() -> Bool {
+                    guard let found = menus(), found.count == 1 else { return false }
+                    owned = found[0]
+                    return true
+                }
+                let timely = ReadbackPoll.until(bound: 800_000, step: 20_000, confirm: false, check: arrived)
+                // A late popup still belongs to this press. Only dismiss it.
+                guard timely || ReadbackPoll.until(bound: 2_200_000, step: 20_000, confirm: false, check: arrived),
+                      let menu = owned else { return nil }
+                var state: State?
+                // The menu can be there before its rows are (13.0.1, second Browser load in a row).
+                if timely {
+                    _ = ReadbackPoll.until(bound: 400_000, step: 20_000, confirm: false) {
+                        state = read(menu, visibleMode: visibleMode, ax: ax)?.state
+                        return state != nil
+                    }
+                }
+                if state == nil {
+                    let known = AXHelpers.getChildren(menu, runtime: ax).map { item in
+                        let title = AXHelpers.getTitle(item, runtime: ax) ?? ""
+                        return title.isEmpty ? "-" : (MixerView.modes + MixerView.types).filter { $0.label.containsNormalized(title) }
+                            .map(\.key).joined(separator: "+")
+                    }
+                    Log.info("Folded Mixer menu not read: timely=\(timely) mode=\(visibleMode ?? "none") rows=\(known)", subsystem: "ax")
+                }
+                // No new forward effect is admitted here. Cancel only the exact
+                // menu acquired above, even after the mutation deadline.
+                guard OperationTraceContext.current?.ownsGate() != false else { return nil }
+                _ = ax.performAction(menu, kAXCancelAction as String)
+                guard ReadbackPoll.until(bound: 800_000, step: 20_000, check: { menus()?.isEmpty == true })
+                else { return nil }
+                return state
+            }
+            guard OperationTraceContext.canPrepareMenu, !AXHelpers.controlLookupStopped else { return nil }
+            return observed
+        }
+
         func state() async -> State? {
             guard let binding = binding() else { return nil }
             let visible = buttons(binding)
@@ -213,7 +317,7 @@ extension AccessibilityChannel {
                 Log.info("Mixer view unavailable: mode=\(visible?.mode ?? "unread") filter menu unavailable", subsystem: "ax")
                 return nil
             }
-            let state = read(popup.menu, visibleMode: visible?.mode)?.state
+            let state = Self.read(popup.menu, visibleMode: visible?.mode, ax: ax)?.state
             if state == nil {
                 let rows = AXHelpers.getChildren(popup.menu, runtime: ax).map { item in
                     let title = AXHelpers.getTitle(item, runtime: ax)
@@ -254,7 +358,7 @@ extension AccessibilityChannel {
             }
             guard let folded = foldedButton(binding),
                   let popup = await MixerPopup.open(folded.button, in: folded.hosts, timing: timing, runtime: ax) else { return nil }
-            guard let (old, items) = read(popup.menu, visibleMode: visible?.mode), let item = items[key],
+            guard let (old, items) = Self.read(popup.menu, visibleMode: visible?.mode, ax: ax), let item = items[key],
                   restoring || OperationTraceContext.canPrepareMenu else {
                 _ = await popup.close(timing: timing, runtime: ax)
                 return nil
@@ -330,6 +434,7 @@ extension AccessibilityChannel {
                 return refusing("The Mixer's original view did not read.", false)
             }
             let rail = ToggleSelection(runtime: runtime)
+            let document = try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get()
             let selected: [AXUIElement]? = AXHelpers.getAttribute(binding.mixer, kAXSelectedChildrenAttribute as String, runtime: runtime.ax)
             let saved = selected?.compactMap { SelectedStrip($0, runtime: runtime.ax) }
             // Replaying a divergent Undo group would add tracks to the rail.
@@ -356,30 +461,35 @@ extension AccessibilityChannel {
             let answer = SagaWire.jsonObject(result.message) as? [String: Any]
             let deletedBus: Int? = answer?["aux_removed"] as? Bool == true ? (answer?["bus"] as? Int) : nil
             let preview = AuxBus.execution?.claim == nil
-            let restored = await Task {
-                if !(await view.reach(before, restoring: true)) { _ = await view.reach(before, restoring: true) }
-                let selected = await whole.restoreSelection(deletedBus: deletedBus, allowWrite: !preview && !divergent)
-                let both = selected && (rail.map { original in
-                    ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
-                        original.current(on: original.rail, runtime: runtime) == original.selected
-                    }
-                } ?? false)
-                let regions = whole.regions.finish()
-                let verified = await view.state() == before
-                let visibility = shown.restore(runtime: runtime)
-                let mixerOK = selected && regions["mixer_selection_restored"] != false
-                return ["selection_restored": both, "mixer_view_restored": verified && mixerOK && visibility,
-                        "mixer_filters_restored": verified, "mixer_selection_restored": mixerOK,
-                        "mixer_visibility_restored": visibility].merging(regions) { _, final in final }
-            }.value
+            let restored = await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                await Task {
+                    if !(await view.reach(before, restoring: true)) { _ = await view.reach(before, restoring: true) }
+                    let selected = await whole.restoreSelection(deletedBus: deletedBus, allowWrite: !preview && !divergent,
+                                                                rail: rail, document: document)
+                    let both = selected && (rail.map { original in
+                        ReadbackPoll.until(bound: 600_000, step: 10_000, confirm: false) {
+                            original.current(on: original.rail, runtime: runtime) == original.selected
+                        }
+                    } ?? false)
+                    let regions = whole.regions.finish()
+                    let verified = await view.state() == before
+                    let visibility = shown.restore(runtime: runtime)
+                    let mixerOK = selected && regions["mixer_selection_restored"] != false
+                    return ["selection_restored": both, "mixer_view_restored": verified && mixerOK && visibility,
+                            "mixer_filters_restored": verified, "mixer_selection_restored": mixerOK,
+                            "mixer_visibility_restored": visibility].merging(regions) { _, final in final }
+                }.value
+            }
             return mergingInventoryExtras(restored, into: result)
         }
 
         // Never turn an expired AX handle into an instruction to clear the selection.
-        private func restoreSelection(deletedBus: Int?, allowWrite: Bool) async -> Bool {
+        private func restoreSelection(deletedBus: Int?, allowWrite: Bool, rail: ToggleSelection?,
+                                      document: String?) async -> Bool {
             guard let selection else { return false }
             let ax = view.runtime.ax
             var attempted = false
+            var acknowledged = false
             return await poll(view.timing.popup, every: view.timing.poll) { () -> Bool? in
                 guard let current = rebound(), let live = current.strips(runtime: ax),
                       let now: [AXUIElement] = AXHelpers.getAttribute(current.mixer, kAXSelectedChildrenAttribute as String, runtime: ax) else { return nil }
@@ -393,11 +503,27 @@ extension AccessibilityChannel {
                     guard matches.count == 1, !wanted.contains(where: { CFEqual($0, matches[0]) }) else { return nil }
                     wanted.append(matches[0])
                 }
-                if now.count == wanted.count && wanted.allSatisfy({ item in now.contains { CFEqual(item, $0) } }) { return true }
+                if now.count == wanted.count && wanted.allSatisfy({ item in now.contains { CFEqual(item, $0) } }) {
+                    // Only our own inverse can authorize a second step. The
+                    // caller verifies the original rail independently as well.
+                    if acknowledged, wanted.count == 1, let rail, let document,
+                       let row = rail.selected.firstIndex(of: true), rail.selected.lastIndex(of: true) == row,
+                       let states = rail.current(runtime: view.runtime), states != rail.selected,
+                       let pair = ControlSelection.Pairing(view.runtime, row),
+                       pair.mixer.document == document, CFEqual(pair.mixer.window, window), CFEqual(pair.mixer.owner, current.mixer),
+                       CFEqual(pair.rail.rail, rail.rail), pair.rail.selected == states,
+                       rail.headers.elementsEqual(pair.rail.headers, by: { CFEqual($0, $1) }),
+                       pair.start.strips.count == 1, CFEqual(pair.mixer.strips[pair.start.strips[0]], wanted[0]) {
+                        _ = pair.restoreSharedHeader(row)
+                        guard let end = pair.sample() else { return false }
+                        return end.0.strips == pair.start.strips
+                    }
+                    return true
+                }
                 guard allowWrite else { return false }
                 if !attempted {
                     attempted = true
-                    _ = AXHelpers.setAttribute(current.mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: ax)
+                    acknowledged = AXHelpers.setAttribute(current.mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: ax)
                 }
                 return nil
             } == true

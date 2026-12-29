@@ -336,6 +336,9 @@ enum RoutingGraphPublication {
             ))
         }
 
+        if let left = capture.freshPopulation?.uncheckedRoutingMenus, left > 0 {
+            mainOutput.partial("\(left) routing menus were not opened or not read; those strips have a slot label, no checked edge")
+        }
         let checkedMainOutputObserved = edges.contains { $0.provenance == .axOutputMenuCheckmark }
         // Missing Arrange attribution still limits coverage, but cannot erase
         // an actually observed physical-source edge. No complete claim follows.
@@ -425,6 +428,11 @@ enum RoutingGraphPublication {
             if let number = decimalNumber(remainder), number > 0 {
                 return (.bus, number)
             }
+        }
+        // The narrow Send slot shows `Bus 10` as `B 10` and `Bus 128` as `B128` (13.0.1 en and de, 2026-12-29; #2040 in es-ES).
+        if candidate.first == "B", let number = decimalNumber(candidate.dropFirst().trimmingCharacters(in: .whitespaces)),
+           (10...256).contains(number) {
+            return (.bus, number)
         }
         for remainder in remainders(of: candidate, after: AXLocalePolicy.physicalOutputLabelPrefix) {
             let parts = remainder.split(separator: "-", omittingEmptySubsequences: false)

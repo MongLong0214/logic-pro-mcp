@@ -10,10 +10,15 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var runtime: AXLogicProElements.Runtime!
     var showingMenu = false
     var popupNumber: Int? = 142035
+    /// Window lists read after the press that do not show the menu yet.
+    var listsBeforePopup = 0
     var popupPresses = 0
     var leafPresses = 0
     var cleanups = 0
     var popupValueReads = 0
+    var buttonTitle = false
+    var scrollTitle = false
+    var siblingControls = false
     var regionOpen = true
     var quantizeOpen = true
     var stuck = false
@@ -164,6 +169,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
                         executeAppleScript: { _ in Issue.record("no live script"); return .error("owned") },
                         onScreenWindowList: { [self] in
                             guard let popupNumber, showingMenu else { return [] }
+                            if listsBeforePopup > 0 { listsBeforePopup -= 1; return [] }
                             return [[kCGWindowOwnerPID as String: 4242, kCGWindowNumber as String: popupNumber,
                                      kCGWindowLayer as String: 101]]
                         }, postPopupMenuEscape: { Issue.record("no live Escape") },
@@ -180,12 +186,42 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     }
     func drawSection() {
         var children = [b.element(109_462), b.element(109_463), b.element(109_464)]
+        if buttonTitle {
+            let title = b.element(109_462)
+            b.setRole(title, "AXButton")
+            b.setAttribute(title, "AXDescription", "Region, MIDI 리전")
+            b.setAttribute(title, "AXValue", regionOpen ? "Expanded" : "Collapsed")
+            b.setAttribute(b.element(109_464), "AXDescription", "Region")
+            children = [title, b.element(109_464)]
+        }
         b.setAttribute(b.element(109_464), "AXValue", regionOpen ? "확장됨" : "축소됨")
         b.setAttribute(b.element(109_481), "AXValue", quantizeOpen ? "확장됨" : "축소됨")
         if regionOpen {
             children += [b.element(109_480), b.element(109_481)]
             if quantizeOpen { children += [gridGroup, b.element(109_482)] }
             children += [b.element(109_483), b.element(109_484)]
+        }
+        if scrollTitle {
+            let scroll = b.element(109_552), title = children.removeFirst()
+            b.setRole(scroll, "AXScrollArea")
+            if siblingControls {
+                let track = b.element(109_553)
+                b.setRole(track, "AXButton")
+                b.setAttribute(track, "AXDescription", "Track, Deluxe Classic")
+                b.setChildren(title, [children.removeFirst()])
+                let trackDisclosure = b.element(109_555)
+                b.setRole(trackDisclosure, "AXButton")
+                b.setAttribute(trackDisclosure, "AXDescription", "Track")
+                b.setChildren(track, [trackDisclosure])
+                let other = b.element(109_554)
+                b.setRole(other, "AXButton")
+                b.setAttribute(other, "AXDescription", "Quantize")
+                b.setChildren(scroll, [title] + children + [track, other])
+            } else {
+                b.setChildren(title, children)
+                b.setChildren(scroll, [title])
+            }
+            children = [scroll]
         }
         b.setChildren(b.element(109_461), children)
     }
@@ -214,6 +250,19 @@ private func expectQuantizeRefusal(_ result: ChannelResult, written: Bool, reaso
 
 @Suite("#1094 retained quantize target and fail-closed census")
 struct Issue1094QuantizeSafetyRegressionTests {
+    @Test(arguments: ["flat", "nested", "siblings"]) func regionTitleButtonIsNotTheDisclosure(layout: String) async {
+        let f = QuantizeSafetyFixture()
+        f.scrollTitle = layout != "flat"
+        f.siblingControls = layout == "siblings"
+        f.buttonTitle = true
+        f.regionOpen = false
+        f.drawSection()
+        let result = await f.run()
+        #expect(result.isSuccess)
+        #expect(f.sectionPresses == ["region", "region"])
+        #expect(f.leafPresses == 1)
+    }
+
     @Test(arguments: ["both", "region", "quantize", "malformed", "changed", "disabled", "stuck"])
     func foldedInspectorRestoresOnlyOpenedSectionsInReverseOrder(_ fault: String) async throws {
         let f = QuantizeSafetyFixture()
@@ -497,6 +546,79 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.leafPresses == 1)
     }
 
+    @Test
+    func deadlineDuringPopupOpenRetainsOnlyCleanup() async throws {
+        let f = QuantizeSafetyFixture()
+        let expired = SagaAbandonFlag()
+        let reserved = SagaAbandonFlag()
+        let context = OperationTraceContext(
+            mutationGateAcquired: true,
+            menuChoiceRefusal: { _, _ in expired.value ? .operationTimeout : nil },
+            reserveMenuCleanup: { reserved.set(true) })
+        f.onOpen = {
+            #expect(reserved.value)
+            expired.set(true)
+        }
+        f.onCleanup = { #expect(OperationTraceContext.dismissingOwnedMenu) }
+        let result = await OperationTraceContext.$current.withValue(context) { await f.run() }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["error"] as? String == "operation_timeout")
+        #expect(f.cleanups == 1)
+        #expect(f.leafPresses == 0)
+        #expect(f.currentValue == "Off")
+        #expect(f.runtime.ax.children(f.app).isEmpty)
+    }
+
+    /// Read on Logic 13.0.1 with the Event List open: eight cells of its table answer AXChildren with -25200.
+    @Test(arguments: [kAXTableRole as String, kAXOutlineRole as String, kAXGroupRole as String])
+    func anUnreadableCellInATableIsNotTheArrangement(_ role: String) async throws {
+        let f = QuantizeSafetyFixture()
+        let list = f.b.element(109_700), row = f.b.element(109_701), cell = f.b.element(109_702)
+        for (element, name) in [(list, role), (row, kAXRowRole as String), (cell, kAXCellRole as String)] {
+            f.b.setRole(element, name)
+        }
+        f.b.setChildren(list, [row]); f.b.setChildren(row, [cell])
+        f.b.setChildren(f.window, f.runtime.ax.children(f.window) + [list])
+        f.failingChildren = cell
+        let result = await f.run()
+        // Anywhere else an element that does not read still stops the command.
+        let ours = role != kAXGroupRole as String
+        if ours { #expect(result.isSuccess, "\(result.message)") } else { #expect(!result.isSuccess, "\(result.message)") }
+        #expect(f.leafPresses == (role != kAXGroupRole as String ? 1 : 0))
+    }
+
+    /// The server slept from before the menu appeared until after the deadline: the loop has ended,
+    /// the menu stands open. It is ours and it is closed.
+    @Test func aMenuThatAppearsDuringTheLastPauseIsClosed() async throws {
+        let f = QuantizeSafetyFixture()
+        let expired = SagaAbandonFlag()
+        let context = OperationTraceContext(mutationGateAcquired: true,
+            menuChoiceRefusal: { _, _ in expired.value ? .operationTimeout : nil }, reserveMenuCleanup: {})
+        f.listsBeforePopup = 1
+        f.onOpen = { expired.set(true) }
+        let result = await OperationTraceContext.$current.withValue(context) { await f.run() }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["error"] as? String == "operation_timeout")
+        #expect(body["quantize_popup_window"] as? Int == 142035)
+        #expect(f.cleanups == 1)
+        #expect(f.leafPresses == 0)
+        #expect(f.runtime.ax.children(f.app).isEmpty)
+    }
+
+    /// Read on Logic 13.0.1 (7801.111.1), en-US, 2026-12-28: item 1 has the title "" and no identifier.
+    @Test(arguments: ["separator", "enabled", "identified"])
+    func onlyADisabledItemWithoutANameIsASeparator(_ kind: String) async throws {
+        let f = QuantizeSafetyFixture(titles: ["Off", "", "1/8 Note", "1/16 Note"])
+        f.b.removeAttribute(f.items[1], "AXIdentifier")
+        f.b.setAttribute(f.items[1], kAXEnabledAttribute as String, kind == "enabled")
+        if kind == "identified" { f.b.setAttribute(f.items[1], "AXIdentifier", "1/32 Note") }
+        let result = await f.run()
+        let ours = kind == "separator"
+        if ours { #expect(result.isSuccess, "\(result.message)") } else { #expect(!result.isSuccess, "\(result.message)") }
+        #expect(f.leafPresses == (kind == "separator" ? 1 : 0))
+        #expect(f.currentValue == (kind == "separator" ? "1/16 Note" : "Off"))
+    }
+
     @Test(arguments: ["missing", "identifier", "mark"])
     func detachedMenuRequiresWindowAndConsistentItems(_ fault: String) async throws {
         let f = QuantizeSafetyFixture()
@@ -509,6 +631,13 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(!result.isSuccess)
         #expect(f.leafPresses == 0)
         if fault != "missing" { #expect(f.runtime.ax.children(f.app).isEmpty) }
+        if fault == "identifier" {
+            let status = try #require(sharedJSONObject(result.message)?["read_status"] as? String)
+            #expect(status.contains("index=2"))
+            #expect(status.contains("AXMenuItem"))
+            #expect(status.contains("1/16 Note"))
+            #expect(status.contains("1/8 Note"))
+        }
     }
 
     // French Logic 13.0 (7801), read 2026-12-25: only the twelve Swing items keep a no-break space in their identifier.

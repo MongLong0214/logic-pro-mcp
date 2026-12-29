@@ -109,6 +109,17 @@ private func measuredPrincipal(path: String, isSelf: Bool = true) throws -> TCCR
 
 // MARK: - Public output never carries a private path (TCC-PRIVATE-OUTPUT)
 
+/// #2051: the Codex desktop app was reported as `another application`, so nobody could tell which entry to allow.
+@Test func test2051CodexDesktopAppIsNamedAndItsComputerUseHelperIsNot() {
+    func label(_ path: String, _ bundle: String) -> String {
+        TCCResponsibility.publicLabel(forExecutablePath: path, bundleIdentifier: { _ in bundle })
+    }
+    #expect(label("/Applications/ChatGPT.app/Contents/MacOS/ChatGPT", "com.openai.codex") == "com.openai.codex (app bundle)")
+    #expect(label("/Users/x/.codex/computer-use/Codex Computer Use.app/Contents/MacOS/Service", "com.openai.other") == "another application")
+    #expect(TCCResponsibility.publicLabel(forTCCClient: "com.openai.codex") == "com.openai.codex")
+    #expect(TCCResponsibility.publicLabel(forTCCClient: "/Applications/ChatGPT.app") == "ChatGPT.app")
+}
+
 @Test func test1596McpPermissionsResponseCarriesNoPrivatePath() throws {
     for path in [privateHomeBinary, outsideHomeBinary] {
         for isSelf in [true, false] {

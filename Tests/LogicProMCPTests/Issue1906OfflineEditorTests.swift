@@ -16,7 +16,24 @@ struct TestScratch: Sendable {
     static func directory(_ prefix: String, suffix: String = "") throws -> TestScratch {
         let item = TestScratch(prefix, suffix: suffix)
         try FileManager.default.createDirectory(at: item.url, withIntermediateDirectories: false)
+        leftovers.add(item)
         return item
+    }
+
+    /// A callback can keep a fixture, and with it its folder, until the process ends. Nothing
+    /// removed those: 84,811 of them lay in one Mac's temporary folder on 2026-12-28.
+    private static let leftovers = Leftovers()
+
+    private final class Leftovers: @unchecked Sendable {
+        private let lock = NSLock()
+        private var items: [URL: TestScratch] = [:]
+        init() { atexit { TestScratch.leftovers.removeAll() } }
+        func add(_ item: TestScratch) { lock.lock(); items[item.url] = item; lock.unlock() }
+        func drop(_ item: TestScratch) { lock.lock(); items[item.url] = nil; lock.unlock() }
+        func removeAll() {
+            lock.lock(); let rest = Array(items.values); lock.unlock()
+            for item in rest { item.remove() }
+        }
     }
 
     static func isSafe(_ url: URL) -> Bool {
@@ -33,6 +50,7 @@ struct TestScratch: Sendable {
     func remove() {
         guard Self.isSafe(url) else { return }
         try? FileManager.default.removeItem(at: url)
+        Self.leftovers.drop(self)
     }
 }
 
@@ -405,8 +423,8 @@ struct Issue1906OfflineEditorTests {
         #expect(logic.log == ["open", "close"])
     }
 
-    @Test("an owned project that fails verification is restored from its backup")
-    func ownedRestore() async throws {
+    @Test("failed verification leaves the owned project untouched")
+    func ownedVerificationFailure() async throws {
         let (dir, scratch) = try Self.tempDir()
         defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
@@ -415,10 +433,10 @@ struct Issue1906OfflineEditorTests {
         logic.resave = { bytes in var d = try! LogicProjectData(bytes: bytes); try! d.setMute("Audio 2", false); return d.bytes }
         let out = await OfflineProjectEditor.run(request(src, nil, [.mute(channel: "Audio 2", on: true)]), session: logic.session())
         #expect(!out.success)
-        #expect(try #require(out.json["restored_from_backup"] as? Bool))
+        #expect(!(try #require(out.json["restored_from_backup"] as? Bool)))
+        #expect(try #require(out.json["project_unchanged"] as? Bool))
         #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
-        let backup = try #require(out.json["backup"] as? String)
-        #expect(FileManager.default.fileExists(atPath: backup))
+        #expect(out.json["backup"] == nil)
     }
 
     @Test("nothing is written while Logic has a document open, onto an existing path, or for another format")
@@ -461,12 +479,14 @@ struct Issue1906OfflineEditorTests {
         #expect(!out.success)
         #expect(out.json["error"] as? String == "document_left_open")
         #expect(!(try #require(out.json["restored_from_backup"] as? Bool)))
-        // The edited bytes are still there: the bundle was not swapped under Logic.
-        #expect(try OfflineProjectEditor.load(src).channel("Inst 1").pan == 5)
+        let copy = try #require(out.json["copy"] as? String)
+        #expect(logic.front == copy)
+        #expect(try OfflineProjectEditor.load(URL(fileURLWithPath: copy)).channel("Inst 1").pan == 5)
+        #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
     }
 
-    @Test("save fails, the document closes unsaved and is proven closed, then the backup is restored")
-    func saveFailureClosesThenRestores() async throws {
+    @Test("save fails and the copy closes unsaved")
+    func saveFailureClosesCopy() async throws {
         let (dir, scratch) = try Self.tempDir()
         defer { scratch.remove() }
         let (src, logic) = try ownedProject(in: dir)
@@ -474,9 +494,10 @@ struct Issue1906OfflineEditorTests {
         let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
         #expect(!out.success)
         #expect(logic.log == ["open", "save", "close"])
-        #expect(try #require(out.json["restored_from_backup"] as? Bool))
+        #expect(!(try #require(out.json["restored_from_backup"] as? Bool)))
+        #expect(try #require(out.json["project_unchanged"] as? Bool))
         #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
-        // state_after reports the restored project, not the edit.
+        // state_after reports the unchanged project, not the edit.
         let after = try #require(out.json["state_after"] as? [String: Any])
         let channels = try #require(after["channels"] as? [[String: Any]])
         #expect(channels.first { $0["channel"] as? String == "Inst 1" }?["pan"] as? Int == 0)
@@ -493,16 +514,17 @@ struct Issue1906OfflineEditorTests {
         #expect(!(try #require(out.json["restored_from_backup"] as? Bool)))
     }
 
-    @Test("the front document never arrives: the open document is closed before restoring")
+    @Test("the front document never arrives: the copy is closed")
     func frontTimeout() async throws {
         let (dir, scratch) = try Self.tempDir()
         defer { scratch.remove() }
         let (src, logic) = try ownedProject(in: dir)
         logic.frontNeverArrives = true
         let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
-        // It is closed by its own path, whatever is in front, and then restored.
+        // It is closed by its own path, whatever is in front.
         #expect(logic.log == ["open", "close"])
-        #expect(try #require(out.json["restored_from_backup"] as? Bool))
+        #expect(!(try #require(out.json["restored_from_backup"] as? Bool)))
+        #expect(try #require(out.json["project_unchanged"] as? Bool))
         #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
     }
 
@@ -527,25 +549,16 @@ struct Issue1906OfflineEditorTests {
         defer { scratch.remove() }
         let (src, logic) = try ownedProject(in: dir)
         logic.resave = { bytes in   // someone opens another project while ours is being saved
-            logic.open = [src.path]
+            logic.open = logic.front.map { [$0] } ?? []
             logic.front = "/Users/someone/Song.logicx"
             return bytes
         }
         let out = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: logic.session())
-        #expect(logic.closedPaths.first.map { OfflineProjectEditor.canonical(URL(fileURLWithPath: $0)) } == OfflineProjectEditor.canonical(src))
+        let copy = try #require(out.json["copy"] as? String)
+        #expect(logic.closedPaths.first == copy)
         #expect(!logic.closedPaths.contains("/Users/someone/Song.logicx"))
         #expect(logic.front == "/Users/someone/Song.logicx")
         #expect(out.json["error"] as? String != "document_left_open")
-    }
-
-    @Test("a failed restore is reported as not restored")
-    func restoreFailureReported() throws {
-        let (dir, scratch) = try Self.tempDir()
-        defer { scratch.remove() }
-        let target = try Self.makeProject(in: dir)
-        let missingBackup = dir.appendingPathComponent("gone.logicx")
-        #expect(OfflineProjectEditor.restore(target, from: missingBackup) != nil)
-        #expect(FileManager.default.fileExists(atPath: target.path))
     }
 
     @Test("Logic re-saving in another file format fails verification")
@@ -863,21 +876,19 @@ struct Issue1906OfflineEditorTests {
         #expect(try #require(out.json["write_attempted"] as? Bool))
     }
 
-    @Test("an owned project restored from its backup stays the editor's own")
-    func restoreKeepsOwnership() async throws {
+    @Test("failed verification keeps ownership")
+    func failureKeepsOwnership() async throws {
         let (dir, scratch) = try Self.tempDir()
         defer { scratch.remove() }
         let src = try Self.makeProject(in: dir)
         let logic = FakeLogic()
         OfflineProjectEditor.recordOwned(src, ledger: logic.ledger)
         logic.resave = { bytes in var d = try! LogicProjectData(bytes: bytes); try! d.setMute("Audio 2", false); return d.bytes }
-        // Creation times are whole seconds: make sure the restored bundle gets a different one.
-        try await Task.sleep(nanoseconds: 1_100_000_000)
         let out = await OfflineProjectEditor.run(request(src, nil, [.mute(channel: "Audio 2", on: true)]), session: logic.session())
-        #expect(try #require(out.json["restored_from_backup"] as? Bool))
-        #expect(try #require(out.json["ownership_kept"] as? Bool))
+        #expect(!(try #require(out.json["restored_from_backup"] as? Bool)))
+        #expect(try #require(out.json["project_unchanged"] as? Bool))
         #expect(OfflineProjectEditor.isOwned(src, ledger: logic.ledger))
-        // A second owned edit of the restored project is accepted and verified.
+        // A second owned edit of the unchanged project is accepted and verified.
         logic.resave = { $0 }
         let again = await OfflineProjectEditor.run(request(src, nil, [.mute(channel: "Audio 2", on: true)]), session: logic.session())
         #expect(again.success, "\(again.json["hint"] ?? "")")
@@ -996,7 +1007,7 @@ extension Issue1906OfflineEditorTests {
 }
 
 extension Issue1906OfflineEditorTests {
-    @Test func failedOwnedCommitRemovesNewWAVAndReportsBackup() async throws {
+    @Test func failedOwnedWriteKeepsWAVInCopy() async throws {
         typealias Audio = Issue1906OfflineRegionsTests
         let (dir, scratch) = try Self.tempDir()
         defer { scratch.remove() }
@@ -1007,24 +1018,25 @@ extension Issue1906OfflineEditorTests {
         try Data(Audio.wav()).write(to: wav)
         let req = try OfflineProjectEditor.parse(["source":source.path, "owned":true, "edits":[
             ["field":"import_wav", "region":"#1", "tick":80000, "value":wav.path] as [String: Any]]])
-        let alt = source.appendingPathComponent("Alternatives/000")
-        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: alt.path)
-        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: alt.path) }
-        let result = await OfflineProjectEditor.run(req, session: logic.session())
+        var session = logic.session()
+        session.openDocuments = {
+            if logic.open.isEmpty { logic.open = [source.path]; return [] }
+            return logic.open
+        }
+        let result = await OfflineProjectEditor.run(req, session: session)
         #expect(!result.success)
-        let attempted = try #require(result.json["write_attempted"] as? Bool)
-        #expect(attempted)
-        let backup = try #require(result.json["backup"] as? String)
-        #expect(FileManager.default.fileExists(atPath: backup))
+        #expect(try #require(result.json["write_attempted"] as? Bool))
+        #expect(result.json["path"] as? String == source.path)
+        #expect(result.json["backup"] == nil)
+        let copy = URL(fileURLWithPath: try #require(result.json["copy"] as? String))
+        let imported = copy.appendingPathComponent("Media/Audio Files/New.wav")
+        #expect(try Data(contentsOf: imported) == Data(Audio.wav()))
         #expect(!FileManager.default.fileExists(atPath: source.appendingPathComponent("Media").path))
-        #expect(result.json["media_residuals"] == nil)
         #expect(logic.log.isEmpty)
     }
-}
 
-extension Issue1906OfflineEditorTests {
     @Test(arguments: [false, true])
-    func ownedRecoveryPreservesInterveningWork(media: Bool) async throws {
+    func failedVerificationPreservesInterveningWork(media: Bool) async throws {
         let (dir, scratch) = try Self.tempDir()
         defer { scratch.remove() }
         let (src, logic) = try ownedProject(in: dir)
@@ -1048,29 +1060,10 @@ extension Issue1906OfflineEditorTests {
         let restored = try #require(result.json["restored_from_backup"] as? Bool)
         #expect(!restored)
         #expect(try Data(contentsOf: file) == changed)
-        let backup = try #require(result.json["backup"] as? String)
-        #expect(FileManager.default.fileExists(atPath: backup))
-    }
-
-    @Test func ownedProjectChangedBeforeSaveIsPreserved() async throws {
-        let (dir, scratch) = try Self.tempDir()
-        defer { scratch.remove() }
-        let (src, logic) = try ownedProject(in: dir)
-        let file = try OfflineProjectEditor.projectDataURL(src)
-        let changed = Data(Self.projectBytes(tempos: [130]))
-        var session = logic.session()
-        let open = session.open
-        session.open = { path in
-            guard await open(path) else { return false }
-            try? changed.write(to: file)
-            return true
-        }
-        let result = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: session)
-        #expect(!result.success)
-        #expect(logic.log == ["open", "close"])
-        #expect(try Data(contentsOf: file) == changed)
-        let restored = try #require(result.json["restored_from_backup"] as? Bool)
-        #expect(!restored)
+        #expect(result.json["backup"] == nil)
+        let copy = try #require(result.json["copy"] as? String)
+        #expect(logic.closedPaths == [copy])
+        #expect(FileManager.default.fileExists(atPath: copy))
     }
 
     @Test func replacementBetweenRoundsIsNeverOpened() async throws {
@@ -1093,21 +1086,6 @@ extension Issue1906OfflineEditorTests {
         let result = await OfflineProjectEditor.run(request(src, dst, [.pan(channel: "Inst 1", value: 5)]), session: session)
         #expect(!result.success)
         #expect(logic.log == ["open", "save", "close"])
-    }
-
-    @Test func ownedProjectReopenedBeforeCommit() async throws {
-        let (dir, scratch) = try Self.tempDir()
-        defer { scratch.remove() }
-        let (src, logic) = try ownedProject(in: dir)
-        var session = logic.session()
-        session.openDocuments = {
-            if logic.open.isEmpty { logic.open = [src.path]; return [] }
-            return logic.open
-        }
-        let result = await OfflineProjectEditor.run(request(src, nil, [.pan(channel: "Inst 1", value: 5)]), session: session)
-        #expect(!result.success)
-        #expect(logic.log.isEmpty)
-        #expect(try OfflineProjectEditor.load(src).bytes == Self.projectBytes())
     }
 
     @Test func wavImportUsesPlannedRecording() async throws {

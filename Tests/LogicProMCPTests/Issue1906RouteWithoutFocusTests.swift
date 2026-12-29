@@ -434,3 +434,45 @@ func issue1906DirectedMuteReadsPressedButton(_ value: String) throws {
     }
     #expect(f.b.allActionCalls.count == (value == "off" ? 1 : 0))
 }
+
+@Test func issue1906ArmKeepsAttemptAndMCURefusal() async throws {
+    let router = ChannelRouter()
+    let refusal = HonestContract.encodeStateC(error: .bankWalkUnverified, hint: "unproven strip")
+    let press = HonestContract.encodeStateB(reason: .readbackUnavailable,
+        extras: ["write_attempted": true, "observed": false, "safe_to_retry": false])
+    await router.register(MockChannel(id: .mcu, notSent: refusal))
+    await router.register(MockChannel(id: .accessibility, failWith: press))
+    let result = await router.route(operation: "track.set_arm", params: ["index": "3", "enabled": "true"])
+    let body = decode(result.message)
+    #expect(!result.isSuccess)
+    #expect(body["state"] as? String == "B")
+    #expect(body["fallback_from_hint"] as? String == "unproven strip")
+    let observed = try #require(body["observed"] as? Bool)
+    #expect(!observed)
+}
+
+@Test func issue1906BackgroundArmPrimesTheHeaderSwitch() throws {
+    let f = ControlSelectionTests().fixture(.single)
+    let b = FakeAXRuntimeBuilder()
+    let button = b.element(900)
+    b.setAttribute(button, "AXValue", 0)
+    let ax = b.makeAXRuntime(attributeValueHandler: { element, key in
+        if key == "AXHelp" { b.setAttribute(element, "primed", 1) }
+        return nil
+    }, setAttributeHandler: nil, performActionHandler: { element, action in
+        if action == "AXPress", b.attributeValue(element, "primed") as? Int == 1 {
+            b.setAttribute(element, "AXValue", 1)
+        }
+        return true
+    })
+    let runtime = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: ax,
+        focusedApplicationPID: { 24600 }, observeHost: { _ in .init(logicVersion: "13.0", logicBuild: "7801") })
+    let ladder = AccessibilityChannel.trackToggleLadder(button: button,
+        buttonName: AXLocalePolicy.trackRecordButton.canonical, index: 0, desired: true,
+        readValue: { false }, runtime: runtime, keyRuntime: .production, processRuntime: f.processRuntime,
+        backgroundOnly: true)
+    let press = try #require(ladder.first)
+    _ = press.actuate({ _ in false })
+    #expect(b.attributeValue(button, "AXValue") as? Int == 1)
+    #expect(b.allActionCalls.count == 1)
+}

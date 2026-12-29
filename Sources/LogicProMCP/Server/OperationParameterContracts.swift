@@ -414,6 +414,16 @@ extension OperationRegistry {
                 "path": .enforced(.string, .string("/tmp/lpm-track.mid")),
                 "allow_temporary_track_rename": .enforced(.boolean, .bool(false)),
             ], required: [["project_ref"], ["target_ref"], ["path"]]),
+            "midi.transform_region": .init(params: [
+                "action": .enforced(.string, .string("preview")),
+                "region_ref": .enforced(.string, .string("rgn_00000000-0000-0000-0000-000000000001")),
+                "plan_ref": .enforced(.string, .string("plan_00000000-0000-0000-0000-000000000001")),
+                "velocity": .enforced(.integer, .int(91)),
+                "semitones": .enforced(.integer, .int(2)),
+                "scale_percent": .enforced(.integer, .int(120)),
+                "pivot": .enforced(.integer, .int(64)),
+                "save_project": .enforced(.boolean, .bool(true)),
+            ], required: [["action"], ["region_ref", "plan_ref"]]),
             "midi.read_region_events": .init(params: [
                 "region_ref": .enforced(.string, .string("rgn_00000000-0000-0000-0000-000000000001")),
                 "sequence_ref": .enforced(.string, .string("seq_00000000-0000-0000-0000-000000000002")),
@@ -427,6 +437,11 @@ extension OperationRegistry {
                                               required: []),
 
             // logic_tracks
+            "tracks.set_color_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("trk_00000000-0000-0000-0000-000000000002")),
+                "project_ref": projectRef, "color": index(73), "expected_before": index(81),
+                "confirmed": .enforced(.boolean, .bool(true)), "save": .enforced(.boolean, .bool(true)),
+            ], required: [["target_ref"], ["color"], ["expected_before"], ["confirmed"], ["save"]]),
             "tracks.select": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "name": .unconstrained("read as text, and not read at all when an index is given", sample: .string("Track 1")),
@@ -682,8 +697,8 @@ extension OperationRegistry {
                 "path": .unconstrained("an absolute .logicx path of a closed project; instead of snapshot_id", sample: .string("/tmp/lpm-1688.logicx")),
                 "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides, with path by OfflineOrganize.parseOptions"),
                 "order": .unconstrained("with path: channel labels in the wanted order"),
-                "steps": .unconstrained("with path: any of name, color, order, stack; all when left out"),
-                "stack_type": .unconstrained("with path: folder (default) or summing"),
+                "steps": .unconstrained("any of name, color, order, stack; all when left out"),
+                "stack_type": .unconstrained("folder (default) or summing"),
             ], required: [["snapshot_id", "path"]]),
             // #1906 phase 3: OfflineProjectEditor.parse checks every edit and refuses before any write.
             "project.offline_read": .init(params: [
@@ -704,7 +719,7 @@ extension OperationRegistry {
                 "source": .unconstrained("an existing absolute .logicx path saved by the current Logic; for mode new, the template (a path or a name in the Project Templates folder)", sample: .string("/tmp/lpm-1906.logicx")),
                 "destination": .unconstrained("a new absolute .logicx path the tool creates; omit only with owned: true",
                                               sample: .string("/tmp/lpm-1906-edited.logicx")),
-                "owned": .unconstrained("true edits source in place after a backup; only a project an earlier offline_edit created",
+                "owned": .unconstrained("true replaces source once a copy with the edit is verified and keeps the previous source as backup; only a project an earlier offline_edit created",
                                         sample: .bool(true)),
                 "edits": .enforced(.array, .array([.object(["field": .string("tempo"), "value": .int(120)])])),
                 "mode": .unconstrained("edit (default), save_as, new, session_repair or organize; checked by OfflineProjectEditor.projectMode",

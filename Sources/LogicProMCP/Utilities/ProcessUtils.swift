@@ -13,9 +13,7 @@ enum ProcessUtils {
         let logicProBundleURL: @Sendable () -> URL?
 
         static let production = Runtime(
-            logicProPID: {
-                ProcessUtils.logicProApp()?.processIdentifier
-            },
+            logicProPID: { ProcessUtils.recentLogicProPID() },
             fallbackLogicProPID: {
                 // #1683: in-process checks only. The old last step ran `osascript` against
                 // System Events, which every caller hit whenever Logic was closed (the idle
@@ -29,6 +27,7 @@ enum ProcessUtils {
                     || ProcessUtils.logicProPIDViaProcessList() != nil
             },
             activateLogicPro: {
+                AXHelpers.trace("activate Logic")
                 guard let app = ProcessUtils.logicProApp() else {
                     return ProcessUtils.activateLogicProViaAppleScript()
                 }
@@ -73,6 +72,19 @@ enum ProcessUtils {
     private static let minimumCPUSampleUptimeSec: TimeInterval = 1.0
     private static let subprocessTimeout: TimeInterval = 1.0
     private static let pidCacheTTL: TimeInterval = 0.5
+    /// One session inspection asks some thousand times which process Logic is, and the application registry
+    /// takes about a millisecond each time (12-28: 3 of 32 s). An answer holds for a quarter of a second while that
+    /// process lives.
+    private static let recentPIDLock = NSLock()
+    nonisolated(unsafe) private static var recentPID: (value: pid_t, until: ContinuousClock.Instant)?
+    static func recentLogicProPID() -> pid_t? {
+        let now = ContinuousClock.now
+        if let held = recentPIDLock.withLock({ recentPID }), held.until > now, pidIsAlive(held.value) { return held.value }
+        let pid = logicProApp()?.processIdentifier
+        recentPIDLock.withLock { recentPID = pid.map { ($0, now + .milliseconds(250)) } }
+        return pid
+    }
+
     private static let pidCacheLock = NSLock()
     nonisolated(unsafe) private static var pidProcessListCache: TimedPIDCache?
 
@@ -129,7 +141,18 @@ enum ProcessUtils {
     }
 
     static func bundleIDForPID(_ pid: pid_t) -> String? {
-        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        if let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier { return id }
+        // The launch services can have no answer about a running application for a moment: Logic was in front and held
+        // the keyboard, and a write was refused because its bundle did not read (13.0.1, three runs). The kernel knows
+        // the executable.
+        var path = [CChar](repeating: 0, count: Int(4 * MAXPATHLEN))
+        guard proc_pidpath(pid, &path, UInt32(path.count)) > 0 else { return nil }
+        return bundleID(ofExecutable: String(cString: path))
+    }
+
+    static func bundleID(ofExecutable path: String) -> String? {
+        let bundle = URL(fileURLWithPath: path).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        return bundle.pathExtension == "app" ? Bundle(url: bundle)?.bundleIdentifier : nil
     }
 
     /// Whether Logic currently owns the keyboard, asked of the window server rather than of
@@ -389,6 +412,13 @@ enum ProcessUtils {
         var logicVersion: String? = nil
         var logicBuild: String? = nil
 
+        var logicMajor: Int? {
+            guard let logicVersion else { return nil }
+            let parts = logicVersion.split(separator: ".", omittingEmptySubsequences: false)
+            guard parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) else { return nil }
+            return parts.first.flatMap { Int($0) }
+        }
+
         enum CodingKeys: String, CodingKey {
             case logicVersion = "logic_version"
             case logicBuild = "logic_build"
@@ -576,23 +606,15 @@ enum ProcessUtils {
     /// unrelated process (live: the poll kept asking a quit Logic for its document for ~50 s on a
     /// machine with heavy process churn), so liveness alone is not identity.
     static func pid(_ pid: pid_t, runsBundle bundleID: String) -> Bool {
-        bundleMatch(pid, bundleID) == true
-    }
-
-    // A live process without readable bundle metadata is neither a mismatch nor a quit.
-    private static func bundleMatch(_ pid: pid_t, _ bundleID: String) -> Bool? {
         guard pidIsAlive(pid) else { return false }
         var buffer = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
-        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return pidIsAlive(pid) ? nil : false }
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return false }
         var url = URL(fileURLWithPath: String(cString: buffer))
         while url.path != "/" {
-            if url.pathExtension == "app" {
-                guard let actual = Bundle(url: url)?.bundleIdentifier, !actual.isEmpty else { break }
-                return actual == bundleID
-            }
+            if url.pathExtension == "app" { return Bundle(url: url)?.bundleIdentifier == bundleID }
             url.deleteLastPathComponent()
         }
-        return pidIsAlive(pid) ? nil : false
+        return false
     }
 
     static func pidIsAlive(_ pid: pid_t) -> Bool {
@@ -603,10 +625,14 @@ enum ProcessUtils {
     /// processes, including two copies of one edition, by their live executable bundles.
     static func runningLogicBundleIDs(
         from processes: String = inProcessProcessList(includeUnresolvedLogic: true),
-        matches: (pid_t, String) -> Bool? = bundleMatch
+        registered: Set<pid_t> = Set(LogicProTarget.knownBundleIDs.flatMap { id in
+            NSRunningApplication.runningApplications(withBundleIdentifier: id).map(\.processIdentifier).filter(pidIsAlive)
+        }),
+        bundleID: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
     ) -> [String]? {
         // Even an idle Mac has processes. A failed enumeration cannot prove Logic is closed.
         guard !processes.isEmpty else { return nil }
+        var unresolved = registered
         let known = LogicProTarget.knownBundleIDs
         var result: [String] = []
         for line in processes.split(whereSeparator: \.isNewline) {
@@ -614,15 +640,19 @@ enum ProcessUtils {
             guard fields.count == 2, let id = pid_t(fields[0]), id > 0,
                   let name = fields[1].split(separator: "/").last,
                   LogicProTarget.isLogicProcessName(String(name)) else { continue }
-            for bundleID in known {
-                guard let match = matches(id, bundleID) else { return nil }
-                if match {
-                    result.append(bundleID)
-                    break
-                }
+            // A fallback process name alone cannot establish the edition. A readable
+            // standalone path, on the other hand, positively excludes an app bundle.
+            guard fields[1].hasPrefix("/") else { return nil }
+            var app = URL(fileURLWithPath: String(fields[1])).deletingLastPathComponent()
+            while app.path != "/", app.pathExtension != "app" { app.deleteLastPathComponent() }
+            guard app.pathExtension == "app" else { continue }
+            guard let bundle = bundleID(app), !bundle.isEmpty else { return nil }
+            if known.contains(bundle) {
+                unresolved.remove(id)
+                result.append(bundle)
             }
         }
-        return result
+        return unresolved.isEmpty ? result : nil
     }
 
     /// `pid executable-path` lines for every process this user can read, like `ps -axo pid=,comm=`.
@@ -633,7 +663,7 @@ enum ProcessUtils {
         let count = pids.withUnsafeMutableBufferPointer {
             proc_listallpids($0.baseAddress, Int32($0.count * MemoryLayout<pid_t>.stride))
         }
-        guard count > 0 else { return "" }
+        guard count > 0, !includeUnresolvedLogic || Int(count) < pids.count else { return "" }
         var path = [CChar](repeating: 0, count: Int(MAXPATHLEN) * 4)
         var lines: [String] = []
         for pid in pids.prefix(Int(count)) where pid > 0 {

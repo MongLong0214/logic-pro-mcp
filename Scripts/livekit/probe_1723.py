@@ -18,7 +18,7 @@ from recipe_runner import FIXTURE, Live, label_matches
 DATA = "Alternatives/000/ProjectData"
 
 
-def saved(path):
+def saved(path, *, event_bytes=False):
     """Track folder object -> (type, parameter) -> (tick, fraction, unrounded word)."""
     data = (path / DATA).read_bytes()
     pos, seq, folders, sequences = 24, None, set(), {}
@@ -44,7 +44,7 @@ def saved(path):
                     break
                 reference = root and kind == 0x20
                 if 0x50 <= kind & 255 <= 0x5f:
-                    lanes.setdefault((kind, number), []).append((tick, fraction, value))
+                    lanes.setdefault((kind, number), []).append(payload[i:i+16] if event_bytes else (tick, fraction, value))
             if len(header) >= 18:
                 n = struct.unpack_from("<H", header, 16)[0]
                 offset = 222 + n + n % 2
@@ -396,6 +396,18 @@ def verify_lane(lane, words, controls, expected):
             raise ValueError(f"offline_read {point} vs saved {tick, fraction, raw} AX {db/10} dB")
 
 
+def check_trim_bytes(before, after, objects, gain, mask):
+    expected = {obj: dict(lanes) for obj, lanes in before.items()}
+    for obj in objects:
+        original, actual = before[obj][gain], after[obj][gain]
+        if len(original) != len(mask) or len(actual) != len(mask):
+            raise ValueError(f"unexpected Gain event count on {obj}")
+        expected[obj][gain] = [a[:8] + b[8:12] + a[12:] if active else a
+                               for a, b, active in zip(original, actual, mask)]
+    if after != expected:
+        raise ValueError("automation outside the requested Gain value words changed")
+
+
 def measure(it, passed):
     channels = ["Audio 1", "Audio 2"]
     markers = it.call("project.offline_read", {"path": str(it.copy)})[0]["project"]["markers"]
@@ -434,6 +446,7 @@ def measure(it, passed):
     base, _ = edit(it, source, "Lanes", edits)
     objects = [88, 92]
     old = saved(base)
+    original = saved(base, event_bytes=True)
     for obj, order in zip(objects, indexes):
         if (0x52, 0) not in old[obj] or old[obj][gain] != [(t, 0, lane[j][2]) for t, j in zip(ticks, order)]:
             raise ValueError(f"unexpected seed {old[obj]}")
@@ -465,12 +478,10 @@ def measure(it, passed):
             if len(actual) != len(ticks) or any(a[:2] != b[:2] or (a != b) != active
                                                 for a, b, active in zip(actual, old[obj][gain], mask)):
                 raise ValueError(f"{mode} {obj} {actual}")
-            changed[obj][gain] = old[obj][gain]
-        if changed != old:
-            raise ValueError("unrelated automation changed")
+        check_trim_bytes(original, saved(path, event_bytes=True), objects, gain, mask)
         passed.append(mode)
         restored, _ = edit(it, path, mode + "-inverse", reply["inverse_edits"])
-        if saved(restored) != old:
+        if saved(restored, event_bytes=True) != original:
             raise ValueError("inverse changed raw points")
         verify(restored, levels)
         passed.append(mode + "-inverse")

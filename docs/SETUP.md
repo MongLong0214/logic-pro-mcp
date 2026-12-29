@@ -1,6 +1,6 @@
 # Setup
 
-Minimal install and Logic Pro integration guide for Logic Pro MCP v3.23.0.
+Minimal install and Logic Pro integration guide for Logic Pro MCP v3.23.2.
 
 ## Requirements
 
@@ -30,8 +30,8 @@ swift build -c release
 Pinned shell installer:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.23.0/Scripts/install.sh -o install.sh
-# inspect install.sh, then copy the archive pin from the v3.23.0 release:
+curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.23.2/Scripts/install.sh -o install.sh
+# inspect install.sh, then copy the archive pin from the v3.23.2 release:
 LOGIC_PRO_MCP_SHA256=<sha256 for LogicProMCP-macOS-universal.tar.gz entry> bash install.sh
 ```
 
@@ -357,7 +357,7 @@ No supported Logic Pro installation (desktop or Creator Studio) is a terminal un
 
 <a id="doctor-logicversion-support"></a>
 ### `logic.version_support`
-A detected Logic Pro version below the 12.0.1 support floor is a terminal unavailable state: the check preserves the measured version without requesting a version change or adding a continuation to `fix_plan`. Logic Pro 13.0 is the latest validated target; other versions at or above the floor remain informational warnings.
+A detected Logic Pro version below the 12.0.1 support floor is a terminal unavailable state: the check preserves the measured version without requesting a version change or adding a continuation to `fix_plan`. Logic Pro 13.0.1 is the latest validated target; other versions at or above the floor remain informational warnings.
 
 <a id="doctor-logicblocking-dialog"></a>
 ### `logic.blocking_dialog`

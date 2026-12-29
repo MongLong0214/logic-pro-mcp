@@ -5,6 +5,7 @@ from hashlib import sha256
 import io
 import os
 from pathlib import Path
+import shutil
 import sys
 
 import mido
@@ -77,10 +78,12 @@ def fixture(folder):
     sf.write(full, mix, rate, subtype="FLOAT")
     frozen = {p: digest(p) for p in [full, *paths.values(), folder / "Supplied.mid"]}
 
-    def recover(data, base):
+    def recover(data, base, *, missing=False):
         tool = os.environ.get("SCORE_IO", str(Path.home()/".hermes/cache/logic-cto/ci-venv/score-io"))
-        result = align_project(data, base, sf.read(full)[0],
-                               {name: sf.read(path)[0] for name, path in paths.items()}, rate, tool)
+        parts = {name: sf.read(path)[0] for name, path in paths.items()}
+        if missing:
+            parts[lines[1].region][:round(clock.seconds(tones[0][1])*rate)] = 0
+        result = align_project(data, base, sf.read(full)[0], parts, rate, tool)
         require(all(digest(p) == value for p, value in frozen.items()), "input_changed")
         return result
 
@@ -140,9 +143,60 @@ def populate(s, score, root):
     return s.package, setup, headers
 
 
+def check_attacks(score, raw, plan):
+    """Use the generator's ticks and sample positions, independent of the recovered clock."""
+    song = mido.MidiFile(file=io.BytesIO(raw))
+    expected = {}
+    for line in score.lines:
+        lanes = [(i, lane) for i, lane in enumerate(song.tracks) if lane.name == line.region]
+        require(len(lanes) == 1, "ambiguous_fixture")
+        slot, lane = lanes[0]
+        attacks = [(i, msg) for i, msg in enumerate(lane) if msg.type == "note_on" and msg.velocity]
+        require(len(attacks) == len(line.rows), "attack_count")
+        for (i, msg), (start, end, pitch, velocity) in zip(attacks, line.rows):
+            frame = round(score.clock.seconds(start)*48000)
+            expected[f"{slot}/{i}"] = (slot, line.region, line.region, pitch, velocity, msg.channel+1,
+                                       start*song.ticks_per_beat, end*song.ticks_per_beat, frame, frame)
+    actual = {uid: (n["slot"], n["region"], n["part"], n["key"], n["velocity"], n["channel"],
+                    n["start"]*960, n["end"]*960, n["start_frame"], n.get("attack_frame"))
+              for uid, n in plan["voices"].items()}
+    require(actual == expected, "attack_assignment")
+
+
+def check_coverage(score, before, base, recover, plan):
+    from Scripts.score_performance import InvalidScore
+    require(plan["complete"] and not plan["diagnostics"], "coverage_incomplete")
+    check_attacks(score, before, plan)
+    try:
+        recover(before, base, missing=True)
+    except InvalidScore as error:
+        if error.code != "missing_attack" or error.detail.get("part") != score.lines[1].region:
+            raise
+    else:
+        raise ValueError("missing_attack_accepted")
+
+
+def placed(row):
+    """A row of the marker list up to the name: the position and the name."""
+    return row[:next(i for i, cell in enumerate(row) if cell[0] == "AXCell" and len(cell) > 1) + 1]
+
+
+def marker_ticks(raw):
+    """Where the markers stand in a MIDI file Logic exported."""
+    found = []
+    for track in mido.MidiFile(file=io.BytesIO(raw)).tracks:
+        tick = 0
+        for event in track:
+            tick += event.time
+            if event.type == "marker":
+                found.append((tick, event.text))
+    return sorted(found)
+
+
 def alignment(s, live, folder, score, recover, passed):
     from Scripts.score_project import populated as project, package
     from Scripts.score_rebuild import locales
+    s.trace("create populated fixture")
     source, setup, headers = populate(s, score, s.root)
     sealed = package.fingerprint(source)
     s.created = False
@@ -157,6 +211,7 @@ def alignment(s, live, folder, score, recover, passed):
                 all(any(n in cell for cell in row) for row, (_, n) in zip(markers, score.markers)), "missing_marker")
         base = project.observed(s, source, copy, before,
                                 {l.region: "noise" if l.role == "effects" else "tonal" for l in score.lines})
+        s.trace("recover clock", baseline=base)
         aligned, plan = recover(before, base)
         publish(folder/"Recovered.mid", aligned)
         timeline = plan["timeline"]
@@ -164,10 +219,11 @@ def alignment(s, live, folder, score, recover, passed):
                 timeline["meters"] == [["0", 4, 4], ["8", 6, 8]] and
                 timeline["evidence"]["downbeat_errors"] == [0]*5 and
                 max(timeline["evidence"]["beat_errors"]) == 0, "grid_changed")
+        s.trace("grid recovered", timeline=timeline)
         put_json(folder/"grid.json", timeline)
         passed.add("audio-grid")
-        require(plan["complete"] and not plan["diagnostics"] and
-                len(plan["voices"]) == sum(len(l.rows) for l in score.lines), "coverage_incomplete")
+        check_coverage(score, before, base, recover, plan)
+        s.trace("coverage", voices=len(plan["voices"]))
         passed.add("coverage")
         output = copy.with_name("Aligned.logicx")
         clock = s.root/"Conductor.mid"
@@ -188,11 +244,22 @@ def alignment(s, live, folder, score, recover, passed):
         report = trip.aligned_export(aligned, plan, after, titles=titles)
         require(trip.events(after)[1] == [(0, 500000), (3840, 600000)], "wrong_transition")
         require(midi._in_force(trip.events(after)[2]) == [(0, 4, 4), (3840, 6, 8)], "wrong_meter_tick")
-        require(locales.read_headers(s) == headers and locales.positions(s) == markers, "layout_changed")
+        now = locales.read_headers(s), locales.positions(s)
+        s.trace("layout", headers=headers, headers_now=now[0], markers=markers, markers_now=now[1])
+        require(now[0] == headers, "headers_changed")
+        # The last cell is the length up to the next marker or the end, in bars: three bars of 4/4 are four of 6/8.
+        require([placed(row) for row in now[1]] == [placed(row) for row in markers]
+                and marker_ticks(after) == marker_ticks(before) != [], "markers_changed")
+        markers = now[1]
         s.close()
+        saved = s.music_reader(output)
+        original = s.binding_copy.music
+        require(saved["routing"] == original["routing"], "routing_changed")
+        require(saved["effects"] == original["effects"], "effects_changed")
+        s.trace("saved routing verified", routing=saved["routing"])
         put_json(folder/"aligned.json", {k: v for k, v in report.items() if k != "alignment"})
-        passed.add("reopened-events")
-        return source, sealed, output, aligned, plan, headers, markers
+    passed.add("reopened-events")
+    return source, sealed, output, aligned, plan, headers, markers
 
 
 def cleanup(s):
@@ -212,6 +279,14 @@ def cleanup(s):
     require(not s.own and not s.windows() and not s.policy and not s.output and not s.collection, "cleanup_unverified")
 
 
+def restore(s):
+    try:
+        s.trace("restore preferences and close owned document")
+    finally:
+        cleanup(s)
+    s.trace("restored")
+
+
 def remove_recovered(tmp, passed):
     require("originals-and-restoration" in passed and not any((tmp/"Preferences").glob("*")),
             "recovery_pending")
@@ -219,6 +294,40 @@ def remove_recovered(tmp, passed):
         (tmp/"Preferences").rmdir()
     if not any(tmp.iterdir()):
         tmp.rmdir()
+
+
+def music_readback(live, path):
+    """Match arrangement events and their placements, ignoring only serialization identifiers."""
+    from session_build import routes_on_disk
+    from probe_1906 import sequences
+    reply, refused = live.call("project.offline_read", {"path": str(path)})
+    require(not refused and reply.get("success") is True and reply.get("path") == str(path),
+            "project_not_readable")
+    state = reply["project"]
+    fields = ("channels", "regions", "midi_regions", "markers", "tempo_map", "time_signatures", "automation")
+    require(all(isinstance(state.get(k), list) for k in fields) and state["channels"] and state["regions"]
+            and all(r["kind"] == "midi" and isinstance(r.get("events"), list)
+                    for r in state["regions"]), "incomplete_project")
+    regions = [{k: v for k, v in r.items() if k not in ("index", "slot")} for r in state["regions"]]
+    parts = [(r["region"], r["notes"], [{k: v for k,v in p.items() if k != "container"}
+              for p in r["placements"]]) for r in state["midi_regions"]]
+    from project_edits import effects
+    routes = routes_on_disk(path, by_owner=True)
+    require(routes[0] and "unknown" not in routes[0].values(), "unresolved_routing")
+    return dict(regions=regions, parts=parts, routing=routes, sequences=sequences(path),
+                effects=effects(path, by_owner=True),
+                **{k: state[k] for k in fields if k not in ("regions", "midi_regions")})
+
+
+def outcomes(points, passed, failures):
+    stopped = next(iter(failures), "incomplete run")
+    for point in points:
+        if point in failures:
+            yield f"FAIL {point} {failures[point]}"
+        elif point in passed:
+            yield f"PASS {point}"
+        else:
+            yield f"FAIL {point} not run, because {stopped} failed"
 
 
 def run(points=(), continuation=None):
@@ -233,19 +342,47 @@ def run(points=(), continuation=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--limit", type=int, default=520, help="seconds for all points")
     args = parser.parse_args()
     points = ("audio-grid", "coverage", "reopened-events", *points, "originals-and-restoration")
+    from Scripts.score_rebuild.logic import failure
+    failures = {}
     passed = set()
-    reason = "incomplete"
+    live = None
+    record_error = None
+    out = args.out.resolve()
+    def pending():
+        return next((p for p in points if p not in passed), points[-1])
+
     def timeout(*_):
         raise TimeoutError("probe_timeout")
 
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(520)
+    signal.alarm(args.limit)
     try:
-        out = args.out.resolve()
         out.mkdir(mode=0o700, parents=True, exist_ok=False)
-        tmp = private_dir(out/"Stages")
+        class ProbeLive(Live):
+            def note(self, **row):
+                nonlocal record_error
+                if record_error is None:
+                    try:
+                        super().note(**row)
+                    except TimeoutError:
+                        raise
+                    except OSError as error:
+                        record_error = failure(error)
+                        print(record_error, file=sys.stderr)
+        live = ProbeLive(args.binary, out, False)
+        live.note(step="prepare shared fixture", points=points)
+        # The open panel's path bar gives the last folder of a deep path no width, and the pipeline aims at that one:
+        # 18 levels below out were too deep (13.0.1). The working folder of the last run of this probe is replaced.
+        base = Path.home()/"lpm-stages"
+        base.mkdir(exist_ok=True)
+        stages = base/Path(sys.argv[0]).stem.removeprefix("probe_")
+        if stages.exists():
+            shutil.rmtree(stages)
+        tmp = private_dir(stages)
+        (out/"Stages").symlink_to(tmp)
         with (out/"probe.log").open("w") as log, \
                 contextlib.redirect_stdout(log):
             folder = private_dir(Path(tmp)/"Build"/"Fixture")
@@ -254,27 +391,41 @@ def run(points=(), continuation=None):
             put_json(folder/"Score/performance.json", dict(score=value, measurements=dict(performance=key(value))))
             put_json(folder/"settings.json", runner.revision())
             put_json(folder/"request.json", dict(project="Probe - Instrumental Rebuild v01"))
-            live = Live(args.binary, out, False)
 
             def work(s, build, kind, base, path, hashes):
                 s.root = path.parent
+                s.record_step = lambda **row: live.note(point=getattr(s, "probe_point", pending()), **row)
+                s.music_reader = lambda path: music_readback(live, path)
                 try:
+                    s.trace("start server", binary=args.binary)
                     live.start()
                     result = alignment(s, live, folder, score, recover, passed)
                     source, sealed, *binding = result
                     if continuation:
                         continuation(s, live, folder, hashes, passed, *binding)
+                    s.probe_point = "originals-and-restoration"
                     from Scripts.score_project.package import fingerprint
                     require(sealed == fingerprint(source) and (folder/"Supplied.mid").read_bytes() == raw and
                             digest(s.src) == s.meta["digest"], "original_changed")
                 except Exception as error:
-                    print("stage failed", type(error).__name__, str(error), flush=True)
+                    failures[getattr(s, "probe_point", pending())] = failure(error)
+                    s.trace_failure("stage failed", error)
+                    print("stage failed", failure(error), flush=True)
                     raise
                 finally:
                     signal.alarm(70)
+                    s.probe_point = "originals-and-restoration"
                     try:
-                        cleanup(s)
+                        restore(s)
+                        if getattr(s, "trace_error", None):
+                            raise RuntimeError(s.trace_error)
+                    except Exception as error:
+                        failures.setdefault(s.probe_point, failure(error))
+                        s.trace_failure("cleanup", error)
+                        if len(failures) == 1:
+                            raise
                     finally:
+                        s.record_step = None
                         if getattr(s, "cold_ax", None):
                             s.cold_ax.close()
                         if live.server:
@@ -284,7 +435,6 @@ def run(points=(), continuation=None):
                             except subprocess.TimeoutExpired:
                                 live.server.kill()
                                 live.server.wait(5)
-                        live.record.close()
                 passed.add("originals-and-restoration")
 
             live_revisions.session(folder, work)
@@ -293,12 +443,26 @@ def run(points=(), continuation=None):
                     publish(out/name, (folder/name).read_bytes())
         remove_recovered(tmp, passed)
     except Exception as error:
-        reason = type(error).__name__ + " " + " ".join(str(error).split())[:512]
-        passed.discard("originals-and-restoration")
+        if not failures:
+            failures[pending()] = failure(error)
+        passed.difference_update(failures)
     finally:
         signal.alarm(0)
-    for point in points:
-        print("PASS", point) if point in passed else print("FAIL", point, reason)
+    if record_error:
+        failures.setdefault(points[-1], record_error)
+    for point, line in zip(points, outcomes(points, passed, failures)):
+        if live:
+            live.note(point=point, result=line)
+    if live:
+        try:
+            live.record.close()
+        except OSError as error:
+            record_error = failure(error)
+    if record_error:
+        failures.setdefault(points[-1], record_error)
+        passed.discard(points[-1])
+    for line in outcomes(points, passed, failures):
+        print(line)
     count = sum(p in passed for p in points)
     print(f"RESULT {count}/{len(points)}")
     return int(count != len(points))

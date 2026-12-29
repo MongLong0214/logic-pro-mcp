@@ -17,6 +17,23 @@ struct PianoRollTransformTests {
         ])
     }
 
+    @Test func velocityControlUsesMeasuredLogicUnits() {
+        func value(_ raw: Int64, _ from: UInt8, _ to: UInt8, pitch: Bool = false) -> Int64? {
+            EventListReadbackCollector.controlValue(from: NSNumber(value: raw), value: from, to: to, pitch: pitch)?.int64Value
+        }
+        // #302 four-velocity record_sequence and independent slider census: each reads as its own velocity.
+        let measured: [UInt8: Int64] = [1: 33_554_432, 64: 2_147_483_648, 100: 3_374_579_712, 127: 4_294_901_760]
+        for (byte, raw) in measured { #expect(value(raw, byte, byte) == raw) }
+        // #303, 13.0.1, 2026-12-28: 91 and 92 reached from 100 keep the lower bits of 100.
+        #expect(value(3_374_579_712, 100, 91) == 3_072_589_824)
+        #expect(value(3_072_589_824, 91, 92) == 3_106_144_256)
+        #expect(value(3_072_589_824, 91, 100) == 3_374_579_712)
+        for byte in UInt8(1)...127 { #expect(value(3_374_579_712, 100, byte).map { $0 >> 25 } == Int64(byte)) }
+        // A control in other units is not guessed at.
+        #expect(value(100, 100, 91) == nil && value(3_072_589_824, 92, 91) == nil)
+        #expect(value(60, 60, 61, pitch: true) == 61 && value(60, 61, 62, pitch: true) == nil)
+    }
+
     @Test func setVelocityClampsToMidiRange() {
         let notes = [note(pitch: 60, velocity: 40), note(pitch: 64, velocity: 100)]
 
@@ -1035,5 +1052,155 @@ struct PianoRollTransformTests {
             velocity: velocity,
             channel: channel
         )
+    }
+}
+
+#if FAULT_TEST_SEAM
+extension PianoRollTransformTests {
+    @Test func committedEditChecksEntirePopulationAndExactOperation() throws {
+        let a = note(pitch: 60, velocity: 80)
+        let b = note(pitch: 60, velocity: 91)
+        let c = note(pitch: 62, velocity: 70)
+        let before = snapshot(notes: [a, a, c])
+        let edit = try #require(NoteEdit(snapshot: before, index: 1, request: .velocity(91)))
+        let other = try #require(NoteEdit(snapshot: before, index: 0, request: .velocity(91)))
+        let proof = CommittedNoteEdit.testing(edit)
+        let after = snapshot(notes: [c, b, a])
+        #expect(verifyTransform(plan: edit.plan, observedAfter: after, expected: proof) == .stateA)
+        #expect(verifyTransform(plan: other.plan, observedAfter: after, expected: proof) != .stateA)
+        for wrong in [snapshot(notes: [a, b]), snapshot(notes: [b, b, c]),
+                      snapshot(notes: [a, b, note(pitch: 62, velocity: 71)]),
+                      snapshot(region: region(index: 1), notes: after.notes),
+                      snapshot(generation: 2, notes: after.notes), snapshot(complete: false)] {
+            #expect(verifyTransform(plan: edit.plan, observedAfter: wrong, expected: proof) != .stateA)
+        }
+    }
+
+    @Test func selectiveVelocityInversePreservesOtherEditsAndRefusesCollisions() throws {
+        let a = note(pitch: 60, velocity: 80)
+        let b = note(pitch: 60, velocity: 91)
+        let c = note(pitch: 62, velocity: 70)
+        let user = note(pitch: 62, velocity: 71)
+        let before = snapshot(notes: [a,a,c])
+        let edit = try #require(NoteEdit(snapshot: before, index: 1, request: .velocity(91)))
+        #expect(edit.occurrence == 2)
+        #expect(edit.expected == [a,b,c])
+        let inverse = try #require(edit.inverse(on: snapshot(notes: [b,user,a])))
+        #expect(inverse.expected == [a,user,a])
+        #expect(edit.inverse(on: snapshot(notes: [b,b,a])) == nil)
+        #expect(edit.inverse(on: snapshot(generation: 2, notes: [b,user,a])) == nil)
+        #expect(edit.inverse(on: before) == nil)
+        #expect(NoteEdit(snapshot: snapshot(notes: [a,b]), index: 0, request: .velocity(91)) == nil)
+        #expect(NoteEdit(snapshot: before, index: 1, request: .velocity(0)) == nil)
+        #expect(NoteEdit(snapshot: before, index: 1, request: .velocity(80)) == nil)
+        #expect(NoteEdit(snapshot: before, index: 1, request: .velocity(128)) == nil)
+        #expect(NoteEdit(snapshot: before, index: 3, request: .velocity(91)) == nil)
+    }
+
+    @Test func scalarEditsHaveIndependentRangeAndRoundingChecks() throws {
+        let before = snapshot(notes: [note(pitch: 60, velocity: 81)])
+        #expect(NoteEdit(snapshot: before, index: 0, request: .scale(percent: 150, pivot: 64))?.expected
+                == [note(pitch: 60, velocity: 90)])
+        #expect(NoteEdit(snapshot: before, index: 0, request: .transpose(12))?.expected
+                == [note(pitch: 72, velocity: 81)])
+        #expect(NoteEdit(snapshot: before, index: 0, request: .transpose(70)) == nil)
+        #expect(NoteEdit(snapshot: before, index: 0, request: .scale(percent: 300, pivot: 0)) == nil)
+    }
+}
+#endif
+
+extension PianoRollTransformTests {
+    @Test func unissuedEditReferencesCannotTouchLogic() async throws {
+        let cache = StateCache()
+        await cache.updateProject(ProjectInfo(name: "Song", filePath: "/Users/x/Song.logicx"))
+        let preview = await MIDIDispatcher.handle(command: "transform_region",
+            params: ["action": .string("preview"), "region_ref": .string("unknown"), "velocity": .int(91)],
+            router: ChannelRouter(), cache: cache)
+        let body = try #require(sharedJSONObject(sharedToolText(preview)))
+        #expect(body["phase"] as? String == "stale_region_ref")
+        let previewAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!previewAttempted)
+        for action in ["apply", "compensate"] {
+            let result = await MIDIDispatcher.handle(command: "transform_region",
+                params: ["action": .string(action), "plan_ref": .string("unknown"), "save_project": .bool(true)],
+                router: ChannelRouter(), cache: cache)
+            let rejected = try #require(sharedJSONObject(sharedToolText(result)))
+            #expect(rejected["phase"] as? String == "stale_plan")
+            let attempted = try #require(rejected["write_attempted"] as? Bool)
+            #expect(!attempted)
+        }
+    }
+}
+
+#if FAULT_TEST_SEAM
+extension PianoRollTransformTests {
+    @Test func movedVelocityIsNotAnOwnedInverse() throws {
+        let source = note(pitch: 60, velocity: 80)
+        let peer = note(pitch: 60, velocity: 70)
+        let edit = try #require(NoteEdit(snapshot: snapshot(notes: [source, peer]), index: 0, request: .velocity(91)))
+        let swapped = snapshot(notes: [note(pitch: 60, velocity: 75), note(pitch: 60, velocity: 91)])
+        #expect(edit.inverse(on: swapped) == nil)
+        #expect(!LiveNoteTransform.ownsChange(submitted: false, witnessed: true, sameRow: true))
+        #expect(!LiveNoteTransform.ownsChange(submitted: true, witnessed: false, sameRow: true))
+        #expect(!LiveNoteTransform.ownsChange(submitted: true, witnessed: true, sameRow: false))
+    }
+
+    @Test func exactPercentageRoundsHalfUp() throws {
+        let edit = try #require(NoteEdit(snapshot: snapshot(notes: [note(pitch: 60, velocity: 50)]),
+                                        index: 0, request: .scale(percent: 57, pivot: 0)))
+        #expect(edit.change.after.velocity == 29)
+    }
+}
+#endif
+
+/// Logic moves a number of the Event List by one step per write (13.0.1): 100 stood at 99 after a write of 91.
+@Suite("#303: a note edit reaches its value step by step")
+struct EventListStepwiseWriteTests {
+    @Test(arguments: [(100, 91, 91, 9), (91, 100, 100, 9), (100, 99, 99, 1), (127, 1, 1, 126)])
+    func repeatedWritesArrive(from: Int, to wanted: Int, ends: Int, writes expected: Int) {
+        var value = Int64(from), writes = 0
+        let taken = EventListReadbackCollector.stepToward(Int64(wanted), read: { value }, write: {
+            writes += 1
+            value += (Int64(wanted) - value).signum()
+            return true
+        }, pause: {})
+        #expect(taken && value == Int64(ends) && writes == expected)
+    }
+
+    @Test("a value that lands at once needs one write; one that stands still or goes away is not chased")
+    func stopsWhenNothingComesNearer() {
+        var value: Int64 = 100, writes = 0
+        func run(_ step: @escaping () -> Void) -> Bool {
+            (value, writes) = (100, 0)
+            return EventListReadbackCollector.stepToward(91, read: { value }, write: { writes += 1; step(); return true }, pause: {})
+        }
+        #expect(run { value = 91 } && writes == 1)
+        #expect(run {} && writes == 1 && value == 100)
+        #expect(run { value += 1 } && writes == 1)
+        #expect(!EventListReadbackCollector.stepToward(91, read: { 100 }, write: { false }, pause: {}))
+    }
+
+    @Test("a cancelled edit writes no further step")
+    func cancelledEditStops() {
+        var value: Int64 = 100, writes = 0
+        _ = EventListReadbackCollector.stepToward(91, read: { value }, write: { writes += 1; value -= 1; return true },
+                                                  pause: {}, stopped: { writes == 3 })
+        #expect(writes == 3 && value == 97)
+    }
+}
+
+@Suite("#303: which row an undo may take")
+struct EventListRowIdentityTests {
+    @Test("a list drawn anew is judged by its notes; a single replaced row is refused")
+    func rebuiltListOrReplacedRow() {
+        let ax = FakeAXRuntimeBuilder()
+        let old = (1...3).map { ax.element($0) }, new = (11...13).map { ax.element($0) }
+        typealias Cell = EventListReadbackCollector.EditCell
+        #expect(Cell.sameRow(old[1], among: old, as: old[1], among: old))
+        // Another note was put in before it: the same row, further down.
+        #expect(Cell.sameRow(old[1], among: old, as: old[1], among: [old[0], new[0], old[1], old[2]]))
+        #expect(Cell.sameRow(old[1], among: old, as: new[1], among: new))
+        #expect(!Cell.sameRow(old[1], among: old, as: new[1], among: [old[0], new[1], old[2]]))
+        #expect(!Cell.sameRow(old[1], among: old, as: old[0], among: old))
     }
 }

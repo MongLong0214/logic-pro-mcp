@@ -239,6 +239,7 @@ actor MCUChannel: Channel {
     private let feedbackParser: MCUFeedbackParser
     private let axReadback: AXReadback?
     private static let selectionUnreadReason = "AX could not establish the previous track selection for restoration."
+    private let selectBinding: (@Sendable (Int) async -> SelectBinding?)?
     private let stripNames: @Sendable () -> [Int: String]?
     /// Whether an automation press is followed by reads of Logic's modal set (#1077).
     nonisolated var observesModalAfterAutomationPress: Bool { axReadback?.reconcileModal != nil }
@@ -255,6 +256,15 @@ actor MCUChannel: Channel {
     private var motors: [Int: (raw: Int, at: ContinuousClock.Instant)] = [:]
     private var rings: [Int: MCUProtocol.VPotLEDState] = [:]
     private var selectedStrips = Set<Int>()
+    private var selectLights = Array(repeating: UInt64(0), count: 8)
+    private var zoomLit = false
+    // The two assignment digits, left first, as Logic sent them (CC 75 and 74).
+    private var assignment: [String?] = [nil, nil]
+    private var assignmentWrites: UInt64 = 0
+    private var assignmentDigits: String? {
+        guard let left = assignment[0], let right = assignment[1] else { return nil }
+        return left + right
+    }
     private var panAssigned = false
     private var flipped: Bool?
     private(set) var timeDisplay = MCUTimeDisplay()
@@ -304,14 +314,21 @@ actor MCUChannel: Channel {
         cache: StateCache,
         axReadback: AXReadback? = nil,
         stripNames: @escaping @Sendable () -> [Int: String]? = { nil },
+        selectBinding: (@Sendable (Int) async -> SelectBinding?)? = nil,
         pluginTarget: @escaping @Sendable (Int, String, Int) -> PluginTarget? = PluginTarget.live,
+        // Scrolls Logic's Mixer, so only the server passes the live one.
+        drawMixer: @escaping @Sendable (String) async -> AccessibilityChannel.MixerDraw? = { _ in nil },
+        mixerOrigin: @escaping @Sendable () -> [Double]? = { nil },
         mmcSend: (@Sendable ([UInt8]) async -> Bool)? = nil,
         sleep: @escaping @Sendable (Duration) async -> Void = { duration in
             try? await Task.sleep(for: duration)
         }
     ) {
+        self.selectBinding = selectBinding
         self.stripNames = stripNames
         self.pluginTarget = pluginTarget
+        self.drawMixer = drawMixer
+        self.mixerOrigin = mixerOrigin
         self.mmcSend = mmcSend
         self.transport = transport
         self.cache = cache
@@ -591,6 +608,11 @@ actor MCUChannel: Channel {
 
     private func receiveFeedback(_ event: MIDIFeedback.Event, from source: MCUFeedbackIngress? = nil) async {
         if let source, source !== feedbackIngress { return }
+        #if FAULT_TEST_SEAM
+        if captureLCD, case .controlChange(_, let cc, let value) = event, (0x4A...0x4B).contains(cc) {
+            FileHandle.standardError.write(Data("DISPLAY862 \(cc) \(value)\n".utf8))
+        }
+        #endif
         if case .sysEx(let bytes) = event {
             #if FAULT_TEST_SEAM
             if captureLCD, bytes.starts(with: MCUProtocol.sysExHeader + [0x12]) {
@@ -613,6 +635,11 @@ actor MCUChannel: Channel {
     @discardableResult
     private func sendCommand(_ bytes: [UInt8]) async -> Bool {
         guard OperationTraceContext.admitPhysicalEffect() else { return false }
+        #if FAULT_TEST_SEAM
+        if captureLCD, bytes.count == 3, bytes[0] == 0xB0, (0x10...0x17).contains(bytes[1]) {
+            FileHandle.standardError.write(Data("TURN862\n".utf8))
+        }
+        #endif
         await transport.send(bytes)
         return true
     }
@@ -672,7 +699,7 @@ actor MCUChannel: Channel {
             else if let runtime = ControlSelection.selectRuntime { ControlSelection.regions?.capture(runtime) }
         }
         #if FAULT_TEST_SEAM
-        if captureLCD, function == .bankRight || function == .assignPan || function == .assignPlugin {
+        if captureLCD, function == .bankRight || function == .assignPan || function == .assignEQ || function == .cursorLeft || function == .cursorRight || function == .select {
             FileHandle.standardError.write(Data("TX862 \(function.rawValue)\n".utf8))
         }
         #endif
@@ -743,6 +770,234 @@ actor MCUChannel: Channel {
         return await executeStripButtonSet(function, operation: operation, track: track, enabled: enabled)
     }
 
+    struct Membership: Equatable, Sendable {
+        let headers: [Int]
+        let strips: [Int]
+        var single: Int? { headers.count == 1 ? headers.first : nil }
+    }
+
+    struct SelectBinding: Sendable {
+        let position: Int
+        let names: [Int: String]
+        let before: Membership
+        let read: @Sendable () -> Membership?
+        let restore: @Sendable (Membership) -> Void
+
+        var proven = true
+        var modifiersReleased: @Sendable () -> Bool = { true }
+
+        static func address(_ track: Int, headers: [String], strips: [String], before: Membership) -> Int? {
+            guard let selected = before.headers.first, let child = before.strips.first,
+                  let pairs = AccessibilityChannel.HeldSelectionAssociation.reportMatches(
+                    headers: headers, strips: strips, mode: "tracks", selected: selected, child: child),
+                  before.headers.count == before.strips.count,
+                  before.headers.compactMap({ pairs[$0] }).sorted() == before.strips,
+                  let position = pairs[track], pairs.values.filter({ $0 == position }).count == 1 else { return nil }
+            return position
+        }
+
+        // Keep the physical rail and the document across the bank walk. Logic can
+        // rebuild Mixer children on Select, so renew only in the same complete order.
+        private struct Held: @unchecked Sendable {
+            let runtime: AXLogicProElements.Runtime
+            let rail: AccessibilityChannel.ToggleSelection
+            let mixer: ControlSelection.Mixer
+            let labels: [String]
+            let headers: [String]
+
+            static func names(_ mixer: ControlSelection.Mixer, runtime: AXLogicProElements.Runtime) -> [String]? {
+                var result = [String]()
+                for (i, strip) in mixer.strips.enumerated() {
+                    if let name = AXPluginInstanceIdentity.stripName(strip, runtime: runtime.ax), !name.isEmpty {
+                        result.append(name)
+                    } else if i != mixer.strips.count - 1 || !AXLogicProElements.isMasterStrip(strip, runtime: runtime.ax) {
+                        return nil
+                    }
+                }
+                return result
+            }
+
+            func current() -> (Membership, ControlSelection.Mixer)? {
+                guard let now = ControlSelection.Mixer.read(runtime),
+                      CFEqual(mixer.window, now.window), CFEqual(mixer.owner, now.owner),
+                      now.document == mixer.document, now.strips.count == mixer.strips.count,
+                      let names = Self.names(now, runtime: runtime) else { return nil }
+                let tracks = rail.headers.compactMap { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
+                guard tracks.elementsEqual(headers, by: { $0.utf8.elementsEqual($1.utf8) }),
+                      names.elementsEqual(labels, by: { $0.utf8.elementsEqual($1.utf8) }),
+                      labels.indices.allSatisfy({ i in
+                          CFEqual(now.strips[i], mixer.strips[i]) || labels.firstIndex(of: labels[i]) == labels.lastIndex(of: labels[i])
+                      }),
+                      let flags = rail.current(runtime: runtime),
+                      case .success(.elements(let children)) = AXHelpers.getAXUIElementArrayRead(
+                        now.owner, kAXSelectedChildrenAttribute as String, runtime: runtime.ax),
+                      children.count == now.selected.count,
+                      now.selected.allSatisfy({ i in children.contains(where: { CFEqual($0, now.strips[i]) }) })
+                else { return nil }
+                return (Membership(headers: flags.indices.filter { flags[$0] }, strips: now.selected), now)
+            }
+        }
+
+        static func live(_ track: Int) async -> SelectBinding? {
+            let runtime = ControlSelection.selectRuntime ?? AXLogicProElements.Runtime.production
+            guard let rail = AccessibilityChannel.ToggleSelection(runtime: runtime),
+                  let mixer = ControlSelection.Mixer.read(runtime), let document = mixer.document else { return nil }
+            let headers = rail.headers.compactMap { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
+            guard let labels = Held.names(mixer, runtime: runtime) else { return nil }
+            let before = Membership(headers: rail.selected.indices.filter { rail.selected[$0] }, strips: mixer.selected)
+            guard headers.count == rail.headers.count, !document.isEmpty,
+                  let position = address(track, headers: headers, strips: labels, before: before) else { return nil }
+            let held = Held(runtime: runtime, rail: rail, mixer: mixer, labels: labels, headers: headers)
+            let proven: Bool
+            if AXLogicProElements.mixerTrackLayoutRefusal(mixer: mixer.owner, census: mixer.strips, runtime: runtime) != nil,
+               before.headers != [track] {
+                let pair = AccessibilityChannel.HeldSelectionAssociation.Pair(
+                    track: .init(window: mixer.window, header: rail.headers[track], document: document,
+                                 runtime: runtime, observedHeaders: rail.headers),
+                    strip: .init(window: mixer.window, mixer: mixer.owner, strip: mixer.strips[position], document: document))
+                let proof = await AccessibilityChannel.proveMixerTarget(pair, runtime: runtime)
+                proven = proof.pair != nil && proof.pair?.source != "held_shared_channel"
+                if !proven && !proof.effects.navigationPerformed { return nil }
+            } else {
+                proven = true
+            }
+            return SelectBinding(position: position, names: Dictionary(uniqueKeysWithValues: labels.enumerated().map { ($0, $1) }),
+                                 before: before, read: { held.current()?.0 }, restore: { expected in
+                guard let (now, live) = held.current(), now == expected, runtime.modifiersDown().isEmpty else { return }
+                _ = AXHelpers.setAttribute(live.owner, kAXSelectedChildrenAttribute,
+                    before.strips.map { live.strips[$0] } as CFArray, runtime: runtime.ax)
+            }, proven: proven, modifiersReleased: { runtime.modifiersDown().isEmpty })
+        }
+    }
+
+    // A Select used as a witness for a control has the same addressing and
+    // compensation obligations as the public Select. Already under the bank lock.
+    private func selectBound(_ binding: SelectBinding, track: Int, operation: String,
+                             then write: (Int) async -> ChannelResult) async -> ChannelResult {
+        let wanted = Membership(headers: [track], strips: [binding.position])
+        let before = binding.before
+        func success(_ sent: Bool) -> ChannelResult {
+            .success(HonestContract.encodeStateA(extras: ["function": "select", "enabled": true,
+                "track": track, "observed": track, "write_attempted": sent, "strip_index": binding.position,
+                "write_source": "mcu", "verification_source": "ax_selected_track"]))
+        }
+        guard binding.read() == before else {
+            return await selectionChanged(binding, track: track, operation: operation, pressed: false)
+        }
+        guard binding.proven else { return Self.unpaired(track, operation) }
+        let selecting = operation == "track.select"
+        if before == wanted {
+            if selecting { return success(false) }
+            // No transition can witness the strip for a following control.
+            return Self.unpaired(track, operation)
+        }
+        var landing: Membership?
+        var pressed = false
+        var controlStarted = false
+        var witnessed = false
+        let origin = stripLCD.text(0..<56)
+        let originBank = currentBank
+        let result = await bankedStripWrite(targetTrack: binding.position, operation: operation,
+                                           physicalNames: binding.names) { button in
+            let window = self.stripLCD.text(0..<56)
+            guard binding.read() == before else {
+                return await self.selectionChanged(binding, track: track, operation: operation, pressed: false)
+            }
+            let light = self.selectLights[button]
+            guard window != nil, self.stripLCD.text(0..<56) == window,
+                  await self.pressButton(.select, strip: button) else {
+                return Self.admissionRefusal(operation: operation, track: track)
+            }
+            pressed = true
+            for _ in 0..<Self.stripButtonReadbackPollBudget {
+                await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+                landing = binding.read()
+                if let landing, landing != before {
+                    // AX alone cannot distinguish an ignored button followed by a user click.
+                    witnessed = landing == wanted || (self.selectLights[button] != light
+                        && self.selectedStrips.contains(button) && !self.feedbackIngressSnapshot().overflowed)
+                    break
+                }
+            }
+            if !selecting, landing == wanted, binding.read() == wanted, self.stripLCD.text(0..<56) == window {
+                controlStarted = true
+                return await write(button)
+            }
+            return success(true)
+        }
+        guard pressed else { return result }
+        var now = binding.read()
+        if selecting, landing == wanted, now == wanted { return result }
+        if landing != wanted || selecting { bankPositionUntrusted = true }
+        if witnessed, let landing, landing != before, now == landing, binding.modifiersReleased() {
+            binding.restore(landing)
+            await sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+            for _ in 0..<Self.stripButtonReadbackPollBudget {
+                now = binding.read()
+                if now == before || (now != nil && now != landing) { break }
+                await sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
+            }
+        }
+        if now == before {
+            // Selecting the old child can itself scroll the surface after the walk home.
+            let bankConfirmed = origin.map { row in
+                currentBank == originBank && stripLCD.text(0..<56) == row &&
+                    Self.windowMatches(row, start: originBank * 8, names: binding.names)
+            } ?? false
+            if !bankConfirmed { bankPositionUntrusted = true }
+            if controlStarted {
+                guard var body = decodedJSONObject(result.message) else { return result }
+                body["selection_probe_attempted"] = true
+                body["selection_restored"] = true
+                body["selection_before_tracks"] = before.headers
+                body["selection_probe_observed"] = track
+                if !bankConfirmed {
+                    body["bank_restored"] = false
+                    body.removeValue(forKey: "bank_bookkeeping_after")
+                }
+                return result.with(message: HonestContract.jsonString(body))
+            }
+            let refusal = await stripBindingRefusal(operation: operation, track: track, strip: binding.position % 8,
+                selectionProbeAttempted: true, observedSelectedTrack: landing?.single, selectionBefore: before.single,
+                selectionRestored: true, pressedOperation: selecting, reason: "Select did not establish the requested track")
+            guard var body = decodedJSONObject(refusal.message) else { return refusal }
+            body["selection_before_tracks"] = before.headers
+            if !bankConfirmed { body["bank_restored"] = false }
+            return refusal.with(message: HonestContract.jsonString(body))
+        }
+        return await selectionChanged(binding, track: track, operation: operation, pressed: true)
+    }
+
+    private func bankedControlWrite(track: Int, operation: String,
+                                    write: (Int, Bool) async -> ChannelResult) async -> ChannelResult {
+        guard let resolve = selectBinding else {
+            return await bankedStripWrite(targetTrack: track, operation: operation) { await write($0, false) }
+        }
+        guard let binding = await resolve(track) else { return Self.unpaired(track, operation) }
+        return await selectBound(binding, track: track, operation: operation) { button in
+            await write(button, true)
+        }
+    }
+
+    private static func unpaired(_ track: Int, _ operation: String) -> ChannelResult {
+        .notSent(HonestContract.encodeStateC(error: .trackStateUnreadable,
+            hint: "No independently associated Mixer strip for this header.",
+            extras: ["operation": operation, "track": track, "write_attempted": false]))
+    }
+
+    private func selectionChanged(_ binding: SelectBinding, track: Int, operation: String, pressed: Bool) async -> ChannelResult {
+        let before = binding.before
+        let now = binding.read()
+        var selected = now?.single
+        if now == nil { selected = await axReadback?.readSelectedTrack() }
+        return .success(HonestContract.encodeStateB(reason: .selectionChanged, extras: [
+            "operation": operation, "channel": "MCU", "track": track, "selection_before_tracks": before.headers,
+            "selection_before": before.single as Any? ?? NSNull(), "selection_restored": false,
+            "observed_selected_track": selected as Any? ?? NSNull(),
+            "observed_selected_tracks": now?.headers as Any? ?? NSNull(),
+            "selection_probe_attempted": pressed, "write_attempted": pressed, "safe_to_retry": false]))
+    }
+
     /// `track.select` through the MCU Select button (#1906 phase 1: tried before the AX click).
     /// The press is confirmed only by the AX selected-track reading naming `track` afterwards.
     /// Only skip the press when both views are visibly on this one track.
@@ -760,6 +1015,14 @@ actor MCUChannel: Channel {
         }
         if let refusal = Self.bankTargetOutOfRange(track) { return refusal }
         return await withBankExclusion {
+            if let resolve = self.selectBinding {
+                guard let binding = await resolve(track) else {
+                    return Self.unpaired(track, operation)
+                }
+                return await self.selectBound(binding, track: track, operation: operation) { _ in
+                    Self.unpaired(track, operation)
+                }
+            }
             var extras = receipt()
             guard let readback = self.axReadback else {
                 return .notSent(HonestContract.encodeStateC(error: .trackStateUnreadable,
@@ -973,18 +1236,32 @@ actor MCUChannel: Channel {
     struct PluginTarget: Sendable {
         let name: String
         let otherNames: [String]
+        struct PeerFailure: Error {
+            let position: Int?
+            let detail: String
+        }
+
+        let peers: @Sendable (Double) async throws -> [Double]
         let selected: @Sendable () async -> Bool
         let read: @Sendable () async -> Double?
+        /// Why the last `read` gave nothing.
+        var readFailure: @Sendable () -> String? = { nil }
+        /// Closes the EQ window that Logic opened with the EQ assignment. Closing it takes the surface back
+        /// to Pan (13.0.1), so it stays open until the edit has been read back.
+        var closeOpenedEditor: @Sendable () async -> Void = {}
 
         let front: @Sendable () async -> Bool
         let originalSelected: @Sendable () async -> Bool
         let restore: @Sendable () async -> Bool
+        let mixerPosition: Int
+        let membership: @Sendable () async -> Membership?
 
         static func live(track: Int, path: String, original: Int) -> PluginTarget? {
             guard let mixer = AccessibilityChannel.mixerWithoutRevealForInventory(
                 runtime: .production, revealRequested: false
-            )?.mixer, let held = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: .production),
-                  let start = AXPluginTrackBinding.resolve(track: original, mixer: mixer, runtime: .production),
+            )?.mixer, let held = resolve(track, mixer),
+                  let start = resolve(original, mixer),
+                  let rail = AccessibilityChannel.ToggleSelection(runtime: .production),
                   CFEqual(start.window, held.window), !held.ambiguousEditorTitle,
                   let element = slot(held), let names = census(held, path: path, selected: false),
                   let originNames = census(start, path: path, selected: true) else { return nil }
@@ -999,29 +1276,207 @@ actor MCUChannel: Channel {
                       let current = slot(fresh) else { return false }
                 return CFEqual(current, insert.element)
             }
-            return PluginTarget(name: held.trackName, otherNames: names, selected: {
+            let reading = Reading()
+            var target = PluginTarget(name: held.trackName, otherNames: names, peers: { baseline in
+                guard bound(true), let current = renewed(held) else {
+                    throw PeerFailure(position: nil, detail: "target binding changed before peer scan")
+                }
+                guard let rows = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: held.mixer)?.strips,
+                      rows.indices.contains(current.mixerStripIndex), CFEqual(rows[current.mixerStripIndex], current.strip),
+                      case .observed(let selected) = AXMixerStripBinding.selectedChildRead(
+                        of: held.mixer, census: rows, runtime: .production), CFEqual(selected, current.strip)
+                else { throw PeerFailure(position: nil, detail: "Mixer census or selected child changed") }
+                var values = [Double]()
+                for (index, row) in rows.enumerated() where !CFEqual(row, current.strip) {
+                    guard let slots = AccessibilityChannel.verifiedInsertSlots(in: row, runtime: .production) else {
+                        throw PeerFailure(position: index, detail: "insert census unread")
+                    }
+                    guard let slot = try peerEQ(slots, position: index) else { continue }
+                    guard case .success(.some(let name)) = AXPluginInstanceIdentity.stripNameResult(row, runtime: .production)
+                    else { throw PeerFailure(position: index, detail: "strip name unread") }
+                    guard await front() else { throw PeerFailure(position: index, detail: "front document changed") }
+                    let raw = try gain(row, name: name, insert: slot.element, position: index)
+                    values.append(raw)
+                    if raw == baseline { break }
+                }
+                guard bound(true) else {
+                    throw PeerFailure(position: nil, detail: "target binding changed after reading \(values.count) peer gains")
+                }
+                return values
+            }, selected: {
                 bound(true)
             }, read: {
-                guard bound(false), ChannelRouter.mcuUsePermitted else { return nil }
-                let result = await AccessibilityChannel.defaultGetParamVerified(params: [
-                    "track": String(track), "insert": "0", "plugin": eqID, "param": "peak_1_gain",
-                    "project_expected_path": path, "expected_track_name": held.trackName,
-                    "expected_slot_read_status": "ok", "expected_plugin_identity": eqID,
-                ])
-                guard case .success(let message) = result, let fields = decodedJSONObject(message),
-                      fields["verified"] as? Bool == true, fields["raw_unit"] as? String == "raw_ax_value",
-                      bound(false) else { return nil }
-                return fields["observed_raw"] as? Double
+                reading.failure = "strip, insert or names changed before the reading"
+                guard bound(false), let fresh = renewed(held) else { return nil }
+                do {
+                    // The first reading demands that no editor of this EQ is open. One that is open later is
+                    // Logic's own, opened with the EQ assignment: read it and leave it to closeOpenedEditor.
+                    let value = try gain(fresh.strip, name: held.trackName, insert: insert.element,
+                                         position: fresh.mixerStripIndex, adoptingOpenEditor: reading.sawNoEditor,
+                                         adopted: { reading.adoptedEditor = true })
+                    reading.sawNoEditor = true
+                    reading.failure = "strip, insert or names changed during the reading"
+                    guard bound(false) else { return nil }
+                    reading.failure = nil
+                    return value
+                } catch {
+                    reading.failure = (error as? PeerFailure)?.detail ?? "\(error)"
+                    return nil
+                }
             }, front: front, originalSelected: {
                 guard let current = renewed(start) else { return false }
                 return census(current, path: path, selected: true) == originNames
             }, restore: {
                 // Write the verified child of the retained Mixer, never an index in a new project.
                 guard let current = renewed(start),
-                      census(current, path: path, selected: false) == originNames else { return false }
+                      census(current, path: path, selected: false) == originNames,
+                      AXLogicProElements.Runtime.production.modifiersDown().isEmpty else { return false }
                 return AXHelpers.setAttribute(current.mixer, kAXSelectedChildrenAttribute,
                                               [current.strip] as CFArray, runtime: .production)
+            }, mixerPosition: held.mixerStripIndex, membership: {
+                guard let flags = rail.current(runtime: .production),
+                      let live = ControlSelection.Mixer.read(.production),
+                      CFEqual(live.window, held.window), CFEqual(live.owner, held.mixer) else { return nil }
+                return Membership(headers: flags.indices.filter { flags[$0] }, strips: live.selected)
             })
+            target.readFailure = { reading.failure }
+            target.closeOpenedEditor = {
+                guard reading.adoptedEditor, ChannelRouter.mcuUsePermitted,
+                      let editors = try? AXLogicProElements.matchingPluginEditorWindows(forTrackName: held.trackName,
+                        matchingPluginID: eqID, requireUnambiguousCensus: true).get(), editors.count == 1,
+                      let close: AXUIElement = AXHelpers.getAttribute(editors[0], kAXCloseButtonAttribute as String) else { return }
+                _ = AXHelpers.performAction(close, kAXPressAction as String)
+            }
+            return target
+        }
+
+        private final class Reading: @unchecked Sendable {
+            private let lock = NSLock()
+            private var seen = false, adopted = false, why: String?
+            var adoptedEditor: Bool { get { lock.withLock { adopted } } set { lock.withLock { adopted = newValue } } }
+            var sawNoEditor: Bool { get { lock.withLock { seen } } set { lock.withLock { seen = newValue } } }
+            var failure: String? { get { lock.withLock { why } } set { lock.withLock { why = newValue } } }
+        }
+
+        /// Gives every strip of this project's Mixer the insert names the peer scan needs.
+        static func draw(path: String) async -> AccessibilityChannel.MixerDraw? {
+            guard let mixer = AccessibilityChannel.mixerWithoutRevealForInventory(
+                runtime: .production, revealRequested: false)?.mixer else { return nil }
+            return await AccessibilityChannel.drawMixerStrips(mixer, unread: {
+                AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer)?.strips.contains { strip in
+                    AccessibilityChannel.verifiedInsertSlots(in: strip, runtime: .production)?.contains {
+                        $0.readStatus == .occupiedUnreadable || $0.readStatus == .unclassified
+                    } == true
+                } == true
+            }, permitted: { homeward in
+                guard let live = await AccessibilityChannel.liveFrontDocumentPath(),
+                      AppleScriptChannel.projectPathsMatch(path, live) else { return false }
+                return homeward || (ChannelRouter.mcuUsePermitted && OperationTraceContext.canPrepareMenu)
+            }, runtime: .production)
+        }
+
+        /// Where the Mixer stands: the origin of its first strip.
+        static func mixerOrigin() -> [Double]? {
+            guard let mixer = AccessibilityChannel.mixerWithoutRevealForInventory(
+                runtime: .production, revealRequested: false)?.mixer,
+                let first = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer)?.strips.first,
+                let frame = AXLogicProElements.elementFrame(first, runtime: AXHelpers.Runtime.production) else { return nil }
+            return [Double(frame.minX), Double(frame.minY)]
+        }
+
+        /// The peer's Channel EQ, nil only when every insert is known not to be one. The
+        /// surface names no track on its EQ page: an unnamed insert could be the EQ it edits
+        /// with the same gain, so it refuses.
+        static func peerEQ(_ slots: [AXLogicProElements.PluginInsertSlot],
+                           position: Int) throws -> AXLogicProElements.PluginInsertSlot? {
+            func inventory() -> String {
+                slots.map { "\($0.index)=\($0.name ?? String(describing: $0.readStatus))" }.joined(separator: ", ")
+            }
+            func isEQ(_ slot: AXLogicProElements.PluginInsertSlot) -> Bool {
+                slot.name.flatMap(VerifiedPluginCatalog.pluginID(forObservedName:)) == eqID
+            }
+            guard slots.allSatisfy({ $0.readStatus == .empty || $0.readStatus == .occupiedReadable }) else {
+                throw PeerFailure(position: position, detail: "unread insert: " + inventory())
+            }
+            guard slots.contains(where: isEQ) else { return nil }
+            guard let slot = slots.first, slot.index == 0, isEQ(slot) else {
+                throw PeerFailure(position: position, detail: "EQ outside insert 0: " + inventory())
+            }
+            return slot
+        }
+
+        // An equal title is never an editor address. Open exactly one physical
+        // insert with no matching editor present and observe its new window.
+        private static func gain(_ row: AXUIElement, name: String, insert: AXUIElement, position: Int,
+                                 adoptingOpenEditor: Bool = false, adopted: () -> Void = {}) throws -> Double {
+            func failed(_ detail: String) -> PeerFailure { PeerFailure(position: position, detail: detail) }
+            func editors() -> [AXUIElement]? {
+                try? AXLogicProElements.matchingPluginEditorWindows(
+                    forTrackName: name, matchingPluginID: eqID, requireUnambiguousCensus: true).get()
+            }
+            let controls = AccessibilityChannel.rankedPluginSlotOpenControls(in: insert, runtime: .production)
+                .filter { $0.rank == 0 }
+            guard controls.count == 1 else { throw failed("open controls: \(controls.count)") }
+            guard let existing = editors() else { throw failed("editor census unread") }
+            guard existing.isEmpty || (adoptingOpenEditor && existing.count == 1) else {
+                throw failed("matching editors already open: \(existing.count)")
+            }
+            guard let baseline = AccessibilityChannel.insertEditorWindowBaseline(runtime: .production)
+            else { throw failed("window baseline unread") }
+            guard let openingSlot = slotElement(row), CFEqual(openingSlot, insert) else { throw failed("opening slot changed") }
+            guard ChannelRouter.mcuUsePermitted else { throw failed("MCU permission lost before editor open") }
+            guard OperationTraceContext.admitPhysicalEffect() else { throw failed("editor open not admitted") }
+            var editor: AXUIElement? = existing.first
+            if editor == nil {
+                guard AXHelpers.performAction(controls[0].element, kAXPressAction as String) else { throw failed("editor AXPress failed") }
+                _ = ReadbackPoll.until(bound: 900_000, step: 25_000, confirm: false, check: {
+                    guard let matches = editors(), matches.count == 1,
+                          !baseline.windows.contains(where: { CFEqual($0, matches[0]) }) else { return false }
+                    editor = matches[0]
+                    return true
+                })
+            }
+            guard let editor else { throw failed("no unique new EQ editor") }
+            var raw: Double?
+            _ = ReadbackPoll.until(bound: 500_000, step: 25_000, confirm: false, check: {
+                guard let slider = AXLogicProElements.pluginWindowSlider(in: editor, axDescription: "Peak 1 Gain"),
+                      let value = AXHelpers.getValue(slider) as? NSNumber else { return false }
+                raw = value.doubleValue
+                return true
+            })
+            guard let closingSlot = slotElement(row), CFEqual(closingSlot, insert) else { throw failed("closing slot changed") }
+            guard let matches = editors(), matches.count == 1, CFEqual(matches[0], editor) else { throw failed("editor identity changed") }
+            if !existing.isEmpty {
+                adopted()
+                guard let raw, raw.rounded() == raw, (0...480).contains(raw) else { throw failed("invalid Peak 1 Gain: \(String(describing: raw))") }
+                return raw
+            }
+            guard let close: AXUIElement = AXHelpers.getAttribute(editor, kAXCloseButtonAttribute as String),
+                  AXHelpers.performAction(close, kAXPressAction as String) else { throw failed("editor close failed") }
+            guard ReadbackPoll.until(bound: 600_000, step: 25_000, confirm: false, check: { editors()?.isEmpty == true })
+            else { throw failed("editor remained open") }
+            guard let raw, raw.rounded() == raw, (0...480).contains(raw) else { throw failed("invalid Peak 1 Gain: \(String(describing: raw))") }
+            return raw
+        }
+
+        private static func resolve(_ index: Int, _ mixer: AXUIElement) -> AXPluginTrackBinding.Binding? {
+            var refusal: String?
+            if let unique = AXPluginTrackBinding.resolve(track: index, mixer: mixer, runtime: .production,
+                                                         onRefusal: { refusal = $0 }) { return unique }
+            guard refusal == "arrange_name_ambiguous" else { return nil }
+            // Bracket duplicate names using the currently selected pair. The
+            // resulting candidate still needs the physical Select and EQ witnesses.
+            let runtime = AXLogicProElements.Runtime.production
+            guard let rail = AccessibilityChannel.ToggleSelection(runtime: runtime),
+                  let live = ControlSelection.Mixer.read(runtime), CFEqual(live.owner, mixer),
+                  rail.headers.indices.contains(index) else { return nil }
+            let names = rail.headers.compactMap { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
+            let labels = live.strips.compactMap { AXPluginInstanceIdentity.stripName($0, runtime: runtime.ax) }
+            let before = Membership(headers: rail.selected.indices.filter { rail.selected[$0] }, strips: live.selected)
+            guard names.count == rail.headers.count, labels.count == live.strips.count,
+                  let position = SelectBinding.address(index, headers: names, strips: labels, before: before) else { return nil }
+            return .init(trackIndex: index, trackName: names[index], mixerStripIndex: position, ambiguousEditorTitle: false,
+                         window: live.window, header: rail.headers[index], mixer: mixer, strip: live.strips[position])
         }
 
         static let eqID = "logic.stock.effect.channel_eq"
@@ -1029,7 +1484,7 @@ actor MCUChannel: Channel {
         // LB-172: selection may rebuild the Mixer row. The header, window, name, order
         // and original slot element remain mandatory even when the row is renewed.
         private static func renewed(_ held: AXPluginTrackBinding.Binding) -> AXPluginTrackBinding.Binding? {
-            guard let fresh = AXPluginTrackBinding.resolve(track: held.trackIndex, mixer: held.mixer, runtime: .production),
+            guard let fresh = resolve(held.trackIndex, held.mixer),
                   sameChannel(held, fresh) else { return nil }
             return fresh
         }
@@ -1042,7 +1497,11 @@ actor MCUChannel: Channel {
         }
 
         private static func slot(_ held: AXPluginTrackBinding.Binding) -> AXUIElement? {
-            guard let slots = AccessibilityChannel.verifiedInsertSlots(in: held.strip, runtime: .production),
+            slotElement(held.strip)
+        }
+
+        private static func slotElement(_ strip: AXUIElement) -> AXUIElement? {
+            guard let slots = AccessibilityChannel.verifiedInsertSlots(in: strip, runtime: .production),
                   slots.allSatisfy({ $0.readStatus == .empty || $0.readStatus == .occupiedReadable }),
                   slots.filter({ $0.name.flatMap(VerifiedPluginCatalog.pluginID(forObservedName:)) == eqID })
                     .map(\.index) == [0] else { return nil }
@@ -1051,7 +1510,10 @@ actor MCUChannel: Channel {
 
         private static func census(_ held: AXPluginTrackBinding.Binding, path: String, selected: Bool) -> [String]? {
             guard !AXLogicProElements.dialogPresent(runtime: .production),
-                  let project = AXPluginTrackBinding.projectObservation(held, runtime: .production),
+                  let owner = AXPluginTrackBinding.owningWindow(held, runtime: .production),
+                  let project = AXPluginTrackBinding.projectObservation(ofArrangeWindow: held.window, runtime: .production),
+                  let mixerProject = AXPluginTrackBinding.projectObservation(ofArrangeWindow: owner, runtime: .production),
+                  mixerProject.filePath.utf8.elementsEqual(project.filePath.utf8),
                   AppleScriptChannel.projectPathsMatch(path, project.filePath),
                   let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
                     in: held.mixer, runtime: .production
@@ -1085,8 +1547,15 @@ actor MCUChannel: Channel {
     // A delta in another cell cannot refresh the requested name or the insert underneath it.
     private struct PluginRedraw {
         var bytes = [UInt8?](repeating: nil, count: 112)
+        var selection: SelectionRedraw?
+        var fullRow: String?
+
         mutating func apply(_ bytes: [UInt8]) {
             guard let lcd = MCUProtocol.decodeLCDSysEx(bytes) else { return }
+            if lcd.offset == 0, lcd.text.utf8.count >= 56 { fullRow = String(lcd.text.prefix(56)) }
+            if lcd.offset < 56 {
+                selection?.apply(offset: Int(lcd.offset), payload: bytes.dropFirst(7).dropLast())
+            }
             for (i, byte) in bytes.dropFirst(7).dropLast().enumerated() {
                 let index = Int(lcd.offset) + i
                 if index < self.bytes.count { self.bytes[index] = byte }
@@ -1099,12 +1568,150 @@ actor MCUChannel: Channel {
         }
     }
 
+    // Compare every delta, including changes undone between two polls.
+    private struct SelectionRedraw {
+        let original: [UInt8]
+        let cell: Range<Int>
+        var row: [UInt8]
+        var writes: UInt64 = 0
+        var valid = true
+        var overlay: ArraySlice<UInt8>?
+
+        mutating func apply(offset: Int, payload: ArraySlice<UInt8>) {
+            writes += 1
+            for (i, byte) in payload.prefix(56 - offset).enumerated() {
+                let position = offset + i
+                if !cell.contains(position), byte != original[position] { valid = false }
+                row[position] = byte
+            }
+            if row[cell] == original[cell] {
+                overlay = nil
+            } else if let overlay, overlay != row[cell] {
+                // A replacement after the overlay must be the bound name.
+                valid = false
+            } else {
+                overlay = row[cell]
+            }
+        }
+    }
+
     // Unlike the display cache, this cannot retain any cells across a connection or bank move.
     private var stripLCD = PluginRedraw()
     private var redraw: PluginRedraw?
     private let pluginTarget: @Sendable (Int, String, Int) -> PluginTarget?
+    private let drawMixer: @Sendable (String) async -> AccessibilityChannel.MixerDraw?
+    private let mixerOrigin: @Sendable () -> [Double]?
+    private var mixerDraw: AccessibilityChannel.MixerDraw?
+
+    private func drawUnreadStrips(_ path: String) async {
+        guard ChannelRouter.mcuUsePermitted, let draw = await drawMixer(path) else { return }
+        mixerDraw = .init(before: mixerDraw?.before ?? draw.before, after: draw.after,
+                          restored: draw.restored && mixerDraw?.restored != false)
+    }
     static let pluginUnit = "mcu_raw_ax_value"
-    static let eqPage = ["LoCutS", "LoShGa", "Pea1Ga", "Pea2Ga", "Pea3Ga", "Pea4Ga", "HiShGa", "HiCutS"]
+    // "E" and "Q" with the period that marks a Channel view.
+    static let eqChannelDigits = "EQ."
+    static let eqPressLimit = 3
+    static let cursorPressLimit = 4
+
+    enum EQPage: Equatable {
+        case gain(cell: Int)
+        case turn(MCUProtocol.ButtonFunction)
+    }
+
+    // The Channel view shows two bands at a time, or one value of all eight. Nil is no known page:
+    // a passing message, track names, or parameters of another plug-in.
+    static func eqPage(_ row: String) -> EQPage? {
+        let cells = bankWindowStrips(row)
+        // 13.0.1 shortens each name by itself: Peak1F Pea1Ga Peak1Q Pe1On/.
+        let below = ["LoCut", "LoSh"], one = ["Pea1", "Peak1"]
+        let above = ["Pea2", "Peak2", "Pea3", "Peak3", "Pea4", "Peak4", "HiSh", "HiCut"]
+        func shows(_ bands: [String]) -> Bool { cells.contains { cell in bands.contains(where: cell.hasPrefix) } }
+        guard cells.count == 8, cells.allSatisfy({ cell in
+            cell.contains("/") || (below + one + above).contains(where: cell.hasPrefix)
+        }) else { return nil }
+        let hits = cells.indices.filter { cells[$0] == "Pea1Ga" }
+        if let cell = hits.first { return hits.count == 1 ? .gain(cell: cell) : nil }
+        switch (shows(below), shows(above)) {
+        case (true, false): return .turn(.cursorRight)
+        case (false, true): return .turn(.cursorLeft)
+        default: return nil
+        }
+    }
+
+    private func assignmentSeen() -> String {
+        "assignment \(assignmentDigits ?? "unread"), LCD \(redraw?.text(0..<56) ?? "partly unread")"
+    }
+
+    /// Wait until the display has answered the last press and holds still for a quarter second.
+    /// The name of a page can cover it first, so an unknown page gets the whole budget.
+    private func settledAssignment(_ answered: (String) -> Bool) async -> (digits: String, row: String)? {
+        var last: (digits: String, row: String)?
+        var same = 0
+        for _ in 0..<60 {
+            await sleep(.milliseconds(50))
+            guard ChannelRouter.mcuUsePermitted else { return nil }
+            guard let digits = assignmentDigits, !digits.contains("_"), let row = redraw?.text(0..<56), answered(row),
+                  digits != Self.eqChannelDigits || Self.eqPage(row) != nil else {
+                last = nil
+                continue
+            }
+            let now = (digits: digits, row: digits == Self.eqChannelDigits ? row : "")
+            if let last, last == now { same += 1 } else { same = 1 }
+            last = now
+            if same == 5 { return now }
+        }
+        return nil
+    }
+
+    /// The EQ button opens the view Logic remembers; pressing it again switches between the Mixer view
+    /// (one parameter, all channels) and the Channel view (all parameters of the selected channel). The
+    /// options under a held EQ button are not used: without the hold, F6 recalls a screenset and a
+    /// V-Pot press resets a parameter.
+    private func openPeakGainPage(_ target: PluginTarget) async -> (cell: Int, row: String)? {
+        redraw = PluginRedraw()
+        assignment = [nil, nil]
+        var presses = 0, moves = 0
+        var next = MCUProtocol.ButtonFunction.assignEQ
+        var row = ""
+        while true {
+            // Logic inserts an EQ when the Channel view opens on a strip without one.
+            guard await target.front(), await target.selected(), ChannelRouter.mcuUsePermitted else { return nil }
+            let writes = assignmentWrites
+            if next == .assignEQ {
+                guard presses < Self.eqPressLimit else { return nil }
+                presses += 1
+            } else {
+                guard moves < Self.cursorPressLimit, !zoomLit, assignmentDigits == Self.eqChannelDigits else { return nil }
+                moves += 1
+            }
+            guard await pressButton(next) else { return nil }
+            let pressed = next, before = row
+            guard let seen = await settledAssignment({
+                pressed == .assignEQ ? self.assignmentWrites != writes : $0 != before
+            }) else { return nil }
+            row = seen.row
+            if seen.digits == Self.eqChannelDigits {
+                switch Self.eqPage(row) {
+                case .gain(let cell): return (cell, row)
+                case .turn(let button): next = button
+                case nil: return nil
+                }
+            } else if seen.digits.hasPrefix("E") || seen.digits.hasPrefix("F") {
+                next = .assignEQ
+            } else {
+                return nil
+            }
+        }
+    }
+
+    // Peak 1 Gain has 481 tenths of a dB, -24.0 through +24.0.
+    static func gainRaw(_ cell: String) -> Int? {
+        let text = cell.trimmingCharacters(in: .whitespaces)
+        guard text.range(of: #"^[+-]?[0-9]{1,2}[.,][0-9] *dB$"#, options: .regularExpression) != nil,
+              let db = OSCDisplayValue.number(text), (-24...24).contains(db) else { return nil }
+        return Int((db * 10).rounded()) + 240
+    }
 
     static func pluginWindow(_ row: String) -> Bool {
         row.utf8.count == 56 && row.utf8.allSatisfy({ (32...126).contains($0) }) && row.contains(where: { $0 != " " })
@@ -1140,21 +1747,28 @@ actor MCUChannel: Channel {
         }
 
         return await withBankExclusion {
+            self.mixerDraw = nil
+            let stood = self.mixerOrigin()
+            await self.drawUnreadStrips(path)
             guard let select = self.axReadback?.selectTrack, let original = await self.axReadback?.readSelectedTrack(),
                   let target = self.pluginTarget(track, path, original),
                   await target.front(), await target.originalSelected(),
                   params["expected_track_name"] == nil || params["expected_track_name"] == target.name else {
-                return Self.pluginRefusal("Cannot bind the track and unique Channel EQ insert in the expected project")
+                return Self.pluginRefusal("Cannot bind the track and unique Channel EQ insert in the expected project",
+                                          extras: self.mixerDraw?.fields ?? [:])
             }
-            let result = await self.editEQ(track: track, target: target, value: value, select: select)
+            var landing: Membership?
+            let result = await self.editEQ(track: track, path: path, target: target, value: value, select: select, landing: &landing)
             let moved = self.redraw != nil
             self.redraw = nil
+            await target.closeOpenedEditor()
             var restored = false
             var reselected = false
             if await target.front() {
                 if moved && ChannelRouter.mcuUsePermitted { _ = await self.pressButton(.assignPan) }
                 restored = await target.originalSelected()
-                if !restored, moved, await target.front(), await target.restore() {
+                if !restored, moved, await target.front(), let landing,
+                   await target.membership() == landing, await target.restore() {
                     reselected = true
                     for _ in 0..<Self.stripButtonReadbackPollBudget {
                         await self.sleep(.milliseconds(Self.stripButtonReadbackPollMilliseconds))
@@ -1173,24 +1787,55 @@ actor MCUChannel: Channel {
             guard var body = decodedJSONObject(result.message) else { return result }
             body["selection_restored"] = restored
             body["selection_before"] = original
+            // Logic scrolls the Mixer by itself to show a strip that is selected (13.0.1), and nothing takes it back
+            // to any place but its two ends. So the answer says where it stands now.
+            if let stood, let stands = self.mixerOrigin(), stands != stood || self.mixerDraw != nil {
+                self.mixerDraw = .init(before: stood, after: stands, restored: stands == stood)
+            }
+            body.merge(self.mixerDraw?.fields ?? [:]) { _, new in new }
+            if !restored, moved, landing != Membership(headers: [track], strips: [target.mixerPosition]) {
+                let now = await target.membership()
+                for key in ["success", "verified", "state", "reason", "error"] { body.removeValue(forKey: key) }
+                body["observed_selected_track"] = (now?.single ?? observed) as Any? ?? NSNull()
+                body["observed_selected_tracks"] = now?.headers as Any? ?? NSNull()
+                body["safe_to_retry"] = false
+                return .success(HonestContract.encodeV2StateB(reason: .selectionChanged, extras: body))
+            }
             return result.with(message: Self.withProbeSelection(HonestContract.jsonString(body), probeExtras: [:], restored: restored))
         }
     }
 
-    private static func pluginRefusal(_ reason: String) -> ChannelResult {
-        .error(HonestContract.encodeV2StateC(error: .targetIdentityMismatch, extras: [
+    private static func pluginRefusal(_ reason: String, peerPosition: Int? = nil,
+                                      extras: [String: Any] = [:]) -> ChannelResult {
+        var fields: [String: Any] = [
             "operation": "logic_plugins.set_param_verified", "channel": "MCU",
             "hint": reason, "write_attempted": false,
-        ]))
+        ]
+        fields.merge(extras) { _, new in new }
+        if let peerPosition { fields["peer_mixer_index"] = peerPosition }
+        return .error(HonestContract.encodeV2StateC(error: .targetIdentityMismatch, extras: fields))
     }
 
-    private func editEQ(track: Int, target: PluginTarget, value: Double,
-                        select: @Sendable (Int) async -> ChannelResult) async -> ChannelResult {
+    private func editEQ(track: Int, path: String, target: PluginTarget, value: Double,
+                        select: @Sendable (Int) async -> ChannelResult, landing: inout Membership?) async -> ChannelResult {
         // Always force a real selection transition, even on a repeat request.
         let anchor = track == 0 ? 1 : 0
         guard await target.front(), ChannelRouter.mcuUsePermitted, let before = await target.read(),
-              (0...480).contains(before), abs(before - value) == 1 else {
+              (0...480).contains(before) else {
+            return Self.pluginRefusal("Cannot read Peak 1 Gain from the bound Channel EQ insert")
+        }
+        guard abs(before - value) == 1 else {
             return Self.pluginRefusal("Need an adjacent raw value on the bound Peak 1 Gain slider")
+        }
+        guard (0...255).contains(target.mixerPosition) else { return Self.pluginRefusal("Mixer strip outside MCU range") }
+        if let resolve = selectBinding {
+            guard let binding = await resolve(track) else { return Self.pluginRefusal("No associated Mixer strip") }
+            guard binding.read() == binding.before else {
+                return await selectionChanged(binding, track: track, operation: "plugin.set_param_verified", pressed: false)
+            }
+            guard binding.proven, binding.position == target.mixerPosition else {
+                return Self.pluginRefusal("EQ insert and Mixer association disagree")
+            }
         }
         let ingress = feedbackIngressSnapshot()
         guard !ingress.overflowed else { return Self.pluginRefusal("MCU feedback lost") }
@@ -1199,19 +1844,33 @@ actor MCUChannel: Channel {
         }
         bankPositionUntrusted = true
         redraw = PluginRedraw()
-        guard ChannelRouter.mcuUsePermitted, channelResultIsVerified(await select(anchor)), await pollSelectedTrack(anchor),
-              await target.front(), ChannelRouter.mcuUsePermitted, await pressButton(.assignPan) else {
+        guard ChannelRouter.mcuUsePermitted, channelResultIsVerified(await select(anchor)), await pollSelectedTrack(anchor) else {
+            return Self.pluginRefusal("Could not select the first bank")
+        }
+        landing = await target.membership()
+        guard await target.front(), ChannelRouter.mcuUsePermitted, await pressButton(.assignPan) else {
             return Self.pluginRefusal("Could not select the first bank and enter Pan view")
         }
-        await sleep(.milliseconds(250))
+        await sleep(.milliseconds(50))
+        redraw?.fullRow = nil
         guard await target.front(), ChannelRouter.mcuUsePermitted, await pressButton(.assignTrack) else { return Self.pluginRefusal("Track assignment refused") }
-        await sleep(.milliseconds(250))
-        let strip = track % 8
+        // The Track assignment overlay can outlive the first two bank presses.
+        // Its eventual removal would invalidate the window between Bank and Select.
+        for _ in 0..<60 {
+            await sleep(.milliseconds(50))
+            guard let full = redraw?.fullRow, redraw?.text(0..<56) != full,
+                  ChannelRouter.mcuUsePermitted else { break }
+        }
+        if let full = redraw?.fullRow, redraw?.text(0..<56) != full {
+            return Self.pluginRefusal("Track assignment did not restore the starting LCD window")
+        }
+        let position = target.mixerPosition
+        let strip = position % 8
         let start = await cache.mcuUpperRowSnapshot()
         guard Self.pluginWindow(start.row), start.sequence > 0 else { return Self.pluginRefusal("Missing starting window") }
         var previous = start
         var windows = [String]()
-        for _ in 0..<(track / 8) {
+        for _ in 0..<(position / 8) {
             redraw = PluginRedraw()
             guard await target.front(), await cache.mcuUpperRowSnapshot() == previous,
                   ChannelRouter.mcuUsePermitted else { return Self.pluginRefusal("Bank step cancelled") }
@@ -1226,45 +1885,116 @@ actor MCUChannel: Channel {
         }
         let offset = strip * 7
         let cell = offset..<(offset + 6)
-        guard redraw?.text(cell) == String(previous.row.dropFirst(offset).prefix(6)) else {
-            return Self.pluginRefusal("Missing fresh strip name")
+        let freshCell = redraw?.text(cell) == String(previous.row.dropFirst(offset).prefix(6))
+        let row = Array(previous.row.utf8)
+        redraw = PluginRedraw(selection: SelectionRedraw(original: row, cell: cell, row: row))
+        guard await target.front() else { return Self.pluginRefusal("Front document changed before Select") }
+        let observedAnchor = await axReadback?.readSelectedTrack()
+        guard observedAnchor == anchor, let anchorSelection = landing, anchorSelection.headers == [anchor],
+              anchorSelection.strips.count == 1, let anchorStrip = anchorSelection.strips.first,
+              (0..<8).contains(anchorStrip),
+              await target.membership() == anchorSelection else {
+            return Self.pluginRefusal("Before Select expected AX track \(anchor), observed \(String(describing: observedAnchor))")
         }
-        guard Self.uniquePluginCell(previous.row, strip: strip, name: target.name, others: target.otherNames) else {
-            let matches = Self.bankWindowStrips(previous.row)[strip] == String(target.name.prefix(6))
-            return Self.pluginRefusal(matches ? "ambiguous_strip_name" : "strip_name_mismatch")
+        let atSelect = await cache.mcuUpperRowSnapshot()
+        guard atSelect == previous else {
+            return Self.pluginRefusal("LCD changed before Select: \(previous) -> \(atSelect)")
         }
-        guard await target.front(), await axReadback?.readSelectedTrack() == anchor,
-              await cache.mcuUpperRowSnapshot() == previous,
-              ChannelRouter.mcuUsePermitted, await pressButton(.select, strip: strip), await pollSelectedTrack(track),
-              await target.selected(), await cache.mcuUpperRowSnapshot() == previous else {
-            return Self.pluginRefusal("Missing fresh unique strip or Select changed the bank or selected another channel")
+        let light = selectLights[strip]
+        guard ChannelRouter.mcuUsePermitted, await pressButton(.select, strip: strip) else {
+            return Self.pluginRefusal("Select press not admitted")
         }
-        // Select can put a toast over the insert. Read only bytes sent after the assignment.
-        redraw = PluginRedraw()
-        guard await target.front(), ChannelRouter.mcuUsePermitted, await pressButton(.assignPlugin) else { return Self.pluginRefusal("Assignment refused") }
-        await sleep(.milliseconds(250))
-        let final = await cache.mcuUpperRowSnapshot()
-        guard final.row == previous.row, await target.front(), await target.selected(), await cache.mcuUpperRowSnapshot() == final,
-              feedbackIngressSnapshot() == ingress, redraw?.text((56 + offset)..<(62 + offset)) == "Cha EQ" else {
-            return Self.pluginRefusal("The selected strip did not show a fresh Channel EQ insert in Plug-in Mixer view")
+        for tick in 0..<60 {
+            if tick > 0, !ChannelRouter.mcuUsePermitted || redraw?.selection?.valid != true { break }
+            await sleep(.milliseconds(50))
+            if tick == 0 {
+                let sample = await target.membership()
+                if sample == anchorSelection || sample == Membership(headers: [track], strips: [position])
+                    || (selectLights[strip] != light && selectedStrips.contains(strip)) {
+                    landing = sample
+                } else {
+                    landing = nil
+                }
+            }
+            if redraw?.selection?.overlay == nil { break }
         }
-        // In Plug-in Mixer view a push opens this strip's insert. A rotation here
-        // would preselect another plug-in. Require the entire fresh Edit page first.
-        redraw = PluginRedraw()
-        guard ChannelRouter.mcuUsePermitted, OperationTraceContext.admitPhysicalEffect() else {
-            return Self.pluginRefusal("Edit refused")
+        guard let proof = redraw?.selection, proof.valid, proof.overlay == nil,
+              ChannelRouter.mcuUsePermitted, await pollSelectedTrack(track), await target.selected() else {
+            return Self.pluginRefusal("Select did not restore the strip name and confirm the requested channel")
         }
-        let note = UInt8(0x20 + strip)
-        await transport.send([0x90, note, 127])
-        await transport.send([0x90, note, 0])
-        await sleep(.milliseconds(250))
-        guard await target.front(), ChannelRouter.mcuUsePermitted, await target.selected(),
-              await target.read() == before, await target.selected(), await target.front(),
-              let page = redraw?.text(0..<56),
-              Self.bankWindowStrips(page) == Self.eqPage, feedbackIngressSnapshot() == ingress,
-              ChannelRouter.mcuUsePermitted,
-              await sendCommand(MCUProtocol.encodeVPot(strip: 2, direction: value > before ? .clockwise : .counterClockwise))
-        else { return Self.pluginRefusal("Channel EQ edit page or physical channel not proved") }
+        guard let confirmed = await target.membership(),
+              confirmed == Membership(headers: [track], strips: [position]) else {
+            return Self.pluginRefusal("Select did not settle on the bound Mixer child")
+        }
+        landing = confirmed
+        // LB-176: Select follows current order even while names show an old
+        // order. AX has now proved the header, exclusive strip and held insert.
+        guard freshCell else { return Self.pluginRefusal("Bank did not refresh the selected strip") }
+        let lcdMatches = Self.uniquePluginCell(previous.row, strip: strip, name: target.name, others: target.otherNames)
+        guard await target.front(), ChannelRouter.mcuUsePermitted else {
+            return Self.pluginRefusal("Front document or MCU permission changed before peer scan")
+        }
+        // Selection can rebuild a Mixer row (LB-172), and a rebuilt row out of view has no names.
+        await drawUnreadStrips(path)
+        let peers: [Double]
+        do {
+            peers = try await target.peers(before)
+        } catch let failure as PluginTarget.PeerFailure {
+            let location = failure.position.map { "Mixer strip \($0): " } ?? ""
+            return Self.pluginRefusal("Cannot prove a unique Peak 1 Gain: \(location)\(failure.detail)",
+                                      peerPosition: failure.position)
+        } catch {
+            return Self.pluginRefusal("Cannot prove a unique Peak 1 Gain: peer EQ unread")
+        }
+        guard !peers.contains(before) else {
+            return .error(HonestContract.encodeV2StateC(error: .targetIdentityMismatch, extras: [
+                "operation": "logic_plugins.set_param_verified", "channel": "MCU",
+                "hint": "Peak 1 Gain is not unique across Channel EQ strips", "write_attempted": false,
+                "lcd_name_matches": lcdMatches,
+            ]))
+        }
+        let selected = await cache.mcuUpperRowSnapshot()
+        guard let settled = redraw?.selection, settled.valid, settled.overlay == nil,
+              selected.row == previous.row, selected.sequence == previous.sequence + settled.writes else {
+            return Self.pluginRefusal("Select changed the verified bank window")
+        }
+        guard await target.front(), await cache.mcuUpperRowSnapshot() == selected, ChannelRouter.mcuUsePermitted,
+              let page = await openPeakGainPage(target) else {
+            return Self.pluginRefusal("No EQ page with Peak 1 Gain (\(assignmentSeen()))")
+        }
+        let gainRange = (56 + page.cell * 7)..<(62 + page.cell * 7)
+        guard let gainCell = redraw?.text(gainRange), let controllerRaw = Self.gainRaw(gainCell),
+              Double(controllerRaw) == before else {
+            return Self.pluginRefusal("Fresh EQ page and unique AX gain did not agree (AX \(before), LCD \(redraw?.text(gainRange) ?? "unread"), \(assignmentSeen()))")
+        }
+        // The last proof before the turn, in this order. The answer names what was not proved.
+        func unproved() async -> String? {
+            guard await target.front() else { return "front document" }
+            guard await target.selected() else { return "selected channel" }
+            let now = await target.read()
+            guard now == before else { return "gain after the page opened: \(now.map { "\($0)" } ?? target.readFailure() ?? "nothing")" }
+            guard await target.selected(), await target.front() else { return "selected channel after the gain" }
+            guard assignmentDigits == Self.eqChannelDigits, redraw?.text(0..<56) == page.row,
+                  redraw?.text(gainRange) == gainCell else { return "EQ page (\(assignmentSeen()))" }
+            guard feedbackIngressSnapshot() == ingress else { return "display messages were lost" }
+            return nil
+        }
+        guard ChannelRouter.mcuUsePermitted else { return Self.pluginRefusal("Control surface use is not permitted now") }
+        if let missing = await unproved() {
+            return Self.pluginRefusal("Channel EQ edit page or physical channel not proved: \(missing)")
+        }
+        // One detent moves the gain by three steps, with CMD/ALT held by one (LB-209). Logic has to see the button
+        // before the turn: in the same packet it came too late, 80 ms earlier it counted in both directions.
+        guard ChannelRouter.mcuUsePermitted, await sendCommand(MCUProtocol.encodeButton(.cmdAlt, on: true))
+        else { return Self.pluginRefusal("The EQ turn was not sent") }
+        await sleep(.milliseconds(80))
+        var turned = false
+        if await target.front(), await target.selected(), await target.read() == before, ChannelRouter.mcuUsePermitted {
+            turned = await sendCommand(MCUProtocol.encodeVPot(strip: page.cell, direction: value > before ? .clockwise : .counterClockwise))
+        }
+        // Released in every case, also after the deadline: a button that stays down would change the user's next turn.
+        await transport.send(MCUProtocol.encodeButton(.cmdAlt, on: false))
+        guard turned else { return Self.pluginRefusal("The channel or its gain changed before the EQ turn; it was not sent") }
         await sleep(.milliseconds(250))
         let observed: Double?
         if await target.front() { observed = await target.read() } else { observed = nil }
@@ -1273,8 +2003,9 @@ actor MCUChannel: Channel {
             "write_source": "mcu_plugin_edit", "verify_source": "ax_plugin_window",
             "target_identity": ["track_index": track, "track_name": target.name, "insert_index": 0, "plugin_id": PluginTarget.eqID],
             "param": "peak_1_gain", "unit": Self.pluginUnit, "requested_raw": value, "before_raw": before,
-            "observed_raw": observed as Any? ?? NSNull(), "strip": strip, "selection_probe_observed": track,
-            "window_before": start.row, "requested_step_windows": windows, "window_after": final.row,
+            "observed_raw": observed as Any? ?? NSNull(), "strip": strip, "mixer_position": position, "selection_probe_observed": track,
+            "window_before": start.row, "requested_step_windows": windows, "window_after": selected.row,
+            "lcd_name_matches": lcdMatches, "controller_gain_cell": gainCell, "controller_page": Self.bankWindowStrips(page.row), "peer_gains_raw": peers,
             "bank_presses_sent": windows.count, "upper_row_writes_observed": previous.sequence - start.sequence,
         ]
         guard observed == value, await target.front(), await target.selected() else {
@@ -1313,8 +2044,17 @@ actor MCUChannel: Channel {
         }
         guard AXMixerStripBinding.current == nil, let reader = axReadback,
               let track = params["index"].flatMap(Int.init), (0...255).contains(track),
-              !bankPositionUntrusted, !windowOffsetUnaligned, track / 8 == currentBank else { return declined() }
-        let strip = track % 8
+              !bankPositionUntrusted, !windowOffsetUnaligned else { return declined() }
+        let binding: SelectBinding?
+        if let resolve = selectBinding {
+            guard await reader.readSelectedTrack() == track,
+                  let selected = await resolve(track), selected.proven, selected.before.headers == [track],
+                  selected.before.strips == [selected.position] else { return declined() }
+            binding = selected
+        } else { binding = nil }
+        let position = binding?.position ?? track
+        guard position / 8 == currentBank else { return declined() }
+        let strip = position % 8
         let target: Double
         if pan {
             guard let value = params["pan"].flatMap(Double.init), (-1...1).contains(value) else { return declined() }
@@ -1370,7 +2110,8 @@ actor MCUChannel: Channel {
             since = Date()
             // The selected-strip route cannot bank without invalidating its motor and LED proof.
             // A cache-only match or a matching name on another bank must decline before sending.
-            guard let names = stripNames(), stripMatches(track, names: names, counted: false),
+            guard binding?.read() == binding?.before, let names = binding?.names ?? stripNames(),
+                  stripMatches(position, names: names, counted: false),
                   ChannelRouter.mcuUsePermitted, await sendCommand(packet) else { break }
             attempted = true
             fields["write_attempted"] = true
@@ -1475,9 +2216,9 @@ actor MCUChannel: Channel {
             var selectionProbeAttempted = false
             var observedSelectedTrack: Int?
             var bindingRefusal: (strip: Int, observed: Int?, reason: String)?
-            let result = await bankedStripWrite(targetTrack: track, operation: operation) { strip in
+            let result = await bankedControlWrite(track: track, operation: operation) { strip, bound in
                 let boundWindow = self.stripLCD.text(0..<56)
-                if self.axReadback?.selectTrack != nil {
+                if !bound, self.axReadback?.selectTrack != nil {
                     originalSelectedTrack = await self.axReadback?.readSelectedTrack()
                     guard originalSelectedTrack != nil else {
                         return await self.stripBindingRefusal(
@@ -1796,12 +2537,12 @@ actor MCUChannel: Channel {
             return .success(HonestContract.encodeStateA(extras: extras))
         }
 
-        return await withBanking(targetTrack: track, operation: operation) { strip in
+        return await withBanking(targetTrack: track, operation: operation) { strip, bound in
             if let stop = OperationTraceContext.automationInterruption {
                 extras["observed_mode"] = await self.axReadback?.readAutomationMode(track)?.rawValue ?? NSNull()
                 return AutomationRefusal.result(stop, fields: extras)
             }
-            guard await self.pressButton(.select, strip: strip) else {
+            if !bound, !(await self.pressButton(.select, strip: strip)) {
                 return Self.admissionRefusal(operation: operation, track: track)
             }
             extras["selection_write_attempted"] = true
@@ -2506,12 +3247,15 @@ actor MCUChannel: Channel {
     private func withBanking(
         targetTrack: Int,
         operation: String,
-        stripWrite: @escaping (Int) async -> ChannelResult
+        stripWrite: @escaping (Int, Bool) async -> ChannelResult
     ) async -> ChannelResult {
         if let refusal = Self.bankTargetOutOfRange(targetTrack) { return refusal }
         return await withBankExclusion {
+            if self.selectBinding != nil {
+                return await self.bankedControlWrite(track: targetTrack, operation: operation, write: stripWrite)
+            }
             let original = await self.axReadback?.readSelectedTrack()
-            let result = await bankedStripWrite(targetTrack: targetTrack, operation: operation, stripWrite: stripWrite)
+            let result = await bankedStripWrite(targetTrack: targetTrack, operation: operation) { await stripWrite($0, false) }
             guard var receipt = decodedJSONObject(result.message),
                   receipt["selection_write_attempted"] as? Bool == true else { return result }
             guard let original else {
@@ -2590,6 +3334,7 @@ actor MCUChannel: Channel {
         targetTrack: Int,
         operation: String,
         recovering: Bool = false,
+        physicalNames: [Int: String]? = nil,
         stripWrite: (Int) async -> ChannelResult
     ) async -> ChannelResult {
         if let refusal = Self.bankTargetOutOfRange(targetTrack) { return refusal }
@@ -2616,7 +3361,7 @@ actor MCUChannel: Channel {
                     + "mixer.bank (the step that redraws unchanged) to clear this"
             )
         }
-        guard let names = stripNames(), let name = names[targetTrack], !name.isEmpty,
+        guard let names = physicalNames ?? stripNames(), let name = names[targetTrack], !name.isEmpty,
               names.keys.allSatisfy({ (0..<names.count).contains($0) }) else {
             return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
                 requested: abs(targetBank - currentBank), out: BankWalkLeg(), back: BankWalkLeg(),
@@ -2703,7 +3448,7 @@ actor MCUChannel: Channel {
             )
         }
 
-        guard stripNames() == names, stripMatches(targetTrack, names: names, counted: counted) else {
+        guard physicalNames != nil || stripNames() == names, stripMatches(targetTrack, names: names, counted: counted) else {
             let back = await walkHome(out)
             return await bankWalkRefusal(operation: operation, track: targetTrack, strip: strip,
                 requested: requested, out: out, back: back, reason: "the final LCD does not identify the track")
@@ -2856,6 +3601,12 @@ extension MCUChannel {
         switch event {
         case .controlChange(let channel, let cc, let value) where channel == 0:
             timeDisplay.apply(cc: cc, value: value)
+            if cc == 0x4A || cc == 0x4B {
+                let code = value & 0x3F
+                assignment[cc == 0x4B ? 0 : 1] = String(UnicodeScalar(code < 32 ? code + 64 : code))
+                    + (value & 0x40 != 0 ? "." : "")
+                assignmentWrites &+= 1
+            }
             if let ring = MCUProtocol.decodeVPotLEDRing(cc: cc, value: value) {
                 rings[ring.strip] = value & 15 <= 11 ? ring : nil
             }
@@ -2873,9 +3624,11 @@ extension MCUChannel {
     private func recordLED(note: UInt8, on: Bool) {
         if (0x18...0x1F).contains(note) {
             let strip = Int(note - 0x18)
+            if on { selectLights[strip] &+= 1 }
             if on { selectedStrips.insert(strip) } else { selectedStrips.remove(strip) }
         }
         if note == 0x32 { flipped = on }
+        if note == 0x64 { zoomLit = on }
         if note == 0x2A || (on && (0x28...0x2D).contains(note)) { panAssigned = note == 0x2A && on }
         // SMPTE / BEATS LEDs (0x71 / 0x72) say which mode the time display is in.
         switch note {
@@ -2891,6 +3644,8 @@ extension MCUChannel {
         selectedStrips.removeAll()
         panAssigned = false
         flipped = nil
+        zoomLit = false
+        assignment = [nil, nil]
         stripLCD = PluginRedraw()
         redraw = nil
         timeDisplay = MCUTimeDisplay()

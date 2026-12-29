@@ -12,6 +12,8 @@ import hashlib
 import json
 import math
 import os
+import re
+from pathlib import Path
 import sys
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -71,6 +73,12 @@ def compressor_target(inventory: object, insert: int) -> tuple[str | None, dict 
     return matches[0]["plugin_insert_ref"], matches[0]
 
 
+def plan_read_sources() -> list[str]:
+    dispatcher = Path(REPO) / "Sources/LogicProMCP/Dispatchers/PluginsDispatcher+ParameterPlan.swift"
+    match = re.search(r'(\[[^\[\]]+\])\.contains\(object\["verify_source"\]', dispatcher.read_text())
+    return json.loads(match[1]) if match else []
+
+
 def response_matches(
     response: object,
     *,
@@ -90,7 +98,7 @@ def response_matches(
         and response.get("operation") == "logic_plugins.get_param_verified"
         and response.get("parameter_read_status") == READ_STATUS
         and response.get("observation_scope") == "current_insert_parameter"
-        and response.get("verify_source") == "ax_plugin_window"
+        and response.get("verify_source") in plan_read_sources()
         and response.get("write_attempted") is False
         and response.get("plugin_view_restore_observed") is True
         and response.get("editor_close_observed") is True

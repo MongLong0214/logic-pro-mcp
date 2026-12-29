@@ -132,6 +132,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case midiReadTrackNotes = "midi.read_track_notes"
     case midiReadSelectedRegionEvents = "midi.read_selected_region_events"
     case midiReadRegionEvents = "midi.read_region_events"
+    case midiTransformRegion = "midi.transform_region"
     case midiListPorts = "midi.list_ports"
     case midiCreateVirtualPort = "midi.create_virtual_port"
     case midiStepInput = "midi.step_input"
@@ -139,6 +140,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case midiMMCStop = "midi.mmc_stop"
     case midiMMCRecord = "midi.mmc_record"
     case midiMMCLocate = "midi.mmc_locate"
+    case tracksSetColorVerified = "tracks.set_color_verified"
     case tracksSelect = "tracks.select"
     case tracksCreateAudio = "tracks.create_audio"
     case tracksCreateInstrument = "tracks.create_instrument"
@@ -398,10 +400,12 @@ enum OperationRegistry {
             "midi.play_sequence", "midi.import_file", "midi.list_ports",
             "midi.export_track_midi", "midi.read_track_notes", "midi.read_selected_region_events",
             "midi.read_region_events",
+            "midi.transform_region",
             "midi.create_virtual_port", "midi.step_input", "midi.mmc_play", "midi.mmc_stop",
             "midi.mmc_record", "midi.mmc_locate",
         ],
         ToolID.logicTracks.rawValue: [
+            "tracks.set_color_verified",
             "tracks.select", "tracks.create_audio", "tracks.create_instrument",
             "tracks.create_drummer", "tracks.create_external_midi", "tracks.delete",
             "tracks.duplicate", "tracks.rename", "tracks.mute", "tracks.solo", "tracks.arm",
@@ -462,10 +466,12 @@ enum OperationRegistry {
             "send_aftertouch", "send_sysex", "play_sequence", "import_file", "list_ports",
             "export_track_midi", "read_track_notes", "read_selected_region_events",
             "read_region_events",
+            "transform_region",
             "create_virtual_port", "step_input", "mmc_play", "mmc_stop", "mmc_record",
             "mmc_locate",
         ],
         ToolID.logicTracks.rawValue: [
+            "set_color_verified",
             "select", "create_audio", "create_instrument", "create_drummer",
             "create_external_midi", "delete", "duplicate", "rename", "mute", "solo", "arm",
             "arm_only", "record_sequence", "sort_verified", "stack", "set_automation", "set_instrument", "set_input_monitoring", "list_library",
@@ -544,6 +550,7 @@ enum OperationRegistry {
     /// legacy/corroborated commands are unchanged; the target-ref kill switch
     /// continues to refuse this physical-only command rather than invent a fallback.
     static let refRequiredOperationIDs: Set<OperationID> = [
+        .tracksSetColorVerified,
         .pluginsApplyParametersVerified, .pluginsUndoParametersVerified,.mixerSetInputBusVerified, .mixerSetSendOutputVerified, .mixerSetSendBypassVerified, .pluginsSetBypassVerified, .mixerSetSendLevelVerified, .mixerSetSendModeVerified, .midiExportTrackMIDI, .midiReadTrackNotes]
 
     /// The corroboration parameter. NOT `name`: several target-bearing ops
@@ -1077,6 +1084,7 @@ enum OperationRegistry {
         (.midiReadTrackNotes, "read_track_notes", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["project_ref", "target_ref", "allow_temporary_track_rename"]),
         (.midiReadSelectedRegionEvents, "read_selected_region_events", Mutability.readOnly, DeadlineClass.medium, VerificationPolicy.none, []),
         (.midiReadRegionEvents, "read_region_events", Mutability.readOnly, DeadlineClass.medium, VerificationPolicy.none, ["region_ref", "sequence_ref"]),
+        (.midiTransformRegion, "transform_region", Mutability.`mutating`, DeadlineClass.long, VerificationPolicy.readbackRequired, ["action", "region_ref", "velocity", "semitones", "scale_percent", "pivot", "plan_ref", "save_project"]),
         (.midiListPorts, "list_ports", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
         (.midiCreateVirtualPort, "create_virtual_port", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["name"]),
         (.midiStepInput, "step_input", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.none, ["duration", "note"]),
@@ -1110,6 +1118,7 @@ enum OperationRegistry {
             TargetPolicy.acceptsStableTarget,
             ["index", "name", "track"]
         ),
+        (.tracksSetColorVerified, "set_color_verified", Mutability.`mutating`, DeadlineClass.medium, VerificationPolicy.readbackRequired, TargetPolicy.acceptsStableTarget, ["color", "expected_before", "confirmed", "save"]),
         (.tracksCreateAudio, "create_audio", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.none, []),
         (.tracksCreateInstrument, "create_instrument", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.none, []),
         (.tracksCreateDrummer, "create_drummer", Mutability.`mutating`, DeadlineClass.short, VerificationPolicy.readbackRequired, TargetPolicy.none, []),
@@ -1141,7 +1150,7 @@ enum OperationRegistry {
             tool: .logicTracks,
             command: entry.1,
             mutability: entry.2,
-            confirmation: entry.0 == .tracksSortVerified ? .l2 : .none,
+            confirmation: entry.0 == .tracksSortVerified || entry.0 == .tracksSetColorVerified ? .l2 : .none,
             target: entry.5,
             verification: entry.4,
             retry: .neverAutomatic,

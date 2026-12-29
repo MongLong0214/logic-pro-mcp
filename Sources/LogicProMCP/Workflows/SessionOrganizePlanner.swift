@@ -1,17 +1,10 @@
+import CryptoKit
 import Foundation
 import MCP
 
-/// #1688: the dry run of a one-call session organize (sort, name, color).
-///
-/// It reads a retained `inspect_session` capture and returns the exact plan: each rename, color
-/// and move with the `target_ref` it would act on. It writes nothing. Steps carry `executable`:
-/// rename runs through `logic_tracks rename` with that `target_ref`; an open Logic offers no
-/// verified write for color and move, so they are planned but marked not executable with the
-/// reason. `OfflineOrganize` writes all of them into a copy of the closed project.
-///
-/// Classification uses the track type first (locale-independent), then name keywords in the ten
-/// UI languages, then explicit overrides bound by `target_ref`. A default name such as "Audio 14"
-/// matches no keyword and stays unclassified; the plan reports the unclassified ratio.
+/// #1688 retains the executable portion of a session preview as one approved repair.
+/// Saved instrument, patch and Session Player evidence precedes editable names.
+/// An explicit override applies only to its bound track reference.
 enum SessionOrganizePlanner {
     static let schema = "logic_pro_mcp_organize_plan.v1"
 
@@ -19,10 +12,7 @@ enum SessionOrganizePlanner {
         case vocals, drums, bass, guitars, keys, orchestral, synths, fx, other
     }
 
-    /// Group color as a semantic name. Not a Logic palette index: no track color can be written
-    /// or read back on Logic 13 (#1686). Logic's own color command, which this plan does not drive:
-    /// logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value
-    /// canonical: "Assign Track Color…"
+    /// OfflineOrganize resolves these names to saved palette indices.
     static let groupColor: [Group: String] = [
         .vocals: "red", .drums: "yellow", .bass: "purple", .guitars: "orange",
         .keys: "green", .orchestral: "cyan", .synths: "blue", .fx: "pink",
@@ -34,6 +24,29 @@ enum SessionOrganizePlanner {
         let type: TrackType
         let isStackHeader: Bool?
         let targetRef: String?
+        var evidence: [OfflineOrganize.Evidence]? = nil
+    }
+
+    static func savedEvidence(_ data: LogicProjectData) -> [Int: [OfflineOrganize.Evidence]] {
+        guard let run = try? data.arrangeRun() else { return [:] }
+        let channels = Dictionary(grouping: data.channels(), by: \.label)
+        let routes = Dictionary(grouping: data.routedChannels(), by: \.owner)
+        let objects = Dictionary(grouping: data.trackObjects(), by: \.uuid)
+        let patches = data.stripPatches(), players = data.sessionPlayerTypes()
+        let instruments = OfflineOrganize.instruments(data)
+        let regions = Dictionary(grouping: data.regions(), by: \.trackObject)
+        var result: [Int: [OfflineOrganize.Evidence]] = [:]
+        for (i, row) in data.arrangeRows(run).dropLast().enumerated() {
+            guard let label = row.label, let type = OfflineOrganize.trackType(forChannel: label),
+                  let matches = channels[label], matches.count == 1, let owner = matches.first?.owner,
+                  let route = routes[owner], route.count == 1, let uuid = route.first?.own,
+                  uuid.contains(where: { $0 != 0 }), let hits = objects[uuid], hits.count == 1,
+                  hits.first?.objectID == row.objectID else { continue }
+            let codes = (regions[row.objectID] ?? []).compactMap { $0.kind == .audio ? nil : players[$0.slot] }
+            result[i] = OfflineOrganize.evidence(name: row.name ?? "", type: type, patch: patches[owner],
+                players: codes, instrument: type == .softwareInstrument ? instruments[owner].flatMap(OfflineOrganize.instrumentName) : nil)
+        }
+        return result
     }
 
     struct Override: Sendable, Equatable {
@@ -54,7 +67,7 @@ enum SessionOrganizePlanner {
 
     static let strippedExtensions: Set<String> = ["wav", "aif", "aiff", "mp3", "caf", "flac", "m4a"]
 
-    enum Signal: String, Sendable { case trackType = "track_type", nameKeyword = "name_keyword", override, none }
+    enum Signal: String, Sendable { case trackType = "track_type", nameKeyword = "name_keyword", override, none, patch, instrument, patchName = "patch_name", player = "session_player_region" }
 
     struct Classification: Sendable, Equatable {
         let group: Group
@@ -87,15 +100,27 @@ enum SessionOrganizePlanner {
     /// a uniquely associated physical strip in this same inspection. Never join
     /// the two populations by ordinal, display name or editable strip name.
     static func observedType(_ row: SessionPopulationObservation.TrackRow,
-                             in report: SessionPopulationObservation.Report) -> TrackType {
+                             in report: SessionPopulationObservation.Report, savedTypes: [TrackType]? = nil) -> TrackType {
         let header = TrackType(rawValue: row.type) ?? .unknown
         guard let reference = row.trackRef, let pairs = report.associations.rows,
               let pair = pairs.first(where: { $0.trackRef == reference }),
               pairs.filter({ $0.mixerStripRef == pair.mixerStripRef }).count == 1 else { return header }
         let strips = report.strips.rows.filter { $0.mixerStripRef == pair.mixerStripRef }
-        guard strips.count == 1, let label = strips.first?.observedTypeLabel else { return header }
-        guard let kind = numberedKind(label.label), header == .unknown || kind == header else { return .unknown }
-        return kind
+        guard strips.count == 1, let strip = strips.first else { return header }
+        let saved: TrackType?
+        if let savedTypes, savedTypes.count == report.tracks.rows.count,
+           savedTypes.indices.contains(row.trackIndex),
+           report.tracks.rows.filter({ $0.name == row.name }).count == 1,
+           strip.name?.utf8.elementsEqual(row.name.utf8) == true {
+            saved = savedTypes[row.trackIndex]
+        } else { saved = nil }
+        if let label = strip.observedTypeLabel {
+            guard let kind = numberedKind(label.label), header == .unknown || kind == header,
+                  saved == nil || saved == .unknown || saved == kind else { return .unknown }
+            return kind
+        }
+        guard let saved, saved != .unknown else { return header }
+        return header == .unknown || header == saved ? saved : .unknown
     }
 
     static func classify(name: String, type: TrackType) -> Classification {
@@ -250,6 +275,13 @@ enum SessionOrganizePlanner {
             let ref = input.targetRef!
             let override = overrideByRef[ref]
             var classification = classify(name: input.name, type: input.type)
+            if input.type == .softwareInstrument, input.evidence?.contains(where: { $0.sure }) != true {
+                classification = .init(group: .other, signal: .none)
+            } else if input.type != .drummer, let evidence = input.evidence {
+                if let winner = OfflineOrganize.decide(evidence), let signal = Signal(rawValue: winner.signal) {
+                    classification = .init(group: winner.group, signal: signal)
+                } else { classification = .init(group: .other, signal: .none) }
+            }
             if let group = override?.group { classification = .init(group: group, signal: .override) }
             if classification.signal != .none { classifiedCount += 1 }
             organizable.append((input, classification.group))
@@ -282,7 +314,7 @@ enum SessionOrganizePlanner {
                 steps.append([
                     "kind": "color", "target_ref": ref, "group": classification.group.rawValue,
                     "color": color, "executable": false,
-                    "reason": "an open Logic 13 offers no verifiable color write or readback (#1686); on the saved, closed project use organize_plan with path",
+                    "reason": "set_color_verified requires separate save consent and clean color evidence.",
                 ])
             }
         }
@@ -361,8 +393,150 @@ enum SessionOrganizePlanner {
         ]
     }
 
-    /// Only an explicit name-only request can become a rename Saga. Never
-    /// drop other requested effects to manufacture an executable subset.
+    /// Reproduce the entire preview in a new bundle from the inspected saved
+    /// version. A later save invalidates this request through the offline digest.
+    static func copyCall(plan: [String: Any], path: String, digest: String) throws -> [String: Any] {
+        let bundle = URL(fileURLWithPath: path)
+        let data = try OfflineProjectEditor.load(bundle)
+        let rows = try OfflineOrganize.rows(data)
+        guard OfflineOrganize.sha256(data.bytes) == digest,
+              let tracks = plan["tracks"] as? [[String: Any]], tracks.count == rows.count,
+              let steps = plan["steps"] as? [[String: Any]], let order = plan["planned_order"] as? [String]
+        else { throw OfflineOrganize.failure("The saved rail changed. Inspect again.") }
+        var channels: [String: String] = [:], overrides: [Value] = []
+        for (row, track) in zip(rows, tracks) {
+            guard let name = track["name"] as? String, row.name.utf8.elementsEqual(name.utf8),
+                  let ref = track["track_ref"] as? String, channels[ref] == nil,
+                  let group = track["group"] as? String, let channel = row.channel else {
+                throw OfflineOrganize.failure("A saved channel is unbound.")
+            }
+            channels[ref] = channel
+            var fields: [String: Value] = ["channel": .string(channel), "group": .string(group), "name": .string(name)]
+            for step in steps where step["target_ref"] as? String == ref {
+                if let color = step["color"] as? String { fields["color"] = .string(color) }
+                if let to = step["to"] as? String { fields["name"] = .string(to) }
+            }
+            overrides.append(.object(fields))
+        }
+        let ordered = order.compactMap { channels[$0] }
+        guard ordered.count == rows.count else { throw OfflineOrganize.failure("Incomplete saved order.") }
+        var options: [String: Value] = ["order": .array(ordered.map(Value.string)), "overrides": .array(overrides)]
+        if let requested = plan["requested_steps"] as? [String] {
+            options["steps"] = .array(requested.map(Value.string))
+            if !requested.contains("order") { options["order"] = nil }
+            if requested.contains("stack"), let kind = plan["stack_type"] as? String { options["stack_type"] = .string(kind) }
+        }
+        let preview = try OfflineOrganize.dryRun(path: path, params: options)
+        guard preview["source_sha256"]?.stringValue == digest, var args = preview["apply"]?.objectValue else {
+            throw OfflineOrganize.failure("The saved project changed during preview.")
+        }
+        let destination = bundle.deletingLastPathComponent()
+            .appendingPathComponent(bundle.deletingPathExtension().lastPathComponent + "-Organized-" + UUID().uuidString + ".logicx")
+        args["destination"] = .string(destination.path)
+        args["confirmed"] = .bool(true)
+        args["command"] = .string("offline_edit")
+        let json = try encodeJSONStrict(Value.object(args), compact: true)
+        guard let call = try JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any] else {
+            throw OfflineOrganize.failure("Could not encode the copy request.")
+        }
+        return call
+    }
+
+    static func namingFailure(_ plan: [String: Any]) -> String? {
+        guard plan["project_ref"] is String else { return "The project is unbound. Inspect the open project again." }
+        if let unmatched = plan["unmatched_overrides"] as? [String], !unmatched.isEmpty {
+            return "Unbound or excluded override targets: \(unmatched)."
+        }
+        for row in plan["tracks"] as? [[String: Any]] ?? [] {
+            if let reason = row["excluded"] as? String,
+               ["track_type_unverified", "stack_state_unreadable", "no_target_ref"].contains(reason) {
+                return "Track \(row["track_index"] as? Int ?? -1) (\(row["name"] as? String ?? "")): \(reason)."
+            }
+        }
+        let changes = (plan["steps"] as? [[String: Any]] ?? []).filter { $0["kind"] as? String == "rename" }
+        for change in changes where change["executable"] as? Bool != true {
+            return "Invalid name \(change["to"] as? String ?? "") for \(change["target_ref"] as? String ?? "unbound track")."
+        }
+        if changes.count > ProjectSessionAudit.maximumApprovedNames {
+            return "The plan has \(changes.count) name changes. The limit is \(ProjectSessionAudit.maximumApprovedNames)."
+        }
+        return nil
+    }
+
+    // A native name sort is admissible only when its entire expected
+    // permutation equals the preview. Other moves stay with #969.
+    static func nativeLayout(steps: inout [[String: Any]], inputs: [Input], desired: [String],
+                             summing: Bool, inverse: TrackSortCriterion? = nil) -> (order: [String], actions: [Value]) {
+        var order = inputs.compactMap(\.targetRef)
+        var actions: [Value] = []
+        guard inputs.count == order.count, Set(order).count == inputs.count,
+              inputs.allSatisfy({ $0.isStackHeader == false && excludedReason($0) == nil }) else { return (order, []) }
+        var names = Dictionary(uniqueKeysWithValues: zip(order, inputs.map(\.name)))
+        for row in steps where row["kind"] as? String == "rename" {
+            if let ref = row["target_ref"] as? String, let name = row["to"] as? String { names[ref] = name }
+        }
+        guard Set(names.values).count == names.count else { return (order, []) }
+        if let inverse, desired != order, desired.count == order.count, Set(desired) == Set(order),
+           zip(desired, desired.dropFirst()).allSatisfy({ names[$0]!.localizedStandardCompare(names[$1]!) == .orderedAscending }) {
+            actions.append(.object(["kind": .string("sort"), "id": .string("organize_sort"),
+                "criterion": .string("track_name"), "inverse_criterion": .string(inverse.rawValue), "before": .array(order.map(Value.string)),
+                "after": .array(desired.map(Value.string))]))
+            order = desired
+            for i in steps.indices where steps[i]["kind"] as? String == "move" {
+                steps[i]["executable"] = true
+                steps[i]["via"] = "sort_verified"
+                steps[i].removeValue(forKey: "reason")
+            }
+        }
+        for i in steps.indices where steps[i]["kind"] as? String == "stack" {
+            guard let members = steps[i]["members"] as? [String], members.count > 1,
+                  let start = order.firstIndex(of: members[0]),
+                  order.dropFirst(start).prefix(members.count).elementsEqual(members) else {
+                steps[i]["reason"] = "deferred_969_noncontiguous_members"
+                continue
+            }
+            steps[i]["executable"] = true
+            steps[i].removeValue(forKey: "reason")
+            let targets = Value.array(members.map(Value.string))
+            var action: [String: Value] = ["kind": .string("stack"), "id": .string("organize_stack_\(i)"),
+                "stack": .string(summing ? "summing" : "folder"), "members": targets,
+                "parent_before": .string("root"), "parent_after": .string("organize_stack_\(i)")]
+            if summing {
+                action["new_aux"] = .object(["owner": .string("organize_stack_\(i)"),
+                    "count": .int(1), "bus": .string("unused"), "sources": targets,
+                    "source_outputs": .string("new_bus"), "output": .string("original_common_output")])
+            }
+            actions.append(.object(action))
+        }
+        return (order, actions)
+    }
+
+    /// Bind every requested save and its expected palette index into the approval digest.
+    static func includingColors(_ colors: [Value], layout: [Value] = [], in json: String) throws -> ProjectSessionAudit.CanonicalRepairPlan {
+        guard var body = try JSONDecoder().decode(Value.self, from: Data(json.utf8)).objectValue,
+              body["executable"] == .bool(true), let names = body["steps"]?.arrayValue,
+              names.allSatisfy({ $0.objectValue?["kind"] == .string("name") }),
+              !colors.isEmpty || !layout.isEmpty else { throw OfflineOrganize.failure("Missing executable naming footprint") }
+        let keeps = colors.filter { $0.objectValue?["before"] == $0.objectValue?["after"] }
+        if !keeps.isEmpty { body["color_keeps"] = .array(keeps) }
+        body["steps"] = .array(colors.filter { !keeps.contains($0) } + names + layout)
+        let inventory = layout.compactMap { $0.objectValue?["new_aux"] }
+        if !inventory.isEmpty { body["new_object_inventory"] = .array(inventory) }
+        body["preview"] = body["steps"]
+        if !colors.isEmpty {
+            body["save"] = .bool(true)
+            body["save_scope"] = .string("Save each color change and the final organized document for current-color verification.")
+        }
+        body.removeValue(forKey: "plan_id")
+        body.removeValue(forKey: "digest")
+        let encoded = try encodeJSONStrict(Value.object(body), compact: true)
+        let digest = SHA256.hash(data: Data(encoded.utf8)).map { String(format: "%02x", $0) }.joined()
+        let id = (colors.isEmpty ? "plan_layout_" : "plan_save_") + UUID().uuidString
+        body["plan_id"] = .string(id)
+        body["digest"] = .string(digest)
+        return .init(id: id, digest: digest, json: try encodeJSONStrict(Value.object(body), compact: true))
+    }
+
     static func namingIntent(_ plan: [String: Any]) -> [String: Value]? {
         guard let snapshot = plan["snapshot_id"] as? String, let project = plan["project_ref"] as? String,
               let unmatched = plan["unmatched_overrides"] as? [String], unmatched.isEmpty,
@@ -375,7 +549,7 @@ enum SessionOrganizePlanner {
             targets.append(.object(["handle": handle, "track_ref": .string(ref)]))
             names.append(.object(["target": handle, "name": .string(name)]))
         }
-        guard !names.isEmpty, names.count <= SagaWire.maxPlanSteps else { return nil }
+        guard !names.isEmpty, names.count <= ProjectSessionAudit.maximumApprovedNames else { return nil }
         return ["snapshot_id": .string(snapshot), "names": .array(names),
                 "policy": .object(["schema": .string(ProjectSessionAudit.intentPolicySchema),
                                    "project_ref": .string(project), "targets": .array(targets)])]

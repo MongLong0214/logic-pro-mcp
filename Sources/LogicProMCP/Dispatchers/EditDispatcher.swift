@@ -275,7 +275,7 @@ struct EditDispatcher: OperationTraceDispatching {
             let result = await withWriteBoundaryArmed(traceID) {
                 await router.route(operation: "chord.read", params: [:])
             }
-            return await finalizeTrace(toolTextResult(result), traceID: traceID)
+            return await finalizeTrace(toolTextResultTreatingUnverifiedAsError(result), traceID: traceID)
 
         default:
             return Self.unhandledCommandResult(command, label: "edit")

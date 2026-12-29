@@ -507,7 +507,7 @@ final class LogicMutationGate: @unchecked Sendable {
 }
 
 /// Main MCP server for Logic Pro integration.
-/// Exposes 10 dispatcher tools + 18 resources + 12 templates, routing through
+/// Exposes 10 dispatcher tools + 19 resources + 12 templates, routing through
 /// the ChannelRouter to the appropriate macOS communication channel.
 actor LogicProServer {
     private let server: Server
@@ -651,6 +651,9 @@ actor LogicProServer {
         self.mcuChannel = MCUChannel(
             transport: mcuTransport, cache: cache, axReadback: mcuAXReadback,
             stripNames: { AXLogicProElements.trackNames() },
+            selectBinding: MCUChannel.SelectBinding.live,
+            drawMixer: { await MCUChannel.PluginTarget.draw(path: $0) },
+            mixerOrigin: { MCUChannel.PluginTarget.mixerOrigin() },
             mmcSend: { bytes in
                 do { try await midiEngine.sendSysEx(bytes); return true } catch { return false }
             }
@@ -964,7 +967,7 @@ actor LogicProServer {
             },
             listResources: { _ in
                 // #215: always advertise the full static catalog so discovery
-                // matches the documented "18 static resources" and the URIs
+                // matches the documented "19 static resources" and the URIs
                 // that are directly readable. `logic://mcu/state` stays listed
                 // even when the MCU surface is offline — a direct read returns
                 // a meaningful `{ connected: false, … }` payload, so hiding it
@@ -1358,9 +1361,8 @@ actor LogicProServer {
         let probe = ProcessInfo.processInfo.environment
         let shortened = menu && probe["LOGIC_MCP_MENU_PROBE"] == "1"
             && probe["LOGIC_MCP_MENU_PROBE_DEADLINE"] == "\(tool).\(command)"
-        // The input check can take 13 s before the first choice, so an
-        // eight-second debug deadline could never exercise its late case.
-        let probeSeconds: Double = operationID == .mixerSetInputBusVerified ? 18 : 8
+        // Checked routing and Aux preparation can exceed eight seconds.
+        let probeSeconds: Double = tool == "logic_mixer" && command.hasSuffix("_verified") ? 22 : 8
         let deadline = deadlineOverride ?? (shortened ? min(probeSeconds, normalDeadline) : normalDeadline)
         #else
         let deadline = deadlineOverride ?? normalDeadline
@@ -1404,11 +1406,11 @@ actor LogicProServer {
             [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate].contains($0.id)
         } ?? false
         let organize = tool == "logic_project" && command == "offline_edit" && commandParams["organize_plan"] != nil
-        let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent
+        let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent || operationID == .projectBounce
             || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             // OSC stops between rows and shields the inverse of an interrupted apply.
             || operationID == .pluginsApplyParametersVerified || operationID == .pluginsUndoParametersVerified
-            || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
+            || (tool == "logic_midi" && ["send_note", "send_chord", "transform_region"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
                 extras: ["write_attempted": false, "navigation_performed": false])
@@ -1490,7 +1492,14 @@ actor LogicProServer {
                         race.choiceRefusal(before: deadline ?? operationDeadline, committing: committing)
                     },
                     menuRoute: menuRoute,
-                    reserveMenuCleanup: { race.reserveMenuCleanup(input: operationID == .mixerSetInputBusVerified) },
+                    reserveMenuCleanup: {
+                        switch operationID {
+                        case .mixerSetInputBusVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                             .tracksListLibrary, .pluginsGetInventory:
+                            race.reserveMenuCleanup(seconds: 20)
+                        default: race.reserveMenuCleanup(seconds: 8)
+                        }
+                    },
                     menuReadbackDeadline: menuReadbackDeadline,
                     admitPhysicalEffect: physicalEffectAdmission
                 )
@@ -1535,6 +1544,9 @@ actor LogicProServer {
                         await observationCache?.invalidateMutatedObservations()
                     }
                     if let heldClaim { heldMutationGate?.release(heldClaim) }
+                    #if FAULT_TEST_SEAM
+                    if menu { OperationTraceContext.traceMenuProbe("released") }
+                    #endif
                     let didWin = race.resume(continuation, returning: result)
                     if didWin {
                         timeoutHandle.cancel()
@@ -1798,12 +1810,12 @@ actor LogicProServer {
         // Moving the playhead and probing input routing borrow UI before the
         // choice. Their inverses can outlast the ordinary menu readback window.
         // Bound them once from admission. No forward action gets extra time.
-        func reserveMenuCleanup(input: Bool) {
+        func reserveMenuCleanup(seconds: Int) {
             lock.withLock {
                 guard menu, !resumed, !cleanupReserved, let admissionDeadline,
                       now() < admissionDeadline else { return }
                 cleanupReserved = true
-                menuReadbackEnd = admissionDeadline.advanced(by: .seconds(input ? 20 : 8))
+                menuReadbackEnd = admissionDeadline.advanced(by: .seconds(seconds))
             }
         }
 
@@ -2208,7 +2220,7 @@ actor LogicProServer {
         }
     }
 
-    // MARK: - Resource Registration (18 resources + 12 templates)
+    // MARK: - Resource Registration (19 resources + 12 templates)
 
     private func registerResources() async {
         let handlers = makeHandlers()
@@ -2421,7 +2433,7 @@ actor LogicProServer {
         await registerTools(dialogPresent: dialogPresent)
         await registerResources()
         await registerPrompts()
-        try await server.start(transport: transport)
+        try await server.start(transport: HandshakeTransport(transport))
     }
 
     func stopProtocolProbe() async {
@@ -2527,7 +2539,7 @@ actor LogicProServer {
                     let transport: any Transport = self.runtimeOverrides?.makeTransport?()
                         ?? SerializedStdioTransport(onPeerGone: { ClientDisconnect.report($0) },
                                                     responseLedger: ClientDisconnect.responses)
-                    try await server.start(transport: transport)
+                    try await server.start(transport: HandshakeTransport(transport))
                     await server.waitUntilCompleted()
                     // The end of the input is not the end of the work: replies may still be owed
                     // and a mutation may hold the gate. When the entry point owns teardown, the

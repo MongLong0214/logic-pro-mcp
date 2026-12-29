@@ -241,12 +241,14 @@ enum SemanticOracleTable {
     /// the caller's requested criterion order.
     static let postClosureMutatingOperationIDs: Set<OperationID> = [
         .editMoveToPlayhead,
+        .tracksSetColorVerified,
         .tracksSortVerified,
         // Explicit Mixer final-state mode only; omitted blind toggles remain State B.
         .navigateToggleView,
         .navigateCaptureMarkers,
         .projectApplySessionRepair,
         .midiExportTrackMIDI, .midiReadTrackNotes,
+        .midiTransformRegion,
         .mixerBank,
         .mixerSetOutputVerified,
         // #1695: standalone bounce reaches State A only when the written file's header matches.
@@ -577,6 +579,7 @@ enum SemanticOracleTable {
         mixerSetMasterVolume,
         tracksSelect,
         tracksRename,
+        tracksSetColorVerified,
         tracksSortVerified,
         tracksMute,
         tracksSolo,
@@ -635,6 +638,7 @@ enum SemanticOracleTable {
         navigateSetMixerVisibility,
         projectApplySessionRepair,
         midiExportTrackMIDI, midiReadTrackNotes,
+        midiTransformRegion,
         mixerBank,
         mixerSetOutputVerified,
         projectSetTempoEvent,
@@ -2323,6 +2327,18 @@ enum SemanticOracleTable {
         ]
     )
 
+    static let tracksSetColorVerified = SafeMutationOracle.oracle(
+        .tracksSetColorVerified,
+        semantics: [
+            .valueEquals(key: "source", expected: .string("saved_project")),
+            .valueEquals(key: "saved", expected: .bool(true)),
+            .typedField(key: "target_ref", type: .string),
+            .typedField(key: "strip", type: .string),
+            .integerMinimum(key: "color", min: 0),
+            .fieldsEqual(keyA: "color", keyB: "observed_color"),
+        ]
+    )
+
     // #448: `defaultSortTracks` publishes State A only after a fresh complete
     // arrangement-rail read matches the caller's complete criterion-implied
     // `trk_` reference order AND the title read from the pressed menu leaf maps
@@ -2978,7 +2994,7 @@ enum SemanticOracleTable {
     // genuine State A with DISJOINT non-envelope keys:
     //   * AX-dialog (`AccessibilityChannel.saveAsViaAXDialog`): `requested`,
     //     `observed` (the on-disk path confirmed by FileManager.fileExists), and
-    //     `via` ∈ {"save-dialog","save-dialog-with-ext"} — and NO `operation`/
+    //     `via` ∈ {"save-dialog","save-dialog-with-ext","save-dialog-in-folder"} — and NO `operation`/
     //     `method`/`path`.
     //   * AppleScript (`wrapSaveAsResult`): `operation:"project.save_as"`,
     //     `method:"applescript"`, `path`, `observed` (the confirmed package path),
@@ -3258,6 +3274,15 @@ enum SemanticOracleTable {
     // File-artifact facts only; these do not pin project/import equivalence.
     static let midiExportTrackMIDI = nativeTrackMIDIOracle(.midiExportTrackMIDI)
     static let midiReadTrackNotes = nativeTrackMIDIOracle(.midiReadTrackNotes)
+    static let midiTransformRegion = SafeMutationOracle.oracle(.midiTransformRegion, semantics: [
+        .valueEquals(key: "phase", expected: .string("applied")),
+        .valueEquals(key: "write_attempted", expected: .bool(true)),
+        .numericRange(key: "selected_count", min: 1, max: 1),
+        .numericRange(key: "after.velocity", min: 1, max: 127),
+        .typedField(key: "region_ref", type: .string),
+        .typedField(key: "plan_ref", type: .string),
+        .typedField(key: "after_digest", type: .string),
+    ])
 
     private static func nativeTrackMIDIOracle(_ id: OperationID) -> OperationOracle {
         SafeMutationOracle.oracle(id, semantics: [

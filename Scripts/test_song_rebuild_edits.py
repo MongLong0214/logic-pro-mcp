@@ -74,6 +74,35 @@ class Edits(Case):
         """The last bass note of the second chorus (bar 9 as Logic counts)."""
         a, b, k, v = self.lines['bass'].rows[-1]; return dict(region=self.lines['bass'].region, bar=9, beat=(a - self.score.clock.bars[8]) / 960 + 1, pitch=k), (a, b, k, v)
 
+    def test_a_sampler_saved_again_by_logic_is_the_same_sampler(self):
+        """12-29, 13.0.1: a copy under another name has its samples' own place, lengths, marks and four listed numbers anew."""
+        import plistlib, struct
+        def archive(content):return plistlib.dumps(content, fmt=plistlib.FMT_BINARY)
+        def sampler(package, listed, mark, runtime, *, key=48, place='Media/Samples/Kick/Kick.wav'):
+            path = f'/songs/{package}/{place}'
+            keyed = archive({'$objects': ['$null', {'key': plistlib.UID(2)}, key], '$top': {'root': plistlib.UID(1)}, '$version': 100000})
+            file = archive({'CFileRef_URL': 'file://' + path.replace(' ', '%20'), 'CFileRef_Bookmark': runtime})
+            head = bytearray(132); head[76:80], head[120:128] = runtime, b'Sampler\0'
+            chunk = b'MELC' + bytes(4) + b'1MAS' + bytes(4) + struct.pack('<II', len(listed), len(path)) + bytes(16) + struct.pack('<I', len(path))
+            record = bytes([mark]) + b' \0\2TBOSKick.wav\0' + path.encode() + b'\0'
+            record += bytes(200 - len(record))
+            table = b''.join(struct.pack('<I', n) for n in listed) + bytes(4 * (60 - len(listed)))
+            def before(a):return struct.pack('<I', len(a)) + bytes(8) + b'TBOS' + bytes(64)
+            return bytes(head) + chunk + record + table + before(keyed) + keyed + before(file) + file
+        first = sampler('Bound.logicx', [334, 337, 344], 0, b'\xe3\xcc\0\0')
+        state = lambda *a, package='No Notes.logicx', **k: project_edits.sampler_state(sampler(package, *a, **k), package)
+        again = [334, 336, 337, 342, 344, 349, 498], 0x24, bytes(4)
+        self.assertEqual(project_edits.sampler_state(first, 'Bound.logicx'), state(*again))
+        for other in (state(*again, key=49), state(*again, place='Media/Samples/Kick/Snare.wav'), state([334, 337, 345], 0, bytes(4)),
+                      project_edits.sampler_state(sampler('Bound.logicx', *again), 'No Notes.logicx')):
+            self.assertNotEqual(project_edits.sampler_state(first, 'Bound.logicx'), other)
+
+    def test_smart_controls_table_is_no_effect(self):
+        for table in (b'bplist00 NSKeyedArchiver kSavedValueFloatKey', b'NSKeyedArchiver IdentityIndexLookup'):
+            self.assertTrue(project_edits.smart_controls(table))
+        for sound in (b'GAMETSPP Channel EQ', b'NSKeyedArchiver Track Settings', b'kSavedValueFloatKey'):
+            self.assertFalse(project_edits.smart_controls(sound))
+
     def test_sampler_payload_is_bound_to_donor_and_untouched_slot(self):
         import struct
         def file(path,values):

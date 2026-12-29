@@ -1,3 +1,4 @@
+import AppKit
 import AVFoundation
 import Foundation
 import Testing
@@ -11,6 +12,18 @@ import Testing
         #expect(FlexPitchLive.headerIndex(rows, object: 80, row: 5, headerCount: 4) == nil)
         #expect(FlexPitchLive.headerIndex(rows, object: 96, row: 4, headerCount: 3) == nil)
         #expect(FlexPitchLive.headerIndex([96, 96, 80], object: 96, row: 1, headerCount: 2) == nil)
+    }
+
+    @Test func editorBindsByTrackNameNotLaneLabel() {
+        // Measured 13.0.1: header "Track 4 “Audio 3”", editor lane "Track 1 “Audio 1”", legend "Audio 3".
+        let headers = ["Track 1 “Audio 1”", "Track 2 “Audio 2”", "Track 4 “Audio 3”"]
+        #expect(FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: ["Audio 3", "All regions selected (1)"]))
+        // Counterexamples: the edited region lies on another track, no or two legends, a twin name among headers.
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: ["Audio 1"]))
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: []))
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: ["Audio 3", "Audio 3"]))
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers + ["Track 5 “Audio 3”"], legends: ["Audio 3"]))
+        #expect(!FlexPitchLive.editorBinds(header: "Track 4", others: ["Track 4"], legends: ["Track 4"]))
     }
 
     @Test func flexRenderUsesObservedBounceOrigin() {
@@ -45,7 +58,9 @@ import Testing
         }
         let measured = try #require(FlexPitchTone.measure(fixture, rate: 48000))
         #expect(abs(measured.hz - 220) < 0.1)
-        #expect(FlexPitchTone.measure(zip(a, tone(880)).map(+), rate: 48000) == nil)
+        // Changed from the fixed-signal rule: a voice an octave above shares the
+        // period, so it reads as the one note at the lower fundamental.
+        #expect(try #require(FlexPitchTone.measure(zip(a, tone(880)).map(+), rate: 48000)).hz.distance(to: 440) < 0.5)
         var seed: UInt32 = 1
         let noise = a.map { _ -> Float in
             seed = seed &* 1664525 &+ 1013904223
@@ -55,6 +70,70 @@ import Testing
                     Array(a.prefix(1000)), zip(a, noise).map({ $0 + 0.3 * $1 })] {
             #expect(FlexPitchTone.measure(bad, rate: 48000) == nil)
         }
+    }
+
+    @Test func readsGeneralMonophonicNotesWithoutOctaveErrors() throws {
+        func sine(_ hz: Double, _ t: Double, phase: Double = 0) -> Double { sin(2 * Double.pi * hz * t + phase) }
+        func make(_ f: (Double) -> Double) -> [Float] {
+            (0..<24000).map { (i: Int) -> Float in Float(0.25 * f(Double(i) / 48000)) }
+        }
+        func partials(_ f0: Double, _ hs: [Int]) -> [Float] {
+            let raw = make { (t: Double) -> Double in
+                var sum = 0.0
+                for h in hs.map(Double.init) { sum += sine(f0 * h, t, phase: 0.3 * h) / h }
+                return sum
+            }
+            let peak: Float = raw.map(abs).max() ?? 1
+            return raw.map { (v: Float) -> Float in v / peak * 0.25 }
+        }
+        func hz(_ samples: [Float]) -> Double? { FlexPitchTone.measure(samples, rate: 48000)?.hz }
+        for pitch in [82.4, 110, 220, 440, 659.255, 880, 998] {
+            let reading = try #require(FlexPitchTone.measure(make { sine(pitch, $0) }, rate: 48000))
+            #expect(abs(reading.hz - pitch) < 0.1 && reading.minimumFit > 0.99)
+        }
+        for pitch in [110.0, 220, 440] {
+            let saw = make { (t: Double) -> Double in 2 * (pitch * t).truncatingRemainder(dividingBy: 1) - 1 }
+            let read = try #require(hz(saw))
+            #expect(abs(read - pitch) < 0.5)
+        }
+        for set in [[1, 2, 3], [1, 2]] {
+            let read = try #require(hz(partials(220, set)))
+            #expect(abs(read - 220) < 0.1)
+        }
+        // A period without energy of its own: a chord (just and tempered fifth, fourth, thirds, also of rich
+        // voices) or a note without its fundamental. Neither may be read as a low note.
+        for other in [660.0, 659.255, 586.67, 550, 554.365, 528, 466.16] {
+            #expect(hz(make { (t: Double) -> Double in 0.8 * sine(440, t) + 0.8 * sine(other, t) }) == nil)
+        }
+        #expect(hz(partials(220, [2, 3, 4, 6, 8, 9])) == nil)
+        #expect(hz(partials(220, [2, 3, 4, 5])) == nil)
+        // Vibrato of 0.3% (5 cents) is one pitch; 2% and a glide are not.
+        func swept(_ pitch: (Double) -> Double) -> [Float] {
+            var phase = 0.0
+            return make { (t: Double) -> Double in
+                phase += 2 * Double.pi * pitch(t) / 48000
+                return sin(phase)
+            }
+        }
+        #expect(hz(swept { 220 * (1 + 0.003 * sine(5.5, $0)) }) != nil)
+        #expect(hz(swept { 220 * (1 + 0.02 * sine(5.5, $0)) }) == nil)
+        #expect(hz(swept { 220 * pow(2, $0 / 6) }) == nil)
+        // A splice near the end is no other note; one in the middle, or one that takes a third, is no single note.
+        func spliced(at: Double, for length: Double) -> [Float] {
+            var seed: UInt32 = 7
+            return make { (t: Double) -> Double in
+                seed = seed &* 1664525 &+ 1013904223
+                return t >= at && t < at + length ? Double(seed) / Double(UInt32.max) * 2 - 1 : sine(246.8, t)
+            }
+        }
+        let shifted = try #require(hz(spliced(at: 0.43, for: 0.02)))
+        #expect(abs(shifted - 246.8) < 0.2)
+        #expect(hz(spliced(at: 0.24, for: 0.02)) == nil)
+        #expect(hz(spliced(at: 0.33, for: 0.17)) == nil)
+        // Clipping and pitches outside the range.
+        #expect(hz(make { (t: Double) -> Double in max(-0.3, min(0.3, 3.6 * sine(220, t))) * 4 / 3 }) == nil)
+        #expect(hz(make { sine(1100, $0) }) == nil)
+        #expect(hz(make { sine(70, $0) }) == nil)
     }
 
     @Test func comparesRenderedPitchSeparatelyFromDominantBin() throws {
@@ -266,7 +345,7 @@ extension FlexPitchAnalysisTests {
 }
 
 extension FlexPitchAnalysisTests {
-    @Test func cancellationAfterWriteClosesAndObservesRecovery() async throws {
+    @Test func cancellationAfterWriteClosesAndKeepsCopy() async throws {
         typealias Base = Issue1906OfflineEditorTests
         let (dir, scratch) = try Base.tempDir()
         defer { scratch.remove() }
@@ -287,12 +366,12 @@ extension FlexPitchAnalysisTests {
                 return opened
             }
             let result = await OfflineProjectEditor.run(request, session: session)
-            return !result.success && result.json["write_attempted"] as? Bool == true &&
-                result.json["copy_project_data_restored"] as? Bool == true
+            return !result.success && result.json["error"] as? String == "timeout" &&
+                (result.json["copy_retained"] as? Bool ?? false) && result.json["path"] as? String == target.path
         }
         #expect(await task.value)
         #expect(logic.log == ["open", "close"])
-        #expect(try OfflineProjectEditor.load(target).bytes == original.bytes)
+        #expect(try OfflineProjectEditor.load(target).bytes != original.bytes)
         #expect(try OfflineProjectEditor.load(source).bytes == original.bytes)
     }
 }
@@ -313,7 +392,14 @@ extension FlexPitchAnalysisTests {
         #expect(reading.success)
         let request = try OfflineProjectEditor.parse(params)
         let logic = Base.FakeLogic()
-        let result = await OfflineProjectEditor.run(request, session: logic.session())
+        var session = logic.session()
+        session.watchOpen = {
+            let watch = OfflineProjectEditor.Session.OpenWatch(logic: .current, keyboardOwner: { nil })
+            return { watch?.finish() }
+        }
+        let result = await OfflineProjectEditor.run(request, session: session)
+        #expect(result.json["front_taken_ms"] is NSNull)
+        #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
         #expect(result.success)
         let saved = try #require(result.json["saved_values_verified"] as? Bool)
         #expect(saved)

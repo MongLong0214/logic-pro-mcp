@@ -713,6 +713,11 @@ private actor HealthyMCUFront: Channel {
         }
         #expect(strict.layoutTraversalIncomplete)
         #expect(!strict.coversWholePopulation)
+        let response = AccessibilityChannel.defaultGetRegions(runtime: runtime)
+        let inventory = try #require(JSONSerialization.jsonObject(with: Data(response.message.utf8)) as? [String: Any])
+        let complete = try #require(inventory["complete"] as? Bool)
+        #expect(!complete)
+        #expect(inventory["scope"] as? String == "visible_arrange_area")
     }
 }
 
@@ -808,7 +813,7 @@ private actor HealthyMCUFront: Channel {
 
     /// A layout item with no AXHelp cannot be classified, so it may be a region: a population read
     /// with one is not complete.
-    @Test func aLayoutItemWithNoHelpInvalidatesThePopulation() {
+    @Test func aLayoutItemWithNoHelpInvalidatesThePopulation() throws {
         let (builder, app, _) = arrange([(240, 100, "Region starts at 1 bars and ends at 2 bars, MIDI region.", true),
                                          (400, 100, nil, false)])
         let runtime = builder.makeLogicRuntime(appElement: app, attributeValueResultHandler: nil,
@@ -818,6 +823,10 @@ private actor HealthyMCUFront: Channel {
         }
         #expect(strict.layoutItemsWithUnreadableHelp == 1)
         #expect(!strict.coversWholePopulation)
+        let response = AccessibilityChannel.defaultGetRegions(runtime: runtime)
+        let payload = try JSONDecoder().decode(RegionInventoryPayload.self, from: Data(response.message.utf8))
+        #expect(!payload.isComplete)
+        #expect(payload.returnedCount == 1)
     }
 
 }

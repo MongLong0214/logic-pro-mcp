@@ -802,7 +802,8 @@ struct SemanticOracleCensusTests {
             "write_source": "mcu_plugin_edit", "verify_source": "ax_plugin_window", "channel": "MCU",
             "target_identity": ["track_index": 16, "track_name": "Piano", "insert_index": 0, "plugin_id": "logic.stock.effect.channel_eq"],
             "param": "peak_1_gain", "unit": "mcu_raw_ax_value", "requested_raw": 241, "before_raw": 240, "observed_raw": 241,
-            "selection_restored": true, "strip": 0, "selection_probe_observed": 16, "window_before": first, "write_attempted": true,
+            "controller_gain_cell": "+0.0dB", "peer_gains_raw": [230], "lcd_name_matches": true,
+            "selection_restored": true, "strip": 0, "mixer_position": 16, "selection_probe_observed": 16, "window_before": first, "write_attempted": true,
             "requested_step_windows": [middle, last], "window_after": last,
             "bank_presses_sent": 2, "upper_row_writes_observed": 2,
         ]
@@ -816,13 +817,26 @@ struct SemanticOracleCensusTests {
             return oracle.evaluate(responseData: data, readbackData: reading) == true
         }
         #expect(try accepts(receipt, ax))
+        var shifted = receipt
+        shifted["mixer_position"] = 8
+        shifted["bank_presses_sent"] = 1
+        shifted["requested_step_windows"] = [last]
+        #expect(try accepts(shifted, ax))
         #expect(try !accepts(receipt, [:]))
         for change: [String: Any] in [["observed_raw": 240], ["target_identity": ["track_index": 8]]] {
             let other = ax.merging(change, uniquingKeysWith: { _, new in new })
             #expect(try !accepts(receipt, other))
         }
         let duplicate = "Piano  Piano  " + String(repeating: "Last   ", count: 6)
+        var twin = receipt
+        twin["lcd_name_matches"] = false
+        twin["window_after"] = duplicate
+        twin["requested_step_windows"] = [middle, duplicate]
+        #expect(try accepts(twin, ax))
+        twin["peer_gains_raw"] = [240]
+        #expect(try !accepts(twin, ax))
         for change: [String: Any] in [
+            ["controller_gain_cell": "-1.0dB"], ["peer_gains_raw": [240]],
             ["selection_restored": false], ["window_before": ""], ["window_before": String(repeating: " ", count: 56)],
             ["requested_step_windows": [String(repeating: "\n", count: 56), last]],
             ["strip": 1], ["selection_probe_observed": 8], ["observed_raw": 240],

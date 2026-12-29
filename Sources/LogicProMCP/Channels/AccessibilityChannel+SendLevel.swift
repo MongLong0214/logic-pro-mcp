@@ -39,9 +39,23 @@ extension AccessibilityChannel {
         guard owned(), let physical = AXMixerStripBinding.current, physical.currentIndex(runtime: runtime) != nil else {
             return refused(.staleTargetReference, "The referenced Mixer strip is no longer in its project; nothing was moved.")
         }
-        guard let slots = AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax),
-              let control = AXLogicProElements.assignedSendMenuControl(in: physical.strip, ordinal: ordinal, runtime: runtime.ax),
-              let knob = control.level, let slot = slots.first(where: { $0.ordinal == ordinal }),
+        // An undo record compares strips without the levels of several Sends, so there only a lone Send is written.
+        let readsRows = sendLevelChangeObserver == nil
+        func census() -> (slots: [SendSlotObservation], control: AXLogicProElements.AssignedSendMenuControl, knob: AXUIElement)? {
+            guard let read = AXLogicProElements.sendLevelCensus(in: physical.strip, runtime: runtime.ax) else { return nil }
+            let own = read.controls.filter { $0.ordinal == ordinal }
+            guard own.count == 1, let control = own.first, let knob = readsRows ? read.knobs[ordinal] : control.level,
+                  read.controls.filter({ CFEqual($0.list, control.list) }).count == 1 else { return nil }
+            return (read.slots, control, knob)
+        }
+        guard let start = census() else {
+            return refused(.readbackUnavailable, "Send \(ordinal) of this strip shows no level knob of its own; nothing was moved.")
+        }
+        let slots = start.slots, control = start.control, knob = start.knob
+        func holds(_ now: AXLogicProElements.AssignedSendMenuControl, _ nowKnob: AXUIElement) -> Bool {
+            control.matches(now) && CFEqual(knob, nowKnob)
+        }
+        guard let slot = slots.first(where: { $0.ordinal == ordinal }),
               let raw = slot.levelRaw, raw.isFinite,
               let display = slot.levelDescription, let current = sendLevelToken(display) else {
             return refused(.readbackUnavailable, "Send \(ordinal) of this strip shows no level knob of its own with a level; nothing was moved.")
@@ -68,23 +82,23 @@ extension AccessibilityChannel {
                     requiringOriginalSendControl: control)
                 guard reading.assignment != nil, reading.sendNonRoutingChecks != nil,
                       reading.sendControl.map(control.matches) == true,
-                      AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) == slots else {
+                      let now = census(), now.slots == slots, holds(now.control, now.knob) else {
                     return refused(.readbackUnavailable, "Cannot confirm this knob’s Send menu.")
                 }
             }
         }
+        var stop: String?
         let result = stepSlider(knob, runtime: runtime.ax,
             isCurrent: {
                 owned() && physical.currentIndex(runtime: runtime) != nil
-                    && AXLogicProElements.assignedSendMenuControl(in: physical.strip, ordinal: ordinal, runtime: runtime.ax)
-                        .map(control.matches) == true
+                    && census().map { holds($0.control, $0.knob) } == true
             },
             expectedStart: .init(raw: raw, text: display), sendTarget: target,
-            willMove: { extras["write_attempted"] = true },
+            onStop: { stop = stop ?? $0 }, willMove: { extras["write_attempted"] = true },
             distance: { desired == current ? 0 : levelDistance(from: $0.text, to: target) })
         if desired == current {
             guard case .reached(let reading) = result, reading.raw == raw, reading.text == display,
-                  AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax) == slots else {
+                  census()?.slots == slots else {
                 return refused(.staleSnapshot, "The send level did not hold. Nothing was moved.")
             }
             extras["changed"] = false
@@ -96,9 +110,7 @@ extension AccessibilityChannel {
         // Read again from the strip: the same knob in the same send, and nothing else on the sends moved.
         extras["level_db"] = NSNull(); extras["level_raw"] = NSNull(); extras["changed"] = NSNull()
         guard owned(), physical.currentIndex(runtime: runtime) != nil,
-              let after = AXLogicProElements.sendSlotObservations(in: physical.strip, runtime: runtime.ax),
-              AXLogicProElements.assignedSendMenuControl(in: physical.strip, ordinal: ordinal, runtime: runtime.ax)
-                .map(control.matches) == true,
+              let end = census(), holds(end.control, end.knob), case let after = end.slots,
               sendsBesideLevel(after, ordinal: ordinal) == sendsBesideLevel(slots, ordinal: ordinal),
               let landed = after.first(where: { $0.ordinal == ordinal }), let text = landed.levelDescription else {
             return unverified(.readbackUnavailable, "The knob was moved, but the strip or its sends no longer read as before. Read the level again.")
@@ -112,13 +124,15 @@ extension AccessibilityChannel {
                 extras["neighbouring_levels"] = pair
                 return unverified(.readbackMismatch, "The send stepped between " + pair.joined(separator: " and ") + " dB.")
             }
+            extras["level_stop"] = stop ?? "level_readback"
             return unverified(.readbackMismatch, "The knob did not move on to the requested level.")
         }
         if let observer = sendLevelChangeObserver {
             guard let pair = AXMixerStripBinding.outputAssociation, pair.strip.matches(physical),
                   let snapshot = await readSendBypassSnapshot(ordinal: ordinal, runtime: runtime), snapshot.slots == after,
                   let observation = HeldSelectionAssociation(window: pair.strip.window, logic: runtime,
-                    expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true) else {
+                    expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                    allowsMixerGroupEntry: true, retainedMixerSource: pair.strip) else {
                 return unverified(.readbackUnavailable, "The level is set, but the evidence for undoing it was not complete.")
             }
             let peers = snapshot.population.compactMap { AXLogicProElements.sendSlotObservations(in: $0, runtime: runtime.ax) }

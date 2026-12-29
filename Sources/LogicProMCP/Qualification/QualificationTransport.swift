@@ -1922,7 +1922,7 @@ struct QualificationTransport: Sendable {
                 // The UI as this operation found it. Read before anything is sent.
                 let uiBefore = QualificationUIInvariants.settledBaseline(observe: uiObserver, sleep: uiSettleSleep)
                 let browserCycle = spec.id == .tracksListLibrary
-                    && healthBefore.value.logicProVersion.hasPrefix("13.")
+                    && LogicProSupport.usesLogic13Behavior(healthBefore.value.logicProVersion)
                 var browserEvidence: Data?
                 var reference: URL?
                 defer { if let reference { try? FileManager.default.removeItem(at: reference) } }

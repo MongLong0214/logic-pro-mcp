@@ -37,76 +37,173 @@ struct ExportByPanelTests {
         func save() throws { try Data([1, 2]).write(to: URL(fileURLWithPath: mine + "/Alternatives/000/ProjectData")) }
     }
 
-    @Test(arguments: [PanelKey.goToFolder, .confirm])
-    func frontmostIsRecheckedAfterThePanelTitle(_ key: PanelKey) {
-        let lines = key.script(to: "Save").split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let index = lines.firstIndex(of: key.rawValue), index >= 2 else {
-            Issue.record("Missing guarded panel key")
+    @Test func destinationRowsRebuiltAfterDisablingMP3() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.redrawDestinations = true
+        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(!model.mp3)
+        #expect(model.presses == 1)
+    }
+
+    @Test func unresolvedUniqueOutputPreventsAnotherRender() throws {
+        let place = try Place()
+        defer { place.scratch.remove() }
+        let staging = ExportStaging.bounce(project: place.mine, target: place.target)
+        let state = ExportStaging.ProjectState.read(place.mine, unsaved: false)
+        let token = "LPM-" + UUID().uuidString
+        try staging.write(.init(project: place.mine, target: place.target, asked: [:], state: state,
+                                sent: Date(timeIntervalSinceNow: -60), outputToken: token))
+        let result = staging.look(asked: [:], state: state, exporting: false, incomplete: { _, _ in nil })
+        guard case .unclear(let reason) = result else { Issue.record("An uncollected render must prevent retry"); return }
+        #expect(reason.contains(token))
+    }
+
+    @Test func replacedStemDirectoryRefusesBeforePress() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.beforeProof = { m in
+            let folder = m.rememberedFolder
+            try? FileManager.default.moveItem(atPath: folder, toPath: folder + ".old")
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: false)
+        }
+        let answer = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(answer.stage == "destination_changed")
+        #expect(model.presses == 0)
+        #expect(FileManager.default.fileExists(atPath: model.rememberedFolder))
+    }
+
+    @Test func failedFolderNameClosesBothOwnedSurfaces() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.rejectFolderWrite = true
+        let answer = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(answer.stage == "new_folder_unreadable")
+        #expect(!model.panelIsOpen())
+        #expect(model.presses == 0)
+    }
+
+    @Test func replacedDeliveredAudioCannotBeRecovered() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.whenPressed = { _ in try? Data([7]).write(to: URL(fileURLWithPath: place.target)) }
+        let first = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(first.stage == "artifact_place_failed")
+        let staging = ExportStaging.bounce(project: place.mine, target: place.target)
+        let path = try #require(staging.file)
+        try FileManager.default.removeItem(atPath: place.target)
+        try FileManager.default.moveItem(atPath: path, toPath: path + ".old")
+        ExportPanelLogicModel.writePCM(path, seconds: 2, rate: 48000, bits: 24)
+        let again = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(again.stage == "earlier_export_unclear")
+        #expect(!FileManager.default.fileExists(atPath: place.target))
+        #expect(model.presses == 1)
+    }
+
+    @Test func unrelatedStagedAudioCannotBeRecovered() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        let staging = ExportStaging.bounce(project: place.mine, target: place.target)
+        let path = try #require(staging.file)
+        model.whenPressed = { _ in ExportPanelLogicModel.writePCM(path, seconds: 2, rate: 48000, bits: 24) }
+        let first = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(first.state == .uncertain)
+        let again = ProjectBounce.perform(place.request(), logic: model.logic)
+        #expect(again.stage == "earlier_export_unclear")
+        #expect(!FileManager.default.fileExists(atPath: place.target))
+        #expect(model.presses == 1)
+    }
+
+    @Test func replacedStemDirectoryIsNotOurs() throws {
+        let place = try Place()
+        defer { place.scratch.remove() }
+        let capture = try ExportCapture(pid: getpid())
+        let folder = place.foreign + "/" + capture.token
+        let manager = FileManager.default
+        try manager.createDirectory(atPath: folder, withIntermediateDirectories: false)
+        try capture.bindFolder(folder)
+        #expect(capture.ownsFolder(folder))
+        try manager.moveItem(atPath: folder, toPath: folder + ".old")
+        try manager.createDirectory(atPath: folder, withIntermediateDirectories: false)
+        #expect(!capture.ownsFolder(folder))
+    }
+
+    @Test func descriptorCaptureWaitsForClosureAndDeliversBothFiles() throws {
+        let place = try Place()
+        defer { place.scratch.remove() }
+        let capture = try ExportCapture(pid: getpid())
+        let paths = ["Left", "Right"].map { place.foreign + "/" + capture.token + "." + $0 + ".wav" }
+        for path in paths { ExportPanelLogicModel.writePCM(path, seconds: 1, rate: 48000, bits: 24) }
+        let handles = try paths.map { try FileHandle(forReadingFrom: URL(fileURLWithPath: $0)) }
+        #expect(capture.closedFiles() == nil)
+        for handle in handles { try handle.close() }
+        let observed = try #require(capture.closedFiles())
+        #expect(Set(observed.map { URL(fileURLWithPath: $0).lastPathComponent }) ==
+                Set(paths.map { URL(fileURLWithPath: $0).lastPathComponent }))
+        for path in observed {
+            let target = place.out + "/" + URL(fileURLWithPath: path).lastPathComponent
+            let revision = try #require(ExportStaging.identity(path))
+            try capture.deliver(path, to: target, revision: revision)
+            #expect(ExportStaging.identity(target) == revision)
+        }
+        #expect(place.files(place.foreign).isEmpty)
+    }
+
+    /// LB-203, Logic 13.0.1: the file under the name was 2011087775 while Logic wrote and 2011087778
+    /// afterwards, and the export ended as `result_incomplete`.
+    @Test(arguments: ["converted", "whole second", "older", "linked", "resumed", "record without a start"])
+    func theFileThatLogicPutsInPlaceAtTheEndIsTheResult(_ kind: String) throws {
+        let place = try Place()
+        defer { place.scratch.remove() }
+        let manager = FileManager.default, other = place.foreign + "/other.wav"
+        if kind == "older" {
+            ExportPanelLogicModel.writePCM(other, seconds: 1, rate: 48000, bits: 24)
+            try manager.setAttributes([.creationDate: Date(timeIntervalSinceNow: -5)], ofItemAtPath: other)
+        }
+        let capture = try ExportCapture(pid: getpid())
+        let path = place.foreign + "/" + capture.token + ".wav"
+        ExportPanelLogicModel.writePCM(path, seconds: 1, rate: 44100, bits: 24)
+        let handle = try FileHandle(forReadingFrom: URL(fileURLWithPath: path))
+        #expect(capture.closedFiles() == nil)
+        let source = try #require(capture.snapshot())
+        try handle.close()
+        if kind != "older" { ExportPanelLogicModel.writePCM(other, seconds: 1, rate: 48000, bits: 24) }
+        if kind == "whole second" {
+            let began = try #require(source.began)
+            try manager.setAttributes([.creationDate: Date(timeIntervalSince1970: began.rounded(.down))], ofItemAtPath: other)
+        }
+        #expect(rename(other, path) == 0)
+        if kind == "linked" { try manager.linkItem(atPath: path, toPath: place.foreign + "/second.wav") }
+        var reader = capture
+        if kind.hasPrefix("re") {
+            let kept = ExportCapture.Source(token: source.token, pid: source.pid, files: source.files,
+                directory: source.directory, began: kind == "resumed" ? source.began : nil)
+            reader = try ExportCapture(pid: getpid(), resuming: kept)
+        }
+        let ours = ["converted", "whole second", "resumed"].contains(kind)
+        guard ours else {
+            #expect(reader.closedFiles() == nil)
             return
         }
-        #expect(lines[index - 2].contains("AXTitle"))
-        #expect(lines[index - 1].contains("if frontmost is false then return"))
+        let file = try #require(reader.closedFiles()?.first)
+        let revision = try #require(ExportStaging.identity(file))
+        try reader.deliver(file, to: place.target, revision: revision)
+        #expect(ExportStaging.identity(place.target) == revision)
     }
 
-    @Test(arguments: [true, false])
-    func focusLossClosesOnlyTheOriginalFolderSheet(replaced: Bool) throws {
-        let place = try Place(), model = place.logic()
+    @Test func exclusiveDeliveryDoesNotReplaceOrTakeAnUnrelatedFile() throws {
+        let place = try Place()
         defer { place.scratch.remove() }
-        model.focusStaysAway = true
-        model.changeEditorOnBlur = !replaced
-        model.replaceSheetOnBlur = replaced
-        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
-        #expect(outcome.stage == "folder_key_withheld")
-        #expect(model.keys.isEmpty && model.presses == 0)
-        #expect(model.sheetCancels == (replaced ? 0 : 1))
-        if replaced {
-            #expect(model.panelIsOpen())
-            let hint = try #require(outcome.hint)
-            #expect(hint.contains("left open"))
-            #expect(hint.contains("The sheet changed."))
-        } else {
-            #expect(!model.panelIsOpen())
-        }
-    }
-
-    @Test func foreignFrontWindowStopsWaitingBeforeAppKitClearsThePath() throws {
-        let place = try Place(), model = place.logic()
-        defer { place.scratch.remove() }
-        model.focusStaysAway = true
-        model.backgroundDuringSheet = true
-        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
-        #expect(outcome.stage == "folder_key_withheld")
-        #expect(model.keys.isEmpty && model.presses == 0)
-        #expect(!model.panelIsOpen())
-    }
-
-    @Test(arguments: ["", "/user/edit/"], [false, true])
-    func backgroundResetRequiresTheVerifiedFocusedEditor(_ value: String, early: Bool) throws {
-        let place = try Place(), model = place.logic()
-        defer { place.scratch.remove() }
-        model.pathOnDeactivation = value
-        model.deactivatesBeforePath = early
-        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
-        #expect(outcome.stage == "folder_key_withheld")
-        #expect(model.keys.isEmpty && model.presses == 0)
-        #expect(model.sheetCancels == (value.isEmpty ? 1 : 0))
-        if value.isEmpty { #expect(!model.panelIsOpen()) } else { #expect(model.panelIsOpen()) }
-    }
-
-    @Test(arguments: ["", "/another/folder/"])
-    func editedFolderIsLeftOpen(_ path: String) throws {
-        let place = try Place(), model = place.logic()
-        defer { place.scratch.remove() }
-        model.focusStaysAway = true
-        model.editedPath = path
-        let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
-        #expect(outcome.stage == "folder_key_withheld")
-        let hint = try #require(outcome.hint)
-        #expect(hint.contains("left open"))
-        let detail = path.isEmpty ? "The original path was cleared." : "The original path changed."
-        #expect(hint.contains(detail))
-        #expect(model.panelIsOpen() && model.sheetCancels == 0)
-        #expect(model.keys.isEmpty && model.presses == 0)
+        let token = "LPM-" + UUID().uuidString
+        let src = place.foreign + "/" + token + ".wav"
+        try Data([1]).write(to: URL(fileURLWithPath: src))
+        try Data([2]).write(to: URL(fileURLWithPath: place.target))
+        let proof = try #require(ExportStaging.identity(src))
+        #expect(throws: (any Error).self) { try ExportCapture.move(src, to: place.target, token: token, revision: proof) }
+        #expect(throws: (any Error).self) { try ExportCapture.move(src, to: place.out + "/other", token: "different", revision: proof) }
+        #expect(try Data(contentsOf: URL(fileURLWithPath: place.target)) == Data([2]))
+        #expect(ExportStaging.identity(src) == proof)
     }
 
     @Test("a project behind another one is bounced to the given folder and name, with the settings read from the window")
@@ -116,7 +213,7 @@ struct ExportByPanelTests {
         let outcome = ProjectBounce.perform(place.request(), logic: model.logic)
         #expect(outcome.state == .verified)
         #expect(outcome.path == place.target)
-        #expect(model.keys == [.confirm])
+        #expect(model.token.hasPrefix("LPM-"))
         #expect(model.presses == 1)
         #expect(model.front == 0)
         #expect(place.files(place.out) == ["Mix.v1 é.wav"])
@@ -154,7 +251,7 @@ struct ExportByPanelTests {
         #expect(model.presses == 1)
     }
 
-    @Test("the press waits for a confirm button that is still off after the folder sheet closed")
+    @Test("the press waits for a confirm button that is still off after the name was written")
     func confirmButtonComesOnLate() throws {
         let place = try Place(), model = place.logic()
         defer { place.scratch.remove() }
@@ -164,7 +261,7 @@ struct ExportByPanelTests {
     }
 
     enum Trouble: CaseIterable {
-        case folderSheetMissing, folderSheetWithoutFocus, sameLastNameElsewhere, foreignFolderStays, nameChanged, otherProjectInFront, depthNotOffered, depthNotTaken, notOpen
+        case nameChanged, otherProjectInFront, depthNotOffered, depthNotTaken, notOpen
     }
 
     @Test("whatever fails before the press ends the run: no press, no file in either folder, no panel left", arguments: Trouble.allCases)
@@ -174,14 +271,6 @@ struct ExportByPanelTests {
         var request = place.request(depth: .b16)
         var stage = ""
         switch trouble {
-        case .folderSheetMissing: (model.folderSheetOpens, stage) = (false, "folder_sheet_missing")
-        case .folderSheetWithoutFocus: (model.focusStaysAway, stage) = (true, "folder_key_withheld")
-        case .sameLastNameElsewhere:
-            // The panel ends on a folder of the same last name in another place, which holds the same record.
-            let record = ExportStaging.bounce(project: place.mine, target: place.target).record as NSString
-            try Data().write(to: URL(fileURLWithPath: place.foreign + "/" + record.lastPathComponent))
-            (model.folderSheetArrivesAt, stage) = (place.foreign, "folder_not_proved")
-        case .foreignFolderStays: (model.folderSheetArrivesAt, stage) = (place.root.path + "/other", "folder_not_proved")
         case .nameChanged:
             model.beforeProof = { $0.rename("Something else") }
             stage = "name_changed"
@@ -200,7 +289,7 @@ struct ExportByPanelTests {
         #expect(outcome.stage == stage)
         #expect(!outcome.fired)
         #expect(model.presses == 0)
-        if [.folderSheetMissing, .folderSheetWithoutFocus].contains(trouble) { #expect(model.keys.isEmpty) }
+
         #expect(!model.panelIsOpen())
         #expect(place.files(place.out).isEmpty)
         #expect(place.files(place.foreign) == before)
@@ -254,7 +343,7 @@ struct ExportByPanelTests {
         #expect(model.userPanelPresses == 0)
         #expect(model.userPanel != nil)
         #expect(model.presses == 0)
-        #expect(model.keys.isEmpty)
+
     }
 
     @Test("an open plug-in window is no dialog: a failed export ends at once and does not say that a panel stays")
@@ -555,7 +644,7 @@ struct ExportByPanelTests {
         model.renderTime = 400
         func export() -> StemExport.Outcome { StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic) }
         #expect(export().stage == "timed_out")
-        #expect(model.keys == [.goToFolder, .confirm])
+        #expect(model.token.hasPrefix("LPM-"))
         #expect(export().stage == "still_exporting")
         model.advance(400)
         let folder = place.out + "/Same stems", outcome = export()
@@ -595,12 +684,12 @@ struct ExportByPanelTests {
         #expect(outcome.unfinished == place.out + "/Same stems")
     }
 
-    @Test("Logic's panels are left on the folder the caller named, and nothing of the export stays beside the result")
+    @Test("Logic's panels are left on the remembered folder, and nothing of the export stays beside the result")
     func rememberedFolder() throws {
         let place = try Place(), model = place.logic()
         defer { place.scratch.remove() }
         #expect(ProjectBounce.perform(place.request(), logic: model.logic).state == .verified)
-        #expect(model.rememberedFolder == place.out)
+        #expect(model.rememberedFolder == place.foreign)
         #expect(place.files(place.out) == ["Mix.v1 é.wav"])
     }
 

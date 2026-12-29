@@ -97,6 +97,7 @@ struct QualificationUIObservation: Equatable, Sendable {
     /// the empty `windows` is then unknown, and no window delta can be judged against it.
     let windowListRead: Bool
     let focus: QualificationFocusIdentity?
+    let noFocusWindow: QualificationAXWindowFacts?
     /// The AXError of the focus read. Anything but 0 is a violation: a read that did not happen is
     /// not "no focus".
     let focusStatus: Int32
@@ -112,6 +113,7 @@ struct QualificationUIObservation: Equatable, Sendable {
         axWindowsRead: Bool = true,
         windowListRead: Bool = true,
         focus: QualificationFocusIdentity? = nil,
+        noFocusWindow: QualificationAXWindowFacts? = nil,
         focusStatus: Int32 = 0,
         unreadable: [String] = []
     ) {
@@ -121,9 +123,23 @@ struct QualificationUIObservation: Equatable, Sendable {
         self.windows = windows
         self.axWindows = axWindows
         self.axWindowsRead = axWindowsRead
+        self.noFocusWindow = noFocusWindow
         self.focus = focus
         self.focusStatus = focusStatus
         self.unreadable = unreadable
+    }
+
+    func sameFocus(as other: Self) -> Bool {
+        guard focus == other.focus else { return false }
+        switch (noFocusWindow, other.noFocusWindow) {
+        case (nil, nil): return true
+        case let (a?, b?): return CFEqual(a.element, b.element)
+        default: return false
+        }
+    }
+
+    var focusSummary: String {
+        focus?.summary ?? noFocusWindow.map { "none in \($0.title ?? "?")" } ?? "none"
     }
 
     /// Whether `facts` is the window-server twin of a tooltip in THIS observation: unnamed, and with
@@ -148,6 +164,7 @@ enum QualificationUIInvariants {
         axWindows: [QualificationAXWindowFacts],
         axWindowsRead: Bool = true,
         focus: QualificationFocusIdentity?,
+        noFocusWindow: QualificationAXWindowFacts? = nil,
         focusStatus: Int32,
         unreadable: [String] = []
     ) -> QualificationUIObservation {
@@ -168,7 +185,7 @@ enum QualificationUIInvariants {
         }
         return QualificationUIObservation(
             menuLayerWindows: menus, modalLayerWindows: modals, windows: others,
-            axWindows: axWindows, axWindowsRead: axWindowsRead, focus: focus, focusStatus: focusStatus,
+            axWindows: axWindows, axWindowsRead: axWindowsRead, focus: focus, noFocusWindow: noFocusWindow, focusStatus: focusStatus,
             unreadable: unreadable)
     }
 
@@ -243,9 +260,9 @@ enum QualificationUIInvariants {
             found.append("ui_invariant: focus_unreadable(AXError \(after.focusStatus))")
         } else if before.focusStatus != 0 {
             found.append("ui_invariant: focus_baseline_unreadable(AXError \(before.focusStatus))")
-        } else if after.focus != before.focus {
+        } else if !after.sameFocus(as: before) {
             found.append(
-                "ui_invariant: focus_moved(\(before.focus?.summary ?? "none") -> \(after.focus?.summary ?? "none"))")
+                "ui_invariant: focus_moved(\(before.focusSummary) -> \(after.focusSummary))")
         }
         return found
     }
@@ -306,9 +323,10 @@ enum QualificationUIInvariants {
                     "ui_invariant: window_closed(AX \"\(window.title ?? "")\" subrole \(window.subrole ?? "-"))")
             }
         }
-        if after.focusStatus == 0, before.focusStatus == 0, focusKey(after.focus) != focusKey(before.focus) {
+        if after.focusStatus == 0, before.focusStatus == 0,
+           focusKey(after.focus) != focusKey(before.focus) || after.noFocusWindow.map(axKey) != before.noFocusWindow.map(axKey) {
             found.append(
-                "ui_invariant: focus_moved(\(before.focus?.summary ?? "none") -> \(after.focus?.summary ?? "none"))")
+                "ui_invariant: focus_moved(\(before.focusSummary) -> \(after.focusSummary))")
         }
         return found
     }
@@ -452,11 +470,11 @@ enum QualificationUIInvariants {
             unreadable.append("AXWindows AXError \(error.raw)")
         }
         var focus: QualificationFocusIdentity?
+        var noFocusWindow: QualificationAXWindowFacts?
         var status: Int32 = 0
-        let read: Result<AXUIElement?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-            root, kAXFocusedUIElementAttribute as String, runtime: runtime)
-        switch read {
-        case .success(let element?):
+        let logic = AXLogicProElements.Runtime(logicProPID: { pid }, ax: runtime)
+        switch AccessibilityChannel.projectFocus(root, runtime: logic, screen: cg) {
+        case .element(let element):
             var window: AXUIElement?
             switch AXHelpers.getAttributeResult(element, kAXWindowAttribute as String, runtime: runtime)
                 as Result<AXUIElement?, AXHelpers.AXStatusError> {
@@ -473,14 +491,15 @@ enum QualificationUIInvariants {
                 role: AXHelpers.getRole(element, runtime: runtime), subrole: subrole,
                 description: AXHelpers.getDescription(element, runtime: runtime),
                 windowTitle: window.flatMap { AXHelpers.getTitle($0, runtime: runtime) })
-        case .success(nil):
-            status = Int32(AXError.noValue.rawValue)
-        case .failure(let error):
-            status = error.raw
+        case .absent(let project):
+            noFocusWindow = axWindows.first { CFEqual($0.element, project) }
+            if noFocusWindow == nil { status = AXError.cannotComplete.rawValue }
+        case .missing: status = Int32(AXError.noValue.rawValue)
+        case .failed(let error): status = error.raw
         }
         return observation(
             cgWindows: cg, logicPID: pid, axWindows: axWindows, axWindowsRead: axWindowsRead,
-            focus: focus, focusStatus: status, unreadable: unreadable)
+            focus: focus, noFocusWindow: noFocusWindow, focusStatus: status, unreadable: unreadable)
     }
 }
 

@@ -111,6 +111,12 @@ def inspector(s):
     return root
 
 
+def texts(s, details):
+    """The texts of the Inspector. On 13.0.1 the headers of the Region and the Track box are buttons with their texts inside."""
+    return ([s.v(e, "Value") for e, role in details if role == "AXStaticText"]
+            + [s.v(t, "Value") for e, role in details if role == "AXButton" for t in s.find(e, "StaticText", depth=1)])
+
+
 def slots(s):
     root = inspector(s)
     groups = []
@@ -149,7 +155,7 @@ def verify_strip(s, k, name, levels=None):
     header = headers(s)[k]
     ensure("‘" + name + "’" in header, "header " + header + " vs " + name)
     details = list(deep(s, inspector(s)))
-    names = [s.v(e, "Value") for e, role in details if role == "AXStaticText"]
+    names = texts(s, details)
     ensure(name in names and k in names, "independent strip labels " + str(names[:7]))
     items = [e for e, role in details if role == "AXLayoutItem"]
     # Strip preset and current plug-in setting have distinct identities.
@@ -172,6 +178,21 @@ def verify_strip(s, k, name, levels=None):
     return instruments
 
 
+def open_slot(s, w, button):
+    """AXPress on the slot's open control. On 13.0.1 the point of the button belongs to another element, so a click cannot
+    be aimed at it, and the first press on a slot can be answered without opening anything."""
+    before = s.windows()
+    for _ in range(3):
+        s.press(button, w)
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            if any(not any(s.same(new, old) for old in before) for new in s.windows()):
+                time.sleep(.6)
+                return
+            time.sleep(.1)
+    raise RuntimeError("plug-in window did not open")
+
+
 def prepare(s, k):
     a = verify_strip(s, k, patch)
     w = s.project()
@@ -183,8 +204,7 @@ def prepare(s, k):
     ensure(s.v(s.get(a["Channel EQ"], "CheckBox", ui_flows.find("eq_bypass", s.locale)["title"]), "Value") == True, "EQ still active")
     s.log("bypass checked", dict(lane=k, eq=True, sampler=False))
     s.bank_inflight = (k, headers(s))
-    s.click(w, s.get(a["Sampler"], "Button", ui_flows.label('열기', 'open', s.locale)))
-    time.sleep(1.05)
+    open_slot(s, w, s.get(a["Sampler"], "Button", ui_flows.label('열기', 'open', s.locale)))
     samwin(s)
 
 
@@ -516,7 +536,7 @@ def folder_choice(s, bank, k, do=False):
 def choose_pathrow(s, w, sheet, f, table, row, item, path):
     from AppKit import NSWorkspace
 
-    flow = ui_flows.flows(s.locale)["sampler_choose_path"]
+    flow = ui_flows.score_flow("sampler_choose_path", s.locale)
     ensure(flow["fallback"] and s.v(f, "Identifier") == flow["find"]["identifier"], "path flow")
     desktop = s.ax.ax.AXUIElementCreateSystemWide()
     ensure(desktop, "no AX")
@@ -620,7 +640,7 @@ def readings(s, w, key, voice):
     else:
         ensure("‘" + voice + "’" in headers(s)[key], "changed header")
         details = list(deep(s, inspector(s)))
-        labels = [s.v(e, "Value") for e, r in details if r == "AXStaticText"]
+        labels = texts(s, details)
         ensure(key in labels and voice in labels, "missing track and exact program")
         plug = {
             s.v(e, "Description") or s.v(e, "Title"): e

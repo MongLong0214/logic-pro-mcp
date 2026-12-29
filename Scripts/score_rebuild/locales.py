@@ -160,7 +160,7 @@ def markers(s, *, verify_cleanup=False, retain=False):
     if missing:
         s.focus(missing[0])
         select(s, missing)
-        commands = MARKERS_FROM_SELECTION[1:] if s.locale == "en-US" else MARKERS_FROM_SELECTION
+        commands = MARKERS_FROM_SELECTION[1:] if s.locale != "ko-KR" else MARKERS_FROM_SELECTION
         menu_any(s, ("탐색", "기타"), commands)
         time.sleep(0.7)
     rows = positions(s)

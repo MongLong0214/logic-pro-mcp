@@ -274,9 +274,8 @@ func midiSetupRechecksArmedRowAfterAuthorization(changeSelection: Bool) async th
     let packets = recorder.snapshot()
     if changeSelection {
         #expect(packets.isEmpty)
-        // Disarm no longer needs our row selected (Logic deselects it on arm), so the refused
-        // send is followed by the cleanup press.
-        #expect(fixture.presses == 2)
+        // A foreign row owns Learn now. Only Logic's empty selection permits cleanup.
+        #expect(fixture.presses == 1)
         #expect(outcome == .failed(stage: "learn_send", cleanupConfirmed: false, writeAttempted: true))
     } else {
         #expect(packets.count == 1)
@@ -596,12 +595,12 @@ func testProductionKeyCmdTransportDefaultPacketSinkSmoke() async throws {
         "logic://system/operations",
     ]
     #expect(expectedTemplates.isSubset(of: Set(snapshot.templateURIs)))
-    #expect(snapshot.startupBanner == "Starting logic-pro-mcp v3.23.0 — 10 tools, \(snapshot.resourceURIs.count) resources, 4 channels")
+    #expect(snapshot.startupBanner == "Starting logic-pro-mcp v3.23.2 — 10 tools, \(snapshot.resourceURIs.count) resources, 4 channels")
 }
 
 @Test func testServerCatalogStartupBannerUsesProvidedChannelCount() {
     let banner = ServerCatalog.startupBanner(channelCount: 7)
-    #expect(banner == "Starting logic-pro-mcp v3.23.0 — 10 tools, \(ResourceProvider.resources.count) resources, 7 channels")
+    #expect(banner == "Starting logic-pro-mcp v3.23.2 — 10 tools, \(ResourceProvider.resources.count) resources, 7 channels")
 }
 
 @Test func testLogicProServerCompositionSnapshotMatchesExpectedOrder() async {
@@ -621,5 +620,5 @@ func testProductionKeyCmdTransportDefaultPacketSinkSmoke() async throws {
     ])
     #expect(snapshot.toolNames.count == 10)
     #expect(snapshot.resourceURIs.contains("logic://system/health"))
-    #expect(snapshot.startupBanner == "Starting logic-pro-mcp v3.23.0 — 10 tools, \(ResourceProvider.resources.count) resources, 8 channels")
+    #expect(snapshot.startupBanner == "Starting logic-pro-mcp v3.23.2 — 10 tools, \(ResourceProvider.resources.count) resources, 8 channels")
 }

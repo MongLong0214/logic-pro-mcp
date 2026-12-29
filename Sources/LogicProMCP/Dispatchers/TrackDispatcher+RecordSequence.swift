@@ -923,9 +923,14 @@ extension TrackDispatcher {
         if sourceRegion.kind == "unknown" { payload["import_evidence"] = importDetail["import_evidence"] }
         payload["recorded_to_track"] = target.index
         payload["instrument"] = "existing_target_track"
-        let (kept, laneName) = await removeEmptiedImportTrack(
-            at: gmLane, name: gmLaneName, before: renewed, target: target.index, router: router, traceID: traceID,
-            relocationTrackInventory: relocationTrackInventory, readRegions: readRegions)
+        let modern = (await router.channel(.accessibility) as? AccessibilityChannel)?.selectionRuntime?.usesMixerSelection == true
+        let (kept, laneName) = await TrackRailSession.$selection.withValue(modern ? TrackRailSession() : nil) {
+            await ControlSelection.withSelectionLoan(enabled: modern) {
+                await removeEmptiedImportTrack(
+                    at: gmLane, name: gmLaneName, before: renewed, target: target.index, router: router, traceID: traceID,
+                    relocationTrackInventory: relocationTrackInventory, readRegions: readRegions)
+            }
+        }
         payload["imported_track_retained"] = kept != nil
         if kept == nil {
             payload["track_count_after"] = tracksBefore

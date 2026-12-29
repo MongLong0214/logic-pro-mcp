@@ -7,6 +7,7 @@ import MCP
 enum ExactTrackNameAdapter {
     private struct CoupledWriteBoundary: Sendable {
         let pair: AccessibilityChannel.HeldSelectionAssociation.Pair
+        let peers: [TrackState]
         let permits: @Sendable (Bool, AXUIElement?) -> Bool
     }
     @TaskLocal private static var coupledWriteBoundary: CoupledWriteBoundary?
@@ -96,6 +97,13 @@ enum ExactTrackNameAdapter {
         init?(_ mirror: CoupledMirror) {
             let pair = mirror.pair
             let runtime = pair.track.runtime
+            if let batch = orderedBatch {
+                guard batch.exclusive(pair.track) else { return nil }
+                self.pair = pair
+                self.rail = batch.rail
+                self.headers = []
+                return
+            }
             let sources = [pair.track] + mirror.preservedTracks.compactMap(\.physicalBinding)
             guard operationPermitted(), pair.track.currentIndex() != nil,
                   let rail: AXUIElement = AXHelpers.getAttribute(pair.track.header, kAXParentAttribute as String, runtime: runtime.ax),
@@ -110,6 +118,10 @@ enum ExactTrackNameAdapter {
         }
 
         func permits(parent: AXUIElement, children: [AXUIElement], pair: AccessibilityChannel.HeldSelectionAssociation.Pair) -> Bool {
+            if let batch = orderedBatch {
+                return CFEqual(parent, rail) && self.pair.track.matches(pair.track)
+                    && self.pair.strip.matches(pair.strip) && batch.exclusive(pair.track)
+            }
             guard self.pair.track.matches(pair.track), self.pair.strip.matches(pair.strip), CFEqual(parent, rail),
                   children.count == headers.count, zip(children, headers).allSatisfy({ CFEqual($0, $1) }),
                   let currentParent: AXUIElement = AXHelpers.getAttribute(pair.track.header, kAXParentAttribute as String,
@@ -284,7 +296,7 @@ enum ExactTrackNameAdapter {
     private static func capturedMirror(_ action: Action, capture: SessionPopulationObservation.Capture,
                                       source: AXTrackBinding.Binding) -> CoupledMirror? {
         guard capture.before == capture.after, capture.referencesEnabled, !capture.referencesStale,
-              let fresh = capture.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",
+              let fresh = capture.freshPopulation, fresh.stable, fresh.namingSelectionPreserved,
               let snapshot = capture.targetSnapshot,
               case .issued(let project)? = capture.projectIssuance, project == action.projectReference else { return nil }
         let pairs = fresh.selectionAssociations.filter { $0.track.matches(source) }
@@ -370,7 +382,8 @@ enum ExactTrackNameAdapter {
               // The held proof above freshly renews the complete original
               // native paths/census. Do not repeat global Mixer discovery for each
               // guarded Help read; unowned callers keep both original checks.
-              transportProof != nil || (pair.track.currentIndex() != nil && pair.strip.currentIndex(runtime: runtime) != nil),
+              transportProof != nil || (orderedBatch?.exclusive(pair.track)
+                ?? (pair.track.currentIndex() != nil && pair.strip.currentIndex(runtime: runtime) != nil)),
               let final: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
               CFEqual(final, editor), operationPermitted() else { return false }
         return true
@@ -447,17 +460,264 @@ enum ExactTrackNameAdapter {
                                            expectedName: String? = nil) async -> String? {
         let guardHelp = AXHelpers.HelpReadGuard(allowHelpReads: false, stop: { !operationPermitted() })
         return await AXHelpers.HelpReadGuard.$current.withValue(guardHelp) {
-            guard operationPermitted(), let index = mirror.pair.track.currentIndex(),
+            guard operationPermitted(), let index = nameIndex(mirror.pair.track),
                   case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(
                     from: mirror.pair.track.header, runtime: mirror.pair.track.runtime.ax),
                   expectedName.map({ name.utf8.elementsEqual($0.utf8) }) ?? true,
                   await mirror.isCurrent(name: name, project: project, target: target, registry: registry),
                   case .success(.some(let finalName)) = AXValueExtractors.extractTrackNameResult(
                     from: mirror.pair.track.header, runtime: mirror.pair.track.runtime.ax),
-                  finalName.utf8.elementsEqual(name.utf8), mirror.pair.track.currentIndex() == index,
+                  finalName.utf8.elementsEqual(name.utf8), nameIndex(mirror.pair.track) == index,
                   operationPermitted() else { return nil }
             return finalName
         }
+    }
+
+    // Scoped to a single admitted forward operation between whole-rail proofs.
+    // A receipt never carries the shortcut into an inverse or a different plan.
+    @TaskLocal static var orderedBatch: OrderedBatch?
+
+    // A shortened display is never identity. Require the complete expected
+    // bytes independently on this same physical strip before accepting it.
+    static func displayedName(_ value: String, matches expected: String, aliases: () -> [String]) -> Bool {
+        if value.utf8.elementsEqual(expected.utf8) { return true }
+        for mark in ["...", "…"] {
+            let parts = value.components(separatedBy: mark)
+            guard parts.count == 2, !parts[0].isEmpty, !parts[1].isEmpty,
+                  expected.utf8.count > parts[0].utf8.count + parts[1].utf8.count,
+                  expected.utf8.starts(with: parts[0].utf8),
+                  expected.utf8.suffix(parts[1].utf8.count).elementsEqual(parts[1].utf8) else { continue }
+            return aliases().contains(where: { $0.utf8.elementsEqual(expected.utf8) })
+        }
+        return false
+    }
+
+    static func stripMatches(_ value: String, expected: String, strip: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
+        displayedName(value, matches: expected) {
+            AXHelpers.getNonHelpAttributes(strip, [kAXTitleAttribute, kAXDescriptionAttribute, kAXValueAttribute] as [String],
+                runtime: runtime).compactMap { result -> String? in
+                    guard case .success(let raw?) = result else { return nil }
+                    return raw as? String
+                }
+        }
+    }
+
+    struct OrderedBatch: @unchecked Sendable {
+        let rail: AXUIElement
+        private let stripOffsets: [Int]
+        private let nameFields: [AXUIElement?]
+        private let pid: pid_t
+        let pairs: [AccessibilityChannel.HeldSelectionAssociation.Pair]
+
+        init?(_ capture: SessionPopulationObservation.Capture) {
+            guard let fresh = capture.freshPopulation, fresh.stable, fresh.namingSelectionPreserved,
+                  let first = fresh.selectionAssociations.first, let pid = first.track.runtime.logicProPID(),
+                  let rail = AXLogicProElements.uniqueTrackHeaderRail(in: first.track.window, runtime: first.track.runtime),
+                  fresh.selectionAssociations.count == capture.tracks.count,
+                  capture.channelStrips.count >= capture.tracks.count,
+                  case .success(let children) = AXHelpers.childrenResult(first.strip.mixer, runtime: first.track.runtime.ax)
+            else { return nil }
+            var offsets: [Int] = []
+            for (i, pair) in fresh.selectionAssociations.enumerated() {
+                guard pair.source == "held_unique_order_selected_child", pair.track.exposure == nil,
+                      capture.tracks[i].physicalBinding?.matches(pair.track) == true,
+                      capture.channelStrips[i].physicalBinding?.matches(pair.strip) == true,
+                      CFEqual(first.strip.mixer, pair.strip.mixer),
+                      let offset = children.firstIndex(where: { CFEqual($0, pair.strip.strip) }) else { return nil }
+                offsets.append(offset)
+            }
+            self.rail = rail
+            self.pid = pid
+            stripOffsets = offsets
+            pairs = fresh.selectionAssociations
+            nameFields = fresh.selectionAssociations.map {
+                AXLogicProElements.trackNameField(in: $0.track.header, runtime: $0.track.runtime)
+            }
+            guard heldHeaders(for: first.track) != nil else { return nil }
+        }
+
+        // Recheck the complete ordered physical rail without walking unrelated
+        // Mixer controls on every editor and selection bookend.
+        func heldHeaders(for track: AXTrackBinding.Binding) -> [AXUIElement]? {
+            let ax = track.runtime.ax
+            guard operationPermitted(), !AXHelpers.walkStopped, track.runtime.logicProPID() == pid,
+                  !AXLogicProElements.projectPickerPreventsTrackRead(track.window, runtime: track.runtime),
+                  pairs.contains(where: { $0.track.matches(track) }),
+                  case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
+                  rows.elementsEqual(pairs, by: { CFEqual($0, $1.track.header) }) else { return nil }
+            return railBelongs(to: track) ? rows : nil
+        }
+
+        // Earlier verified effects have already updated the authorized peer
+        // names on this boundary. Read each retained field and its parent in
+        // one AX batch, without rediscovering the rail for every peer.
+        func changedPeers(for target: AXTrackBinding.Binding) -> (before: [String], after: [String])? {
+            guard let boundary = coupledWriteBoundary, boundary.pair.track.matches(target),
+                  boundary.peers.count + 1 == pairs.count else { return nil }
+            var before: [String] = [], after: [String] = []
+            var peers = boundary.peers.makeIterator()
+            for (i, pair) in pairs.enumerated() where !pair.track.matches(target) {
+                guard operationPermitted(), let peer = peers.next(),
+                      peer.physicalBinding?.matches(pair.track) == true else { return nil }
+                let ax = pair.track.runtime.ax
+                let name: String
+                if let field = nameFields[i] {
+                    let values = AXHelpers.getNonHelpAttributes(field,
+                        [kAXParentAttribute, kAXDescriptionAttribute] as [String], runtime: ax)
+                    guard case .success(let parent?) = values[0], CFEqual(parent, pair.track.header),
+                          case .success(let raw?) = values[1], let text = raw as? String, !text.isEmpty
+                    else { return nil }
+                    name = text
+                } else {
+                    guard case .success(let text?) = AXValueExtractors.extractTrackNameResult(
+                        from: pair.track.header, runtime: ax) else { return nil }
+                    name = text
+                }
+                if !name.utf8.elementsEqual(peer.name.utf8) {
+                    before.append(peer.name)
+                    after.append(name)
+                }
+            }
+            guard heldHeaders(for: target) != nil else { return nil }
+            return (before, after)
+        }
+
+        func railBelongs(to track: AXTrackBinding.Binding) -> Bool {
+            let ax = track.runtime.ax
+            var child = rail
+            for _ in 0..<32 {
+                guard operationPermitted(),
+                      let parent: AXUIElement = AXHelpers.getAttribute(child, kAXParentAttribute as String, runtime: ax),
+                      case .success(let children) = AXHelpers.childrenResult(parent, runtime: ax),
+                      children.filter({ CFEqual($0, child) }).count == 1 else { return false }
+                if CFEqual(parent, track.window) { return true }
+                child = parent
+            }
+            return false
+        }
+
+        func headerMatches(_ pair: AccessibilityChannel.HeldSelectionAssociation.Pair, allowed: [String]) -> Bool {
+            let track = pair.track
+            guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(
+                    from: track.header, runtime: track.runtime.ax),
+                  allowed.contains(where: { $0.utf8.elementsEqual(name.utf8) }),
+                  track.runtime.logicProPID() == pid,
+                  let app = AXLogicProElements.appRoot(runtime: track.runtime),
+                  case .success(.elements(let windows)) = AXHelpers.getAXUIElementArrayRead(
+                    app, kAXWindowsAttribute as String, runtime: track.runtime.ax) else { return false }
+            return windows.filter({ CFEqual($0, track.window) }).count == 1
+        }
+
+        func index(_ track: AXTrackBinding.Binding) -> Int? {
+            guard operationPermitted(), !AXHelpers.walkStopped, track.runtime.logicProPID() == pid,
+                  let i = pairs.firstIndex(where: { CFEqual($0.track.header, track.header) }),
+                  pairs[i].track.matches(track),
+                  let parent: AXUIElement = AXHelpers.getAttribute(track.header, kAXParentAttribute as String, runtime: track.runtime.ax),
+                  CFEqual(parent, rail),
+                  case .success(let rows) = AXHelpers.childrenResult(rail, runtime: track.runtime.ax),
+                  rows.count == pairs.count, CFEqual(rows[i], track.header),
+                  rows.filter({ CFEqual($0, track.header) }).count == 1,
+                  case .success(let document?) = AXLogicProElements.projectPickerDocumentRead(track.window, runtime: track.runtime),
+                  document.utf8.elementsEqual(track.document.utf8) else { return nil }
+            return i
+        }
+
+        // Only an already acquired, still focused editor can bridge a redraw.
+        // A move, a second replacement or a changed strip ends that proof.
+        func renewEditorRow(_ track: AXTrackBinding.Binding, expected: String, editor: AXUIElement) -> Bool {
+            let old = track.header, ax = track.runtime.ax
+            guard operationPermitted(), track.runtime.logicProPID() == pid,
+                  let i = pairs.firstIndex(where: { $0.track.matches(track) }),
+                  case .success(let rows) = AXHelpers.childrenResult(rail, runtime: ax),
+                  rows.count == pairs.count, rows.count > 1,
+                  !rows.contains(where: { CFEqual($0, old) }),
+                  rows.indices.allSatisfy({ $0 == i || CFEqual(rows[$0], pairs[$0].track.header) })
+            else { return false }
+            let fresh = rows[i], strip = pairs[i].strip
+            guard rows.filter({ CFEqual($0, fresh) }).count == 1,
+                  AXHelpers.getRole(fresh, runtime: ax) == kAXLayoutItemRole as String,
+                  let parent: AXUIElement = AXHelpers.getAttribute(fresh, kAXParentAttribute, runtime: ax),
+                  CFEqual(parent, rail),
+                  AXValueExtractors.extractTrackStackState(from: fresh, runtime: ax).isStackHeader == false,
+                  case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: fresh, runtime: ax),
+                  name.utf8.elementsEqual(expected.utf8),
+                  case .success(.elements(let selected)) = AXHelpers.getAXUIElementArrayRead(
+                    rail, kAXSelectedChildrenAttribute as String, runtime: ax),
+                  selected.count == 1, CFEqual(selected[0], fresh),
+                  AXValueExtractors.extractSelectedState(fresh, runtime: ax) == true,
+                  case .success(.elements(let strips)) = AXHelpers.getAXUIElementArrayRead(
+                    strip.mixer, kAXSelectedChildrenAttribute as String, runtime: ax),
+                  strips.count == 1, CFEqual(strips[0], strip.strip),
+                  let owner: AXUIElement = AXHelpers.getAttribute(strip.strip, kAXParentAttribute, runtime: ax),
+                  CFEqual(owner, strip.mixer),
+                  case .success(let children) = AXHelpers.childrenResult(owner, runtime: ax),
+                  children.indices.contains(stripOffsets[i]), CFEqual(children[stripOffsets[i]], strip.strip),
+                  children.filter({ CFEqual($0, strip.strip) }).count == 1,
+                  case .success(let stripName?) = AXPluginInstanceIdentity.stripNameResult(
+                    strip.strip, runtime: ax, batching: true),
+                  ExactTrackNameAdapter.stripMatches(stripName, expected: expected, strip: strip.strip, runtime: ax),
+                  let value: String = AXHelpers.getAttribute(editor, kAXValueAttribute, runtime: ax),
+                  value.utf8.elementsEqual(expected.utf8),
+                  let app = AXLogicProElements.appRoot(runtime: track.runtime),
+                  let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: ax),
+                  CFEqual(focused, editor),
+                  case .success(let doc?) = AXLogicProElements.projectPickerDocumentRead(track.window, runtime: track.runtime),
+                  doc.utf8.elementsEqual(track.document.utf8),
+                  railBelongs(to: track),
+                  case .success(let final) = AXHelpers.childrenResult(rail, runtime: ax),
+                  final.elementsEqual(rows, by: { CFEqual($0, $1) }), operationPermitted() else { return false }
+            for pair in pairs { pair.track.renewOrderedEditorRow(old, with: fresh) }
+            track.renewOrderedEditorRow(old, with: fresh)
+            return exclusive(track)
+        }
+
+        func exclusive(_ track: AXTrackBinding.Binding) -> Bool {
+            guard let i = index(track) else { return false }
+            let pair = pairs[i], ax = track.runtime.ax
+            guard case .success(.elements(let selected)) = AXHelpers.getAXUIElementArrayRead(
+                rail, kAXSelectedChildrenAttribute as String, runtime: ax) else {
+                return false
+            }
+            guard selected.count == 1, CFEqual(selected[0], track.header),
+                  AXValueExtractors.extractSelectedState(track.header, runtime: ax) == true,
+                  case .success(.elements(let strips)) = AXHelpers.getAXUIElementArrayRead(
+                    pair.strip.mixer, kAXSelectedChildrenAttribute as String, runtime: ax)
+            else { return false }
+            return strips.count == 1 && CFEqual(strips[0], pair.strip.strip) && holds(pair)
+        }
+
+        func select(_ track: AXTrackBinding.Binding, permitting: () -> Bool, willWrite: () -> Void) -> Bool {
+            guard let i = index(track) else { return false }
+            let pair = pairs[i], ax = track.runtime.ax
+            let regions = ControlSelection.regions
+            regions?.prepare(track.runtime)
+            guard holds(pair), AXHelpers.isAttributeSettable(pair.strip.mixer,
+                kAXSelectedChildrenAttribute as String, runtime: ax) == true,
+                permitting(), holds(pair), operationPermitted() else { return false }
+            regions?.capture(track.runtime)
+            willWrite()
+            _ = AXHelpers.setAttribute(pair.strip.mixer, kAXSelectedChildrenAttribute as String,
+                                       [pair.strip.strip] as CFArray, runtime: ax)
+            return ReadbackPoll.until(bound: 240_000, step: 8_000) { exclusive(track) }
+        }
+
+        func holds(_ pair: AccessibilityChannel.HeldSelectionAssociation.Pair) -> Bool {
+            guard let i = index(pair.track), pairs[i].strip.matches(pair.strip) else { return false }
+            let ax = pair.track.runtime.ax
+            let identity = AXHelpers.getNonHelpAttributes(pair.strip.strip,
+                [kAXParentAttribute, kAXRoleAttribute] as [String], runtime: ax)
+            guard case .success(let parent?) = identity[0], CFEqual(parent, pair.strip.mixer),
+                  case .success(let role?) = identity[1], role as? String == kAXLayoutItemRole as String,
+                  case .success(let children) = AXHelpers.childrenResult(pair.strip.mixer, runtime: ax),
+                  children.indices.contains(stripOffsets[i]), CFEqual(children[stripOffsets[i]], pair.strip.strip),
+                  children.filter({ CFEqual($0, pair.strip.strip) }).count == 1 else { return false }
+            return true
+        }
+    }
+
+    static func nameIndex(_ track: AXTrackBinding.Binding) -> Int? {
+        if let orderedBatch { return orderedBatch.index(track) }
+        return track.currentIndex()
     }
 
     fileprivate struct CoupledMirror: Sendable {
@@ -476,6 +736,11 @@ enum ExactTrackNameAdapter {
             let expected = retainedStripName ?? before
             let accepted = name.utf8.elementsEqual(expected.utf8)
                 || (expected.utf8.elementsEqual(before.utf8) && after.map { name.utf8.elementsEqual($0.utf8) } == true)
+            if !accepted, orderedBatch != nil {
+                if stripMatches(name, expected: expected, strip: pair.strip.strip, runtime: pair.track.runtime.ax) { return true }
+                if let after, expected.utf8.elementsEqual(before.utf8),
+                   stripMatches(name, expected: after, strip: pair.strip.strip, runtime: pair.track.runtime.ax) { return true }
+            }
             if !accepted {
                 Log.info("Owned name mirror refused: retained strip name changed (matches track name: \(name.utf8.elementsEqual(before.utf8)))", subsystem: "ax")
             }
@@ -689,6 +954,17 @@ enum ExactTrackNameAdapter {
                     name.utf8.elementsEqual(before.utf8) || after.map { name.utf8.elementsEqual($0.utf8) } == true
                 }
                 let names = [before] + (after.map { [$0] } ?? [])
+                if let batch = orderedBatch {
+                    guard ownedEditor.map({ permitsCoupledEditorRead($0, pair: pair, names: names) }) ?? true,
+                          batch.holds(pair),
+                          case .success(let strip?) = AXPluginInstanceIdentity.stripNameResult(pair.strip.strip,
+                            runtime: pair.track.runtime.ax, batching: true),
+                          permitsStripName(strip, before: before, after: after),
+                          batch.headerMatches(pair, allowed: names),
+                          batch.holds(pair), operationPermitted(),
+                          ownedEditor.map({ permitsCoupledEditorRead($0, pair: pair, names: names) }) ?? true else { return false }
+                    return true
+                }
                 guard ownedEditor.map({ permitsCoupledEditorRead($0, pair: pair, names: names) }) ?? true,
                       operationPermitted(), membershipStillHeld(ownedEditor: ownedEditor), pair.track.currentIndex() != nil,
                       pair.strip.currentIndex(runtime: pair.track.runtime) != nil,
@@ -718,13 +994,18 @@ enum ExactTrackNameAdapter {
                 Log.info("Owned name mirror refused: operation or registry snapshot", subsystem: "ax")
                 return false
             }
-            let read = namesStillHeld(before: name)
-            if !read { Log.info("Owned name mirror refused: native names or membership", subsystem: "ax") }
-            guard read, await registry.currentSnapshot == snapshot,
-                  await registry.resolveCurrentProject(project)?.descriptor == projectBinding.descriptor,
-                  // Actor bookends cannot replace the later native pair read.
-                  namesStillHeld(before: name), operationPermitted() else {
-                Log.info("Owned name mirror refused: final name or registry bookend", subsystem: "ax")
+            guard namesStillHeld(before: name) else {
+                Log.info("Owned name mirror refused: initial native names or membership", subsystem: "ax")
+                return false
+            }
+            guard await registry.currentSnapshot == snapshot,
+                  await registry.resolveCurrentProject(project)?.descriptor == projectBinding.descriptor else {
+                Log.info("Owned name mirror refused: final registry snapshot or project", subsystem: "ax")
+                return false
+            }
+            guard operationPermitted(), namesStillHeld(before: name), operationPermitted() else {
+                let reason = operationPermitted() ? "final native pair" : "cancellation, deadline or gate"
+                Log.info("Owned name mirror refused: \(reason)", subsystem: "ax")
                 return false
             }
             return true
@@ -746,9 +1027,10 @@ enum ExactTrackNameAdapter {
         }
         let source = mirror.pair.track
         func exclusive(_ binding: AXTrackBinding.Binding) -> Bool {
-            guard let index = binding.currentIndex(),
+            if let orderedBatch { return orderedBatch.exclusive(binding) }
+            guard let index = nameIndex(binding),
                   AccessibilityChannel.selectionIsExclusive(index: index, runtime: binding.runtime) else { return false }
-            return binding.currentIndex() == index
+            return nameIndex(binding) == index
         }
         var allowWrittenName = false
         var passiveFocusProofs: [AccessibilityChannel.OwnedTrackStackObservationNavigation.ReadFocusScope.PassiveHeaderReadFocus] = []
@@ -760,8 +1042,8 @@ enum ExactTrackNameAdapter {
             defer { if !permitted { originalMixerFocusLost = true } }
             guard let pid = source.runtime.logicProPID(),
                   source.runtime.focusedApplicationPID() == pid else { return false }
-            switch AccessibilityChannel.readLogicKeyboardFocus(runtime: source.runtime) {
-            case .notTextEditing: sampledOriginalFocus = true
+            switch AccessibilityChannel.readLogicKeyboardFocus(runtime: source.runtime, target: source.window) {
+            case .noFocus, .notTextEditing: sampledOriginalFocus = true
             case .textEditing, .passiveInsertionPoint:
                 guard let app = AXLogicProElements.appRoot(runtime: source.runtime),
                       let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String,
@@ -798,7 +1080,7 @@ enum ExactTrackNameAdapter {
             return permitted
         }
         func held() -> Bool {
-            origin.currentIndex() != nil && source.currentIndex() != nil
+            nameIndex(origin) != nil && nameIndex(source) != nil
                 && focusPermitted()
                 && mirror.namesStillHeld(before: action.expectedBefore,
                     after: allowWrittenName ? action.desiredAfter : nil)
@@ -811,12 +1093,17 @@ enum ExactTrackNameAdapter {
                 result: TargetRefResolver.staleTargetReferenceResult(action.targetReference.rawValue, operation: "track.rename"))
         }
         let needsSelection = !source.matches(origin)
+        func select(_ binding: AXTrackBinding.Binding, index: Int, permittingWrite: @escaping () -> Bool,
+                    willWrite: @escaping () -> Void) -> Bool {
+            if let orderedBatch { return orderedBatch.select(binding, permitting: permittingWrite, willWrite: willWrite) }
+            return AccessibilityChannel.confirmExclusiveSelection(index: index, runtime: binding.runtime,
+                heldHeader: binding.header, permittingWrite: permittingWrite, willWrite: willWrite)
+        }
         var selectionAttempted = false
         var selectionChanged = false
         let acquired: Bool
-        if needsSelection, let index = source.currentIndex() {
-            acquired = AccessibilityChannel.confirmExclusiveSelection(index: index, runtime: source.runtime,
-                heldHeader: source.header, permittingWrite: {
+        if needsSelection, let index = nameIndex(source) {
+            acquired = select(source, index: index, permittingWrite: {
                     held() && (exclusive(origin) || exclusive(source)) && held()
                 }, willWrite: { selectionAttempted = true }) && exclusive(source) && held()
             selectionChanged = exclusive(source)
@@ -834,9 +1121,8 @@ enum ExactTrackNameAdapter {
         allowWrittenName = decodedJSONObject(sharedText(receipt.result))?["write_attempted"] as? Bool == true
         var restored = exclusive(origin) && held()
         var restorationAttempted = false
-        if !restored, selectionAttempted, exclusive(source), held(), let index = origin.currentIndex() {
-            restored = AccessibilityChannel.confirmExclusiveSelection(index: index, runtime: origin.runtime,
-                heldHeader: origin.header, permittingWrite: {
+        if !restored, selectionAttempted, exclusive(source), held(), let index = nameIndex(origin) {
+            restored = select(origin, index: index, permittingWrite: {
                     held() && (exclusive(source) || exclusive(origin)) && held()
                 }, willWrite: { restorationAttempted = true }) && exclusive(origin) && held()
         }
@@ -914,7 +1200,7 @@ enum ExactTrackNameAdapter {
         let holdsEditorCustody = preservingFootprint != nil || mirror?.renewal != nil
         let prewrite: CoupledWriteBoundary?
         if let mirror {
-            prewrite = CoupledWriteBoundary(pair: mirror.pair) { allowPreview, editor in
+            prewrite = CoupledWriteBoundary(pair: mirror.pair, peers: mirror.preservedTracks) { allowPreview, editor in
                 let activeEditor: AXUIElement?
                 if holdsEditorCustody, let editor,
                    let app = AXLogicProElements.appRoot(runtime: mirror.pair.track.runtime),
@@ -1023,7 +1309,10 @@ enum ExactTrackNameAdapter {
                 }
             guard let observed, held.permitsStripName(observed, before: before, after: after),
                   expectedStripAfter.map({ observed.utf8.elementsEqual($0.utf8) }) ?? true else { return unverified() }
-            held.retainedStripName = observed
+            if orderedBatch != nil, !observed.utf8.elementsEqual(after.utf8),
+               Self.stripMatches(observed, expected: after, strip: held.pair.strip.strip, runtime: held.pair.track.runtime.ax) {
+                held.retainedStripName = after
+            } else { held.retainedStripName = observed }
             // The existing cleanup renews its own changed focus before the
             // deciding native/registry bookends below. Consulting a prior
             // output renewal in that temporary focus would end it, not renew it.

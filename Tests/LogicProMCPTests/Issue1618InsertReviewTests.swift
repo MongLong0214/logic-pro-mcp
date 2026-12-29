@@ -457,6 +457,16 @@ struct Issue1618InsertReviewTests {
         #expect(answer["state"] as? String == (peerChanged ? "B" : "A"), "\(answer)")
     }
 
+    /// 13.0.1, 12-29: with three plug-ins left Logic shows three full rows and the clipped one below them.
+    @Test(arguments: [true, false])
+    func removingTheLastPluginEndsAtTheClippedRow(_ shown: Bool) async throws {
+        let f = Fixture(rows: three + [.occupied("Gain"), .trailing(11)], host: ("13.0.1", "7801.111.1"))
+        let r = await remove(f, slot: 3, expected: "Gain", pressing: three + (shown ? [.trailing(11)] : []))
+        #expect(r["state"] as? String == (shown ? "A" : "B"), "\(r)")
+        let unchanged = try #require(r["preexisting_slots_unchanged"] as? Bool)
+        if shown { #expect(unchanged) } else { #expect(!unchanged) }
+    }
+
     @Test func removeEmptiesTheNamedSlotAndPublishesTheInsertAsItsInverse() async throws {
         let f = Fixture(rows: three + [.empty])
         let r = await remove(f, slot: 1, expected: "DeEsser 2",

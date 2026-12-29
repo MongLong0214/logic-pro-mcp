@@ -771,6 +771,8 @@ struct Issue965HeldSelectionAssociationTests {
         var routingDestinationPresses = 0
         var routingMainOutputPresses = 0
         var canonicalOutputCaptureSelectionCount = 0
+        var routingMenusAtFirstWrite: Int?
+        var inputMenusAtDispatch: Int?
         var routingBeforeSendMenuOpens = 0
         var routingDecidingSendFaultInjected = false
         var routingDecidingLeafActionsRead = false
@@ -923,6 +925,7 @@ struct Issue965HeldSelectionAssociationTests {
         /// #1688: Logic re-creates a selected strip's AX element; the current element per index.
         var recreatedStrips: [Int: AXUIElement] = [:]
         var mixerSelectionWrites: [AXUIElement] = []
+        var frontPID: pid_t = 4242
         var mixerSelection: (@Sendable (AXUIElement) -> Bool)?
         var selectionCapabilityMutated = false
         var postCapabilityReferenceReads = 0
@@ -1666,7 +1669,7 @@ struct Issue965HeldSelectionAssociationTests {
                         kCGWindowLayer as String: LogicOnScreenWindows.popupMenuLevel,
                         kCGWindowBounds as String: frame.dictionaryRepresentation]]
                 }, postPopupMenuEscape: { Issue.record("no Escape") },
-                focusedApplicationPID: { 4242 })
+                focusedApplicationPID: { [self] in frontPID })
             return logic
         }
 
@@ -2048,6 +2051,7 @@ struct Issue965HeldSelectionAssociationTests {
         var foreignActions = 0
         var cancels = 0
         var leafPresses = 0
+        var outputValueReads = 0
         var viewportWrites = 0
         var initialSelectionMoved = false
         var initialReferenceCalls = 0
@@ -2111,6 +2115,7 @@ struct Issue965HeldSelectionAssociationTests {
         f.builder.setChildren(root, [scroll]); f.builder.setChildren(view, [])
         f.builder.setChildren(toolbar, [view]); f.builder.setChildren(controls, [toolbar])
         f.builder.setChildren(f.window, f.builder.makeAXRuntime().children(f.window) + [controls, foreignControls])
+        let transient = fault.contains("_transient")
         let nativeHorizontal = fault.hasPrefix("native_hidden_horizontal")
         let nativeVertical = fault.hasPrefix("native_hidden_vertical")
         let nativeViewport = nativeHorizontal || nativeVertical
@@ -2157,7 +2162,17 @@ struct Issue965HeldSelectionAssociationTests {
                 f.builder.setFrame(otherThumb, x: 984, y: 350, width: 15, height: 400)
                 f.builder.setChildren(otherAxis, [otherThumb]); f.builder.setChildren(otherThumb, [])
             }
-            f.routingFocusHit = { _, point in .success(mixedViewport && point.y < 800 ? otherThumb : thumb) }
+            f.routingFocusHit = { _, point in
+                if probe.leafPresses == 1 && fault.contains("_estimate") { return .success(nil) }
+                if probe.viewportWrites == 1 && fault.hasSuffix("_estimate_fade") {
+                    probe.injected = true
+                    return .success(nil)
+                }
+                if transient && (probe.leafPresses == 0 || fault.hasSuffix("_gone") && probe.injected) {
+                    return .success(nil)
+                }
+                return .success(mixedViewport && point.y < 800 ? otherThumb : thumb)
+            }
             for (index, strip) in f.strips.enumerated() {
                 f.builder.setFrame(strip, x: CGFloat(index) * 100 - (nativeVertical ? 0 : 55),
                     y: nativeVertical || mixedViewport ? 337 : 350, width: 100, height: 300)
@@ -2171,6 +2186,20 @@ struct Issue965HeldSelectionAssociationTests {
                     probe.foreignActions += 1
                 }
                 if fault.hasSuffix("_ack_only") { return true }
+                if transient {
+                    let stored = number.floatValue
+                    f.builder.setAttribute(element, attribute, NSNumber(value: stored))
+                    let travel = fault.hasSuffix("_short") ? 80.0 : 144 / 0.656
+                    let span = fault.hasSuffix("_estimate_exact") ? 144.0 : travel
+                    let miss = fault.hasSuffix("_estimate_miss") && probe.viewportWrites == 2
+                    let offset = (Double(stored) * span).rounded() + (miss ? 1 : 0)
+                    for (index, strip) in f.strips.enumerated() {
+                        let error: CGFloat = fault.hasSuffix("_off_one") && index == 1 ? 1 : 0
+                        f.builder.setFrame(strip, x: CGFloat(index) * 100 - CGFloat(offset) + error,
+                            y: 350, width: 100, height: 300)
+                    }
+                    return true
+                }
                 f.builder.setAttribute(element, attribute, number)
                 if fault.hasSuffix("_mixed_late_peer"), probe.viewportWrites == 1 {
                     probe.injected = true
@@ -2220,6 +2249,10 @@ struct Issue965HeldSelectionAssociationTests {
         f.routingReadResult = { element, attribute in
             if nativeViewport, (CFEqual(element, horizontal) || mixedViewport && CFEqual(element, otherAxis)),
                attribute == kAXValueAttribute as String {
+                if probe.leafPresses == 1, fault.hasSuffix("_early") {
+                    probe.outputValueReads += 1
+                    if probe.outputValueReads > 2 { return .success(nil) }
+                }
                 if probe.leafPresses == 2, fault.hasSuffix("_late_document") {
                     f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
                     probe.injected = true
@@ -2235,6 +2268,12 @@ struct Issue965HeldSelectionAssociationTests {
             return nil
         }
         f.routingRead = { element, attribute in
+            if fault == "output_end_late", probe.leafPresses == 1, !probe.injected,
+               CFEqual(element, f.strips[0]), attribute == kAXSizeAttribute as String {
+                // The first position read was still stale. The next census sees the redraw.
+                probe.injected = true
+                f.builder.setFrame(element, x: 0, y: 100, width: 100, height: 300)
+            }
             if CFEqual(element, view), attribute == kAXParentAttribute as String {
                 probe.viewParentReads += 1
                 if probe.viewParentReads == parentFault {
@@ -2282,7 +2321,21 @@ struct Issue965HeldSelectionAssociationTests {
             }
             if CFEqual(element, output) || CFEqual(element, audio), action == kAXPressAction as String {
                 probe.leafPresses += 1
+                if fault.hasPrefix("output_end") {
+                    for (index, strip) in f.strips.enumerated() {
+                        let late = fault == "output_end_late" && index == 0
+                        let shift: CGFloat = CFEqual(element, output) ? (late ? 400 : 0) : 800
+                        f.builder.setFrame(strip, x: CGFloat(index) * 100 + shift, y: 100, width: 100, height: 300)
+                    }
+                }
                 if probe.firstLeafChildrenRead == nil { probe.firstLeafChildrenRead = probe.viewChildrenReads }
+                if fault.contains("_transient"), CFEqual(element, output) {
+                    let short = fault.hasSuffix("_short")
+                    f.builder.setAttribute(horizontal, kAXValueAttribute as String, NSNumber(value: short ? 1.0 : 0.656))
+                    for (index, strip) in f.strips.enumerated() {
+                        f.builder.setFrame(strip, x: CGFloat(index) * 100 - (short ? 80 : 144), y: 350, width: 100, height: 300)
+                    }
+                }
                 if nativeViewport, CFEqual(element, audio) {
                     f.builder.setAttribute(horizontal, kAXValueAttribute as String, NSNumber(value: 0))
                     if mixedViewport { f.builder.setAttribute(otherAxis, kAXValueAttribute as String, NSNumber(value: 0)) }
@@ -2317,6 +2370,11 @@ struct Issue965HeldSelectionAssociationTests {
                     }
                 }
             }
+            if probe.viewportWrites == 1, fault.hasSuffix("_estimate_other_file") {
+                probe.injected = true
+                f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
+            }
+            if probe.leafPresses == 2, fault.hasSuffix("_transient_gone") { probe.injected = true }
             if probe.leafPresses == 2, fault.contains("_late_reference_"), !probe.injected {
                 probe.injected = true
                 if fault.hasSuffix("_project") {
@@ -2328,6 +2386,11 @@ struct Issue965HeldSelectionAssociationTests {
                 }
             }
             return probe.referenceCurrent
+        }
+        if fault.hasPrefix("output_end") {
+            for (index, strip) in f.strips.enumerated() {
+                f.builder.setFrame(strip, x: CGFloat(index) * 100 + 400, y: 100, width: 100, height: 300)
+            }
         }
         let recovered: Bool
         if fault.contains("_initial_observation") {
@@ -2400,6 +2463,21 @@ struct Issue965HeldSelectionAssociationTests {
         } else if publicationReferenceFault != nil || publicationStopFault != nil || fault.hasSuffix("_mixed_late_peer") {
             #expect(!recovered)
             #expect(probe.foreignActions == 0)
+        } else if fault.contains("_transient") {
+            #expect(geometry.horizontal == nil)
+            #expect(probe.leafPresses == 2 && probe.foreignActions == 0)
+            let comesBack = fault.hasSuffix("_transient") || fault.hasSuffix("_short") || fault.hasSuffix("_early")
+                || fault.hasSuffix("_estimate_exact") || fault.hasSuffix("_estimate_corrected")
+            if fault.hasSuffix("_early") { #expect(probe.outputValueReads > 2) }
+            if !comesBack { #expect(held.effects.restoration == "not_restored") }
+            #expect(comesBack ? recovered : !recovered)
+            let blocked = fault.hasSuffix("_gone") || fault.hasSuffix("_project")
+            let twice = fault.hasSuffix("_estimate_corrected") || fault.hasSuffix("_estimate_miss")
+            #expect(probe.viewportWrites == (blocked ? 0 : twice ? 2 : 1))
+            if blocked || fault.hasSuffix("_estimate_fade") || fault.hasSuffix("_estimate_other_file") {
+                #expect(probe.injected)
+            }
+            if recovered { #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames) }
         } else if nativeViewport && !["native_hidden_horizontal", "native_hidden_vertical",
             "native_hidden_horizontal_initial_observation", "native_hidden_vertical_initial_observation",
             "native_hidden_horizontal_initial_observation_stop_reference",
@@ -2422,10 +2500,23 @@ struct Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test(arguments: ["output_end", "output_end_late"])
+    func outputEndRestorationDoesNotScrollBackToAudio(_ profile: String) async throws {
+        let probe = try await Self.runMixerViewportRecovery(profile)
+        if profile == "output_end_late" { #expect(probe.injected) }
+        #expect(probe.leafPresses == 1)
+    }
+
     @Test("Scroll To actions renew native scope after deciding reads and clean up a failed opening",
           arguments: ["late_open", "late_leaf", "failed_open", "delayed_root", "native_container_parent",
                       "foreign_container_parent", "wrong_depth_parent", "missing_parent", "unread_parent", "late_competing_root",
                       "native_english_outputs", "native_korean_outputs", "native_japanese_outputs", "singular_filter_output",
+                      "native_hidden_horizontal_transient", "native_hidden_horizontal_transient_short",
+                      "native_hidden_horizontal_transient_early", "native_hidden_horizontal_transient_gone",
+                      "native_hidden_horizontal_transient_estimate_exact", "native_hidden_horizontal_transient_estimate_corrected",
+                      "native_hidden_horizontal_transient_estimate_miss", "native_hidden_horizontal_transient_estimate_fade",
+                      "native_hidden_horizontal_transient_estimate_other_file",
+                      "native_hidden_horizontal_transient_off_one", "native_hidden_horizontal_transient_late_reference_project",
                       "native_hidden_horizontal", "native_hidden_horizontal_vertical", "native_hidden_horizontal_foreign",
                       "native_hidden_horizontal_boolean", "native_hidden_horizontal_ack_only", "native_hidden_horizontal_late_document",
                       "native_hidden_horizontal_late_reference_project", "native_hidden_horizontal_late_reference_control",
@@ -2631,6 +2722,17 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertCanonicalPhysicalOutput(mode: "canonical_no_output_" + mode)
     }
 
+    @Test("Single Output goal checks each receiver once before the deciding popup",
+          arguments: ["stereo", "arrival_replacement_forward"])
+    func singleOutputBeforeWriteMenus(_ mode: String) async throws {
+        let f = try Fixture(fourTracks: mode != "stereo")
+        defer { f.removeBundle() }
+        try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_" + mode, fixture: f)
+        #expect(f.routingDestinationPresses == 1)
+        // Capture, one or two receiver Inputs, journal Output and deciding Output.
+        #expect(f.routingMenusAtFirstWrite == (mode == "stereo" ? 4 : 5))
+    }
+
     @Test("Canonical output cancellation retains independent Saga reads without duplicate adapter popup reads")
     func canonicalOutputCancellationDoesNotRepeatTheSagasIndependentReadback() async throws {
         let f = try Fixture()
@@ -2638,9 +2740,9 @@ struct Issue965HeldSelectionAssociationTests {
         f.measureForwardOutputSampleTime = true
         try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_cancel", fixture: f)
         #expect(f.routingDestinationPresses == 2)
-        #expect(f.inputMenuPresses == 14,
+        #expect(f.inputMenuPresses == 12,
                 "The immediate forward read may reuse its Bus receipt; the inverse still needs a fresh checked Output receipt after its caption readback")
-        #expect(f.outputMenuPresses == 9,
+        #expect(f.outputMenuPresses == 8,
                 "Effect retention must reuse the forward Bus receipt but independently check the restored destination")
         let forwardOutputSampledAt = try #require(f.forwardOutputSampledAt)
         let firstOutputMenuOpenAfterForwardWriteAt = try #require(f.firstOutputMenuOpenAfterForwardWriteAt)
@@ -2734,22 +2836,20 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertCanonicalPhysicalOutput(mode: "mixed_input")
     }
 
-    @Test("Protected footprint rows retain full Help guards without repeating whole custody discovery for non-Help metadata")
+    @Test("A footprint sample lies between two complete proofs and repeats none of them at its Help reads")
     func coupledFootprintDoesNotRepeatWholeOwnershipAtEveryMetadataRow() async throws {
         let f = try Fixture()
         defer { f.removeBundle() }
         f.measuringFootprintReads = true
         try await assertCanonicalPhysicalOutput(mode: "coupled_menu_overlay", fixture: f)
         let footprints = f.footprintReads.filter {
-            $0.value.names.count == f.strips.count && $0.value.help > 0 && $0.value.record > 0
+            $0.value.names.count == f.strips.count && $0.value.help > 0
         }
         #expect(!footprints.isEmpty, "Reach actual post-name complete protected reads and physical Help reads")
+        // One complete proof per Help read took 141 s for 37 strips (#971). The witness reads the document.
         for (key, sample) in footprints {
-            let censuses = f.footprintTransportCensuses[key, default: 0]
-            #expect(censuses > 0 && censuses <= sample.help,
-                "Keep one fresh shared transport census per actual Help read, not additional complete censuses per non-Help row")
-            #expect(sample.record <= 2 * sample.help,
-                "Both fresh stopped-value bookends belong to that same single transport decision")
+            #expect(f.footprintTransportCensuses[key, default: 0] == 0 && sample.record == 0)
+            #expect(sample.firstDocument != nil)
         }
         #expect(f.routingNameWrites == ["Selected Canonical"] && f.routingDestinationPresses == 1)
     }

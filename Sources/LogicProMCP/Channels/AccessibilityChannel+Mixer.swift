@@ -29,7 +29,7 @@ extension AccessibilityChannel {
         guard let states = readChannelStrips(from: strips, runtime: runtime, stoppingWhen: { false }) else {
             return .error(mixerChildrenUnreadMessage)
         }
-        return encodeResult(states)
+        return encodeResult(states.map(\.withRowLevels))
     }
 
     @TaskLocal static var pollMixerOwner: RailDocument?
@@ -87,13 +87,52 @@ extension AccessibilityChannel {
         return (states, stop())
     }
 
+    // One synchronous extraction only. Keep native failures for every classifier.
+    // AX batches attributes of one element, never attributes across siblings.
+    private final class RoutingStripRead: @unchecked Sendable {
+        typealias Reading = Result<AnyObject?, AXHelpers.AXStatusError>
+        let base: AXHelpers.Runtime
+        private let keys = [kAXRoleAttribute, kAXDescriptionAttribute, kAXChildrenAttribute,
+                            kAXValueAttribute, kAXTitleAttribute] as [String]
+        private var samples: [(AXUIElement, [Reading])] = []
+
+        init(_ base: AXHelpers.Runtime) { self.base = base }
+
+        private func read(_ element: AXUIElement, _ key: String) -> Reading {
+            guard let index = keys.firstIndex(of: key) else {
+                return AXHelpers.getAttributeResult(element, key, runtime: base)
+            }
+            if let row = samples.first(where: { CFEqual(element, $0.0) }) { return row.1[index] }
+            let row = AXHelpers.getNonHelpAttributes(element, keys, runtime: base, permittingRead: {
+                (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+            })
+            samples.append((element, row))
+            return row[index]
+        }
+
+        func runtime() -> AXHelpers.Runtime {
+            let children: @Sendable (AXUIElement) -> Result<[AXUIElement], AXHelpers.AXStatusError> = { element in
+                self.read(element, kAXChildrenAttribute as String).flatMap {
+                    AXHelpers.projectChildrenStatus(.success, $0)
+                }
+            }
+            return .init(axApp: base.axApp, attributeValue: { try? self.read($0, $1).get() },
+                attributeIsSettable: base.attributeIsSettable, setAttributeValue: base.setAttributeValue,
+                children: { (try? children($0).get()) ?? [] }, performAction: base.performAction,
+                childCount: base.childCount, actionNames: base.actionNames, actionNamesResult: base.actionNamesResult,
+                childrenResult: children, attributeValueResult: { self.read($0, $1) },
+                performActionResult: base.performActionResult, elementAtPosition: base.elementAtPosition,
+                helpReadsAreGuarded: true)
+        }
+    }
+
     /// The full and request-owned readers share extraction from an already-bound population.
     static func readChannelStrips(
         from strips: [AXUIElement], runtime: AXLogicProElements.Runtime,
         window: AXUIElement? = nil, mixer: AXUIElement? = nil,
         readingPlugins: Bool = true, readingRouting: Bool = true,
-        readingScalarHelp: Bool = true, sharingHelpWithinBoundStripRead: Bool = false,
-        stoppingWhen stop: () -> Bool
+        readingScalarHelp: Bool = true, sharingHelpWithinBoundStripRead: Bool = false, namesOnly: Bool = false,
+        batchingRouting: Bool = false, stoppingWhen stop: () -> Bool
     ) -> [ChannelStripState]? {
         var channelStrips: [ChannelStripState] = []
         let document: String?
@@ -105,6 +144,15 @@ extension AccessibilityChannel {
 
         for (index, strip) in strips.enumerated() {
             if stop() { return nil }
+            if namesOnly {
+                var state = ChannelStripState(trackIndex: index, levelDB: nil, pan: 0)
+                if let window, let mixer, let document {
+                    state.physicalBinding = .init(window: window, mixer: mixer, strip: strip, document: document)
+                }
+                readStripName(of: strip, into: &state, runtime: runtime, batching: true)
+                channelStrips.append(state)
+                continue
+            }
             let ownsAcquisition = (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
             // A poller's strip came from this exact window/Mixer population, and is read-only.
             // Freeze only its raw Help statuses for this one strip extraction so independent
@@ -114,7 +162,9 @@ extension AccessibilityChannel {
             let readOnlyBound = sharingHelpWithinBoundStripRead && window != nil && mixer != nil
             let samples = ownsAcquisition || readOnlyBound
                 ? AXHelpers.StripHelpSamples(permitsReadOnlyBoundExtraction: readOnlyBound) : nil
-            let state = AXHelpers.StripHelpSamples.$current.withValue(samples) {
+            let batched = batchingRouting && readingRouting && ownsAcquisition && runtime.ax.attributeValuesResult != nil
+                ? AXLogicProElements.Runtime(logicProPID: runtime.logicProPID, ax: RoutingStripRead(runtime.ax).runtime()) : nil
+            let state = AXHelpers.StripHelpSamples.$current.withValue(samples) { [runtime = batched ?? runtime] in
                 var panMode: PanModeObservation? = nil
                 func readScalars() -> (levelDB: String?, pan: Double?, observedVolume: ChannelStripState.ScalarReadback?, observedPan: ChannelStripState.ScalarReadback?) {
                     func observed(_ control: AXUIElement?, failures: AXPluginInstanceIdentity.FailedReads) -> ChannelStripState.ScalarReadback? {
@@ -202,7 +252,19 @@ extension AccessibilityChannel {
                         readInputSource(of: strip, into: &state, runtime: runtime)
                         // #291: occupancy per send slot, from the send-level knob beside an assigned send's
                         // group. `nil` stays nil — an absent key is "nobody could look", never "no sends".
-                        state.sendEvidence = sendEvidence(of: strip, runtime: runtime.ax)
+                        var controls: [AXLogicProElements.AssignedSendMenuControl] = []
+                        var runs: [(ordinals: [Int], knobs: [AXUIElement])] = []
+                        state.sendEvidence = sendEvidence(of: strip, runtime: runtime.ax,
+                            observingAssignedGroup: { controls.append($0) }, observingClusteredKnobs: { runs.append(($0, $1)) })
+                        for run in runs {
+                            let rows = AXLogicProElements.sendKnobsByRow(ordinals: run.ordinals, knobs: run.knobs,
+                                                                         controls: controls, runtime: runtime.ax) ?? [:]
+                            for (ordinal, knob) in rows {
+                                state.sendRowLevels[ordinal] = AXLogicProElements.occupiedSendSlot(
+                                    ordinal: ordinal, knob: knob, runtime: runtime.ax)
+                            }
+                        }
+                        state.assignedSendControls = controls
                         state.sendSlots = state.sendEvidence?.slots
                     }
                 }
@@ -215,9 +277,10 @@ extension AccessibilityChannel {
     }
 
     private static func readStripName(
-        of strip: AXUIElement, into state: inout ChannelStripState, runtime: AXLogicProElements.Runtime
+        of strip: AXUIElement, into state: inout ChannelStripState, runtime: AXLogicProElements.Runtime,
+        batching: Bool = false
     ) {
-        switch AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime.ax) {
+        switch AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime.ax, batching: batching) {
         case .success(.some(let name)):
             state.name = name
         case .success(nil):
@@ -319,7 +382,7 @@ extension AccessibilityChannel {
         readPluginChain(of: strip, into: &state, runtime: runtime)
         readOutputDestination(of: strip, into: &state, runtime: runtime)
         readInputSource(of: strip, into: &state, runtime: runtime)
-        state.sendSlots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime.ax)
+        state.sendSlots = AXLogicProElements.sendLevelCensus(in: strip, runtime: runtime.ax)?.slots
         return encodeResult(state)
     }
 

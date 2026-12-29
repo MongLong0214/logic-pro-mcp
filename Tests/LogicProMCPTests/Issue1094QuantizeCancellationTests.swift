@@ -37,7 +37,8 @@ struct Issue1094QuantizeCancellationTests {
         let object = try #require(sharedJSONObject(result.message))
         #expect(object["state"] as? String == "C")
         #expect(object["quantize_refusal"] as? String == "cancelled")
-        let written = try #require(object["write_attempted"] as? Bool); #expect(written)
-        let retry = try #require(object["safe_to_retry"] as? Bool); #expect(!retry)
+        // The popup was opened and closed again without a choice: nothing was written.
+        let written = try #require(object["write_attempted"] as? Bool); #expect(!written)
+        let retry = try #require(object["safe_to_retry"] as? Bool); #expect(retry)
     }
 }

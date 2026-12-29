@@ -205,14 +205,15 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
     guard let roles = e.columnBinding.headerRoles, let calibration = e.calibration else {
         return .incomplete(.columnUnresolved)
     }
-    // The calibration triple must be mutually distinct so each value can pin a
-    // different column; equal values would let one column satisfy two roles.
-    guard calibration.pitch != calibration.velocity,
+    // Pitch uses AXValue and velocity uses AXValueDescription. Equal numbers
+    // are safe only if each attribute uniquely identifies its own bound column.
+    let unique = columnsUniquelyResolve(roles: roles, calibration: calibration, rows: Array(e.harvest.passA.values))
+    guard calibration.pitch != calibration.velocity || unique,
           Int64(exactly: calibration.pitch) != calibration.startTickValue,
           Int64(exactly: calibration.velocity) != calibration.startTickValue else {
         return .incomplete(.calibrationNotDistinct)
     }
-    guard columnsUniquelyResolve(roles: roles, calibration: calibration, harvest: e.harvest) else {
+    guard unique else {
         return .incomplete(.columnUnresolved)
     }
 
@@ -310,7 +311,7 @@ private func fieldColumnsPresentAndDistinct(_ roles: [ColumnRole: AXColumnID]) -
 private func columnsUniquelyResolve(
     roles: [ColumnRole: AXColumnID],
     calibration: CalibrationTriple,
-    harvest: RowHarvest
+    rows: [RawEventRow]
 ) -> Bool {
     // Every note field must be bound to a DISTINCT column (no role may alias
     // another — e.g. length aliased to position would yield systematically wrong
@@ -322,7 +323,7 @@ private func columnsUniquelyResolve(
     // Each calibration value must resolve to exactly one column across the rows.
     func uniqueColumn(matching: (RawCell) -> Bool) -> AXColumnID? {
         var found: Set<AXColumnID> = []
-        for row in harvest.passA.values {
+        for row in rows {
             for (col, cell) in row where matching(cell) {
                 found.insert(col)
             }
@@ -519,6 +520,30 @@ struct SavedEventTiming: Sendable {
         keys.subtracting(flagColumns) == noteColumns
     }
 
+    static func canCalibrate(_ rows: [RawEventRow], index: Int, after: MIDINoteEvent) -> Bool {
+        guard rows.indices.contains(index), let pitch = roles[.pitch], let velocity = roles[.velocity] else { return false }
+        var projected = rows
+        projected[index][pitch] = RawCell(sliderValue: Double(after.pitch))
+        projected[index][velocity] = RawCell(valueDescription: String(after.velocity))
+        guard let triple = calibrationForRows(projected) else { return false }
+        return columnsUniquelyResolve(roles: roles, calibration: triple, rows: projected)
+    }
+
+    private static func calibrationForRows(_ rows: [RawEventRow]) -> CalibrationTriple? {
+        let lengthBars = Set(rows.compactMap { $0[.init(id: AXLocalePolicy.eventListColumnLengthInfo.canonical)]?.displayedGroup?.first })
+        var calibration: CalibrationTriple?
+        for row in rows {
+            guard let bar = row[.init(id: AXLocalePolicy.eventListColumnPosition.canonical)]?.displayedGroup?.first,
+                  let pitch = row[.init(id: AXLocalePolicy.eventListColumnNumber.canonical)]?.sliderValue,
+                  let velocity = row[.init(id: AXLocalePolicy.eventListColumnValue.canonical)]?.valueDescription.flatMap(Double.init),
+                  pitch > 16, Int64(exactly: pitch) != bar,
+                  Int64(exactly: velocity) != bar, !lengthBars.contains(bar) else { continue }
+            calibration = .init(pitch: pitch, velocity: velocity, startTickValue: bar)
+            if pitch != velocity { break }
+        }
+        return calibration
+    }
+
     static func resolve(_ rows: [RawEventRow], notes: [LogicProjectData.Note], origin: Int64,
                         locale: String) -> Self? {
         let ppq = LogicProjectData.Regions.ppq
@@ -542,17 +567,7 @@ struct SavedEventTiming: Sendable {
         guard saved.count == notes.count else { return nil }
         let ordered = comparisonNotes(saved, ppq: ppq)
         guard ordered.count == rows.count else { return nil }
-        let lengthBars = Set(rows.compactMap { $0[.init(id: AXLocalePolicy.eventListColumnLengthInfo.canonical)]?.displayedGroup?.first })
-        var calibration: CalibrationTriple?
-        for row in rows {
-            guard let bar = row[.init(id: AXLocalePolicy.eventListColumnPosition.canonical)]?.displayedGroup?.first,
-                  let pitch = row[.init(id: AXLocalePolicy.eventListColumnNumber.canonical)]?.sliderValue,
-                  let velocity = row[.init(id: AXLocalePolicy.eventListColumnValue.canonical)]?.valueDescription.flatMap(Double.init),
-                  pitch > 16, pitch != velocity, Int64(exactly: pitch) != bar,
-                  Int64(exactly: velocity) != bar, !lengthBars.contains(bar) else { continue }
-            calibration = .init(pitch: pitch, velocity: velocity, startTickValue: bar)
-            break
-        }
+        let calibration = Self.calibrationForRows(rows)
         guard let calibration else { return nil }
         var match: Self?
         for divisor in 1...ppq where ppq.isMultiple(of: divisor) {

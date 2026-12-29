@@ -189,6 +189,47 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(d == original)
     }
 
+    @Test func externalMIDIDeviceAndChannelSurviveReparse() throws {
+        var examples = [Self.addProjectBytes(midi: true)]
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        for path in ["astra/donors-1906/unedited.logicx", "impl-logic13/R11/fixture/QualFixtureR11.logicx"] {
+            let file = home.appendingPathComponent(".hermes/cache/logic-cto/\(path)/Alternatives/000/ProjectData")
+            if FileManager.default.fileExists(atPath: file.path) { examples.append(Array(try Data(contentsOf: file))) }
+        }
+        for bytes in examples {
+            var data = try LogicProjectData(bytes: bytes)
+            let op = OfflineProjectEditor.Operation.trackCreate(kind: "external_midi", after: "Audio 1", name: "Keys!")
+            try op.apply(to: &data)
+            let saved = try LogicProjectData(bytes: data.bytes)
+            let run = try saved.arrangeRun()
+            #expect(saved.rowObject(saved.records[run[1]]) == 104)
+            let flat = try saved.flatRun(run)
+            #expect(flat.prefix(16).map { saved.rowObject(saved.records[$0]) } == Array(stride(from: 104, through: 164, by: 4)))
+            let request = try OfflineProjectEditor.requested([op], from: LogicProjectData(bytes: bytes))
+            let expected = OfflineProjectEditor.resaveExpectation(after: OfflineProjectEditor.state(saved),
+                                                                  requested: request.values, touched: request.touched)
+            #expect(expected["external_midi:104"] == "Logic Pro Virtual Out|1|Keys!")
+            let extra = try #require(saved.sequenceTriples().first { $0.slot == 36 })
+            let q = saved.records[extra.start]
+            let shift = try saved.sequenceShift(q)
+            #expect(LogicProjectData.s16(saved.bytes, q.payload + 242 + shift) == -5)
+            #expect(throws: Failure.self) { try op.apply(to: &data) }
+            #expect(data == saved)
+            let device = try #require(saved.records.first { $0.tag == "ivnE" && LogicProjectData.u32(saved.bytes, $0.payload) == 496 })
+            var damaged = saved.bytes
+            damaged[device.payload + 160] = 0
+            let changed = try LogicProjectData(bytes: damaged)
+            #expect(OfflineProjectEditor.state(changed)["external_midi:104"] == nil)
+        }
+    }
+
+    @Test func drummerRequiresOpenLogic() throws {
+        var data = try LogicProjectData(bytes: Self.addProjectBytes())
+        let op = OfflineProjectEditor.Operation.trackCreate(kind: "drummer", after: "Audio 1", name: "Kit")
+        let reason = try #require(Self.reason { try op.apply(to: &data) })
+        #expect(reason.contains("tracks.create_drummer"))
+    }
+
     // MARK: - Add and stack on a full synthetic stream
 
     static func rec(_ tag: String, owner: Int = 0, key: Int = 0xFFFF, ver: Int, slot: Int = 0, _ payload: [UInt8]) -> [UInt8] {
@@ -202,17 +243,18 @@ struct Issue1906OfflineTrackCreateTests {
 
     /// `projectBytes`' layout (Output on 553: uuid(551) would repeat Inst 1's uuid(295); channels in owner order, as Logic keeps them) plus what an add reads: a free used `Audio 3` strip, a free `Sub 2`,
     /// a sequence triple per track, the index table and the `gnoS` object and slot runs.
-    static func addProjectBytes(freeAudio: Bool = true, freeSub: Bool = true, firstEndLength: Int = 16) -> [UInt8] {
+    static func addProjectBytes(freeAudio: Bool = true, freeSub: Bool = true, firstEndLength: Int = 16, midi: Bool = false) -> [UInt8] {
         var gnos = [UInt8](repeating: 0, count: 920)
         LogicProjectData.put32(&gnos, 94, 40)
         gnos[210] = 1; LogicProjectData.put32(&gnos, 214, 1)
         gnos[910] = 1; LogicProjectData.put32(&gnos, 914, 1)
-        let ids = [40, 44, 48, 52, 80]
+        let ids = [40, 44, 48, 52, 80] + (midi ? Array(stride(from: 100, through: 232, by: 4)) : [])
+        let lastSlot = midi ? 40 : 32
         func word(_ v: Int) -> [UInt8] { (0..<4).map { UInt8((v >> (8 * $0)) & 0xFF) } }
-        for id in ids { gnos += word(0x14) + word(id) + Edit.uuid(id) }
-        for s in stride(from: 0, through: 32, by: 4) { gnos += word(0x17) + word(s) + Edit.uuid(500 + s) }
+        for id in ids { gnos += word(0x14) + word(id) + (id == 100 ? [UInt8](repeating: 0, count: 16) : Edit.uuid(id)) }
+        for s in stride(from: 0, through: lastSlot, by: 4) { gnos += word(0x17) + word(s) + Edit.uuid(500 + s) }
         for id in ids { gnos += word(0x14) + word(id) + Array(Edit.uuid(id)[0..<8]) }
-        for s in stride(from: 0, through: 32, by: 4) { gnos += word(0x17) + word(s) + Array(Edit.uuid(500 + s)[0..<8]) }
+        for s in stride(from: 0, through: lastSlot, by: 4) { gnos += word(0x17) + word(s) + Array(Edit.uuid(500 + s)[0..<8]) }
         var body = rec("gnoS", owner: 0, ver: 3, gnos)
         body += rec("nCuA", ver: 1, Edit.countRecord(inputs: 8))
         body += rec("OCuA", owner: 1, ver: 7, Edit.channel("Audio 1", own: 1, dest: 553, input: 700))
@@ -241,9 +283,19 @@ struct Issue1906OfflineTrackCreateTests {
             o[86] = 0x42
             body += rec("ivnE", ver: 12, slot: id, o)
         }
+        if midi {
+            for i in 0..<32 {
+                var object = ExternalMIDIDonor.inactive
+                LogicProjectData.put32(&object, 10, 104 + 4 * i)
+                LogicProjectData.put32(&object, 52, 104 + 4 * i)
+                object[214] = UInt8(i % 16)
+                body += object
+            }
+            body += rec("ivnE", ver: 12, slot: 232, trackObject("Aux", id: 232, bound: 999, kind: 0))
+        }
         var song = [UInt8](repeating: 0, count: 300)
         LogicProjectData.put32(&song, 300 + 36 - 269 - 36, 5 * 60)
-        body += rec("qeSM", ver: 1, song)
+        body += rec("qeSM", ver: 1, slot: midi ? 4 : 0, song)
         body += rec("karT", ver: 1, [])
         let arrange: [(Int, Int, UInt8)] = [(40, 0, 0x07), (52, 0, 0x07), (44, 1, 0x85), (48, 1, 0x07), (80, 0, 0x07)]
         for (k, a) in arrange.enumerated() {
@@ -253,6 +305,7 @@ struct Issue1906OfflineTrackCreateTests {
         }
         body += rec("karT", ver: 1, [])
         var events = [UInt8](repeating: 0, count: 80 + 16)
+        if midi { events[0] = 0x20; events[32] = 36 }
         events[16] = 48; events[20] = 4
         body += rec("qSvE", ver: 1, events)
         for (k, t) in slots.enumerated() {
@@ -273,12 +326,33 @@ struct Issue1906OfflineTrackCreateTests {
             LogicProjectData.put16(&e, 32, t.slot)
             table += e
         }
-        body += rec("qSvE", ver: 1, table + [UInt8](repeating: 0, count: 16))
+        if !midi { body += rec("qSvE", ver: 1, table + [UInt8](repeating: 0, count: 16)) }
         body += rec("karT", ver: 1, [])
+        if midi {
+            var root = [UInt8](repeating: 0, count: 325)
+            LogicProjectData.put32(&root, 56, 360)
+            body += rec("qeSM", ver: 5, slot: 8, root)
+        }
         for (k, id) in [40, 44, 48, 52, 80, 84].enumerated() {
             body += rec("karT", key: k, ver: 1, row(object: id, depth: 0, type: 0x07, uuid: 200 + k))
         }
         body += rec("karT", ver: 1, [])
+        if midi {
+            body += rec("qSvE", ver: 1, slot: 8, table + [UInt8](repeating: 0, count: 16))
+            var extra = [UInt8](repeating: 0, count: 345)
+            LogicProjectData.put32(&extra, 8, 8)
+            LogicProjectData.put16(&extra, 234, 48)
+            LogicProjectData.put16(&extra, 242, -4)
+            body += rec("qeSM", ver: 5, slot: 36, extra)
+            body += rec("karT", ver: 6, slot: 36, [])
+            body += rec("qSvE", owner: 8, ver: 1, slot: 36, [UInt8](repeating: 0, count: 16))
+            var at = 0
+            while at < body.count {
+                let tag = String(decoding: body[at..<(at + 4)], as: UTF8.self)
+                if ["qeSM", "karT", "qSvE"].contains(tag) { body[at + 6] = 23 }
+                at += 36 + LogicProjectData.u32(body, at + 28)
+            }
+        }
         var head = [UInt8](repeating: 0, count: 24)
         head.replaceSubrange(0..<4, with: LogicProjectData.signature)
         head[4] = UInt8(2514 & 0xFF); head[5] = UInt8(2514 >> 8)

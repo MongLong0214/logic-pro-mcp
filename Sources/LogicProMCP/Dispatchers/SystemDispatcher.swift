@@ -76,6 +76,7 @@ struct SystemDispatcher: OperationTraceDispatching {
     /// control-bar metronome must flip, then a second send must restore it.
     enum MetronomeFunctionalCheck: Equatable, Sendable {
         case flippedAndRestored(before: Bool)
+        case interruptedAfterRestore(before: Bool)
         case notFlipped(before: Bool)
         case restoreFailed(before: Bool)
         case uncertain(stage: String, before: Bool)
@@ -97,9 +98,13 @@ struct SystemDispatcher: OperationTraceDispatching {
             !Task.isCancelled && context.ownsGate() && !context.cancellationRequested()
                 && (context.deadline.map { ContinuousClock.now < $0 } ?? true)
         }
-        @Sendable func owned() async -> Bool {
-            guard permitted(), await router.ownsLearnChannel(keycmd),
+        @Sendable func held() async -> Bool {
+            guard context.ownsGate(), await router.ownsLearnChannel(keycmd),
                   let current = await router.channel(.accessibility), current === ax else { return false }
+            return context.ownsGate()
+        }
+        @Sendable func owned() async -> Bool {
+            guard permitted(), await held() else { return false }
             return permitted()
         }
         @Sendable func read() async -> Bool? {
@@ -109,12 +114,12 @@ struct SystemDispatcher: OperationTraceDispatching {
             else { return nil }
             return object["isMetronomeEnabled"] as? Bool
         }
-        func waitFor(_ wanted: Bool) async -> Bool? {
+        @Sendable func waitFor(_ wanted: Bool) async -> Bool? {
             var last: Bool?
             for _ in 0..<20 {
                 await settle()
-                guard await owned() else { return nil }
-                last = await read()
+                guard await held(), let bit = await read(), await held() else { return nil }
+                last = bit
                 if last == wanted { break }
             }
             return last
@@ -123,18 +128,30 @@ struct SystemDispatcher: OperationTraceDispatching {
         guard let press = await keycmd.probeMetronome(pid: pid, authorized: owned) else {
             return .unavailable("keycmd_unavailable")
         }
-        guard press.isSuccess, let observed = await waitFor(!before) else {
-            return .uncertain(stage: "functional_verify", before: before)
-        }
-        guard observed != before else { return .notFlipped(before: before) }
-        guard let restore = await keycmd.probeMetronome(pid: pid, authorized: owned),
-              restore.isSuccess, let restored = await waitFor(before) else {
-            return .uncertain(stage: "functional_restore", before: before)
-        }
-        guard restored == before else { return .restoreFailed(before: before) }
+        guard press.isSuccess else { return .uncertain(stage: "functional_verify", before: before) }
+        // Once sent, cancellation stops certification, not the bounded inverse.
+        // The channel invokes authorization after readiness, immediately before sending.
+        let result = await Task<MetronomeFunctionalCheck, Never> { @Sendable in
+            guard let observed = await waitFor(!before) else {
+                return .uncertain(stage: "functional_verify", before: before)
+            }
+            guard observed != before else { return .notFlipped(before: before) }
+            guard let restore = await keycmd.probeMetronome(pid: pid, authorized: {
+                guard await held(), let fresh = await read(), fresh == observed else { return false }
+                return await held()
+            }), restore.isSuccess, let restored = await waitFor(before) else {
+                return .uncertain(stage: "functional_restore", before: before)
+            }
+            guard restored == before else { return .restoreFailed(before: before) }
+            return .flippedAndRestored(before: before)
+        }.value
+        guard case .flippedAndRestored = result else { return result }
+        guard permitted() else { return .interruptedAfterRestore(before: before) }
         guard await keycmd.transport.readiness().available, await owned(), await keycmd.recordVerifiedBinding(
             operation: "transport.toggle_metronome", pid: pid, authorized: permitted
-        ) else { return .unavailable("readiness_rejected") }
+        ) else {
+            return permitted() ? .unavailable("readiness_rejected") : .interruptedAfterRestore(before: before)
+        }
         return .flippedAndRestored(before: before)
     }
 
@@ -156,6 +173,17 @@ struct SystemDispatcher: OperationTraceDispatching {
             extras["metronome_before"] = before
             extras["metronome_restored"] = true
             return toolTextResult(HonestContract.encodeStateA(extras: extras))
+        case .interruptedAfterRestore(let before):
+            extras["bound_operations"] = [String]()
+            extras["source_unverified_operations"] = [entry.operation]
+            extras["metronome_before"] = before
+            extras["metronome_restored"] = true
+            extras["stage"] = "functional_interrupted"
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .readbackUnavailable,
+                hint: "Verification was interrupted. The metronome was restored. Inspect the assignment before retrying.",
+                extras: extras
+            ), isError: true)
         case .uncertain(let stage, let before):
             extras["bound_operations"] = [String]()
             extras["source_unverified_operations"] = [entry.operation]
@@ -750,16 +778,19 @@ struct SystemDispatcher: OperationTraceDispatching {
                 )
             )
         },
+        armKeyAssignment: @Sendable () -> ArmKeyAssignment = { .unassigned },
         midiSplitProject: String? = MIDIKeyCommandSplit.configuredProject,
         midiCommandMapping: [String: UInt8] = MIDIKeyCommandsChannel.mappingTable,
         midiKeyCommandApply: @Sendable (ChannelRouter, MIDIKeyCommandBindingCatalog.Entry) async
             -> MIDIKeyCommandSetup.LearnResult = { router, entry in
             let ownsGate = SystemDispatcher.midiSetupOwnership()
-            guard ownsGate(), !Task.isCancelled, let channel = await router.learnChannel() else {
+            guard let context = OperationTraceContext.current, ownsGate(), !Task.isCancelled,
+                  let channel = await router.learnChannel() else {
                 return .failed(stage: "keycmd_unavailable", cleanupConfirmed: true, writeAttempted: false)
             }
             return await MIDIKeyCommandCheckSession.learn(
-                entry: entry, runtime: .production(ownsGate: ownsGate)
+                entry: entry, runtime: .production(ownsGate: context.ownsGate,
+                    isCancelled: { Task.isCancelled || !ownsGate() })
             ) { bytes, stillArmed in
                 try await channel.sendLearnValue(bytes, entry: entry, stillArmed: stillArmed) {
                     let current = await router.ownsLearnChannel(channel)
@@ -788,7 +819,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             return traceResult
 
         case "health":
-            let report = await router.healthReport()
+            let report = await router.healthReport(askingLogic: true)
             // #851 — ONE reading of MCU staleness for the whole payload. It is taken here, before
             // the channel rows are built, and the same boolean decides both `mcu.feedback_stale`
             // below and the clause appended to the MCU channel's `detail`. Previously `healthCheck`
@@ -825,7 +856,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             let logicProHasWindow = ProcessUtils.hasVisibleWindow()
             let livenessReading = Self.healthLiveness(logicLiveness())
             let logicProProjectChooserVisible = projectChooserVisible()
-            let logicProHasDocument = logicProProjectChooserVisible
+            let logicProHasDocument = logicProProjectChooserVisible || !logicObservation.running
                 ? false
                 : await cache.getHasDocument()
             let health = HealthResponse(
@@ -951,7 +982,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             let armTraceID = await startTraceIfEnabled(command: command)
             let keyCode: CGKeyCode
             let modifiers: CGEventFlags
-            switch AccessibilityChannel.resolveArmChord() {
+            switch AccessibilityChannel.armChordForSetup(armKeyAssignment()) {
             case .resolved(let code, let flags):
                 keyCode = code
                 modifiers = flags
@@ -1597,7 +1628,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                         "human_dependent_transitions": 0,
                     ]), traceID: traceID)
             }
-            switch await sagaJournal.begin(plan) {
+            switch await sagaJournal.begin(plan, continuing: approvedSessionRepair) {
             case .inProgress:
                 return await finalizeTrace(
                     SagaWire.scopedStateC(
@@ -1760,6 +1791,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                     approvedOutputRefreshAfterWrite: refreshAfterWrite
                 )
                 #endif
+                let verifiedPrefix = await sagaJournal.pausedNames(journalClaim)
+                let nameBatch = approvedSessionRepair?.isNameBatch == true
                 let saga = MutationSaga(
                     targetRegistry: targetRegistry,
                     approvedSessionRepair: approvedSessionRepair,
@@ -1860,7 +1893,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                             if let approval = approvedSessionRepair, approval.hasMatchingNameGoals {
                                 guard let evidence = await approval.nameGoalEvidence() else {
                                     let (winner, _) = await sagaJournal.finalizeReturningWinner(
-                                        journalClaim, proposed: approval.nameGoalRefusal(), verifiedIfCancelled: true
+                                        journalClaim, proposed: approval.nameGoalRefusal(prefix: verifiedPrefix), verifiedIfCancelled: true
                                     )
                                     lease?.release()
                                     let didWin = race.resume(continuation,
@@ -1889,10 +1922,25 @@ struct SystemDispatcher: OperationTraceDispatching {
                             // Availability includes synchronous AX reads. It belongs to
                             // the same lifecycle race as execution, not before its timer.
                             let preflight = await saga.preflight(plan)
-                            let availability = await executor.captureBeforeStateAvailability(plan: plan)
-                            let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan)
-                            let expired = deadlineReached()
-                            if expired || !preflight.issues.isEmpty || !availabilityIssues.isEmpty {
+                            // For the singleton, check availability at the journal read itself.
+                            // No earlier popup or value survives a suspension. MutationSaga
+                            // rejects a missing before-state before it can dispatch the step.
+                            let checkAvailabilityAtStep = approvedSessionRepair?.hasSingleStepAndGoal == true
+                                && !nameBatch && preflight.passed && verifiedPrefix == nil
+                            let availability: [SagaBeforeStateAvailability]
+                            if checkAvailabilityAtStep {
+                                availability = []
+                            } else if nameBatch, let sampled = approvedSessionRepair?.orderedAvailability {
+                                availability = sampled
+                            } else {
+                                availability = await executor.captureBeforeStateAvailability(plan: plan)
+                            }
+                            func rejectIfUnavailable(_ availability: [SagaBeforeStateAvailability]) async -> Bool {
+                                let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan).map { issue in
+                                    approvedSessionRepair?.beforeStateIssue(issue) ?? issue
+                                }
+                                let expired = deadlineReached()
+                                guard expired || !preflight.issues.isEmpty || !availabilityIssues.isEmpty else { return false }
                                 let result = SagaWire.scopedStateC(
                                     expired ? .operationTimeout : SagaWire.executionFailureError(
                                         preflightIssues: preflight.issues,
@@ -1919,14 +1967,20 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 let didWin = race.resume(continuation,
                                     returning: toolTextResult(winner.body, isError: winner.isError))
                                 if didWin { timeoutHandle.cancel() }
-                                return
+                                return true
                             }
+                            if await rejectIfUnavailable(availability) { return }
                             let outcome = await OperationTraceParentBoundary.$onWriteBoundary.withValue(
                                 onWriteBoundary
                             ) {
                                 await saga.execute(
                                     plan,
                                     executor: surfaceExecutor,
+                                    verifiedPrefix: verifiedPrefix,
+                                    remainingSeconds: {
+                                        let left = ContinuousClock.now.duration(to: lifecycleDeadline).components
+                                        return Double(left.seconds) + Double(left.attoseconds) / 1e18
+                                    },
                                     cancellationRequested: {
                                         if deadlineReached() || dispatcherCancellation.value { return true }
                                         if pluginPlan, outerTraceContext?.cancellationRequested() == true { return true }
@@ -1936,13 +1990,16 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     deadlineReached: deadlineReached
                                 )
                             }
+                            if checkAvailabilityAtStep, let first = outcome.journal.first, first.beforeState == nil,
+                               first.executionResult == nil, !first.writeBoundaryCrossed,
+                               await rejectIfUnavailable([.init(stepIndex: 0, state: nil)]) { return }
                             // Preserve the prior behavior: a cancel that raced in
                             // after the saga's last checkpoint (so it completed)
                             // compensates the applied writes before terminalizing.
                             var finalOutcome: SagaOutcome
                             let journalCancelled = await sagaJournal.record(for: plan.idempotencyKey)
                                 == .cancellationRequested
-                            if outcome.state == .completed,
+                            if outcome.state == .completed || outcome.state == .running,
                                journalCancelled || dispatcherCancellation.value {
                                 finalOutcome = await saga.cancel(
                                     outcome: outcome,
@@ -1954,14 +2011,18 @@ struct SystemDispatcher: OperationTraceDispatching {
                             }
                             var finalNameEvidence: [[String: Any]]?
                             var nameGoalFailed = false
-                            if finalOutcome.state == .completed,
+                            if finalOutcome.state == .completed || (nameBatch && finalOutcome.state == .running),
                                let approval = approvedSessionRepair,
                                approval.hasMatchingNameGoals || matchingInputReader != nil {
                                 if let reader = matchingInputReader {
                                     finalNameEvidence = await approval.matchingInputGoalEvidence(using: reader, afterExecution: true)
                                 } else {
                                     finalNameEvidence = await approval.nameGoalEvidence(
-                                        requiringMixerGoal: approval.hasMixerGoal, afterExecution: true)
+                                        requiringMixerGoal: approval.hasMixerGoal, afterExecution: finalOutcome.state == .completed)
+                                }
+                                if finalNameEvidence != nil, finalOutcome.state == .completed,
+                                   !(await approval.finalColorsMatch(router: router)) {
+                                    finalNameEvidence = nil
                                 }
                                 if finalNameEvidence == nil {
                                     nameGoalFailed = true
@@ -1991,6 +2052,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                             }
                             if let approval = approvedSessionRepair {
                                 proposed = await approval.includingAllocation(proposed)
+                                if nameBatch, finalOutcome.state == .running {
+                                    proposed.checkpoint = .init(approval, finalOutcome)
+                                }
                             }
                             let (winner, _) = await sagaJournal.finalizeReturningWinner(
                                 journalClaim,
@@ -2584,7 +2648,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 manualStoreHealth: manualStoreHealth
             )
         }
-        let channels = await router.healthReport().sorted { $0.key.rawValue < $1.key.rawValue }.map {
+        let channels = await router.healthReport(askingLogic: true).sorted { $0.key.rawValue < $1.key.rawValue }.map {
             SupportBundleBuilder.ChannelMetadata(
                 id: $0.key.rawValue,
                 available: $0.value.available,
@@ -2857,7 +2921,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                   toggle_autopunch  -> {} — Toggle Autopunch
                   set_tempo         -> { tempo: Float } — Set BPM (5-990)
                   goto_position     -> { bar: Int (1..43201) } or { position: String } — bar.beat.sub.tick or HH:MM:SS:FF SMPTE
-                  set_cycle_range   -> { start: Int, end: Int } — Bar numbers (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields; fails closed with State C not_implemented, cannot verify a write)
+
+                Legacy set_cycle_range is unsupported on Logic 13 and returns State C not_implemented without writing.
 
                 Read state via resource: logic://transport/state
                 """

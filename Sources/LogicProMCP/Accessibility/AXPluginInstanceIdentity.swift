@@ -276,7 +276,7 @@ public enum AXPluginInstanceIdentity {
     /// bytes; byte-distinct readings are ambiguous even when Swift considers them equivalent.
     /// This observes the displayed field, not a layout-independent DAW name.
     static func stripNameResult(
-        _ strip: AXUIElement, runtime: AXHelpers.Runtime
+        _ strip: AXUIElement, runtime: AXHelpers.Runtime, batching: Bool = false
     ) -> Result<String?, AXHelpers.AXStatusError> {
         let children: [AXUIElement]
         switch AXHelpers.childrenResult(strip, runtime: runtime) {
@@ -287,9 +287,15 @@ public enum AXPluginInstanceIdentity {
         var observedName: String?
         var missingName = false
         for field in children {
+            // The Name field is a child. AX cannot batch across elements.
+            let attributes = [kAXRoleAttribute, kAXDescriptionAttribute, kAXValueAttribute] as [String]
+            let batch = batching ? AXHelpers.getNonHelpAttributes(field, attributes, runtime: runtime) : nil
+            func read(_ index: Int) -> Result<String?, AXHelpers.AXStatusError> {
+                guard let batch else { return AXHelpers.getAttributeResult(field, attributes[index], runtime: runtime) }
+                return batch[index].map { $0 as? String }
+            }
             let role: String?
-            switch AXHelpers.getAttributeResult(field, kAXRoleAttribute as String, runtime: runtime)
-                as Result<String?, AXHelpers.AXStatusError> {
+            switch read(0) {
             case .success(let text): role = text
             case .failure(let error) where error.isDefinitiveAbsence: role = nil
             case .failure(let error): return .failure(error)
@@ -300,8 +306,7 @@ public enum AXPluginInstanceIdentity {
             }
             guard role == kAXTextFieldRole as String else { continue }
             let description: String?
-            switch AXHelpers.getAttributeResult(field, kAXDescriptionAttribute as String, runtime: runtime)
-                as Result<String?, AXHelpers.AXStatusError> {
+            switch read(1) {
             case .success(let text): description = text
             case .failure(let error) where error.isDefinitiveAbsence: description = nil
             case .failure(let error): return .failure(error)
@@ -311,8 +316,7 @@ public enum AXPluginInstanceIdentity {
                 continue
             }
             guard AXLocalePolicy.mixerStripNameField.matches(description, mode: .exact) else { continue }
-            switch AXHelpers.getAttributeResult(field, kAXValueAttribute as String, runtime: runtime)
-                as Result<String?, AXHelpers.AXStatusError> {
+            switch read(2) {
             case .success(let text):
                 guard let name = text, !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     missingName = true

@@ -36,13 +36,30 @@ enum SessionPopulationObservation {
         /// A held all-shown page or the clean saved order of the entire rail.
         /// Requires an independent bound count for complete whole-population coverage.
         var populationEndSource: String? = nil
+        var savedArrangeTypes: [TrackType]? = nil
+        var savedArrangeDigest: String? = nil
+        var audioOrder = false
+        var organizeEvidence: [Int: [OfflineOrganize.Evidence]]? = nil
         var trackGap: SavedTrackRail.Gap? = nil
         /// Strict selected-child membership corroborated against physical headers
         /// throughout the fresh read. Never an end witness for the whole project.
         var selectedTrackMembershipObserved = false
-        /// Request-local physical witnesses from explicit selection and verified restoration.
-        /// Never decoded or reconstructed from a wire reference, name or ordinal.
+        /// Request-local physical witnesses from a held population with selected-child
+        /// agreement or from a verified selection excursion. Never decoded from wire rows.
+        var unresolvedSharedHeaders = Set<Int>()
+        var unchangedSelectionHeaders = Set<Int>()
         var selectionAssociations: [AccessibilityChannel.HeldSelectionAssociation.Pair] = []
+
+        // Passive association has no selection excursion to undo.
+        var namingSelectionPreserved: Bool {
+            if uiEffects.projectStateRestored { return true }
+            return uiEffects.restoration == "not_applicable" && !uiEffects.navigationPerformed
+                && uiEffects.attempted.isEmpty && uiEffects.changed.isEmpty && uiEffects.reason == nil
+                && !selectionAssociations.isEmpty
+                && ((selectionAssociations.count == tracks?.count
+                    && selectionAssociations.allSatisfy { $0.source == "held_unique_order_selected_child" })
+                    || selectionAssociations.allSatisfy { ["held_name_order", "held_shared_channel"].contains($0.source) })
+        }
         /// Native global membership after an owned Edit Select All and verified original selection/view inverse.
         /// Never reconstructed from the currently exposed strip count or a wire reference.
         var ownedMixerSelectedPopulation: [AXMixerStripBinding.Binding]? = nil
@@ -57,6 +74,8 @@ enum SessionPopulationObservation {
         var checkedOutputs: [HeldCheckedOutput] = []
         var checkedInputs: [HeldCheckedInput] = []
         var routingFormats: [AccessibilityChannel.RoutingFormat] = []
+        /// Routing menus of readable slots that gave no checked value: not opened in time, or not read.
+        var uncheckedRoutingMenus = 0
     }
 
     struct HeldCheckedInput: Sendable {
@@ -136,6 +155,7 @@ enum SessionPopulationObservation {
         let app: AXUIElement?
         let focus: AXUIElement?
         let finalVisibilityFocusQualified: Bool
+        private(set) var survivingFocus: AXUIElement? = nil
         let navigationBaseline: AccessibilityChannel.OwnedMixerObservationNavigation?
         let uiLocale: String?
         init(window: AXUIElement, title: String, document: String, mixer: AXUIElement?,
@@ -152,6 +172,12 @@ enum SessionPopulationObservation {
                 role: focus.flatMap { AXHelpers.getRole($0, runtime: runtime.ax) })
             navigationBaseline = .init(window: window, runtime: runtime, expectedProject: nil,
                 requiresProjectReference: false, referenceIsCurrent: { true })
+            if let mixer, mixerFocusWouldBeRetired {
+                survivingFocus = navigationBaseline?.survivingFocus(excluding: mixerOwners + [mixer])
+                if navigationBaseline == nil {
+                    Log.info("Mixer focus handoff unavailable: navigation baseline missing", subsystem: "ax")
+                }
+            }
         }
 
         /// Captured qualified owners only; no live read or arbitrary ancestor inference.
@@ -285,6 +311,7 @@ enum SessionPopulationObservation {
 
     enum ProjectStatus: String, Sendable, Encodable {
         case issued
+        case observed
         case unobserved
         case stale
         case referencesDisabled = "references_disabled"
@@ -317,7 +344,9 @@ enum SessionPopulationObservation {
         case hierarchyLinksInconsistent = "hierarchy_links_inconsistent"
         case routingGraphPartial = "routing_graph_partial"
         case routingGraphUnavailable = "routing_graph_unavailable"
+        case savedColorUnknown = "saved_color_unknown"
         case colorDeferredToIssue970 = "color_deferred_to_issue_970"
+        case viewportNotRestored = "viewport_not_restored"
         case livePopulationMoved = "live_population_moved"
         case freshTrackReadUnavailable = "fresh_track_read_unavailable"
         case freshStripReadUnavailable = "fresh_strip_read_unavailable"
@@ -332,7 +361,23 @@ enum SessionPopulationObservation {
         var allowUINavigation: Bool
         var projectRef: String?
 
-        var needsTracks: Bool { domains.contains { [.tracks, .hierarchy, .associations].contains($0) } }
+        // A report describes the visible routes. Internal acquisition for a
+        // specific operation has its own requirements for control custody.
+        var inspectionReport = false
+
+        // A visible population can supply route proposals. Apply independently
+        // verifies the retained controls and checked endpoints before writing.
+        var canProposeRouting: Bool {
+            allowUINavigation || (inspectionReport && scope == .wholeProject
+                && Set([Domain.tracks, .strips, .associations, .routing]).isSubset(of: domains))
+        }
+
+        var nameAssociationsOnly: Bool {
+            scope == .wholeProject && allowUINavigation && domains.filter({ $0 != .color }).count == 2
+                && domains.contains(.tracks) && domains.contains(.associations)
+        }
+
+        var needsTracks: Bool { domains.contains { [.tracks, .hierarchy, .associations, .color].contains($0) } }
         var needsStrips: Bool { domains.contains { [.strips, .routing, .associations].contains($0) } }
 
         /// An MCU Mixer echo cannot invalidate an acquisition that reads no strips.
@@ -791,6 +836,7 @@ enum SessionPopulationObservation {
         let isSelected: Bool?
         let placeholder: Bool?
         let trackRef: String?
+        var color: SavedTrackColor.Reading? = nil
 
         enum CodingKeys: String, CodingKey {
             case row
@@ -807,6 +853,7 @@ enum SessionPopulationObservation {
             case depthSource = "depth_source"
             case isSelected = "is_selected"
             case placeholder
+            case color
             case trackRef = "track_ref"
         }
 
@@ -832,6 +879,7 @@ enum SessionPopulationObservation {
             try container.encode(isSelected, forKey: .isSelected)
             try container.encode(placeholder, forKey: .placeholder)
             try container.encodeIfPresent(trackRef, forKey: .trackRef)
+            try container.encodeIfPresent(color, forKey: .color)
         }
     }
 
@@ -1105,8 +1153,18 @@ enum SessionPopulationObservation {
         var changed: [String] = []
         var attempted: [String] = []
         var reason: String?
+        /// The first Mixer strip's place, when only the Mixer's own scroll position could not be put back.
+        var mixerOriginBefore: [Double]?
+        var mixerOriginAfter: [Double]?
+
+        /// Selection, focus and project are as before. The Mixer can stand elsewhere, which is reported.
+        var projectStateRestored: Bool {
+            restoration == "restored" || (restoration == "partially_restored" && mixerOriginAfter != nil && reason == nil)
+        }
 
         enum CodingKeys: String, CodingKey {
+            case mixerOriginBefore = "mixer_origin_before"
+            case mixerOriginAfter = "mixer_origin_after"
             case navigationPerformed = "navigation_performed"
             case restoration
             case changed
@@ -1167,7 +1225,7 @@ enum SessionPopulationObservation {
                                   qualified: Bool) -> [SendSlotObservation]? {
         guard let slots = strip.sendSlots else { return nil }
         return slots.map { slot in
-            var result = slot
+            var result = strip.addingRowLevel(to: slot)
             result.checkedDestination = nil; result.destinationSource = nil
             result.checkedNonRoutingTitles = nil; result.nonRoutingSource = nil
             result.mode = nil; result.independentPan = nil; result.modeSource = nil
@@ -1250,9 +1308,14 @@ enum SessionPopulationObservation {
     }
 
     /// Pure: the same capture and request always produce the same report.
-    static func build(request: Request, capture: Capture) -> Report {
+    static func build(request: Request, capture: Capture, colorReader: SavedTrackColor.Reader? = nil) -> Report {
         let movementReason = captureMovementReason(capture: capture)
         let moved = movementReason != nil
+        // Keep the observed rows separate from authority to act on them.
+        let viewportFailed = capture.before == capture.after
+            && capture.freshPopulation?.uiEffects.restoration == "not_restored"
+            && capture.freshPopulation?.uiEffects.reason == "association_mixer_viewport_restoration_unverified"
+            && capture.freshPopulation?.project != nil
 
         // The rail as `logic://tracks` sees it: an Inspector-contaminated walk is dropped whole.
         let live = TrackReferenceIssuance.liveInventory(capture.tracks)
@@ -1293,6 +1356,9 @@ enum SessionPopulationObservation {
         if capture.freshPopulation != nil && !request.needsTracks {
             tracksCoverage = .unavailable
             tracksReasons = [.domainNotRequested]
+        } else if viewportFailed, capture.freshPopulation?.tracks != nil {
+            tracksCoverage = .partial
+            tracksReasons = [.viewportNotRestored]
         } else if let movementReason {
             tracksCoverage = .unstable
             tracksReasons = [movementReason]
@@ -1394,6 +1460,9 @@ enum SessionPopulationObservation {
         if capture.freshPopulation != nil && !request.needsStrips {
             stripsCoverage = .unavailable
             stripsReasons = [.domainNotRequested]
+        } else if viewportFailed, capture.freshPopulation?.strips != nil {
+            stripsCoverage = .partial
+            stripsReasons = [.viewportNotRestored]
         } else if let movementReason {
             stripsCoverage = .unstable
             stripsReasons = [movementReason]
@@ -1410,7 +1479,7 @@ enum SessionPopulationObservation {
             stripsCoverage = .partial
             stripsReasons = [.mixerCacheStale]
         } else if let population = capture.freshPopulation, population.stable,
-                  population.uiEffects.restoration == "restored", population.hiddenTracksShown == true,
+                  population.uiEffects.projectStateRestored, population.hiddenTracksShown == true,
                   let selected = population.ownedMixerSelectedPopulation, !selected.isEmpty,
                   selected.count == capture.channelStrips.count,
                   selected.allSatisfy({ binding in
@@ -1448,12 +1517,14 @@ enum SessionPopulationObservation {
                                      expectedCount: stripsCoverage == .complete ? capture.freshPopulation?.ownedMixerSelectedPopulation?.count : nil,
                                      populationEndSource: stripsCoverage == .complete ? "ax_owned_mixer_select_all" : nil),
             rows: capture.channelStrips.enumerated().map { row, strip in
-                StripRow(
+                // "output" is the caption of a slot Logic has not drawn: no destination was observed.
+                let undrawnOutput = strip.output.map(AccessibilityChannel.isGenericOutputCaption) == true
+                return StripRow(
                     stripIndex: strip.trackIndex,
                     name: strip.name,
                     nameReadError: strip.nameReadError,
-                    output: strip.output,
-                    outputObservation: strip.outputObservation,
+                    output: undrawnOutput ? nil : strip.output,
+                    outputObservation: undrawnOutput ? .init(state: .unreadable, destination: nil) : strip.outputObservation,
                     input: strip.input,
                     inputObservation: strip.inputObservation,
                     pluginCount: !request.domains.contains(.strips) && strip.pluginsSource == nil
@@ -1478,9 +1549,9 @@ enum SessionPopulationObservation {
             }
             return DomainSection(coverage: .unavailable, reasons: [reason])
         }
-        // An ordinal or name join between a strip and a track is not evidence of association.
+        // Only publish pairs from the physically bound observation.
         var associations = deferred(.noObservedAssociationEvidence)
-        if movementReason == nil, request.allowUINavigation, request.domains.contains(.associations) {
+        if movementReason == nil, request.allowUINavigation || request.inspectionReport, request.domains.contains(.associations) {
             let pairs = capture.freshPopulation?.selectionAssociations ?? []
             var proven: [AssociationRow] = []
             var gaps: [AssociationGap] = []
@@ -1495,7 +1566,19 @@ enum SessionPopulationObservation {
                 }
                 let candidates = pairs.filter { CFEqual(binding.header, $0.track.header) }
                 guard let pair = candidates.first else {
-                    missing("selection_transition_not_observed"); continue
+                    if request.inspectionReport && request.scope == .wholeProject {
+                        if capture.freshPopulation?.unresolvedSharedHeaders.contains(row.trackIndex) == true {
+                            missing("shared_header_selection_unverified")
+                            continue
+                        }
+                        if capture.freshPopulation?.unchangedSelectionHeaders.contains(row.trackIndex) == true {
+                            missing("selection_transition_not_observed")
+                            continue
+                        }
+                        let anchored = pairs.contains { $0.source == "held_name_order" }
+                        missing(anchored ? "no_unique_or_ordered_strip_match" : "name_order_or_selected_pair_unverified")
+                    } else { missing("selection_transition_not_observed") }
+                    continue
                 }
                 guard candidates.count == 1 else {
                     missing("competing_selection_proofs"); continue
@@ -1614,7 +1697,28 @@ enum SessionPopulationObservation {
             }
         }
         let routing = request.domains.contains(.routing) ? routingSection(capture: capture, moved: moved) : nil
-        let color = request.domains.contains(.color) ? deferred(.colorDeferredToIssue970) : nil
+        var color = request.domains.contains(.color) ? deferred(.colorDeferredToIssue970) : nil
+        if color != nil, let colorReader {
+            do {
+                guard !moved, capture.freshPopulation?.stable == true, !capture.projectFileNotBound,
+                      let path = capture.project.filePath else { throw SavedTrackColor.Failure("unbound_or_moved") }
+                let saved = try colorReader.read(path)
+                guard saved.rows.count == allRows.count, allRows.enumerated().allSatisfy({ index, row in
+                    row.trackIndex == index && row.name.utf8.elementsEqual(saved.rows[index].name.utf8)
+                }) else { throw SavedTrackColor.Failure("rail_mismatch") }
+                for i in tracks.rows.indices {
+                    tracks.rows[i].color = saved.reading(tracks.rows[i].trackIndex)
+                }
+            } catch {
+                for i in tracks.rows.indices { tracks.rows[i].color = .unknown(String(describing: error)) }
+            }
+            let known = tracks.rows.filter { $0.color?.known == true }.count
+            let complete = known > 0 && known == tracks.rows.count
+            if !moved {
+                color = .init(coverage: complete ? .complete : (known == 0 ? .unavailable : .partial),
+                              reasons: complete ? [] : [.savedColorUnknown])
+            }
+        }
 
         func coverage(of domain: Domain) -> Coverage {
             switch domain {
@@ -1638,7 +1742,7 @@ enum SessionPopulationObservation {
                 projectStatus = .issued
                 projectRef = reference.rawValue
             case .unobserved?, nil:
-                projectStatus = .unobserved
+                projectStatus = viewportFailed ? .observed : .unobserved
             case .stale?:
                 projectStatus = .stale
             }

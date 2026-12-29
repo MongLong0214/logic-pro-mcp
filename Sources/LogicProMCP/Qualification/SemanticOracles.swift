@@ -324,19 +324,28 @@ enum OracleConstraint: Codable, Sendable, Equatable {
                 JSONPath.resolve(root, keyPath: path).flatMap(JSONInspector.integer(of:))
             }
             guard let track = integer("target_identity.track_index"), (0...255).contains(track),
-                  let strip = integer("strip"), strip == track % 8, integer("selection_probe_observed") == track,
+                  let position = integer("mixer_position"), (0...255).contains(position),
+                  let strip = integer("strip"), strip == position % 8, integer("selection_probe_observed") == track,
                   let name = JSONPath.resolve(root, keyPath: "target_identity.track_name") as? String,
                   let start = JSONPath.resolve(root, keyPath: "window_before") as? String,
                   let end = JSONPath.resolve(root, keyPath: key) as? String,
                   let steps = JSONPath.resolve(root, keyPath: "requested_step_windows") as? [String],
                   MCUChannel.pluginWindow(start), MCUChannel.pluginWindow(end),
-                  steps.count == track / 8, (steps.last ?? start) == end,
+                  steps.count == position / 8, (steps.last ?? start) == end,
                   integer("bank_presses_sent") == steps.count,
                   let writes = integer("upper_row_writes_observed"), writes >= steps.count,
                   let before = integer("before_raw"), (0...480).contains(before),
                   let requested = integer("requested_raw"), (0...480).contains(requested),
                   abs(before - requested) == 1, integer("observed_raw") == requested,
-                  MCUChannel.uniquePluginCell(end, strip: strip, name: name, others: []) else { return false }
+                  let cell = JSONPath.resolve(root, keyPath: "controller_gain_cell") as? String,
+                  MCUChannel.gainRaw(cell) == before,
+                  let peers = JSONPath.resolve(root, keyPath: "peer_gains_raw") as? [Any],
+                  peers.allSatisfy({ value in
+                      guard let raw = JSONInspector.integer(of: value) else { return false }
+                      return (0...480).contains(raw) && raw != before
+                  }),
+                  let matches = JSONPath.resolve(root, keyPath: "lcd_name_matches") as? Bool,
+                  !matches || MCUChannel.uniquePluginCell(end, strip: strip, name: name, others: []) else { return false }
             var previous = start
             for step in steps {
                 guard MCUChannel.pluginWindow(step), step != previous,

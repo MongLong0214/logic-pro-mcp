@@ -1,12 +1,25 @@
 import AVFoundation
 import Foundation
 
-/// Single sustained test tone. The fit rejects extra spectral energy even when
-/// two voices share a period. This does not classify arbitrary vocals as mono.
+/// Fundamental of one sustained, monophonic note: McLeod normalized square
+/// difference per 80 ms window, parabolic sub-sample peak, 80...1000 Hz, clarity
+/// >= 0.93, equal pitch (10 cents) over every window. Windows without a clear
+/// period are left out at the two ends only, up to 30% together: a pitch shift
+/// ends a note with a splice (13.0.1, 0.44 s into a 0.55 s note). Silence, noise, clipping,
+/// glides, vibrato wider than 10 cents and two voices read as nil. The common
+/// period of a chord (440 and 660 Hz repeat 220 times a second) carries no energy
+/// of its own, so a period without a fundamental is refused: a note whose
+/// fundamental is missing is refused with it. Limit: a second voice an octave, or
+/// any integer multiple, above the note cannot be told from its partials.
+/// `minimumFit` is the lowest clarity over the windows.
 struct FlexPitchTone: Encodable {
     let hz: Double
     let minimumFit: Double
     let windows: Int
+
+    private static let clarity = 0.93
+    /// Share of the energy at the fundamental itself: -25 dB.
+    private static let fundamental = 0.003
 
     static func measure(_ samples: [Float], rate: Double) -> Self? {
         guard rate == 44100 || rate == 48000, samples.count <= Int(rate * 10),
@@ -16,40 +29,85 @@ struct FlexPitchTone: Encodable {
         let width = Int(rate * 0.08), edge = Int(rate * 0.03)
         let last = end - edge - width + 1
         guard last >= start + edge + width else { return nil }
-        var pitches = [Double](), minimum = 1.0
-        let weights = (1...6).map { pow(Double($0), -1.3) }
+        var readings = [(hz: Double, clarity: Double)?]()
         for at in Array(stride(from: start + edge, to: last, by: width / 2)) + [last] {
             guard !Task.isCancelled else { return nil }
-            let x = Array(samples[at..<(at + width)])
-            // Positive-going crossings give a frequency independent of the expected pitch.
-            var crossings = [Double]()
-            for i in 1..<width where x[i - 1] <= 0 && x[i] > 0 {
-                crossings.append(Double(i) - Double(x[i]) / Double(x[i] - x[i - 1]))
-            }
-            guard let first = crossings.first, let final = crossings.last, crossings.count >= 8 else { return nil }
-            let hz = rate * Double(crossings.count - 1) / (final - first)
-            guard (120...1000).contains(hz) else { return nil }
-            var energy = 0.0, dot = 0.0, basis = 0.0, voicedDot = 0.0, voicedBasis = 0.0
-            for (i, v) in x.enumerated() {
-                let phase = 2 * Double.pi * hz * (Double(i) - first) / rate
-                let y = sin(phase)
-                // The train-e Flex fixture uses six in-phase harmonics at 1/h^1.3.
-                // Require the entire waveform to fit either calibration signal.
-                var voiced = y
-                for h in 2...6 { voiced += weights[h - 1] * sin(Double(h) * phase) }
-                voicedDot += Double(v) * voiced
-                voicedBasis += voiced * voiced
-                energy += Double(v) * Double(v)
-                dot += Double(v) * y
-                basis += y * y
-            }
-            let fit = max(dot * dot / (energy * basis), voicedDot * voicedDot / (energy * voicedBasis))
-            guard energy / Double(width) >= 0.0001, fit >= 0.99 else { return nil }
-            minimum = min(minimum, fit)
-            pitches.append(hz)
+            readings.append(window(samples[at..<(at + width)].map(Double.init), rate: rate))
         }
+        guard let first = readings.firstIndex(where: { $0 != nil }), let final = readings.lastIndex(where: { $0 != nil })
+        else { return nil }
+        let clear = readings[first...final].compactMap { $0 }
+        guard clear.count == final - first + 1, clear.count >= 3, 10 * clear.count >= 7 * readings.count else { return nil }
+        let pitches = clear.map(\.hz), minimum = clear.map(\.clarity).min() ?? 0
         guard let low = pitches.min(), let high = pitches.max(), 1200 * log2(high / low) <= 10 else { return nil }
         return Self(hz: pitches.reduce(0, +) / Double(pitches.count), minimumFit: minimum, windows: pitches.count)
+    }
+
+    /// The pitch of one window; nil when it is quiet, clipped, without a clear period or without a fundamental.
+    private static func window(_ raw: [Double], rate: Double) -> (hz: Double, clarity: Double)? {
+        let width = raw.count, peak = raw.map(abs).max() ?? 0
+        guard raw.reduce(0, { $0 + $1 * $1 }) / Double(width) >= 0.0001,
+              Double(raw.filter { abs($0) >= 0.999 * peak }.count) <= 0.06 * Double(width) else { return nil }
+        let mean = raw.reduce(0, +) / Double(width)
+        let centred = raw.map { $0 - mean }
+        guard let found = period(centred, rate: rate), (80...1000).contains(found.hz),
+              share(of: found.hz, in: centred, rate: rate) >= fundamental else { return nil }
+        return found
+    }
+
+    /// Part of the power that lies at `hz`, under a Hann window so that neighbours do not leak in.
+    private static func share(of hz: Double, in x: [Double], rate: Double) -> Double {
+        var real = 0.0, imaginary = 0.0, power = 0.0, weight = 0.0
+        for (i, v) in x.enumerated() {
+            let w = 0.5 - 0.5 * cos(2 * .pi * Double(i) / Double(x.count - 1))
+            let phase = 2 * .pi * hz * Double(i) / rate
+            real += w * v * cos(phase); imaginary += w * v * sin(phase)
+            power += w * v * v; weight += w
+        }
+        return power > 0 ? 2 * (real * real + imaginary * imaginary) / (weight * power) : 0
+    }
+
+    /// 2*sum(x[i]x[i+lag]) / (sum x[i]^2 + sum x[i+lag]^2) over the overlap.
+    private static func nsdf(_ x: [Double], lag: Int) -> Double {
+        let n = x.count - lag
+        guard n > 0 else { return 0 }
+        var dot = 0.0, power = 0.0
+        x.withUnsafeBufferPointer { p in
+            for i in 0..<n { dot += p[i] * p[i + lag]; power += p[i] * p[i] + p[i + lag] * p[i + lag] }
+        }
+        return power > 0 ? 2 * dot / power : 0
+    }
+
+    private static func period(_ x: [Double], rate: Double) -> (hz: Double, clarity: Double)? {
+        let hi = Int(rate / 80) + 1, lo = 4
+        guard x.count > 2 * hi else { return nil }
+        let score = (0...hi).map { nsdf(x, lag: $0) }
+        // Key maxima: the highest point of each positive lobe after the first zero crossing.
+        var t = 1, peaks = [Int]()
+        while t < hi && score[t] > 0 { t += 1 }
+        while t < hi {
+            while t < hi && score[t] <= 0 { t += 1 }
+            var best: Int?
+            while t < hi && score[t] > 0 {
+                if best == nil || score[t] > score[best!] { best = t }
+                t += 1
+            }
+            if let b = best, b >= lo, score[b] >= score[b - 1], score[b] >= score[b + 1] { peaks.append(b) }
+        }
+        // The shortest lag within 7% of the best peak: multiples of the period score
+        // the same, so this never lands on a sub-octave. Periods shorter than the
+        // search (above 1 kHz) are found first and refused by the caller's range.
+        guard let top = peaks.map({ score[$0] }).max(), top >= clarity,
+              let p = peaks.first(where: { score[$0] >= 0.93 * top }) else { return nil }
+        let a = score[p - 1], b = score[p], c = score[p + 1]
+        let curve = a - 2 * b + c
+        let lag = Double(p) + (curve == 0 ? 0 : 0.5 * (a - c) / curve)
+        // Whole periods further out must stay as clear; a near-periodic pair of voices drifts.
+        for m in stride(from: 2, through: Int(Double(x.count) / 2 / lag), by: 1) {
+            let at = Int((Double(m) * lag).rounded())
+            guard (-1...1).contains(where: { nsdf(x, lag: at + $0) >= 0.9 }) else { return nil }
+        }
+        return (rate / lag, b)
     }
 
     // Reuse the path policy and require the exact content already measured by
@@ -103,6 +161,13 @@ extension FlexPitchTone {
     // cannot establish which render we are looking at.
     struct Render: Sendable {
         let hz: Double?
+        /// Why there is no verified bounce, in the words of the bounce itself.
+        var unbound: String?
+
+        static func refusal(_ message: String) -> String {
+            let body = (try? JSONSerialization.jsonObject(with: Data(message.utf8))) as? [String: Any]
+            return body?["hint"] as? String ?? body?["error"] as? String ?? String(message.prefix(300))
+        }
     }
 
     static func renderOffset(start: Int, origin: String?, barTicks: Int, bpm: Double) -> Int? {
@@ -158,9 +223,11 @@ extension FlexPitchTone {
                 }
                 if samples.count == count { reading = measure(samples, rate: 48000)?.hz }
             }
+            // An export that was sent and not collected keeps its record here; the next bounce call reads it.
+            guard bound else { return Render(hz: nil, unbound: Render.refusal(result.message)) }
             if fm.fileExists(atPath: output.path) { try fm.removeItem(at: output) }
             guard rmdir(directory.path) == 0 else { return nil }
-            return bound ? Render(hz: reading) : nil
+            return Render(hz: reading)
         } catch { return nil }
     }
 }

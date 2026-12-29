@@ -1057,6 +1057,13 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
+        .tracksSetColorVerified: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","source":"saved_project","saved":true,
+                 "color":73,"observed_color":73,"expected_before":81,"target_ref":"trk_target","strip":"Audio 1"}
+                """,
+            readback: "{}"
+        ),
         // #448 AccessibilityChannel+Tracks.defaultSortTracks: State A contains
         // the complete independently re-read order, exactly matching expected.
         .tracksSortVerified: SemanticOracleFixture(
@@ -1562,6 +1569,7 @@ enum SemanticOracleFixtures {
         ),
         .midiExportTrackMIDI: nativeTrackMIDI,
         .midiReadTrackNotes: nativeTrackMIDI,
+        .midiTransformRegion: SemanticOracleFixture(response: #"{"success":true,"verified":true,"state":"A","phase":"applied","write_attempted":true,"selected_count":1,"after":{"velocity":91},"region_ref":"rgn_fixture","plan_ref":"plan_fixture","after_digest":"fixture"}"#, readback: "{}"),
         // defaultImportMIDIFile State A: track created (delta 1), imported region
         // read back (imported_region_count 1, imported_regions non-empty).
         .midiImportFile: SemanticOracleFixture(

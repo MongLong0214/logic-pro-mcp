@@ -3,8 +3,8 @@ import Foundation
 
 /// #1906 phase 3: edit a closed project's file, then prove the edit in Logic.
 ///
-/// The edit goes to a copy this editor makes (`destination`), or, with `owned: true`, to the
-/// caller's own project after a backup beside it. It never runs while Logic has a document open.
+/// Both modes verify a copy. For owned edits one exchange installs that copy
+/// and leaves the previous project beside it as the backup.
 /// Success is reported only after two round trips: Logic opens the edited project, the live
 /// readback (tempo, through the product's transport read) matches, Logic saves it, and the file
 /// Logic wrote reads back every edited value; then the same again from that save.
@@ -110,7 +110,10 @@ enum OfflineProjectEditor {
                 switch kind {
                 case "audio": k = .audio
                 case "instrument": k = .softwareInstrument
-                default: throw LogicProjectData.Failure.outOfRange("a track kind is audio or instrument")
+                case "external_midi": try data.createExternalMIDI(after: after, name: name); return
+                case "drummer":
+                    throw LogicProjectData.Failure.outOfRange("Session Player kit and generated region need Logic; use tracks.create_drummer in open Logic")
+                default: throw LogicProjectData.Failure.outOfRange("a track kind is audio, instrument or external_midi")
                 }
                 try data.createTrack(k, after: after, name: name)
             case let .trackDuplicate(c, n): try data.duplicateTrack(c, name: n)
@@ -173,7 +176,11 @@ enum OfflineProjectEditor {
         /// The product's live tempo read while the document is open; nil when unreadable.
         var liveTempo: @Sendable () async -> Double?
         var sleep: @Sendable (Double) async -> Void
+        var exchange: @Sendable (URL, URL) -> Int32 = { a, b in
+            renamex_np(a.path, b.path, UInt32(RENAME_SWAP)) == 0 ? 0 : errno
+        }
         var openTimeout: Double = 60
+        var watchOpen: @Sendable () -> (@Sendable () -> Int?) = { { nil } }
         /// Where the editor records the projects it created (see `defaultOwnershipLedger`).
         var ownershipLedger: URL = OfflineProjectEditor.defaultOwnershipLedger
         /// The installed Logic's version for the version gate (`OfflineVersionGate`); nil when the
@@ -195,7 +202,7 @@ enum OfflineProjectEditor {
         let destination = params["destination"] as? String
         let owned = params["owned"] as? Bool ?? false
         guard (destination == nil) == owned else {
-            throw fail("give destination (a new copy this tool creates) or owned: true (edit your own project in place), not both")
+            throw fail("give destination (a new copy this tool creates) or owned: true (replace your own project after verification), not both")
         }
         guard let raw = params["edits"] as? [[String: Any]], !raw.isEmpty else { throw fail("edits must be a non-empty array") }
         var refs: [String: String] = [:]
@@ -358,7 +365,7 @@ enum OfflineProjectEditor {
                 return .pluginReplace(channel: try need(channel, "channel"), slot: try pluginSlot(),
                                       plugin: try need(e["value"] as? String, "a plug-in name value"), donor: try donor())
             case "track_create":
-                return .trackCreate(kind: try need(e["value"] as? String, "a kind value (audio or instrument)"),
+                return .trackCreate(kind: try need(e["value"] as? String, "a kind value (audio, instrument or external_midi)"),
                                     after: try need(e["after"] as? String, "after (a channel label)"),
                                     name: try need(e["name"] as? String, "name"))
             case "track_duplicate": return .trackDuplicate(channel: try need(channel, "channel"), name: e["name"] as? String)
@@ -520,15 +527,18 @@ enum OfflineProjectEditor {
                     }
                 }
                 o["flex_analysis_status"] = issue == nil ? "saved" : (issue == "no_saved_analysis" ? "absent" : "partial")
-                if issue == nil, let project, let generation = FlexPitchLive.observe(project, data: data, region: r) {
-                    for i in rows.indices {
-                        if let saved = rows[i]["saved_note_ref"] as? String {
-                            rows[i]["note_ref"] = FlexPitchLive.token(generation, saved)
+                if issue == nil, let project {
+                    switch FlexPitchLive.observe(project, data: data, region: r) {
+                    case .success(let generation):
+                        for i in rows.indices {
+                            if let saved = rows[i]["saved_note_ref"] as? String {
+                                rows[i]["note_ref"] = FlexPitchLive.token(generation, saved)
+                            }
                         }
+                        o["flex_analysis_status"] = "editor_bound"
+                    case .failure(let unread):
+                        o["flex_editor_unread"] = "No stable clean editor and packaged media binding for this saved region (\(unread.step))"
                     }
-                    o["flex_analysis_status"] = "editor_bound"
-                } else if issue == nil, project != nil {
-                    o["flex_editor_unread"] = "No stable clean editor and packaged media binding for this saved region"
                 }
                 o["flex_notes"] = rows
             }
@@ -576,6 +586,7 @@ enum OfflineProjectEditor {
         }
         if let run = try? data.arrangeRun() {
             let rows = data.arrangeRows(run)
+            if rows.contains(where: { $0.objectID == 104 }) { out["external_midi:104"] = data.externalMIDIState() }
             out["track_order"] = rows.map { "\($0.objectID)" }.joined(separator: ",")
             let objectAt = Dictionary(rows.map { ($0.key, $0.objectID) }, uniquingKeysWith: { a, _ in a })
             out["track_stacks"] = LogicProjectData.trackStacks(rows).map { s in
@@ -714,7 +725,7 @@ enum OfflineProjectEditor {
 
     /// Routing, track-object and send keys Logic's own re-save may legitimately rewrite (index
     /// words, stamps, normalised routes) on channels no edit targeted.
-    static let editScopedKeyKinds = ["route:", "track:", "sends:", "plugins:", "track_order", "track_stacks"]
+    static let editScopedKeyKinds = ["external_midi:", "route:", "track:", "sends:", "plugins:", "track_order", "track_stacks"]
 
     /// What each Logic save must read back: every requested value, every key of the kinds the
     /// editor has always held fixed, and the routing/track/send keys only of the channels an
@@ -752,6 +763,29 @@ enum OfflineProjectEditor {
             }
         }
         return fields.joined(separator: "|")
+    }
+
+    // Logic 13.0 (7801), R11 and its unedited save: on the first save Gain and
+    // Klopfgeist can gain a spare zero word. Logic also creates the two missing
+    // Klopfgeist properties. Neither change may mask a moved insert or a send.
+    private static func savedLayoutMatches(_ expected: String, _ observed: String, in data: LogicProjectData) -> Bool {
+        let old = expected.components(separatedBy: "|"), new = observed.components(separatedBy: "|")
+        guard data.fileFormat == 2514, old.count == new.count, old.contains("count=4") else { return false }
+        let properties = sendPropertyKeys(data)
+        for (before, after) in zip(old, new) where before != after {
+            guard let owner = Int(after.prefix(while: { $0 != "=" })),
+                  properties[String(owner)] == [4, 12, 13],
+                  let slot = data.records.first(where: { $0.tag == LogicProjectData.Send.tag && $0.owner == owner && $0.key == 4 }),
+                  let component = OfflinePlugins.pluginIdentity(Array(data.bytes[slot.payload..<slot.end])),
+                  component == .nativeType(183) || component == .nativeType(158) else { return false }
+            let flags = (0..<15).map { [4, 12, 13].contains($0) ? "1" : "0" }
+            let prefix = "\(owner)=4/"
+            guard after == prefix + flags.joined(separator: ","),
+                  before == prefix + flags.prefix(14).joined(separator: ",") ||
+                    (component == .nativeType(158) && before == prefix + flags.prefix(5).joined(separator: ","))
+            else { return false }
+        }
+        return true
     }
 
     /// What a `requested` or `state` key reads in `data`.
@@ -818,8 +852,8 @@ enum OfflineProjectEditor {
 
     // MARK: - Run
 
-    /// Projects this editor created, by canonical path: the only ones `owned: true` may edit in
-    /// place. A caller's word that it owns a path is not proof.
+    /// Projects this editor created, by canonical path: the only ones `owned: true` may replace.
+    /// A caller's word that it owns a path is not proof.
     static let defaultOwnershipLedger = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Application Support/LogicProMCP/offline-owned-projects.txt")
 
@@ -860,11 +894,11 @@ enum OfflineProjectEditor {
     }
 
     /// Valid entries only: one per path, each still naming the bundle it was written for.
-    static func ownedEntries(_ ledger: URL) -> [OwnedEntry] {
+    static func ownedEntries(_ ledger: URL, where keep: (OwnedEntry) -> Bool = identityHolds) -> [OwnedEntry] {
         guard let text = try? String(contentsOf: ledger, encoding: .utf8) else { return [] }
         var byPath: [String: OwnedEntry] = [:]
         for line in text.split(separator: "\n") { if let e = OwnedEntry(line: line) { byPath[e.path] = e } }
-        return byPath.values.filter(identityHolds).sorted { $0.path < $1.path }
+        return byPath.values.filter(keep).sorted { $0.path < $1.path }
     }
 
     static func isOwned(_ path: URL, ledger: URL) -> Bool {
@@ -879,60 +913,35 @@ enum OfflineProjectEditor {
     }
 
     /// Marks `path` as created by the editor: a fresh token inside the bundle, then the ledger
-    /// rewritten atomically with stale and duplicate entries pruned.
+    /// rewritten atomically with stale and duplicate entries pruned. A project whose folder is
+    /// not there now, such as one on a disconnected disk, keeps its entry.
     @discardableResult
     static func recordOwned(_ path: URL, ledger: URL) -> Bool {
         let bundle = canonical(path)
         let token = UUID().uuidString
         guard (try? Data(token.utf8).write(to: bundle.appendingPathComponent(ownerTokenName), options: .atomic)) != nil,
               let created = creationTime(bundle) else { return false }
-        var entries = ownedEntries(ledger).filter { $0.path != bundle.path }
+        var entries = ownedEntries(ledger) {
+            $0.path != bundle.path && (identityHolds($0)
+                || !FileManager.default.fileExists(atPath: URL(fileURLWithPath: $0.path).deletingLastPathComponent().path))
+        }
         entries.append(OwnedEntry(path: bundle.path, token: token, created: created))
         writeLedger(entries, to: ledger)
-        return true
+        return isOwned(bundle, ledger: ledger)
     }
 
-    // Only ProjectData is expected to be rewritten by our save. Track all other
-    // package entries across the rounds without reading entire recordings.
-    private static func generation(_ url: URL) throws -> String {
-        var info = stat()
-        guard lstat(url.path, &info) == 0 else { throw CocoaError(.fileReadUnknown) }
-        let id = "\(info.st_dev):\(info.st_ino)"
-        if info.st_mode & S_IFMT == S_IFDIR { return id }
-        return "\(id):\(info.st_size):\(info.st_ctimespec.tv_sec):\(info.st_ctimespec.tv_nsec)"
-    }
-
-    private static func packageGeneration(_ bundle: URL) throws -> [String: String] {
-        var entries = [String: String]()
-        func visit(_ dir: URL) throws {
-            for name in try FileManager.default.contentsOfDirectory(atPath: dir.path) {
-                let child = dir.appendingPathComponent(name)
-                entries[child.path] = try generation(child)
-                if try FileManager.default.attributesOfItem(atPath: child.path)[.type] as? FileAttributeType == .typeDirectory {
-                    try visit(child)
-                }
-            }
-        }
-        try visit(bundle)
-        return entries
-    }
-
-    /// Put `backup` back at `target` with one atomic replace, checking each step.
-    static func restore(_ target: URL, from backup: URL, unchanged: () -> Bool = { true }) -> String? {
+    /// Every visible file of a bundle with its identity, size and time of change. A recording that
+    /// somebody replaces leaves ProjectData as it was, so ProjectData alone does not show it.
+    static func files(_ bundle: URL) -> [String: String] {
         let fm = FileManager.default
-        let staged = backup.deletingLastPathComponent().appendingPathComponent(".lpm-restore-\(UUID().uuidString).logicx")
-        do {
-            try fm.copyItem(at: backup, to: staged)
-            guard unchanged() else {
-                try? fm.removeItem(at: staged)
-                return "Owned bundle changed; backup retained"
-            }
-            _ = try fm.replaceItemAt(target, withItemAt: staged)
-            return nil
-        } catch {
-            try? fm.removeItem(at: staged)
-            return error.localizedDescription
+        var found: [String: String] = [:]
+        for name in fm.subpaths(atPath: bundle.path) ?? [] where !name.split(separator: "/").contains(where: { $0.hasPrefix(".") }) {
+            guard let a = try? fm.attributesOfItem(atPath: bundle.appendingPathComponent(name).path),
+                  a[.type] as? FileAttributeType != .typeDirectory else { continue }
+            let changed = (a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+            found[name] = "\(a[.systemFileNumber] ?? "") \(a[.size] ?? "") \(changed)"
         }
+        return found
     }
 
     static func run(_ request: Request, session: Session, now: @Sendable () -> Date = Date.init) async -> Outcome {
@@ -960,7 +969,9 @@ enum OfflineProjectEditor {
             guard isOwned(source, ledger: ownershipLedger) else {
                 return refuse("invalid_params", "owned: true edits only a project this editor created (a destination copy of an earlier offline_edit); give destination for any other project")
             }
-            target = source
+            let stamp = Int(now().timeIntervalSince1970)
+            target = source.deletingLastPathComponent().appendingPathComponent(
+                "\(source.deletingPathExtension().lastPathComponent).offline-copy-\(stamp)-\(UUID().uuidString.prefix(8)).logicx")
         }
 
         guard let sourceID = try? itemID(URL(fileURLWithPath: request.source), directory: true),
@@ -988,6 +999,7 @@ enum OfflineProjectEditor {
         var addedPoints: [[String: Any]] = []
         var edited: LogicProjectData
         let original: LogicProjectData
+        let before = request.destination == nil ? files(source) : [:]
         do {
             guard sourceBound() else { return refuse("stale_snapshot", "The source bundle or ownership changed") }
             original = try load(source)
@@ -1040,8 +1052,8 @@ enum OfflineProjectEditor {
             guard wrong.isEmpty else {
                 return refuse("invalid_params", "the edit would not hold the requested value for \(wrong.joined(separator: ", ")): \(wrong.map { "\(got[$0] ?? "missing") instead of \(want.values[$0] ?? "")" }.joined(separator: "; "))")
             }
-            let before = state(original), after = state(edited)
-            let collateral = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] && !want.touched.contains($0) }
+            let old = state(original), after = state(edited)
+            let collateral = Set(old.keys).union(after.keys).filter { old[$0] != after[$0] && !want.touched.contains($0) }
             guard collateral.isEmpty else {
                 return refuse("invalid_params", "the edit would also change \(collateral.sorted().joined(separator: ", ")); nothing was written")
             }
@@ -1051,6 +1063,9 @@ enum OfflineProjectEditor {
             return refuse("invalid_params", "\(error)")
         }
 
+        let owned = request.destination == nil
+        let result = owned ? source : target
+        let cancellationError = request.organize == nil ? "timeout" : "cancelled"
         if let plan = request.organize {
             guard let identity = try? OfflineOrganize.identity(request.source),
                   identity == plan.json["bundle_identity"], canonical(URL(fileURLWithPath: request.source)) == source,
@@ -1059,12 +1074,8 @@ enum OfflineProjectEditor {
             }
             if Task.isCancelled { return refuse("cancelled", "Cancelled before creating the copy.") }
         }
-        // Write: a copy we create, or the owned project after a backup beside it.
-        var backup: URL?
         var copied = false
-        var targetID = sourceID
-        var addedMedia: [(URL, String)] = []
-        var newFolders: [(URL, String)] = []
+        let targetID: String
         var beforeHz: Double?
         let proof = request.flexProof
         let flex = request.operations.contains { op in
@@ -1081,7 +1092,7 @@ enum OfflineProjectEditor {
             for case let .audioImport(_, _, wav, folder, contents) in request.operations {
                 let input = URL(fileURLWithPath: wav)
                 let name = input.lastPathComponent.decomposedStringWithCanonicalMapping
-                guard folder == target.appendingPathComponent("Media/Audio Files").path,
+                guard folder == result.appendingPathComponent("Media/Audio Files").path,
                       imports[name] == nil || imports[name] == contents else {
                     throw LogicProjectData.Failure.outOfRange("Conflicting WAV destination: \(name)")
                 }
@@ -1109,29 +1120,21 @@ enum OfflineProjectEditor {
             }
             if flex {
                 try proof?.validate(source, expected: original)
-                try Task.checkCancellation()
             }
-            if request.destination != nil {
-                try fm.copyItem(at: source, to: target)
-                copied = true
-                targetID = try itemID(target, directory: true)
-                guard targetID != sourceID else { throw LogicProjectData.Failure.outOfRange("Copy aliases source") }
-                if let proof {
-                    try proof.checkCopy(target, expected: original)
-                    if proof.delta != nil, proof.renderUnread == nil {
-                        let hz = try await proof.measure(target, expected: original, session: session)
-                        if let hz, !(abs(69 + 12 * log2(hz / 440) - proof.pitch) <= 0.15) {
-                            throw LogicProjectData.Failure.outOfRange("before render disagrees with the analysed note")
-                        }
-                        beforeHz = hz
+            try Task.checkCancellation()
+            try fm.copyItem(at: source, to: target)
+            copied = true
+            targetID = try itemID(target, directory: true)
+            guard targetID != sourceID else { throw LogicProjectData.Failure.outOfRange("Copy aliases source") }
+            if let proof {
+                try proof.checkCopy(target, expected: original)
+                if proof.delta != nil, proof.renderUnread == nil {
+                    let hz = try await proof.measure(target, expected: original, session: session)
+                    if let hz, !(abs(69 + 12 * log2(hz / 440) - proof.pitch) <= 0.15) {
+                        throw LogicProjectData.Failure.outOfRange("before render disagrees with the analysed note")
                     }
+                    beforeHz = hz
                 }
-            } else {
-                let stamp = Int(now().timeIntervalSince1970)
-                let b = source.deletingLastPathComponent().appendingPathComponent(
-                    "\(source.deletingPathExtension().lastPathComponent).offline-backup-\(stamp)-\(UUID().uuidString.prefix(8)).logicx")
-                try fm.copyItem(at: source, to: b)
-                backup = b
             }
             let media = target.appendingPathComponent("Media/Audio Files")
             if !imports.isEmpty {
@@ -1139,12 +1142,10 @@ enum OfflineProjectEditor {
                     throw LogicProjectData.Failure.outOfRange("Media target changed")
                 }
                 for dir in [media.deletingLastPathComponent(), media] {
-                    if fm.fileExists(atPath: dir.path) {
-                        _ = try itemID(dir, directory: true)
-                    } else {
+                    if !fm.fileExists(atPath: dir.path) {
                         try fm.createDirectory(at: dir, withIntermediateDirectories: false)
-                        newFolders.append((dir, try itemID(dir, directory: true)))
                     }
+                    _ = try itemID(dir, directory: true)
                 }
                 let root = Darwin.open(target.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 guard root >= 0 else { throw LogicProjectData.Failure.outOfRange("Media bundle unavailable") }
@@ -1156,19 +1157,11 @@ enum OfflineProjectEditor {
                     if !fm.fileExists(atPath: dest.path) {
                         let fd = try SecureFD.createFile(parentFD: dir, name: name, mode: 0o644)
                         defer { close(fd) }
-                        var info = stat()
-                        guard fstat(fd, &info) == 0 else {
-                            addedMedia.append((dest, "unread"))
-                            throw LogicProjectData.Failure.outOfRange("Cannot identify created WAV")
-                        }
-                        addedMedia.append((dest, "\(info.st_dev):\(info.st_ino)"))
                         try FileHandle(fileDescriptor: fd, closeOnDealloc: false).write(contentsOf: contents)
                     }
                 }
             }
-            if request.organize != nil && Task.isCancelled {
-                return refuse("cancelled", "Cancelled before writing edits.", ["write_attempted": copied, "path": target.path])
-            }
+            try Task.checkCancellation()
             try await replaceProjectData(Data(edited.bytes), in: target, identity: targetID, inventory: session.openDocuments) {
                 try proof?.checkCopy(target, expected: original)
                 try proof?.validate(source, expected: original)
@@ -1183,56 +1176,50 @@ enum OfflineProjectEditor {
                       try load(target).bytes == original.bytes, sourceBound() else {
                     throw LogicProjectData.Failure.outOfRange("Project identity, ownership or content changed")
                 }
-                if flex || request.organize != nil { try Task.checkCancellation() }
+                try Task.checkCancellation()
             }
             if request.destination != nil { recordOwned(target, ledger: ownershipLedger) }
         } catch {
-            var residuals: [String] = []
-            for (file, id) in addedMedia {
-                if (try? itemID(target, directory: true)) != targetID ||
-                    (try? itemID(file, directory: false)) != id || unlink(file.path) != 0 {
-                    residuals.append(file.path)
-                }
+            var report: [String: Any] = ["write_attempted": copied, "path": result.path,
+                                        "copy_retained": copied, "safe_to_retry": false]
+            if owned {
+                report["project_unchanged"] = true
+                if copied { report["copy"] = target.path }
             }
-            for (dir, id) in newFolders.reversed() {
-                if (try? itemID(target, directory: true)) != targetID ||
-                    (try? itemID(dir, directory: true)) != id || rmdir(dir.path) != 0 {
-                    residuals.append(dir.path)
-                }
-            }
-            var report: [String: Any] = ["write_attempted": copied || backup != nil, "path": target.path,
-                                         "copy_retained": copied, "safe_to_retry": false]
-            if let backup { report["backup"] = backup.path }
-            if !residuals.isEmpty { report["media_residuals"] = residuals }
             if flex {
                 report["document_left_open"] = copied ? await isOpen(target, session) != false : false
                 report["source_unchanged"] = (try? load(source).bytes) == original.bytes
             }
-            return refuse("ax_write_failed", "writing the project failed: \(error)", report)
+            if Task.isCancelled { return refuse(cancellationError, "Cancelled before writing edits.", report) }
+            return refuse("ax_write_failed", "Writing the copy failed: \(error)", report)
         }
 
         var rounds: [[String: Any]] = []
         var failure: String?
         var leftOpen = false
         var verified: LogicProjectData?
-        var recovery = backup == nil ? nil : (try? packageGeneration(target))
         for round in 1...2 where failure == nil {
-            if request.organize != nil && Task.isCancelled {
+            if Task.isCancelled {
                 failure = "Cancelled before verification round \(round)"
                 break
             }
-            if flex && Task.isCancelled { failure = "Flex cancelled after writing the copy"; break }
             let r = await roundTrip(target: target, targetID: targetID, ops: request.operations, expected: expected,
-                                    session: session, verified: &verified, recovery: &recovery)
+                                    session: session, verified: &verified)
             rounds.append(r.report.merging(["round": round]) { a, _ in a })
             failure = r.failure
             leftOpen = r.stillOpen
         }
 
         var json: [String: Any] = [
-            "path": target.path, "source": source.path, "write_attempted": true,
+            "path": result.path, "source": source.path, "write_attempted": true,
             "edits": request.operations.count, "rounds": rounds, "expected": expected,
         ]
+        let times = rounds.compactMap { $0["front_taken_ms"] as? Int }
+        if !times.isEmpty && times.count == rounds.count { json["front_taken_ms"] = times.reduce(0, +) }
+        else {
+            json["front_taken_ms"] = NSNull()
+            json["front_watch"] = "unavailable"
+        }
         if flex {
             json["safe_to_retry"] = false
             if failure == nil, let proof, let delta = proof.delta, let verified {
@@ -1264,24 +1251,7 @@ enum OfflineProjectEditor {
             }
             if Task.isCancelled {
                 failure = "Flex edit cancelled after writing"
-                json["copy_project_data_restored"] = false
                 leftOpen = await isOpen(target, session) != false
-            }
-            if Task.isCancelled, copied, !leftOpen, await isOpen(target, session) == false,
-               isOwned(target, ledger: ownershipLedger), (try? load(source).bytes) == original.bytes {
-                // Logic may have saved unrelated changes. Only reverse our exact write.
-                if (try? load(target).bytes) == edited.bytes {
-                    do {
-                        try await replaceProjectData(Data(original.bytes), in: target, identity: targetID, inventory: session.openDocuments) {
-                            guard isOwned(target, ledger: ownershipLedger), try load(target).bytes == edited.bytes else {
-                                throw LogicProjectData.Failure.outOfRange("Flex recovery target changed")
-                            }
-                        }
-                        json["copy_project_data_restored"] = (try? load(target).bytes) == original.bytes
-                    } catch { json["restore_error"] = String(describing: error) }
-                } else {
-                    json["restore_error"] = "copy differs from the exact Flex write; retained for inspection"
-                }
             }
             if failure != nil {
                 json["source_unchanged"] = (try? load(source).bytes) == original.bytes
@@ -1299,6 +1269,17 @@ enum OfflineProjectEditor {
                 }
             }
         }
+
+        func failed(_ error: String, _ hint: String, unchanged: Bool = true) -> Outcome {
+            if owned {
+                json["project_unchanged"] = unchanged
+                json["restored_from_backup"] = false
+                json["copy"] = target.path
+            }
+            json["state_after"] = (try? load(result)).map { snapshot($0) } ?? NSNull()
+            return refuse(error, hint, json)
+        }
+
         // A MIDI import keeps its notes' bars and beats; a file tempo that differs is reported, not applied.
         let imports = request.operations.compactMap { op -> [String: Any]? in
             let r: String, n: [LogicProjectData.ImportedNote], bpm: Double?
@@ -1313,7 +1294,6 @@ enum OfflineProjectEditor {
         }
         if !imports.isEmpty { json["imports"] = imports }
         if failure == nil, !addedPoints.isEmpty { json["added_points"] = addedPoints }
-        if let backup { json["backup"] = backup.path }
         if failure == nil, inverse.count == request.operations.count, !inverse.isEmpty {
             let refs = verified?.automationRefs() ?? [:]
             for i in inverse.indices {
@@ -1323,36 +1303,53 @@ enum OfflineProjectEditor {
                 }
                 inverse[i]["target_ref"] = ref
             }
-            if failure == nil { json["inverse_edits"] = Array(inverse.reversed()) }
         }
         if let failure {
             // Sorted JSON previews otherwise end in the full expected snapshot, before the hint.
             json["diagnostic"] = "Round \(rounds.count): \(failure)"
-            var error = request.organize != nil && Task.isCancelled ? "cancelled" : "readback_mismatch"
             if leftOpen {
-                // Never replace a bundle under an open document: its next save would overwrite it.
-                error = "document_left_open"
                 json["document_left_open"] = true
                 json["restored_from_backup"] = false
-            } else if let backup {
-                // An owned project that failed verification goes back to what it was.
-                if let why = restore(target, from: backup, unchanged: {
-                    guard let recovery, (try? packageGeneration(target)) == recovery else { return false }
-                    return sourceBound()
-                }) {
-                    json["restored_from_backup"] = false
-                    json["restore_error"] = why
-                } else {
-                    json["restored_from_backup"] = true
-                    // The restore made a new bundle (new creation time): record it again, or the
-                    // ledger would no longer recognise the project as the editor's own.
-                    json["ownership_kept"] = recordOwned(target, ledger: ownershipLedger)
-                }
             }
-            json["state_after"] = (try? load(target)).map { snapshot($0) } ?? NSNull()
-            json.merge(["success": false, "verified": false, "state": "C", "error": error, "hint": failure]) { _, b in b }
-            return Outcome(success: false, json: json)
+            if Task.isCancelled { return failed(cancellationError, failure) }
+            return failed(leftOpen ? "document_left_open" : "readback_mismatch", failure)
         }
+        if !owned && Task.isCancelled { return failed(cancellationError, "Cancelled after verification.") }
+        if owned {
+            let documents = await session.openDocuments()
+            let finished = "The finished edit is at \(target.path)."
+            guard documents == [] else {
+                return failed(documents == nil ? "readback_unavailable" : "invalid_params",
+                              "Cannot confirm that all documents are closed. \(finished)")
+            }
+            // Only the displaced bundle tells us what was actually at the path at commit.
+            func bytes(_ url: URL) -> Data? { try? Data(contentsOf: projectDataURL(url)) }
+            guard let verified, (try? itemID(target, directory: true)) == targetID,
+                  bytes(target) == Data(verified.bytes) else {
+                return failed("stale_snapshot", "The verified copy at \(target.path) changed before it was installed.")
+            }
+            // Past the deadline the caller has its answer and would never learn of the exchange.
+            guard !Task.isCancelled else {
+                return failed(cancellationError, "The call ended before the edit was installed. \(finished)")
+            }
+            let code = session.exchange(source, target)
+            guard code == 0 else {
+                return failed("ax_write_failed", "Cannot exchange projects: \(String(cString: strerror(code))). \(finished)")
+            }
+            guard bytes(target) == Data(original.bytes), files(target) == before else {
+                let back = session.exchange(source, target)
+                let hint = back == 0
+                    ? "Project changed. The displaced project is back at \(source.path). The exchanged copy is at \(target.path)."
+                    : "Swap back failed: \(String(cString: strerror(back))). The displaced project is at \(target.path). The installed edit is at \(source.path)."
+                return failed("stale_snapshot", hint, unchanged: back == 0)
+            }
+            json["backup"] = target.path
+            guard bytes(source) == Data(verified.bytes) else {
+                return failed("stale_snapshot", "The installed project changed at \(source.path). Backup kept at \(target.path).", unchanged: false)
+            }
+            json["ownership_kept"] = recordOwned(source, ledger: ownershipLedger)
+        }
+        if inverse.count == request.operations.count, !inverse.isEmpty { json["inverse_edits"] = Array(inverse.reversed()) }
         json["state_after"] = verified.map { snapshot($0) } ?? NSNull()
         if flex && json["flex_render"] == nil {
             json.merge(["success": true, "verified": false, "state": "B", "saved_values_verified": true]) { _, new in new }
@@ -1383,16 +1380,8 @@ enum OfflineProjectEditor {
 
     /// Open in Logic, read live, save, close, then read the file Logic wrote.
     static func roundTrip(target: URL, targetID: String, ops: [Operation], expected: [String: String],
-                          session originalSession: Session, verified: inout LogicProjectData?, recovery: inout [String: String]?) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
+                          session: Session, verified: inout LogicProjectData?) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
         let dataURL = (try? projectDataURL(target))
-        let previous = dataURL.flatMap { recovery?[$0.path] }
-        var guarded = originalSession
-        guarded.save = { path in
-            if let dataURL, let previous, (try? generation(dataURL)) != previous { return false }
-            guard (try? itemID(target, directory: true)) == targetID else { return false }
-            return await originalSession.save(path)
-        }
-        let session = guarded
         var report: [String: Any] = [:]
         func fail(_ why: String) async -> (report: [String: Any], failure: String?, stillOpen: Bool) {
             let left = await abandon(target, session, targetID: targetID)
@@ -1401,24 +1390,32 @@ enum OfflineProjectEditor {
         }
         func bound() -> Bool { (try? itemID(target, directory: true)) == targetID }
         let before = dataURL.flatMap { try? FileManager.default.attributesOfItem(atPath: $0.path)[.modificationDate] as? Date }
-        let flex = ops.contains { op in
-            switch op {
-            case .timeline(.flexNotes), .timeline(.flexTiming): return true
-            default: return false
-            }
-        }
-        if flex && Task.isCancelled { return (report, "cancelled before open", false) }
+        if Task.isCancelled { return (report, "cancelled before open", false) }
         guard bound() else { return (report, "Project bundle changed before open", false) }
-        guard await session.open(target.path) else { return await fail("Logic did not accept the open request") }
+        // Match the independent HID sender's timestamps without logging document paths.
+        func phase(_ name: String) {
+            Log.debug("verification_phase=\(name) at=\(Date().timeIntervalSince1970)", subsystem: "project")
+        }
+        phase("opening")
+        let finishWatch = session.watchOpen()
+        func finishOpening() { report["front_taken_ms"] = finishWatch() as Any? ?? NSNull() }
+        guard await session.open(target.path) else {
+            finishOpening()
+            return await fail("Logic did not accept the open request")
+        }
+        phase("waiting_for_document")
         var waited = 0.0
         while !(await isFront(target, session)) {
-            if flex && Task.isCancelled { return await fail("cancelled during open") }
+            if Task.isCancelled { finishOpening(); return await fail("cancelled during open") }
             if waited >= session.openTimeout {
+                finishOpening()
                 return await fail("the edited project did not become Logic's front document within \(Int(session.openTimeout)) s")
             }
             await session.sleep(1)
             waited += 1
         }
+        finishOpening()
+        phase("reading")
         report["opened"] = true
         if let want = ops.compactMap({ op -> Double? in if case let .tempo(b) = op { return b }; return nil }).last {
             let live = await session.liveTempo()
@@ -1434,18 +1431,17 @@ enum OfflineProjectEditor {
         guard canonical(URL(fileURLWithPath: front)).path == canonical(target).path else {
             return await fail("Front document changed before save")
         }
-        if flex && Task.isCancelled { return await fail("cancelled before save") }
-        guard await session.save(target.path) else {
+        if Task.isCancelled { return await fail("cancelled before save") }
+        phase("saving")
+        guard bound(), await session.save(target.path) else {
             return await fail("Logic did not save the edited project")
-        }
-        if recovery != nil, let dataURL {
-            if let saved = try? generation(dataURL) { recovery?[dataURL.path] = saved }
-            else { recovery = nil }
         }
         guard bound() else { return (report, "Project bundle changed before close", true) }
         // One close, not repeated: its result is read, and a refusal or an unknown result leaves the document as it is.
+        phase("closing")
         let notClosed = await session.close(target.path)
         let stillOpen = await isOpen(target, session) != false
+        phase("closed")
         guard notClosed == nil, !stillOpen else {
             report["document_left_open"] = stillOpen
             return (report, "Logic did not close the edited project" + (notClosed.map { ". \($0)" } ?? ""), stillOpen)
@@ -1462,7 +1458,13 @@ enum OfflineProjectEditor {
         }
         let got = observe(expected.keys, in: resaved)
         report["readback"] = got
-        let wrong = expected.keys.sorted().filter { got[$0] != expected[$0] }
+        let wrong = expected.keys.sorted().filter { key in
+            guard key == "send_layout", let layout = expected[key], let saved = got[key] else {
+                return got[key] != expected[key]
+            }
+            if let verified, sendLayout(verified) != saved { return true }
+            return layout != saved && !savedLayoutMatches(layout, saved, in: resaved)
+        }
         guard wrong.isEmpty else {
             if wrong.contains("send_layout") {
                 report["saved_property_keys_by_owner"] = sendPropertyKeys(resaved)

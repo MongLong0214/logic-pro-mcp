@@ -62,6 +62,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `send_program_change` | `channel`: integer, `port`: string (keycmd, midi), `program`: integer | `program` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_sysex` | `bytes`, `data` | `bytes` or `data` | closed | mutating | none | none | none | never_automatic | default_install |
 | `step_input` | `duration`: stringOrInteger, `note`: integer | `note`; `duration` | closed | mutating | none | none | none | never_automatic | default_install |
+| `transform_region` | `action`: string, `pivot`: integer, `plan_ref`: string, `region_ref`: string, `save_project`: boolean, `scale_percent`: integer, `semitones`: integer, `velocity`: integer | `action`; `region_ref` or `plan_ref` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_mixer`
 
@@ -190,6 +191,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `scan_plugin_presets` | `mode`, `plugin`, `submenuOpenDelayMs`: integer | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `select` | `index`: integer, `name`, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_automation` | `index`: integer, `mode`: scalar (read, write, touch, latch, trim), `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `mode` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
+| `set_color_verified` | `color`: integer, `confirmed`: boolean, `expected_before`: integer, `project_ref`, `save`: boolean, `target_ref`: string | `target_ref`; `color`; `expected_before`; `confirmed`; `save` | closed | mutating | l2 | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_input_monitoring` | `enabled`: booleanLike, `expected_name`, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `enabled`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_instrument` | `category`, `expected_name`, `index`: integer, `path`, `preset`, `project_ref`, `target_ref` | `index` or `target_ref`; `path` or `category` and `preset`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `solo` | `enabled`: booleanLike, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |

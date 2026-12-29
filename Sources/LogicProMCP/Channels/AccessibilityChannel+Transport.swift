@@ -29,8 +29,13 @@ extension AccessibilityChannel {
     }
 
     static func defaultGetTransportState(runtime: AXLogicProElements.Runtime = .production) -> ChannelResult {
-        // #1565 review: after cancellation no walker below makes another native request.
-        let runtime = runtime.stoppingWhenCancelled()
+        let failures = AXHelpers.ReadFailures()
+        let result = readTransportBar(runtime: runtime.stoppingOnSilence(failures))
+        guard failures.unanswered, !Task.isCancelled else { return result }
+        return .error(HonestContract.encodeStateC(error: .axUnresponsive, hint: DialogGate.unansweredHint()))
+    }
+
+    private static func readTransportBar(runtime: AXLogicProElements.Runtime) -> ChannelResult {
         if let cancelled = transportReadCancellation(operation: "transport.get_state") { return cancelled }
         // ONE resolution of the bar, and ONE collection of its checkboxes, for all four reads.
         //
@@ -624,6 +629,7 @@ extension AccessibilityChannel {
     static func defaultSetCycleRange(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
+        allowWrite: Bool = true,
         runFallback: @escaping @Sendable (String, String) -> Bool = runCycleRangeFallbackScript
     ) -> ChannelResult {
         guard let startStr = params["start"], let endStr = params["end"] else {
@@ -637,6 +643,17 @@ extension AccessibilityChannel {
         let startPos = startStr.contains(".") ? startStr : "\(startStr).1.1.1"
         let endPos = endStr.contains(".") ? endStr : "\(endStr).1.1.1"
         let requested = cycleRangeRequested(start: startPos, end: endPos)
+
+        guard allowWrite else {
+            return .error(HonestContract.encodeStateC(
+                error: .notImplemented,
+                hint: "Logic 13 exposes no verified numeric locator pair. No locator was changed.",
+                extras: ["operation": "transport.set_cycle_range", "write_attempted": false,
+                         "safe_to_retry": false, "terminal": true, "requested": requested,
+                         "observed": cycleRangeObserved(start: nil, end: nil),
+                         "scanned_landmarks": cycleRangeLandmarks(runtime: runtime)]
+            ))
+        }
 
         // #1677 review (CB-05): a refused Control Bar lookup writes nothing on any route.
         if case .refused(let reason) = AXLogicProElements.controlBarResolution(runtime: runtime) {
@@ -1125,7 +1142,7 @@ extension AccessibilityChannel {
             }
             guard case .found(let window) = AXLogicProElements.pollWindow(runtime: runtime) else { return projectChanged() }
             original = (window, try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get())
-            if version.hasPrefix("13.") {
+            if LogicProSupport.usesLogic13Behavior(version) {
                 guard let lock = GoToPositionDialogExecutionLock.acquire(path: dialogExecutionLockPath) else {
                     return .error(HonestContract.encodeStateC(error: .mutatingOperationInProgress,
                         hint: "Another seek owns the playhead.", extras: ["write_attempted": false]))
@@ -3429,12 +3446,22 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime
     ) -> (element: AXUIElement, value: Bool)? {
         guard case let .success(children) = AXHelpers.childrenResult(controlBar, runtime: runtime.ax) else { return nil }
-        var controls: [AXUIElement] = []
+        var controls: [AXUIElement] = [], candidates: [AXUIElement] = []
+        func role(_ element: AXUIElement) -> String? {
+            let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                element, kAXRoleAttribute, runtime: runtime.ax)
+            guard case let .success(role?) = read else { return nil }
+            return role
+        }
         for child in children {
-            let roleRead: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                child, kAXRoleAttribute, runtime: runtime.ax)
-            guard case let .success(role?) = roleRead else { return nil }
-            guard role == kAXCheckBoxRole as String else { continue }
+            guard let kind = role(child) else { return nil }
+            if kind == kAXCheckBoxRole as String { candidates.append(child) }
+            guard kind == kAXGroupRole as String else { continue }
+            // Logic 13.0.1 puts every control of the bar into a group of its own (12-29).
+            guard case let .success(inside) = AXHelpers.childrenResult(child, runtime: runtime.ax) else { return nil }
+            if inside.count == 1, role(inside[0]) == kAXCheckBoxRole as String { candidates.append(inside[0]) }
+        }
+        for child in candidates {
             switch AXLocalePolicy.elementMatchesResult(child, AXLocalePolicy.transportAutopunchControl,
                 mode: .exactStrict, runtime: runtime.ax) {
             case .success(true): controls.append(child)

@@ -490,7 +490,7 @@ extension ResourceHandlers {
             targetRegistry: targetRegistry,
             fileReader: .unavailable
         )
-        let strips = capture.channelStrips
+        let strips = capture.channelStrips.map(\.withRowLevels)
         let conn = await cache.getMCUConnection()
         let fetchedAt = capture.mixerFetchedAt
         let axOccluded = capture.before.axOccluded
@@ -702,7 +702,7 @@ extension ResourceHandlers {
         if (info.filePath ?? "").isEmpty, let bp = metadata?.bundlePath {
             info.filePath = bp.path
         }
-        if let path = info.filePath, !path.isEmpty { await cache.setSessionProject(path) }
+        if !ResourceUpdateNotifier.isPublishing, let path = info.filePath, !path.isEmpty { await cache.setSessionProject(path) }
         // The remaining file fields only replace struct defaults when the
         // project cache has not produced a live record.
         if !cacheFresh, metadata != nil {
@@ -897,7 +897,7 @@ extension ResourceHandlers {
                 collection: "channel strip"
             )
         }
-        let strip = capture.channelStrips[row]
+        let strip = capture.channelStrips[row].withRowLevels
         // B2 (#11): give the single-strip read the same envelope + provenance as
         // logic://mixer, so a harness reading an individual strip gets the same
         // freshness signal instead of a bare, undated object.

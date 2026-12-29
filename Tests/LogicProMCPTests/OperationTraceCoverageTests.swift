@@ -1194,6 +1194,8 @@ private func operationTraceCoverageParams(
             params["path"] = .string(URL(fileURLWithPath: fixtures.outputRoot).appendingPathComponent("track.mid").path)
         }
         return params
+    case .midiTransformRegion:
+        return ["action": .string("preview"), "region_ref": .string("rgn_none"), "velocity": .int(91)]
     case .midiCreateVirtualPort:
         return ["name": .string("Trace Coverage")]
     case .midiStepInput:
@@ -1209,6 +1211,9 @@ private func operationTraceCoverageParams(
         ]
     case .tracksRename:
         return ["index": .int(0), "name": .string("Trace Coverage")]
+    case .tracksSetColorVerified:
+        return ["target_ref": .string("trk_00000000-0000-0000-0000-000000000002"),
+                "color": .int(73), "expected_before": .int(81), "confirmed": .bool(true), "save": .bool(true)]
     case .tracksSortVerified:
         return [
             "criterion": .string("track_name"),

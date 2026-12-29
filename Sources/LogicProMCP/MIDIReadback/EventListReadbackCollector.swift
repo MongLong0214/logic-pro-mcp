@@ -38,6 +38,7 @@ enum EventListReadbackCollector {
         let rawRegionPath: String
         var selectedHarvest: RowHarvest?
         var selectedFilters: FilterEvidence?
+        var soleSelectedIndex: Int?
     }
 
     enum VisibleRowsAfterRead: String, Sendable {
@@ -284,8 +285,9 @@ enum EventListReadbackCollector {
             return refusal(EventListReadbackCollectorError.contextChanged)
         }
         let result = Result<ProbeObservation, Error> {
-            let firstRowCellChildren = baseline.rows.first.map {
-                cellChildCounts(of: $0, headers: baseline.headers, runtime: runtime.ax)
+            let firstRowCellChildren = baseline.rows.first.flatMap { row -> [String: Int]? in
+                guard initialVisible?.members.contains(row) != false else { return nil }
+                return cellChildCounts(of: row, headers: baseline.headers, runtime: runtime.ax)
             } ?? [:]
             let harvest = try harvestRows(
                 from: table, headers: baseline.headers, runtime: runtime.ax, telemetry: &telemetry
@@ -297,10 +299,25 @@ enum EventListReadbackCollector {
                 firstRowCellChildren: firstRowCellChildren,
                 rawItemCountText: baseline.count,
                 rawRegionPath: baseline.path,
-                selectedHarvest: harvest, selectedFilters: baseline.filterEvidence
+                selectedHarvest: harvest, selectedFilters: baseline.filterEvidence,
+                soleSelectedIndex: originalRows.count == 1
+                    ? baseline.rows.firstIndex(where: { CFEqual($0, originalRows[0]) }) : nil
             )
         }
 
+        if telemetry.writeAttempted, target?.restoringViewport == true, let initialVisible,
+           let first = initialVisible.rows.first, let last = initialVisible.rows.last {
+            // Minimal scrolling puts the requested row at the near edge.
+            // Re-expose the two original edges under the same selection claim.
+            for edge in [first, last] {
+                guard let shown = visibleRows(of: table, in: baseline.rows, runtime: runtime.ax) else { break }
+                if shown.members.contains(edge) { continue }
+                guard telemetry.contextHolds(), telemetry.ownsSelection(in: table, runtime: runtime.ax),
+                      restorationActionPermitted(),
+                      AXHelpers.setAttribute(table, kAXSelectedRowsAttribute, [edge] as CFArray, runtime: runtime.ax),
+                      telemetry.ownsSelection(in: table, runtime: runtime.ax, confirming: edge) else { break }
+            }
+        }
         let restored = !telemetry.writeAttempted || restoreRowSelection(
             originalRows, table: table, runtime: runtime.ax, telemetry: &telemetry
         )
@@ -1289,8 +1306,9 @@ enum EventListReadbackCollector {
         telemetry: inout RowSelectionTelemetry
     ) throws -> RowHarvest {
         let rows = telemetry.population
+        let started = ContinuousClock.now
         let passA = try harvestVirtualWindowPass(
-            rows: rows,
+            pass: "A", rows: rows,
             table: table,
             headers: headers,
             runtime: runtime,
@@ -1302,17 +1320,21 @@ enum EventListReadbackCollector {
             throw EventListReadbackCollectorError.contextChanged
         }
         let passB = try harvestVirtualWindowPass(
-            rows: rows,
+            pass: "B", rows: rows,
             table: table,
             headers: headers,
             runtime: runtime,
             telemetry: &telemetry
         )
-        return try stitchVirtualWindows([passA, passB])
+        let harvest = try stitchVirtualWindows([passA, passB])
+        if rows.count >= 1_000 {
+            Log.info("Event List both passes: \(rows.count) rows in \(started.duration(to: .now))", subsystem: "midi")
+        }
+        return harvest
     }
 
     private static func harvestVirtualWindowPass(
-        rows: [AXUIElement],
+        pass: String, rows: [AXUIElement],
         table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
@@ -1322,27 +1344,37 @@ enum EventListReadbackCollector {
         var observedKeys: Set<RowKey> = []
         var selections = 0
         var lastRequested: Int?
+        var pendingRow: AXUIElement?
+        var jump: ClosedRange<Int>?
+        var backwards = false
+        var windowsRead = 0
         let started = ContinuousClock.now
         defer {
-            let elapsed = started.duration(to: .now)
-            if elapsed > .seconds(2) {
-                Log.info("Event List pass read \(observedKeys.count)/\(rows.count) rows, \(selections) selections in \(elapsed)", subsystem: "midi")
-            }
+            let elapsed = started.duration(to: .now).components
+            let seconds = Double(elapsed.seconds) + Double(elapsed.attoseconds) / 1e18
+            Log.info("Event List pass=\(pass) windows_read=\(windowsRead) discarded=\(windowsRead - windows.count) "
+                     + "seconds=\(seconds) rows=\(observedKeys.count)/\(rows.count) selections=\(selections)", subsystem: "midi")
         }
         var coverageAtSelection = -1
         var retriedRead = false
 
         while true {
-            let window = try readVirtualWindow(
-                rows, table: table, headers: headers, runtime: runtime, telemetry: &telemetry
+            let (window, shown) = try readVirtualWindow(
+                rows, table: table, headers: headers, runtime: runtime, telemetry: &telemetry,
+                pendingRow: pendingRow, windowsRead: &windowsRead
             )
             windows.append(window)
             observedKeys.formUnion(window.rows.map(\.key))
             if observedKeys.count == rows.count { return windows }
 
-            guard let nextIndex = rows.indices.first(where: {
-                !observedKeys.contains(RowKey(index: $0))
-            }) else {
+            func missing(_ index: Int) -> Bool { !observedKeys.contains(RowKey(index: index)) }
+            // Start the independent verification pass at the end we just reached.
+            // Without an observed viewport keep the original first-gap traversal.
+            if windows.count == 1 {
+                backwards = pass == "B" && shown != nil && !missing(rows.count - 1)
+            }
+            let gap = backwards ? rows.indices.last(where: missing) : rows.indices.first(where: missing)
+            guard let firstMissing = gap else {
                 throw EventListReadbackCollectorError.harvestIncomplete(
                     populated: observedKeys.count,
                     total: rows.count,
@@ -1354,7 +1386,7 @@ enum EventListReadbackCollector {
             }
             // Selection can be acknowledged before the row's cells arrive.
             // Allow one more observation, but never reselect a stalled row.
-            if lastRequested == nextIndex {
+            if lastRequested == firstMissing {
                 guard !retriedRead else {
                     throw EventListReadbackCollectorError.harvestIncomplete(
                         populated: observedKeys.count, total: rows.count, passes: selections
@@ -1372,6 +1404,19 @@ enum EventListReadbackCollector {
                     passes: selections
                 )
             }
+            // Logic normally draws the requested row at the near edge. Aim at
+            // the far end of one unseen page. If the last jump skipped a gap,
+            // target that gap directly for this step, then resume page jumps.
+            var nextIndex = firstMissing
+            if let shown, jump?.contains(firstMissing) != true {
+                let direction = backwards ? -1 : 1
+                for _ in 1..<shown {
+                    let candidate = nextIndex + direction
+                    guard rows.indices.contains(candidate), missing(candidate) else { break }
+                    nextIndex = candidate
+                }
+            }
+            jump = nextIndex == firstMissing ? nil : min(firstMissing, nextIndex)...max(firstMissing, nextIndex)
             guard telemetry.permitsMaterialization, forwardActionPermitted() else {
                 throw EventListReadbackCollectorError.rowSelectionFailed(index: nextIndex)
             }
@@ -1389,9 +1434,15 @@ enum EventListReadbackCollector {
             }
             coverageAtSelection = observedKeys.count
             lastRequested = nextIndex
+            pendingRow = shown == nil ? nil : rows[nextIndex]
             retriedRead = false
             selections += 1
         }
+    }
+
+    private enum WindowRedraw: Error {
+        case sharedControl, moved
+        case incomplete(EventListReadbackCollectorError)
     }
 
     private static func readVirtualWindow(
@@ -1399,56 +1450,88 @@ enum EventListReadbackCollector {
         table: AXUIElement,
         headers: HeaderBinding,
         runtime: AXHelpers.Runtime,
-        telemetry: inout RowSelectionTelemetry
-    ) throws -> VirtualWindowObservation {
-        // Virtualization can recycle controls between windows. Within one
-        // window every cell and value must represent just one field.
-        var fields = AXHelpers.ElementIdentitySet()
-        // Only the measured offscreen data-cell failure can signal
-        // virtualization. Resolve the visible subset once, on demand.
-        lazy var visible = visibleRows(of: table, in: rows, runtime: runtime)
-        // Only switch to viewport reads after a native offscreen data cell
-        // failed and the requested row actually entered the visible set.
-        // Both passes still have to cover every AXRows key, including duplicates.
-        let page: AXHelpers.ElementIdentitySet?
-        if telemetry.observedVirtualData, let requested = telemetry.lastConfirmed,
-           let shown = visible?.members, shown.contains(requested) {
-            page = shown
-        } else {
-            page = nil
+        telemetry: inout RowSelectionTelemetry,
+        pendingRow: AXUIElement?,
+        windowsRead: inout Int
+    ) throws -> (VirtualWindowObservation, Int?) {
+        // The caller checked the initial context and selection. A redraw must
+        // renew both after the wait, without another selection write.
+        var retriedIncomplete = false
+        for attempt in 0..<5 {
+            if attempt > 0 {
+                guard forwardActionPermitted() else { throw EventListReadbackCollectorError.contextChanged }
+                Thread.sleep(forTimeInterval: 0.025)
+                guard forwardActionPermitted(), telemetry.contextHolds(),
+                      telemetry.ownsSelection(in: table, runtime: runtime)
+                else { throw EventListReadbackCollectorError.contextChanged }
+            }
+            windowsRead += 1
+            do {
+                let visible = visibleRows(of: table, in: rows, runtime: runtime)
+                guard attempt == 0 || visible != nil else { throw EventListReadbackCollectorError.contextChanged }
+                // AXSelectedRows can acknowledge the write while AXVisibleRows
+                // still describes the previous page. Do not sample its controls.
+                if let pendingRow, visible?.members.contains(pendingRow) != true { continue }
+                let window = try sampleWindow(rows, table: table, headers: headers, runtime: runtime,
+                                              telemetry: &telemetry, visible: visible)
+                return (window, visible?.rows.count)
+            } catch WindowRedraw.incomplete(let refusal) {
+                guard !retriedIncomplete, attempt < 4 else { throw refusal }
+                retriedIncomplete = true
+            } catch WindowRedraw.sharedControl, WindowRedraw.moved {
+                continue
+            }
         }
-        var sawVirtualData = false
+        throw EventListReadbackCollectorError.contextChanged
+    }
+
+    private static func sampleWindow(
+        _ rows: [AXUIElement], table: AXUIElement, headers: HeaderBinding, runtime: AXHelpers.Runtime,
+        telemetry: inout RowSelectionTelemetry,
+        visible: (rows: [AXUIElement], members: AXHelpers.ElementIdentitySet)?
+    ) throws -> VirtualWindowObservation {
+        let paged = (visible?.rows.count ?? rows.count) < rows.count
+        var fields = AXHelpers.ElementIdentitySet()
         var unavailableFlags = false
         let observations = try rows.indices.compactMap { index -> VirtualWindowRow? in
-            if let page, !page.contains(rows[index]) { return nil }
+            if paged, visible?.members.contains(rows[index]) != true { return nil }
             let row: RawEventRow
             do {
                 row = try readRow(
-                    rows[index], index: index, headers: headers, fields: &fields, runtime: runtime,
+                    rows[index], index: index, headers: headers, fields: &fields, runtime: runtime, drawn: visible != nil,
+                    onContextFailure: { reason in
+                        let viewport = visible.map { "visible=\($0.members.contains(rows[index])) shown=\($0.rows.count)" }
+                            ?? "visibility=unread"
+                        Log.info("Event List row=\(index) total=\(rows.count) \(viewport) \(reason)", subsystem: "midi")
+                    },
                     unavailableFlag: {
                         guard telemetry.permitsUnavailableFlags else {
                             throw EventListReadbackCollectorError.contextChanged
                         }
                         unavailableFlags = true
                     }
-                ) {
-                    guard visible?.members.contains(rows[index]) == false else { return false }
-                    sawVirtualData = true
-                    return true
-                }
+                )
             } catch let EventListReadbackCollectorError.rowCellCountMismatch(_, expected, actual) where actual < expected {
+                if visible != nil { throw WindowRedraw.incomplete(.contextChanged) }
                 return nil
             } catch EventListReadbackCollectorError.cellChildCountMismatch(_, _, 0) {
-                // Missing cells can materialize on selection. Shared controls
-                // invalidate this window and must never authorize paging.
+                if visible != nil { throw WindowRedraw.incomplete(.contextChanged) }
                 return nil
             }
-            guard isPopulated(row, headers: headers) else { return nil }
+            guard isPopulated(row, headers: headers) else {
+                if visible != nil { throw WindowRedraw.incomplete(.rowSelectionFailed(index: index)) }
+                return nil
+            }
             return VirtualWindowRow(key: RowKey(index: index), row: row)
         }
-        if sawVirtualData { telemetry.observedVirtualData = true }
-        // Missing Lock/Mute values grant no authority. Only the independently
-        // bound virtual table can page, with ownership renewed before each write.
+        if let visible {
+            guard let end = visibleRows(of: table, in: rows, runtime: runtime) else {
+                throw EventListReadbackCollectorError.contextChanged
+            }
+            guard rowSelectionsMatch(visible.rows, end.rows) else { throw WindowRedraw.moved }
+        }
+        if paged { telemetry.observedVirtualData = true }
+        // Missing flags alone never authorize a selection.
         if unavailableFlags && !(telemetry.boundOwner && telemetry.observedVirtualData) {
             guard !telemetry.writeAttempted else { throw EventListReadbackCollectorError.contextChanged }
             telemetry.permitsMaterialization = false
@@ -1473,10 +1556,16 @@ enum EventListReadbackCollector {
         headers: HeaderBinding,
         fields: inout AXHelpers.ElementIdentitySet,
         runtime: AXHelpers.Runtime,
-        unavailableFlag: () throws -> Void = { throw EventListReadbackCollectorError.contextChanged },
-        isOffscreen: () -> Bool = { false }
+        drawn: Bool = false,
+        observeControl: (Int, AXUIElement) -> Void = { _, _ in },
+        onContextFailure: (String) -> Void = { _ in },
+        unavailableFlag: () throws -> Void = { throw EventListReadbackCollectorError.contextChanged }
     ) throws -> RawEventRow {
-        guard case .success(let cells) = AXHelpers.childrenResult(row, runtime: runtime) else {
+        let cells: [AXUIElement]
+        switch AXHelpers.childrenResult(row, runtime: runtime) {
+        case .success(let items): cells = items
+        case .failure(let error):
+            onContextFailure("row_children status=\(error.diagnosticLabel)")
             throw EventListReadbackCollectorError.contextChanged
         }
         let expected = headers.orderedIDs.count
@@ -1489,7 +1578,11 @@ enum EventListReadbackCollector {
         var missingColumn: String?
         var result: RawEventRow = [:]
         for (columnIndex, cell) in cells.enumerated() {
-            guard fields.insert(cell) else { throw EventListReadbackCollectorError.contextChanged }
+            guard fields.insert(cell) else {
+                onContextFailure("reused_cell column=\(columnIndex)")
+                if drawn { throw WindowRedraw.sharedControl }
+                throw EventListReadbackCollectorError.contextChanged
+            }
             let title = expectedHeaderTitles[columnIndex]
             let isFlag = flagColumnTitles.contains(title)
             let children: [AXUIElement]
@@ -1500,10 +1593,9 @@ enum EventListReadbackCollector {
                 // Omit the key in a read-only observation. Only a successful empty read means off.
                 try unavailableFlag()
                 continue
-            case .failure(let error) where !isFlag && error.raw == AXError.failure.rawValue && isOffscreen():
-                missingColumn = missingColumn ?? title
-                continue
-            case .failure: throw EventListReadbackCollectorError.contextChanged
+            case .failure(let error):
+                onContextFailure("cell_children column=\(columnIndex) status=\(error.diagnosticLabel)")
+                throw EventListReadbackCollectorError.contextChanged
             }
             // #293: L and M are the Lock and Mute FLAGS, and an unset flag is an EMPTY cell — measured
             // live on a three-note region, every row reads cell child counts [0, 0, 1, 1, 1, 1, 1, 1].
@@ -1533,9 +1625,16 @@ enum EventListReadbackCollector {
                     actual: children.count
                 )
             }
-            guard fields.insert(child) else { throw EventListReadbackCollectorError.contextChanged }
+            guard fields.insert(child) else {
+                onContextFailure("reused_child column=\(columnIndex)")
+                if drawn { throw WindowRedraw.sharedControl }
+                throw EventListReadbackCollectorError.contextChanged
+            }
+            observeControl(columnIndex, child)
             let value = rawCell(title: title, child: child, runtime: runtime)
             if isFlag, (value.valueDescription ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                onContextFailure("empty_flag_description column=\(columnIndex)")
+                if drawn { throw WindowRedraw.incomplete(.contextChanged) }
                 throw EventListReadbackCollectorError.contextChanged
             }
             result[headers.orderedIDs[columnIndex]] = value
@@ -1911,5 +2010,227 @@ enum EventListReadbackCollectorError: Error, Equatable, Sendable, CustomStringCo
                 .compactMap { $0 }
                 .joined(separator: " ")
         }
+    }
+}
+
+extension EventListReadbackCollector {
+    /// The control value Logic arrives at when `value` becomes `desired`. A velocity is a MIDI 2.0 number in the high
+    /// 16 bits and its step is one MIDI 1.0 unit, 1 << 25; Logic keeps the lower bits (13.0.1: 100 is 0xC924, and 91
+    /// reached from it 0xB724). nil when the control does not show `value` in these units.
+    static func controlValue(from original: NSNumber, value: UInt8, to desired: UInt8, pitch: Bool) -> NSNumber? {
+        let unit: Int64 = pitch ? 1 : 1 << 25
+        guard let raw = Int64(exactly: original.doubleValue), raw >= 0, raw / unit == Int64(value),
+              !pitch || raw == Int64(value) else { return nil }
+        return NSNumber(value: raw + (Int64(desired) - Int64(value)) * unit)
+    }
+
+    struct EditView: @unchecked Sendable {
+        let window: AXUIElement
+        let table: AXUIElement
+        let focus: AXUIElement
+        let selected: [AXUIElement]
+        let visible: [AXUIElement]
+        let rows: [AXUIElement]
+
+        static func capture() -> Self? {
+            let runtime = AXLogicProElements.Runtime.production
+            guard let pid = runtime.logicProPID(),
+                  let window = AXLogicProElements.mainWindow(runtime: runtime),
+                  let tab = try? findEventTab(in: window, runtime: runtime.ax),
+                  (try? checkedState(of: tab, runtime: runtime.ax)) == true,
+                  let pair = try? findEventPaneAndTable(for: tab, in: window, runtime: runtime.ax),
+                  let focus: AXUIElement = AXHelpers.getAttribute(AXUIElementCreateApplication(pid), kAXFocusedUIElementAttribute),
+                  let selected: [AXUIElement] = AXHelpers.getAttribute(pair.table, kAXSelectedRowsAttribute),
+                  let visible: [AXUIElement] = AXHelpers.getAttribute(pair.table, "AXVisibleRows"), !visible.isEmpty,
+                  let rows: [AXUIElement] = AXHelpers.getAttribute(pair.table, kAXRowsAttribute)
+            else { return nil }
+            return Self(window: window, table: pair.table, focus: focus, selected: selected, visible: visible, rows: rows)
+        }
+
+        func preserved() -> Bool {
+            guard let current = Self.capture() else { return false }
+            let changed = changes(to: current)
+            if !changed.isEmpty { Log.info("Event List view changed: \(changed.joined(separator: " "))", subsystem: "midi") }
+            return changed.isEmpty
+        }
+
+        func matches(_ current: Self) -> Bool { changes(to: current).isEmpty }
+
+        /// Writing a number selects its row (13.0.1). The rows to select again after such an edit: nil when anything
+        /// else changed too, or when something other than the edited row is selected now, which is not ours to undo.
+        func selectionToRestore(in current: Self, afterEditing index: Int) -> [AXUIElement]? {
+            guard changes(to: current) == ["selection"], current.rows.count == rows.count,
+                  current.rows.indices.contains(index),
+                  rowSelectionsMatch(current.selected, [current.rows[index]]) else { return nil }
+            let places = selected.map { row in rows.firstIndex { CFEqual($0, row) } }
+            return places.contains(nil) ? nil : places.compactMap { $0 }.map { current.rows[$0] }
+        }
+
+        func restoreSelection(afterEditing index: Int) {
+            guard let current = Self.capture(), let wanted = selectionToRestore(in: current, afterEditing: index),
+                  restorationActionPermitted() else { return }
+            _ = AXHelpers.setAttribute(table, kAXSelectedRowsAttribute, wanted as CFArray)
+            for _ in 0..<20 {
+                if let now = Self.capture(), matches(now) { return }
+                Thread.sleep(forTimeInterval: 0.025)
+            }
+        }
+
+        /// Logic can draw all rows anew after an edit (13.0.1). The view is the same when the same places of a list
+        /// of the same length are selected, focused and visible.
+        private func changes(to current: Self) -> [String] {
+            func place(_ element: AXUIElement, _ view: Self) -> Int? { view.rows.firstIndex { CFEqual($0, element) } }
+            func same(_ old: [AXUIElement], _ new: [AXUIElement]) -> Bool {
+                if rowSelectionsMatch(old, new) { return true }
+                let before = old.map { place($0, self) }, after = new.map { place($0, current) }
+                return rows.count == current.rows.count && !before.contains(nil) && before == after
+            }
+            return [("window", CFEqual(window, current.window)), ("table", CFEqual(table, current.table)),
+                    ("focus", same([focus], [current.focus])), ("selection", same(selected, current.selected)),
+                    ("visible_rows", same(visible, current.visible))].filter { !$0.1 }.map(\.0)
+        }
+    }
+
+    /// One write moves a number of the Event List one step towards the written value, not onto it (13.0.1: 100 to 99
+    /// for 91). So the same write is repeated while every step comes nearer; the first one that does not ends it, and
+    /// the caller's readback says where the value stands. True when the first write was taken.
+    static func stepToward(_ wanted: Int64, read: () -> Int64?, write: () -> Bool,
+                           pause: () -> Void, stopped: () -> Bool = { false }) -> Bool {
+        guard var held = read(), write() else { return false }
+        for _ in 0..<127 {
+            var now = read()
+            for _ in 0..<30 where now == nil || now == held { pause(); now = read() }
+            guard let now, now != wanted, abs(now - wanted) < abs(held - wanted), !stopped(), write() else { return true }
+            held = now
+        }
+        return true
+    }
+
+    // The AX handles are retained only for CFEqual checks. Each write resolves
+    // the numeric control again under the server's mutation claim.
+    struct EditCell: @unchecked Sendable {
+        let table: AXUIElement
+        let row: AXUIElement
+        /// Every row of the table when this cell was read.
+        let rows: [AXUIElement]
+        let index: Int
+        let original: NSNumber
+        let desired: NSNumber
+        fileprivate let control: AXUIElement
+
+        func sameSelection(_ other: Self) -> Bool {
+            index == other.index && CFEqual(table, other.table) && CFEqual(row, other.row)
+                && original == other.original && desired == other.desired
+        }
+
+        func sameEvent(_ other: Self) -> Bool {
+            CFEqual(table, other.table) && Self.sameRow(row, among: rows, as: other.row, among: other.rows)
+        }
+
+        /// Selecting the region again makes Logic draw every row anew (13.0.1), so no row held before is left. Then the
+        /// notes themselves have to prove the event, which `NoteEdit.inverse` does. A row that went while others stayed
+        /// was replaced.
+        static func sameRow(_ held: AXUIElement, among before: [AXUIElement],
+                            as now: AXUIElement, among after: [AXUIElement]) -> Bool {
+            CFEqual(held, now) || !before.contains { old in after.contains { CFEqual(old, $0) } }
+        }
+
+        func submit() -> Bool {
+            EventListReadbackCollector.stepToward(desired.int64Value, read: {
+                (AXHelpers.getValue(control) as? NSNumber)?.int64Value
+            }, write: {
+                AXHelpers.setAttribute(control, kAXValueAttribute, desired)
+            }, pause: { Thread.sleep(forTimeInterval: 0.01) }, stopped: { Task.isCancelled })
+        }
+
+        func witnessed(_ edit: NoteEdit) -> Bool {
+            guard let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows"),
+                  rows.indices.contains(index), CFEqual(rows[index], row),
+                  case let .success(cells) = AXHelpers.childrenResult(row, runtime: .production),
+                  cells.count == 8,
+                  case let .success(children) = AXHelpers.childrenResult(cells[edit.pitchEdit ? 5 : 6], runtime: .production),
+                  children.count == 1, CFEqual(children[0], control),
+                  AXHelpers.getValue(control) as? NSNumber == desired else { return false }
+            if edit.pitchEdit { return desired.intValue == Int(edit.change.after.pitch) }
+            let description: String? = AXHelpers.getAttribute(control, kAXValueDescriptionAttribute)
+            return description == String(edit.change.after.velocity)
+        }
+
+        func selectedAfterRead(at index: Int) -> Bool {
+            guard let rows: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows"),
+                  rows.indices.contains(index), CFEqual(rows[index], row),
+                  let selected: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute) else { return false }
+            return rowSelectionsMatch(selected, [row])
+        }
+    }
+
+    static func editCell(read: SelectedRegionEventListReader.PartialRead, target: SelectedMIDIRegion,
+                         request: NoteEdit.Request?, inverse: NoteEdit? = nil,
+                         restoreValue: NSNumber? = nil) throws -> (NoteEdit, EditCell) {
+        let runtime = AXLogicProElements.Runtime.production
+        let ax = runtime.ax
+        let stale = EventListReadbackCollectorError.contextChanged
+        guard read.canonicalNotesComplete, let snapshot = read.canonical?.snapshot,
+              let window = AXLogicProElements.mainWindow(runtime: runtime) else { throw stale }
+        let tab = try findEventTab(in: window, runtime: ax)
+        guard try checkedState(of: tab, runtime: ax) else { throw stale }
+        let (pane, table) = try findEventPaneAndTable(for: tab, in: window, runtime: ax)
+        let context = try harvestContext(pane: pane, table: table, runtime: ax)
+        let rows = context.rows
+        guard context.path.utf8.elementsEqual(read.rawRegionPath.utf8),
+              context.count == read.rawItemCountText, context.titles == read.liveHeaderTitles,
+              rows.count == read.rawRows.count, let visible = visibleRows(of: table, in: rows, runtime: ax)
+        else { throw stale }
+        let edit: NoteEdit
+        if let inverse {
+            edit = inverse
+        } else {
+            guard let request, let selected: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute),
+                  selected.count == 1, let i = rows.firstIndex(where: { CFEqual($0, selected[0]) }),
+                  read.soleSelectedIndex == i, let planned = NoteEdit(snapshot: snapshot, index: i, request: request) else { throw stale }
+            edit = planned
+        }
+        let index = edit.change.occurrenceIndex
+        let column = edit.pitchEdit ? 5 : 6
+        let desired = edit.pitchEdit ? edit.change.after.pitch : edit.change.after.velocity
+        var fields = AXHelpers.ElementIdentitySet()
+        guard rows.indices.contains(index), visible.members.contains(rows[index]),
+              SavedEventTiming.canCalibrate(read.rawRows, index: index, after: edit.change.after) else { throw stale }
+        var selectedControl: (AXUIElement, NSNumber)?
+        for (i, row) in rows.enumerated() where visible.members.contains(row) {
+            var field: AXUIElement?
+            guard try readRow(row, index: i, headers: context.headers, fields: &fields, runtime: ax,
+                              observeControl: { if $0 == column { field = $1 } },
+                              unavailableFlag: {}) == read.rawRows[i], let child = field,
+                  let raw = AXHelpers.getValue(child, runtime: ax) as? NSNumber,
+                  CFGetTypeID(raw) != CFBooleanGetTypeID(), raw.doubleValue.isFinite else { throw stale }
+            let value = edit.pitchEdit ? snapshot.notes[i].pitch : snapshot.notes[i].velocity
+            // Never extrapolate an encoding contradicted by any row in this observation.
+            guard controlValue(from: raw, value: value, to: value, pitch: edit.pitchEdit) != nil else { throw stale }
+            if i == index { selectedControl = (child, raw) }
+        }
+        guard let (control, original) = selectedControl else { throw stale }
+        guard let new = restoreValue ?? controlValue(from: original,
+                  value: edit.pitchEdit ? snapshot.notes[index].pitch : snapshot.notes[index].velocity,
+                  to: desired, pitch: edit.pitchEdit),
+              new != original, target.currentForEdit(clean: true), forwardActionPermitted(),
+              let currentTab = try? findEventTab(in: window, runtime: ax), CFEqual(tab, currentTab),
+              (try? checkedState(of: currentTab, runtime: ax)) == true,
+              let renewed = try? findEventPaneAndTable(for: currentTab, in: window, runtime: ax),
+              CFEqual(renewed.pane, pane), CFEqual(renewed.table, table),
+              let current: [AXUIElement] = AXHelpers.getAttribute(table, "AXRows"),
+              rowSelectionsMatch(rows, current),
+              case let .success(cells) = AXHelpers.childrenResult(rows[index], runtime: ax),
+              cells.indices.contains(column),
+              case let .success(children) = AXHelpers.childrenResult(cells[column], runtime: ax),
+              children.count == 1, CFEqual(children[0], control),
+              AXHelpers.getValue(control) as? NSNumber == original
+        else { throw stale }
+        if inverse == nil {
+            guard let selection: [AXUIElement] = AXHelpers.getAttribute(table, kAXSelectedRowsAttribute),
+                  selection.count == 1, CFEqual(selection[0], rows[index]) else { throw stale }
+        }
+        return (edit, EditCell(table: table, row: rows[index], rows: rows, index: index, original: original,
+                               desired: new, control: control))
     }
 }

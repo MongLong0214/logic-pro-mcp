@@ -11,6 +11,8 @@ import Testing
 // role AXMenu while the same hit-test lands on an AXGroup. No AX element is read from a running Logic.
 private final class HiddenMenuState: @unchecked Sendable {
     var open = false
+    var releaseReads = 0
+    var openHits = 0
     var actions: [String] = []
     /// Set once a mode item has been pressed; the read failures below start only then, so the menu
     /// is first observed open through fully readable reads.
@@ -63,7 +65,7 @@ private struct HiddenMenuFixture {
     /// `failingAfterPress`: once an item was pressed, this element's attribute read fails -25204 on both
     /// the plain and the status-preserving read path.
     func runtime(
-        hitTestReadable: Bool = true, menuStaysOpen: Bool = false,
+        hitTestReadable: Bool = true, menuStaysOpen: Bool = false, replaceMenu: Bool = false,
         failingAfterPress: (element: AXUIElement, attribute: String)? = nil
     ) -> AXHelpers.Runtime {
         let b = b, popup = popup, menu = menu, background = background, items = items, state = state
@@ -96,6 +98,10 @@ private struct HiddenMenuFixture {
         }, elementAtPosition: { _, point in
             guard hitTestReadable else { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
             let inMenu = point.x >= 1077 && point.x <= 1311 && point.y >= 98 && point.y <= 453
+            if replaceMenu && state.open && inMenu {
+                state.openHits += 1
+                if state.openHits > 1 { return .success(background) }
+            }
             return .success(state.open && inMenu ? items["비트"] : background)
         })
     }
@@ -168,4 +174,80 @@ private func expectMenuNotCertifiedClosed(_ result: ControlBarDisplayMode.Switch
         in: f.popup, window: f.window,
         runtime: f.runtime(menuStaysOpen: true, failingAfterPress: (item, kAXParentAttribute as String)))
     expectMenuNotCertifiedClosed(result, open: f.state.open)
+}
+
+@Test func displayModeWaitsForTrackingAfterAXCancel() {
+    let f = HiddenMenuFixture()
+    let state = f.state
+    var runtime = f.runtime()
+    runtime.popupWindowsClear = { _ in
+        guard state.actions.last == kAXCancelAction as String else { return true }
+        state.releaseReads += 1
+        return state.releaseReads > 1
+    }
+    let mode = ControlBarDisplayMode.checkedMode(in: f.popup, runtime: runtime.stopping(when: { false }))
+    #expect(mode == "비트 및 프로젝트")
+    #expect(state.releaseReads >= 2)
+    #expect(state.actions == [kAXShowMenuAction as String, kAXCancelAction as String])
+}
+
+@Test func mixerPopupWaitsForTrackingAndRejectsReplacement() async {
+    let f = HiddenMenuFixture()
+    let state = f.state
+    var runtime = f.runtime()
+    runtime.popupWindowsClear = { _ in
+        state.releaseReads += 1
+        return state.releaseReads > 1
+    }
+    let popup = AccessibilityChannel.MixerPopup(menu: f.menu, hosts: [f.popup])
+    let timing = AccessibilityChannel.MixerPopupTiming(popup: 0.3, poll: 0.001)
+    let closed = await popup.close(timing: timing, runtime: runtime)
+    #expect(closed)
+    #expect(state.releaseReads >= 2)
+    let replacement = f.b.element(143_099)
+    f.b.setRole(replacement, kAXMenuRole as String)
+    f.b.setChildren(f.popup, [replacement])
+    let replaced = await popup.close(timing: .init(popup: 0, poll: 0), runtime: runtime)
+    #expect(!replaced)
+    f.b.setChildren(f.popup, [f.b.element(143_100)]) // unreadable role
+    let unreadable = await popup.close(timing: .init(popup: 0, poll: 0), runtime: runtime)
+    #expect(!unreadable)
+    #expect(state.actions.isEmpty)
+}
+
+private final class PopupState: @unchecked Sendable { var windowOpen = true, escapes = 0 }
+
+/// #2048: on macOS 27.2.1 the menu took AXCancel and stayed; Escape closed it.
+@Test(arguments: ["menu_stays", "only_the_window_stays", "escape_does_nothing", "another_menu"])
+func mixerPopupSendsEscapeOnlyToItsOwnMenuThatIgnoredTheCancel(_ situation: String) async {
+    let f = HiddenMenuFixture()
+    let b = f.b, state = f.state, host = f.popup, seen = PopupState()
+    b.setChildren(host, [f.menu])
+    let other = b.element(143_098)
+    b.setRole(other, kAXMenuRole as String)
+    var runtime = b.makeAXRuntime(appElement: f.app, setAttributeHandler: nil, performActionHandler: { _, action in
+        state.actions.append(action)
+        if situation == "only_the_window_stays" { b.setChildren(host, []) }
+        if situation == "another_menu" { b.setChildren(host, [other]) }
+        return true
+    })
+    runtime.popupWindowsClear = { _ in !seen.windowOpen }
+    runtime.escapePopup = { _ in
+        seen.escapes += 1
+        guard situation != "escape_does_nothing" else { return }
+        seen.windowOpen = false
+        b.setChildren(host, [])
+    }
+    let popup = AccessibilityChannel.MixerPopup(menu: f.menu, hosts: [host])
+    let closed = await popup.close(timing: .init(popup: 0.05, poll: 0.001), runtime: runtime)
+    #expect(state.actions == [kAXCancelAction as String])
+    let shouldClose = ["menu_stays", "only_the_window_stays"].contains(situation)
+    #expect(closed == shouldClose)
+    #expect(seen.escapes == (situation == "another_menu" ? 0 : 1))
+}
+
+@Test func displayModeDoesNotPressOrCancelADetachedMenu() {
+    let f = HiddenMenuFixture()
+    _ = ControlBarDisplayMode.selectBeats(in: f.popup, window: f.window, runtime: f.runtime(replaceMenu: true))
+    #expect(f.state.actions == [kAXShowMenuAction as String])
 }

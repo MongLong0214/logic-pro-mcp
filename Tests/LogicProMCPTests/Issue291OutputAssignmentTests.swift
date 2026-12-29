@@ -146,6 +146,7 @@ private final class R2Fixture: @unchecked Sendable {
         /// Strip 0's input. A bus here is what lets an output assignment close a loop.
         var sourceInput = "Input 1"
         var thirdInput: String?
+        var thirdOutput: String?
         var auxInput: String?
         var auxOutput: String?
         var auxSend = AuxSend.none
@@ -153,6 +154,8 @@ private final class R2Fixture: @unchecked Sendable {
         var afterPress = AfterPress.applies
         /// Logic adds an aux for a bus no strip receives; `always` makes any press add one.
         var alwaysCreatesStrip = false
+        /// The name of the strip a press adds, as Logic adds `Output 3-4` for the first strip that plays there.
+        var createdStripName: String?
         var play: Bool? = false
         var record: Bool? = false
         var mixerVisible = true
@@ -242,7 +245,7 @@ private final class R2Fixture: @unchecked Sendable {
         outputButton = audioOutput
         let (aux, _) = strip(name: "Aux 1", output: options.auxOutput ?? language.stereoOutput,
                              input: options.auxInput ?? language.bus(1), send: options.auxSend)
-        let (stereoOut, _) = strip(name: "Stereo Out", output: nil, input: options.thirdInput)
+        let (stereoOut, _) = strip(name: "Stereo Out", output: options.thirdOutput, input: options.thirdInput)
         strips = [audio, aux, stereoOut]
         b.setChildren(mixer, strips)
         let rail = make(role: kAXGroupRole as String, description: "트랙 헤더")
@@ -373,6 +376,13 @@ private final class R2Fixture: @unchecked Sendable {
         strips[0] = strip(name: "Audio 1", output: output, input: options.sourceInput, inputHelp: options.sourceInputHelp).0
         b.setAttribute(mixer, kAXSelectedChildrenAttribute as String, [strips[options.changeSelectionAfterOutput ? 1 : 0]])
         replacedStrips += 1
+    }
+
+    /// Logic drew the source again after its change was read back, as an inspection makes it do.
+    func redrawSource(moved: Bool = false) {
+        replaceAudioStrip(output: options.language.bus(1))
+        if moved { strips.swapAt(0, 2) }
+        b.setChildren(mixer, strips)
     }
 
     /// Not a measured host transition: these two synthetic races keep the strip count and
@@ -522,6 +532,11 @@ private final class R2Fixture: @unchecked Sendable {
             b.setChildren(mixer, strips)
             if options.formatChange == "after", let mode = stripChildren[id(strips[1])]?.last {
                 b.setAttribute(mode, kAXValueAttribute as String, "Mono")
+            }
+            if let name = options.createdStripName {
+                strips.append(strip(name: name, output: nil, input: nil).0)
+                b.setChildren(mixer, strips)
+                return true
             }
             let busWithoutReceiver = label.hasPrefix(options.language.busWord) && label != auxInputNow
             if options.alwaysCreatesStrip || busWithoutReceiver {
@@ -719,6 +734,9 @@ func outputAssignmentReadsSlotDescriptions(_ language: R2PopupLanguage) {
     #expect(OutputAssignment.observed(slotLabel: language.noOutput) == .noOutput)
     #expect(OutputAssignment.observed(slotLabel: language.bus(1)) == .bus(1))
     #expect(OutputAssignment.observed(slotLabel: language.pair34) == .physical(3, 4))
+    // 13.0.1, 12-29: the slot itself says `Out 3-4`, the menu and the new strip `Output 3-4`.
+    #expect(OutputAssignment.observed(slotLabel: "Out 3-4") == .physical(3, 4))
+    #expect(OutputAssignment.observed(slotLabel: "Out") == nil && OutputAssignment.observed(slotLabel: "Outer 3-4") == nil)
     // A mono entry is not a pair, and a submenu title alone is nothing.
     #expect(OutputAssignment.observed(slotLabel: language.monoEntries[0]) == nil)
     #expect(OutputAssignment.observed(slotLabel: language.outputSubmenu) == nil)
@@ -1149,8 +1167,50 @@ func unreadPeerAllowsPhysicalOutputReadback() async throws {
     let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
     #expect(body["state"] as? String == "A", "\(body)")
     #expect(body["source_renewal"] as? String == "original_selected_header_and_mixer_child")
+    #expect((body["inverse"] as? [String: Any])?["command"] as? String == "set_output_verified")
     #expect(body["dependency_check"] as? String == "unverified")
     #expect(fixture.presses == [fixture.id(fixture.outputButton), fixture.id(fixture.busOne)])
+}
+
+@Test("A strip that Logic drew again after the change keeps its inverse, and the inverse goes back")
+func redrawnStripKeepsItsInverse() async throws {
+    let fixture = R2Fixture(.init())
+    let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
+    #expect(fixture.stripsReplaced > 0)
+    #expect(body["state"] as? String == "A", "\(body)")
+    #expect(body["source_renewal"] as? String == "unique_strip_name_and_position", "\(body)")
+    let inverse = try #require(body["inverse"] as? [String: Any], "\(body)")
+    #expect(inverse["command"] as? String == "set_output_verified")
+    #expect((inverse["params"] as? [String: Any])?["inverse_id"] as? String != nil)
+}
+
+/// An inspection between a change and its undo draws every strip again (13.0.1, 12-28): the undo was refused.
+@Test("The inverse follows a strip drawn again at its place, and no other", arguments: ["redrawn", "moved", "neighbour"])
+func inverseFollowsARedraw(_ change: String) async throws {
+    let fixture = R2Fixture(.init())
+    let body = try await runChannel(fixture, destination: .bus(1), byStripReference: true)
+    let params = try #require((body["inverse"] as? [String: Any])?["params"] as? [String: Any], "\(body)")
+    let token = try #require(params["inverse_id"] as? String)
+    fixture.redrawSource(moved: change == "moved")
+    let place = ["redrawn": 0, "moved": 2, "neighbour": 1][change]!
+    let owner = AXMixerStripBinding.Binding(window: fixture.window, mixer: fixture.mixer, strip: fixture.strips[place],
+                                            document: "file:///tmp/R2.logicx")
+    let permitted = AccessibilityChannel.RoutingInverse.permits(
+        ["inverse_id": token, "expected_current": "bus:1", "destination": "stereo_output"],
+        command: "set_output_verified", owner: owner, runtime: fixture.runtime.ax)
+    #expect(change == "redrawn" ? permitted : !permitted)
+}
+
+@Test func unreadReceiverMayReturnToInputBus() async throws {
+    var options = R2Fixture.Options()
+    options.sourceInput = "Bus 1"
+    options.auxInput = "Bus 2"
+    options.thirdInput = ""
+    options.thirdOutput = "Bus 1"
+    let f = R2Fixture(options)
+    let body = try await runChannel(f, destination: .bus(2), byStripReference: true)
+    #expect(body["error"] as? String == "routing_dependency_unknown")
+    #expect(f.presses.isEmpty)
 }
 
 @Test("One receiver cannot establish fanout when a peer input is unreadable")
@@ -1263,7 +1323,8 @@ func outputAssignmentAllowsAChainThatDoesNotLoop() async throws {
 
 @Test(arguments: ["Bus 1 → Return", "Bus 3 → Other", "Stereo Output", "unread"])
 func outputFollowsReachableSend(_ display: String) async throws {
-    let fixture = R2Fixture(.init(sourceInput: "Bus 1", thirdInput: "", auxInput: "Bus 2", auxSend: .occupied))
+    // A blank third input independently refuses incomplete fanout (unreadReceiverMayReturnToInputBus).
+    let fixture = R2Fixture(.init(sourceInput: "Bus 1", auxInput: "Bus 2", auxSend: .occupied))
     let b = fixture.b, receiver = fixture.strips[1]
     let group = b.element(8292111), bypass = b.element(8292112), list = b.element(8292113)
     b.setRole(group, kAXGroupRole as String)
@@ -1315,19 +1376,14 @@ func outputAssignmentReportsAnUnfollowableDependency(_ dependency: R2Dependency)
         #expect(envelope["error"] as? String == "readback_unavailable")
         #expect(envelope["dependency_strip"] == nil)
         #expect(envelope["dependency_unread"] == nil)
-    } else if dependency == .receiverOutput || dependency == .occupiedSend {
+    } else {
         // A2: “refuse where v3.23.0 refused (a reachable return path that cannot be excluded)”
         #expect(envelope["state"] as? String == "C")
         #expect(envelope["error"] as? String == "routing_dependency_unknown")
         #expect(envelope["dependency_strip"] as? Int == strip)
         #expect(envelope["dependency_unread"] as? String == part)
         #expect(fixture.presses.isEmpty)
-    } else {
-        #expect(envelope["state"] as? String == "A")
-        #expect(envelope["dependency_check"] as? String == "unverified")
-        #expect(fixture.presses.count == 2)
-        #expect(envelope["dependency_strip"] as? Int == strip)
-        #expect(envelope["dependency_unread"] as? String == part)
+
     }
 }
 
@@ -1535,7 +1591,7 @@ func outputAssignmentRefusesAnUntitledEntryWithASubmenu() async throws {
 /// input slot's help is wording the LabelSet does not know. Bus 2's receiver outputs Bus 1, so
 /// Bus 2 would close a loop. Reading that strip as "no input slot" would clear the loop check and
 /// press; its input is unknown instead, and the assignment is refused before anything is pressed.
-@Test("a source whose input slot help is unrecognised but names a bus is unverified")
+@Test("an unrecognised source input naming a bus refuses before opening the output popup")
 func outputAssignmentReportsAnUnrecognisedInputThatNamesABus() async throws {
     var options = R2Fixture.Options()
     options.sourceInput = R2PopupLanguage.en.bus(1)
@@ -1545,11 +1601,14 @@ func outputAssignmentReportsAnUnrecognisedInputThatNamesABus() async throws {
     let fixture = R2Fixture(options)
     let envelope = try await runChannel(fixture, destination: .bus(2))
 
-    #expect(envelope["state"] as? String == "A")
+    #expect(envelope["state"] as? String == "C")
+    #expect(envelope["error"] as? String == "routing_dependency_unknown")
     #expect(envelope["dependency_check"] as? String == "unverified")
     #expect(envelope["dependency_strip"] as? Int == 0)
     #expect(envelope["dependency_unread"] as? String == "input")
-    #expect(fixture.presses.count == 2)
+    let attempted = try #require(envelope["write_attempted"] as? Bool)
+    #expect(!attempted)
+    #expect(fixture.presses.isEmpty)
 }
 
 // MARK: - inputSlotReading establishes absence (#1062 review R2-02)
@@ -1722,6 +1781,29 @@ func outputAssignmentMismatchedAfterReadIsStateB() async throws {
     #expect(envelope["reason"] as? String == "readback_mismatch")
     #expect(dictionary(envelope["after"]) == json(.stereoOutput))
     #expect(envelope["observed_label"] as? String == "Stereo Output")
+}
+
+/// 13.0.1, 12-29: the first strip sent to Output 3-4 gave the Mixer a strip of that name (37 to 38). Only that one strip
+/// belongs to the change.
+@Test("the Output strip that Logic makes for the chosen output is part of the change, any other strip is not",
+      arguments: ["Output 3-4", "Output 5-6", "Aux 2"])
+func outputAssignmentAdmitsItsOwnOutputStrip(name: String) async throws {
+    let fixture = R2Fixture(.init(createdStripName: name))
+    let envelope = try await runChannel(fixture, destination: .physical(3, 4), byStripReference: true)
+
+    #expect(envelope["strip_count_before"] as? Int == 3)
+    #expect(envelope["strip_count_after"] as? Int == 4)
+    if name == "Output 3-4" {
+        #expect(envelope["state"] as? String == "A", "\(envelope)")
+        #expect(dictionary(envelope["after"]) == json(.physical(3, 4)))
+        let created = try #require(envelope["created_output_strip"] as? [String: Any])
+        #expect(created["name"] as? String == name)
+        #expect(created["strip_index"] as? Int == 3)
+    } else {
+        #expect(envelope["state"] as? String == "C")
+        #expect(envelope["unexpected_side_effect"] as? String == "strip_created")
+        #expect(envelope["created_output_strip"] == nil)
+    }
 }
 
 /// Kills M17: ignoring the strip count after the press. Once the count moved the ordinal may name

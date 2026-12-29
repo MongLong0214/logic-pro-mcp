@@ -1,0 +1,121 @@
+[
+  {
+    "what": "tempo group of row 0",
+    "role": "AXGroup",
+    "description": "120,0000"
+  },
+  {
+    "what": "digit slider 0 of the tempo group",
+    "role": "AXSlider",
+    "description": "Segment 0",
+    "code_point_before_number": "U+00A0"
+  },
+  {
+    "what": "digit slider 1 of the tempo group",
+    "role": "AXSlider",
+    "description": "Segment 1",
+    "code_point_before_number": "U+00A0"
+  },
+  {
+    "what": "digit slider 2 of the tempo group",
+    "role": "AXSlider",
+    "description": "Segment 2",
+    "code_point_before_number": "U+00A0"
+  },
+  {
+    "what": "digit slider 3 of the tempo group",
+    "role": "AXSlider",
+    "description": "Segment 3",
+    "code_point_before_number": "U+00A0"
+  },
+  {
+    "what": "digit slider 4 of the tempo group",
+    "role": "AXSlider",
+    "description": "Segment 4",
+    "code_point_before_number": "U+00A0"
+  },
+  {
+    "what": "digit slider 5 of the tempo group",
+    "role": "AXSlider",
+    "description": "Segment 5",
+    "code_point_before_number": "U+00A0"
+  },
+  {
+    "what": "digit slider 6 of the tempo group",
+    "role": "AXSlider",
+    "description": "Segment 6",
+    "code_point_before_number": "U+00A0"
+  },
+  {
+    "build": "without this change",
+    "command": "set_tempo",
+    "requested": 97,
+    "state": "C",
+    "error": "unsupported_state",
+    "write_attempted": false,
+    "hint_ends": "Tempo List row 0 has an invalid tempo description '120,0000'."
+  },
+  {
+    "build": "without this change",
+    "command": "set_tempo",
+    "requested": 97.5,
+    "state": "C",
+    "error": "unsupported_state",
+    "write_attempted": false,
+    "hint_ends": "Tempo List row 0 has an invalid tempo description '120,0000'."
+  },
+  {
+    "build": "with this change",
+    "command": "set_tempo",
+    "requested": 97,
+    "observed": 97,
+    "state": "A",
+    "write_attempted": true,
+    "seconds": 0.7
+  },
+  {
+    "build": "with this change",
+    "command": "set_tempo",
+    "requested": 97.5,
+    "observed": 97.5,
+    "state": "A",
+    "write_attempted": true,
+    "seconds": 1.2
+  },
+  {
+    "build": "with this change",
+    "command": "set_tempo",
+    "requested": 97.125,
+    "observed": 97.125,
+    "state": "A",
+    "write_attempted": true,
+    "seconds": 2.7
+  },
+  {
+    "build": "with this change",
+    "command": "set_tempo",
+    "requested": 120,
+    "observed": 120,
+    "state": "A",
+    "write_attempted": true,
+    "seconds": 3.3
+  },
+  {
+    "build": "with this change",
+    "command": "set_tempo",
+    "requested": 88.8,
+    "observed": 88.8,
+    "state": "A",
+    "write_attempted": true,
+    "seconds": 0.9
+  },
+  {
+    "build": "with this change",
+    "command": "set_tempo",
+    "requested": 120,
+    "observed": 120,
+    "state": "A",
+    "write_attempted": true,
+    "seconds": 0.9
+  }
+]

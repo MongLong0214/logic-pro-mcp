@@ -1478,6 +1478,7 @@ struct RaumMixTests {
             "param": ref, "before": 50, "observed": 80, "write_attempted": true,
             "unread_peer_rows": [1],
             "target_identity": ["insert": 2], "unit": "%", "build_fingerprint": RaumMix.build,
+            "build_evidence": RaumMix.mappedBuildEvidence,
         ]))
         let receipt = try #require(OSCChannel.raumReceipt(result, ref: ref, value: 80))
         #expect(receipt.unread == [1])
@@ -1494,6 +1495,28 @@ struct RaumMixTests {
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90243)]) == key)
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90244)]) == nil)
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90243)]) == nil)
+    }
+
+    @Test func trailingMixLockIsADistinctPinnedLayout() throws {
+        let original = try #require(sample(fixture()))
+        var rows = measuredRows
+        let lock = rows.remove(at: 8)
+        rows.append(lock)
+        let live = try #require(sample(fixture(rows: rows)))
+        #expect(live.raw == 5000)
+        #expect(live.parameter != original.parameter)
+        #expect(!live.permits(original.parameter))
+
+        var reordered = rows
+        reordered.swapAt(15, 16)
+        #expect(sample(fixture(rows: reordered)) == nil)
+        for index in [8, 16, 17] {
+            var wrong = rows
+            wrong[index].controlRole = index == 8 ? .checkBox : .slider
+            #expect(sample(fixture(rows: wrong)) == nil)
+        }
+        rows.removeLast()
+        #expect(sample(fixture(rows: rows)) == nil)
     }
 
     @Test func everyCompoundRowNeedsBothSliders() {
@@ -1516,18 +1539,114 @@ struct RaumMixTests {
         #expect(sample(f) == nil)
     }
 
+    @Test func registrationFailuresRemainDistinctAndNeverSupplyAVersion() {
+        let failures: [RaumMix.Registration] = [.missing, .ambiguous, .unreadable(-50)]
+        #expect(failures.allSatisfy({ $0.version == nil }))
+        let reasons = failures.compactMap(\.refusal)
+        #expect(reasons == ["au_registration_missing", "au_registration_ambiguous",
+                            "au_version_read_failed_osstatus_-50"])
+        #expect(RaumMix.Registration.found(66312).refusal == "au_registered_version_mismatch")
+        #expect(RaumMix.Registration.found(66311).refusal == nil)
+        #expect(RaumMix.Registration.found(66311).version == 66311)
+    }
+
+    private static let bundle = "/Library/Audio/Plug-Ins/Components/Raum.component"
+    private static let image = RaumMix.MappedFile(path: bundle + "/Contents/MacOS/Raum", device: 16777234, inode: 4242)
+
+    private func proof(_ registration: RaumMix.Registration, mapped: [RaumMix.MappedFile]?,
+                       bundles: Int = 1) -> (Result<RaumMix.BuildProof, RaumMix.Failure>, reads: Int) {
+        var reads = 0
+        let result = RaumMix.buildProof(registration: registration, owner: 77, image: Self.image,
+                                        bundlePath: Self.bundle,
+                                        mapped: { _ in reads += 1; return mapped }, declaringBundles: { bundles })
+        return (result, reads)
+    }
+
+    @Test func registryAnswerKeepsTodaysProofAndNeverReadsTheProcess() {
+        let found = proof(.found(66311), mapped: nil)
+        #expect(found.0 == .success(.registry) && found.reads == 0)
+        for (registration, reason) in [(RaumMix.Registration.found(66312), "au_registered_version_mismatch"),
+                                       (.ambiguous, "au_registration_ambiguous"),
+                                       (.unreadable(-50), "au_version_read_failed_osstatus_-50")] {
+            let refused = proof(registration, mapped: [Self.image])
+            #expect(refused.0 == .failure(.init(reason: reason)) && refused.reads == 0)
+        }
+    }
+
+    @Test func missingRegistryIsDecidedByTheMappedInstalledFile() {
+        let picture = RaumMix.MappedFile(path: Self.bundle + "/Contents/Resources/back.png", device: 16777234, inode: 5)
+        #expect(proof(.missing, mapped: [Self.image, picture, .init(path: "/usr/lib/libc.dylib", device: 1, inode: 2)]).0
+                == .success(.mappedFile))
+        #expect(proof(.missing, mapped: [picture]).0
+                == .failure(.init(reason: "au_registration_missing_and_mapped_file_nothing_mapped")))
+        #expect(RaumMix.BuildProof.mappedFile.evidence == RaumMix.mappedBuildEvidence)
+    }
+
+    @Test func missingRegistryRefusesNamingBothWhenTheMappedFileDoesNotProve() {
+        let prefix = "au_registration_missing_and_mapped_file_"
+        let replaced = RaumMix.MappedFile(path: Self.image.path, device: Self.image.device, inode: 9)
+        let wrongDevice = RaumMix.MappedFile(path: Self.image.path, device: 3, inode: Self.image.inode)
+        let elsewhere = RaumMix.MappedFile(path: Self.bundle + "/Contents/MacOS/Other",
+                                           device: Self.image.device, inode: Self.image.inode)
+        let outside = RaumMix.MappedFile(path: "/Users/x/Raum.component/Contents/MacOS/Raum",
+                                         device: Self.image.device, inode: Self.image.inode)
+        let cases: [(String, [RaumMix.MappedFile]?, Int)] = [
+            ("other_inode", [replaced], 1),
+            ("other_inode", [wrongDevice], 1),
+            ("other_path", [elsewhere], 1),
+            ("nothing_mapped", [outside], 1),
+            ("nothing_mapped", [], 1),
+            ("process_unreadable", nil, 1),
+            ("several_files_mapped", [Self.image, replaced], 1),
+            ("several_bundles_declare_unit", [Self.image], 2),
+        ]
+        for (why, mapped, bundles) in cases {
+            #expect(proof(.missing, mapped: mapped, bundles: bundles).0 == .failure(.init(reason: prefix + why)))
+        }
+        #expect(RaumMix.Registration.missing.refusal == "au_registration_missing")
+    }
+
+    @Test func unitHostsOfThisLogicCountAndOneUnreadableHostRefuses() {
+        let other = RaumMix.MappedFile(path: Self.image.path, device: Self.image.device, inode: 9)
+        let maps: [pid_t: [RaumMix.MappedFile]] = [1: [], 2: [Self.image], 3: [other]]
+        func files(_ hosts: [pid_t]?) -> [RaumMix.MappedFile]? {
+            RaumMix.hostedFiles(1, hosts: { _ in hosts }, read: { maps[$0] })
+        }
+        #expect(proof(.missing, mapped: files([2])).0 == .success(.mappedFile))
+        let prefix = "au_registration_missing_and_mapped_file_"
+        let refusals: [([pid_t]?, String)] = [([], "nothing_mapped"), ([2, 3], "several_files_mapped"),
+                                              ([2, 4], "process_unreadable"), (nil, "process_unreadable")]
+        for (hosts, why) in refusals {
+            #expect(proof(.missing, mapped: files(hosts)).0 == .failure(.init(reason: prefix + why)))
+        }
+        #expect(RaumMix.isUnitHost("/System/Library/Frameworks/AudioToolbox.framework/XPCServices/AUHostingServiceXPC_arrow.xpc/Contents/MacOS/AUHostingServiceXPC_arrow"))
+        #expect(!RaumMix.isUnitHost("/Users/x/AUHostingServiceXPC_arrow"))
+        #expect(RaumMix.liveUnitHosts(getpid()) == [])
+    }
+
+    @Test func liveReaderSeesItsOwnExecutableByPathDeviceAndInode() throws {
+        let files = try #require(RaumMix.liveMappedFiles(getpid()))
+        let exe = try #require(Bundle.main.executablePath ?? CommandLine.arguments.first)
+        var info = stat()
+        #expect(stat(URL(fileURLWithPath: exe).resolvingSymlinksInPath().path, &info) == 0)
+        #expect(files.contains { $0.device == UInt32(bitPattern: info.st_dev) && $0.inode == info.st_ino })
+        #expect(RaumMix.liveMappedFiles(0x7fff_fffe) == nil)
+    }
+
     @Test func buildRequiresExactComponentAndImage() {
         let unit: [String: Any] = ["type": "aufx", "manufacturer": "-NI-", "subtype": "Ni$Q", "version": 66311]
         let info: [String: Any] = ["CFBundleIdentifier": "com.native-instruments.Raum.component",
                                    "CFBundleVersion": "1.3.7", "AudioComponents": [unit]]
-        #expect(RaumMix.matches(info: info, digest: RaumMix.build))
-        #expect(!RaumMix.matches(info: info, digest: "different"))
+        #expect(RaumMix.matches(info: info, digest: RaumMix.build, registeredVersion: 66311))
+        #expect(!RaumMix.matches(info: info, digest: "different", registeredVersion: 66311))
+        #expect(!RaumMix.matches(info: info, digest: RaumMix.build, registeredVersion: nil))
+        #expect(!RaumMix.matches(info: info, digest: RaumMix.build, registeredVersion: 66312))
         var changed = info
         changed["CFBundleVersion"] = "1.3.8"
-        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build))
+        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build, registeredVersion: 66311))
         changed = info
         changed["AudioComponents"] = [unit, unit]
-        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build))
+        #expect(!RaumMix.matches(info: changed, digest: RaumMix.build, registeredVersion: 66311))
     }
 
     @Test func inactiveColonLabelsRemainRefused() throws {
@@ -1572,6 +1691,18 @@ struct RaumMixTests {
         f.builder.setAttribute(f.builder.element(90245), "AXValue", 5000)
         f.builder.setAttribute(f.builder.element(90243), "AXValueDescription", "50.0 %")
         #expect(sample(f) == nil)
+    }
+
+    @Test func unchangedMixVerifiesWithoutCallingSetter() throws {
+        let f = fixture()
+        let before = try #require(sample(f))
+        var calls = 0
+        let outcome = RaumMix.apply(before, percent: 50, current: { true }, set: { _, _ in
+            calls += 1
+            return true
+        }, read: { sample(f) })
+        #expect(outcome == .verified(attempted: false))
+        #expect(calls == 0)
     }
 
     @Test func repeatRestoreAndNoOpUseOnlyRawSlider() throws {

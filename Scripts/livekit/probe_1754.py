@@ -36,14 +36,12 @@ def cold(s, live):
     require(not s.own and not s.windows() and not s.policy and not s.output and not s.collection
             and live.read_document_count() == 0, "unsafe_restart")
     import live_revisions
-    from AppKit import NSRunningApplication
     from Scripts.verify.live import cfbridge
     from Scripts.score_rebuild import logic
     logic.check_lock()
     old = s.pid
-    live_revisions.restart()
+    app = live_revisions.restart()
     logic.check_lock()
-    app = logic.one(NSRunningApplication.runningApplicationsWithBundleIdentifier_("com.apple.logic10"), "Logic")
     pid = app.processIdentifier()
     require(pid != old and live.read_document_count() == 0, "unsafe_restart")
     logic.preflight(pid)
@@ -52,6 +50,8 @@ def cold(s, live):
 
 
 def bind(s, live, folder, hashes, passed, source, aligned, plan, headers, markers, capture=None):
+    s.probe_point = "mislabeled-load-rejected"
+    s.trace("bind deliberately mislabeled samples")
     home = s.root
     score = s.score
     s.meta["clock"] = dict(tempi=score.clock.tempi, bars=len(score.clock.tempi),
@@ -71,11 +71,16 @@ def bind(s, live, folder, hashes, passed, source, aligned, plan, headers, marker
     else:
         raise Refuse("wrong_voice_accepted")
     passed.add("mislabeled-load-rejected")
+    s.probe_point = "collected-samples"
+    s.trace("collect and verify generated samples")
     s.root = private_dir(home/"Binding")
     s.instruments, s.hashes = unattended.load_banks(folder, score, hashes)
     bound = s.root/"Bound.logicx"
     primary, levels, initial = project.bind_copy(s, source, bound, aligned, plan, headers, hashes)
     passed.add("collected-samples")
+    s.probe_point = "detached-score-markers-strips"
+    bound_copy = project.OpenCopy(s, bound)
+    s.trace("cold reopen with staging detached", project=str(bound))
     with unattended.detached(folder), unattended.detached(bad):
         cold(s, live)
         project.reopen(s, bound)
@@ -86,10 +91,12 @@ def bind(s, live, folder, hashes, passed, source, aligned, plan, headers, marker
         if primary != reopened:
             raise ValueError("export_changed " + wire_difference(primary, reopened))
         passed.add("detached-score-markers-strips")
+        s.probe_point = "cold-oscillators"
         if capture:
             s.close()
-            capture(s, live, folder, hashes, passed, primary, levels, markers, initial)
+            capture(s, live, folder, hashes, passed, primary, levels, markers, initial, bound_copy)
         else:
+            s.trace("capture isolated oscillator diagnostics")
             frames = round(score.clock.starts[-1]*44100)
             targets = {name: dict(range=[0, frames], tracks=[
                 dict(id=r, mute=title != name) for r, title in s.titles.items()]) for name in ("Split", "Center")}
@@ -97,8 +104,11 @@ def bind(s, live, folder, hashes, passed, source, aligned, plan, headers, marker
             put_json(folder/"measurements.json", diagnostics(s.root))
             s.close()
         passed.add("cold-oscillators")
+    s.probe_point = "package-preservation"
+    s.trace("compare saved music and packaged samples")
+    bound_copy.check()
     final = proof.package(bound, score, hashes)
-    require(initial == final, "package_changed")
+    require(initial["mediaDigest"] == final["mediaDigest"], "samples_changed")
     passed.add("package-preservation")
 
 

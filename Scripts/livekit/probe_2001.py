@@ -3,11 +3,13 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import json
+import re
 from pathlib import Path
 import shutil
 import signal
 import subprocess
 import time
+import threading
 import traceback
 
 from recipe_runner import FIXTURE, Live
@@ -82,6 +84,8 @@ def run(measure, *points, live=Live):
                             it.server.kill()
                             it.server.wait(5)
                 finally:
+                    if getattr(it, "export_pending", False) is True:
+                        raise RuntimeError("export or panel unresolved, kept fixture " + str(it.copy))
                     it.osa(f"close (every document whose path is {json.dumps(str(it.copy))}) saving no")
                     if it.osa("get count of documents") != "0":
                         raise RuntimeError("could not confirm project closure")
@@ -105,7 +109,7 @@ def run(measure, *points, live=Live):
     raise SystemExit(int(passed != len(points)))
 
 
-def safe_cancel(it, logic, baseline, panel, sheet, field, allowed):
+def safe_cancel(it, logic, baseline, panel, sheet, field, allowed, panel_id="save-panel"):
     # LB-144. Any additional window, unreadable modal state or foreign
     # sheet forbids pressing Save's Cancel, even in disposable projects.
     def refuse(reason):
@@ -139,7 +143,7 @@ def safe_cancel(it, logic, baseline, panel, sheet, field, allowed):
             if (w not in baseline or sheets or it.get(w, "AXModal") != 0
                     or it.get(w, "AXSubrole") not in ("AXStandardWindow", "AXFloatingWindow")):
                 return refuse("additional or unverified window")
-        elif it.get(w, "AXIdentifier") != "save-panel" or sheets != ([] if sheet is None else [sheet]):
+        elif it.get(w, "AXIdentifier") != panel_id or sheets != ([] if sheet is None else [sheet]):
             return refuse("panel or sheet changed")
 
     # Save may omit AXCancelButton while Go to Folder is attached.
@@ -209,142 +213,222 @@ def panel_gone(panels):
     return False
 
 
+def valid_bounce(target):
+    if not target.is_file():
+        return False
+    with target.open("rb") as audio:
+        header = audio.read(12)
+    if header[:4] != b"RIFF" or header[8:] != b"WAVE":
+        return False
+    info = subprocess.run(["afinfo", str(target)], capture_output=True, text=True, timeout=10)
+    duration = re.search(r"estimated duration: ([0-9.]+)", info.stdout)
+    # R11: one bar of 4/4 at 120 bpm. Allow encoder padding.
+    return bool(info.returncode == 0 and duration and abs(float(duration.group(1)) - 2) < .1
+                and "48000 Hz" in info.stdout)
+
+
+# A bounce takes 2.3 s now, less than this probe needs to see which panel is open. So the disturbance comes at
+# fixed moments, spread over the whole bounce, and every answer has to be right whatever stage it met.
+CANCEL_AT = [round(.1 + .2 * i, 1) for i in range(11)]
+AWAY_AT = [.2, .5, .8]
+cases = ["front", "between", "unresolved_panel", *(f"away@{t}" for t in AWAY_AT), *(f"cancel@{t}" for t in CANCEL_AT)]
+points = ["front", "between", "unresolved_panel", "away", "cancel_stops", "cancel_is_harmless"]
+
+
+def withheld(reply, attached):
+    # The sheet is seen itself, or by the confirm button that it switches off.
+    named = reply.get("failure_stage") == "unexpected_sheet" or (
+        reply.get("failure_stage") == "confirm_button_off" and "sheet was left open" in reply.get("hint", ""))
+    return (attached and reply.get("state") == "C" and named
+            and reply.get("safe_to_retry") is False and reply.get("write_attempted") is False)
+
+
 def bounce(it, check):
-    for conflict in (False, True):
-        attempt(it, check, conflict)
-
-
-def attempt(it, check, conflict):
-    """Take focus during Go to Folder, logging only key codes delivered to this app."""
+    from measure_2001_submit import open_outputs
     K = it.AppKit
     app = K.NSApplication.sharedApplication()
     app.setActivationPolicy_(K.NSApplicationActivationPolicyRegular)
-    if not conflict:
-        app.finishLaunching()
-    window = K.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-        ((100, 100), (360, 100)), K.NSWindowStyleMaskTitled, K.NSBackingStoreBuffered, False)
-    window.setTitle_("Bounce focus probe")
-    window.setReleasedWhenClosed_(False)
+    app.finishLaunching()
     logic = it.app()
-    keys = []
-
-    def panels():
-        windows = it.get(logic, "AXWindows")
-        if not windows:
-            raise RuntimeError("Logic windows unreadable")
-        return [w for w in windows if it.get(w, "AXIdentifier") == "save-panel"]
-
-    def sheets(panel):
-        children = it.get(panel, "AXChildren")
-        if children is None:
-            raise RuntimeError("unreadable panel")
-        return [it.get(c, "AXIdentifier") for c in children if it.get(c, "AXRole") == "AXSheet"]
-
-    def pump():
-        event = app.nextEventMatchingMask_untilDate_inMode_dequeue_(
-            K.NSEventMaskAny, K.NSDate.dateWithTimeIntervalSinceNow_(.005), K.NSDefaultRunLoopMode, True)
-        if event:
-            if event.type() == K.NSEventTypeKeyDown:
-                keys.append(event.keyCode())
-            else:
-                app.sendEvent_(event)
-
-    it.bring(it.L.LOGIC_BUNDLE)
-    if panels():
-        raise RuntimeError("unexpected save panel")
-    baseline = list(it.get(logic, "AXWindows") or [])
-    if not baseline:
-        raise RuntimeError("no window baseline")
-    owned = sheet = field = None
-    edited = False
-    first_field = None
-    readings = []
-    changes = []
-    active = False
-    dest = it.out / ("conflict" if conflict else "bounces")
-    alternate = str(it.out) + "/"
-    dest.mkdir()
-    try:
-        with ThreadPoolExecutor(1) as pool:
-            call = pool.submit(it.call, "project.bounce", dict(path=str(it.copy), output_dir=str(dest), filename="Focus",
-                               file_type="wav", bit_depth="24", sample_rate=48000, range="project"))
-            while not call.done():
-                if owned is None:
-                    for panel in panels():
-                        if "GoToWindow" in sheets(panel):
-                            if panel in baseline:
-                                raise RuntimeError("pre-existing panel")
-                            sheet, = [c for c in it.ax.children(panel) if it.get(c, "AXRole") == "AXSheet"]
-                            owned = panel
-                            window.makeKeyAndOrderFront_(None)
-                            app.activateIgnoringOtherApps_(True)
-                            break
-                if sheet is not None and not edited:
-                    field = editor(it, sheet)
-                    if field is not None:
-                        if first_field is None:
-                            first_field = field
-                        reading = (field == first_field, it.get(field, "AXValue"))
-                        if not readings or readings[-1] != reading:
-                            readings.append(reading)
-                            changes.append(dict(at=time.monotonic(), active=app.isActive(),
-                                                frontmost=it.get(logic, "AXFrontmost"),
-                                                focused=it.get(field, "AXFocused"), value=reading[1]))
-                    if conflict and field is not None and it.get(field, "AXValue") == str(dest) + "/":
-                        edited = it.ax.set(field, "AXValue", alternate) == 0
-                pump()
-                if owned is not None and not active and app.isActive() and window.isKeyWindow():
-                    active = "GoToWindow" in sheets(owned) and not call.done()
-            reply, _ = call.result()
-            end = time.monotonic() + .5
-            while time.monotonic() < end:
-                pump()
-        left = [sheets(p) for p in panels()]
-        if owned is not None and it.get(owned, "AXRole") == "AXWindow" and owned not in panels():
-            raise RuntimeError("owned panel still readable outside the window list")
-        stage = reply.get("failure_stage")
-        retry = reply.get("safe_to_retry")
-        evidence = dict(active=active, keys=keys, returns=keys.count(36), escapes=keys.count(53),
-                        changes=changes, remaining_panels=left, stage=stage, retry=retry, files=list(dest.iterdir()))
-        if left:
-            current = editor(it, sheet) if sheet is not None else None
-            evidence.update(buttons=[(it.get(c, "AXIdentifier"), it.get(c, "AXTitle"), it.get(c, "AXEnabled"))
-                                     for c, _ in it.ax.walk(owned, 5) if it.get(c, "AXRole") == "AXButton"] if owned else [],
-                            readings=readings, same_sheet=owned in panels() and sheet in it.ax.children(owned),
-                            same_field=current == first_field, expected=str(dest) + "/",
-                            actual=it.get(current, "AXValue") if current is not None else None,
-                            hint=reply.get("hint"))
-        it.note(observed=evidence, conflict=conflict, edited=edited)
-        if conflict:
-            remains = (active and edited and not keys and not evidence["files"] and panels() == [owned]
-                       and left == [["GoToWindow"]] and sheet in it.ax.children(owned)
-                       and editor(it, sheet) == field and it.get(field, "AXValue") == alternate)
-            check("edited_sheet_preserved", remains and "left open" in reply.get("hint", ""), evidence)
-            check("retry_with_panel_open", remains and reply.get("state") == "C" and retry is False, evidence)
-            return
-        check("front_during_sheet", active, evidence)
-        check("no_foreign_keys", active and not keys, evidence)
-        check("refusal", active and stage == "folder_key_withheld" and reply.get("state") == "C"
-              and not evidence["files"], evidence)
-        check("retry_withheld", active and retry is False, evidence)
-        check("panel_closed", active and not left, evidence)
-    finally:
-        window.close()
+    read = open_outputs(it.L.logic_pid(), "LPM-")
+    remembered = set()
+    outcomes = {"away": [], "cancel": []}
+    todo, tries = list(cases), {}
+    while todo:
+        case = todo.pop(0)
+        kind, _, moment = case.partition("@")
+        tries[case] = tries.get(case, 0) + 1
         it.bring(it.L.LOGIC_BUNDLE)
-        if owned is not None and owned in panels():
-            allowed = [alternate] if edited else [str(dest) + "/"]
-            # The probe owns this disposable project and logged the exact
-            # transition while its own key window was active.
-            if (not conflict and active and not keys and field == first_field
-                    and readings[-2:] == [(True, str(dest) + "/"), (True, "")]
-                    and changes[-1]["active"] and changes[-1]["frontmost"] == 0):
-                allowed.append("")
-            if field is None or not safe_cancel(it, logic, baseline, owned, sheet, field, allowed):
-                raise RuntimeError("no safe Cancel after complete window census")
-            if not panel_gone(panels):
-                raise RuntimeError("panel still open after probe cleanup")
+        it.ready()
+        if it.dialog_window() is not None or read():
+            raise RuntimeError("unexpected dialog or ongoing export")
+        baseline = list(it.get(logic, "AXWindows") or [])
+        if not baseline:
+            raise RuntimeError("unreadable window baseline")
+        dest = it.out / (case if tries[case] == 1 else f"{case}-{tries[case]}")
+        dest.mkdir()
+        target = dest / "Focus.wav"
+        logger = K.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            ((100, 100), (360, 100)), K.NSWindowStyleMaskTitled, K.NSBackingStoreBuffered, False)
+        logger.setTitle_("Bounce focus probe")
+        logger.setReleasedWhenClosed_(False)
+        keys = []
+        seen = set()
+        inventories = {folder: set(folder.iterdir()) for folder in remembered}
+        opened, closed, stop = threading.Event(), threading.Event(), threading.Event()
+
+        def watch():
+            while not stop.is_set():
+                paths = read()
+                for path in paths:
+                    if path.parent not in inventories:
+                        inventories[path.parent] = set(path.parent.iterdir()) - set(paths)
+                    seen.add(path)
+                    opened.set()
+                if seen and not paths:
+                    closed.set()
+                stop.wait(.01)
+
+        def pump():
+            event = app.nextEventMatchingMask_untilDate_inMode_dequeue_(
+                K.NSEventMaskAny, K.NSDate.dateWithTimeIntervalSinceNow_(.003), K.NSDefaultRunLoopMode, True)
+            if event:
+                if event.type() in (K.NSEventTypeKeyDown, K.NSEventTypeKeyUp):
+                    keys.append(event.keyCode())
+                else:
+                    app.sendEvent_(event)
+
+        params = dict(path=str(it.copy), output_dir=str(dest), filename="Focus", file_type="wav",
+                      bit_depth="24", sample_rate=48000, range="project", timeout_seconds=45)
+        response = None
+        sent = active = sheet = False
+        name = None
+        panel = challenge = field = None
+        try:
+            with ThreadPoolExecutor(2) as pool:
+                watcher = pool.submit(watch)
+                try:
+                    start, front = time.monotonic(), it.front()
+                    it.export_pending = True
+                    request = it.submit("tools/call", {"name": "logic_project", "arguments": {
+                        "command": "bounce", "params": params}})
+                    response = pool.submit(it.receive, request, 65)
+                    while not response.done():
+                        pump()
+                        if kind == "away" and time.monotonic() - start >= float(moment) and not logger.isVisible():
+                            logger.makeKeyAndOrderFront_(None)
+                            app.activateIgnoringOtherApps_(True)
+                        if kind == "away" and logger.isVisible() and app.isActive():
+                            active = True
+                        windows = it.get(logic, "AXWindows")
+                        if not windows:
+                            continue
+                        new = [w for w in windows if w not in baseline]
+                        stage = None
+                        if len(new) == 1 and it.get(new[0], "AXIdentifier") == "save-panel":
+                            panel = new[0]
+                            sheet |= any(it.get(c, "AXRole") == "AXSheet" for c in it.ax.children(panel))
+                            controls = [e for e, _ in it.ax.walk(panel, 2)
+                                        if it.get(e, "AXIdentifier") == "saveAsNameTextField"]
+                            if len(controls) == 1:
+                                if case == "unresolved_panel" and challenge is None and not sheet:
+                                    if it.ax.set(controls[0], "AXSelectedText", "/"):
+                                        raise RuntimeError("could not attach probe sheet")
+                                    for _ in range(40):
+                                        attached = [c for c in it.ax.children(panel) if it.get(c, "AXRole") == "AXSheet"]
+                                        if len(attached) == 1 and it.get(attached[0], "AXIdentifier") == "GoToWindow":
+                                            challenge = attached[0]
+                                            field = editor(it, challenge)
+                                            break
+                                        time.sleep(.05)
+                                    if field is None:
+                                        raise RuntimeError("probe sheet editor unavailable")
+                                value = it.get(controls[0], "AXValue") or ""
+                                if re.fullmatch(r"LPM-[0-9A-Fa-f-]{32,36}", value):
+                                    name = value
+                                stage = "named" if name else "panel"
+                            if (case, stage) in (("between", "named"),) and not logger.isVisible():
+                                logger.makeKeyAndOrderFront_(None)
+                                app.activateIgnoringOtherApps_(True)
+                            if app.isActive() and logger.isKeyWindow() and it.get(logic, "AXFrontmost") == 0:
+                                active |= panel in (it.get(logic, "AXWindows") or [])
+                        elif len(new) == 1 and panel is None and it.copy.stem in (it.get(new[0], "AXTitle") or ""):
+                            stage = "settings"
+                        if opened.is_set():
+                            stage = "closed" if closed.is_set() else "render"
+                        if kind == "cancel" and time.monotonic() - start >= float(moment) and not sent and not response.done():
+                            it.server.stdin.write(json.dumps({"jsonrpc": "2.0", "method": "notifications/cancelled",
+                                "params": {"requestId": request, "reason": case}}) + "\n")
+                            it.server.stdin.flush()
+                            sent = True
+                    message = response.result()
+                    reply, refused = it.record_reply("project.bounce", params, front, start, message.get("result", {}))
+                    end = time.monotonic() + (5 if sent else .5)
+                    while time.monotonic() < end:
+                        pump()
+                finally:
+                    stop.set()
+                    watcher.result()
+            remembered.update(inventories)
+            left = [str(p) for folder, old in inventories.items() for p in set(folder.iterdir()) - old]
+            files = list(dest.iterdir())
+            valid = target in files and valid_bounce(target)
+            if not sent:
+                valid &= files == [target]
+            clean = not left and not keys and not sheet and not read() and it.dialog_window() is None
+            measured = len(seen) == 1 and any(p.stem == name for p in seen)
+            if case == "unresolved_panel":
+                attached = (challenge is not None and panel in (it.get(logic, "AXWindows") or [])
+                            and challenge in it.ax.children(panel) and editor(it, challenge) == field)
+                ok = withheld(reply, attached) and not files and not seen and not keys
+            elif kind == "cancel":
+                acknowledged = (message.get("error", {}).get("code") == -32800
+                                or "cancel" in str(reply.get("failure_stage") or reply.get("error")).lower())
+                stopped = sent and acknowledged and clean and not seen and not files
+                # The name stands in the Save panel for a moment only. This probe can miss it; the server can't be wrong for that.
+                whole = measured or (name is None and len(seen) == 1)
+                finished = clean and whole and valid and not refused and reply.get("state") == "A"
+                # Once Logic writes, the answer is either the whole file or that it was cancelled and nothing is left.
+                gone = sent and acknowledged and clean and (valid or not files) and not any(p != target for p in files)
+                ok = stopped or finished or gone
+                outcomes["cancel"].append((moment, "stopped" if stopped else "finished" if finished else "gone" if gone else "WRONG"))
+            elif kind == "away":
+                finished = clean and measured and valid and not refused and reply.get("state") == "A"
+                refused_safely = clean and refused and not seen and not files and reply.get("write_attempted") is False
+                ok = active and (finished or refused_safely)
+                outcomes["away"].append((moment, "finished" if finished else "refused" if refused_safely else "WRONG", active))
+            else:
+                ok = (clean and measured and valid and not refused and reply.get("state") == "A"
+                      and (active if case != "front" else it.front() == it.L.LOGIC_BUNDLE))
+            evidence = dict(case=case, name=name, sources=list(map(str, seen)), extra=left, keys=keys, active=active,
+                            cancelled=sent, files=list(map(str, files)), valid=valid, sheet=sheet, reply=message)
+            it.note(**evidence)
+            missed = case == "between" and not active
+            if missed and not ok and valid and clean and tries[case] < 6:
+                todo.insert(0, case)
+            elif kind == case:
+                check(case, ok, evidence)
+            elif not ok:
+                it.note(wrong=case)
+        finally:
+            logger.close()
+            it.bring(it.L.LOGIC_BUNDLE)
+            if panel is not None and panel in (it.get(logic, "AXWindows") or []):
+                if not safe_cancel(it, logic, baseline, panel, challenge, field, ["/", ""]):
+                    raise RuntimeError("could not safely cancel owned Save panel")
+                if not panel_gone(lambda: [w for w in it.get(logic, "AXWindows") or [] if w == panel]):
+                    raise RuntimeError("Save panel did not close")
+            if read() or it.dialog_window() is not None:
+                raise RuntimeError("render or panel still present")
+            if response is None or not response.done() or response.exception() is not None:
+                raise RuntimeError("export response unresolved")
+            it.export_pending = False
+    away, cancel = outcomes["away"], outcomes["cancel"]
+    it.note(outcomes=outcomes)
+    check("away", len(away) == len(AWAY_AT) and all(a[1] != "WRONG" and a[2] for a in away), away)
+    check("cancel_stops", sum(c[1] == "stopped" for c in cancel) >= 3, cancel)
+    check("cancel_is_harmless", len(cancel) == len(CANCEL_AT) and all(c[1] != "WRONG" for c in cancel), cancel)
 
 
 if __name__ == "__main__":
-    run(bounce, "front_during_sheet", "no_foreign_keys", "refusal", "retry_withheld", "panel_closed",
-        "edited_sheet_preserved", "retry_with_panel_open")
+    run(bounce, *points)

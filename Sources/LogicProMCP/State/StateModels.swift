@@ -230,7 +230,11 @@ struct ChannelStripState: Sendable, Codable {
     /// this is occupancy and not a send list, and `sends` above stays absent.
     var sendSlots: [SendSlotObservation]?
     // Request-only physical evidence, never inferred from decoded send slots.
+    var assignedSendControls: [AXLogicProElements.AssignedSendMenuControl] = []
     var sendEvidence: AccessibilityChannel.SendEvidence? = nil
+    /// Levels of a strip with several Sends, by ordinal, each read from the knob on that Send's row. Published with
+    /// `send_slots`; the slots themselves stay without them, because strips are compared by those.
+    var sendRowLevels: [Int: SendSlotObservation] = [:]
     var input: String?
     /// The existing input-slot reader's result. Nil means not read (including legacy/MCU data),
     /// not absence. A source is the slot's display bytes, never a bus/port/aux identity.
@@ -267,6 +271,22 @@ struct ChannelStripState: Sendable, Codable {
 }
 
 /// Optional own-strip fixed label, not a bus number, track identity or namespace census.
+extension ChannelStripState {
+    func addingRowLevel(to slot: SendSlotObservation) -> SendSlotObservation {
+        guard slot.levelRaw == nil, slot.levelDescription == nil, let level = sendRowLevels[slot.ordinal] else { return slot }
+        var slot = slot
+        slot.levelRaw = level.levelRaw
+        slot.levelDescription = level.levelDescription
+        return slot
+    }
+
+    var withRowLevels: Self {
+        var strip = self
+        strip.sendSlots = sendSlots?.map(addingRowLevel)
+        return strip
+    }
+}
+
 struct StripTypeLabelObservation: Sendable, Codable, Equatable {
     let label: String
     let source: String

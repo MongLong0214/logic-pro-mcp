@@ -88,7 +88,7 @@ private let noActivation = ProcessUtils.Runtime(
     #expect(obj["hint"] != nil)
 }
 
-@Test func testTrackSelectReturnsStateBReadbackMismatchOnMismatch() async {
+@Test func testTrackSelectFailsWhenAnotherTrackRemainsSelected() async {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(720)
     let window = builder.element(721)
@@ -117,12 +117,11 @@ private let noActivation = ProcessUtils.Runtime(
     let channel = AccessibilityChannel(runtime: runtime)
 
     let result = await channel.execute(operation: "track.select", params: ["index": "1"])
-    #expect(result.isSuccess, "mismatch is State B (success:true, verified:false)")
+    #expect(!result.isSuccess)
     let obj = decodeJSON(result.message)
-    #expect(!((obj["verified"] as? Bool)!))
-    // v3.1.0 (Ralph-2 / P2-2) — mismatch is readback_mismatch, not
-    // retry_exhausted. The latter is reserved for selectionMetadataUnavailable.
-    #expect(obj["reason"] as? String == "readback_mismatch")
+    #expect(obj["state"] as? String == "C")
+    #expect(obj["error"] as? String == "readback_mismatch")
+    #expect(obj["selected"] == nil)
     #expect(obj["requested"] as? Int == 1)
     #expect(obj["observed"] as? Int == 0)
 }
@@ -133,6 +132,26 @@ private let noActivation = ProcessUtils.Runtime(
 // transport bar doesn't expose numeric locator fields we must fail closed with
 // a structured State C payload instead of letting the router wrap a free-form
 // string in `channels_exhausted`.
+
+@Test func unsupportedCycleRangeIsNotOfferedOrActuated() throws {
+    let description = try #require(TransportDispatcher.tool.description)
+    let commands = try #require(description.components(separatedBy: ". Params:").first)
+    #expect(!commands.contains("set_cycle_range"))
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(737)
+    let runtime = AccessibilityChannel.Runtime.axBacked(
+        logicRuntime: builder.makeLogicRuntime(appElement: app),
+        runCycleRangeFallback: { _, _ in
+            Issue.record("Unsupported command attempted Set Locators")
+            return true
+        }
+    )
+    let result = runtime.setCycleRange(["start": "1", "end": "5"])
+    let body = decodeJSON(result.message)
+    #expect(!result.isSuccess)
+    #expect(body["error"] as? String == "not_implemented")
+    #expect(!(try #require(body["write_attempted"] as? Bool)))
+}
 
 @Test func testSetCycleRangeReturnsErrorWhenNoTransportFields() throws {
     let builder = FakeAXRuntimeBuilder()

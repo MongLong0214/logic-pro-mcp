@@ -82,7 +82,7 @@ actor OSCChannel: Channel {
         /// Catalog facts for a plug-in parameter OSC can read back: display unit and tolerance.
         var parameterSpec: @Sendable (_ pluginID: String, _ paramKey: String) -> ParameterSpec? = OSCChannel.catalogParameterSpec
         /// How many Logic Pro processes run, and the version of the one when there is exactly one.
-        var logicInstances: @Sendable () -> (count: Int, version: String?) = { (1, "13.0") }
+        var logicInstances: @Sendable () -> (count: Int, version: String?) = { (1, LogicProSupport.latestValidatedLogicVersion) }
         /// A cached echo older than this is not evidence for a read unless Logic sent it during the
         /// read or de-duplicated it on a page it just pushed.
         var echoMaxAgeMs: Int = 5_000
@@ -357,7 +357,13 @@ actor OSCChannel: Channel {
         }
         let editorClosed = await closeOpenedEditors()
         if result.isSuccess, !readOnly {
-            return .success(Self.merging(["editor_window_restored": editorClosed], into: result.message))
+            var facts: [String: Any] = ["editor_window_restored": editorClosed]
+            // A write leaves its target's track selected, like the same write through accessibility, which says so.
+            if surfaceTrackMoved, let before = arrangeBefore, let after = await readArrange(),
+               before.names == after.names, before.selected != after.selected {
+                facts["observed_track_selection"] = ["before": before.selected, "after": after.selected]
+            }
+            return .success(Self.merging(facts, into: result.message))
         }
         if readOnly, result.isSuccess, !undo.isEmpty || originTrackNumber != nil || !editorClosed {
             // A read hands Logic back as it found it even when it succeeds.
@@ -1214,15 +1220,18 @@ actor OSCChannel: Channel {
 
     /// Makes Logic send the shown parameter page again, whole: focusing an empty insert slot blanks
     /// every name and value, and the plug-in comes back on the page it was left on (LB-57). False
-    /// when the strip has no empty slot or Logic did not answer.
+    /// when the strip has no empty slot or Logic did not answer. Logic sends the name of a slot only when it
+    /// changes, so an empty slot may never have been reported (LB-211): such a one is tried when none is known
+    /// to be empty, and the blank page that must follow is the proof.
     func refreshPage() async -> Bool {
         guard let insert = focusedInsert, let name = await latestText("/3/pluginname") else { return false }
         let page = await latestNumber("/3/page#")
-        var empty: Int?
-        for slot in 0..<Self.insertSlotCount where slot != insert && empty == nil {
-            if await link.latest("/3/insertname\(slot + 1)") != nil, await latestText("/3/insertname\(slot + 1)") == nil { empty = slot }
+        var known: Int?, unreported: Int?
+        for slot in 0..<Self.insertSlotCount where slot != insert && known == nil {
+            if await link.latest("/3/insertname\(slot + 1)") == nil { unreported = unreported ?? slot }
+            else if await latestText("/3/insertname\(slot + 1)") == nil { known = slot }
         }
-        guard let empty else { return false }
+        guard let empty = known ?? unreported else { return false }
         focusPressed = true
         guard await press(Self.insertEditAddress(empty), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3, mustMove: true) != nil
         else { return false }
@@ -1558,7 +1567,7 @@ actor OSCChannel: Channel {
             return refuse(operation, "\(logic.count) Logic Pro processes are running; the surface cannot prove which one it drives")
         }
         guard Self.supportsLogicVersion(logic.version) else {
-            return refuse(operation, "Logic Pro \(logic.version ?? "of unknown version") is not 13.x; the surface address map is for Logic 13")
+            return refuse(operation, "The OSC address map is verified only on Logic Pro 13. Sending to an unverified address could toggle another control. Detected version is \(logic.version ?? "unknown").")
         }
         // The Accessibility channel reports these refusals in their canonical form.
         if write, params["mode"] != "duplicate_applyback" { return refuse(operation, "mode not proved for OSC") }
@@ -1576,7 +1585,7 @@ actor OSCChannel: Channel {
     }
 
     static func supportsLogicVersion(_ version: String?) -> Bool {
-        version?.split(separator: ".").first == "13"
+        LogicProSupport.major(version) == 13
     }
 
     /// Logic Pro processes alive in the kernel table, by every known bundle ID.
@@ -1880,8 +1889,9 @@ actor OSCChannel: Channel {
     /// `mustMove`: the press is known to change what Logic shows, so it is waited for longer.
     ///
     /// Logic drops its surface page when it comes to the front and ignores presses until a page is
-    /// sent again; an ignored press never lands later (LB-50). A press that had to move, or any
-    /// press after such a switch, is therefore repeated once after sending the page.
+    /// sent again; an ignored press never lands later (LB-50). A press that had to move, any press after
+    /// such a switch, and a parameter page step are therefore repeated once after sending the page: 13.0.1
+    /// ignored one page step while Logic stayed in front (#955), and a step past the last page moves nothing.
     func press(_ address: String, onPage: Int, waitingFor: String, readOnPage: Int,
                mustMove: Bool = false) async -> UInt64? {
         await showPage(onPage)
@@ -1892,7 +1902,7 @@ actor OSCChannel: Channel {
             : waitingFor == "/3/page#" ? writeAnswerMs : host.echoTimeoutMs
         var (answered, pressedAt) = await pressOnce(address, onPage: onPage, waitingFor: waitingFor, readOnPage: readOnPage,
                                                     after: mark, timeoutMs: echoWait)
-        if !answered, mustMove || (!logicWasFrontAtPage && logicIsFront()) {
+        if !answered, mustMove || waitingFor == "/3/page#" || (!logicWasFrontAtPage && logicIsFront()) {
             await showPage(onPage, force: true)
             // Whatever the page brought in belongs to the first press: it had landed after all.
             answered = (await link.latest(waitingFor)?.sequence ?? 0) > mark

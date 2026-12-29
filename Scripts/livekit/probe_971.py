@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Run under LIVE.lock with Logic stopped and no documents open."""
+import queue
 import time
 import uuid
 
-from session_fixture import select_track
+from session_fixture import rail_access, select_track, wait_for
 
-from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, replay, run
+from probe_967 import LIFECYCLE, approval, call, inspect, lifecycle, observe, owned, project_reference, replay, reply_summary, restored_baseline, run, same_population
 
 
 def repair(it, check, info):
@@ -66,7 +67,7 @@ def wrong_route(it, check, info):
     row = before["strips"][source]
     if before["selected"] != [index] or row["name"] != goal["track"] or row["output"] != goal["actual"]:
         raise RuntimeError("wrong route is not coupled to the selected track")
-    report, policy = inspect(it)
+    report, policy = inspect(it, "whole_project")
     policy["outputs"] = [dict(target="source", output=goal["expected"])]
     params = approval(call(it, "project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy)))
     expected = list(before["strips"])
@@ -77,7 +78,41 @@ def wrong_route(it, check, info):
         else:
             call(it, "project.apply_session_repair", params)
         after = observe(it)
-        check(point, after == dict(before, strips=expected), after["strips"])
+        check(point, same_population(dict(before, strips=expected), after, changed={source}), after["strips"])
+
+
+def tracks_group(it, window):
+    # The product's own way (AccessibilityChannel+EditCommands.tracksAreaGroup).
+    above = it.get(it.content_area(window), "AXParent")
+    for _ in range(6):
+        if above is None or it.get(above, "AXRole") == "AXGroup":
+            break
+        above = it.get(above, "AXParent")
+    if above is None or it.get(above, "AXRole") != "AXGroup":
+        raise RuntimeError("Tracks group missing")
+    return above
+
+
+def focus_tracks_area(it, baseline):
+    # A click on a header leaves the focus in a text field, and a final view
+    # change accepts only a group or a list. LB-114: AXFocused on the group
+    # "Tracks" takes the focus from the Mixer and reads back as itself.
+    window = owned(it)
+    group = tracks_group(it, window)
+    if it.front() != it.L.LOGIC_BUNDLE or it.get(it.app(), "AXMainWindow") != window:
+        raise RuntimeError("Flat lost foreground window before the focus change")
+    status = it.ax.set(group, "AXFocused", True)
+    try:
+        wait_for(lambda: it.get(it.app(), "AXFocusedUIElement") == group, "Tracks area focus")
+    finally:
+        focus = it.get(it.app(), "AXFocusedUIElement")
+        parent = it.get(focus, "AXParent") if focus is not None else None
+        seen = {k: it.get(focus, k) for k in ("AXRole", "AXDescription", "AXValue")} if focus is not None else None
+        it.note(tracks_focus=dict(status=status, landed=focus == group, focus=str(seen),
+                                  parent=it.get(parent, "AXRole") if parent is not None else None))
+        print("DIAG Tracks focus", status, focus == group, seen, flush=True)
+    if observe(it) != baseline:
+        raise RuntimeError("Flat focus preparation changed selection or Mixer")
 
 
 def presentation(it, check, info):
@@ -93,19 +128,30 @@ def presentation(it, check, info):
             raise RuntimeError("hidden view unreadable")
         return bool(value)
 
-    if not shown():
-        it.press_menu(["trackMenuBar", "toggleHideViewMenuItem"])
-        time.sleep(.5)
-    names = it.read_tracks()
-    if not shown() or names != info["flat_names"] or not all(names) or len(set(names)) != len(names):
-        raise RuntimeError("flat unique-name fixture required")
+    with rail_access(it):
+        if not shown():
+            it.press_menu(["trackMenuBar", "toggleHideViewMenuItem"])
+            wait_for(shown, "hidden track view")
+        names = it.read_tracks()
+        if not shown() or names != info["flat_names"] or not all(names) or len(set(names)) != len(names):
+            raise RuntimeError("flat unique-name fixture required")
     expected = sorted(names, key=str.casefold)
     if names == expected:
         raise RuntimeError("sort needs a nontrivial permutation")
 
-    def plan(view=None):
-        report = call(it, "project.inspect_session", dict(domains=["tracks"], scope="whole_project",
-                      allow_ui_navigation=True))
+    def plan(view=None, prepare_focus=False):
+        owned(it)
+        request = dict(domains=["tracks"], scope="whole_project", allow_ui_navigation=True)
+        report = call(it, "project.inspect_session", request)
+        if report["tracks"].get("next_step") == "Save the project.":
+            # A sort leaves the order unsaved, and only the saved order proves the end of
+            # the list. The server names the step and may not save by itself (#971), so the
+            # operator does it, once, on the private copy.
+            saved = call(it, "project.save", dict(path=str(it.copy)))
+            if saved.get("verified") is not True or saved.get("unsaved_changes") is not False:
+                raise RuntimeError(f"private copy not saved: {saved}")
+            report = call(it, "project.inspect_session", request)
+        reference = project_reference(report)
         rows = report["tracks"]["rows"]
         if [r["name"] for r in rows] != it.read_tracks() or len(rows) != len(expected):
             raise RuntimeError("inspection does not match the complete rail")
@@ -115,13 +161,17 @@ def presentation(it, check, info):
         if view is not None:
             intent["mixer_visible"] = view
         policy = dict(schema="logic_pro_mcp_repair_policy.v1", targets=[], presentation=intent,
-                      project_ref=report["project"]["project_ref"])
-        return approval(call(it, "project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy)))
+                      project_ref=reference)
+        result = call(it, "project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy))
+        if prepare_focus and "mixer_focus_would_be_retired" in result.get("reasons", []):
+            focus_tracks_area(it, start)
+            return plan(view)
+        return approval(result)
 
     start = observe(it)
     if start["tracks"] != names:
         raise RuntimeError("sort setup changed")
-    params = plan(False)
+    params = plan(False, prepare_focus=True)
     call(it, "project.apply_session_repair", params)
     check("whole_order", it.read_tracks() == expected, it.read_tracks())
     check("final_view", it.read_mixer_visible() is False, it.read_mixer_visible())
@@ -172,16 +222,28 @@ def cancel_after(it, check, params, before, landed, prefix=""):
     start, front = time.monotonic(), it.front()
     request = it.submit("tools/call", {"name": "logic_project", "arguments": {
         "command": "apply_session_repair", "params": params}})
-    while not landed() and time.monotonic()-start < 140:
-        time.sleep(.04)
-    check(prefix + "forward_seen", landed(), "no observed forward change")
+    while not (seen := landed()):
+        # A preflight refusal cannot produce a forward effect. Drain the
+        # asynchronous reply immediately so later scenarios keep their time.
+        try:
+            response = it.receive(request, limit=.1)
+        except queue.Empty:
+            if time.monotonic() - start >= 140:
+                raise TimeoutError("apply_session_repair still pending without an observed forward change")
+            continue
+        reply, _ = it.record_reply("project.apply_session_repair", params, front, start, response["result"])
+        raise RuntimeError("apply ended before cancellation: " + reply_summary("project.apply_session_repair", reply))
+    check(prefix + "forward_seen", seen, "no observed forward change")
     _, refused = it.call("system.saga_cancel", dict(idempotency_key=params["idempotency_key"]))
     reply = it.receive(request, limit=180)["result"]
-    it.record_reply("project.apply_session_repair", params, front, start, reply)
-    check(prefix + "cancel_restores", not refused and observe(it) == before, "cancellation missed or AX changed")
+    outcome, _ = it.record_reply("project.apply_session_repair", params, front, start, reply)
+    after = observe(it)
+    restored = restored_baseline(before, after) if prefix == "aux_" else after == before
+    check(prefix + "cancel_restores", not refused and restored,
+          "cancellation missed or AX changed " + reply_summary("project.apply_session_repair", outcome))
     owned(it)
     replay(it, params, "cancelled", aux=prefix == "aux_")
-    check(prefix + "cancel_replay", observe(it) == before, "cancelled key changed project")
+    check(prefix + "cancel_replay", observe(it) == after, "cancelled key changed project")
 
 
 if __name__ == "__main__":

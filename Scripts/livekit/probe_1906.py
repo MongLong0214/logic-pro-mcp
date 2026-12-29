@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Logic 13, no documents open. Run under LIVE.lock with a fresh output directory."""
 import argparse
+from contextlib import ExitStack, contextmanager, nullcontext
 import json
+import os
 import plistlib
 from itertools import zip_longest
 import re
@@ -10,12 +12,13 @@ import signal
 import struct
 import subprocess
 import traceback
+from uuid import UUID
 import threading
 import time
 from pathlib import Path
 
 from probe_1516 import bring_typist, pump_events, typist_state
-from recipe_runner import HERE, TABLE, LEDGER, fixture_files, sha256, FIXTURE, Live, RowTiming, TYPIST, read_table, smf, tone
+from recipe_runner import logic_major, HERE, TABLE, LEDGER, fixture_files, sha256, FIXTURE, Live, RowTiming, TYPIST, read_table, smf, tone
 
 POINTS = """
 transport.play transport.stop transport.toggle_cycle transport.toggle_metronome
@@ -25,16 +28,7 @@ transport.record plugins.get_inventory plugins.get_param_verified plugins.set_pa
 plugins.set_bypass_verified plugins.plan_parameter_changes plugins.set_eq_band_verified
 plugins.get_channel_eq_state_verified mixer.set_send_level_verified
 logic://transport/state logic://mixer logic://mixer/0
-project.get_info project.get_regions project.get_tempo_map navigate.get_markers
-tracks.rename transport.set_tempo tracks.create_audio tracks.create_instrument
-tracks.create_external_midi tracks.create_drummer tracks.delete tracks.sort_verified
-tracks.stack tracks.set_instrument mixer.insert_plugin mixer.remove_plugin
-plugins.insert_verified tracks.record_sequence midi.import_file midi.export_track_midi
-midi.read_track_notes midi.read_selected_region_events navigate.create_marker
-navigate.rename_marker navigate.delete_marker edit.quantize edit.duplicate
-edit.move_to_playhead edit.rename_region mixer.set_send_output_verified
-mixer.set_output_verified mixer.set_input_bus_verified project.apply_session_repair
-tracks.list_library tracks.scan_library tracks.scan_plugin_presets project.save_as project.new
+tracks.list_library tracks.scan_library tracks.scan_plugin_presets
 """.split()
 
 
@@ -77,8 +71,25 @@ OFFLINE = {
 }
 
 
-BATCHES = {"files": list(OFFLINE), "controls": POINTS[:15], "plugins": POINTS[15:30],
-           "tracks": POINTS[30:48], "edits": POINTS[48:]}
+BATCHES = {"files": list(OFFLINE), "controls": POINTS[:15], "plugins": POINTS[15:26], "disk": POINTS[26:]}
+
+
+WATCH_ROWS = {"file.send_remove", "file.create_external_midi"}
+
+
+def file_part(part):
+    points = list(OFFLINE)
+    split = (len(points) + 1) // 2
+    return points[:split] if part == "1/2" else points[split:]
+
+
+def pidkey():
+    # The original paired measurements, without posting keys during qualification.
+    root = Path.home() / ".hermes/cache/logic-cto/pidkey"
+    for file, line in (("run.log", "RESULT PIDKEY FAIL cycle_c=0->0 front=com.apple.finder mixer_x=1->1 front=com.apple.finder"),
+                       ("run-control.log", "RESULT PIDKEY-CONTROL PASS cycle_c=0->1 front=com.apple.logic10 mixer_x=1->0 front=com.apple.logic10")):
+        if line not in (root / file).read_text().splitlines():
+            raise ValueError(f"missing paired PIDKEY evidence in {file}")
 
 
 class BudgetExpired(SystemExit):
@@ -89,7 +100,7 @@ def run_identity(it):
     app = it.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(it.L.logic_pid())
     info = plistlib.loads((Path(app.bundleURL().path()) / "Contents/Info.plist").read_bytes())
     readers = [__file__, TABLE, LEDGER, HERE / "recipe_runner.py", HERE / "logic_live_ax.py",
-               HERE / "probe_1516.py", HERE / "probe_slot_kinds.py"]
+               HERE / "probe_1516.py", HERE / "probe_1921.py", HERE / "probe_slot_kinds.py"]
     return dict(binary=sha256(it.binary), build=info["CFBundleVersion"], language=it.locale(),
                 readers=list(map(sha256, readers)), fixture=[list(pair) for pair in fixture_files(FIXTURE)])
 
@@ -224,6 +235,16 @@ def check_sequence(project, point):
     raise ValueError(point)
 
 
+def marker_name(raw):
+    raw = raw.split(b"\0", 1)[0]
+    if not raw.startswith(b"{\\rtf"):
+        return raw.decode()
+    from AppKit import NSAttributedString
+    from Foundation import NSData
+    text, _ = NSAttributedString.alloc().initWithRTF_documentAttributes_(NSData.dataWithBytes_length_(raw, len(raw)), None)
+    return str(text.string()).strip()
+
+
 def check_read(project, point, reply, out):
     data = sequences(project)
     if data != sequences(FIXTURE):
@@ -242,8 +263,42 @@ def check_read(project, point, reply, out):
                 t == b"OCuA" and len(p) >= 201 and p[24:26] == b"\1\1" for t, _, _, p in records(project))
             and report["tempo"]["bpm"] == tempos[0][1]
             and [(t["tick"], t["bpm"]) for t in report["tempo_map"]] == tempos
-            and [m["tick"] for m in report["markers"]] == [t for t, _ in markers]
+            and markers and [(m["tick"], m["name"]) for m in report["markers"]]
+            == [(t, marker_name(raw)) for t, raw in markers]
             and [(n["tick"], n["pitch"], n["velocity"], n["length"]) for n in track["notes"]] == events)
+
+
+def drummer_refusal(reply):
+    return (reply.get("state") == "C" and reply.get("error") == "invalid_params"
+            and reply.get("success") is False and reply.get("verified") is False
+            and reply.get("write_attempted") is False
+            and reply.get("hint") == "Session Player kit and generated region need Logic; use tracks.create_drummer in open Logic")
+
+
+def saved_kind(rows, index, kind):
+    # Logic 13.0 (7801). Resolve the new Arrange row, never a similarly named peer.
+    track = [p for t, _, _, p in rows if t == b"karT" and len(p) >= 52 and p[51]][index]
+    def objects(number):
+        return [p for t, _, _, p in rows if t == b"ivnE" and len(p) > 176 and word(p, 16) == number]
+    obj, = objects(word(track, 8))
+    if kind == "external_midi":
+        if len(obj) < 244 or word(obj, 0) != 468 or obj[-84:-82] != b"\0\0":
+            return False
+        parents = objects(word(obj, len(obj) - 6))
+        return len(parents) == 1 and word(parents[0], 0) == 496
+    strips = [p for t, _, _, p in rows if t == b"OCuA" and len(p) >= 201 and p[-48:-32] == obj[-16:]]
+    if len(strips) != 1:
+        return False
+    strip = strips[0]
+    prefix = b"Audio " if kind == "audio" else b"Inst "
+    if strip[24:26] != b"\1\1" or not strip[60:92].strip().startswith(prefix):
+        return False
+    if kind != "drummer":
+        return kind in ("audio", "instrument")
+    uid = str(UUID(bytes=bytes(track[24:40]))).upper()
+    return any(json.loads(p[36:]).get("genInstDrummerBaseModel.state", {})
+               .get("drummerModelTrackStates", {}).get(uid, {}).get("selectedCharacterIdentifier")
+               for t, _, _, p in rows if t == b"MneG" and p[36:].startswith(b'{"genInstDrummerBaseModel.state"'))
 
 
 def saved(project, point):
@@ -260,8 +315,15 @@ def saved(project, point):
     if point.startswith("file.create_"):
         kind = point.removeprefix("file.create_")
         prefix = {"audio": b"Audio ", "instrument": b"Inst "}.get(kind)
+        if kind == "external_midi":
+            new = [p for t, _, _, p in rows if t == b"karT" and len(p) >= 52 and p[51]][1]
+            obj, = [p for t, _, _, p in rows if t == b"ivnE" and word(p, 16) == word(new, 8)]
+            device, = [p for t, _, _, p in rows if t == b"ivnE" and word(p, 16) == word(obj, len(obj)-6)]
+            return (saved_kind(rows, 1, kind) and obj[158:168] == b"\x08\x00Back1906"
+                    and device[158:181] == b"\x15\x00Logic Pro Virtual Out")
         if not prefix:
-            return sum(t == b"ivnE" and body[160:168] == b"Back1906" for t, _, _, body in rows) == 1
+            return saved_kind(rows, 1, kind) and sum(
+                t == b"ivnE" and body[160:168] == b"Back1906" for t, _, _, body in rows) == 1
         return any(t == b"OCuA" and len(p) >= 201 and p[24:26] == b"\1\1" and p[60:92].strip().startswith(prefix)
                    and any(tag == b"ivnE" and body[-16:] == p[-48:-32] and body[160:168] == b"Back1906"
                            for tag, _, _, body in rows) for t, _, _, p in rows)
@@ -320,7 +382,9 @@ def saved(project, point):
 
 
 def db(text):
-    match = re.fullmatch(r"([+-]?\d+(?:[.,]\d+)?)\s*dB", text.strip().replace("−", "-"), re.I)
+    if text.strip().replace("−", "-") == "-∞":
+        return float("-inf")
+    match = re.fullmatch(r"([+-]?\d+(?:[.,]\d+)?)\s*(?:dB)?", text.strip().replace("−", "-"), re.I)
     if not match:
         raise ValueError(f"unknown level {text!r}")
     return float(match.group(1).replace(",", "."))
@@ -332,14 +396,46 @@ def level(text):
 
 
 def fresh(item, key):
-    field = item[key]
-    if field["stale"] is not False or field["age_ms"] < 0 or field["value"] is None:
+    field = item.get(key)
+    if (not isinstance(field, dict) or field.get("stale") is not False
+            or field.get("age_ms", -1) < 0 or field.get("value") is None):
         raise ValueError(f"missing or stale {key}")
     return field["value"]
 
 
+def resource_echo(reply):
+    echo = reply.get("osc_echo")
+    if not isinstance(echo, dict):
+        raise ValueError(f"no osc_echo, source={reply.get('data_source', reply.get('source'))}, "
+                         f"MCU age_ms={reply.get('mcu_last_feedback_age_ms')}")
+    return echo
+
+
+def current_poll(reply, source):
+    age = reply.get("cache_age_sec")
+    return (isinstance(age, (float, int)) and 0 <= age <= 5 and not reply.get("ax_occluded")
+            and reply.get("data_source", reply.get("source")) == source)
+
+
+def transport_matches(before, after, reply):
+    if before != after or not current_poll(reply, "ax_live") or reply["data"]["state"]["isPlaying"] is not after:
+        return False
+    return "osc_echo" not in reply or fresh(resource_echo(reply), "playing") is after
+
+
 def mixer_matches(before, after, reply, indexed):
-    echo = reply["osc_echo"]
+    if "osc_echo" not in reply:
+        if reply.get("data_source") == "cache_stale":
+            resource_echo(reply)
+        if before != after or not current_poll(reply, "ax_poll"):
+            return False
+        name, index, volume, pan, sends = after
+        rows = [reply["strip"]] if indexed else reply["strips"]
+        strip, = [row for row in rows if row.get("trackIndex") == index and row.get("name") == name]
+        occupied = [slot for slot in strip["send_slots"] if slot["state"].startswith("occupied_")]
+        return (bool(name) and level(strip["level_db"]) == volume and strip["pan"] == pan / (64 if pan < 0 else 63)
+                and len(occupied) == len(sends) == 1 and level(occupied[0]["level_db"]) == sends[0])
+    echo = resource_echo(reply)
     item = echo["strip"] if indexed else echo["selected_strip"]
     name, index, volume, pan, sends = after
     return (before == after and name and fresh(item, "name") == name
@@ -352,9 +448,29 @@ def mixer_matches(before, after, reply, indexed):
 
 def error_frame(exc):
     frames = traceback.extract_tb(exc.__traceback__)
-    if isinstance(exc, SystemExit) and len(frames) > 1 and frames[-1].name == "stop":
-        return next((f for f in reversed(frames[:-1]) if Path(f.filename).name == "probe_1906.py"), frames[-2])
+    if isinstance(exc, (KeyboardInterrupt, SystemExit)):
+        return next((f for f in reversed(frames) if Path(f.filename).name == "probe_1906.py"
+                     and f.name != "stop"), frames[-1])
     return frames[-1]
+
+
+def receipt_gap(log, start, previous, expected):
+    """The text view timestamps edits independently of HID sender completion."""
+    if not log.exists():
+        return None
+    samples = []
+    for line in log.read_text().splitlines():
+        fields = line.split()
+        if len(fields) == 2 and float(fields[0]) >= start:
+            samples.append((float(fields[0]), int(fields[1])))
+    if len(samples) < 2 or [n for _, n in samples] != list(range(previous + 1, expected + 1)):
+        return None
+    return max(b[0] - a[0] for a, b in zip(samples, samples[1:]))
+
+
+def gap_phases(start, end, phases):
+    return [phase for (a, phase), (b, _) in zip(phases, phases[1:])
+            if phase != "closed" and a < end and b > start]
 
 
 class Background(Live):
@@ -369,6 +485,12 @@ class Background(Live):
             # Keep the child observer for interruptions shorter than our samples.
             hook = """
 from Foundation import NSNotificationCenter
+import time
+receipts = open(sys.argv[3], "a", buffering=1)
+def received(notification):
+    print(time.monotonic(), view.textStorage().length(), file=receipts)
+receipt_observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_usingBlock_(
+    AppKit.NSTextDidChangeNotification, view, None, received)
 def resigned(notification):
     with open(sys.argv[2], "a") as file:
         file.write("!")
@@ -381,7 +503,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             if program == TYPIST:
                 raise RuntimeError("cannot observe typing interruptions")
             self.typist = subprocess.Popen(["/usr/bin/python3", "-c", program, str(self.out / "typed.txt"),
-                                             str(self.losses)])
+                                             str(self.losses), str(self.out / "receipts")])
         bring_typist(self, limit=3)
 
     def stayed(self):
@@ -429,7 +551,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         self.note(point=getattr(self, "point", "setup"), error=repr(exc), where=where, observed=seen,
                   traceback=traceback.format_exc())
         return (f"{where} pid={seen.get('pid')} bundle={seen.get('bundle') or seen.get('front')} "
-                f"window={seen.get('windows')} selected={seen.get('logic', {}).get('selected')} "
+                f"front_window={seen.get('typist', {}).get('title') if seen.get('helper') == seen.get('pid') else None} "
+                f"logic_windows={seen.get('windows')} selected={seen.get('logic', {}).get('selected')} "
                 f"{exc!r} text={seen.get('messages')}")
 
     def close_own(self):
@@ -481,6 +604,27 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
     def read_recording(self):
         return self.button("Record")
 
+    def record_landed(self):
+        end = time.monotonic() + 2
+        previous = False
+        while time.monotonic() < end:
+            current = self.read_recording()
+            if previous and current:
+                return True
+            previous = current
+            time.sleep(.08)
+        raise ValueError("Record did not stay on")
+
+    def eq_controls(self, editor, phase):
+        tables = [e for e, _ in self.ax.walk(editor, 12) if self.get(e, "AXRole") == "AXTable"]
+        rows = []
+        for table in tables:
+            for row in self.get(table, "AXRows") or []:
+                for cell in self.ax.children(row):
+                    rows.append([(depth, self.get(e, "AXRole"), self.get(e, "AXDescription"), self.get(e, "AXValue"))
+                                 for e, depth in self.ax.walk(cell, 5)])
+        self.note(point=self.point, phase=phase, eq_controls=rows, tables=len(tables))
+
     def slider(self, key):
         try:
             if key in ("barSliderLabel", "beatSliderLabel"):
@@ -494,14 +638,40 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
     def read_bar(self):
         return self.slider("barSliderLabel")
 
+    def typing_ok(self):
+        return self.focus_ok and self.delivery_ok and self.sender_ok
+
     def type_while(self, work):
+        result, row = self._typing_interval(work)
+        control = None
+        if row["gap"] > .25 and row["front"] and row["delivered"] and not row["sender_errors"]:
+            # Adjacent, equal-length idle sample. Same Mac, helper and HID path.
+            _, control = self._typing_interval(None, row["duration"])
+        self.sent = row["sent"]
+        self.focus_ok = row["front"]
+        self.delivery_ok = row["delivered"]
+        self.sender_ok = not row["sender_errors"] and row["sent"] >= 3
+        self.typing_errors = list(row["sender_errors"])
+        if control is not None:
+            valid = (control["front"] and control["delivered"] and not control["sender_errors"]
+                     and control["sent"] >= 3 and abs(control["duration"] - row["duration"]) <= .06)
+            # The same interruption threshold applies in both intervals.
+            if not valid or control["gap"] <= .25:
+                self.sender_ok = False
+                self.typing_errors.append(f"gap={row['gap']:.3f}s idle={control['gap']:.3f}s "
+                                          f"valid={valid} sender={row.get('blocked')} phase={row.get('phases')} receipt={row.get('receipt_gap')}")
+        self.note(point=self.point, front_ok=self.focus_ok, delivery_ok=self.delivery_ok,
+                  sender_ok=self.sender_ok, operation=row, control=control)
+        return result
+
+    def _typing_interval(self, work, duration=None):
         # Sample throughout the call. A hand-back before the reply still fails.
         state = typist_state(self)
         if not state["ready"] or not self.stayed():
             raise RuntimeError(f"typing window lost focus before the call {state}")
         losses = self.losses.stat().st_size
         stop, changes, errors = threading.Event(), [], []
-        start = time.monotonic()
+        focus_errors, stages = [], []
 
         def sample():
             try:
@@ -512,128 +682,327 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     if stop.wait(.01):
                         break
             except Exception as exc:
-                errors.append(str(exc))
+                focus_errors.append(str(exc))
 
         import Quartz
+        import objc
+        from Foundation import NSBundle
+        if "AXUIElementCreateSystemWide" not in self.ax.f or "AXUIElementGetPid" not in self.ax.f:
+            objc.loadBundleFunctions(NSBundle.bundleWithPath_(self.L.HISERVICES), self.ax.f,
+                                     [("AXUIElementCreateSystemWide", b"@"), ("AXUIElementGetPid", b"i@o^i")])
+        system = self.ax.f["AXUIElementCreateSystemWide"]()
+        def keyboard_owner():
+            app = self.get(system, "AXFocusedApplication")
+            if app is None:
+                return None
+            status, pid = self.ax.f["AXUIElementGetPid"](app, None)
+            return pid if status == 0 else None
+
+        # Share the HID source across the interval instead of requesting a
+        # default source from WindowServer separately for every key edge.
+        source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStateHIDSystemState)
+        if source is None:
+            raise RuntimeError("HID event source unavailable")
         sent, times, ready = [], [], threading.Event()
 
+        enough = threading.Event()
         def type_keys():
             try:
                 while not stop.is_set():
+                    # Keep the window census on the independent sampler. On the
+                    # HID path ask the system who owns the keyboard on each edge.
+                    due = time.monotonic() + .06
+                    stages.append((time.monotonic(), "wake"))
                     letter = "abcdefghijklmnopqrstuvwxyz"[(len(self.typed) + len(sent)) % 26]
                     for down in (True, False):
-                        if self.losses.stat().st_size != losses or not self.stayed():
-                            errors.append("lost foreground while typing")
-                            return
-                        event = Quartz.CGEventCreateKeyboardEvent(None, 0, down)
+                        edge = "down" if down else "up"
+                        stages.append((time.monotonic(), "create " + edge))
+                        event = Quartz.CGEventCreateKeyboardEvent(source, 0, down)
+                        stages.append((time.monotonic(), "unicode " + edge))
                         Quartz.CGEventKeyboardSetUnicodeString(event, 1, letter)
+                        stages.append((time.monotonic(), "keyboard ownership"))
+                        owner = keyboard_owner()
+                        if self.losses.stat().st_size != losses or owner != self.typist.pid:
+                            lost = time.monotonic()
+                            while keyboard_owner() != self.typist.pid and not stop.is_set():
+                                time.sleep(.005)
+                            focus_errors.append(f"lost foreground while typing: pid {owner} at {lost - start:.2f} s "
+                                                f"for {(time.monotonic() - lost) * 1000:.0f} ms")
+                            return
+                        stages.append((time.monotonic(), "post " + edge))
                         Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
                     times.append(time.monotonic())
                     sent.append(letter)
+                    if len(sent) >= 3:
+                        enough.set()
                     ready.set()
-                    if stop.wait(.08):
+                    stages.append((time.monotonic(), "sender wait"))
+                    if stop.wait(max(0, due - time.monotonic())):
                         break
             except Exception as exc:
                 errors.append(str(exc))
 
         keys = threading.Thread(target=type_keys, daemon=True)
         thread = threading.Thread(target=sample, daemon=True)
+        start = time.monotonic()
+        wall = time.time()
         thread.start()
         try:
             keys.start()
-            if not ready.wait(.25) or errors:
-                raise RuntimeError(f"typing did not start {errors}")
-            result = work()
+            if not ready.wait(1) or errors or focus_errors:
+                raise RuntimeError(f"typing did not start {focus_errors + errors}")
+            if duration is None:
+                result = work()
+            else:
+                time.sleep(max(0, start + duration - time.monotonic()))
+                result = None
+            if not enough.wait(1):
+                errors.append("fewer than three keys")
         finally:
             end = time.monotonic()
             stop.set()
             thread.join(1)
             keys.join(1)
-            span = [start, *times, end]
-            if len(times) == 1 and end-start > .16:
-                errors.append("typing stopped after one character")
+            if times:
+                end = max(end, times[-1])
+            if keys.is_alive():
+                errors.append("typing thread did not stop")
             if self.losses.stat().st_size != losses:
-                errors.append("typing window resigned active")
-            if not times or any(b-a > .25 for a, b in zip(span, span[1:])):
-                errors.append("typing interrupted")
+                focus_errors.append("typing window resigned active")
             self.typed += "".join(sent)
             self.sent = len(sent)
-            self.note(point=self.point, foreground=changes, typist=self.typist.pid, sent=self.sent, errors=errors)
-        self.focus_ok = (typist_state(self)["ready"] and not errors and not thread.is_alive() and not keys.is_alive() and len(changes) == 1
-                         and changes[0][1] == self.typist.pid and self.sent > 0 and self.stayed())
-        return result
+            self.note(point=self.point, idle=duration is not None, foreground=changes,
+                      typist=self.typist.pid, sent=self.sent, focus_errors=focus_errors, sender_errors=errors)
+        front = (not focus_errors and not thread.is_alive() and len(changes) == 1
+                 and changes[0][1] == self.typist.pid and typist_state(self)["ready"] and self.stayed())
+        expected = len(self.typed)
+        delivered = self.arrived()
+        received_gap = receipt_gap(self.losses.with_name("receipts"), start, expected - len(sent), expected)
+        span = [start, *times, end]
+        a, b = max(zip(span, span[1:]), key=lambda pair: pair[1]-pair[0])
+        stages.append((end, "end"))
+        stalls = [(min(t, b)-max(s, a), stage) for (s, stage), (t, _) in zip(stages, stages[1:])]
+        phases = []
+        if b-a > .25 and duration is None and self.point in OFFLINE:
+            log = (self.out / "server.stderr").read_text(errors="replace")
+            events = [(float(at), phase) for phase, at in re.findall(r"verification_phase=(\w+) at=([0-9.]+)", log)
+                      if float(at) >= wall]
+            phases = gap_phases(wall + a-start, wall + b-start, events)
+        return result, dict(front=front, delivered=delivered, sender_errors=errors, sent=len(sent),
+                            expected=expected, received=len(self.typed), duration=end-start,
+                            gap=b-a, receipt_gap=received_gap, gap_start=a-start, blocked=max(stalls, default=(0, "unknown")), phases=phases)
+
+    def wait_resource(self, uri, matches):
+        deadline = time.monotonic() + 5
+        while True:
+            response = self.send("resources/read", {"uri": uri}, limit=max(.01, deadline-time.monotonic()))
+            reply = json.loads(response["result"]["contents"][0]["text"])
+            self.note(point=uri, resource_sample=reply)
+            try:
+                if matches(reply):
+                    return reply
+            except (KeyError, ValueError, TypeError) as exc:
+                self.note(point=uri, pending=str(exc))
+            if time.monotonic() + .15 >= deadline or (reply.get("error") not in (None, "stale_snapshot") and not reply.get("retryable")):
+                return reply
+            time.sleep(.15)
 
     def measure(self, op, params, read, expected, *, uri=None):
         before = read()
+        osc_off = False
+        if uri:
+            health, _ = self.call("system.health")
+            osc = [c for c in health.get("channels", []) if c["channel"] == "OSC"]
+            osc_off = len(osc) == 1 and osc[0].get("detail", "").startswith("OSC surface not set up")
         self.other()
+        if op == "plugins.get_channel_eq_state_verified":
+            self.eq_controls(self.eq_editor, "background_before")
 
         def work():
             if uri:
-                return json.loads(self.send("resources/read", {"uri": uri})["result"]["contents"][0]["text"]), False
+                return self.wait_resource(uri, lambda r: (osc_off or "osc_echo" in r) and expected(before, before, r)), False
             return self.call(op, params)
         reply, refused = self.type_while(work)
-        typed = self.arrived()
-        after = read()
+        typed = self.delivery_ok
+        if op == "plugins.get_channel_eq_state_verified":
+            read()  # finds the window again when the server opened it anew
+            self.eq_controls(self.eq_editor, "background_after")
+        after = self.record_landed() if op == "transport.record" and not refused else read()
         self.note(point=op, before=before, after=after, typed=typed, resource=reply if uri else None)
-        if refused or reply.get("state") in ("B", "C") or not self.focus_ok or not typed or not expected(before, after, reply):
-            raise ValueError(f"{before!r} -> {after!r}, front={self.focus_ok}, typed={typed}, error={reply.get('error')}")
+        if uri and not osc_off:
+            resource_echo(reply)
+        if refused or reply.get("state") in ("B", "C") or not self.typing_ok() or not expected(before, after, reply):
+            raise ValueError(f"{before!r} -> {after!r}, front={self.focus_ok}, typed={typed}, sender={self.typing_errors}, error={reply.get('error') or reply.get('partial_reasons') or reply.get('reason')}")
 
-    def eq_gain(self):
-        """Read the one Peak 1 Gain slider in a newly opened native editor."""
+    @contextmanager
+    def parameter_editor(self, op):
+        if op in ("plugins.get_param_verified", "plugins.set_param_verified", "plugins.plan_parameter_changes"):
+            plugin, label = "Compressor", "Threshold"
+        elif op in ("plugins.set_eq_band_verified", "plugins.get_channel_eq_state_verified"):
+            plugin, label = "Channel EQ", "Peak 1 Gain"
+        else:
+            yield
+            return
+        from probe_1921 import first_strip, owned, parameter
         with self.mixer_for_read():
-            strip, = [s for s in self.ax.children(self.mixer_area()) if self.get(s, "AXRole") == "AXLayoutItem"
-                      and self.strip(s)["name"] == self.names["track0"]]
-            button, = [b for g in self.ax.children(strip) if self.get(g, "AXDescription") == "Channel EQ"
-                       for b in self.ax.children(g) if self.L.matches(self.get(b, "AXDescription"), "pluginSlotOpenControl")]
-
             def windows():
-                values = self.get(self.app(), "AXWindows")
-                if not values:
-                    raise ValueError("unreadable windows")
-                return list(values)
-
+                return list(self.get(self.app(), "AXWindows") or [])
             before = windows()
+            if not before:
+                raise ValueError("unreadable window baseline")
             editor = None
+            def current_view():
+                if editor not in windows():
+                    raise ValueError("plugin window changed")
+                nodes = [e for e, _ in self.ax.walk(editor, 12)]
+                tables = [e for e in nodes if self.get(e, "AXRole") == "AXTable"]
+                if len(tables) == 1 and self.get(tables[0], "AXRows"):
+                    return "Controls"
+                if not tables and any(self.get(e, "AXRole") == "AXSlider" for e in nodes):
+                    return "Editor"
+                raise ValueError("unsettled plugin view")
+            def switch(kind):
+                owned(self)
+                switcher, = [e for e, _ in self.ax.walk(editor, 8)
+                             if self.get(e, "AXRole") == "AXMenuButton" and
+                             self.L.matches(self.get(e, "AXDescription") or "", "pluginWindowViewSwitcher")]
+                self.ax.perform(switcher, "AXPress")
+                def menu_item():
+                    item, = [e for e, _ in self.ax.walk(switcher, 5) if self.get(e, "AXRole") == "AXMenuItem"
+                             and self.L.matches(self.get(e, "AXTitle") or "", "pluginWindow" + kind + "ViewMenuItem")
+                             and self.get(e, "AXEnabled") == 1]
+                    return item
+                item = self.settle_parameter(menu_item)
+                if self.front() != self.L.LOGIC_BUNDLE or editor not in windows() or item != menu_item():
+                    raise ValueError("plugin view menu changed")
+                self.ax.perform(item, "AXPick")
+                def confirmed():
+                    if current_view() != kind:
+                        raise ValueError(f"expected {kind} view")
+                self.settle_parameter(confirmed)
+            restore = None
+            controls = op == "plugins.get_channel_eq_state_verified"
             try:
-                self.ax.perform(button, "AXPress")
-                end = time.monotonic() + 5
-                while time.monotonic() < end:
+                for attempt in range(2):
+                    owned(self)
+                    button, = [b for g in self.ax.children(first_strip(self)) if self.get(g, "AXDescription") == plugin
+                               for b in self.ax.children(g) if self.L.matches(self.get(b, "AXDescription"), "pluginSlotOpenControl")]
+                    def unchanged():        # one reading can miss the windows while Logic redraws; only a lasting change counts
+                        now = windows()
+                        if not now or any(w not in before for w in now):
+                            raise ValueError("window changed before slot press: " + ", ".join(str(self.get(w, "AXTitle")) for w in now))
+                    self.settle_parameter(unchanged)
+                    status = self.ax.perform(button, "AXPress")
+                    end = time.monotonic() + 2
+                    while time.monotonic() < end and not any(w not in before for w in windows()):
+                        time.sleep(.08)
                     new = [w for w in windows() if w not in before]
-                    if len(new) == 1 and not self.get(new[0], "AXModal") and not self.get(new[0], "AXDocument"):
-                        sliders = [s for s, _ in self.ax.walk(new[0], 12) if self.get(s, "AXRole") == "AXSlider"
-                                   and self.get(s, "AXDescription") == "Peak 1 Gain"]
-                        if len(sliders) == 1:
-                            editor = new[0]
-                            return db(self.get(sliders[0], "AXValueDescription"))
-                    time.sleep(.1)
-                raise ValueError("no unique Peak 1 Gain slider")
-            finally:
-                if editor is not None and editor in windows():
+                    self.note(point=op, attempt=attempt, press=status, windows=[self.get(w, "AXTitle") for w in windows()])
+                    if new:
+                        candidate, = new
+                        if self.get(candidate, "AXModal") or self.get(candidate, "AXDocument"):
+                            raise ValueError("unexpected window after slot press")
+                        editor = candidate
+                        break
+                if editor is None:
+                    raise ValueError(f"{plugin} editor did not open")
+                def place():
+                    return self.get(editor, "AXTitle"), self.ax.frame(editor)[:2], current_view()
+
+                def renew():
+                    """The server may close this window and open it again behind the front application (LB-226): then it
+                    has to be the one new window, with the title, the place and the view of the old one."""
+                    nonlocal editor
+                    if editor in windows():
+                        return
+                    fresh = [w for w in windows() if w not in before]
+                    if len(fresh) != 1 or self.get(fresh[0], "AXModal") or self.get(fresh[0], "AXDocument"):
+                        raise ValueError(f"{plugin} editor closed")
+                    editor, = fresh
+                    if self.settle_parameter(place) != stands:
+                        raise ValueError(f"{plugin} editor came back otherwise {place()} {stands}")
+                    self.eq_editor = editor
+                    self.note(point=op, editor_reopened=True)
+
+                def again():
+                    """A window that was opened in front and was behind once shows no state on its switches any more, also
+                    in front (LB-226): close it and open it again, with Logic in front."""
+                    nonlocal editor
+                    owned(self)
                     self.ax.perform(self.get(editor, "AXCloseButton"), "AXPress")
+                    def closed():
+                        if editor in windows():
+                            raise ValueError(f"{plugin} editor did not close")
+                    self.settle_parameter(closed)
+                    button, = [b for g in self.ax.children(first_strip(self)) if self.get(g, "AXDescription") == plugin
+                               for b in self.ax.children(g) if self.L.matches(self.get(b, "AXDescription"), "pluginSlotOpenControl")]
+                    self.ax.perform(button, "AXPress")
+                    def opened():
+                        fresh, = [w for w in windows() if w not in before and not self.get(w, "AXDocument")]
+                        return fresh
+                    editor = self.eq_editor = self.settle_parameter(opened)
+                    if self.settle_parameter(current_view) != "Controls":
+                        raise ValueError(f"{plugin} editor opened in another view")
+                    self.note(point=op, editor_opened_again=True)
+
+                def read():
+                    renew()
+                    if controls:
+                        try:
+                            return self.eq_gain(editor)  # all 32 fields, as the recipes of both EQ commands compare them
+                        except ValueError as error:
+                            if "On/Off" not in str(error) or self.front() != self.L.LOGIC_BUNDLE:
+                                raise
+                        again()
+                        return self.eq_gain(editor)
+                    slider = parameter(self, editor, {"role": "AXSlider", "description": label}, None)
+                    if plugin == "Channel EQ":
+                        return db(self.get(slider, "AXValueDescription"))
+                    value = float(self.get(slider, "AXValue"))
+                    if not 0 <= value <= 100:
+                        raise ValueError(f"invalid Threshold {value}")
+                    return value
+                initial = self.settle_parameter(current_view)
+                required = "Controls" if controls else "Editor"
+                if initial != required:
+                    switch(required)
+                    restore = initial
+                stands = self.settle_parameter(place)
+                self.read_parameter = read
+                self.settle_parameter(read)
+                if controls and hasattr(self, "eq_controls"):       # the recipes borrow this editor without the probe's own notes
+                    self.eq_editor = editor
+                    self.eq_controls(editor, "foreground")
+                yield
+            finally:
+                if editor is not None and editor not in windows():
+                    editor = next((w for w in windows() if w not in before and not self.get(w, "AXDocument")), editor)
+                if editor is not None and editor in windows():
+                    self.bring(self.L.LOGIC_BUNDLE)
+                    owned(self)
+                    try:
+                        if restore:
+                            switch(restore)
+                    finally:
+                        self.ax.perform(self.get(editor, "AXCloseButton"), "AXPress")
                     end = time.monotonic() + 3
                     while editor in windows():
                         if time.monotonic() >= end:
-                            raise ValueError("EQ editor did not close")
+                            raise ValueError(f"{plugin} editor did not close")
                         time.sleep(.05)
 
-    def tempo_events(self):
-        tables = []
-        for window in self.get(self.app(), "AXWindows") or []:
-            nodes = [e for e, _ in self.ax.walk(window, 8)]
-            if any(self.L.matches(self.get(e, "AXDescription"), "tempoListNumberOfItemsLabel") for e in nodes):
-                tables.extend(e for e in nodes if self.get(e, "AXRole") == "AXTable")
-        table, = tables
-        events = []
-        for row in self.get(table, "AXRows"):
-            cells = []
-            for cell in self.ax.children(row):
-                item, = self.ax.children(cell)
-                cells.append(self.get(item, "AXDescription").strip())
-            position, bpm, smpte = cells
-            events.append(dict(position=position, tempo=float(bpm.replace(",", ".")), smpte=smpte))
-        if not events:
-            raise ValueError("empty Tempo List")
-        return events
+    def settle_parameter(self, read):
+        end = time.monotonic() + 3
+        while True:
+            try:
+                return read()
+            except (ValueError, TypeError):
+                if time.monotonic() >= end:
+                    raise
+                time.sleep(.1)
+
+    def read_threshold(self):
+        return self.read_parameter()
 
     def disk(self, op):
         app = self.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.L.logic_pid())
@@ -663,7 +1032,22 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                          and r["root"]["skippedDirectoryCount"] == 0)
 
     def direct(self, op):
-        if op in ("transport.play", "transport.stop"):
+        if op == "transport.record":
+            self.steps([{"use": "track_3"}], read_table()["states"])
+            if self.read_recording() or self.button("Play"):
+                raise ValueError("expected stopped fixture")
+            try:
+                self.measure(op, {}, self.read_recording, lambda a, b, _: not a and b)
+            finally:
+                self.call("transport.stop")
+        elif op == "navigate.goto_marker":
+            markers = sequences(self.copy)[1]
+            if len(markers) < 2 or markers[1][0] != 49920:
+                raise ValueError("expected second R11 marker at bar 4")
+            self.steps([{"call": "transport.goto_position", "params": {"position": "3.1.1.1"}}], {})
+            self.measure(op, dict(index=1), lambda: (self.read_bar(), self.slider("beatSliderLabel")),
+                         lambda a, b, _: a == (3, 1) and b == (4, 1))
+        elif op in ("transport.play", "transport.stop"):
             play = op.endswith("play")
             if not play and not self.button("Play"):
                 self.steps([{"call": "transport.play"}], {})
@@ -703,65 +1087,19 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
             bar = 7 if op.startswith("transport") else 9
             self.measure(op, dict(bar=bar), lambda: (self.read_bar(), self.slider("beatSliderLabel")),
                          lambda a, b, _: a != b == (bar, 1))
-        elif op == "transport.set_tempo":
-            self.measure(op, dict(bpm=113), lambda: self.slider("tempoSliderContainsLabel"), lambda a, b, _: a != b == 113)
-        elif op == "tracks.rename":
-            self.measure(op, dict(index=0, name="Back1906"), self.read_tracks,
-                         lambda a, b, _: a != b and b == ["Back1906"] + a[1:])
         elif op in ("tracks.list_library", "tracks.scan_library", "tracks.scan_plugin_presets"):
             self.disk(op)
-        elif op == "project.get_tempo_map":
-            self.press_menu(["editMenuBar", "tempoMenuItem", "showTempoListMenuItem"])
-            time.sleep(.5)
-            self.measure(op, {}, self.tempo_events, lambda a, b, r: a == b == r["data"]["events"], uri="logic://tempo/map")
         elif op == "plugins.plan_parameter_changes":
-            self.steps([{"use": "compressor"}], read_table()["states"])
             params = dict(target_ref=self.names["insert1"](), changes=[dict(param="threshold", unit="osc_control", value=.4)])
             def agrees(a, b, r):
                 entry, = r["entries"]
                 return (r["complete"] and a == b and entry["param"] == "threshold"
                         and abs(entry["observed_before"] * 100 - b) < .01)
             self.measure(op, params, self.read_threshold, agrees)
-        elif op == "plugins.set_eq_band_verified":
-            params = dict(track=0, insert=0, band="Peak 1", parameter="Gain", unit="dB", value=3,
-                          mode="duplicate_applyback", project_expected_path=str(self.copy))
-            self.measure(op, params, self.eq_gain, lambda a, b, _: a != b == 3)
-        elif op == "plugins.get_channel_eq_state_verified":
-            def agrees(a, b, r):
-                peak, = [v for v in r["bands"] if v["band"] == "Peak 1" and v["parameter"] == "Gain"]
-                return a == b == peak["observed_value"] and r["target_identity"]["track_name"] == self.names["track0"]
-            self.measure(op, dict(target_ref=self.names["insert0"]()), self.eq_gain, agrees)
-        elif op == "mixer.set_input_bus_verified":
-            self.prepare_bus_input()
-            params = dict(target_ref=self.reference(0), expected_current=dict(kind="bus", number=5),
-                          destination=dict(kind="bus", number=6), replace_existing=True)
-            self.measure(op, params, lambda: self.read_strip(0, "input"),
-                         lambda a, b, _: a == params["expected_current"] and b == params["destination"])
-        elif op == "tracks.set_instrument":
-            if self.read_tracks()[2] != self.names["track2"] or self.names["track2"] == "Studio Grand":
-                raise ValueError("unexpected instrument track")
-            params = dict(index=2, expected_name=self.names["track2"], category="Acoustic Piano", preset="Studio Grand")
-            def instrument():
-                self.save_owned()
-                return self.read_tracks(), bool(piano(self.copy))
-            self.measure(op, params, instrument, lambda a, b, _: not a[1] and b[1]
-                         and a[0][:2] + ["Studio Grand"] + a[0][3:] == b[0])
-        elif op == "project.apply_session_repair":
-            plan = self.rename_plan(self.names["track0"])
-            params = dict(confirmed=True, plan_id=plan["plan_id"], digest=plan["digest"], idempotency_key=self.names["saga_key"]())
-            self.measure(op, params, self.read_tracks, lambda a, b, _: a != b and b == ["Back1906"] + a[1:])
-        elif op == "project.get_info":
-            self.measure(op, {}, self.read_project_facts,
-                         lambda a, b, r: a == b and r["data"]["trackCount"] == b["track_count"]
-                         and r["data"]["tempo"] == b["tempo"], uri="logic://project/info")
-        elif op == "navigate.get_markers":
-            self.measure(op, {}, self.read_markers, lambda a, b, r: a == b and b and
-                         [m["name"] for m in r["data"]] == b, uri="logic://markers")
         elif op == "logic://transport/state":
-            self.measure(op, {}, lambda: self.button("Play"), lambda a, b, r: a == b and
-                         r["osc_echo"]["playing"]["value"] is b, uri=op)
+            self.measure(op, {}, lambda: self.button("Play"), transport_matches, uri=op)
         elif op.startswith("logic://mixer"):
-            self.steps([{"use": "send"}, {"call": "tracks.select", "params": {"index": 0}}], read_table()["states"])
+            self.steps([{"call": "tracks.select", "params": {"index": 0}}], read_table()["states"])
 
             def identity():
                 index, = self.read_tracks_selected()
@@ -770,74 +1108,68 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                 with self.mixer_for_read():
                     return (self.read_tracks()[index], index, level(self.read_strip(index, "volume")),
                             level(self.read_strip(index, "pan")), list(map(level, self.read_strip(index, "levels"))))
-            self.measure(op, {}, identity, lambda a, b, r: mixer_matches(a, b, r, op.endswith("/0")), uri=op)
+            with self.mixer_for_read():
+                self.call("system.refresh_cache")
+                self.measure(op, {}, identity, lambda a, b, r: mixer_matches(a, b, r, op.endswith("/0")), uri=op)
         else:
             raise ValueError("no independent fixture reading")
 
-    def recipe_call(self, op, params):
-        reply, refused = super().recipe_call(op, params)
-        if not refused and (op.startswith("tracks.create_") or op == "edit.move_to_playhead"):
-            self.proof_pending = op
-        return reply, refused
-
-    def settle(self, what, good, limit=5):
-        result = super().settle(what, good, limit)
-        op = getattr(self, "proof_pending", None)
-        if not op:
-            return result
-        self.proof_pending = None
-        if op == "edit.move_to_playhead":
-            self.save_owned()
-            (old, obj, name, events), = sequences(self.fixture)[0]
-            if old == 53760 or sequences(self.copy)[0] != [(53760, obj, name, events)]:
-                raise ValueError("expected the original MIDI region at bar 5 beat 1")
-            return result
-        index, = self.read_tracks_selected()
-        if result[:index] + result[index+1:] != self.previous_tracks:
-            raise ValueError("the selected track is not the sole new row")
-        self.check_kind(index, op.split("create_")[1])
-        return result
-
     def check_kind(self, index, kind):
-        header = self.headers()[index]
-        if kind in ("audio", "instrument"):
-            self.save_owned()
-            rows = list(records(self.copy))
-            arrange = [word(p, 8) for t, _, _, p in rows if t == b"karT" and len(p) >= 52 and p[51]]
-            uuid, = [p[-16:] for t, _, _, p in rows if t == b"ivnE" and len(p) > 176 and word(p, 16) == arrange[index]]
-            strip, = [p for t, _, _, p in rows if t == b"OCuA" and len(p) >= 201 and p[-48:-32] == uuid]
-            if strip[24:26] != b"\1\1" or not strip[60:92].strip().startswith(b"Audio " if kind == "audio" else b"Inst "):
-                raise ValueError(f"wrong saved channel type for {kind}")
-        else:
-            desc = " ".join(str(self.get(header, k) or "") for k in ("AXDescription", "AXHelp"))
-            if self.point in ("tracks.create_external_midi", "tracks.create_drummer"):
-                self.save_owned()
-                evidence = self.out / (self.point + ".ProjectData")
-                shutil.copyfile(self.copy / "Alternatives/000/ProjectData", evidence)
-                self.note(point=self.point, index=index, description=desc, saved_records=evidence.name)
-            keys = ["trackTypeDrummer"] if kind == "drummer" else ["trackTypeExternalMIDI", "trackTypeGMDevice"]
-            if not any(x.casefold() in desc.casefold() for key in keys for x in self.L.label(key)[1] if x):
-                raise ValueError(f"cannot prove {kind} from {desc!r}")
+        self.save_owned()
+        if not saved_kind(list(records(self.copy)), index, kind):
+            raise ValueError(f"wrong saved channel type for {kind} at {index}")
 
-    def run_points(self, results):
+    def live_fixture(self, kind):
+        # Never use live insert or routing menus, even as recipe setup.
+        if kind is None:
+            self.fixture = FIXTURE
+            return
+        point = "file.plugin_insert" if kind == "compressor" else "file.send_add"
+        target = self.out / (kind + ".logicx")
+        if not target.exists():
+            self.close_own()
+            source = self.out / (kind + f"-{time.monotonic_ns()}-source.logicx")
+            shutil.copytree(FIXTURE, source)
+            _, failed = self.call("project.offline_edit", dict(source=str(source), destination=str(target),
+                                  confirmed=True, edits=OFFLINE[point]))
+            if failed:
+                raise ValueError(f"could not prepare {kind}")
+        if not saved(target, point):
+            raise ValueError(f"wrong saved {kind} fixture")
+        self.fixture = target
+
+    def run_points(self, results, points=POINTS):
         table = read_table()
         recipes = {r["op"]: r for r in table["recipes"]}
+        states = dict(table["states"], compressor=[], send=[])
+        active = None
         self.apart = False
         self.prepared, self.share_next = None, False
         self.sent = 0
         reset, first = False, True
-        for op in sorted(POINTS, key=lambda k: k not in self.priority):
+        for op in sorted(points, key=lambda k: k not in self.priority):
             if results.get(op) != "not run":
                 continue
             self.point = op
             if time.monotonic() >= self.last_start:
                 raise BudgetExpired("before next point")
             self.apart = False
-            self.focus_ok = False
+            self.focus_ok = self.delivery_ok = self.sender_ok = False
+            self.typing_errors = []
             started = time.monotonic()
             original = None
+            self.adjustments = ExitStack()  # what a recipe opens for its row, as recipe_runner.main does
             self.timing = RowTiming(time.monotonic(), op)
             try:
+                row = None if op in ("transport.record", "navigate.goto_marker") else recipes.get(op)
+                kind = (row or {}).get("state")
+                if op.startswith("logic://mixer"):
+                    kind = "send"
+                if kind not in ("send", "compressor"):
+                    kind = None
+                if kind != active:
+                    self.live_fixture(kind)
+                    active, reset = kind, True
                 if reset:
                     self.recover()
                     reset = False
@@ -849,44 +1181,48 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     self.call("navigate.capture_markers")
                     self.learn()
                 first = False
-                row = recipes.get(op)
-                self.proof_pending = None
-                if op == "midi.read_selected_region_events":
-                    # The shared qualification row documents today's partial result. This
-                    # probe asks for complete notes matching a separately exported SMF.
-                    row = dict(row, expect={"reply_notes": True, "reply_says": {"state": "A", "verified": True,
-                               "selected_region_observation.track_index": 2}})
-                    row.pop("answers", None)
                 self.bring(self.L.LOGIC_BUNDLE)
                 if self.osa("get path of front document") != str(self.copy):
                     raise RuntimeError("lost fixture identity")
                 original = self.overlays()
-                self.previous_tracks = self.read_tracks()
-                self.note(point=op, target=str(self.copy), tracks=self.previous_tracks)
-                if row:
-                    wrong, lost, before, after = self.row(row, table["states"])
-                    self.note(point=op, before=before, after=after, wrong=wrong, lost=lost)
-                    reset = bool(lost) or op == "project.save_as"
-                    if row.get("answers") in ("B", "C"):
-                        wrong.append("recipe confirms only a partial or refused result")
-                    if op == "mixer.set_send_level_verified" and db(after) != -6:
-                        wrong.append("send did not land at -6 dB")
-                    if wrong or lost or not self.focus_ok:
-                        raise ValueError(f"{wrong + lost}, {before!r} -> {after!r}, front={self.focus_ok}")
-                else:
-                    self.direct(op)
-                    reset = op.startswith("logic://mixer") or op in ("project.apply_session_repair", "tracks.rename", "transport.set_tempo", "mixer.set_pan", "plugins.plan_parameter_changes",
-                                   "plugins.set_eq_band_verified", "tracks.set_instrument", "mixer.set_input_bus_verified",
-                                   "project.get_tempo_map")
+                self.note(point=op, target=str(self.copy), tracks=self.read_tracks())
+                # A recipe that reads the EQ or host rows opens the plug-in editor itself.
+                own = row and row["read"] in ("eq_gain", "eq_controls", "host_rows")
+                with nullcontext() if own else self.parameter_editor(op):
+                    if row:
+                        wrong, lost, before, after = self.row(row, states)
+                        self.note(point=op, before=before, after=after, wrong=wrong, lost=lost)
+                        reset = bool(lost)
+                        if row.get("answers") in ("B", "C"):
+                            wrong.append("recipe confirms only a partial or refused result")
+                        if op == "mixer.set_send_level_verified" and db(after) != -6:
+                            wrong.append("send did not land at -6 dB")
+                        if wrong or lost or not self.typing_ok():
+                            raise ValueError(f"{wrong + lost}, {before!r} -> {after!r}, front={self.focus_ok}, delivered={self.delivery_ok}, sender={self.typing_errors}")
+                    else:
+                        self.direct(op)
+                        reset = op in ("mixer.set_pan", "plugins.set_eq_band_verified")
                 results[op] = ""
             except Exception as exc:
                 results[op] = self.failure(exc)
+                if op in ("tracks.arm", "tracks.arm_only"):
+                    try:
+                        trace = getattr(self, "trace", None)
+                        if trace and trace[1] == op:
+                            self.call("system.get_trace", {"trace_id": trace[0]})
+                        self.call("system.health")
+                        self.note(point=op, late_armed=self.checked("armed"))
+                    except Exception as error:
+                        self.note(point=op, arm_trace_unread=self.failure(error))
                 reset = True
             finally:
                 self.timing = None
                 if original is not None:
                     try:
-                        self.cleanup(original)
+                        try:
+                            self.cleanup(original)
+                        finally:
+                            self.adjustments.close()
                     except Exception as exc:
                         results[op] += " " + self.failure(exc)
                         reset = True
@@ -945,6 +1281,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     self.open_copy()
                     self.save_owned()
                     self.close_own()
+                    # Compare the two native track examples against an unedited Logic save.
+                    shutil.copyfile(self.copy / "Alternatives/000/ProjectData", self.out / "plain-save.ProjectData")
                     self.note(point=point, fixture_layout=mixer_layout(source), plain_save_layout=mixer_layout(self.copy))
                     params["edits"] = edits
                 elif point == "file.session_repair":
@@ -967,9 +1305,24 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     params["edits"] = [dict(edits[0], value=str(self.out / "single.mid"))]
                 else:
                     params["edits"] = edits
+                drummer = point == "file.create_drummer"
+                if drummer:
+                    original_files = fixture_files(source)
                 self.other()
+                app = self.app()
+                windows = self.get(app, "AXWindows")
+                self.note(point=point, before_file_call=dict(logic_pid=self.L.logic_pid(),
+                          hidden=self.get(app, "AXHidden"), minimized=None if windows is None else
+                          [self.get(w, "AXMinimized") for w in windows]))
                 reply, refused = self.type_while(lambda: self.call(operation, params))
-                typed = self.arrived()
+                typed = self.delivery_ok
+                if drummer and refused:
+                    if (not drummer_refusal(reply) or self.read_document_count() or target.exists()
+                            or fixture_files(source) != original_files or not self.typing_ok()):
+                        raise ValueError(f"unverified drummer refusal {reply!r}, typed={typed}, front={self.focus_ok}, sender={self.typing_errors}")
+                    self.note(point=point, unchanged=True, typed=typed, refusal=reply["hint"])
+                    results[point] = ""
+                    continue
                 if self.read_document_count() or refused or not target.is_dir():
                     changes = layout_changes(reply)
                     if point == "file.third_send" and changes and not self.read_document_count():
@@ -1011,8 +1364,9 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     matches = after == ["Back1906"] + tracks[1:]
                 else:
                     matches = after == tracks
-                if not (self.focus_ok and typed and observed and matches):
-                    raise ValueError(f"reopened {after}, saved={observed}, front={self.focus_ok}, typed={typed}")
+                if not (self.typing_ok() and observed and matches):
+                    raise ValueError(f"front={self.focus_ok}, sender={self.typing_errors}, front_taken_ms={reply.get('front_taken_ms')}, "
+                                     f"typed={typed}, saved={observed}, reopened={after}")
                 results[point] = ""
                 if point == "file.send_add":
                     seed = target
@@ -1039,12 +1393,12 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         subprocess.run(["open", "-b", self.L.LOGIC_BUNDLE, str(self.copy)], check=True, timeout=15)
         self.bring(self.L.LOGIC_BUNDLE)
         self.ready()
-        if self.osa("get path of front document") != str(self.copy) or not self.read_logic_version().startswith("13."):
+        if self.osa("get path of front document") != str(self.copy) or logic_major(self.read_logic_version()) != 13:
             raise RuntimeError("expected owned copy in Logic 13")
 
 
-def run(args, results):
-    deadline = time.monotonic() + 585
+def run(args, results, *, deadline=None, watch=True):
+    deadline = deadline or time.monotonic() + 535
     out = args.out.resolve()
     out.mkdir(parents=True)
     it = Background(args.binary, out, True, typing=True)
@@ -1065,7 +1419,7 @@ def run(args, results):
                                      b"".join(b"MTrk" + struct.pack(">I", len(p)) + p for p in parts))
         (out / "single.mid").write_bytes(b"MThd" + struct.pack(">IHHH", 6, 0, 1, 480)
                                          + b"MTrk" + struct.pack(">I", len(parts[0])) + parts[0])
-        it.names.update(copy=str(it.copy), saved=str(out / "Saved.logicx"), midi_in=str(out / "in.mid"),
+        it.names.update(copy=str(it.copy), saved=str(out / "Saved.logicx"), second=str(out / "Second.logicx"), midi_in=str(out / "in.mid"),
                         midi_out=str(out / "out.mid"), tone=tone(out / "tone.wav", (1000, 16000)))
         opened = True
         it.open_copy()
@@ -1082,13 +1436,24 @@ def run(args, results):
                 it.note(identity=identity, resumed=[k for k, v in results.items() if not v])
             except Exception as exc:
                 it.note(resume_unavailable=it.failure(exc))
-        it.start()
-        if it.priority:
-            it.run_points(results)
-            if any(results.get(k) == "not run" for k in OFFLINE):
-                it.copy = out / "FileChecks.logicx"
-                shutil.copytree(FIXTURE, it.copy)
-                it.open_copy()
+        watch_key = "LOGIC_MCP_1906_NO_WATCH"
+        previous_watch = os.environ.pop(watch_key, None)
+        old_level = os.environ.get("LOG_LEVEL")
+        try:
+            if any(k in OFFLINE for k in results):
+                os.environ["LOG_LEVEL"] = "debug"
+            if not watch:
+                os.environ[watch_key] = "1"
+            it.start()
+        finally:
+            if previous_watch is None:
+                os.environ.pop(watch_key, None)
+            else:
+                os.environ[watch_key] = previous_watch
+            if old_level is None:
+                os.environ.pop("LOG_LEVEL", None)
+            else:
+                os.environ["LOG_LEVEL"] = old_level
         if any(results.get(k) == "not run" for k in OFFLINE):
             it.point = "file fixture"
             try:
@@ -1104,7 +1469,7 @@ def run(args, results):
             cache.unlink(missing_ok=True)
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         detail = it.failure(exc)
-        if isinstance(exc, BudgetExpired) and cache and identity:
+        if isinstance(exc, (BudgetExpired, KeyboardInterrupt)) and cache and identity:
             # liveq preserves this sibling between jobs. Only completed passes count.
             if it.point in results and results[it.point] == "":
                 results[it.point] = "not run"
@@ -1148,26 +1513,110 @@ def run(args, results):
             signal.alarm(0)
 
 
-def main():
+def watch_sample(directory, point):
+    rows = [json.loads(line) for line in (directory / "records.jsonl").read_text().splitlines()]
+    sample, = [r for r in rows if r.get("point") == point and "sender_ok" in r]
+    reply, = [r["reply"] for r in rows if r.get("call") == "project.offline_edit"
+              and Path(r["params"]["destination"]).name == point + ".logicx"]
+    return dict(gap_ms=round(sample["operation"]["gap"] * 1000, 2), duration=sample["operation"]["duration"],
+                receipt_gap=sample["operation"].get("receipt_gap"),
+                blocked=sample["operation"]["blocked"], phases=sample["operation"]["phases"],
+                front=sample["front_ok"], delivered=sample["delivery_ok"],
+                watched=reply.get("front_taken_ms") is not None, verified=reply.get("verified"))
+
+
+def compare_watch(args, results, deadline):
+    point, = WATCH_ROWS.intersection(results)
+    if time.monotonic() >= deadline - 85 or "cleanup" in results:
+        raise RuntimeError("no clean interval for watch comparison")
+    control = argparse.Namespace(**vars(args))
+    control.out = args.out / "without-watch"
+    control.only = [point]
+    verdict = {point: "not run"}
+    signal.alarm(max(1, int(deadline - time.monotonic() - 50)))
+    run(control, verdict, deadline=deadline, watch=False)
+    if "cleanup" in verdict:
+        raise RuntimeError(verdict["cleanup"])
+    on = watch_sample(args.out, point)
+    off = watch_sample(control.out, point)
+    valid = (on["watched"] and not off["watched"] and
+             all(r["front"] and r["delivered"] and r["verified"] for r in (on, off)))
+    with (args.out / "records.jsonl").open("a") as log:
+        print(json.dumps(dict(point=point, watch_comparison_valid=valid, with_watch=on,
+                              without_watch=off, control_status=verdict[point])), file=log)
+
+
+def run_file_parts(args, results):
+    # The queue supplies only --binary and --out. Each part owns its fixture,
+    # server and time budget. Preserve the queue's combined evidence paths.
+    args.out.mkdir(parents=True)
+    for part in ("1/2", "2/2"):
+        job = argparse.Namespace(**vars(args))
+        job.only = file_part(part)
+        job.out = args.out / ("part-" + part[0])
+        rows = dict.fromkeys(job.only, "not run")
+        deadline = time.monotonic() + 535
+        signal.alarm(485)
+        try:
+            run(job, rows, deadline=deadline)
+            if "cleanup" not in rows:
+                point, = WATCH_ROWS.intersection(rows)
+                try:
+                    compare_watch(job, rows, deadline)
+                except Exception as exc:
+                    frame = error_frame(exc)
+                    rows[point] += f" watch comparison {Path(frame.filename).name}:{frame.lineno} {exc!r}"
+        finally:
+            signal.alarm(0)
+            results.update(rows)
+            for name in ("records.jsonl", "server.stderr"):
+                path = job.out / name
+                if path.exists():
+                    with path.open("rb") as source, (args.out / name).open("ab") as combined:
+                        shutil.copyfileobj(source, combined)
+        if "cleanup" in rows:
+            raise RuntimeError(f"part {part} cleanup failed: {rows['cleanup']}")
+
+
+def main(files=False):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
-    points = list(OFFLINE) + POINTS
+    points = list(OFFLINE) if files else POINTS + ["phase4.pidkey"]
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--only", nargs="+", choices=points)
-    group.add_argument("--batch", choices=BATCHES, help="Run one independent part within the ten-minute limit")
+    group.add_argument("--batch", choices=["files"] if files else ["controls", "plugins", "disk"], help="Run one part within nine minutes")
+    if files:
+        group.add_argument("--part", choices=["1/2", "2/2"])
     args = parser.parse_args()
+    part = files and args.part
+    if part:
+        args.only = file_part(part)  # always fresh, including the comparison
+
     results = dict.fromkeys(args.only or BATCHES.get(args.batch, points), "not run")
+    if "phase4.pidkey" in results:
+        try:
+            pidkey()
+            results["phase4.pidkey"] = ""
+        except Exception as exc:
+            frame = error_frame(exc)
+            results["phase4.pidkey"] = f"{Path(frame.filename).name}:{frame.lineno} {exc!r}"
     def stop(number, _frame):
         signal.alarm(45)
         if number == signal.SIGALRM:
-            raise BudgetExpired("535 s work limit")
+            raise BudgetExpired("485 s work limit")
         raise SystemExit("SIGTERM")
     signal.signal(signal.SIGALRM, stop)
     signal.signal(signal.SIGTERM, stop)
-    signal.alarm(535)
+    signal.alarm(485)
     try:
-        run(args, results)
+        if files and not args.only:
+            run_file_parts(args, results)
+        elif set(results) != {"phase4.pidkey"}:
+            deadline = time.monotonic() + 535
+            run(args, results, deadline=deadline)
+            if part:
+                compare_watch(args, results, deadline)
     except (Exception, SystemExit, KeyboardInterrupt) as exc:
         frame = error_frame(exc)
         detail = f"{Path(frame.filename).name}:{frame.lineno} {exc!r}"

@@ -40,8 +40,7 @@ from pathlib import Path
 # declare `BANNED = "…"` and then use it. Assembling costs one line and removes the rule.
 BANNED = "considering" + " " + "case"
 
-# `docs/` is in scope too: the evidence runners under docs/tickets shell out to osascript, and a
-# script is a script wherever it is filed.
+# `docs/` is in scope too: a script is a script wherever it is filed.
 #: A seam, so the self-test can drive `main()` at a tree that MUST fail. Without one the
 #: positive case is inexpressible and the suite can only prove the guard accepts this
 #: repository -- which is what a guard that refuses nothing also does.

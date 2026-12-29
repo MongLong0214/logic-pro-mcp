@@ -3,22 +3,22 @@
  "generated_from": "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift",
  "how_to_regenerate": "Scripts/locale_labels.py --write",
  "note": "Swift is the compiled source of truth; this is its projection for everything that cannot import Swift. `provenance` records where a variant was READ — the observation record, its locale, the date and the exact string — and `coverage` says per locale what is known about the label. `unmeasured` is the only value that is a gap. ADR-019. `logic` is the Logic release this ledger is judged against, projected from AXLocalePolicy.currentLogicVersion/Build (the one declaration). Each measured cell is bound to its observation record by `record_sha256` and carries the `logic_version` and `logic_build` that record states (`unknown` when it states none); `coverage_currency` says whether that is the declared release, and `currency` counts every cell per locale. `coverage_derived` names what a derived cell was derived from: `<corpus>:<lproj>:<rule>:<string>`, read from `canon_logic`'s corpus, never a measurement.",
- "logic": {"app": "Logic Pro", "version": "13.0", "build": "7801"},
- "canon_logic": {"version": "13.0", "build": "7801"},
+ "logic": {"app": "Logic Pro", "version": "13.0.1", "build": "7801.111.1"},
+ "canon_logic": {"version": "13.0.1", "build": "7801.111.1"},
  "supported_locales": ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"],
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 176, "superseded": 11, "unknown_version": 0, "unverified": 0, "derived": 186, "unmeasured": 1, "retired": 1, "not_measured_on_current": 198},
-  "ko-KR": {"current": 177, "superseded": 7, "unknown_version": 0, "unverified": 0, "derived": 189, "unmeasured": 1, "retired": 1, "not_measured_on_current": 197},
-  "ja-JP": {"current": 168, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 203, "unmeasured": 2, "retired": 1, "not_measured_on_current": 206},
-  "de-DE": {"current": 169, "superseded": 3, "unknown_version": 0, "unverified": 0, "derived": 200, "unmeasured": 2, "retired": 1, "not_measured_on_current": 205},
-  "es-ES": {"current": 170, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 200, "unmeasured": 2, "retired": 1, "not_measured_on_current": 204},
-  "fr-FR": {"current": 166, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 3, "retired": 1, "not_measured_on_current": 208},
-  "it-IT": {"current": 162, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 200, "unmeasured": 11, "retired": 1, "not_measured_on_current": 212},
-  "pt-BR": {"current": 141, "superseded": 0, "unknown_version": 0, "unverified": 0, "derived": 223, "unmeasured": 10, "retired": 1, "not_measured_on_current": 233},
-  "zh-CN": {"current": 166, "superseded": 2, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 2, "retired": 1, "not_measured_on_current": 208},
-  "zh-TW": {"current": 155, "superseded": 1, "unknown_version": 0, "unverified": 0, "derived": 205, "unmeasured": 13, "retired": 1, "not_measured_on_current": 219}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 190, "unmeasured": 1, "retired": 1, "not_measured_on_current": 377},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 193, "unmeasured": 1, "retired": 1, "not_measured_on_current": 377},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 2, "retired": 1, "not_measured_on_current": 378},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 2, "retired": 1, "not_measured_on_current": 377},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 2, "retired": 1, "not_measured_on_current": 378},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 3, "retired": 1, "not_measured_on_current": 378},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 204, "unmeasured": 11, "retired": 1, "not_measured_on_current": 378},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 10, "retired": 1, "not_measured_on_current": 378},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 2, "retired": 1, "not_measured_on_current": 378},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 209, "unmeasured": 13, "retired": 1, "not_measured_on_current": 378}
  },
  "labels": {
   "allMIDITracksAsMIDIFileMenuItem": {
@@ -46,7 +46,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"de-DE": "strings:de:ships_up_to_case:Alle MIDI-Spuren als MIDI-Datei …"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "allTracksAsAudioFilesMenuItem": {
    "canonical": "All Tracks as Audio Files…",
@@ -73,7 +73,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "applicationMenuBarItem": {
    "canonical": "Logic Pro",
@@ -93,7 +93,7 @@
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "6674", "ja-JP": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "ko-KR": "250ea9c6f8b7d557a30fd3b1aaefbd9a08900d5df537eed889495c1b88931418", "ja-JP": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "zh-CN": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "zh-TW": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2"},
    "coverage_derived": {"es-ES": "strings:es:ships_up_to_case:Logic Pro", "fr-FR": "strings:fr:ships_up_to_case:Logic Pro"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "superseded", "ja-JP": "current", "de-DE": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "arrangeWindowTitleSuffix": {
    "canonical": "Tracks",
@@ -110,7 +110,7 @@
    "match": "contains",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Tracks", "de-DE": "quickhelp:de:ships_up_to_case:Spuren", "es-ES": "quickhelp:es:ships_up_to_case:Pistas", "fr-FR": "strings:fr:ships_up_to_case:Pistes", "it-IT": "strings:it:ships_up_to_case:Tracce", "pt-BR": "strings:pt:ships_up_to_case:Pistas"},
-   "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "ja-JP": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "assignControlHelpKeyword": {
    "canonical": "assign control",
@@ -126,7 +126,15 @@
    "coverage_logic_build": {"it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"it-IT": "fcb2d1df8b7643689db3b7543ca9ac941bb8ca3e2d151abcefa3ddc7ab6f5856", "pt-BR": "577e99165b68724b65e427b59e075048b9c68f48656a4300ec9f086ae0f2ec68", "zh-TW": "0657e497e49afb4f65f62af18ba1299c236d254cc2102cf878440f164f34fe84"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:assign control", "ko-KR": "quickhelp:ko:ships_up_to_case:할당 컨트롤", "ja-JP": "quickhelp:ja:ships_up_to_case:コントロールを割り当てる", "de-DE": "quickhelp:de:ships_up_to_case:Steuerung zuweisen", "es-ES": "quickhelp:es:ships_up_to_case:Asignar control", "fr-FR": "quickhelp:fr:ships_up_to_case:Commande Assignation ", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:分配控制"},
-   "coverage_currency": {"it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
+   "coverage_currency": {"it-IT": "superseded", "pt-BR": "superseded", "zh-TW": "superseded"}
+  },
+  "assignTrackColor": {
+   "canonical": "Assign Track Color…",
+   "variants": ["Spurfarbe zuweisen …", "トラックカラーを割り当て…", "分配轨道颜色…", "Asignar color de pista…", "Assegna colore traccia…", "트랙 색상 할당…", "指定音軌顏色⋯", "Attribuer une couleur de piste…", "Atribuir Cor à Pista…"],
+   "rationale": "Track menu item in the 2026-12-12 English and Korean navigation-free censuses.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Assign Track Color…", "ko-KR": "strings:ko:ships_up_to_case:트랙 색상 할당…", "ja-JP": "strings:ja:ships_up_to_case:トラックカラーを割り当て…", "de-DE": "strings:de:ships_up_to_case:Spurfarbe zuweisen …", "es-ES": "strings:es:ships_up_to_case:Asignar color de pista…", "fr-FR": "strings:fr:ships_up_to_case:Attribuer une couleur de piste…", "it-IT": "strings:it:ships_up_to_case:Assegna colore traccia…", "pt-BR": "strings:pt:ships_up_to_case:Atribuir Cor à Pista…", "zh-CN": "strings:zh_CN:ships_up_to_case:分配轨道颜色…", "zh-TW": "strings:zh_TW:ships_up_to_case:指定音軌顏色⋯"}
   },
   "audioPluginSlotLabel": {
    "canonical": "audio plug-in",
@@ -156,7 +164,7 @@
    "reads": ["identifier", "description", "title", "help"],
    "match": "contains",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "automationModeContext": {
    "canonical": "automation",
@@ -182,7 +190,7 @@
    "coverage_logic_version": {"en-US": "13.0", "fr-FR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "fr-FR": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "automationModeLatch": {
    "canonical": "latch",
@@ -216,7 +224,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
    "coverage_derived": {"fr-FR": "strings:fr:ships_up_to_case:off", "it-IT": "strings:it:ships_up_to_case:off"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "automationModeRead": {
    "canonical": "read",
@@ -276,7 +284,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "ja-JP": "e5879e83dbe52c9b9c8e30d448c33256580ce6eac169fc77e57dbccd12307b47"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "beatSliderLabel": {
    "canonical": "beat",
@@ -302,7 +310,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "ja-JP": "e5879e83dbe52c9b9c8e30d448c33256580ce6eac169fc77e57dbccd12307b47"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "beatsDisplayModeItem": {
    "canonical": "Beats",
@@ -317,7 +325,7 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Beats", "ja-JP": "quickhelp:ja:ships_up_to_case:ビート", "de-DE": "niblabels:de:ships_up_to_case:Beats", "es-ES": "niblabels:es:ships_up_to_case:Tiempos", "fr-FR": "niblabels:fr:ships_up_to_case:Temps", "it-IT": "strings:it:ships_up_to_case:Battiti", "pt-BR": "niblabels:pt:ships_up_to_case:Batidas", "zh-CN": "niblabels:zh_CN:ships_up_to_case:节拍"},
-   "coverage_currency": {"ko-KR": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "zh-TW": "superseded"}
   },
   "beatsUnitWord": {
    "canonical": "beats",
@@ -352,7 +360,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a"},
    "coverage_derived": {"it-IT": "strings:it:ships_up_to_case:Aggiungi al progetto"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "bounceBitDepthLabel": {
    "canonical": "Bit Depth:",
@@ -379,7 +387,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "bounceFileTypeAiff": {
    "canonical": "AIFF",
@@ -394,7 +402,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a", "ko-KR": "e40e11f4db678de5138ca8ccd02bb6484f439ae7886165cd13c69cfe342ac74d", "ja-JP": "afb7dd3efed065482bf599b4f7a677ee6e121189ecc45d4b8918df0ebc97c71e", "de-DE": "7044fc8fdba1131c791624e8d312bb7d2a06129a9444e172ad967f59cfde4c78", "es-ES": "cd0e45a5712700a8b22733a326c9ff0fd203d804dba272d23ec72fda2de7a1ae", "fr-FR": "dbbcd908f5cf28befa699c843e38d228e6dfefc6f5bad6b6803e0265800e5731", "it-IT": "d86f5e26ba174a9773525797dc09afb03c14a6cf2a54787ee83889ef20683795", "pt-BR": "f8274808733a57f1cf0d3ee17cc082e09d4bb276a9c166bbb38750872262ac05", "zh-CN": "8950f38929ea4d00a6ec2ebc427386e2b8dd8d1da0fb37436f0acf7c5850f8d6", "zh-TW": "9baa980a75a168ddec81dddb0a0552a32847f02adcd637a3f517d4a58de8a694"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "bounceFileTypeCaf": {
    "canonical": "CAF",
@@ -429,7 +437,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "bounceFileTypeWave": {
    "canonical": "WAVE",
@@ -445,7 +453,7 @@
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a", "ko-KR": "e40e11f4db678de5138ca8ccd02bb6484f439ae7886165cd13c69cfe342ac74d", "ja-JP": "afb7dd3efed065482bf599b4f7a677ee6e121189ecc45d4b8918df0ebc97c71e", "de-DE": "7044fc8fdba1131c791624e8d312bb7d2a06129a9444e172ad967f59cfde4c78", "es-ES": "cd0e45a5712700a8b22733a326c9ff0fd203d804dba272d23ec72fda2de7a1ae", "fr-FR": "dbbcd908f5cf28befa699c843e38d228e6dfefc6f5bad6b6803e0265800e5731", "pt-BR": "f8274808733a57f1cf0d3ee17cc082e09d4bb276a9c166bbb38750872262ac05", "zh-CN": "8950f38929ea4d00a6ec2ebc427386e2b8dd8d1da0fb37436f0acf7c5850f8d6", "zh-TW": "9baa980a75a168ddec81dddb0a0552a32847f02adcd637a3f517d4a58de8a694"},
    "coverage_derived": {"it-IT": "strings:it:ships_up_to_case:WAVE"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "bounceMenuItem": {
    "canonical": "Bounce",
@@ -470,7 +478,7 @@
    "coverage_logic_version": {"en-US": "13.0", "es-ES": "13.0", "fr-FR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "es-ES": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "bounceRegionsInPlaceMenuItem": {
    "canonical": "Regions in Place…",
@@ -491,7 +499,7 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "derived", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Regions in Place…", "de-DE": "strings:de:ships_up_to_case:Regionen an gleicher Stelle bouncen …"},
-   "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "ja-JP": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "bounceSampleRateLabel": {
    "canonical": "Sample Rate:",
@@ -518,7 +526,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a"},
    "coverage_derived": {"it-IT": "strings:it:ships_up_to_case:Campionamento:"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "bounceUncompressedDestination": {
    "canonical": "Uncompressed",
@@ -550,7 +558,7 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:bus", "ja-JP": "quickhelp:ja:ships_up_to_case:バス", "de-DE": "quickhelp:de:ships_up_to_case:bus", "es-ES": "quickhelp:es:ships_up_to_case:bus", "fr-FR": "strings:fr:ships_up_to_case:bus", "it-IT": "strings:it:ships_up_to_case:bus", "pt-BR": "strings:pt:ships_up_to_case:bus"},
-   "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "cancelButton": {
    "canonical": "Cancel",
@@ -576,7 +584,7 @@
    "coverage_logic_build": {"en-US": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e", "pt-BR": "d8e0c6e45cb2b38262479da0452e35a3b3d97946d6f6609d80eb0d38ae3bb941"},
    "coverage_derived": {"zh-TW": "niblabels:zh_TW:ships_up_to_case:取消"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "catchPlayheadToggle": {
    "canonical": "Catch Playhead",
@@ -738,6 +746,14 @@
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:No Chord", "ko-KR": "strings:ko:ships_up_to_case:코드 없음", "ja-JP": "strings:ja:ships_up_to_case:コードなし", "de-DE": "strings:de:ships_up_to_case:Kein Akkord", "es-ES": "strings:es:ships_up_to_case:Sin acorde", "fr-FR": "strings:fr:ships_up_to_case:Aucun accord", "it-IT": "strings:it:ships_up_to_case:Nessun accordo", "pt-BR": "strings:pt:ships_up_to_case:Sem Acorde", "zh-CN": "strings:zh_CN:ships_up_to_case:无和弦", "zh-TW": "strings:zh_TW:ships_up_to_case:沒有和弦"}
   },
+  "colorsWindowMenuItem": {
+   "canonical": "Colors",
+   "variants": ["색상", "カラー", "Farben", "Colores", "Couleurs", "Colori", "Cores", "颜色", "顏色"],
+   "rationale": "Colors palette command under View in all ten Logic 13.0 menu censuses. The globalMenuItemCall: identifier is shared.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Colors", "ko-KR": "niblabels:ko:ships_up_to_case:색상", "ja-JP": "niblabels:ja:ships_up_to_case:カラー", "de-DE": "quickhelp:de:ships_up_to_case:Farben", "es-ES": "quickhelp:es:ships_up_to_case:Colores", "fr-FR": "strings:fr:ships_up_to_case:Couleurs", "it-IT": "strings:it:ships_up_to_case:Colori", "pt-BR": "strings:pt:ships_up_to_case:Cores", "zh-CN": "niblabels:zh_CN:ships_up_to_case:颜色", "zh-TW": "niblabels:zh_TW:ships_up_to_case:顏色"}
+  },
   "controlBarGroupLabel": {
    "canonical": "control bar",
    "variants": ["컨트롤 막대", "コントロールバー", "Steuerungsleiste", "Barra de controles", "Barre des commandes", "Barra di controllo", "Barra de Controle", "控制条", "控制列"],
@@ -764,7 +780,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "controlBarMixerToggle": {
    "canonical": "Mixer",
@@ -788,7 +804,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "de-DE": "6e5c46f6d8ce76333be6c71fe6e1b0d60533009f74f2c4c64568e023861a8230", "it-IT": "1c9bcc4e668f8dc332f27b8d419978eaf75b977d81b8511dd69cbf92ede9cff1", "pt-BR": "892c86b0a099e9ec8335c095396a4fe15f99e6ff8c2d1c002f09fc76eabcd65e", "zh-TW": "fc677e4e2cad50c4297cc28664925bce5ca859f595fdcb3f4b0b234d261f27c7"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "controlSurfaceAddButton": {
    "canonical": "Add",
@@ -882,7 +898,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "d08a37de25fde52ff1b67f5e9a8ab08fb6dc4daf66059cd16b34fa04838ad0e2"},
    "coverage_derived": {"zh-CN": "niblabels:zh_CN:ships_up_to_case:新建"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-TW": "superseded"}
   },
   "controlSurfaceOutputPortLabel": {
    "canonical": "Output Port",
@@ -918,7 +934,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"pt-BR": "niblabels:pt:ships_up_to_case:Ajustes…"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "controlSurfaceSetupMenuItem": {
    "canonical": "Setup…",
@@ -946,7 +962,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "controlSurfaceSetupWindowTitle": {
    "canonical": "Control Surface Setup",
@@ -973,7 +989,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "d08a37de25fde52ff1b67f5e9a8ab08fb6dc4daf66059cd16b34fa04838ad0e2"},
    "coverage_derived": {"zh-CN": "quickhelp:zh_CN:ships_up_to_case:控制表面设定"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-TW": "superseded"}
   },
   "controlSurfacesMenuItem": {
    "canonical": "Control Surfaces",
@@ -1000,7 +1016,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:控制表面"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "createButton": {
    "canonical": "Create",
@@ -1027,7 +1043,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "35627a78ac05b5b7c7b983a6e4e32edcc1c418f140977cdc5bde67221b956940"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "createMIDIRegionMenuItem": {
    "canonical": "Create MIDI Region",
@@ -1062,7 +1078,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "createTrackStackMenuItem": {
    "canonical": "Create Track Stack…",
@@ -1095,7 +1111,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a", "de-DE": "7044fc8fdba1131c791624e8d312bb7d2a06129a9444e172ad967f59cfde4c78", "fr-FR": "dbbcd908f5cf28befa699c843e38d228e6dfefc6f5bad6b6803e0265800e5731"},
    "coverage_derived": {"ko-KR": "quickhelp:ko:ships_up_to_case:사이클", "ja-JP": "strings:ja:ships_up_to_case:サイクル", "es-ES": "strings:es:ships_up_to_case:Ciclo", "it-IT": "strings:it:ships_up_to_case:Ciclo", "pt-BR": "strings:pt:ships_up_to_case:Repetição", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:循环", "zh-TW": "strings:zh_TW:ships_up_to_case:循環"},
-   "coverage_currency": {"en-US": "current", "de-DE": "current", "fr-FR": "current"}
+   "coverage_currency": {"en-US": "superseded", "de-DE": "superseded", "fr-FR": "superseded"}
   },
   "cycleRangeStart": {
    "canonical": "Start",
@@ -1130,7 +1146,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "deleteTracksPrimaryButton": {
    "canonical": "Delete Tracks and Content",
@@ -1165,7 +1181,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "editBounceOrJoinMenuItem": {
    "canonical": "Bounce or Join",
@@ -1208,7 +1224,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "editRepeatMenuItem": {
    "canonical": "Repeat",
@@ -1454,7 +1470,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "eventListFilterAftertouch": {
    "canonical": "Aftertouch",
@@ -1476,7 +1492,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679", "de-DE": "bfe35ce0d2eb64248ae3572405b63091f16105847ffd54dcd9d3225c11f6a833", "es-ES": "e514d3a52ce8cca667205f15139c56bf3355b7a084e196c3a35b7c04ca661f28", "fr-FR": "c38928fc18e29ff650aec3d7413e1883595f02aab183942e37e8b2cbbc7ce43c", "it-IT": "af31194084edeb1c716d45976e01b0f8e724d39b1f721f6a59a5d15ddfe8d85a", "pt-BR": "27ca1acbadae96b9599ddde99cbfce8ccb96ef2ff63cdb5d453eda5516d0082f"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "eventListFilterController": {
    "canonical": "Controller",
@@ -1500,7 +1516,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679", "de-DE": "bfe35ce0d2eb64248ae3572405b63091f16105847ffd54dcd9d3225c11f6a833", "it-IT": "af31194084edeb1c716d45976e01b0f8e724d39b1f721f6a59a5d15ddfe8d85a"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Controlador", "zh-TW": "strings:zh_TW:ships_up_to_case:控制器"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded"}
   },
   "eventListFilterNotes": {
    "canonical": "Notes",
@@ -1524,7 +1540,7 @@
    "coverage_logic_build": {"fr-FR": "7801"},
    "coverage_record_sha256": {"fr-FR": "c38928fc18e29ff650aec3d7413e1883595f02aab183942e37e8b2cbbc7ce43c"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Notes", "it-IT": "strings:it:ships_up_to_case:Note", "pt-BR": "strings:pt:ships_up_to_case:Notas", "zh-TW": "strings:zh_TW:ships_up_to_case:音符"},
-   "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "zh-CN": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "zh-CN": "superseded"}
   },
   "eventListFilterPitchBend": {
    "canonical": "Pitch Bend",
@@ -1549,7 +1565,7 @@
    "coverage_logic_version": {"en-US": "13.0", "fr-FR": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "fr-FR": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679", "fr-FR": "c38928fc18e29ff650aec3d7413e1883595f02aab183942e37e8b2cbbc7ce43c", "pt-BR": "27ca1acbadae96b9599ddde99cbfce8ccb96ef2ff63cdb5d453eda5516d0082f"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "eventListFilterPolyAftertouch": {
    "canonical": "Poly Aftertouch",
@@ -1575,7 +1591,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679", "de-DE": "bfe35ce0d2eb64248ae3572405b63091f16105847ffd54dcd9d3225c11f6a833"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "eventListFilterProgramChange": {
    "canonical": "Progr. Change",
@@ -1600,7 +1616,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679", "ja-JP": "35bcb2a7ba82e346843532615979f9a9b1b3101050c9c7f99656975b895dd8fb", "de-DE": "bfe35ce0d2eb64248ae3572405b63091f16105847ffd54dcd9d3225c11f6a833"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "eventListFilterSystemExclusive": {
    "canonical": "Syst. Exclusive",
@@ -1625,7 +1641,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679", "de-DE": "bfe35ce0d2eb64248ae3572405b63091f16105847ffd54dcd9d3225c11f6a833"},
    "coverage_derived": {"fr-FR": "strings:fr:ships_up_to_case:SysEx", "pt-BR": "strings:pt:ships_up_to_case:SysEx"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "eventListItemCountHelp": {
    "canonical": "Number of Items",
@@ -1652,7 +1668,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "eventListRegionPathHelp": {
    "canonical": "Region Path",
@@ -1679,7 +1695,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "eventListTab": {
    "canonical": "event",
@@ -1703,7 +1719,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679", "de-DE": "bfe35ce0d2eb64248ae3572405b63091f16105847ffd54dcd9d3225c11f6a833"},
    "coverage_derived": {"it-IT": "strings:it:ships_up_to_case:Evento", "pt-BR": "strings:pt:ships_up_to_case:Evento", "zh-TW": "strings:zh_TW:ships_up_to_case:事件"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "zh-CN": "superseded"}
   },
   "eventPositionAsTimeMenuItem": {
    "canonical": "Event Position and Length as Time",
@@ -1738,7 +1754,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Exportar"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "externalMIDILane": {
    "canonical": "External MIDI",
@@ -1772,7 +1788,7 @@
    "coverage_logic_version": {"en-US": "13.0", "it-IT": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "it-IT": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "flattenStackMenuItem": {
    "canonical": "Flatten Stack",
@@ -1815,7 +1831,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:移動"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "goToPositionDialogTitle": {
    "canonical": "Go To Position",
@@ -1842,7 +1858,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "4d46ce009328c088760d672fe021e9dfbb115e19193933a338bc46eae0a998ea"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:前往位置"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "goToPositionMenuItem": {
    "canonical": "Position…",
@@ -1868,7 +1884,7 @@
    "coverage_logic_build": {"en-US": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
    "coverage_derived": {"zh-CN": "strings:zh_CN:ships_up_to_case:位置…"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-TW": "superseded"}
   },
   "headerPanHint": {
    "canonical": "pan",
@@ -1911,7 +1927,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "hideBrowserMenuItem": {
    "canonical": "Hide Browser",
@@ -1953,7 +1969,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "657a3c3b75d80ef66871f921b2c5de6a63e772becf39580c3ede0df32e1f9be0"},
    "coverage_derived": {"fr-FR": "strings:fr:ships_up_to_case:Zoom horizontal", "pt-BR": "strings:pt:ships_up_to_case:Zoom horizontal"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "importMenuItem": {
    "canonical": "Import",
@@ -1980,7 +1996,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Importar"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "independentPanMenuItem": {
    "canonical": "Independent Pan",
@@ -2012,7 +2028,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "zh-CN": "superseded"}
   },
   "inspectorChannelStripHelpPrefix": {
    "canonical": "left inspector channel strip",
@@ -2036,7 +2052,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "zh-CN": "superseded"}
   },
   "keyCommandsControlSurfaceColumnTitle": {
    "canonical": "Control Surface",
@@ -2079,7 +2095,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Armadura"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "learnByKeyLabelCheckbox": {
    "canonical": "Learn by Key Label",
@@ -2129,7 +2145,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
    "coverage_derived": {"de-DE": "niblabels:de:ships_up_to_case:Bibliothek", "pt-BR": "niblabels:pt:ships_up_to_case:Biblioteca"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "markerCellPlaceholder": {
    "canonical": "Cell",
@@ -2163,7 +2179,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679", "de-DE": "bfe35ce0d2eb64248ae3572405b63091f16105847ffd54dcd9d3225c11f6a833"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Marcador"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "markerListDeleteMenuItem": {
    "canonical": "Delete",
@@ -2200,7 +2216,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "d08a37de25fde52ff1b67f5e9a8ab08fb6dc4daf66059cd16b34fa04838ad0e2"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "markerListNumberOfItemsLabel": {
    "canonical": "Number of Items",
@@ -2227,7 +2243,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "markerListWindowTitle": {
    "canonical": "Marker List",
@@ -2259,7 +2275,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "fr-FR": "13.0", "it-IT": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "fr-FR": "7801", "it-IT": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "ko-KR": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "fr-FR": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416", "it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "menuActionNameFragment": {
    "canonical": "Menu",
@@ -2282,13 +2298,13 @@
    "variants": ["리전/셀 바운스 후 대치", "リージョン/セルを所定の場所にバウンス", "Regionen/Zellen an gleicher Stelle bouncen", "Bounce de pasajes/celdas in situ", "Bounce des régions/cellules à leur place", "Esegui il bounce delle regioni/celle in posizione", "Renderiza as regiões/células in loco", "原位并轨片段/单元格", "在原處與區段/輸入格併軌", "Bounce Regions/Cells in Place…", "리전/셀 바운스 후 대치…", "Regionen/Zellen an gleicher Stelle bouncen …"],
    "rationale": "Localized search text and measured dialog rows for Bounce in Place. A matching label cannot identify the source port.",
    "provenance": {
-    "Bounce Regions/Cells in Place…": {"attribute": "value", "date": "2026-12-14", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "en-US", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Bounce Regions/Cells in Place…", "record": "2026-12-14-en-US-bounce-command-row", "record_sha256": "5759e875c09445cdd6baa1d7f97873089a062875c57251b36d7610374b80d726", "role": "AXStaticText"},
-    "리전/셀 바운스 후 대치…": {"attribute": "value", "date": "2026-12-14", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "리전/셀 바운스 후 대치…", "record": "2026-12-14-ko-KR-bounce-command-row", "record_sha256": "0284949b91d1f0cbe5daebef009f96a5399e45d3911706e222e844b3616668c7", "role": "AXStaticText"},
-    "Regionen/Zellen an gleicher Stelle bouncen …": {"attribute": "value", "date": "2026-12-14", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "Regionen/Zellen an gleicher Stelle bouncen …", "record": "2026-12-14-de-DE-bounce-command-row", "record_sha256": "a291b415e19114b29bbd7928ebc2c891f5eb4e42ba9f4a3c27a475e9e655e1f8", "role": "AXStaticText"}
+    "Bounce Regions/Cells in Place…": {"attribute": "value", "date": "2026-12-28", "host": "Logic Pro 13.0.1 (7801.111.1) on macOS 26.3 (25D125)", "locale": "en-US", "logic_build": "7801.111.1", "logic_version": "13.0.1", "match": "exact", "observed": "Bounce Regions/Cells in Place…", "record": "2026-12-28-en-US-bounce-command-row", "record_sha256": "51fb5da9f4b848e48e7ee196e594688d52520fd7d16fce073c5aca5e008c4b12", "role": "AXStaticText"},
+    "리전/셀 바운스 후 대치…": {"attribute": "value", "date": "2026-12-28", "host": "Logic Pro 13.0.1 (7801.111.1) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801.111.1", "logic_version": "13.0.1", "match": "exact", "observed": "리전/셀 바운스 후 대치…", "record": "2026-12-28-ko-KR-bounce-command-row", "record_sha256": "71d38f03f396049cb9ea724bf9e72c301a579f75142464b1558926bc6cfb80b7", "role": "AXStaticText"},
+    "Regionen/Zellen an gleicher Stelle bouncen …": {"attribute": "value", "date": "2026-12-28", "host": "Logic Pro 13.0.1 (7801.111.1) on macOS 26.3 (25D125)", "locale": "de-DE", "logic_build": "7801.111.1", "logic_version": "13.0.1", "match": "exact", "observed": "Regionen/Zellen an gleicher Stelle bouncen …", "record": "2026-12-28-de-DE-bounce-command-row", "record_sha256": "d752209e61478d3d37e7dfbd16ce19fb38a4d7f2eb2d315a31e36a820f299185", "role": "AXStaticText"}
    },
    "roles": ["AXStaticText"],
    "reads": ["value", "title"],
-   "evidence_scope": {"surfaces": ["system.preferences"], "attribute": "value", "reason": "Only the Key Commands outline row establishes the displayed text. The search field and toolbar omit the dialog punctuation.", "path_contains": "AXRow[0]/AXCell[0]/AXStaticText"},
+   "evidence_scope": {"surfaces": ["system.preferences"], "attribute": "value", "reason": "Only the Key Commands outline row establishes the displayed text. The search field and toolbar omit the dialog punctuation.", "path_contains": "AXCell[0]/AXStaticText"},
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "measured", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"ja-JP": "quickhelp:ja:ships_up_to_case:リージョン/セルを所定の場所にバウンス", "es-ES": "quickhelp:es:ships_up_to_case:Bounce de pasajes/celdas in situ", "fr-FR": "strings:fr:ships_up_to_case:Bounce des régions/cellules à leur place", "it-IT": "strings:it:ships_up_to_case:Esegui il bounce delle regioni/celle in posizione", "pt-BR": "strings:pt:ships_up_to_case:Renderiza as regiões/células in loco", "zh-CN": "strings:zh_CN:ships_up_to_case:原位并轨片段/单元格", "zh-TW": "strings:zh_TW:ships_up_to_case:在原處與區段/輸入格併軌"},
@@ -2340,7 +2356,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "zh-CN": "superseded"}
   },
   "midiFileMenuItem": {
    "canonical": "MIDI File…",
@@ -2367,7 +2383,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "midiImportCommitButton": {
    "canonical": "Import",
@@ -2394,7 +2410,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Importar"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "midiImportDeclineTempoButton": {
    "canonical": "No",
@@ -2410,7 +2426,7 @@
    "coverage_logic_build": {"it-IT": "7801"},
    "coverage_record_sha256": {"it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:No", "ko-KR": "strings:ko:ships_up_to_case:아니요", "ja-JP": "strings:ja:ships_up_to_case:いいえ", "de-DE": "strings:de:ships_up_to_case:Nein", "es-ES": "strings:es:ships_up_to_case:No", "fr-FR": "strings:fr:ships_up_to_case:Non", "pt-BR": "strings:pt:ships_up_to_case:Não", "zh-CN": "strings:zh_CN:ships_up_to_case:否", "zh-TW": "strings:zh_TW:ships_up_to_case:否"},
-   "coverage_currency": {"it-IT": "current"}
+   "coverage_currency": {"it-IT": "superseded"}
   },
   "midiImportPanelTitle": {
    "canonical": "Import",
@@ -2437,7 +2453,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Importar"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "midiImportTempoAlertText": {
    "canonical": "tempo",
@@ -2454,7 +2470,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
    "coverage_derived": {"ko-KR": "niblabels:ko:ships_up_to_case:템포", "ja-JP": "niblabels:ja:ships_up_to_case:テンポ", "it-IT": "niblabels:it:ships_up_to_case:tempo", "pt-BR": "niblabels:pt:ships_up_to_case:tempo", "zh-CN": "niblabels:zh_CN:ships_up_to_case:速度", "zh-TW": "niblabels:zh_TW:ships_up_to_case:拍速"},
-   "coverage_currency": {"en-US": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current"}
+   "coverage_currency": {"en-US": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded"}
   },
   "mixerAppendTracksForSelectedStrips": {
    "canonical": "Create Tracks for Selected Channel Strips",
@@ -2505,7 +2521,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerComponentsMenu": {
    "canonical": "Channel Strip Components",
@@ -2556,7 +2572,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerGroupPopup": {
    "canonical": "group",
@@ -2597,7 +2613,7 @@
    "coverage_logic_version": {"en-US": "13.0", "es-ES": "13.0", "it-IT": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "es-ES": "7801", "it-IT": "7801"},
    "coverage_record_sha256": {"en-US": "da43336eb7975d2b97be7d240ef3936cdf5319d66f3a80684161a8a1cf3884ac", "es-ES": "fc93d659366bd5ed886af8b7ad484456bf5c43b2d080f01d191df6b3b1da51af", "it-IT": "cb94f093e7f801e4bcf6723200efe344aecb83672cd5fc1c328c64e80c11f139"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerLibraryIndicator": {
    "canonical": "library indicator",
@@ -2663,7 +2679,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "de-DE": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerPeakLevelMeter": {
    "canonical": "peak level meter",
@@ -2698,7 +2714,7 @@
    "coverage_logic_version": {"en-US": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerPresentationSingle": {
    "canonical": "Single",
@@ -2726,7 +2742,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerPresentationTracks": {
    "canonical": "Tracks",
@@ -2753,7 +2769,7 @@
    "coverage_logic_version": {"en-US": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerScrollToMenuItem": {
    "canonical": "Scroll To",
@@ -2775,7 +2791,7 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Outputs", "ko-KR": "niblabels:ko:ships_up_to_case:출력", "ja-JP": "strings:ja:ships_up_to_case:出力", "de-DE": "strings:de:ships_up_to_case:Outputs", "es-ES": "strings:es:ships_up_to_case:Salidas", "fr-FR": "strings:fr:ships_up_to_case:Sorties", "it-IT": "strings:it:ships_up_to_case:Uscite", "pt-BR": "strings:pt:ships_up_to_case:Saídas", "zh-CN": "niblabels:zh_CN:ships_up_to_case:输出"},
-   "coverage_currency": {"zh-TW": "current"}
+   "coverage_currency": {"zh-TW": "superseded"}
   },
   "mixerSendButton": {
    "canonical": "send button",
@@ -2820,7 +2836,7 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Name", "pt-BR": "niblabels:pt:ships_up_to_case:Nome"},
-   "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerStripTypeNumberLabel": {
    "canonical": "label",
@@ -2858,7 +2874,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "c37182013cf7872872edbe2091682d05c30e1e07853eeb6df3f023f342268e46", "ja-JP": "67b0d3043463888a40cb73310510ccca74ae684a79c24cbca79d851f6d1c407e", "de-DE": "236c5a01aa9fae6f5824663928ca98f3eb24596013e352ca6942d3b75889a134", "es-ES": "f32a943effbb492fcaf7b0110b69942d0cb3d65267679650c9b5e7ec4e52648e", "fr-FR": "91c09488da45520a1ac7d7b827adde0ef83390190efe107b4eca5f4812183775", "it-IT": "fe4a107ba60322f192dd73c944030091054287eea49753aa0833ffb2d77f0b30", "pt-BR": "acded27cd318be46c37d10b5b206069318f379e4167ff7aa374dafe1fb59c88b"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerTypeFilterAux": {
    "canonical": "Aux",
@@ -2878,7 +2894,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "c37182013cf7872872edbe2091682d05c30e1e07853eeb6df3f023f342268e46", "ko-KR": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "ja-JP": "67b0d3043463888a40cb73310510ccca74ae684a79c24cbca79d851f6d1c407e", "de-DE": "236c5a01aa9fae6f5824663928ca98f3eb24596013e352ca6942d3b75889a134", "es-ES": "f32a943effbb492fcaf7b0110b69942d0cb3d65267679650c9b5e7ec4e52648e", "fr-FR": "91c09488da45520a1ac7d7b827adde0ef83390190efe107b4eca5f4812183775", "it-IT": "fe4a107ba60322f192dd73c944030091054287eea49753aa0833ffb2d77f0b30", "pt-BR": "acded27cd318be46c37d10b5b206069318f379e4167ff7aa374dafe1fb59c88b", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerTypeFilterBus": {
    "canonical": "Bus",
@@ -2900,7 +2916,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "c37182013cf7872872edbe2091682d05c30e1e07853eeb6df3f023f342268e46", "ja-JP": "67b0d3043463888a40cb73310510ccca74ae684a79c24cbca79d851f6d1c407e", "de-DE": "236c5a01aa9fae6f5824663928ca98f3eb24596013e352ca6942d3b75889a134", "es-ES": "f32a943effbb492fcaf7b0110b69942d0cb3d65267679650c9b5e7ec4e52648e", "fr-FR": "91c09488da45520a1ac7d7b827adde0ef83390190efe107b4eca5f4812183775", "it-IT": "fe4a107ba60322f192dd73c944030091054287eea49753aa0833ffb2d77f0b30", "pt-BR": "acded27cd318be46c37d10b5b206069318f379e4167ff7aa374dafe1fb59c88b"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerTypeFilterInput": {
    "canonical": "Input",
@@ -2922,7 +2938,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "c37182013cf7872872edbe2091682d05c30e1e07853eeb6df3f023f342268e46", "ja-JP": "67b0d3043463888a40cb73310510ccca74ae684a79c24cbca79d851f6d1c407e", "de-DE": "236c5a01aa9fae6f5824663928ca98f3eb24596013e352ca6942d3b75889a134", "es-ES": "f32a943effbb492fcaf7b0110b69942d0cb3d65267679650c9b5e7ec4e52648e", "fr-FR": "91c09488da45520a1ac7d7b827adde0ef83390190efe107b4eca5f4812183775", "it-IT": "fe4a107ba60322f192dd73c944030091054287eea49753aa0833ffb2d77f0b30", "pt-BR": "acded27cd318be46c37d10b5b206069318f379e4167ff7aa374dafe1fb59c88b"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerTypeFilterInstrument": {
    "canonical": "Inst",
@@ -2944,7 +2960,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "c37182013cf7872872edbe2091682d05c30e1e07853eeb6df3f023f342268e46", "ja-JP": "67b0d3043463888a40cb73310510ccca74ae684a79c24cbca79d851f6d1c407e", "de-DE": "236c5a01aa9fae6f5824663928ca98f3eb24596013e352ca6942d3b75889a134", "es-ES": "f32a943effbb492fcaf7b0110b69942d0cb3d65267679650c9b5e7ec4e52648e", "fr-FR": "91c09488da45520a1ac7d7b827adde0ef83390190efe107b4eca5f4812183775", "it-IT": "fe4a107ba60322f192dd73c944030091054287eea49753aa0833ffb2d77f0b30", "pt-BR": "acded27cd318be46c37d10b5b206069318f379e4167ff7aa374dafe1fb59c88b"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerTypeFilterMIDI": {
    "canonical": "MIDI",
@@ -2960,7 +2976,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "c37182013cf7872872edbe2091682d05c30e1e07853eeb6df3f023f342268e46", "ko-KR": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "ja-JP": "67b0d3043463888a40cb73310510ccca74ae684a79c24cbca79d851f6d1c407e", "de-DE": "236c5a01aa9fae6f5824663928ca98f3eb24596013e352ca6942d3b75889a134", "es-ES": "f32a943effbb492fcaf7b0110b69942d0cb3d65267679650c9b5e7ec4e52648e", "fr-FR": "91c09488da45520a1ac7d7b827adde0ef83390190efe107b4eca5f4812183775", "it-IT": "fe4a107ba60322f192dd73c944030091054287eea49753aa0833ffb2d77f0b30", "pt-BR": "acded27cd318be46c37d10b5b206069318f379e4167ff7aa374dafe1fb59c88b", "zh-CN": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerTypeFilterMasterVCA": {
    "canonical": "Master/VCA",
@@ -2982,7 +2998,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "c37182013cf7872872edbe2091682d05c30e1e07853eeb6df3f023f342268e46", "ja-JP": "67b0d3043463888a40cb73310510ccca74ae684a79c24cbca79d851f6d1c407e", "de-DE": "236c5a01aa9fae6f5824663928ca98f3eb24596013e352ca6942d3b75889a134", "es-ES": "f32a943effbb492fcaf7b0110b69942d0cb3d65267679650c9b5e7ec4e52648e", "fr-FR": "91c09488da45520a1ac7d7b827adde0ef83390190efe107b4eca5f4812183775", "it-IT": "fe4a107ba60322f192dd73c944030091054287eea49753aa0833ffb2d77f0b30", "pt-BR": "acded27cd318be46c37d10b5b206069318f379e4167ff7aa374dafe1fb59c88b"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "mixerTypeFilterOutput": {
    "canonical": "Output",
@@ -3004,7 +3020,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "c37182013cf7872872edbe2091682d05c30e1e07853eeb6df3f023f342268e46", "ja-JP": "67b0d3043463888a40cb73310510ccca74ae684a79c24cbca79d851f6d1c407e", "de-DE": "236c5a01aa9fae6f5824663928ca98f3eb24596013e352ca6942d3b75889a134", "es-ES": "f32a943effbb492fcaf7b0110b69942d0cb3d65267679650c9b5e7ec4e52648e", "fr-FR": "91c09488da45520a1ac7d7b827adde0ef83390190efe107b4eca5f4812183775", "it-IT": "fe4a107ba60322f192dd73c944030091054287eea49753aa0833ffb2d77f0b30", "pt-BR": "acded27cd318be46c37d10b5b206069318f379e4167ff7aa374dafe1fb59c88b"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "moveMenuItem": {
    "canonical": "Move",
@@ -3031,7 +3047,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:移動"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "mutedRegionDescription": {
    "canonical": "%@, muted",
@@ -3066,7 +3082,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Navegar"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "newAudioTrackMenuItem": {
    "canonical": "New Audio Track",
@@ -3093,7 +3109,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "newExternalMIDITrackMenuItem": {
    "canonical": "New External MIDI Track",
@@ -3120,7 +3136,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "newProjectMenuItem": {
    "canonical": "New",
@@ -3147,7 +3163,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "newSessionPlayerTrackMenuItem": {
    "canonical": "New Session Player SI Track…",
@@ -3174,7 +3190,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "newSoftwareInstrumentTrackMenuItem": {
    "canonical": "New Software Instrument Track",
@@ -3201,7 +3217,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "newTrackSheetDescription": {
    "canonical": "New Track",
@@ -3228,7 +3244,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "35627a78ac05b5b7c7b983a6e4e32edcc1c418f140977cdc5bde67221b956940"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "newTrackWithDuplicateSettingsMenuItem": {
    "canonical": "New Track With Duplicate Settings",
@@ -3289,7 +3305,7 @@
    "coverage_logic_build": {"pt-BR": "7801"},
    "coverage_record_sha256": {"pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
    "coverage_derived": {"ja-JP": "niblabels:ja:ships_up_to_case:output", "de-DE": "niblabels:de:ships_up_to_case:output", "es-ES": "niblabels:es:ships_up_to_case:solo", "fr-FR": "niblabels:fr:ships_up_to_case:solo", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:volume"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "it-IT": "current", "pt-BR": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "it-IT": "superseded", "pt-BR": "superseded"}
   },
   "normalizeRegionGainMenuItem": {
    "canonical": "Normalize Region Gain…",
@@ -3319,7 +3335,7 @@
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "4d46ce009328c088760d672fe021e9dfbb115e19193933a338bc46eae0a998ea", "ja-JP": "6d79ee737b6355f8c58d33ac25e8386b8e2e948118c5325384482c977639b826", "de-DE": "8b61dcb05d5108bf3fb712f5e9bae6dc0870125a865f01feedabe78e64abed59", "fr-FR": "fb6a420661e258820dfef796ae29ca96fd1692f4502048f1cc6a1d68e784becc", "it-IT": "70c49e37e12b7a5e0892b16beb6ff2bb395a2af5f0e212b7f5746902ec2e0ca0", "pt-BR": "050e24c831c78e236b69a118983ab34ca90fea4f48f7c05a60a284aa43394296"},
    "coverage_derived": {"zh-TW": "niblabels:zh_TW:ships_up_to_case:好"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "oneFilePerTrackPopupValue": {
    "canonical": "One File per Track",
@@ -3347,7 +3363,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "openMarkerListMenuItem": {
    "canonical": "Open Marker List",
@@ -3374,7 +3390,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "openMarkerTextMenuItem": {
    "canonical": "Open Marker Text",
@@ -3404,7 +3420,7 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Open Step Editor"},
-   "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "oscConnectAlertButton": {
    "canonical": "Connect",
@@ -3452,7 +3468,15 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "zh-CN": "superseded"}
+  },
+  "outputSlotShortTitle": {
+   "canonical": "Out",
+   "variants": ["출력", "アウト", "Salida", "Sortie", "In uscita", "出", "縮小"],
+   "rationale": "The short form of a physical output pair on a channel strip's output slot, measured live on",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Out", "ko-KR": "niblabels:ko:ships_up_to_case:출력", "ja-JP": "strings:ja:ships_up_to_case:アウト", "de-DE": "strings:de:ships_up_to_case:Out", "es-ES": "niblabels:es:ships_up_to_case:Salida", "fr-FR": "niblabels:fr:ships_up_to_case:Sortie", "it-IT": "strings:it:ships_up_to_case:In uscita", "pt-BR": "strings:pt:ships_up_to_case:Out", "zh-CN": "strings:zh_CN:ships_up_to_case:出", "zh-TW": "strings:zh_TW:ships_up_to_case:縮小"}
   },
   "patchBrowserAdd": {
    "canonical": "Add location, collection or smart search",
@@ -3604,7 +3628,7 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:output", "ja-JP": "niblabels:ja:ships_up_to_case:output", "de-DE": "niblabels:de:ships_up_to_case:output", "es-ES": "niblabels:es:ships_up_to_case:Salida", "fr-FR": "niblabels:fr:ships_up_to_case:Sortie", "it-IT": "niblabels:it:ships_up_to_case:Uscita", "pt-BR": "niblabels:pt:ships_up_to_case:Saída"},
-   "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "pianoRollEditorTab": {
    "canonical": "Piano Roll",
@@ -3634,7 +3658,7 @@
    "reads": ["description"],
    "match": "contains",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "playheadPositionGroupLabel": {
    "canonical": "playhead position",
@@ -3661,7 +3685,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "playheadThumb": {
    "canonical": "Playhead thumb",
@@ -3683,7 +3707,7 @@
    "match": "exact_strict",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Read", "ja-JP": "strings:ja:ships_up_to_case:Read", "de-DE": "strings:de:ships_up_to_case:Read", "es-ES": "strings:es:ships_up_to_case:Read", "fr-FR": "strings:fr:ships_up_to_case:Read", "it-IT": "strings:it:ships_up_to_case:Read", "pt-BR": "strings:pt:ships_up_to_case:Read", "zh-CN": "strings:zh_CN:ships_up_to_case:Read", "zh-TW": "strings:zh_TW:ships_up_to_case:Read"},
-   "coverage_currency": {"ko-KR": "current"}
+   "coverage_currency": {"ko-KR": "superseded"}
   },
   "pluginAutomationLabelSubstring": {
    "canonical": "automation",
@@ -3700,7 +3724,7 @@
    "coverage_logic_build": {"en-US": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a", "fr-FR": "dbbcd908f5cf28befa699c843e38d228e6dfefc6f5bad6b6803e0265800e5731"},
    "coverage_derived": {"ko-KR": "quickhelp:ko:ships_up_to_case:오토메이션", "ja-JP": "quickhelp:ja:ships_up_to_case:オートメーション", "de-DE": "quickhelp:de:ships_up_to_case:automation", "es-ES": "quickhelp:es:ships_up_to_case:automatización", "it-IT": "strings:it:ships_up_to_case:automazione", "pt-BR": "strings:pt:ships_up_to_case:automação", "zh-CN": "strings:zh_CN:ships_up_to_case:自动化", "zh-TW": "strings:zh_TW:ships_up_to_case:自動混音"},
-   "coverage_currency": {"en-US": "current", "fr-FR": "current"}
+   "coverage_currency": {"en-US": "superseded", "fr-FR": "superseded"}
   },
   "pluginBypassControl": {
    "canonical": "bypass",
@@ -3726,7 +3750,7 @@
    "coverage_logic_version": {"en-US": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a", "pt-BR": "f8274808733a57f1cf0d3ee17cc082e09d4bb276a9c166bbb38750872262ac05"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "pluginEditorBypassControl": {
    "canonical": "bypass",
@@ -3752,7 +3776,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "12.3", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "6674", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "de-DE": "095485978df18bc7ec5a3f44afea18b70b9ee055fb4767625134ac90a4cd5664", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "superseded", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "pluginFormatDualMono": {
    "canonical": "Dual Mono",
@@ -3782,7 +3806,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "de-DE": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "es-ES": "3a6cd94b642e798dd44235279199b5ac390dd69f4d4c45c9f42e4db4624cc92d", "fr-FR": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416", "it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "pluginFormatMonoToStereo": {
    "canonical": "Mono->Stereo",
@@ -3807,7 +3831,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "de-DE": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5"},
    "coverage_derived": {"ko-KR": "quickhelp:ko:ships_up_to_case:스테레오", "ja-JP": "quickhelp:ja:ships_up_to_case:ステレオ", "es-ES": "quickhelp:es:ships_up_to_case:Estéreo", "fr-FR": "strings:fr:ships_up_to_case:Stéréo", "pt-BR": "strings:pt:ships_up_to_case:Estéreo", "zh-CN": "strings:zh_CN:ships_up_to_case:立体声", "zh-TW": "strings:zh_TW:ships_up_to_case:立體聲"},
-   "coverage_currency": {"en-US": "current", "de-DE": "current", "it-IT": "current"}
+   "coverage_currency": {"en-US": "superseded", "de-DE": "superseded", "it-IT": "superseded"}
   },
   "pluginMenuAudioUnits": {
    "canonical": "Audio Units",
@@ -3869,7 +3893,7 @@
    "coverage_logic_build": {"en-US": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:列表"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "pluginSlotNoPluginMenuItem": {
    "canonical": "No Plug-in",
@@ -3904,11 +3928,11 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
    "coverage_derived": {"pt-BR": "niblabels:pt:ships_up_to_case:abrir"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "pluginWindowControlsViewMenuItem": {
    "canonical": "Controls",
-   "variants": ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制"],
+   "variants": ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制", "控制項目"],
    "rationale": "Measured live on 2026-09-02 in Compressor's scoped View menu; use to select Controls only.",
    "provenance": {
     "컨트롤": {"attribute": "title", "date": "2026-12-16", "host": "Logic Pro 13.0 (7801) on macOS 26.3 (25D125)", "locale": "ko-KR", "logic_build": "7801", "logic_version": "13.0", "match": "exact", "observed": "컨트롤", "record": "2026-12-16-ko-KR-scoped-menu-reads", "record_sha256": "ad4d95dd278e1698c4780d38a153564a73c849b22d21dbd075d1a56abcd868dd", "role": "AXMenuItem"}
@@ -3923,8 +3947,8 @@
    "coverage_attributes": {"en-US": "title", "de-DE": "title", "fr-FR": "title", "es-ES": "title", "it-IT": "title", "ja-JP": "title", "pt-BR": "title", "zh-CN": "title", "zh-TW": "title"},
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
-   "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e", "ja-JP": "db3fe32f28f9b31a5baaf5ad021d7c74086862576b8358aa663b911316ef61e5", "de-DE": "761c1ce389234d2351f065e729cbe51f6e9e6a93492ccb1d31b9c07296d15914", "es-ES": "a1849a0f1af734f93233dc67e600ecaf5bae06286d8d9c3e27d0bd393d5a78cf", "fr-FR": "bd2ba36224b6350faa8ace4ca1de10981e87354b9180203afed822283984c04c", "it-IT": "38a0c74034304ba0af67905d9d5614399799faf387c9d2d2a3bbe2b81bba4658", "pt-BR": "bb5b46e27c063185175d452c881b2afd148671a6ae62da22bda70ddaff17efa4", "zh-CN": "ad076ac18fe2505ed73163c42e4fff7511ae93f61d22c808ced06e4be65a187e", "zh-TW": "a7e0ba768f95d75eb252d2335b0a3336af0d4184ed66f1b3a548720afd247acd"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e", "ja-JP": "db3fe32f28f9b31a5baaf5ad021d7c74086862576b8358aa663b911316ef61e5", "de-DE": "761c1ce389234d2351f065e729cbe51f6e9e6a93492ccb1d31b9c07296d15914", "es-ES": "a1849a0f1af734f93233dc67e600ecaf5bae06286d8d9c3e27d0bd393d5a78cf", "fr-FR": "bd2ba36224b6350faa8ace4ca1de10981e87354b9180203afed822283984c04c", "it-IT": "38a0c74034304ba0af67905d9d5614399799faf387c9d2d2a3bbe2b81bba4658", "pt-BR": "bb5b46e27c063185175d452c881b2afd148671a6ae62da22bda70ddaff17efa4", "zh-CN": "ad076ac18fe2505ed73163c42e4fff7511ae93f61d22c808ced06e4be65a187e", "zh-TW": "a65a91f5abbc5ba23b139147bc852c51ad7986d9aa64a442ea24adc29dc3e13f"},
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "pluginWindowEditorViewMenuItem": {
    "canonical": "Editor",
@@ -3943,8 +3967,8 @@
    "coverage_attributes": {"en-US": "title", "de-DE": "title", "fr-FR": "title", "es-ES": "title", "it-IT": "title", "ja-JP": "title", "pt-BR": "title", "zh-CN": "title", "zh-TW": "title"},
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
-   "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e", "ja-JP": "db3fe32f28f9b31a5baaf5ad021d7c74086862576b8358aa663b911316ef61e5", "de-DE": "761c1ce389234d2351f065e729cbe51f6e9e6a93492ccb1d31b9c07296d15914", "es-ES": "a1849a0f1af734f93233dc67e600ecaf5bae06286d8d9c3e27d0bd393d5a78cf", "fr-FR": "bd2ba36224b6350faa8ace4ca1de10981e87354b9180203afed822283984c04c", "it-IT": "38a0c74034304ba0af67905d9d5614399799faf387c9d2d2a3bbe2b81bba4658", "pt-BR": "bb5b46e27c063185175d452c881b2afd148671a6ae62da22bda70ddaff17efa4", "zh-CN": "ad076ac18fe2505ed73163c42e4fff7511ae93f61d22c808ced06e4be65a187e", "zh-TW": "a7e0ba768f95d75eb252d2335b0a3336af0d4184ed66f1b3a548720afd247acd"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e", "ja-JP": "db3fe32f28f9b31a5baaf5ad021d7c74086862576b8358aa663b911316ef61e5", "de-DE": "761c1ce389234d2351f065e729cbe51f6e9e6a93492ccb1d31b9c07296d15914", "es-ES": "a1849a0f1af734f93233dc67e600ecaf5bae06286d8d9c3e27d0bd393d5a78cf", "fr-FR": "bd2ba36224b6350faa8ace4ca1de10981e87354b9180203afed822283984c04c", "it-IT": "38a0c74034304ba0af67905d9d5614399799faf387c9d2d2a3bbe2b81bba4658", "pt-BR": "bb5b46e27c063185175d452c881b2afd148671a6ae62da22bda70ddaff17efa4", "zh-CN": "ad076ac18fe2505ed73163c42e4fff7511ae93f61d22c808ced06e4be65a187e", "zh-TW": "a65a91f5abbc5ba23b139147bc852c51ad7986d9aa64a442ea24adc29dc3e13f"},
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "pluginWindowSmartControlsControl": {
    "canonical": "smart controls",
@@ -3967,7 +3991,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52"},
    "coverage_derived": {"it-IT": "strings:it:ships_up_to_case:Smart Control"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "pluginWindowViewSwitcher": {
    "canonical": "View",
@@ -3986,8 +4010,8 @@
    "coverage_attributes": {"en-US": "description", "de-DE": "description", "fr-FR": "description", "es-ES": "description", "it-IT": "description", "ja-JP": "description", "pt-BR": "description", "zh-CN": "description", "zh-TW": "description"},
    "coverage_logic_version": {"en-US": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
-   "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e", "ja-JP": "db3fe32f28f9b31a5baaf5ad021d7c74086862576b8358aa663b911316ef61e5", "de-DE": "761c1ce389234d2351f065e729cbe51f6e9e6a93492ccb1d31b9c07296d15914", "es-ES": "a1849a0f1af734f93233dc67e600ecaf5bae06286d8d9c3e27d0bd393d5a78cf", "fr-FR": "bd2ba36224b6350faa8ace4ca1de10981e87354b9180203afed822283984c04c", "it-IT": "38a0c74034304ba0af67905d9d5614399799faf387c9d2d2a3bbe2b81bba4658", "pt-BR": "bb5b46e27c063185175d452c881b2afd148671a6ae62da22bda70ddaff17efa4", "zh-CN": "ad076ac18fe2505ed73163c42e4fff7511ae93f61d22c808ced06e4be65a187e", "zh-TW": "a7e0ba768f95d75eb252d2335b0a3336af0d4184ed66f1b3a548720afd247acd"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_record_sha256": {"en-US": "dc3b95032003c6d04dab30f5848519c90f8991ce2a597febb05c0f68207ea53e", "ja-JP": "db3fe32f28f9b31a5baaf5ad021d7c74086862576b8358aa663b911316ef61e5", "de-DE": "761c1ce389234d2351f065e729cbe51f6e9e6a93492ccb1d31b9c07296d15914", "es-ES": "a1849a0f1af734f93233dc67e600ecaf5bae06286d8d9c3e27d0bd393d5a78cf", "fr-FR": "bd2ba36224b6350faa8ace4ca1de10981e87354b9180203afed822283984c04c", "it-IT": "38a0c74034304ba0af67905d9d5614399799faf387c9d2d2a3bbe2b81bba4658", "pt-BR": "bb5b46e27c063185175d452c881b2afd148671a6ae62da22bda70ddaff17efa4", "zh-CN": "ad076ac18fe2505ed73163c42e4fff7511ae93f61d22c808ced06e4be65a187e", "zh-TW": "a65a91f5abbc5ba23b139147bc852c51ad7986d9aa64a442ea24adc29dc3e13f"},
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "positionBar": {
    "canonical": "%@ bar",
@@ -4144,7 +4168,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "projectPickerWindow": {
    "canonical": "프로젝트 선택",
@@ -4177,7 +4201,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "fr-FR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "quantizeGridEighthTriplet": {
    "canonical": "1/8 Triplet (1/12)",
@@ -4204,7 +4228,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "quantizeGridHalfNote": {
    "canonical": "1/2 Note",
@@ -4229,7 +4253,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:2 分音符"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "quantizeGridQuarterNote": {
    "canonical": "1/4 Note",
@@ -4254,7 +4278,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "fr-FR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "quantizeGridQuarterTriplet": {
    "canonical": "1/4 Triplet (1/6)",
@@ -4281,7 +4305,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "quantizeGridSixteenthNote": {
    "canonical": "1/16 Note",
@@ -4306,7 +4330,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "fr-FR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "quantizeGridSixteenthTriplet": {
    "canonical": "1/16 Triplet (1/24)",
@@ -4333,7 +4357,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "quantizeGridSixtyFourthNote": {
    "canonical": "1/64 Note",
@@ -4358,7 +4382,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Semifusa"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "quantizeGridThirtySecondNote": {
    "canonical": "1/32 Note",
@@ -4383,7 +4407,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Fusa"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "quantizeGridWholeNote": {
    "canonical": "1/1 Note",
@@ -4408,7 +4432,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "fr-FR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "quantizeModePopupValue": {
    "canonical": "Quantize",
@@ -4464,7 +4488,7 @@
    "coverage_logic_build": {"de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801"},
    "coverage_record_sha256": {"de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f"},
    "coverage_derived": {"ko-KR": "niblabels:ko:ships_up_to_case:오디오", "ja-JP": "niblabels:ja:ships_up_to_case:オーディオ", "pt-BR": "niblabels:pt:ships_up_to_case:Áudio", "zh-CN": "niblabels:zh_CN:ships_up_to_case:音频", "zh-TW": "niblabels:zh_TW:ships_up_to_case:音訊"},
-   "coverage_currency": {"en-US": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current"}
+   "coverage_currency": {"en-US": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded"}
   },
   "regionKindDrummer": {
    "canonical": "drummer",
@@ -4484,7 +4508,7 @@
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "35627a78ac05b5b7c7b983a6e4e32edcc1c418f140977cdc5bde67221b956940", "ko-KR": "bc596808704b8ce93731393bc0e4016e426d0c2fac37705ac9aac7f463d004c6", "ja-JP": "15d9ef3379bc9ea46373b8052e7fbfcdcff6f65edfbd746ddecb67d67de8a738", "de-DE": "82d1088ec4f6d369da840992896cc1ac17cdce9af590bc77f3e115b1437aeccf", "es-ES": "2ac186f60f9335849fad03c50b932c4725c5ba804db039ce1f8bf51d79d5144a", "fr-FR": "9b00db2e66f7e91d32a65bca53a7e18c67ea1a3e2a5c2636f5c6dde6c7f705cb", "it-IT": "c5e559ba3c4b68a8749379799fedd882f7fce8cd52afd6e5554e50a07a1abc66", "pt-BR": "d502fea39f5839369612f28dd237e2837c15ec558f5a920785206b453d95d484"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:session player"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "regionKindMidi": {
    "canonical": "midi",
@@ -4499,7 +4523,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "ja-JP": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "zh-CN": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "zh-TW": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "renameMarkerMenuItem": {
    "canonical": "Rename Marker",
@@ -4534,7 +4558,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "saveAsMenuItem": {
    "canonical": "Save As…",
@@ -4561,7 +4585,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "saveConfirmationButton": {
    "canonical": "Save",
@@ -4589,7 +4613,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "savePanelFolderRadio": {
    "canonical": "Folder",
@@ -4617,7 +4641,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "savePanelPackageRadio": {
    "canonical": "Package",
@@ -4644,7 +4668,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "savePanelWindowTitle": {
    "canonical": "Save",
@@ -4671,7 +4695,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
    "coverage_derived": {"zh-CN": "niblabels:zh_CN:ships_up_to_case:保存"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-TW": "superseded"}
   },
   "scoreEditorTab": {
    "canonical": "Score",
@@ -4719,7 +4743,7 @@
    "coverage_logic_build": {"de-DE": "7801"},
    "coverage_record_sha256": {"de-DE": "9ef6a9edab95cad0e0aed74d2601aa3ea3166e67ae1a553e635478b9787fb9a6"},
    "coverage_derived": {"ja-JP": "niblabels:ja:ships_up_to_case:output", "es-ES": "quickhelp:es:ships_up_to_case:Ranura de envío", "fr-FR": "quickhelp:fr:ships_up_to_case:Slot d’envoi ", "it-IT": "strings:it:ships_up_to_case:input", "pt-BR": "strings:pt:ships_up_to_case:send", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:发送插槽"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "de-DE": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "de-DE": "superseded"}
   },
   "sendSlotHelpKeyword": {
    "canonical": "Send slot",
@@ -4743,7 +4767,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "zh-CN": "superseded"}
   },
   "setLocatorsMenuItem": {
    "canonical": "Set Locators…",
@@ -4820,7 +4844,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "showTempoListMenuItem": {
    "canonical": "Show Tempo List",
@@ -4847,7 +4871,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sideChainPopupHelp": {
    "canonical": "Side Chain pop-up menu",
@@ -4879,7 +4903,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "002017b02c40bc1da9e8ff18cca66658a0d5973207c7ad29d6357b7f4c1e4e3e", "de-DE": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "es-ES": "3a6cd94b642e798dd44235279199b5ac390dd69f4d4c45c9f42e4db4624cc92d", "fr-FR": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sliderSendHint": {
    "canonical": "send",
@@ -4911,7 +4935,7 @@
    "coverage_logic_build": {"fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"fr-FR": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416", "it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
    "coverage_derived": {"de-DE": "niblabels:de:ships_up_to_case:volume", "zh-TW": "niblabels:zh_TW:ships_up_to_case:音量"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "sliderZoomHint": {
    "canonical": "zoom",
@@ -4946,7 +4970,7 @@
    "coverage_logic_version": {"fr-FR": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"fr-FR": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"fr-FR": "8572e9086e7225cf6e95cbf8f3aefafec48abe7ddbe2a06fa72ec42616eefe28", "pt-BR": "ac478d1fffefd14f61aea580df8112c7d2b3a7b113ca2e987aa1ee54ada09a82"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sortTracksByAudioChannelMenuItem": {
    "canonical": "오디오 채널",
@@ -4973,7 +4997,7 @@
    "coverage_logic_version": {"ko-KR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sortTracksByCreationDateMenuItem": {
    "canonical": "생성일",
@@ -5000,7 +5024,7 @@
    "coverage_logic_version": {"ko-KR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sortTracksByInstrumentNameMenuItem": {
    "canonical": "악기 이름",
@@ -5027,7 +5051,7 @@
    "coverage_logic_version": {"ko-KR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sortTracksByMIDIChannelMenuItem": {
    "canonical": "MIDI 채널",
@@ -5053,7 +5077,7 @@
    "coverage_logic_version": {"ko-KR": "13.0", "fr-FR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sortTracksByMenuItem": {
    "canonical": "트랙을 다음으로 정렬",
@@ -5080,7 +5104,7 @@
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Ordenar pistas por"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sortTracksByOutputChannelMenuItem": {
    "canonical": "출력 채널",
@@ -5107,7 +5131,7 @@
    "coverage_logic_version": {"ko-KR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sortTracksByTrackNameMenuItem": {
    "canonical": "트랙 이름",
@@ -5134,7 +5158,7 @@
    "coverage_logic_version": {"ko-KR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "sortTracksByUsedMenuItem": {
    "canonical": "사용 여부",
@@ -5161,7 +5185,7 @@
    "coverage_logic_version": {"ko-KR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "stemExportCommitButton": {
    "canonical": "Export",
@@ -5188,7 +5212,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Exportar"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "stemExportDismissButton": {
    "canonical": "Cancel",
@@ -5215,7 +5239,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a"},
    "coverage_derived": {"pt-BR": "niblabels:pt:ships_up_to_case:Cancelar", "zh-TW": "niblabels:zh_TW:ships_up_to_case:取消"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded"}
   },
   "stemExportProgressWindowTitle": {
    "canonical": "Logic Pro",
@@ -5268,7 +5292,7 @@
    "match": "exact_strict",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Stereo Out"},
-   "coverage_currency": {"ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "subdivisionSliderLabel": {
    "canonical": "division",
@@ -5285,7 +5309,7 @@
    "coverage_logic_build": {"en-US": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
    "coverage_derived": {"ko-KR": "strings:ko:ships_up_to_case:디비전", "ja-JP": "strings:ja:ships_up_to_case:ディビジョン", "de-DE": "strings:de:ships_up_to_case:Rasterwert", "es-ES": "strings:es:ships_up_to_case:división", "it-IT": "strings:it:ships_up_to_case:divisione", "pt-BR": "strings:pt:ships_up_to_case:divisão", "zh-CN": "strings:zh_CN:ships_up_to_case:个等份", "zh-TW": "strings:zh_TW:ships_up_to_case:細分"},
-   "coverage_currency": {"en-US": "current", "fr-FR": "current"}
+   "coverage_currency": {"en-US": "superseded", "fr-FR": "superseded"}
   },
   "summingStackRadio": {
    "canonical": "Summing stack",
@@ -5325,7 +5349,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "de-DE": "6e5c46f6d8ce76333be6c71fe6e1b0d60533009f74f2c4c64568e023861a8230", "es-ES": "0b9b2bab410082be9e082effc6659796481a2a2576cf5c14bb05f9ef98fa50ca", "fr-FR": "362cf3221bb337b87fa9626d609619846a558b4c866c0ef6bd22b6a107c0e312"},
    "coverage_derived": {"zh-CN": "niblabels:zh_CN:ships_up_to_case:速度"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-TW": "superseded"}
   },
   "tempoListColumnSMPTEPosition": {
    "canonical": "SMPTE Position",
@@ -5368,7 +5392,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "tempoMenuItem": {
    "canonical": "Tempo",
@@ -5392,7 +5416,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "tempoSliderContainsLabel": {
    "canonical": "tempo",
@@ -5416,7 +5440,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "de-DE": "6e5c46f6d8ce76333be6c71fe6e1b0d60533009f74f2c4c64568e023861a8230", "es-ES": "0b9b2bab410082be9e082effc6659796481a2a2576cf5c14bb05f9ef98fa50ca", "fr-FR": "362cf3221bb337b87fa9626d609619846a558b4c866c0ef6bd22b6a107c0e312"},
    "coverage_derived": {"zh-CN": "niblabels:zh_CN:ships_up_to_case:速度"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-TW": "superseded"}
   },
   "tempoSliderLabel": {
    "canonical": "tempo",
@@ -5440,7 +5464,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "de-DE": "6e5c46f6d8ce76333be6c71fe6e1b0d60533009f74f2c4c64568e023861a8230", "es-ES": "0b9b2bab410082be9e082effc6659796481a2a2576cf5c14bb05f9ef98fa50ca", "fr-FR": "362cf3221bb337b87fa9626d609619846a558b4c866c0ef6bd22b6a107c0e312"},
    "coverage_derived": {"zh-CN": "niblabels:zh_CN:ships_up_to_case:速度"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-TW": "superseded"}
   },
   "tickSliderLabel": {
    "canonical": "tick",
@@ -5457,7 +5481,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "zh-CN": "abfd346c91a124547dbe51e2ce9a2a45e09e7e94c51fe600c34f69edf1322806", "zh-TW": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2"},
    "coverage_derived": {"ko-KR": "strings:ko:ships_up_to_case:틱", "ja-JP": "strings:ja:ships_up_to_case:tick", "es-ES": "strings:es:ships_up_to_case:tic", "fr-FR": "strings:fr:ships_up_to_case:tic"},
-   "coverage_currency": {"en-US": "current", "de-DE": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "de-DE": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "toFocusedTrackMenuItem": {
    "canonical": "To Focused Track",
@@ -5492,7 +5516,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "toggleHideViewMenuItem": {
    "canonical": "Toggle Hide View",
@@ -5519,7 +5543,15 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
+  },
+  "trackColorWindow": {
+   "canonical": "Color",
+   "variants": ["Farbe", "カラー", "颜色", "Colore", "색상", "顏色", "Couleur", "Cor", "Farben", "Colors", "Colores", "Colori", "Couleurs", "Cores"],
+   "rationale": "Logic track colour palette window (#448), also identified by its 96 swatches.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Color", "ko-KR": "niblabels:ko:ships_up_to_case:색상", "ja-JP": "niblabels:ja:ships_up_to_case:カラー", "de-DE": "niblabels:de:ships_up_to_case:Farbe", "es-ES": "niblabels:es:ships_up_to_case:Color", "fr-FR": "niblabels:fr:ships_up_to_case:Couleur", "it-IT": "niblabels:it:ships_up_to_case:Colore", "pt-BR": "niblabels:pt:ships_up_to_case:Cor", "zh-CN": "niblabels:zh_CN:ships_up_to_case:颜色", "zh-TW": "niblabels:zh_TW:ships_up_to_case:顏色"}
   },
   "trackContentExplicit": {
    "canonical": "트랙 콘텐츠",
@@ -5546,7 +5578,7 @@
    "coverage_logic_version": {"ko-KR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "e36d87ef4edfd616a538f92eaec119a6bbea59c6b5d512254a00dcdb82625c88"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackContentGeneric": {
    "canonical": "콘텐츠",
@@ -5561,7 +5593,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "7ef1aef066e8d52d89cf78daafa466b3bf540219ab4474caf73ee8b3012e0080", "ko-KR": "e36d87ef4edfd616a538f92eaec119a6bbea59c6b5d512254a00dcdb82625c88", "ja-JP": "74662a1b8447cbcd64f08b8a2fd49ce9e2c1acdd903e8440688262461aaeea2c", "de-DE": "77d583abe4ca6da2b9038a3e5dcd46c323317c89cebc9c5bcb82b7b171bd4177", "es-ES": "1f854f71148ce637f8e30b98d68e40a56a803b35f22343bb2557d89ad048885e", "fr-FR": "7bcc340f685be4b1f04ab38eab0d74571965a6610a1dc9f05c485523b0e96a3f", "it-IT": "b8c286f1b12ef624ad826737d61b723e6f93023ed3c409db497535cbbe14772e", "pt-BR": "fee425c87f52c13a13f78f7044e9edf67f951934d3306581001f74e556297f9c", "zh-CN": "1b0fa96a5f229e8e502b8a1836ad2886184dccd18f28bf793f221c170063abbb", "zh-TW": "0939ff281c4f7ff3a5c304d5ff30292b3e379ac18e3251002ba354d702077e8f"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackHeadersDescription": {
    "canonical": "track headers",
@@ -5583,7 +5615,7 @@
    "reads": ["description"],
    "match": "exact_strict",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackHiddenViewControl": {
    "canonical": "Show/Hide Hidden Tracks",
@@ -5626,7 +5658,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "8914b48ae03e2a7bd958385917a959d228aaf3a264f347d48cef4f13e45e758c"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackMenuBar": {
    "canonical": "Track",
@@ -5653,7 +5685,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"pt-BR": "strings:pt:ships_up_to_case:Pista"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackMuteButton": {
    "canonical": "Mute",
@@ -5676,7 +5708,7 @@
    "coverage_logic_build": {"en-US": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42"},
    "coverage_derived": {"ko-KR": "niblabels:ko:ships_up_to_case:음소거", "ja-JP": "niblabels:ja:ships_up_to_case:ミュート", "it-IT": "niblabels:it:ships_up_to_case:Muto", "zh-CN": "niblabels:zh_CN:ships_up_to_case:静音"},
-   "coverage_currency": {"en-US": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "pt-BR": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "pt-BR": "superseded", "zh-TW": "superseded"}
   },
   "trackOtherMenuItem": {
    "canonical": "Other",
@@ -5710,7 +5742,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
    "coverage_derived": {"fr-FR": "niblabels:fr:ships_up_to_case:Enregistrement", "pt-BR": "strings:pt:ships_up_to_case:Gravação", "zh-TW": "strings:zh_TW:ships_up_to_case:錄音"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "it-IT": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "it-IT": "superseded", "zh-CN": "superseded"}
   },
   "trackRecordEnableCheckbox": {
    "canonical": "녹음 활성화",
@@ -5737,7 +5769,7 @@
    "coverage_logic_version": {"ko-KR": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801"},
    "coverage_record_sha256": {"ko-KR": "ed78730af252338442ac1debca62cc35458cfc950e5569e3623257f8900b4d6a"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackRecordEnableRecording": {
    "canonical": "Record Enable, recording",
@@ -5745,7 +5777,7 @@
    "rationale": "During recording the audio and instrument track headers expose the Record Enable checkbox under this description. Its AXValue supplies the arm state.",
    "roles": ["AXCheckBox"],
    "reads": ["description"],
-   "match": "exact",
+   "match": "prefix",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Record Enable, recording", "ko-KR": "strings:ko:ships_up_to_case:녹음 중 녹음 활성화", "ja-JP": "strings:ja:ships_up_to_case:録音中に録音を可能にする", "de-DE": "strings:de:ships_up_to_case:Aufnahme aktiviert, Aufnahme läuft", "es-ES": "strings:es:ships_up_to_case:Activar grabación, grabación", "fr-FR": "strings:fr:ships_up_to_case:Enregistrement activé, enregistrement", "it-IT": "strings:it:ships_up_to_case:Abilita registrazione, registrazione in corso", "pt-BR": "strings:pt:ships_up_to_case:Ativar Gravação, gravando", "zh-CN": "strings:zh_CN:ships_up_to_case:录音启用，正在录音", "zh-TW": "strings:zh_TW:ships_up_to_case:錄音啟用, 錄製"}
   },
@@ -5770,7 +5802,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "pt-BR": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426", "de-DE": "6e5c46f6d8ce76333be6c71fe6e1b0d60533009f74f2c4c64568e023861a8230", "es-ES": "0b9b2bab410082be9e082effc6659796481a2a2576cf5c14bb05f9ef98fa50ca", "fr-FR": "362cf3221bb337b87fa9626d609619846a558b4c866c0ef6bd22b6a107c0e312", "pt-BR": "892c86b0a099e9ec8335c095396a4fe15f99e6ff8c2d1c002f09fc76eabcd65e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackTypeAudio": {
    "canonical": "audio",
@@ -5793,7 +5825,7 @@
    "coverage_logic_version": {"en-US": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackTypeAux": {
    "canonical": "aux",
@@ -5813,7 +5845,7 @@
    "coverage_logic_version": {"en-US": "13.0", "ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "ko-KR": "a8f8fe2259f513f108667e34e6488b451bebaccbec86397dd25a7bd8f63c7ec4", "ja-JP": "33ef00397399a3a6f997095ad025ac677a63ed60015d96f5fd9dad029b96bed2", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "es-ES": "07373a648ab908fa4359fbcb1822f7b798c0251075acab4c3fd3ab10c0fb1ebd", "it-IT": "8be4a64c6993be930876f03f4c89ec0e87f387dbcd7c3e756ffd38e4d9391f4f", "pt-BR": "aae732123475ed358bef4ad4978c8d7a9317387239f994e93ed608ad497a5e52", "zh-TW": "c3ae772bd6af5a72fc8bd16722ebb559cd24098def03baab9f800a0d347c9fe2"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackTypeBus": {
    "canonical": "bus",
@@ -5829,7 +5861,7 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:bus", "ja-JP": "quickhelp:ja:ships_up_to_case:バス", "de-DE": "quickhelp:de:ships_up_to_case:bus", "es-ES": "quickhelp:es:ships_up_to_case:bus", "fr-FR": "strings:fr:ships_up_to_case:bus", "it-IT": "strings:it:ships_up_to_case:bus", "pt-BR": "strings:pt:ships_up_to_case:bus"},
-   "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackTypeDrummer": {
    "canonical": "drummer",
@@ -5849,7 +5881,7 @@
    "coverage_logic_build": {"en-US": "7801", "ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801"},
    "coverage_record_sha256": {"en-US": "35627a78ac05b5b7c7b983a6e4e32edcc1c418f140977cdc5bde67221b956940", "ko-KR": "bc596808704b8ce93731393bc0e4016e426d0c2fac37705ac9aac7f463d004c6", "ja-JP": "15d9ef3379bc9ea46373b8052e7fbfcdcff6f65edfbd746ddecb67d67de8a738", "de-DE": "82d1088ec4f6d369da840992896cc1ac17cdce9af590bc77f3e115b1437aeccf", "es-ES": "2ac186f60f9335849fad03c50b932c4725c5ba804db039ce1f8bf51d79d5144a", "fr-FR": "9b00db2e66f7e91d32a65bca53a7e18c67ea1a3e2a5c2636f5c6dde6c7f705cb", "it-IT": "c5e559ba3c4b68a8749379799fedd882f7fce8cd52afd6e5554e50a07a1abc66", "pt-BR": "d502fea39f5839369612f28dd237e2837c15ec558f5a920785206b453d95d484"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:鼓手"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "trackTypeExternalMIDI": {
    "canonical": "external",
@@ -5863,7 +5895,7 @@
    "match": "exact",
    "coverage": {"en-US": "measured", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"ko-KR": "strings:ko:ships_up_to_case:midi", "ja-JP": "strings:ja:ships_up_to_case:midi", "de-DE": "strings:de:ships_up_to_case:midi", "es-ES": "strings:es:ships_up_to_case:midi", "fr-FR": "strings:fr:ships_up_to_case:midi", "it-IT": "strings:it:ships_up_to_case:midi", "pt-BR": "strings:pt:ships_up_to_case:midi", "zh-CN": "strings:zh_CN:ships_up_to_case:midi", "zh-TW": "strings:zh_TW:ships_up_to_case:midi"},
-   "coverage_currency": {"en-US": "current"}
+   "coverage_currency": {"en-US": "superseded"}
   },
   "trackTypeGMDevice": {
    "canonical": "gm device",
@@ -5896,7 +5928,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549", "de-DE": "7eabd84cd3fc026aafdb020743b6d4e98623b2a3f30f71a7b450018f0a0a2fbe", "fr-FR": "95899244659bd8242d5d6df3cbd8e9349d23f78bf80039458ceceaa995928560"},
    "coverage_derived": {"pt-BR": "niblabels:pt:ships_up_to_case:instrumento"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "trackTypeMaster": {
    "canonical": "master",
@@ -5915,7 +5947,7 @@
    "coverage_logic_version": {"ko-KR": "13.0", "ja-JP": "13.0", "de-DE": "13.0", "es-ES": "13.0", "fr-FR": "13.0", "it-IT": "13.0", "pt-BR": "13.0", "zh-CN": "13.0", "zh-TW": "13.0"},
    "coverage_logic_build": {"ko-KR": "7801", "ja-JP": "7801", "de-DE": "7801", "es-ES": "7801", "fr-FR": "7801", "it-IT": "7801", "pt-BR": "7801", "zh-CN": "7801", "zh-TW": "7801"},
    "coverage_record_sha256": {"ko-KR": "b8474817b9023effd29453bbbc7f174d39e1f7a3c6ba7d2dff3a0421fd4cb396", "ja-JP": "833cd59e80ce161e7da14423aa1c6bc3472b84e43650549a9940c078bc930c49", "de-DE": "8ca4b9289c66ce589b9ffa85a023e92ba0907d5bacf668f2e085fda869c42ed7", "es-ES": "3a6cd94b642e798dd44235279199b5ac390dd69f4d4c45c9f42e4db4624cc92d", "fr-FR": "7977c879bbc0272b05557a8d0b05280e756023cf2e0a1122daec2d169972c416", "it-IT": "d1ffead0b4c3cbd41137389d36e25500b220287f802b54d65b4541a0e90c39b5", "pt-BR": "3228fa2a3d4014f64b03665d77774e38fd5d90fa2cb6eb57dc87758549434a42", "zh-CN": "299625a4817e98ae0871a24bb2951f4cb351dc983b5b1fe4b8350c8bf65ce09b", "zh-TW": "9585025415699ba9f6a819ac1b5a97b7c307898ea46ff5dcbdb78d6956f928fa"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "tracksAutomationButtonHelp": {
    "canonical": "Show/Hide Automation",
@@ -5975,7 +6007,7 @@
    "coverage_logic_version": {"pt-BR": "13.0"},
    "coverage_logic_build": {"pt-BR": "7801"},
    "coverage_record_sha256": {"pt-BR": "892c86b0a099e9ec8335c095396a4fe15f99e6ff8c2d1c002f09fc76eabcd65e"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "transportCountInControl": {
    "canonical": "Count In",
@@ -6002,7 +6034,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "transportCycleControl": {
    "canonical": "cycle",
@@ -6027,7 +6059,7 @@
    "coverage_logic_build": {"en-US": "7801", "de-DE": "7801", "fr-FR": "7801"},
    "coverage_record_sha256": {"en-US": "cc55aa136d75330d72b6390c2887839e3db70447fcdbac55df019b9dcbb3f95a", "de-DE": "7044fc8fdba1131c791624e8d312bb7d2a06129a9444e172ad967f59cfde4c78", "fr-FR": "dbbcd908f5cf28befa699c843e38d228e6dfefc6f5bad6b6803e0265800e5731"},
    "coverage_derived": {"it-IT": "niblabels:it:ships_up_to_case:loop"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "transportForwardControl": {
    "canonical": "forward",
@@ -6052,7 +6084,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "9e896616ec0d5e8855adf614958fcbd65cdd20a0759341da1b8150f8992f370e"},
    "coverage_derived": {"ja-JP": "quickhelp:ja:ships_up_to_case:forward", "de-DE": "strings:de:ships_up_to_case:Vorspulen", "fr-FR": "strings:fr:ships_up_to_case:Avance"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "es-ES": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "es-ES": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "transportKeywordFalseFriends": {
    "canonical": "catch playhead",
@@ -6083,7 +6115,7 @@
    "reads": ["description", "title"],
    "match": "contains",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "transportMetronomeControl": {
    "canonical": "metronome",
@@ -6105,7 +6137,7 @@
    "match": "contains",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "derived", "es-ES": "measured", "fr-FR": "measured", "it-IT": "measured", "pt-BR": "measured", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"de-DE": "strings:de:ships_up_to_case:Metronom"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "transportPlayControl": {
    "canonical": "play",
@@ -6136,7 +6168,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
    "coverage_derived": {"zh-TW": "strings:zh_TW:ships_up_to_case:播放"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded"}
   },
   "transportRecordArmExclusion": {
    "canonical": "arm",
@@ -6172,7 +6204,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "147affbc1de61f7bb9bfb2ed1605163c8d28794d23c3a32f8264a4b027693426"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "transportRewindControl": {
    "canonical": "rewind",
@@ -6186,7 +6218,7 @@
    "match": "contains",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "measured", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:rewind", "ko-KR": "quickhelp:ko:ships_up_to_case:되감기", "ja-JP": "quickhelp:ja:ships_up_to_case:早戻し", "de-DE": "quickhelp:de:ships_up_to_case:Zurückspulen", "es-ES": "quickhelp:es:ships_up_to_case:Retroceder", "fr-FR": "strings:fr:ships_up_to_case:Rembobinage", "pt-BR": "strings:pt:ships_up_to_case:Retroceder", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:倒回", "zh-TW": "strings:zh_TW:ships_up_to_case:倒轉"},
-   "coverage_currency": {"it-IT": "current"}
+   "coverage_currency": {"it-IT": "superseded"}
   },
   "transportStopControl": {
    "canonical": "stop",
@@ -6205,7 +6237,7 @@
    "match": "contains",
    "coverage": {"en-US": "measured", "ko-KR": "measured", "ja-JP": "measured", "de-DE": "measured", "es-ES": "measured", "fr-FR": "derived", "it-IT": "measured", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"fr-FR": "strings:fr:ships_up_to_case:stop", "pt-BR": "strings:pt:ships_up_to_case:Para", "zh-CN": "strings:zh_CN:ships_up_to_case:停止", "zh-TW": "strings:zh_TW:ships_up_to_case:停止"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "it-IT": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "it-IT": "superseded"}
   },
   "unassignedInputSlotLabel": {
    "canonical": "Input",
@@ -6221,7 +6253,7 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "measured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "measured", "zh-TW": "measured"},
    "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Input", "ja-JP": "niblabels:ja:ships_up_to_case:入力", "de-DE": "niblabels:de:ships_up_to_case:Eingang", "es-ES": "niblabels:es:ships_up_to_case:Entrada", "fr-FR": "niblabels:fr:ships_up_to_case:Entrée", "it-IT": "niblabels:it:ships_up_to_case:Ingresso", "pt-BR": "niblabels:pt:ships_up_to_case:Entrada"},
-   "coverage_currency": {"ko-KR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"ko-KR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "undoMenuItemPrefix": {
    "canonical": "Undo %@",
@@ -6237,7 +6269,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_derived": {"ko-KR": "strings:ko:ships_up_to_case:%@ 실행 취소", "ja-JP": "strings:ja:ships_up_to_case:取り消す- %@", "de-DE": "strings:de:ships_up_to_case:„%@“ widerrufen", "es-ES": "strings:es:ships_up_to_case:Deshacer %@", "fr-FR": "strings:fr:ships_up_to_case:Annuler %@", "it-IT": "strings:it:ships_up_to_case:Annulla %@", "pt-BR": "strings:pt:ships_up_to_case:Desfazer %@", "zh-CN": "strings:zh_CN:ships_up_to_case:撤销%@", "zh-TW": "strings:zh_TW:ships_up_to_case:還原「%@」"},
-   "coverage_currency": {"en-US": "current"}
+   "coverage_currency": {"en-US": "superseded"}
   },
   "undoPluginInsertMenuItem": {
    "canonical": "Insert Plug-in in Channel Strip",
@@ -6271,7 +6303,7 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "657a3c3b75d80ef66871f921b2c5de6a63e772becf39580c3ede0df32e1f9be0"},
    "coverage_derived": {"fr-FR": "strings:fr:ships_up_to_case:Zoom vertical", "pt-BR": "strings:pt:ships_up_to_case:Zoom vertical"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "it-IT": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "it-IT": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "viewMenuBar": {
    "canonical": "View",
@@ -6298,7 +6330,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   },
   "windowMenuBar": {
    "canonical": "Window",
@@ -6325,7 +6357,7 @@
    "coverage_logic_version": {"en-US": "13.0"},
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
-   "coverage_currency": {"en-US": "current", "ko-KR": "current", "ja-JP": "current", "de-DE": "current", "es-ES": "current", "fr-FR": "current", "it-IT": "current", "pt-BR": "current", "zh-CN": "current", "zh-TW": "current"}
+   "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
   }
  }
 }

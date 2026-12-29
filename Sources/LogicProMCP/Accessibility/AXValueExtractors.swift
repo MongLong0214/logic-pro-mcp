@@ -129,6 +129,10 @@ enum AXValueExtractors {
         guard let value: AnyObject = AXHelpers.getAttribute(element, kAXSelectedAttribute, runtime: runtime) else {
             return nil
         }
+        return selectedState(value)
+    }
+
+    static func selectedState(_ value: AnyObject?) -> Bool? {
         guard let number = value as? NSNumber else { return nil }
         // Selection authorizes held-target navigation and restoration. A nonzero
         // number is not necessarily a Boolean selected state (for example 2 or

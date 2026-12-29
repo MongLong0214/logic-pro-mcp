@@ -700,6 +700,58 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(fixture.builder.actionCalls.isEmpty)
     }
 
+    /// #1906, 13.0.1, 2026-12-28 (LB-226): from behind, the switches of a window opened in front are buttons without a value.
+    @Test func switchesOfAWindowOpenedInFrontAreNotReadableFromBehind() {
+        let fixture = viewFixture(entry: .controls, title: "컨트롤", behavior: .neverChanges, menuRevealAfterPolls: 0, viewSettleDelay: 0)
+        typealias Writer = ControlsViewBooleanParameterWriter
+        // A slider row beside the switch: it reads the same in both.
+        let b = fixture.builder, row = b.element(98_301), cell = b.element(98_302), label = b.element(98_303), slider = b.element(98_304)
+        b.setRole(row, kAXRowRole as String); b.setRole(cell, kAXCellRole as String)
+        b.setRole(label, kAXStaticTextRole as String); b.setRole(slider, kAXSliderRole as String)
+        b.setAttribute(label, kAXValueAttribute as String, "Peak 1 Gain:"); b.setAttribute(slider, kAXValueAttribute as String, 240)
+        b.setChildren(cell, [label, slider]); b.setChildren(row, [cell])
+        let rows = b.makeAXRuntime().children(fixture.controlsTable) + [row]
+        b.setChildren(fixture.controlsTable, rows); b.setAttribute(fixture.controlsTable, kAXRowsAttribute as String, rows)
+        #expect(Writer.behindLook(at: fixture.window, runtime: fixture.runtime) == .init(view: .controls, switchesReadable: true))
+        b.setRole(b.element(912), kAXButtonRole as String)
+        #expect(Writer.behindLook(at: fixture.window, runtime: fixture.runtime) == .init(view: .controls, switchesReadable: false))
+        let editor = viewFixture(entry: .editor, title: "50%", behavior: .neverChanges, menuRevealAfterPolls: 0, viewSettleDelay: 0)
+        #expect(Writer.behindLook(at: editor.window, runtime: editor.runtime) == .init(view: .editor, switchesReadable: true))
+    }
+
+    /// 2026-12-28, Tape Delay on 13.0.1: the table stood in the window before it had rows, and the read was refused.
+    @Test(arguments: [1, 3])
+    func aTableWithoutRowsYetIsWaitedFor(_ emptyReads: Int) {
+        let fixture = viewFixture(entry: .editor, title: "50%", behavior: .neverChanges,
+            menuRevealAfterPolls: 0, readFailure: .sliderDescription,
+            additionalSliderDescriptionFailure: true, viewSettleDelay: 0)
+        let rows: [AXUIElement] = (fixture.builder.attributeValue(fixture.controlsTable, kAXRowsAttribute as String) as? [AXUIElement]) ?? []
+        #expect(!rows.isEmpty)
+        var shown = 0
+        let result = ControlsViewBooleanParameterWriter.prepareView(
+            .controls, in: fixture.window, confirmationTimeout: 1,
+            headerBoundUndescribedView: { _ in
+                guard fixture.controlsSelections.value == 1 else { return true }
+                shown += 1
+                if shown == 1 {
+                    fixture.builder.setAttribute(fixture.controlsTable, kAXRowsAttribute as String, [AXUIElement]())
+                    fixture.builder.setChildren(fixture.controlsTable, [])
+                    fixture.builder.setChildren(fixture.window,
+                        [fixture.originalSwitcher, fixture.builder.element(916), fixture.controlsTable])
+                    fixture.builder.setAttribute(fixture.originalSwitcher, kAXTitleAttribute as String, "컨트롤")
+                } else if shown > 2 * emptyReads {
+                    fixture.builder.setAttribute(fixture.controlsTable, kAXRowsAttribute as String, rows)
+                    fixture.builder.setChildren(fixture.controlsTable, rows)
+                }
+                return true
+            }, runtime: fixture.runtime)
+        let ready: Bool
+        if case .ready = result { ready = true } else { ready = false }
+        #expect(ready, "\(result)")
+        #expect(shown > 2 * emptyReads)
+        #expect(fixture.controlsSelections.value == 1)
+    }
+
     @Test(arguments: [false, true])
     func boundViewStructuralTransitionIsUnconfirmedUntilStable(_ afterSelection: Bool) {
         let fixture = viewFixture(entry: .editor, title: "50%", behavior: .neverChanges,

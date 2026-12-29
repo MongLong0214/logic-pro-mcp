@@ -1,4 +1,4 @@
-# Operations not qualified on Logic Pro 13.0 (7801)
+# Operations not qualified on Logic Pro 13.0.1 (7801.111.1)
 
 Generated from `docs/qualification/not-qualified-logic13.json`. Do not edit by hand:
 `QualificationNotQualifiedListTests` fails when this file differs from the generator.
@@ -9,7 +9,7 @@ An operation with a row in the recipe table that the gate cannot read itself is 
 `Scripts/livekit/recipe_runner.py`, which the same qualification runs on the same binary.
 Nothing listed here is reported as qualified.
 
-Listed operations: 122
+Listed operations: 123
 
 ## By reason
 
@@ -21,7 +21,7 @@ Listed operations: 122
 | `readback_not_compared` | 21 |
 | `readback_not_independent` | 1 |
 | `semantic_validator_unavailable` | 12 |
-| `unknown_param_probe_only` | 81 |
+| `unknown_param_probe_only` | 82 |
 | `unsupported_by_contract` | 1 |
 
 ## Operations
@@ -140,6 +140,7 @@ Listed operations: 122
 | `system.saga_execute` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; the only 'probe' is the invalid_params refusal for missing params that also seeds the trace store; no saga step ever runs (DESIGN 6a) |
 | `tracks.record_sequence` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; the fixture builder's first live call (DESIGN 3 F9); leaves a layer-101 display-mode menu unless closed; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `tracks.set_automation` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a Mackie Control surface (owner decision, DESIGN 9) |
+| `tracks.set_color_verified` | `unknown_param_probe_only` | needs a disposable project with a save |
 | `tracks.set_instrument` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the Library panel open (needs product P3) and a fixture SI track; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `tracks.sort_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs fixture tracks in a known order and logic://tracks plus host headers as the readback (DESIGN 6a) |
 | `tracks.stack` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; its row in the recipe table is kept out of the gate because the command does not always get the exact track selection through the Mixer (selection_not_exact in 5 of 6 live runs on Logic 13.0, 2026-12-23) |

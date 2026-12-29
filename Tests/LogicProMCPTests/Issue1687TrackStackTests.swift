@@ -603,6 +603,20 @@ import Testing
         #expect(!verified)
     }
 
+    /// #1688, 13.0.1, 2026-12-28: twelve strips outside the Mixer's view said "output" before the stack and "Stereo Out" after it.
+    @Test func aStripNotDrawnYetNamesNoDestination() {
+        func strip(_ output: String) -> AuxBus.Strip {
+            AXTrackStackSurface.drawn(AuxBus.Strip(name: "Snare 02", input: .source("Input 1"), output: .destination(output), sends: []))
+        }
+        #expect(strip("output").output == .unreadable)
+        #expect(strip("Stereo Out").output == .destination("Stereo Out"))
+        var checks = TrackStackEngine.Checks()
+        checks.routes("Snare 02", strip("output"), strip("Stereo Out"))
+        #expect(checks.failed.isEmpty && !checks.routesVerified)
+        checks.routes("Snare 02", strip("Bus 3"), strip("Stereo Out"))
+        #expect(checks.failed.count == 1)
+    }
+
     @Test("969: flatten must also preserve descendants of a folded child")
     func hiddenDescendantChanged() throws {
         let logic = FakeLogic(["A", "B", "C", "D"])

@@ -6,7 +6,7 @@ enum AuxBus {
     struct Strip: Equatable, Sendable {
         let name: String?
         let input: AXLogicProElements.InputSlotReading
-        let output: AXLogicProElements.OutputSlotReading
+        var output: AXLogicProElements.OutputSlotReading
         /// Nil when the strip's sends did not read.
         let sends: [SendSlotObservation]?
         var knobs: [AccessibilityChannel.StripFacts.KnobCluster] = []

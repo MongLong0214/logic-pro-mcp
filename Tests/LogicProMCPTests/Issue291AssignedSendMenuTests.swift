@@ -68,6 +68,43 @@ struct Issue291AssignedSendMenuTests {
             f.b.routingMenuLeaf(291_996, "Post Fader"), f.b.routingMenuLeaf(291_997, "Pre Fader")])
         return Prepared(f:f,anchor:anchor,group:group,bypass:bypass,knob:knob,checkedEcho:echo,checkedLeaf:leaf)
     }
+    @Test func removingOneOfTwoSendsToTheSameBusRequiresDistinctEvidence() {
+        typealias Rows = AccessibilityChannel.SendRows
+        let empty = SendSlotObservation(ordinal: 0, state: .observedEmpty)
+        let first = SendSlotObservation(ordinal: 1, state: .occupiedUnknownDestination,
+            levelRaw: 10, bypassed: false, destinationDisplay: "Bus 4")
+        var second = first
+        second.ordinal = 2
+        #expect(!Rows.removed(2, from: [empty, first, second], to: [empty, first]))
+        second.levelRaw = 20
+        #expect(Rows.removed(2, from: [empty, first, second], to: [empty, first]))
+        #expect(!Rows.removed(1, from: [empty, first, second], to: [empty, first]))
+    }
+
+    /// Rows of one strip as 13.0.1 showed them, 2026-12-29: the middle Send went and left an empty row, the next removal took
+    /// that row and its own along. The removal was right and answered State B.
+    @Test("a removal is proved by the Sends that stay, not by the number of empty rows")
+    func removalIgnoresEmptyRows() {
+        typealias Rows = AccessibilityChannel.SendRows
+        func rows(_ buses: [Int?]) -> [SendSlotObservation] {
+            buses.enumerated().map { place, bus in
+                guard let bus else { return .init(ordinal: place, state: .observedEmpty) }
+                return .init(ordinal: place, state: .occupiedUnknownDestination, levelRaw: Double(bus) * 10,
+                             bypassed: false, destinationDisplay: "Bus \(bus)")
+            }
+        }
+        #expect(Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 5, nil, 3])))
+        #expect(Rows.removed(1, from: rows([nil, 5, nil, 3]), to: rows([nil, 3])))
+        #expect(Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 5, 3])))
+        #expect(!Rows.removed(1, from: rows([nil, 5, nil, 3]), to: rows([nil, 5])), "the other one went")
+        #expect(!Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 3, 5])), "the order changed")
+        #expect(!Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 5, 4, 3])), "nothing went")
+        #expect(!Rows.removed(2, from: rows([nil, 5, 4, 3]), to: rows([nil, 3])), "two went")
+        var louder = rows([nil, 5, nil, 3])
+        louder[1].levelRaw = 51
+        #expect(!Rows.removed(2, from: rows([nil, 5, 4, 3]), to: louder), "a neighbour's level changed")
+    }
+
     @Test func singletonSendVerifiesEveryPaddedRow() {
         var slots = (0..<3).map { SendSlotObservation(ordinal: $0, state: .observedEmpty) }
         #expect(AccessibilityChannel.singletonSend(in: slots) == nil)
@@ -498,6 +535,27 @@ struct Issue291AssignedSendMenuTests {
         #expect(probe.cancels == 1)
         #expect(!probe.open)
         #expect(result["after"] == nil)
+    }
+
+    @Test(arguments: ["level", "bypass", "mode", "destination", "position"])
+    func sendInversePreservesExternalEdit(edit: String) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p), f = p.f
+        let body = try #require(sharedJSONObject(await probe.write().message))
+        let inverse = try #require(body["inverse"] as? [String: Any])
+        let params = try #require(inverse["params"] as? [String: Any])
+        let token = try #require(params["inverse_id"] as? String)
+        switch edit {
+        case "level": f.b.setAttribute(p.knob, kAXValueAttribute as String, 1)
+        case "bypass": f.b.setAttribute(p.bypass, kAXValueAttribute as String, 1)
+        case "mode": f.b.setAttribute(probe.mode, kAXTitleAttribute as String, "Pre Fader")
+        case "destination": probe.current = "Stereo Output"
+        default: break
+        }
+        let result = try #require(sharedJSONObject(await probe.write(destination: "stereo_output",
+            expected: "physical:3-4", ordinal: edit == "position" ? 0 : 1, inverseID: token).message))
+        #expect(result["state"] as? String == "B")
+        #expect(result["hint"] != nil)
+        #expect(probe.pressed == ["Output 3-4"])
     }
 
     @Test func returnedSendInverseRejectsAnotherControl() async throws {
@@ -1106,6 +1164,72 @@ struct Issue291AssignedSendMenuTests {
         let restored = geometry(after).hasSameScrollPosition(as: before, insertedAt: index)
         if fault == "inserted" || fault == "appended" { #expect(restored, "\(fault)") }
         else { #expect(!restored, "\(fault) must not read as restored") }
+    }
+
+    /// #2043, 13.0, 2026-12-29: with scroll bars that show only while scrolling, Logic's bar was readable for about a second
+    /// after the Mixer had been put back, and the restoration was reported as unproved.
+    @Test("a scroll bar that one reading lacks is no difference, a moved strip or a bar at another value is one",
+          arguments: ["faded", "appeared", "never", "same", "bar_moved", "faded_strip_moved", "appeared_strip_moved"])
+    func fadedScrollBarLeavesTheDecisionToTheFrames(state: String) throws {
+        typealias Held = AccessibilityChannel.HeldSelectionAssociation
+        let f = try Issue291PhysicalStripReferenceTests.Fixture()
+        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        func bar(_ value: Double) -> Held.MixerViewportPosition {
+            .init(control: f.mixer, owner: f.window, value: value, windowFrame: .zero, mixerFrame: .zero, ownerFrame: .zero, controlFrame: .zero)
+        }
+        func geometry(_ position: Held.MixerViewportPosition?, moved: Bool = false) -> Held.MixerViewportGeometry {
+            .init(window: f.window, mixer: f.mixer, headers: [], document: f.bundle.absoluteString,
+                  frames: [CGRect(x: moved ? 1 : 0, y: 40, width: 70, height: 700)], horizontal: position, vertical: nil)
+        }
+        let before = geometry(["faded", "faded_strip_moved", "same", "bar_moved"].contains(state) ? bar(0.6) : nil)
+        let after = geometry(["appeared", "appeared_strip_moved", "same"].contains(state) ? bar(0.6) : state == "bar_moved" ? bar(0) : nil,
+                             moved: state.hasSuffix("strip_moved"))
+        #expect(after.hasSameViewportPosition(as: before) == ["faded", "appeared", "never", "same"].contains(state))
+        // Within one reading a bar may go, but one that comes says that the Mixer was scrolled meanwhile.
+        #expect(Held.MixerViewportGeometry.heldPosition(before.horizontal, after.horizontal)
+                == !["appeared", "appeared_strip_moved", "bar_moved"].contains(state))
+    }
+
+    /// 13.0.1, 30 tracks, 2026-12-29: Logic drew the strips one strip further on after a mode press, and that place was taken
+    /// for the original one: the Mixer was scrolled there again and called restored.
+    @Test("the place before the write is the target, with the rows Logic shows now",
+          arguments: ["same_rows", "row_more", "moved_and_row_more", "scrolled_down", "other_lower_edge", "one_taller", "one_wider",
+                      "strip_more"])
+    func placeBeforeTheWriteIsTheTarget(change: String) throws {
+        let f = try Issue291PhysicalStripReferenceTests.Fixture()
+        defer { try? FileManager.default.removeItem(at: f.bundle) }
+        func geometry(_ frames: [CGRect]) -> AccessibilityChannel.HeldSelectionAssociation.MixerViewportGeometry {
+            .init(window: f.window, mixer: f.mixer, headers: [], document: f.bundle.absoluteString, frames: frames,
+                  horizontal: nil, vertical: nil)
+        }
+        func strips(_ x: CGFloat, y: CGFloat = 346, height: CGFloat = 717, count: Int = 3) -> [CGRect] {
+            (0..<count).map { CGRect(x: x + CGFloat($0) * 73, y: y, width: 73, height: height) }
+        }
+        let before = geometry(strips(19))
+        var now = strips(92)
+        switch change {
+        case "row_more": now = strips(19, y: 356, height: 707)
+        case "moved_and_row_more": now = strips(92, y: 356, height: 707)
+        case "scrolled_down": now = strips(19, y: 246)
+        case "other_lower_edge": now = strips(19, y: 356, height: 717 + 10)
+        case "one_taller": now[1].size.height += 10
+        case "one_wider": now[1].size.width += 10
+        case "strip_more": now = strips(92, count: 4)
+        default: break
+        }
+        let target = before.withRows(of: geometry(now))
+        switch change {
+        case "same_rows", "scrolled_down": #expect(target?.frames == strips(19))
+        case "row_more", "moved_and_row_more": #expect(target?.frames == strips(19, y: 356, height: 707))
+        default: #expect(target == nil)
+        }
+        if let target {
+            if change == "row_more" {
+                #expect(geometry(now).hasSameViewportPosition(as: target))
+            } else {
+                #expect(!geometry(now).hasSameViewportPosition(as: target))
+            }
+        }
     }
 
     @Test("A resource-only Send removal requires its retained original-header pair and writes nothing without it")
@@ -1908,6 +2032,29 @@ struct Issue291AssignedSendMenuTests {
         #expect(!writeAttempted)
         #expect(f.mutations.count == 2)
     }
+    @Test(arguments: ["redraw", "shift", "endpoint"])
+    func sendListRedrawnAfterCancel(fault: String) async throws {
+        let p = try prepare(), f = p.f
+        defer { f.afterCancel = nil; f.removeBundle() }
+        f.afterCancel = {
+            let list = f.b.element(291_920)
+            f.b.setRole(list, kAXButtonRole as String)
+            f.b.setAttribute(list, kAXDescriptionAttribute as String, "list")
+            f.b.setChildren(list, [])
+            f.b.setChildren(p.group, [p.bypass, list])
+            if fault == "endpoint" { f.b.setAttribute(p.group, kAXDescriptionAttribute as String, "Bus 9") }
+            if fault == "shift" {
+                let added = f.b.element(291_921)
+                f.b.setButton(added, description: "send button", help: "Send slot. Route signal.",
+                    x: 0, y: 0, width: 1, height: 1)
+                f.b.setChildren(added, [])
+                f.b.setChildren(f.strips[0], [p.anchor, added, p.group, p.knob])
+            }
+        }
+        let body = try #require(sharedJSONObject(await read(p).message))
+        #expect(body["state"] as? String == (fault == "redraw" ? "A" : "C"))
+    }
+
     @Test("Retained assigned list reads checked destination, never display or bypass/level", arguments:[false,true])
     func assignedSendReadsOwnedCheckmarks(_ failedACK: Bool) async throws {
         let p = try prepare(), f = p.f

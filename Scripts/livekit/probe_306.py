@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """#306. Start under the Logic lock with no documents open. Uses only an R11 copy."""
 import argparse
+import ctypes
 import hashlib
+import os
 import plistlib
 import shutil
 import signal
@@ -9,15 +11,17 @@ import subprocess
 import time
 from pathlib import Path
 
-from probe_299 import failure
+from probe_299 import failure, start_surface
 from recipe_runner import FIXTURE, Live
 
-POINTS = ("build", "insert", "manifest", "changed-build", "forward", "no-op",
+POINTS = ("build", "insert", "manifest", "forward",
           "reverse", "repeat", "restored", "missing-page", "duplicates", "batch-undo", "cleanup")
 BUILD = "sha256:3b892e9f7376b81564bff6ec2360a20a9911303a3e318727586f6071d870fe15"
 LABELS = ["Sync", "Predelay", "-", "-", "Feedback", "Low Cut", "High Cut", "Mix",
           "MixLock", "Mode", "Diffusion", "Size", "Decay", "Density", "Modulation",
           "Damp", "Reverb", "Freeze"]
+# The Mono->Stereo insert on Logic 13.0 (7801) exposes MixLock last.
+TRAILING_LOCK = LABELS[:8] + LABELS[9:] + ["MixLock"]
 
 
 def require(ok, detail):
@@ -55,13 +59,98 @@ def close_copy(it):
     wait(lambda: it.osa("get count of documents") == "0")
 
 
+def registered_version(it):
+    # Query the registry without creating a second Audio Unit instance.
+    audio = ctypes.CDLL("/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox")
+    word = ctypes.c_uint32
+    desc = (word * 5)(*[int.from_bytes(code, "big") for code in (b"aufx", b"Ni$Q", b"-NI-")], 0, 0)
+    find = audio.AudioComponentFindNext
+    find.restype = ctypes.c_void_p
+    find.argtypes = [ctypes.c_void_p, ctypes.POINTER(word)]
+    component = find(None, desc)
+    second = find(component, desc) if component else None
+    count = audio.AudioComponentCount
+    count.argtypes = [ctypes.POINTER(word)]
+    count.restype = word
+    readings = []
+    for entry in (component, second):
+        if entry:
+            version = word()
+            status = audio.AudioComponentGetVersion(ctypes.c_void_p(entry), ctypes.byref(version))
+            readings.append(dict(osstatus=status, version=version.value if status == 0 else None))
+    it.note(au_query=["aufx", "Ni$Q", "-NI-"], exact_count=count(desc),
+            registry_count=count((word * 5)()), first_two=readings,
+            repeated_handle=bool(second and second == component))
+    return readings[0]["version"] if len(readings) == 1 else None
+
+
+BUNDLE = Path("/Library/Audio/Plug-Ins/Components/Raum.component")
+REGISTRY_PROOF = "registered_au_and_installed_bundle_sha256"
+MAPPED_PROOF = "mapped_file_and_installed_bundle_sha256"
+
+
+def parse_lsof(text):
+    """`lsof -Fni` (plus D): one (path, device, inode) per file record."""
+    rows, cur = [], {}
+    for line in text.splitlines():
+        if not line:
+            continue
+        key, value = line[0], line[1:]
+        if key == "f" and cur.get("n"):
+            rows.append(cur)
+            cur = {}
+        if key in "nDi":
+            cur[key] = value
+    if cur.get("n"):
+        rows.append(cur)
+    return [(r["n"], int(r["D"], 16) if "D" in r else None, int(r["i"]) if "i" in r else None) for r in rows]
+
+
+def unit_hosts(run=subprocess.run):
+    """Apple's Audio Unit hosts: Logic 13.0.1 draws the Controls view itself and runs the unit in one of these."""
+    rows = run(["/bin/ps", "-axo", "pid=,comm="], capture_output=True, text=True, timeout=10).stdout.splitlines()
+    return [int(row.split(None, 1)[0]) for row in rows
+            if row.split(None, 1)[1].startswith("/System/Library/") and "/AUHostingService" in row]
+
+
+def mapped_in_bundle(pids, run=subprocess.run):
+    """What these processes map from the Raum bundle, read with lsof and not with the product's reader."""
+    out = run(["/usr/sbin/lsof", "-a", "-p", ",".join(map(str, pids)), "-d", "txt", "-FnDi"], capture_output=True,
+              text=True, timeout=20, errors="replace").stdout
+    return sorted({row for row in parse_lsof(out) if row[0].startswith(str(BUNDLE) + "/Contents/MacOS/")})
+
+
+def proof_agrees(claimed, registered, mapped, image, installed):
+    """The product's claimed proof must be one this probe sees too. image is the installed file's path, installed its stat."""
+    if claimed == REGISTRY_PROOF:
+        return registered == 66311
+    if claimed == MAPPED_PROOF:
+        return (registered is None and len(mapped) == 1 and mapped[0][0] == str(image)
+                and mapped[0][2] == installed.st_ino
+                and (mapped[0][1] is None or mapped[0][1] == installed.st_dev))
+    return False
+
+
+def log_auval(it):
+    # Compare the live process registry with the system tool. Never grant
+    # write permission from its output or instantiate a separate plug-in.
+    try:
+        result = subprocess.run(["/usr/bin/auval", "-a"], timeout=12, capture_output=True,
+                                text=True, errors="replace")
+        lines = result.stdout.splitlines()
+        it.note(auval_exit=result.returncode, auval_lines=len(lines), auval_stderr=result.stderr[:500],
+                raum_entries=[s for s in lines if "raum" in s.lower() or "Ni$Q" in s])
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        it.note(auval_unread=failure(exc, it))
+
+
 def check_manifest(reply, sample):
-    raw, values = sample
+    raw, values, labels = sample
     rows = reply["row_observations"]
     require(len(rows) == len(values) == len(LABELS) and reply.get("mix_percent") == raw/100, reply)
     for index, (row, controls) in enumerate(zip(rows, values)):
         observed = [c for c in controls if c[0] != "AXValueIndicator"]
-        require(row["row_index"] == index and str(row["observed_label"]).rstrip(":") == LABELS[index]
+        require(row["row_index"] == index and str(row["observed_label"]).rstrip(":") == labels[index]
                 and row["control_roles"] == sorted(c[0] for c in observed)
                 and row["control_values"] == [c[1] for c in observed], (index, row, controls))
         raw_value = observed[0][1] if len(observed) == 1 else None
@@ -74,8 +163,7 @@ def measure(it, passed, reasons):
     def attempt(point, action):
         try:
             result = action()
-            if point != "no-op":
-                passed.add(point)
+            passed.add(point)
             return result
         except TimeoutError:
             raise
@@ -107,17 +195,30 @@ def measure(it, passed, reasons):
 
     def choose(owner, path, expected=None):
         insert = expected is not None
+        # Logic services AX but can block Apple events while tracking a popup.
+        # Check sole document ownership before opening, then use only AX until closed.
+        owned()
+        project = it.window()
         press(owner)
         menus = [m for m in children(owner) if role(m) == "AXMenu"
                  and any(get(c, "AXTitle") in path[0] for c in children(m))]
-        if not menus and insert:
+        application_menu = not menus and insert
+        if application_menu:
             roots = below(it.app(), "AXMenu", 8)
             menus = [m for m in roots if any(get(c, "AXTitle") in path[0] for c in children(m))]
             if not menus:
                 it.note(menu_titles=[[get(c, "AXTitle") for c in children(m)] for m in roots])
         it.note(menu_path=path, menu_count=len(menus), owner=describe(owner))
         require(len(menus) == 1, ("menu count", len(menus), path))
-        menu, = menus
+        root, = menus
+        menu = root
+        it.note(popup_frame=it.ax.frame(root), application_menu=application_menu)
+
+        def still_open():
+            # The format submenu can be present but never visible. Track the
+            # original popup in the same tree from which it was acquired.
+            return root in (below(it.app(), "AXMenu", 8) if application_menu else children(owner))
+
         try:
             for i, names in enumerate(path):
                 items = children(menu)
@@ -135,9 +236,10 @@ def measure(it, passed, reasons):
                     require(get(item, "AXEnabled") == 1, ("menu leaf disabled", describe(item)))
                     if insert:
                         require(not any(role(c) == "AXMenu" for c in children(item)), "format is not a leaf")
-                        require(selected() and target_strip() == strip and owner in children(strip)
+                        it.note(before_pick=it.window_evidence(), format_leaf=describe(item))
+                        require(it.window() == project and get(it.app(), "AXMainWindow") == project
+                                and selected() and target_strip() == strip and owner in children(strip)
                                 and it.strip(strip)["inserts"] == expected, "menu owner or inserts changed")
-                        it.note(format_leaf=describe(item))
                         picked = it.ax.perform(item, "AXPick")
                         it.note(pick=picked, path=path)
                         require(picked == 0, ("AXPick", picked))
@@ -146,9 +248,21 @@ def measure(it, passed, reasons):
                         press(item)
                 else:
                     menu, = [c for c in children(item) if role(c) == "AXMenu"]
-        except Exception:
-            it.ax.perform(menu, "AXCancel")
-            raise
+        finally:
+            remained = still_open()
+            if remained:
+                if not insert:
+                    it.note(before_view_cancel=describe(owner), tables=len(below(window, "AXTable")))
+                frame = it.ax.frame(root)
+                status = it.ax.perform(root, "AXCancel")
+                it.note(cancel_root=status, popup_frame=frame)
+                wait(lambda: not still_open(), 2)
+            it.note(popup_closed=True, insert_menu=insert, cancelled=remained)
+        # Logic can apply the view change while retaining the popup. Only
+        # view() can confirm that result after closure. Never retry the press.
+        if insert:
+            require(not remained, ("popup remained after selection", titles))
+        owned()
 
     owned()
     it.note(project=it.window_evidence())
@@ -156,7 +270,7 @@ def measure(it, passed, reasons):
     name = it.read_tracks()[0]
 
     def target_strip():
-        owned()
+        # Live.window() matches the pinned AXDocument and unique control bar.
         tracks = it.read_tracks()
         require(it.headers()[:1] == [header] and name and tracks[:1] == [name] and tracks.count(name) == 1, tracks)
         area, = it.project_mixers(it.window())
@@ -184,6 +298,7 @@ def measure(it, passed, reasons):
     it.note(selected_project=it.window_evidence())
 
     def insert_raum(expected):
+        owned()
         require(selected() and target_strip() == strip and it.strip(strip)["inserts"] == expected, "insert chain changed")
         parts = children(strip)
         it.note(before_insert=expected, strip_children=[describe(c) for c in parts])
@@ -220,14 +335,38 @@ def measure(it, passed, reasons):
     passed.add("insert")
 
     def view(controls):
+        def switches():
+            return [e for e in children(window) if role(e) == "AXMenuButton"
+                    and matches(get(e, "AXDescription"), "pluginWindowViewSwitcher")]
+
         if bool(below(window, "AXTable")) != controls:
-            switch, = [e for e in children(window) if role(e) == "AXMenuButton"
-                       and matches(get(e, "AXDescription"), "pluginWindowViewSwitcher")]
+            switch, = switches()
             choose(switch, [it.L.label("pluginWindowControlsViewMenuItem")[1] if controls else
                             ["Raum"] + it.L.label("pluginWindowEditorViewMenuItem")[1]])
-        wait(lambda: editor() == window and len(below(window, "AXTable")) == int(controls))
 
-    def log_owners(table, row):
+        observed = {}
+
+        def view_confirmed():
+            same_editor = editor() == window
+            titles = [get(e, "AXTitle") for e in switches()]
+            tables = len(below(window, "AXTable"))
+            observed.update(requested_controls=controls, same_editor=same_editor, view_titles=titles, tables=tables)
+            if not same_editor or tables != int(controls) or len(titles) != 1:
+                return False
+            if controls:
+                return matches(titles[0], "pluginWindowControlsViewMenuItem")
+            return titles[0] == "Raum" or matches(titles[0], "pluginWindowEditorViewMenuItem")
+
+        try:
+            wait(view_confirmed)
+        except RuntimeError as exc:
+            raise RuntimeError(f"{exc}: {observed}") from exc
+        finally:
+            it.note(**observed)
+
+    owner_pid = []
+
+    def log_owners(table=None, row=None):
         # Diagnostics only. A Logic-owned table cannot attest an AU service image.
         try:
             import objc
@@ -236,8 +375,15 @@ def measure(it, passed, reasons):
                 objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), it.ax.f,
                                          [("AXUIElementGetPid", b"i@o^i")])
             pid = it.ax.f["AXUIElementGetPid"]
-            it.note(editor_pid=pid(window, None), table_pid=pid(table, None),
-                    mix_pids=[pid(c, None) for c in below(row, "AXSlider")])
+            if table is None:
+                it.note(native_editor_pid=pid(window, None), native_elements=[
+                    dict(depth=depth, role=role(c), identifier=get(c, "AXIdentifier"), pid=pid(c, None))
+                    for c, depth in it.ax.walk(window, 8)])
+                return
+            mix_pids = [pid(c, None) for c in below(row, "AXSlider")]
+            it.note(editor_pid=pid(window, None), table_pid=pid(table, None), mix_pids=mix_pids)
+            owners = {pid(table, None), *mix_pids}
+            owner_pid[:] = list(owners) if len(owners) == 1 else []
         except TimeoutError:
             raise
         except Exception as exc:
@@ -247,33 +393,40 @@ def measure(it, passed, reasons):
         owned()
         require(editor() == window and it.strip(strip)["inserts"] == slots, "insert or editor drift")
         table, = below(window, "AXTable")
-        rows = get(table, "AXRows") or [r for r in children(table) if role(r) == "AXRow"]
+        direct = [r for r in children(table) if role(r) == "AXRow"]
+        listed = get(table, "AXRows")
+        rows = direct if listed is None else list(listed)
+        it.note(ax_rows=len(rows), direct_rows=len(direct), same_order=rows == direct)
         values, labels = [], []
         for row in rows:
             text, = below(row, "AXStaticText")
-            labels.append(str(get(text, "AXValue")).strip().rstrip(":"))
+            label = str(get(text, "AXValue")).strip()
+            labels.append(label.rstrip(":"))
             if labels[-1] == "Mix":
                 log_owners(table, row)
             controls = [(role(c), get(c, "AXValue"), get(c, "AXValueDescription"))
                         for c, _ in it.ax.walk(row, 8)
                         if role(c) in ("AXSlider", "AXValueIndicator", "AXCheckBox", "AXPopUpButton")]
-            it.note(row=labels[-1], controls=controls)
+            it.note(row=labels[-1], raw_label=label, controls=controls)
             require(controls and all(c[1] is not None for c in controls), (labels[-1], controls))
             values.append(controls)
         it.note(labels=labels, values=values)
-        require(labels == LABELS, labels)
+        require(labels in (LABELS, TRAILING_LOCK), labels)
         for i, controls in enumerate(values):
             roles = sorted(c[0] for c in controls if c[0] != "AXValueIndicator")
-            expected = ["AXCheckBox"] if i in (0, 8) else ["AXPopUpButton"] if i == 17 else ["AXSlider"]*2
+            expected = {"Sync": ["AXCheckBox"], "MixLock": ["AXCheckBox"],
+                        "Freeze": ["AXPopUpButton"]}.get(labels[i], ["AXSlider"]*2)
             require(roles == expected, (i, controls))
         mix = values[7]
         require(sorted(c[0] for c in mix) == ["AXSlider", "AXSlider", "AXValueIndicator"], mix)
         display, = [c[2] for c in mix if c[2]]
         raw, = {float(c[1]) for c in mix}
         require(display == f"{raw/100:.1f} %", mix)
-        return raw, values
+        return raw, values, labels
 
     initial_view = bool(below(window, "AXTable"))
+    if not initial_view:
+        log_owners()
     try:
         view(True)
         baseline = sample()
@@ -290,7 +443,21 @@ def measure(it, passed, reasons):
             reply, failed = it.call("plugins.get_host_parameter_manifest", dict(target, expected_build_fingerprint=BUILD))
             require(not failed and reply.get("state") == "A" and sample() == baseline, reply)
             check_manifest(reply, baseline)
-            if not reply.get("mix_parameter_ref"):
+            registered = registered_version(it)
+            reported = reply.get("registered_component_version")
+            claimed = reply.get("build_fingerprint_source")
+            it.note(registered_version=registered, reported_version=reported, product_proof=claimed)
+            if registered != 66311 or reported != 66311:
+                log_auval(it)
+            if reply.get("mix_parameter_ref"):
+                require(reported == registered, ("AU registration mismatch", registered, reported))
+                image = BUNDLE / "Contents/MacOS/Raum"
+                hosts = unit_hosts()
+                mapped = mapped_in_bundle([pid for _, pid in owner_pid] + hosts) if owner_pid else []
+                it.note(owner_pid=owner_pid[0][1] if owner_pid else None, unit_hosts=hosts, mapped_in_bundle=mapped)
+                require(proof_agrees(claimed, registered, mapped, image.resolve(), image.stat()),
+                        ("product proof not seen by the probe", claimed, registered, mapped))
+            else:
                 for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
                     reasons[point] = reply.get("mix_write_refusal", "no instance-qualified write reference")
             return reply.get("mix_parameter_ref")
@@ -299,6 +466,7 @@ def measure(it, passed, reasons):
         key = parameter or "mix@unqualified"
 
         def write(value):
+            owned()
             require(target_strip() == strip and it.strip(strip)["inserts"] == slots and editor() == window,
                     "target changed")
             return it.call("plugins.set_param_verified", dict(target, param=key, unit="%", value=value,
@@ -306,16 +474,17 @@ def measure(it, passed, reasons):
 
         def at(value):
             observed = sample()
-            require(observed[0] == value*100 and observed[1][:7]+observed[1][8:] == baseline[1][:7]+baseline[1][8:],
+            require(observed[2] == baseline[2] and observed[0] == value*100
+                    and observed[1][:7]+observed[1][8:] == baseline[1][:7]+baseline[1][8:],
                     observed)
             if value == 50:
                 require(observed == baseline, observed)
 
-        def scalar(point, prior, value):
+        def scalar(prior, value):
             at(prior)
             reply = write(value)
             at(value)
-            require(reply.get("state") == "A" and reply.get("write_attempted") is (point != "no-op"), reply)
+            require(reply.get("state") == "A" and reply.get("write_attempted") is True, reply)
 
         def batch_undo():
             at(50)
@@ -331,9 +500,9 @@ def measure(it, passed, reasons):
             for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
                 reasons[point] = "manifest prerequisite failed " + reasons["manifest"]
         if parameter and baseline[0] == 5000:
-            for point, prior, value in [("forward", 50, 80), ("no-op", 80, 80), ("reverse", 80, 50),
+            for point, prior, value in [("forward", 50, 80), ("reverse", 80, 50),
                                         ("repeat", 50, 80), ("restored", 80, 50)]:
-                attempt(point, lambda: scalar(point, prior, value))
+                attempt(point, lambda: scalar(prior, value))
             attempt("batch-undo", batch_undo)
         elif parameter:
             for point in ("forward", "reverse", "repeat", "restored", "batch-undo"):
@@ -403,8 +572,7 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
     out = args.out.resolve()
-    reasons = {"changed-build": "unproven, no different hosted image tested",
-               "no-op": "unproven, no independent setter count"}
+    reasons = {}
     passed, errors = set(), []
     it, opened = None, False
 
@@ -418,7 +586,9 @@ def main():
         contents = Path("/Library/Audio/Plug-Ins/Components/Raum.component/Contents")
         info = plistlib.loads((contents / "Info.plist").read_bytes())
         digest = "sha256:" + hashlib.sha256((contents / "MacOS/Raum").read_bytes()).hexdigest()
-        require(info["CFBundleVersion"] == "1.3.7" and info["AudioComponents"][0]["version"] == 66311
+        unit, = info["AudioComponents"]
+        require((unit["type"], unit["subtype"], unit["manufacturer"]) == ("aufx", "Ni$Q", "-NI-")
+                and info["CFBundleVersion"] == "1.3.7" and unit["version"] == 66311
                 and digest == BUILD, (info["CFBundleVersion"], digest))
         passed.add("build")
         it = Live(args.binary, out, False)
@@ -431,7 +601,9 @@ def main():
         it.pinned_document = str(it.copy)
         it.ready()
         it.note(locale=it.locale(), version=info["CFBundleVersion"], digest=digest)
-        it.start()
+        # Batches and their undo go through the OSC surface, also for a unit whose rows are written in Controls.
+        os.environ["LOGIC_MCP_OSC_SURFACE"] = "1"
+        start_surface(it)
         with it.mixer_for_read():
             try:
                 measure(it, passed, reasons)

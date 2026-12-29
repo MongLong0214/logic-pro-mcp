@@ -72,6 +72,10 @@ enum AXLogicProElements {
         /// #1917: the same runtime with every AX request refused once `stop` answers true.
         func stopping(when stop: @escaping @Sendable () -> Bool) -> Runtime { withAX(ax.stopping(when: stop)) }
 
+        func stoppingOnSilence(_ failures: AXHelpers.ReadFailures) -> Runtime {
+            withAX(ax.stopping(failures: failures, when: { failures.unanswered || Task.isCancelled }))
+        }
+
         private func withAX(_ ax: AXHelpers.Runtime) -> Runtime {
             var copy = Runtime(
                 logicProPID: logicProPID, ax: ax,
@@ -398,6 +402,7 @@ enum AXLogicProElements {
         let windowsReadError: Int32?
         let knownAlert: String?
         let info: BlockingDialogInfo?
+        var unanswered = false
     }
 
     static func dialogCensus(runtime: Runtime = .production) -> DialogCensus {
@@ -435,6 +440,7 @@ enum AXLogicProElements {
     /// the census it decided on to the refusal instead of the refusal taking a second one.
     final class CensusRecorder: @unchecked Sendable {
         var census: DialogCensus?
+        let failures = AXHelpers.ReadFailures()
         @TaskLocal static var current: CensusRecorder?
     }
 
@@ -465,7 +471,7 @@ enum AXLogicProElements {
             func rereadWindows(failureReason: DialogPresenceReason,
                                previousWindowsError: Int32? = nil,
                                requiring heldWindow: AXUIElement? = nil) -> (DialogPresenceReason, Int32?) {
-                usleep(200_000)
+                AXHelpers.readTiming.pauseBeforeReread()
                 switch AXHelpers.getAXUIElementArrayRead(app, kAXWindowsAttribute as String, runtime: runtime.ax) {
                 case .success(.elements(let windows)):
                     if let heldWindow,
@@ -491,7 +497,8 @@ enum AXLogicProElements {
                 // A seen modal or any other failure keeps its original refusal.
                 // Start from fresh AXWindows so a newly appeared modal is not
                 // hidden behind the original window's successful second read.
-                if findings.contains(where: { $0.finding.isRetryableReadFailure }),
+                if CensusRecorder.current?.failures.unanswered != true,
+                   findings.contains(where: { $0.finding.isRetryableReadFailure }),
                    findings.allSatisfy({ !$0.finding.isBlocking || $0.finding.isRetryableReadFailure }) {
                     (reason, axError) = rereadWindows(failureReason: .windowsReadFailed)
                 } else if let heldMainWindow,
@@ -552,9 +559,10 @@ enum AXLogicProElements {
 
     static func dialogPresent(runtime: Runtime = .production) -> Bool {
         if let recorder = CensusRecorder.current {
-            let census = dialogCensus(runtime: runtime)
+            var census = dialogCensus(runtime: runtime.stoppingOnSilence(recorder.failures))
+            census.unanswered = recorder.failures.unanswered && !census.reason.namesAnActualDialog
             recorder.census = census
-            return census.reason.isBlocked
+            return census.unanswered || census.reason.isBlocked
         }
         return dialogPresenceReason(runtime: runtime).isBlocked
     }
@@ -964,7 +972,10 @@ enum AXLogicProElements {
     }
 
     static func blockingDialogInfo(runtime: Runtime = .production) -> BlockingDialogInfo? {
+        // Logic 13 shows Go To Position as a modal floating window. The writes are refused for it, so it is named here too.
+        // Only a census with a recorder looks for that window.
         blockingDialogTarget(runtime: runtime)?.info
+            ?? CensusRecorder.$current.withValue(CensusRecorder()) { dialogCensus(runtime: runtime).info }
     }
 
     /// A non-mutating terminal diagnostic for a blocking dialog. The dialog's
@@ -1215,7 +1226,7 @@ enum AXLogicProElements {
     /// a non-empty project name prevents a bare view label from becoming an
     /// ownership witness, while using the shared locale policy keeps this
     /// independent of the machine's current UI language.
-    private static func hasLocalizedArrangeWindowTitle(
+    static func hasLocalizedArrangeWindowTitle(
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {
@@ -1232,7 +1243,7 @@ enum AXLogicProElements {
     /// True when `window` contains Logic's track-header rail. Used by
     /// `mainWindow()` to disambiguate the arrange window from auxiliary
     /// non-dialog windows (Library, Mixer detached pane, plugin windows).
-    private static func hasTrackHeadersGroup(
+    static func hasTrackHeadersGroup(
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {

@@ -21,13 +21,18 @@ def require(ok, detail):
         raise RuntimeError(str(detail))
 
 
-def owned(it, window):
+def document_path(it, window):
     url = urlsplit(it.get(window, "AXDocument") or "")
-    return (url.scheme == "file" and url.netloc in ("", "localhost")
-            and Path(unquote(url.path)).resolve() == it.copy)
+    if url.scheme == "file" and url.netloc in ("", "localhost"):
+        return Path(unquote(url.path)).resolve()
+    return None
 
 
-def read(it, window, bind=False):
+def owned(it, window):
+    return document_path(it, window) == it.copy
+
+
+def read(it, window, digit=None):
     require(owned(it, window), "Tempo List document changed")
     nodes = [e for e, _ in it.ax.walk(window, 12)]
     table, = [e for e in nodes if it.get(e, "AXRole") == "AXTable"]
@@ -49,12 +54,12 @@ def read(it, window, bind=False):
             values.append(str(value))
         position, tempo, smpte = values
         events.append(dict(position=position, tempo=float(tempo), smpte=smpte))
-    if bind:
+    if digit is not None:
         sliders = it.ax.children(tempo_group)
         require(len(sliders) == 7 and all(it.get(e, "AXRole") == "AXSlider"
                 and it.get(e, "AXDescription") == f"Segment {i}" for i, e in enumerate(sliders)),
-                "unmeasured units control")
-        return events, sliders[3]
+                "unmeasured digit control")
+        return events, sliders[digit]
     return events
 
 
@@ -106,7 +111,7 @@ def discovery_evidence(it, tempo):
         print(f"AX window[{index}] columns", json.dumps(columns, ensure_ascii=False), flush=True)
 
 
-def generation(it, window):
+def resource_edit(it, window, expected, seen):
     params = {"uri": "logic://tempo/map"}
     discovery_evidence(it, window)
     before = read(it, window)
@@ -117,14 +122,29 @@ def generation(it, window):
     after = read(it, window)
     it.note(method="resources/read", windows=window_evidence(it), rows=after)
     print("AX Tempo List", json.dumps(after, ensure_ascii=False), flush=True)
-    require(before == after, f"Tempo List changed during map read {before} -> {after}")
+    require(expected == before == after, f"expected {expected}, AX before={before}, after={after}")
     if "error" in response:
         raise RuntimeError(f"map RPC failed {response['error']}")
     body = json.loads(response["result"]["contents"][0]["text"])
     token = body.get("generation") if isinstance(body, dict) else None
     if not isinstance(token, str) or not token:
         raise RuntimeError(f"map missing generation, AX rows={after}, response={body}")
-    return token
+    require(token not in seen, "generation did not rotate")
+    seen.add(token)
+    path = body.get("project_file_path")
+    document = document_path(it, window)
+    require(document == it.copy and path == str(document),
+            f"resource project_file_path={path!r}, AX document={document}")
+    data = body.get("data")
+    require(body.get("source") == "ax_live" and body.get("readable") is True
+            and body.get("complete") is False and body.get("coverage") == "partial"
+            and body.get("reason") == "tempo_list_count_agreement_only",
+            f"incorrect Tempo List coverage {body}")
+    # read() independently requires AXRows to agree with Logic's Number of Items.
+    require(isinstance(data, dict) and type(data.get("reportedEventCount")) is int
+            and data["reportedEventCount"] == len(after) and data.get("events") == after,
+            f"resource map={data}, AX count={len(after)}, rows={after}")
+    return dict(path=path, generation=token, events=data["events"], confirmed=True)
 
 
 def diagnostic(exc):
@@ -158,8 +178,12 @@ def run(it, passed, failures):
         require(first == second and not it.overlays(), f"unstable or blocked {first} {second}")
         return second
 
-    def trial(name, params, expected, refusal=False, derived=False):
+    seen = set()
+
+    def trial(name, params, expected, refusal=False, derived=False, unchanged=False):
         baseline = stable()
+        if unchanged:
+            require(baseline == expected, f"changed before no-op {baseline}")
         index, = [i for i, row in enumerate(baseline) if row["position"] == params["position"]]
         require(owned(it, it.window()) and owned(it, window), "project changed")
         start = time.monotonic()
@@ -175,9 +199,16 @@ def run(it, passed, failures):
                 time.sleep(.02)
             reply, refused = call.result()
         actual = stable()
-        clean = samples_preserved(samples, baseline, index, refusal)
+        clean = samples_preserved(samples, baseline, index, refusal or unchanged)
         if refusal:
             contract = refused and reply.get("write_attempted") is False
+        elif unchanged:
+            clean = clean and all(rows == baseline for _, rows in samples)
+            contract = (not refused and reply.get("state") == "A" and reply.get("success") is True
+                        and reply.get("verified") is True
+                        and reply.get("unchanged") is True and reply.get("write_attempted") is False
+                        and type(reply.get("attempts")) is int and reply["attempts"] == 0
+                        and reply.get("requested") == reply.get("observed") == baseline[index]["tempo"])
         else:
             contract = not refused and reply.get("state") == "A" and 0 < reply.get("attempts", 0) <= 64
         if derived and len(actual) == len(expected):
@@ -188,20 +219,26 @@ def run(it, passed, failures):
                         initial=baseline[index]["tempo"], before=baseline, after=actual, expected=expected,
                         observed=actual[index]["tempo"] if index < len(actual) else None)
         (it.out / (name + ".json")).write_text(json.dumps(evidence))
-        if not refusal:
+        if not refusal and not unchanged:
             contract = contract and reply.get("inverse") == dict(params, events=actual, bpm=baseline[index]["tempo"])
         check(name, clean and actual == expected and contract, (actual, reply, "samples clean", clean))
         return reply
 
+    def check_changed_map(point, goal):
+        edit = resource_edit(it, window, goal, seen)
+        row = edit["events"][-1]
+        trial(point, dict(edit, position=row["position"], bpm=row["tempo"]), goal, unchanged=True)
+
     # Measure from AX dispatch itself. RPC duration includes project discovery and modal scans.
-    def timing(name, before, after):
+    def timing(name, before, after, map_point, baseline_verified, digit):
         log = []
-        for action, initial, goal in [("AXDecrement", before, after), ("AXIncrement", after, before)]:
+        forward, reverse = ("AXDecrement", "AXIncrement") if digit == 3 else ("AXIncrement", "AXDecrement")
+        for action, initial, goal in [(forward, before, after), (reverse, after, before)]:
             require(stable() == initial and owned(it, it.window()), "changed before timing")
-            rows, unit = read(it, window, bind=True)
+            rows, control = read(it, window, digit=digit)
             require(rows == initial, rows)
             start = time.monotonic()
-            status = it.ax.perform(unit, action)
+            status = it.ax.perform(control, action)
             pairs = 0
             while time.monotonic() - start < .5:
                 try:
@@ -215,9 +252,12 @@ def run(it, passed, failures):
                 time.sleep(.02)
             (it.out / (name + ".json")).write_text(json.dumps(log))
             require(status == 0 and pairs == 2 and stable() == goal, (action, log[-2:]))
+            # All inverses have already run. A resource refresh here cannot invalidate them.
+            if action == forward and baseline_verified:
+                attempt([map_point], lambda: check_changed_map(map_point, goal), baseline=goal)
         check(name, stable() == before, log[-2:])
 
-    def attempt(names, action):
+    def attempt(names, action, baseline=None):
         try:
             return action()
         except TimeoutError:
@@ -226,23 +266,19 @@ def run(it, passed, failures):
             detail = diagnostic(exc)
             for name in names:
                 if name not in passed:
-                    failures[name] = detail
+                    failures.setdefault(name, detail)
             windows_now = window_evidence(it)
             print("AX windows", json.dumps(windows_now, ensure_ascii=False, default=str))
             it.note(points=names, failure=detail, windows=windows_now)
             # Only a clean, independently restored fixture can serve the next point.
-            require(owned(it, it.window()) and stable() == before, "fixture baseline lost")
+            require(owned(it, it.window()) and stable() == (before if baseline is None else baseline),
+                    "fixture baseline lost")
             return None
 
     def round_trip(name, params, expected, derived=False):
         reply = trial(name, params, expected, derived=derived)
         # trial checks the inverse against the independently read map, including derived SMPTE.
         trial(name+"-inverse", reply["inverse"], before)
-
-    def renew(previous):
-        token = generation(it, window)
-        require(token != previous, "generation did not rotate")
-        return token
 
     for size, kind in [(1, "single"), (2, "multiple")]:
         if size == 2:
@@ -261,18 +297,19 @@ def run(it, passed, failures):
         pair = [kind, kind+"-inverse"]
         dependent = (["wrong-project", "precision", "stale-generation"] if size == 1
                      else ["stale-peer", "first", "first-inverse"]) + pair
-        token = attempt(dependent, lambda: generation(it, window))
-        if token:
-            params = dict(path=str(it.copy), generation=token, confirmed=True, events=before,
-                          position=target["position"], bpm=bpm+20.1)
+        map_point = kind + "-map"
+        fractional = kind + "-fractional-map"
+        resource = attempt([map_point, fractional] + dependent, lambda: resource_edit(it, window, before, seen))
+        if resource:
+            params = dict(resource, position=target["position"], bpm=bpm+20.1)
             if size == 1:
                 wrong = dict(params, path=str(it.out / "Other.logicx"))
                 attempt(["wrong-project"], lambda: trial("wrong-project", wrong, before, True))
                 attempt(["precision"], lambda: trial("precision", dict(params, bpm=bpm+.0001), before, True))
-                renewed = attempt(["stale-generation"], lambda: renew(token))
+                renewed = attempt(["stale-generation"], lambda: resource_edit(it, window, before, seen))
                 if renewed:
                     attempt(["stale-generation"], lambda: trial("stale-generation", params, before, True))
-                    params = dict(params, generation=renewed)
+                    params = dict(params, **renewed)
             else:
                 stale = [dict(before[0], tempo=before[0]["tempo"]+1), target]
                 attempt(["stale-peer"], lambda: trial("stale-peer", dict(params, events=stale), before, True))
@@ -283,7 +320,12 @@ def run(it, passed, failures):
                 changed = [dict(before[0], tempo=first["bpm"]), before[1]]
                 attempt(["first", "first-inverse"], lambda: round_trip("first", first, changed, derived=True))
         lower = before[:-1] + [dict(target, tempo=bpm-1)]
-        attempt([kind+"-settle"], lambda: timing(kind+"-settle", before, lower))
+        attempt([kind+"-settle", map_point],
+                lambda: timing(kind+"-settle", before, lower, map_point, bool(resource), 3))
+        # LB-132: the third slider from the right moves one tenth.
+        higher = before[:-1] + [dict(target, tempo=bpm+.1)]
+        attempt([kind+"-fractional-settle", fractional],
+                lambda: timing(kind+"-fractional-settle", before, higher, fractional, bool(resource), -3))
 
 
 def main():
@@ -297,7 +339,9 @@ def main():
     it.copy = out / "Tempo304.logicx"
     it.pinned_document = str(it.copy)
     points = ["wrong-project", "precision", "stale-generation", "single", "single-inverse", "stale-peer",
-              "multiple", "multiple-inverse", "first", "first-inverse", "single-settle", "multiple-settle", "cleanup"]
+              "multiple", "multiple-inverse", "first", "first-inverse", "single-map", "multiple-map",
+              "single-settle", "multiple-settle", "single-fractional-map", "multiple-fractional-map",
+              "single-fractional-settle", "multiple-fractional-settle", "cleanup"]
     passed, errors, failures = set(), [], {}
 
     def stop(*_):

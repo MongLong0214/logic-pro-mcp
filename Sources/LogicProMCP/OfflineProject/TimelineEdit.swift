@@ -44,15 +44,25 @@ enum TimelineEdit: Equatable {
         let slot: Int?
         /// Values are the file's own numbers instead of the parameter's unit.
         let raw: Bool
+        var interpolation: String? = nil
 
         /// Replaying the opposite offset cannot remove boundary points or undo rounding.
         func restoreEdit(in d: Data) throws -> [String: Any] {
             let target = try d.laneTarget(channel: channel, parameter: parameter, slot: slot)
             let points = d.lanes(of: try d.automationHome(channel: channel)).first { $0.id == target.id }?.points ?? []
+            let visible = points.filter { !$0.generated }
+            let nodes = visible.filter { $0.node }
+            var snapshot = points
+            if nodes.count == 2, target.scale.line, let first = visible.firstIndex(of: nodes[0]), visible[first + 1] == nodes[1],
+               let line = try? Data.lineEvents(target.id, nodes[0], nodes[1]),
+               points.filter({ $0.position >= nodes[0].position && $0.position <= nodes[1].position }) == line {
+                snapshot = visible
+            }
             var edit: [String: Any] = ["field": "automation_set", "channel": channel, "parameter": parameter, "unit": "raw",
-                                      "points": points.map { p -> [String: Any] in
-                                          ["tick": p.tick, "tick_fraction": p.position & 0xffff, "value": p.value]
+                                      "points": snapshot.map { p -> [String: Any] in
+                                          ["tick": p.tick, "tick_fraction": p.position & 0xffff, "value": p.value, "event_kind": Int(p.kind)]
                                       }]
+            if snapshot.count < points.count { edit["interpolation"] = "line" }
             if let slot { edit["slot"] = slot }
             return edit
         }
@@ -66,6 +76,7 @@ enum TimelineEdit: Equatable {
         let at: Place
         let value: Double
         var fraction = 0
+        var kind: UInt8? = nil
     }
 
     enum NoteChange: Equatable {
@@ -157,14 +168,25 @@ enum TimelineEdit: Equatable {
             guard fraction == 0 || (field == "automation_set" && d["tick"] != nil && (1..<65536).contains(fraction)) else {
                 throw fail("tick_fraction needs automation_set with tick and a fraction from 0 to 65535")
             }
-            return Point(at: try needed(try place(d), "tick, bar or marker"), value: try needed(try number(d, "value"), "a value"), fraction: fraction)
+            let kind = try integer(d, "event_kind")
+            if let kind {
+                guard field == "automation_set", e["unit"] as? String == "raw", [0, 1, 0x80, 0x81, 0xa1, 0x40].contains(kind) else {
+                    throw fail("event_kind requires a raw automation_set snapshot")
+                }
+            }
+            return Point(at: try needed(try place(d), "tick, bar or marker"), value: try needed(try number(d, "value"), "a value"), fraction: fraction, kind: kind.flatMap { UInt8(exactly: $0) })
         }
         func lane() throws -> Lane {
             let parameter = (e["parameter"] as? String) ?? (e["parameter"] as? Int).map(String.init)
             let unit = e["unit"] as? String
             guard unit == nil || unit == "raw" else { throw fail("takes unit \"raw\" or none") }
+            if let mode = e["interpolation"] {
+                guard field == "automation_set", let text = mode as? String, ["line", "step"].contains(text) else {
+                    throw fail("interpolation must be line or step on automation_set")
+                }
+            }
             return Lane(channel: try needed(e["channel"] as? String, "channel"), parameter: try needed(parameter, "parameter"),
-                        slot: try integer(e, "slot"), raw: unit == "raw")
+                        slot: try integer(e, "slot"), raw: unit == "raw", interpolation: e["interpolation"] as? String)
         }
         switch field {
         case "automation_set":
@@ -287,13 +309,16 @@ enum TimelineEdit: Equatable {
             let target = try d.laneTarget(channel: lane.channel, parameter: lane.parameter, slot: lane.slot)
             let home = try d.automationHome(channel: lane.channel)
             let old = d.lanes(of: home).first { $0.id == target.id }?.points ?? []
+            guard Data.verifiedLines(target.id, old) else {
+                throw Failure.outOfRange("automation samples do not match the line between nodes")
+            }
             var new = try points(from: old, target: target, lane: lane, in: d)
             // Logic retains the last playback level until it crosses a point, even
-            // for a dense fade. Raw sets replay exact saved snapshots.
+            // for a delayed fade. Raw sets replay exact saved snapshots.
             let start = Data.Regions.barOne << 16
             let fade: Bool
             switch self {
-            case .automationSet: fade = !lane.raw && new.count == 2 && new[0].value != new[1].value
+            case .automationSet(_, let list): fade = list.count == 2 && list.first?.kind == nil && (!lane.raw || lane.interpolation == "line")
             case .automationFade: fade = true
             default: fade = false
             }
@@ -312,8 +337,8 @@ enum TimelineEdit: Equatable {
             // What was written is read back from the new bytes before anything goes on.
             let back = d.lanes(of: try d.automationHome(channel: lane.channel)).first { $0.id == target.id }?.points ?? []
             guard back.count == new.count, zip(back, new.sorted { $0.position < $1.position }).allSatisfy({ actual, wanted in
-                guard actual.position == wanted.position else { return false }
-                if case .fader = target.id { return actual.value == wanted.value.rounded() }
+                guard actual.position == wanted.position, actual.kind == wanted.kind else { return false }
+                if case .fader = target.id { return actual.value * Data.AutomationFormat.faderUnit == (wanted.value * Data.AutomationFormat.faderUnit).rounded() }
                 return actual.value * Data.AutomationFormat.valueUnit == Double(Data.AutomationFormat.parameterWord(wanted.value))
             }) else {
                 throw Failure.outOfRange("the automation of \(target.name) did not read back as written")
@@ -339,9 +364,31 @@ enum TimelineEdit: Equatable {
         func position(_ p: Place) throws -> Int { try p.position(in: d) << 16 }
         func made(_ p: Point) throws -> Data.LanePoint { .init(position: try position(p.at) + p.fraction, value: try raw(p.value)) }
         func hit(_ p: Place) throws -> Int {
-            let t = try p.position(in: d), hits = old.indices.filter { old[$0].tick == t }
+            let t = try p.position(in: d), hits = old.indices.filter { !old[$0].generated && old[$0].tick == t }
             guard hits.count == 1, let k = hits.first else { throw Failure.outOfRange("\(name) has \(hits.count) points at tick \(t); offline_read lists them") }
             return k
+        }
+        let visible = old.filter { !$0.generated }
+        func segmentValue(_ pos: Int) throws -> Data.LanePoint {
+            let prior = visible.last { $0.position <= pos }
+            if let prior, prior.position == pos { return prior }
+            if let prior, prior.node, let next = visible.first(where: { $0.position > pos }), next.node {
+                let level = prior.value + (next.value - prior.value) * Double(pos - prior.position) / Double(next.position - prior.position)
+                return .init(position: pos, value: level, kind: Format.node)
+            }
+            guard let held = prior ?? visible.first else { throw Failure.outOfRange("\(name) has no automation points") }
+            return .init(position: pos, value: held.value)
+        }
+        func rebuilt(_ controls: [Data.LanePoint]) throws -> [Data.LanePoint] {
+            var result: [Data.LanePoint] = []
+            for point in controls.sorted(by: { $0.position < $1.position }) {
+                if let prior = result.last, prior.node && point.node {
+                    result += try Data.lineEvents(target.id, prior, point).dropFirst()
+                } else {
+                    result.append(point)
+                }
+            }
+            return result
         }
         /// A half tick before the range, so the lane keeps its course up to there; none when a point is already in that gap.
         func before(_ start: Int) throws -> [Data.LanePoint] {
@@ -353,9 +400,7 @@ enum TimelineEdit: Equatable {
             let v = try Data.laneValue(old, at: p, line: scale.line, name: name)
             return isFader ? v.rounded() : v
         }
-        /// Logic draws a line between two points but plays a step: the first value holds until the
-        /// second point (13.0, a bounced tone and the moving fader). So the slopes that touch the
-        /// range get a point at every fader step, or every 1/256 of a plug-in parameter.
+        // Keep the existing range-trim behaviour for legacy lanes without nodes.
         func filled(_ points: [Data.LanePoint], _ start: Int, _ end: Int) -> [Data.LanePoint] {
             let sorted = points.sorted { $0.position < $1.position }
             var out = sorted
@@ -370,20 +415,78 @@ enum TimelineEdit: Equatable {
             }
             return out
         }
+        // Only regenerate spans incident to the edited node. Other spans can
+        // have native fractional positions or a different sampling interval.
+        func replaceNode(_ k: Int, with replacement: Data.LanePoint?) throws -> [Data.LanePoint] {
+            let left = old[..<k].lastIndex { !$0.generated }
+            let right = old[(k + 1)...].firstIndex { !$0.generated }
+            var result = Array(old.prefix((left ?? -1) + 1))
+            let previous = left.map { old[$0] }
+            let next = right.map { old[$0] }
+            if let replacement {
+                if let previous, previous.node {
+                    result += try Data.lineEvents(target.id, previous, replacement).dropFirst()
+                } else {
+                    result.append(replacement)
+                }
+                if let next, next.node {
+                    result += try Data.lineEvents(target.id, replacement, next).dropFirst().dropLast()
+                }
+            } else if let previous, previous.node, let next, next.node {
+                result += try Data.lineEvents(target.id, previous, next).dropFirst().dropLast()
+            }
+            if let right { result += old[right...] }
+            return result
+        }
         switch self {
-        case let .automationSet(_, list): return try list.map(made)
+        case let .automationSet(_, list):
+            if list.contains(where: { $0.kind != nil }) {
+                guard lane.raw, lane.interpolation != "step", list.allSatisfy({ $0.kind != nil }) else {
+                    throw Failure.outOfRange("incomplete automation snapshot")
+                }
+                let snapshot: [Data.LanePoint] = try list.map { p in
+                    _ = try raw(p.value)
+                    return .init(position: try position(p.at) + p.fraction, value: p.value, kind: p.kind ?? 0)
+                }
+                guard lane.interpolation == "line" else { return snapshot }
+                let nodes = snapshot.filter { $0.node }
+                guard nodes.count == 2, scale.line, snapshot.allSatisfy({ $0.node || $0.position < nodes[0].position || $0.position > nodes[1].position }) else {
+                    throw Failure.outOfRange("invalid line snapshot")
+                }
+                return try snapshot.filter { !$0.node } + Data.lineEvents(target.id, nodes[0], nodes[1])
+            }
+            let pair = try list.map(made).sorted { $0.position < $1.position }
+            let automatic = !lane.raw && target.id == .fader(number: Format.volume, relative: false)
+                && pair.count == 2 && pair[0].value != pair[1].value
+            if lane.interpolation == "line" || (lane.interpolation == nil && automatic) {
+                guard pair.count == 2, scale.line else { throw Failure.outOfRange("a line needs two points on a continuous lane") }
+                return try Data.lineEvents(target.id, pair[0], pair[1])
+            }
+            return pair
         case let .automationAdd(_, p):
-            let new = try made(p)
-            guard !old.contains(where: { $0.position == new.position }) else { throw Failure.outOfRange("\(name) already has a point at tick \(new.tick); use automation_change") }
+            var new = try made(p)
+            guard !old.contains(where: { !$0.generated && $0.position == new.position }) else { throw Failure.outOfRange("\(name) already has a point at tick \(new.tick); use automation_change") }
+            if let left = old.last(where: { !$0.generated && $0.position < new.position }), left.node,
+               let right = old.first(where: { !$0.generated && $0.position > new.position }), right.node {
+                new.kind = Format.node
+                let first = try Data.lineEvents(target.id, left, new)
+                let second = try Data.lineEvents(target.id, new, right)
+                let outside = old.filter { $0.position < left.position || $0.position > right.position }
+                return outside + first + Array(second.dropFirst())
+            }
             return old + [new]
         case let .automationChange(_, p):
             let k = try hit(p.at)
+            let updated = Data.LanePoint(position: old[k].position, value: try raw(p.value), kind: old[k].kind)
+            if old[k].node { return try replaceNode(k, with: updated) }
             var out = old
-            out[k] = .init(position: old[k].position, value: try raw(p.value))
+            out[k] = updated
             return out
         case let .automationDelete(_, at):
+            let k = try hit(at)
+            if old[k].node { return try replaceNode(k, with: nil) }
             var out = old
-            out.remove(at: try hit(at))
+            out.remove(at: k)
             return out
         case let .automationClear(_, span):
             guard let span else {
@@ -391,8 +494,15 @@ enum TimelineEdit: Equatable {
                 return []
             }
             let (a, b) = try span.ticks(in: d)
-            let kept = old.filter { $0.position < a << 16 || $0.position > b << 16 }
-            guard kept.count < old.count else { throw Failure.outOfRange("\(name) has no automation points from tick \(a) to \(b)") }
+            let start = a << 16, end = b << 16
+            guard old.contains(where: { !$0.generated && (start...end).contains($0.position) }) else { throw Failure.outOfRange("\(name) has no automation points from tick \(a) to \(b)") }
+            let left = old.lastIndex { !$0.generated && $0.position < start }
+            let right = old.firstIndex { !$0.generated && $0.position > end }
+            var kept = Array(old.prefix((left ?? -1) + 1))
+            if let left, let right, old[left].node, old[right].node {
+                kept += try Data.lineEvents(target.id, old[left], old[right]).dropFirst().dropLast()
+            }
+            if let right { kept += old[right...] }
             return kept
         case let .automationFade(_, span, from, to):
             guard scale.line || lane.raw else { throw Failure.outOfRange("\(name) moves in steps or its course between points is not known; set points instead") }
@@ -402,11 +512,16 @@ enum TimelineEdit: Equatable {
                 first = try raw(from)
             } else {
                 guard !old.isEmpty else { throw Failure.outOfRange("\(name) has no automation yet, so from_value is needed") }
-                first = try value(at: start)
+                first = try segmentValue(start).value
             }
-            let lead = old.contains { $0.position < start } ? try before(start) : []
-            return filled(old.filter { $0.position < start || $0.position > end } + lead
-                + [.init(position: start, value: first), .init(position: end, value: try raw(to))], start, end)
+            var controls = visible.filter { $0.position < start || $0.position > end }
+            if start > Data.Regions.barOne << 16, let prior = visible.last(where: { $0.position < start }),
+               prior.position < start - Format.edge {
+                controls.append(try segmentValue(start - Format.edge))
+            }
+            controls.append(.init(position: start, value: first, kind: Format.node))
+            controls.append(.init(position: end, value: try raw(to), kind: Format.node))
+            return try rebuilt(controls)
         case let .automationTrim(_, scope, by):
             guard let first = old.first else { throw Failure.outOfRange("\(name) has no automation to trim; change the parameter itself, or add points first") }
             guard scale.line else { throw Failure.outOfRange("\(name) moves in steps or its course is unknown; set points instead") }
@@ -420,11 +535,49 @@ enum TimelineEdit: Equatable {
                     throw Failure.outOfRange("a change of \(by) \(scale.unit) is smaller than one step of \(name)")
                 }
                 changed = true
-                return .init(position: point.position, value: stored)
+                return .init(position: point.position, value: stored, kind: point.kind)
             }
             func checked(_ points: [Data.LanePoint]) throws -> [Data.LanePoint] {
                 guard changed else { throw Failure.outOfRange("\(name) has only silence to trim") }
                 return points
+            }
+            if visible.contains(where: { $0.node }) {
+                // Mark both sides of each switch. The half-tick gap preserves the
+                // untrimmed slope and keeps a subsequent endpoint edit local.
+                var switches: [(position: Int, active: Bool)] = []
+                var active = false
+                switch scope {
+                case .whole: active = true
+                case .range(let range):
+                    let (a, b) = try range.ticks(in: d)
+                    switches = [(a << 16, true), ((b << 16) + Format.edge, false)]
+                case .sections(let marker):
+                    let markers = d.markers()
+                    guard markers.contains(where: { $0.name == marker }) else { throw Failure.outOfRange("no marker named \(marker)") }
+                    for (i, m) in markers.enumerated() where (m.name == marker) != (switches.last?.active ?? false) {
+                        guard i == 0 || markers[i - 1].tick < m.tick else { throw Failure.outOfRange("ambiguous markers at tick \(m.tick)") }
+                        switches.append((try position(.tick(m.tick)), m.name == marker))
+                    }
+                }
+                var controls = visible
+                for change in switches {
+                    let pos = change.position
+                    if pos > Data.Regions.barOne << 16,
+                       !visible.contains(where: { $0.position >= pos - Format.edge && $0.position < pos }) {
+                        controls.append(try segmentValue(pos - Format.edge))
+                    }
+                    if !visible.contains(where: { $0.position == pos }) { controls.append(try segmentValue(pos)) }
+                }
+                var index = 0
+                let moved = try controls.sorted(by: { $0.position < $1.position }).map { point in
+                    while index < switches.count && switches[index].position <= point.position {
+                        active = switches[index].active
+                        index += 1
+                    }
+                    if active { return try shifted(point) }
+                    return point
+                }
+                return try rebuilt(checked(moved))
             }
             let span: Span
             switch scope {
@@ -487,7 +640,7 @@ enum TimelineEdit: Equatable {
     }
 
     /// Each track's automation and each MIDI region's other events, for the comparison of what an
-    /// edit must leave alone. A point's selection byte is rewritten on every save and is left out.
+    /// edit must leave alone. Ignore selection changes but verify line nodes and generated event kinds.
     static func state(_ d: Data) -> [String: String] {
         var out = d.flexState()
         let labels = d.channelLabelsByObject()
@@ -495,7 +648,11 @@ enum TimelineEdit: Equatable {
         for home in d.automationHomes() {
             // An unreferenced sequence can also be the one that places the regions: only its points count here.
             let points = d.events(of: home.events).filter { home.isTrack || Data.laneID(Array(d.bytes[$0.head..<($0.head + 16)])) != nil }
-            let text = points.map { hex(d.bytes[$0.head..<($0.head + 15)]) }.joined(separator: ",")
+            let text = points.map { event in
+                let kind = d.bytes[event.head + 15]
+                let size = kind == Data.AutomationFormat.node || kind == Data.AutomationFormat.generated ? 16 : 15
+                return hex(d.bytes[event.head..<(event.head + size)])
+            }.joined(separator: ",")
             guard !text.isEmpty else { continue }
             let key = (home.isTrack ? "automation:" : "region_automation:") + (labels[home.object] ?? "object \(home.object)")
             out[key] = out[key].map { $0 + ";" + text } ?? text

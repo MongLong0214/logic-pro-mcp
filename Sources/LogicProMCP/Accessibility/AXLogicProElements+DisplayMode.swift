@@ -174,7 +174,8 @@ enum ControlBarDisplayMode {
                 lease, observation: observation, window: window, popup: popup, runtime: runtime,
                 currentOwner: currentOwner, settledReason: "display_mode_beats_item_not_pressed")
         }
-        guard actionAvailable(kAXPressAction as String, on: beats[0].element, runtime: runtime) else {
+        guard actionAvailable(kAXPressAction as String, on: beats[0].element, runtime: runtime),
+              let current = currentMenu(under: popup, runtime: runtime), CFEqual(current, observation.menu) else {
             return cleanupSwitchFailure(
                 lease, observation: observation, window: window, popup: popup, runtime: runtime,
                 currentOwner: currentOwner, settledReason: "display_mode_beats_item_not_pressed")
@@ -282,7 +283,8 @@ enum ControlBarDisplayMode {
             }
             return .refused("display_mode_not_restored")
         }
-        guard actionAvailable(kAXPressAction as String, on: originals[0].element, runtime: runtime) else {
+        guard actionAvailable(kAXPressAction as String, on: originals[0].element, runtime: runtime),
+              let current = currentMenu(under: popup, runtime: runtime), CFEqual(current, observation.menu) else {
             guard cancel(observation.menu, under: popup, runtime: runtime) else {
                 return .refused("display_mode_menu_not_closed")
             }
@@ -514,7 +516,7 @@ enum ControlBarDisplayMode {
     }
 
     private static func menuIsClosed(under popup: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
-        observedMenus(under: popup, runtime: runtime)?.isEmpty == true
+        observedMenus(under: popup, runtime: runtime)?.isEmpty == true && runtime.popupWindowsClear(popup)
     }
 
     private static func waitForMenuClosure(under popup: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
@@ -565,12 +567,15 @@ enum ControlBarDisplayMode {
         guard baseline.isEmpty else {
             return .unsettled("display_mode_menu_already_open")
         }
+        guard runtime.popupWindowsClear(popup) || waitForMenuClosure(under: popup, runtime: runtime) else {
+            return .unsettled("display_mode_menu_not_closed")
+        }
         let acknowledged = AXHelpers.performAction(popup, kAXShowMenuAction as String, runtime: runtime)
         guard let menu = waitForMenu(under: popup, runtime: runtime) else {
             guard let after = observedMenus(under: popup, runtime: runtime) else {
                 return .unsettled("display_mode_menu_state_unverified")
             }
-            return after.isEmpty
+            return after.isEmpty && runtime.popupWindowsClear(popup)
                 ? .unavailable("display_mode_menu_not_opened")
                 : .unsettled("display_mode_menu_state_unverified")
         }
@@ -640,7 +645,8 @@ enum ControlBarDisplayMode {
     }
 
     private static func cancel(_ menu: AXUIElement, under popup: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
-        guard actionAvailable(kAXCancelAction as String, on: menu, runtime: runtime),
+        guard let current = currentMenu(under: popup, runtime: runtime), CFEqual(current, menu),
+              actionAvailable(kAXCancelAction as String, on: menu, runtime: runtime),
               AXHelpers.performAction(menu, kAXCancelAction as String, runtime: runtime) else { return false }
         if waitForMenuClosure(under: popup, runtime: runtime) { return true }
         guard let checkedItem = checkedCloseItem(in: menu, under: popup, runtime: runtime),

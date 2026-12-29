@@ -131,6 +131,10 @@ actor TargetRegistry {
         guard currentSnapshot == snapshot else { return }
         if let previous = polledDocument {
             if !previous.sameWindow(as: document) {
+                #if FAULT_TEST_SEAM
+                let transition = "rail_window_\(CFHash(previous.window))_to_\(CFHash(document.window))"
+                OperationTraceContext.traceMenuProbe(transition + "_same_path_\(previous.path == document.path)")
+                #endif
                 bumpProjectEpoch(reason: "rail_window_changed")
             } else if previous.path != document.path {
                 bumpProjectEpoch(reason: "rail_path_changed")
@@ -421,6 +425,8 @@ actor TargetRegistry {
     }
 
     func bumpProjectEpoch(reason: String = "project_command") {
+        // Every reference issued before is stale from here on; the reason says why, without names or paths.
+        if !bindings.isEmpty { Log.info("Project references expired: \(reason) count=\(bindings.count)", subsystem: "project") }
         epochReason = reason
         descriptorBeforeTopologyChange = nil
         polledDocument = nil

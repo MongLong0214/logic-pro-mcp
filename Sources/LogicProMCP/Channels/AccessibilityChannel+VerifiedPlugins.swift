@@ -449,9 +449,7 @@ extension AccessibilityChannel {
     ) -> (mixer: AXUIElement?, result: MixerRevealResult)? {
         guard !revealRequested,
               let pid = runtime.logicProPID(),
-              let version = runtime.observeHost(pid)?.logicVersion,
-              let major = Int(version.prefix(while: { $0.isNumber })),
-              major == 13,
+              LogicProSupport.major(runtime.observeHost(pid)?.logicVersion) == 13,
               let window = AXLogicProElements.mainWindow(runtime: runtime)
         else { return mixerWithoutReveal(runtime: runtime) }
         return mixerWithoutReveal(
@@ -604,6 +602,8 @@ extension AccessibilityChannel {
             return (nil,.notRevealed(windowUnavailable:true))
         }
 
+        OperationTraceContext.current?.reserveMenuCleanup?()
+        var pressedShow = false
         // Strategy 1 (preferred): AX menu-click, with retry.
         let menuAttempt = await clickTopLevelMenuItemViaAXMenuClick(
             candidates: [AXLocalePolicy.showMixerMenuPath],
@@ -611,6 +611,7 @@ extension AccessibilityChannel {
             maxEnabledRetries: 2,
             focusBetweenAttempts: false,
             actuators: actuators,
+            pressingItem: { pressedShow = true },
             permittingActuation: { windowCurrent() && OperationTraceContext.canPrepareMenu }
         )
         var itemFound = menuAttempt.itemFound
@@ -621,16 +622,18 @@ extension AccessibilityChannel {
                 menuItemFound: itemFound, menuClicked: false, keySent: keySent, mixerVisible: false))
         }
         if menuAttempt.menuLeftOpen { return leftOpen(keySent: false) }
-        if menuAttempt.clicked {
-            strategies.append("ax_menu_view_show_mixer")
+        // A failed AXPress can still reveal the Mixer. After interruption,
+        // observe the original window without admitting a fallback key.
+        if menuAttempt.clicked || (pressedShow && OperationTraceContext.menuInterrupted) {
+            if menuAttempt.clicked { strategies.append("ax_menu_view_show_mixer") }
             let polled = await pollMixerAreaVisible(runtime: runtime, timeoutMs: mixerRevealPollTimeoutMs,
                 in:window, permittingObservation:windowCurrent)
             guard windowCurrent() else {
                 return (nil,.init(attempted:true,alreadyVisible:false,strategies:strategies,
-                    menuItemFound:itemFound,menuClicked:true,keySent:false,mixerVisible:false,windowUnavailable:true))
+                    menuItemFound:itemFound,menuClicked:menuClicked,keySent:false,mixerVisible:false,windowUnavailable:true))
             }
             if polled.childrenUnread {
-                return unreadAfterReveal(itemFound: itemFound, menuClicked: true, keySent: false)
+                return unreadAfterReveal(itemFound: itemFound, menuClicked: menuClicked, keySent: false)
             }
             if let mixer = polled.mixer {
                 return (
@@ -640,7 +643,7 @@ extension AccessibilityChannel {
                         alreadyVisible: false,
                         strategies: strategies,
                         menuItemFound: itemFound,
-                        menuClicked: true,
+                        menuClicked: menuClicked,
                         keySent: false,
                         mixerVisible: true
                     )
@@ -655,7 +658,11 @@ extension AccessibilityChannel {
             // read again inside it, directly in front of the post (2026-12-08 review IME-01).
             switch actuators.keyInputSource.withKeyCommandLayout(keyCode: 7, flags: [], settleAfter: { $0 }, {
                 guard windowCurrent(), OperationTraceContext.admitMenuChoice() else { return false }
-                return actuators.postKeyEvent(7, [], pid)
+                let sent = actuators.postKeyEvent(7, [], pid)
+                #if FAULT_TEST_SEAM
+                if sent { OperationTraceContext.menuPressReturned() }
+                #endif
+                return sent
             }) {
             case let .posted(sent, posting):
                 keySent = sent
@@ -1899,6 +1906,58 @@ extension AccessibilityChannel {
             role == kAXGroupRole as String || role == kAXListRole as String
         }
 
+        // A permanent Hide cannot preserve focus on the pane it destroys.
+        // Retain a surviving workspace group on the actual rail path instead.
+        func survivingFocus(excluding retired: [AXUIElement]) -> AXUIElement? {
+            guard let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime) else {
+                Log.info("Mixer focus handoff unavailable: unique track rail missing", subsystem: "ax")
+                return nil
+            }
+            guard let path = Self.retainedPath(rail, in: window, runtime: runtime.ax) else {
+                Log.info("Mixer focus handoff unavailable: rail ownership path unreadable", subsystem: "ax")
+                return nil
+            }
+            guard capturedFocusCanBeRestored() else {
+                let role = AXHelpers.getRole(focus, runtime: runtime.ax) ?? "unknown"
+                let settable = AXHelpers.isAttributeSettable(focus, kAXFocusedAttribute as String, runtime: runtime.ax)
+                Log.info("Mixer focus handoff unavailable: original focus not restorable role=\(role) path=\(focusPath != nil) settable=\(String(describing: settable))", subsystem: "ax")
+                return nil
+            }
+            var readings: [String] = []
+            for candidate in Array(path.dropFirst().dropLast()) + [rail] {
+                let role = AXHelpers.getRole(candidate, runtime: runtime.ax)
+                if retired.contains(where: { CFEqual(candidate, $0) }) {
+                    readings.append("\(role ?? "unknown") retired")
+                } else if !Self.qualifiesFinalVisibilityFocus(role: role) {
+                    readings.append("\(role ?? "unknown") ineligible")
+                } else {
+                    let settable = AXHelpers.isAttributeSettable(candidate, kAXFocusedAttribute as String, runtime: runtime.ax)
+                    if settable == true { return candidate }
+                    readings.append("\(role ?? "unknown") settable=\(String(describing: settable))")
+                }
+            }
+            Log.info("Mixer focus handoff unavailable: rail path \(readings)", subsystem: "ax")
+            return nil
+        }
+
+        func moveApprovedFocus(to destination: AXUIElement, from expected: AXUIElement? = nil,
+                               stoppingWhen stop: @Sendable () -> Bool) async -> Bool {
+            guard let path = Self.retainedPath(destination, in: window, runtime: runtime.ax),
+                  AXHelpers.isAttributeSettable(destination, kAXFocusedAttribute as String, runtime: runtime.ax) == true,
+                  await stillOwned(stoppingWhen: stop), !menuOpen, bar == nil || acquiredMenuIsClosed(),
+                  let currentFocus: AXUIElement = AXHelpers.getAttribute(acquiredApp, kAXFocusedUIElementAttribute, runtime: runtime.ax)
+            else { return false }
+            if expected != nil, CFEqual(currentFocus, destination) { return true }
+            guard CFEqual(currentFocus, expected ?? focus) else { return false }
+            _ = AXHelpers.setAttribute(destination, kAXFocusedAttribute as String, NSNumber(value: true), runtime: runtime.ax)
+            guard await stillOwned(stoppingWhen: stop),
+                  let current = Self.retainedPath(destination, in: window, runtime: runtime.ax),
+                  current.count == path.count, zip(current, path).allSatisfy({ CFEqual($0, $1) }),
+                  let landed: AXUIElement = AXHelpers.getAttribute(acquiredApp, kAXFocusedUIElementAttribute, runtime: runtime.ax)
+            else { return false }
+            return CFEqual(landed, destination)
+        }
+
         func hasQualifiedFinalVisibilityFocus() -> Bool {
             Self.qualifiesFinalVisibilityFocus(role: AXHelpers.getRole(focus, runtime: runtime.ax))
         }
@@ -2357,21 +2416,26 @@ extension AccessibilityChannel {
         pluginPopupMenuCleaner: PluginPopupMenuCleaner = livePluginPopupMenuCleaner,
         incrementWalkBudget: Int = ChannelEQBandCatalog.incrementWalkBudget
     ) async -> ChannelResult {
-        await defaultVerifiedParameterWrite(
-            operation: "logic_plugins.set_eq_band_verified",
-            params: params,
-            selector: .channelEQ(
-                bandName: params["band"] ?? "",
-                parameterName: params["parameter"] ?? ""
-            ),
-            runtime: runtime,
-            frontDocumentPath: frontDocumentPath,
-            entryLookup: entryLookup,
-            paramAliasLookup: VerifiedPluginCatalog.canonicalParamKey,
-            pluginWindowOpener: pluginWindowOpener,
-            pluginPopupMenuCleaner: pluginPopupMenuCleaner,
-            incrementWalkBudget: incrementWalkBudget
-        )
+        // The Order of a cut band is a menu in the Controls view, so only that one still needs the Editor view.
+        let byRow = ControlSelection.backgroundTrackWrite(runtime)
+            && params["parameter"]?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() != "order"
+        return await AXLogicProElements.$rowSliders.withValue(byRow ? .init() : nil) {
+            await defaultVerifiedParameterWrite(
+                operation: "logic_plugins.set_eq_band_verified",
+                params: params,
+                selector: .channelEQ(
+                    bandName: params["band"] ?? "",
+                    parameterName: params["parameter"] ?? ""
+                ),
+                runtime: runtime,
+                frontDocumentPath: frontDocumentPath,
+                entryLookup: entryLookup,
+                paramAliasLookup: VerifiedPluginCatalog.canonicalParamKey,
+                pluginWindowOpener: pluginWindowOpener,
+                pluginPopupMenuCleaner: pluginPopupMenuCleaner,
+                incrementWalkBudget: incrementWalkBudget
+            )
+        }
     }
 
     private enum VerifiedParameterSelector {
@@ -2667,6 +2731,14 @@ extension AccessibilityChannel {
             return .failure(invalidParamsStateC(
                 operation,
                 "Controls-view boolean parameter \(pluginID).\(paramAlias) requires value 0 or 1"
+            ))
+        }
+
+        if ControlsViewSliderParameterWriter.isSliderWrite(metadata),
+           !requested.isFinite || requested.rounded(.towardZero) != requested {
+            return .failure(invalidParamsStateC(
+                operation,
+                "Controls-view slider parameter \(pluginID).\(paramAlias) takes raw integer AXValue steps"
             ))
         }
 
@@ -3024,14 +3096,16 @@ extension AccessibilityChannel {
             guard let count = logicOwnedPopupMenuWindowCount(runtime: runtime) else { return .popupCountUnavailable }
             return count == 0 ? .noPopupObserved : .couldNotDismiss(initialPopupCount: count, remainingPopupCount: count)
         }
-        let result = await performVerifiedParameterAccess(
-            operation: operation, referenceParams: params, track: track, insert: insert,
-            pluginID: pluginID, paramKey: "low_shelf_frequency", paramAlias: "eight_band_state",
-            access: .readEQState(contextIsCurrent: contextIsCurrent),
-            writeMethod: "ax_slider_axvalue", runtime: runtime,
-            entryLookup: VerifiedPluginCatalog.productionEntryLookup,
-            pluginWindowOpener: pluginWindowOpener, pluginPopupMenuCleaner: popupCheck
-        )
+        let result = await AXLogicProElements.$rowSliders.withValue(ControlSelection.backgroundTrackWrite(runtime) ? .init() : nil) {
+            await performVerifiedParameterAccess(
+                operation: operation, referenceParams: params, track: track, insert: insert,
+                pluginID: pluginID, paramKey: "low_shelf_frequency", paramAlias: "eight_band_state",
+                access: .readEQState(contextIsCurrent: contextIsCurrent),
+                writeMethod: "ax_slider_axvalue", runtime: runtime,
+                entryLookup: VerifiedPluginCatalog.productionEntryLookup,
+                pluginWindowOpener: pluginWindowOpener, pluginPopupMenuCleaner: popupCheck
+            )
+        }
         guard contextIsCurrent() else {
             return parameterReadContextFailure(result, error: .projectIdentityMismatch, operation: operation, failure: .finalProject)
         }
@@ -3427,25 +3501,32 @@ extension AccessibilityChannel {
                 extras["unread_peer_rows"] = unread.sorted()
                 extras["unread_peer_reason"] = unread.isEmpty ? NSNull() : "AXValue unavailable" as Any
                 let candidate = RaumMix.sample(observation, window: window, runtime: runtime.ax)
-                guard let before = candidate,
-                      let host = RaumMix.host(of: window, table: table, slider: before.slider) else {
+                let registration = RaumMix.registration()
+                extras["registered_component_version"] = registration.version.map { Int($0) as Any } ?? NSNull()
+                let resolved = candidate.map {
+                    RaumMix.host(of: window, table: table, slider: $0.slider, registration: registration)
+                }
+                guard let before = candidate, case let .success(host)? = resolved else {
                     RaumMix.binding.invalidate()
+                    var reason = registration.refusal ?? "mix_control_unconfirmed"
+                    if case let .failure(failure)? = resolved { reason = failure.reason }
                     if mixPercent != nil {
-                        return refuse("Raum instance build or complete Mix binding unavailable", error: .readbackUnavailable)
+                        return refuse("Raum Mix unavailable (\(reason))", error: .readbackUnavailable)
                     }
                     if let refusal = checkEditor() { return refusal }
-                    extras["mix_write_refusal"] = candidate == nil ? "mix_control_unconfirmed" : "instance_build_unconfirmed"
+                    extras["mix_write_refusal"] = reason
                     extras["opener_action_attempted"] = false
                     extras["plugin_view_restore_attempted"] = false
                     extras["plugin_view_restore_observed"] = true
                     return .success(HonestContract.encodeV2StateA(extras: extras))
                 }
                 guard checkEditor() == nil, pluginOperationIsCurrent(),
-                      let key = RaumMix.binding.resolve(parameter, owner: host, signature: before.parameter,
+                      let key = RaumMix.binding.resolve(parameter, owner: host.owner, signature: before.parameter,
                                                         elements: endpoints(before)) else {
                     return refuse("the physical Raum binding changed", error: .staleTargetReference)
                 }
-                extras["build_fingerprint_source"] = "controls_receiver_au_host_image_sha256"
+                extras["build_fingerprint_source"] = host.proof.rawValue
+                extras["build_evidence"] = host.proof.evidence
                 extras["component_version"] = 66311
                 extras["mix_parameter_ref"] = key
                 if let mixPercent {
@@ -3464,8 +3545,9 @@ extension AccessibilityChannel {
                                 exactPluginName: pluginID, expectedTable: table, runtime: runtime.ax
                               ) else { return nil }
                         guard let sample = RaumMix.sample(fresh, window: window, runtime: runtime.ax),
-                              RaumMix.host(of: window, table: table, slider: sample.slider) == host,
-                              RaumMix.binding.resolve(parameter, owner: host, signature: sample.parameter,
+                              (try? RaumMix.host(of: window, table: table, slider: sample.slider,
+                                                 registration: RaumMix.registration()).get()) == host,
+                              RaumMix.binding.resolve(parameter, owner: host.owner, signature: sample.parameter,
                                                       elements: endpoints(sample)) == parameter,
                               sample.agreesWithPeers(of: last) else { return nil }
                         last = sample
@@ -3494,6 +3576,8 @@ extension AccessibilityChannel {
                         return .success(HonestContract.encodeV2StateA(extras: [
                             "operation": operation, "target_identity": identity, "param": parameter, "unit": "%",
                             "build_fingerprint": buildFingerprint, "before": before.raw / 100,
+                            "build_evidence": host.proof.evidence,
+                            "build_fingerprint_source": host.proof.rawValue,
                             "requested": mixPercent, "observed": mixPercent, "write_attempted": attempted,
                             "unread_peer_rows": unread.sorted(),
                             "unread_peer_reason": unread.isEmpty ? NSNull() : "AXValue unavailable" as Any,
@@ -3534,7 +3618,9 @@ extension AccessibilityChannel {
         // Read metadata selects its plane without borrowing write qualification.
         let controlsViewCheckbox = access.isRead ? readsControlsCheckbox
             : writeMethod == "ax_controls_view_checkbox_press"
-        let usesControlsView = controlsViewCheckbox
+        let controlsViewSliderWrite = !access.isRead
+            && writeMethod == "ax_controls_view_slider_axvalue"
+        let usesControlsView = controlsViewCheckbox || controlsViewSliderWrite
             || (access.isRead && controlsReadKind != nil)
             || access.usesHostManifest
         // Uncatalogued names may only reach the already-open editor path.
@@ -3771,6 +3857,24 @@ extension AccessibilityChannel {
         }
         let duplicatedPluginInstance = conflictingInsertIndices.count > 1
         let trackName = target.trackName
+        if !duplicatedPluginInstance, pluginWindowOpener == nil, ControlSelection.backgroundTrackWrite(runtime) {
+            // An EQ command reads and writes in the view that is shown.
+            let needed: ControlsViewBooleanParameterWriter.PluginWindowView? = AXLogicProElements.findsSlidersByRow ? nil
+                : usesControlsView || access.isEQStateRead ? .controls : .editor
+            switch await reopenPluginWindowBehind(
+                slot: slots[insert].element, pluginID: pluginID, trackName: trackName, axDescription: axDescription,
+                matchingObservedPluginName: matchesTargetBoundObservedPluginName, needing: needed,
+                switches: controlsViewCheckbox || access.isEQStateRead, runtime: runtime) {
+            case .notNeeded, .reopened: break
+            case .refused(let observed, let closed):
+                return .error(HonestContract.encodeV2StateC(error: .pluginViewNotConfirmed, extras: [
+                    "operation": operation, "target_identity": identity, "param": paramAlias,
+                    "what_was_attempted": "open the plug-in window again behind the application in front",
+                    "what_was_observed": observed, "plugin_window_left_closed": closed,
+                    "safe_to_retry": true, "write_attempted": false,
+                ]))
+            }
+        }
         var constructedWindow: AXUIElementSendable?
         // Set immediately after the target-slot press observes windows. It is
         // deliberately outside the success-only branch: a hidden sibling can
@@ -3880,13 +3984,15 @@ extension AccessibilityChannel {
             }
             return true
         }
-        // A read that loses project or slot custody still owns the editor it
+        // A call that loses project or slot custody still owns the editor it
         // created (pre-open census) while that exact window still shows this
         // track and plug-in. Leaving it open made later reads bind it (en,
-        // 2026-12-12). A retitled or replaced window is never closed.
+        // 2026-12-12) and later writes refuse: Logic redraws the strip while the
+        // editor opens, and one such check before the write ended the custody
+        // (fr, 2026-12-28). A retitled or replaced window is never closed.
         func ownedEditorCloseAllowed(_ window: AXUIElement) -> Bool {
             if editorCloseAllowed(window) { return true }
-            guard access.isRead, !restorationWindowLost, pluginOperationIsCurrent(),
+            guard !restorationWindowLost, pluginOperationIsCurrent(),
                   custodyConfirmedOwnedWindows.contains(where: { CFEqual($0, window) }),
                   case .success(let editors) = AXLogicProElements.matchingPluginEditorWindows(
                     forTrackName: trackName,
@@ -4000,6 +4106,16 @@ extension AccessibilityChannel {
             appendPluginViewRestoration(to: &completedExtras)
             appendOwnedEditorCleanup(to: &completedExtras)
             return HonestContract.encodeV2StateA(extras: completedExtras)
+        }
+
+        /// A State B outcome carries the same observed view restoration and
+        /// editor cleanup as State A: the data question and the UI cleanup are
+        /// reported separately.
+        func uncertainParameterEnvelope(reason: HonestContract.UncertainReason, extras: [String: Any]) -> String {
+            var completedExtras = extras
+            appendPluginViewRestoration(to: &completedExtras)
+            appendOwnedEditorCleanup(to: &completedExtras)
+            return HonestContract.encodeV2StateB(reason: reason, extras: completedExtras)
         }
 
         /// One terminal funnel owns temporary-view cleanup for every State C
@@ -4388,9 +4504,10 @@ extension AccessibilityChannel {
                 safeToRetry: false
             ))
         }
-        let requiredView: ControlsViewBooleanParameterWriter.PluginWindowView = (usesControlsView || access.isEQStateRead)
-            ? .controls
-            : .editor
+        let shownView = AXLogicProElements.findsSlidersByRow
+            ? ControlsViewBooleanParameterWriter.behindLook(at: window, runtime: runtime.ax)?.view : nil
+        let requiredView: ControlsViewBooleanParameterWriter.PluginWindowView = shownView
+            ?? (usesControlsView || access.isEQStateRead ? .controls : .editor)
         // Logic can replace the editor's AX window/switcher during a View
         // re-render. Rebind only when the already identity-verified editor is
         // uniquely recoverable; a same-track duplicate remains ambiguous rather
@@ -4412,7 +4529,7 @@ extension AccessibilityChannel {
             var result = census()
             // A view pick rebuilds AX. Discard one failed sample, never an observed
             // absence, duplicate or replacement. The original identity check still applies.
-            if access.isRead, case .failure(let error) = result, error.isTransientDuringRebuild,
+            if case .failure(let error) = result, error.isTransientDuringRebuild,
                pluginOperationIsCurrent(), editorContextIsCurrent(closing: false) {
                 result = census()
             }
@@ -4722,7 +4839,7 @@ extension AccessibilityChannel {
                 ) == nil
             }
             var extras = ChannelEQControlsStateReader.collect(
-                in: window, runtime: runtime.ax, contextIsCurrent: instanceIsCurrent
+                in: window, view: requiredView, runtime: runtime.ax, contextIsCurrent: instanceIsCurrent
             )
             extras["operation"] = operation
             extras["target_identity"] = identity
@@ -4759,7 +4876,7 @@ extension AccessibilityChannel {
             case .failure(let error): return (nil, error.isDefinitiveAbsence ? "absent" : "unreadable")
             }
         }
-        if controlsViewCheckbox, let controlsViewRowLabel {
+        if controlsViewCheckbox || controlsViewSliderWrite, let controlsViewRowLabel {
             // This must run before the legacy slider locator: Controls view
             // deliberately removes the parameter's identity from the control
             // and places it on an AXRow label instead. The existing Threshold
@@ -4775,7 +4892,7 @@ extension AccessibilityChannel {
                 return .error(windowIdentityUnresolvedStateC(
                     operation,
                     identity,
-                    "the target plugin slot identity was not stable immediately before Controls-view checkbox actuation"
+                    "the target plugin slot identity was not stable immediately before Controls-view control actuation"
                 ))
             }
             if let failure = controlsViewAcquiredPluginWindowFailureStateC(
@@ -4837,6 +4954,36 @@ extension AccessibilityChannel {
             guard case let .write(requested, _, _, _) = access else {
                 return .error(HonestContract.encodeV2StateC(error: .unsupportedParamReadback,
                     extras: ["operation": operation, "parameter_read_status": "unsupported", "write_attempted": false]))
+            }
+            if controlsViewSliderWrite {
+                return performControlsViewSliderWrite(
+                    operation: operation,
+                    identity: identity,
+                    paramAlias: paramAlias,
+                    requested: requested,
+                    rowLabel: controlsViewRowLabel,
+                    window: window,
+                    runtime: runtime.ax,
+                    verifiedWriteEnvelope: verifiedParameterEnvelope,
+                    uncertainEnvelope: uncertainParameterEnvelope,
+                    stateCWithPluginViewRestoration: stateCWithPluginViewRestoration,
+                    checkingControl: { value, beforeWrite in
+                        if beforeWrite, let expected = PluginSagaExpectedBefore.current,
+                           !expected.matches(track: track, insert: insert, pluginID: pluginID, param: paramKey,
+                               projectPath: referenceParams["project_expected_path"] ?? "", observed: .double(value)) {
+                            return false
+                        }
+                        guard pluginOperationIsCurrent(), viewChangesAllowed(),
+                              targetPluginIdentityIsStable(
+                                target: target, insert: insert, pluginID: pluginID, originalSlots: slots,
+                                matchingObservedPluginName: matchesTargetBoundObservedPluginName,
+                                runtime: runtime) else {
+                            writeEditorLost = true
+                            return false
+                        }
+                        return true
+                    }
+                )
             }
             return performControlsViewCheckboxWrite(
                 operation: operation,
@@ -5076,13 +5223,15 @@ extension AccessibilityChannel {
         // Identity traversal can itself outlive the previous equality
         // check. Conclude it with one native read of both properties of
         // this receiver. Separate final reads would reopen the same gap.
+        // A slider found by its row has no description; sliderTargetIsCurrent() has just found it by that row again.
+        let byRow = AXLogicProElements.findsSlidersByRow && requiredView == .controls
         func heldSliderValue() -> Double? {
             guard pluginOperationIsCurrent(),
                   let initial = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax),
                   initial.isFinite, sliderTargetIsCurrent(),
-                  let raw = pluginControlSample(slider, checking: kAXDescriptionAttribute as String,
+                  let raw = pluginControlSample(slider, checking: (byRow ? kAXRoleAttribute : kAXDescriptionAttribute) as String,
                     runtime: runtime.ax, matches: { label in
-                        label.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(
+                        byRow ? label == kAXSliderRole as String : label.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(
                             axDescription.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
                     }),
                   let current = finiteNumericValue(raw), current == initial else { return nil }
@@ -5510,6 +5659,114 @@ extension AccessibilityChannel {
                 "write_attempted": toggle.pressAttempted,
             ]
         ))
+    }
+
+    /// `ax_controls_view_slider_axvalue`: write the bare Controls-view slider,
+    /// then require the independently re-read display slider to equal the
+    /// request. State A only on that match. A write that is not confirmed is
+    /// State B with the observed value and display, and never a guessed inverse;
+    /// when nothing was written, a failed check is State C.
+    private static func performControlsViewSliderWrite(
+        operation: String,
+        identity: [String: Any],
+        paramAlias: String,
+        requested: Double,
+        rowLabel: String,
+        window: AXUIElement,
+        runtime: AXHelpers.Runtime,
+        verifiedWriteEnvelope: ([String: Any]) -> String,
+        uncertainEnvelope: (HonestContract.UncertainReason, [String: Any]) -> String,
+        stateCWithPluginViewRestoration: (HonestContract.FailureError, [String: Any]) -> String,
+        checkingControl: (Double, Bool) -> Bool
+    ) -> ChannelResult {
+        var base: [String: Any] = [
+            "operation": operation,
+            "target_identity": identity,
+            "param": paramAlias,
+            "controls_view_row_label": rowLabel,
+            "requested_normalized": requested,
+            "raw_unit": "raw_ax_value",
+        ]
+        func refusal(_ error: HonestContract.FailureError, attempted: String, observed: String) -> ChannelResult {
+            var extras = base
+            extras["what_was_attempted"] = attempted
+            extras["what_was_observed"] = observed
+            extras["safe_to_retry"] = false
+            extras["write_attempted"] = false
+            return .error(stateCWithPluginViewRestoration(error, extras))
+        }
+        let unwrittenCheck = "re-read the display slider, which already held the requested value"
+        switch ControlsViewSliderParameterWriter.writeAndVerify(
+            label: rowLabel, in: window, requested: requested, runtime: runtime,
+            allowingWrite: checkingControl
+        ) {
+        case let .bindFailed(failure):
+            switch failure {
+            case .row:
+                return refusal(.paramControlNotFound,
+                    attempted: "bind the Controls-view AXRow label to one slider row",
+                    observed: failure.observation)
+            case .shape:
+                return refusal(.unsupportedParamReadback,
+                    attempted: "confirm the labelled Controls-view row is the measured display-slider plus bare-slider shape",
+                    observed: failure.observation)
+            }
+        case let .invalidRequest(detail):
+            return refusal(.invalidParams, attempted: "validate the requested raw AXValue", observed: detail)
+        case let .beforeUnreadable(detail):
+            return refusal(.readbackUnavailable,
+                attempted: "read the display slider before the write",
+                observed: "the before value could not be read (\(detail)); nothing was written")
+        case let .notAllowed(before):
+            base["before_normalized"] = before
+            return refusal(.windowIdentityUnresolved,
+                attempted: "re-prove target, editor and expected before-value immediately before the write",
+                observed: "the approved before-state, target or operation ownership ended before the write")
+        case let .beforeChanged(before, detail):
+            base["before_normalized"] = before
+            return refusal(.readbackUnavailable,
+                attempted: "read the sliders again immediately before the write",
+                observed: "the value was \(before) at the first read; \(detail); nothing was written")
+        case let .verified(before, observed, display, wrote):
+            base["before_normalized"] = before
+            base["observed_normalized"] = observed
+            base["observed_display"] = display
+            base["write_source"] = "ax_controls_view_slider_bare"
+            base["verify_source"] = "ax_controls_view_slider_display"
+            base["write_attempted"] = wrote
+            return .success(verifiedWriteEnvelope(base))
+        case let .mismatch(before, observed, display, agreed, wrote):
+            base["before_normalized"] = before
+            base["observed_normalized"] = observed
+            base["observed_display"] = display
+            let reading = agreed ? "the display slider reads \(observed), not the requested \(requested)"
+                : "the display slider reads \(observed) and the bare slider reads another value; \(requested) was requested"
+            guard wrote else {
+                return refusal(.readbackMismatch, attempted: unwrittenCheck,
+                    observed: "\(reading); nothing was written")
+            }
+            // Two sliders that disagree do not say where the parameter is.
+            base["parameter_left_changed"] = agreed ? (observed != before) as Any : NSNull()
+            base["rollback_attempted"] = false
+            base["what_was_attempted"] = "set the bare Controls-view slider AXValue then re-read the display slider"
+            base["what_was_observed"] = "\(reading); no inverse was attempted"
+            base["safe_to_retry"] = false
+            base["write_attempted"] = true
+            return .success(uncertainEnvelope(.readbackMismatch, base))
+        case let .readbackLost(before, detail, wrote):
+            base["before_normalized"] = before
+            guard wrote else {
+                return refusal(.readbackUnavailable, attempted: unwrittenCheck,
+                    observed: "the readback could not be completed (\(detail)); nothing was written")
+            }
+            base["parameter_left_changed"] = NSNull()
+            base["rollback_attempted"] = false
+            base["what_was_attempted"] = "re-read the display slider after the write"
+            base["what_was_observed"] = "the readback could not be completed (\(detail)); no inverse was attempted from an unknown state"
+            base["safe_to_retry"] = false
+            base["write_attempted"] = true
+            return .success(uncertainEnvelope(.readbackUnavailable, base))
+        }
     }
 
     private struct SliderRollback {
@@ -6084,6 +6341,55 @@ extension AccessibilityChannel {
             )
         }
         return nil
+    }
+
+    private enum ReopenedWindow {
+        case notNeeded, reopened
+        case refused(String, closed: Bool)
+    }
+
+    /// A plug-in window that was opened while Logic was in front brings Logic to the front again when its View menu is
+    /// pressed from behind, and its switches show no state there. One opened from behind does neither (LB-226). So where
+    /// one of the two is needed, the window is closed and opened again behind, in the view and the place it had.
+    private static func reopenPluginWindowBehind(
+        slot: AXUIElement, pluginID: String, trackName: String, axDescription: String, matchingObservedPluginName: Bool,
+        needing needed: ControlsViewBooleanParameterWriter.PluginWindowView?, switches: Bool,
+        runtime: AXLogicProElements.Runtime
+    ) async -> ReopenedWindow {
+        let ax = runtime.ax
+        func match() -> AXUIElement? {
+            guard case .unique(let window) = AXLogicProElements.pluginWindowMatch(
+                forTrackName: trackName, matchingPluginID: pluginID,
+                matchingObservedPluginName: matchingObservedPluginName ? pluginID : nil,
+                matchingSliderDescription: axDescription, requiringMatchingSlider: false, runtime: runtime) else { return nil }
+            return window
+        }
+        guard let window = match(), let look = ControlsViewBooleanParameterWriter.behindLook(at: window, runtime: ax),
+              look.view != needed ?? look.view || (switches && !look.switchesReadable) else { return .notNeeded }
+        let place = AXHelpers.getPosition(window, runtime: ax)
+        guard pluginOperationIsCurrent(),
+              let close: AXUIElement = AXHelpers.getAttribute(window, kAXCloseButtonAttribute as String, runtime: ax),
+              AXHelpers.performAction(close, kAXPressAction as String, runtime: ax),
+              await poll(2, every: 0.03, { () -> Bool? in match() == nil ? true : nil }) == true else {
+            return .refused("the plug-in window that was opened in front could not be closed", closed: false)
+        }
+        guard let opened = await openPluginWindowFromTargetSlot(
+            slot, pluginID: pluginID, trackName: trackName, axDescription: axDescription,
+            matchingObservedPluginName: matchingObservedPluginName, runtime: runtime,
+            allowingChanges: { _ in pluginOperationIsCurrent() }, contextIsCurrent: { pluginOperationIsCurrent() },
+            observedAfterPress: { _ in })?.element ?? match() else {
+            return .refused("the plug-in window was closed and did not open again", closed: true)
+        }
+        if let now = ControlsViewBooleanParameterWriter.behindLook(at: opened, runtime: ax), now.view != look.view,
+           case .refused = ControlsViewBooleanParameterWriter.prepareView(look.view, in: opened, runtime: ax) {
+            return .refused("the plug-in window opened again in another view", closed: false)
+        }
+        if let place, AXHelpers.getPosition(opened, runtime: ax) != place {
+            var point = place
+            if let value = AXValueCreate(.cgPoint, &point) { _ = AXHelpers.setAttribute(opened, kAXPositionAttribute as String, value, runtime: ax) }
+        }
+        Log.info("Plug-in window opened again behind the front application: view=\(look.view.rawValue) needed=\(needed?.rawValue ?? "any") switches_readable=\(look.switchesReadable)", subsystem: "ax")
+        return .reopened
     }
 
     private static func openPluginWindowFromTargetSlot(
@@ -7883,6 +8189,7 @@ extension AccessibilityChannel {
         maxEnabledRetries: Int,
         focusBetweenAttempts: Bool,
         actuators: MenuClickActuators = .production,
+        pressingItem: () -> Void = {},
         permittingActuation: () -> Bool = { true }
     ) async -> (itemFound: Bool, clicked: Bool, enabledRetries: Int, menuLeftOpen: Bool) {
         var itemFound = false
@@ -7926,11 +8233,13 @@ extension AccessibilityChannel {
                 // the non-coordinate cgevent key-7 channel, and the
                 // hide-plugin-windows consumer is explicitly best-effort — so no
                 // feature is degraded.
-                if let item, enabled != false, OperationTraceContext.admitMenuChoice(),
-                   AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
-                    // The item ends the menu itself. One that stays open took no press.
-                    let ended = await waitForEffect(1) { !menuIsShown(of: barItem, runtime: runtime) }
-                    if ended { return (true, true, attempt, false) }
+                if let item, enabled != false, OperationTraceContext.admitMenuChoice() {
+                    pressingItem()
+                    if AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax) {
+                        // The item ends the menu itself. One that stays open took no press.
+                        let ended = await waitForEffect(1) { !menuIsShown(of: barItem, runtime: runtime) }
+                        if ended { return (true, true, attempt, false) }
+                    }
                 }
                 if await leftOpen() { return (itemFound, false, attempt, true) }
                 guard permittingActuation() else { return (itemFound, false, attempt, false) }

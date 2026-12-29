@@ -59,6 +59,15 @@ def read_table():
     return json.loads(text.split('#"""')[1].split('"""#')[0])
 
 
+def logic_major(version):
+    if isinstance(version, str) and re.fullmatch(r'[0-9]+(?:\.[0-9]+)*', version):
+        return int(version.split('.')[0]) or None
+
+
+def uses_logic13_behavior(version):
+    return (logic_major(version) or 0) >= 13
+
+
 # ---- menu paths
 
 class Item:
@@ -83,9 +92,9 @@ def census_menus(locale):
 
 def label_matches(text, row):
     names, mode = [row["canonical"], *row["variants"]], row.get("match") or "exact"
-    text = text.casefold()
-    if mode != "exact_strict":   # as LabelSet.matches does
-        text, names = text.replace("\xa0", " "), [name.replace("\xa0", " ") for name in names]
+    # AXLocalePolicy.plain applies even to exactStrict, which still preserves outer spaces.
+    text = text.replace("\xa0", " ").casefold()
+    names = [name.replace("\xa0", " ") for name in names]
     if mode == "contains":
         return any(name.casefold() in text for name in names)
     if mode == "exact_strict":
@@ -117,9 +126,7 @@ def follow(root, path, labels):
     return positions, None
 
 
-def check(ledger):
-    table, bad = read_table(), []
-    labels = json.loads(Path(ledger).read_text())["labels"]
+def declared_commands():
     allowed, closed, tool = {}, set(), None
     for line in (REPO / "docs/COMMAND-PARAMETERS.md").read_text().splitlines():
         if line.startswith("## `logic_"):
@@ -130,6 +137,14 @@ def check(ledger):
             if cells[4].strip() == "closed":
                 closed.add(op)
             allowed[op] = set(re.findall(r"`(\w+)`", cells[2]))
+
+    return allowed, closed
+
+
+def check(ledger):
+    table, bad = read_table(), []
+    labels = json.loads(Path(ledger).read_text())["labels"]
+    allowed, closed = declared_commands()
 
     def call(where, op, params):
         if op not in allowed:
@@ -177,6 +192,7 @@ def check(ledger):
     listed = {e["operation"] for e in json.loads(
         (REPO / "docs/qualification/not-qualified-logic13.json").read_text())["entries"]}
     paths = sum("path" in r for r in table["recipes"])
+    print("outstanding without recipes:", ", ".join(sorted((set(allowed) & listed) - set(ops))))
     print("parser only:", ", ".join(r["op"] for r in table["recipes"] if parser_only(r)))
     print(f"{len(ops)} rows, {len(listed & set(ops))} of {len(listed)} unqualified operations, "
           f"{paths} menu paths in {len(LOCALES)} languages")
@@ -294,7 +310,7 @@ def mixer_plan(reply, expected, visible):
 def organize_plan(reply, expected, names):
     rows = reply["tracks"]
     rename = [step for step in reply["steps"] if step["kind"] == "rename" and step["target_ref"] == expected["ref"]]
-    return (reply["snapshot_id"] == expected["snapshot"] and reply["execution_mode"] == "dry_run_only"
+    return (reply["snapshot_id"] == expected["snapshot"] and reply["execution_mode"] == "apply_session_repair"
             and reply["write_attempted"] is False and reply["track_coverage"] == "complete"
             and reply["unmatched_overrides"] == [] and rows[0]["track_ref"] == expected["ref"]
             and [(r["track_index"], r["name"]) for r in rows] == list(enumerate(names))
@@ -350,6 +366,20 @@ def selected_strip(held, current, frames, now, children, retired):
     return index
 
 
+def association_sources():
+    # Read the Pair producer, including both branches of its source choices.
+    producer = REPO / "Sources/LogicProMCP/Channels/AccessibilityChannel+SelectionAssociation.swift"
+    sources = set()
+    code = re.sub(r"//[^\n]*|/\*.*?\*/", "", producer.read_text(), flags=re.S)
+    # Swift may wrap the ternary onto the next line.
+    code = re.sub(r"\s*([?:=])\s*", r"\1", code)
+    for expression in re.findall(r'\bsource(?:=(?!=)|:)([^,;\n]*)', code):
+        sources.update(re.findall(r'(?:^|[?:])"([^"]+)"', expression))
+    if not sources:
+        raise ValueError("no association proofs found in " + str(producer))
+    return sources
+
+
 def population_matches(reply, seen):
     tracks = reply["tracks"]["rows"]
     strips = reply["strips"]["rows"]
@@ -364,14 +394,14 @@ def population_matches(reply, seen):
     for i, strip in enumerate(strips):
         if strip["strip_index"] != i or strip["name"] != seen["strips"][i]:
             return False
+    sources = association_sources()
     for i, track in enumerate(tracks):
         if (track["row"] != i or track["track_index"] != i or track["name"] != seen["names"][i]
                 or track["is_selected"] is not (i in seen["selected"])):
             return False
         expected = dict(track_index=i, track_ref=track["track_ref"],
-                        mixer_strip_ref=strips[seen["pairs"][i]]["mixer_strip_ref"],
-                        source="held_exclusive_selection_selected_child")
-        if pairs.count(expected) != 1:
+                        mixer_strip_ref=strips[seen["pairs"][i]]["mixer_strip_ref"])
+        if sum(pairs.count(dict(expected, source=source)) for source in sources) != 1:
             return False
     return True
 
@@ -430,11 +460,153 @@ def chord_rows(labels, description, help_text):
     return rows
 
 
+def manifest_matches(rows, reply):
+    observed = reply["row_observations"]
+    expected = []
+    for row in rows:
+        name = (row["observed_label"] or "").removesuffix(":").strip()
+        roles = row["control_roles"]
+        if name and name != "-" and len(roles) == 1 and row.get("paired", True):
+            expected.append(dict(index=row["row_index"], page=0, name=name, control_role=roles[0]))
+    params = reply.get("parameters", [])
+    return (bool(expected) and reply.get("parameter_count") == len(expected) == len(params)
+            and all(all(p.get(k) == v for k,v in e.items()) for p,e in zip(params,expected))
+            and reply["row_observation_count"] == len(rows) == len(observed)
+            and all(all(actual[key] == value for key,value in row.items() if key != "paired")
+                    for actual,row in zip(observed,rows)))
+
+
+EQ_BANDS = (("Low Cut","highPass"), ("Low Shelf","lowShelf"),
+            *((f"Peak {i}",f"parametric{i}") for i in range(1,5)),
+            ("High Shelf","highShelf"), ("High Cut","lowPass"))
+EQ_RECORD = REPO / "Sources/LogicProMCP/OSC/OSCParameterTable+Data.swift"
+
+
+def eq_reference():
+    # Measured Logic 13 OSC start-state capture (LB-157), including the non-band controls.
+    block = EQ_RECORD.read_text().split("channelEQ: [",1)[1].split("],",1)[0]
+    rows = [dict(position=int(pos),param=name,control=float(raw),display=display)
+            for pos,name,raw,display in re.findall(
+                r'position: (\d+), name: "([^"]+)", control: ([0-9.]+), display: "([^"]+)"', block)]
+
+    # Independent incoming OSC page capture, probe_955 (Logic 13, 7801).
+    # Pin the measured names, displays and four-decimal controls, even if the product table changes.
+    captured = {r["param"]:[r["control"],r["display"]] for r in rows}
+    if hashlib.sha256(canonical(captured).encode()).hexdigest() != "08edf6b0f3abd8d7803896f9e3aee7dc9706e5398ff5ba3ecc588c1355c35c63":
+        raise ValueError("Channel EQ reference differs from the recorded OSC pages")
+    for row in rows:
+        pos, text = row["position"], row["display"]
+        if pos <= 32:
+            group,i = divmod(pos-1,8)
+            key = EQ_BANDS[i][0].lower().replace(" ","_") + "_" + (
+                "slope" if i in (0,7) else "gain","frequency","q","on")[group]
+            unit = ("string" if i in (0,7) else "dB","Hz","Q","boolean")[group]
+        elif pos >= 40:
+            key,unit = (("gain_q_couple","boolean"),("gain_q_couple_strength","string"),("master_gain","dB"))[pos-40]
+        else:
+            continue
+        if unit == "string":
+            value = "Proportional" if pos == 41 else text.replace("dB"," dB")
+        else:
+            value = text == "On" if unit == "boolean" else float(text.split()[0])
+        row.update(param_key=key,unit=unit,value=value)
+    return rows
+
+
+def eq_defaults(params):
+    result = {}
+    for p in params:
+        group,i = divmod(p["position"]-1,8)
+        if group < 4:
+            label = ("Slope" if i in (0,7) else "Gain","Frequency","Q-Factor","On/Off")[group]
+            result[EQ_BANDS[i][0]+" "+label] = p["display"]
+    return result
+
+
+def eq_parameters(params, controls):
+    expected = eq_reference()
+    if (len(params) != len(expected) or len(params) != 41
+            or {p["position"] for p in params} != set(range(1,43)) - {39}):
+        return False
+    for p,e in zip(sorted(params,key=lambda p:p["position"]),expected):
+        if (p["position"] != e["position"] or p["param"] != e["param"] or p["display"] != e["display"]
+                or any(p.get(k) != e.get(k) for k in ("param_key","unit","value"))
+                or isinstance(p.get("value"),bool) != isinstance(e.get("value"),bool)
+                or type(p["control"]) not in (int,float) or not abs(p["control"]-e["control"]) <= .000051):
+            return False
+    def normalized(text):
+        return "".join(text.split()).lower().replace(",",".")
+    def display(k):
+        raw,text = controls[k]
+        if k.endswith("On/Off"):
+            return "On" if raw else "Off"
+        return text
+    return all(normalized(display(k)) == normalized(v) for k,v in eq_defaults(expected).items())
+
+
+def eq_change(before, after, wanted):
+    from probe_1906 import db
+    key = "Peak 1 Gain"
+    return ([db(before[key][1]),db(after[key][1])] == wanted
+            and before[key][0] != after[key][0] and dict(before, **{key:after[key]}) == after)
+
+
+def pasted(before, after):
+    if len(before) != 1 or len(after) != 2 or before[0] not in after:
+        return False
+    track,name,help_text = before[0]
+    other, = added(before,after)
+    def bars(text):
+        return re.findall(r"\d+",text)[:2]
+    return (other[:2] == (track,name) and bars(help_text) == ["1","2"]
+            and bars(other[2]) == ["5","6"] and re.split(r"\d+",help_text,2)[-1] == re.split(r"\d+",other[2],2)[-1])
+
+
+def keyboard_opened(before, after):
+    from logic_live_ax import matches
+    extra = added(before,after)
+    return (len(extra) == 1 and not added(after,before)
+            and not any(matches(t["title"],"stepInputKeyboardWindowTitle") for t in before)
+            and matches(extra[0]["title"],"stepInputKeyboardWindowTitle")
+            and all(extra[0]["id"] != w["id"] for w in before))
+
+
+def eq_bands(bands):
+    result = {}
+    if len(bands) != 8:
+        return None
+    for i, band in enumerate(bands, 1):
+        if band["band"] != i or (band["name"],band["filter_role"]) != EQ_BANDS[i-1]:
+            return None
+        for key, label in (("frequency","Frequency"),("q","Q-Factor"),("enabled","On/Off"),
+                           ("slope","Slope") if i in (1,8) else ("gain","Gain")):
+            field = band[key]
+            if field["read_status"] != "read" or (key != "enabled" and field["display_read_status"] != "read"):
+                return None
+            result[band["name"]+" "+label] = [field["observed_raw"],field["observed_display"]]
+    return result
+
+
 def unmet(expect, before, after, reply):
     """The expectations that do not hold."""
     out = []
     for kind, want in expect.items():
         ok = {
+            "host_manifest": lambda: before == after and manifest_matches(after,reply),
+            "eq_controls": lambda: before == after == eq_bands(reply["bands"]) and len(after) == 32,
+            "eq_parameters": lambda: before == after and eq_parameters(reply["parameters"], after),
+            "eq_gain": lambda: eq_change(before,after,want),
+            "keyboard": lambda: keyboard_opened(before,after),
+            "pasted": lambda: pasted(before,after),
+            "no_blocker": lambda: isinstance(reply["findings"],list) and not any(
+                f["id"] == "export_blocked_by_modal_dialog" for f in reply["findings"]),
+            "refresh": lambda: (reply["operation"] == "system.refresh_cache" and reply["refreshed"] is True
+                and reply["source"] == "ax_fallback_poller" and isinstance(reply["changed_sections"],list)
+                and "tracks" in reply["changed_sections"]
+                and after["revision"] > before["revision"] and after["epoch"] == before["epoch"]
+                and after["observed"] > before["observed"] and after["fresh"] is True and after["mute"] is after["ax"] is True),
+            "eq_display": lambda: float(level_db(reply["observed_display"])) == want,
+            "inverse_params": lambda: reply.get("inverse") == want,
             "threshold_plan": lambda: threshold_plan(reply, before, after, want),
             "population": lambda: before == after and population_matches(reply, after),
             "aux_added": lambda: aux_added(before, after) if want else aux_added(after, before),
@@ -492,7 +664,7 @@ def unmet(expect, before, after, reply):
 def changed(before, after, row):
     moves = set(row.get("moves", []))
     what = row["read"]
-    moves.add({"region_names": "regions", "mixer_visible": "mixer"}.get(what, what))
+    moves.add({"region_names": "regions", "pasted_regions": "regions", "mixer_visible": "mixer"}.get(what, what))
     wrong = [f"{k} moved too" for k in before if k != "tracks" and k not in moves and before[k] != after.get(k)]
     if "tracks" in before:
         old, new = before["tracks"], after["tracks"]
@@ -528,7 +700,92 @@ def checked_send_mode(checked):
     return {"mode": selected[0], "other": [t for t in checked if t not in modes]}
 
 
+OSC_ROWS = {"plugins.get_parameters_verified", "plugins.apply_parameters_verified", "plugins.undo_parameters_verified"}
+STOPPED = {"project.is_running", "system.health", "system.permissions", "edit.toggle_step_input"}
+
+
+def stopped_negative(op, answer, refused):
+    if op == "edit.toggle_step_input":
+        # The server's shared dialog check answers first: without a running Logic there is no application to ask.
+        return (refused and answer.get("state") == "C" and answer.get("error") == "unsupported_state"
+                and answer.get("operation") == op and answer.get("write_attempted") is False
+                and answer.get("dialog_presence_reason") == "app_root_unresolvable"
+                and answer.get("refusal_names_an_actual_dialog") is False)
+    if refused:
+        return False
+    if op == "project.is_running":
+        return answer.get("value") is False
+    if op == "system.health":
+        return answer.get("logic_pro_running") is False and answer.get("logic_pro_has_document") is False
+    return (op == "system.permissions" and answer.get("automation_logic_pro") == "not_verifiable"
+            and "all_granted" in answer and answer["all_granted"] is not True
+            and "Automation (Logic Pro): NOT VERIFIABLE (Logic Pro not running)" in answer["text"].splitlines())
+
+
+def cleanup_pair(steps, present):
+    duplicates = [s for s in steps if s["id"].startswith("rename_duplicate_")]
+    if not present:
+        return not duplicates
+    return len(duplicates)==1 and same(duplicates[0],dict(id="rename_duplicate_recipepair_0_1",
+        target_identifier="tracks:0,1",tool="logic_tracks",command="rename",
+        supported_by_current_tools=True,mutates_project=True))
+
+
+NO_PROJECT = {"navigate.zoom_to_fit", "navigate.capture_markers", "project.get_regions", "edit.read_chords"}
+SECOND_CALL = NO_PROJECT | {"project.launch", "system.dialog_state"}
+
+
+def handler_negative(op, reply, refused):
+    if reply.get("write_attempted", False) is not False or refused != (op in NO_PROJECT):
+        return False
+    if op == "project.launch":
+        return reply.get("text") == "Logic Pro is already running"
+    if op == "system.dialog_state":
+        return (reply.get("operation") == op and reply.get("state") == "A" and reply.get("open") is False
+                and reply.get("write_attempted") is False and "dialog_ref" not in reply)
+    if op == "project.get_regions":
+        return (reply.get("state") == "C" and reply.get("operation") == "region.get_regions"
+                and reply.get("error") == "channels_exhausted"
+                # For a moment after the last project closed Logic still names a window, without its tracks (12-29).
+                and str(reply.get("last_error")).startswith(("Cannot locate Logic Pro main window", "Track Content group not found")))
+    if reply.get("state") != "C":
+        return False
+    if op == "edit.read_chords":
+        return (reply.get("operation") == "chord.read" and reply.get("error") == "element_not_found"
+                and reply.get("hint") == "The project window could not be verified.")
+    return (reply.get("operation") == op.replace("navigate.", "nav.") and reply.get("write_attempted") is False
+            and reply.get("error") == ("element_not_found" if op == "navigate.zoom_to_fit" else "readback_unavailable"))
+
+
+def negative_unchanged(what, before, after):
+    if what == "refresh":
+        # A background poll may advance the observation, never roll it back or change the state.
+        if after["revision"] < before["revision"] or after["observed"] < before["observed"]:
+            return False
+        before = dict(before,revision=after["revision"],observed=after["observed"])
+    return before == after
+
+
 def modal_refusal(row, refusal):
+    if row["op"] == "system.refresh_cache":
+        # Reading goes on under a dialog. The report has to be consistent: read and changed, or neither.
+        return (refusal.get("operation") == row["op"] and refusal.get("source") == "ax_fallback_poller"
+                and refusal.get("refreshed") in (True, False)
+                and refusal["refreshed"] is bool(refusal.get("changed_sections")))
+    if row["op"] == "project.audit":
+        return any(f.get("id") == "export_blocked_by_modal_dialog" and f.get("severity") == "blocker"
+                   and f.get("provenance") == "ax_live" and "blocking_dialog_present=true" in f["evidence"]["values"]
+                   for f in refusal.get("findings", []))
+    # The server's own check answers first for the edit tool; the channel's answer is for a dialog that came later.
+    if row["op"] in EDIT_DIALOG and refusal.get("failure_stage") != "preflight_blocking_dialog":
+        op = row["op"]
+        return (refusal.get("operation") == op and refusal.get("state") == "C"
+                and refusal.get("write_attempted") is False
+                and ((refusal.get("error") == "unsupported_state"
+                      and refusal.get("hint") == f"{op} sent nothing: a dialog is open in Logic")
+                     or (refusal.get("error") == "unsafe_focus_for_synthetic_key"
+                         and refusal.get("focus_guard_stage") == "before_actuation"
+                         and refusal.get("focus_guard") in ("AXTextField","AXTextArea","AXComboBox"))))
     return (refusal.get("refusal_names_an_actual_dialog") is True
             and refusal.get("failure_stage") == "preflight_blocking_dialog"
             and refusal.get("operation") == row["op"].replace("tracks.create_", "track.create_"))
@@ -690,6 +947,7 @@ class Live:
         import logic_live_ax as L
         import AppKit
         self.L, self.AppKit, self.ax, self.out, self.behind = L, AppKit, L.AX(), out, behind
+        self.apart = False  # set per row; a probe that calls the readings without a row has a project window
         self.labels = json.loads(LEDGER.read_text())["labels"]
         self.record = open(out / "records.jsonl", "w", encoding="utf-8")
         self.binary, self.server, self.number, self.names, self.held = binary, None, 0, {}, None
@@ -707,9 +965,10 @@ class Live:
     def start(self):
         import queue, threading
         # Sagas are off unless the operator asks for them; their rows prove them switched on.
-        self.server = subprocess.Popen([self.binary], env={**os.environ, "LOGIC_MCP_ADR003_STRICT_PARAMS": "1", "LOGIC_MCP_ADR004_MUTATION_SAGA": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        versioned = {"LOGIC_MCP_ADR006_VERSIONED_CACHE": "1"} if vars(self).get("measure_refresh") else {}
+        self.server = subprocess.Popen([self.binary], env={**os.environ, **versioned, "LOGIC_MCP_ADR003_STRICT_PARAMS": "1", "LOGIC_MCP_ADR004_MUTATION_SAGA": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        cwd=getattr(self, "server_directory", None),
-                                       stderr=open(self.out / "server.stderr", "w"), text=True, bufsize=1)
+                                       stderr=open(self.out / "server.stderr", "a"), text=True, bufsize=1)
         self.lines = queue.Queue()
         self.pending = {}
         threading.Thread(target=lambda: [self.lines.put(x) for x in self.server.stdout], daemon=True).start()
@@ -717,6 +976,22 @@ class Live:
                                  "clientInfo": {"name": "recipes", "version": "1"}})
         self.server.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
         self.server.stdin.flush()
+
+    def switch_surface(self, on):
+        """These rows read and write plug-in parameters over OSC. A user starts without that surface, so all others do too."""
+        from probe_299 import start_surface
+        self.server.stdin.close()
+        self.server.wait(15)
+        if on:
+            os.environ["LOGIC_MCP_OSC_SURFACE"] = "1"
+            start_surface(self)      # answers Logic's question whether to connect the new surface
+        else:
+            os.environ.pop("LOGIC_MCP_OSC_SURFACE", None)
+            self.start()
+        self.surface_on, self.prepared = on, None
+        self.note(osc_surface=on)
+        self.call("navigate.capture_markers")
+        self.learn()
 
     def send(self, method, params, limit=90):
         return self.receive(self.submit(method, params), limit)
@@ -753,7 +1028,7 @@ class Live:
             reply = {"text": text}
         if not isinstance(reply, dict):
             reply = {"value": reply}
-        if op == "system.refresh_cache" and isinstance(result.get("structuredContent"), dict):
+        if op in ("system.refresh_cache", "system.permissions") and isinstance(result.get("structuredContent"), dict):
             reply.update(result["structuredContent"])
         refused = bool(result.get("isError")) or reply.get("success") is False
         if op in ("tracks.record_sequence", "edit.quantize") and not refused:
@@ -1292,7 +1567,20 @@ class Live:
         return checkbox(self.get(self.pane("record"), "AXValue"))
 
     def read_windows(self):
-        return len(self.get(self.app(), "AXWindows") or [])
+        windows = self.get(self.app(), "AXWindows")
+        if not windows:
+            raise ValueError("unreadable window inventory")
+        held = vars(self).setdefault("held_windows", [])
+        inventory = []
+        for window in windows:
+            if window not in held:
+                held.append(window)
+            inventory.append(dict(id=held.index(window),title=self.get(window,"AXTitle") or ""))
+        return sorted(inventory,key=lambda w:w["id"])
+
+    def read_pasted_regions(self):
+        from probe_1516 import regions
+        return regions(self)
 
     def read_zoom(self):
         area = self.content_area(self.window())
@@ -1322,6 +1610,29 @@ class Live:
 
     def read_clipboard(self):
         return self.AppKit.NSPasteboard.generalPasteboard().changeCount()
+
+    def stopped_checks(self, operations):
+        # One ordinary quit before opening any fixture. Never answer a save prompt.
+        apps = self.AppKit.NSRunningApplication
+        def running():
+            return list(apps.runningApplicationsWithBundleIdentifier_(self.L.LOGIC_BUNDLE))
+        if running():
+            app, = running()
+            if (app.processIdentifier() != self.L.logic_pid() or self.overlays()
+                    or self.osa("get count of documents") != "0" or not app.terminate()):
+                raise RuntimeError("cannot obtain idle Logic for stopped-app checks")
+        if wait_for(running, lambda found: not found, 25) or self.L.logic_pid() is not None:
+            raise RuntimeError("Logic did not exit")
+        self.stopped_passes = set()
+        for op in operations:
+            if running() or self.L.logic_pid() is not None:
+                raise RuntimeError("Logic restarted during negative checks")
+            answer, refused = self.call(op, {})
+            if running() or self.L.logic_pid() is not None:
+                raise RuntimeError(f"Logic opened during {op}")
+            self.note(stopped_operation=op, logic_processes_before=[], logic_processes_after=[])
+            if stopped_negative(op,answer,refused):
+                self.stopped_passes.add(op)
 
     def read_logic_running(self):
         return self.L.logic_pid() is not None
@@ -1731,21 +2042,19 @@ RunLoop.main.run()
         if self.overlays() or menus() or not held():
             raise RuntimeError("unowned popup or changed Mixer before Bus setup")
         frame = self.ax.frame(button)
+        evidence = dict(control=wanted, strip=self.names["track0"], button_frame=frame,
+                        description=self.get(button, "AXDescription"), enabled=self.get(button, "AXEnabled"))
         if not frame:
-            raise RuntimeError("held Bus control has no frame")
+            evidence.update(position=self.get(button, "AXPosition"), size=self.get(button, "AXSize"))
+            self.note(bus_open=evidence)
+            raise RuntimeError(f"unreadable Bus control frame before press: {evidence}")
         # Logic can return cannotComplete (-25204) while the menu is up.
         # Only the new menu anchored to this button proves the press landed.
+        start = time.monotonic()
         status = self.ax.perform(button, "AXPress")
+        evidence.update(press_status=status, press_seconds=round(time.monotonic() - start, 3))
         roots = wait_for(menus, bool, 5)
-        evidence.update(menu_frames=[self.ax.frame(root) for root in roots],
-                        menu_in_mixer=[self.get(root, "AXParent") == area for root in roots])
-        if not roots:
-            evidence.update(mixer_children_read=self.get(area, "AXChildren") is not None,
-                            popup_windows=self.popup_windows())
-        self.note(bus_open=evidence)
-        if len(roots) != 1:
-            raise RuntimeError(f"expected one new Bus popup, found {len(roots)}, AXPress={status}")
-        menu = roots[0]
+        menu = roots[0] if len(roots) == 1 else None
 
         def attached():
             if (not held() or menus() != [menu] or self.get(menu, "AXParent") != area
@@ -1760,6 +2069,14 @@ RunLoop.main.run()
                     and top <= y + h and y <= top + height)
 
         try:
+            evidence.update(menu_frames=[self.ax.frame(root) for root in roots],
+                            menu_in_mixer=[self.get(root, "AXParent") == area for root in roots])
+            if not roots:
+                evidence.update(mixer_children_read=self.get(area, "AXChildren") is not None,
+                                popup_windows=self.popup_windows())
+            self.note(bus_open=evidence)
+            if menu is None:
+                raise RuntimeError(f"expected one new Bus popup: {evidence}")
             if not attached():
                 raise RuntimeError(f"new menu not anchored to held Bus control: {frame}, {self.ax.frame(menu)}")
             parent, = [e for e in self.ax.children(menu) if self.L.matches(self.get(e, "AXTitle") or "", "outputPopupBusSubmenuTitle")]
@@ -1771,7 +2088,7 @@ RunLoop.main.run()
                 raise RuntimeError("Bus menu changed before selection")
             self.ax.perform(item, "AXPress")
         finally:
-            if menu in self.ax.children(area) and attached():
+            if menu is not None and menu in self.ax.children(area) and attached():
                 self.ax.perform(menu, "AXCancel")
                 if menu in wait_for(menus, lambda roots: menu not in roots, 2):
                     raise RuntimeError("owned Bus popup did not close")
@@ -1827,11 +2144,21 @@ RunLoop.main.run()
                     return ref
         raise RuntimeError(f"no uniquely associated strip for {name}{reason}")
 
+    def insert_ref(self, slot):
+        # In the first seconds after a project was reopened the inventory names the plug-ins without their references.
+        row = wait_for(lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][slot], lambda row: row.get("plugin_insert_ref"), 10)
+        return row["plugin_insert_ref"]
+
     def midi_refs(self, index):
         # One coherent binding per request. Undo/import can retire even an
         # unchanged-looking track, so never carry its ref across a write.
-        report, refused = self.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks"]})
-        tracks = report.get("tracks", {})
+        # A background poll right after a write or a save makes the report say "unstable": it is asked again.
+        for wait in (0, 1, 2):
+            time.sleep(wait)
+            report, refused = self.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks"]})
+            tracks = report.get("tracks", {})
+            if refused or "target_snapshot_stale" not in tracks.get("reasons", []):
+                break
         matches = [t for t in tracks.get("rows", []) if t.get("track_index") == index]
         if (refused or tracks.get("coverage") != "complete" or len(matches) != 1
                 or matches[0].get("name") != self.names[f"track{index}"] or not matches[0].get("track_ref")):
@@ -2073,7 +2400,19 @@ RunLoop.main.run()
             if button is not None:
                 self.ax.perform(button, "AXPress")
                 return  # cleanup rechecks the held dialog before any fallback
+            # A plug-in window opened from behind does not answer AXCancel (LB-226).
+            close = None if self.get(window, "AXModal") else self.get(window, "AXCloseButton")
+            if close is not None:
+                self.ax.perform(close, "AXPress")
+                return
         self.ax.perform(window, "AXCancel")
+
+    def overlay_text(self, target):
+        """What a leftover menu, sheet or dialog says about itself."""
+        if isinstance(target, tuple):
+            return str(target)[:120]
+        texts = [self.get(e, key) for e, _ in self.ax.walk(target, 5) for key in ("AXTitle", "AXValue", "AXDescription")]
+        return [self.get(target, "AXRole"), self.get(target, "AXTitle")] + [t for t in texts if isinstance(t, str) and t.strip()][:14]
 
     @timed
     def cleanup(self, original):
@@ -2085,7 +2424,7 @@ RunLoop.main.run()
             if not pending:
                 break
             if time.monotonic() > end:
-                raise RuntimeError("Logic menu, sheet or dialog still open")
+                raise RuntimeError(f"Logic menu, sheet or dialog still open: {[self.overlay_text(e) for e in pending]}")
             target = pending[0]
             if isinstance(target, tuple) and target[0] == "popup":
                 import Quartz
@@ -2144,6 +2483,14 @@ RunLoop.main.run()
         word = {True: "granted", False: "denied"}
         return ["Accessibility: " + word[bool(self.ax.f["AXIsProcessTrusted"]())], "PostEvent (CGEvent): " + word[bool(Quartz.CGPreflightPostEventAccess())]]
 
+    def read_refresh(self):
+        body = json.loads(self.send("resources/read", {"uri":"logic://tracks"})["result"]["contents"][0]["text"])
+        track, = [t for t in body["data"] if t["id"] == 0 and t["name"] == self.names["track0"]]
+        return dict(epoch=body["project_epoch"],revision=body["section_revision"],mute=track["isMuted"],
+                    observed=body["observed_at_unix"],
+                    ax=0 in self.read_mutes(),fresh=body["source"] == "ax_live" and body["ax_occluded"] is False
+                    and 0 <= body["cache_age_sec"] < 2)
+
     def read_cached_mute(self):
         tracks = json.loads(self.send("resources/read", {"uri": "logic://tracks"})["result"]["contents"][0]["text"])["data"]
         return next(t["isMuted"] for t in tracks if t["id"] == 0 and t["name"] == self.names["track0"])
@@ -2156,6 +2503,110 @@ RunLoop.main.run()
 
     def read_trace_count(self):
         return len(self.call("system.list_recent_traces")[0]["traces"])
+
+    def settle_parameter(self, read):
+        from probe_1906 import Background
+        return Background.settle_parameter(self, read)
+
+    def eq_gain(self, editor):
+        # The Controls view exposes one labelled cell per parameter.
+        table, = [e for e,_ in self.ax.walk(editor,12) if self.get(e,"AXRole") == "AXTable"]
+        if self.reading_manifest or self.full_eq:
+            rows = []
+            for index,row in enumerate(self.get(table,"AXRows")):
+                nodes = [(e,self.get(e,"AXRole")) for e,_ in self.ax.walk(row,8)]
+                labels = [self.get(e,"AXValue").strip() for e,role in nodes if role == "AXStaticText"]
+                controls = [(role,self.get(e,"AXValue")) for e,role in nodes
+                            if role in ("AXSlider","AXCheckBox","AXPopUpButton","AXRadioButton")]
+                if any(v is None for _,v in controls):
+                    raise ValueError(f"unreadable host row {index}")
+                paired = False
+                if len(labels) == len(controls) == 1:
+                    for cell in self.ax.children(row):
+                        if self.get(cell,"AXRole") == "AXCell":
+                            roles = [self.get(e,"AXRole") for e,_ in self.ax.walk(cell,6)]
+                            paired |= "AXStaticText" in roles and controls[0][0] in roles
+                rows.append(dict(row_index=index, paired=paired, observed_label=labels[0] if len(labels)==1 else None,
+                                 control_roles=sorted(k for k,_ in controls),control_values=[v for _,v in controls]))
+            if not any(r["control_roles"] and (r["observed_label"] or "").rstrip(":") == "Peak 1 Gain" for r in rows):
+                raise ValueError("unbound Channel EQ manifest")
+            if self.reading_manifest:
+                return rows
+        fields = {}
+        for row in self.get(table,"AXRows"):
+            for cell in self.ax.children(row):
+                if self.get(cell,"AXRole") != "AXCell":
+                    continue
+                for label in self.ax.children(cell):
+                    if self.get(label,"AXRole") != "AXStaticText":
+                        continue
+                    name = (self.get(label,"AXValue") or "").strip(" :")
+                    if not re.fullmatch(r"(?:(?:Low|High) (?:Cut|Shelf)|Peak [1-4]) (?:Frequency|Q-Factor|On/Off|Gain|Slope)",name):
+                        continue
+                    role = "AXCheckBox" if name.endswith("On/Off") else "AXPopUpButton" if name.endswith("Slope") else "AXSlider"
+                    controls = [e for e,_ in self.ax.walk(cell,5) if self.get(e,"AXRole")==role]
+                    if name in fields or len(controls) not in ((1,2) if role=="AXSlider" else (1,)):
+                        raise ValueError(f"ambiguous EQ field {name}")
+                    raw, = {self.get(e,"AXValue") for e in controls}
+                    if role=="AXSlider":
+                        display, = {v for e in controls if (v:=self.get(e,"AXValueDescription"))}
+                        fields[name] = [float(raw),display]
+                    elif role=="AXCheckBox":
+                        fields[name] = [checkbox(raw),None]
+                    elif raw:
+                        fields[name] = [raw,raw]
+        if len(fields)!=32:
+            raise ValueError(f"incomplete EQ Controls: {sorted(fields)}")
+        if self.full_eq:
+            # Preserve non-band controls as well as all 31 peer band fields.
+            fields["other_controls"] = [r for r in rows if (r["observed_label"] or "").strip(" :") not in fields]
+        return fields
+
+    def read_host_rows(self):
+        return self.read_parameter()
+
+    def read_eq_controls(self):
+        return self.read_parameter()
+
+    def read_eq_gain(self):
+        return self.read_parameter()
+
+    def read_saved_colors(self):
+        from probe_970 import document, snapshot, saved_rows
+        if document(self):
+            raise RuntimeError("color requires the clean disposable project")
+        inventory = []
+        rows = saved_rows(snapshot(self.copy)[1],inventory=inventory)
+        # The tracks' own colours are judged in the rows; everything else in the file has to stay what it was.
+        tracks = {row.get("uuid") for row in rows}
+        inventory = [r for r in inventory if not (len(r) == 2 and isinstance(r[1], tuple) and isinstance(r[1][0], bytes)
+                                                  and r[1][0].hex() in tracks)]
+        return dict(rows=rows,inventory=hashlib.sha256(repr(inventory).encode()).hexdigest())
+
+    def read_tempo_events(self):
+        from probe_304 import read
+        return read(self, self.tempo_window)
+
+    def prepare_tempo_event(self):
+        from probe_304 import owned, resource_edit
+        def windows():
+            return list(self.get(self.app(), "AXWindows"))
+        old = windows()
+        self.press_menu(["editMenuBar", "tempoMenuItem", "showTempoListMenuItem"])
+        self.tempo_window, = wait_for(lambda: [w for w in windows() if w not in old and owned(self,w)], bool, 5)
+        def close():
+            if self.tempo_window in windows() and owned(self, self.tempo_window):
+                self.ax.perform(self.get(self.tempo_window, "AXCloseButton"), "AXPress")
+            if self.tempo_window in wait_for(windows, lambda ws: self.tempo_window not in ws, 3):
+                raise RuntimeError("owned Tempo List did not close")
+        self.adjustments.callback(close)
+        event, = self.read_tempo_events()
+        token = resource_edit(self, self.tempo_window, [event], set())["generation"]
+        if event["position"].split() != ["1"]*4 or not event["tempo"].is_integer():
+            raise RuntimeError("unexpected initial tempo event")
+        bpm = event["tempo"] + 0.1
+        self.names.update(initial_rows=[event], expected_rows=[dict(event,tempo=bpm)],
+                          event_position=event["position"], old_bpm=event["tempo"], new_bpm=bpm, generation=token)
 
     def read_instrument_patch(self):
         # A named track keeps its name across a patch load (LB-146).
@@ -2279,17 +2730,25 @@ RunLoop.main.run()
         if self.overlays():
             raise RuntimeError("unexpected overlay before control bar customization")
         strings = self.ui_strings()
-        view, = [e for e in self.ax.children(self.get(self.app(), "AXMenuBar"))
-                 if self.L.matches(self.get(e, "AXTitle"), "viewMenuBar")]
-        item, = [e for menu in self.ax.children(view) for e in self.ax.children(menu)
-                 if self.get(e, "AXTitle") == strings["Customize Control Bar and Display…"]]
+        def item():
+            view, = [e for e in self.ax.children(self.get(self.app(), "AXMenuBar"))
+                     if self.L.matches(self.get(e, "AXTitle"), "viewMenuBar")]
+            found, = [e for menu in self.ax.children(view) for e in self.ax.children(menu)
+                      if self.get(e, "AXTitle") == strings["Customize Control Bar and Display…"]]
+            return found
         prior = self.get(self.app(), "AXWindows")
         if not prior or window not in prior:
             raise RuntimeError("cannot identify original control bar window")
         def opened():
-            return [w for w in self.get(self.app(), "AXWindows") or [] if w not in prior] + list(self.get(window, "AXSheets") or [])
-        self.ax.perform(item, "AXPress")
-        dialogs = wait_for(opened, bool, 3)
+            # 13.0.1 shows it as a popover of the control bar; its window has no title and no subrole (12-29).
+            popovers = [e for e, _ in self.ax.walk(window, 5) if self.get(e, "AXRole") == "AXPopover"]
+            return popovers or [w for w in self.get(self.app(), "AXWindows") or [] if w not in prior] + list(self.get(window, "AXSheets") or [])
+        # A press on a menu item whose menu was never opened can answer 0 and do nothing; nothing is shown then, so it is repeated once.
+        for _ in range(2):
+            self.ax.perform(item(), "AXPress")
+            dialogs = wait_for(opened, bool, 3)
+            if dialogs:
+                break
         if len(dialogs) != 1:
             raise RuntimeError(f"expected one customization dialog, saw {[self.get(w,'AXTitle') for w in dialogs]}")
         dialog, = dialogs
@@ -2298,13 +2757,18 @@ RunLoop.main.run()
                         for e, _ in self.ax.walk(dialog, 10) if self.get(e,"AXRole") in ("AXCheckBox","AXButton")]
             self.note(control_bar_options=[(role,title) for _,role,title in controls])
             box, = [e for e,role,title in controls if role == "AXCheckBox" and title == strings["Autopunch"]]
-            done, = [e for e,role,title in controls if role == "AXButton" and title in (strings["Done"],strings["OK"])]
+            done = [e for e,role,title in controls if role == "AXButton" and title in (strings["Done"],strings["OK"])]
+            if len(done) != (self.get(dialog, "AXRole") != "AXPopover"):      # a popover has no such button
+                raise RuntimeError(f"unexpected buttons {[c[1:] for c in controls if c[1] == 'AXButton']}")
             if checkbox(self.get(box,"AXValue")) == show or opened() != [dialog]:
                 raise RuntimeError("unexpected Autopunch visibility before customization")
             self.ax.perform(box, "AXPress")
             if wait_for(lambda: self.get(box,"AXValue"), lambda v: v == show, 1) != show or opened() != [dialog]:
                 raise RuntimeError("Autopunch visibility did not change")
-            self.ax.perform(done, "AXPress")
+            if done:
+                self.ax.perform(done[0], "AXPress")
+            else:
+                self.ax.perform(dialog, "AXCancel")
             if wait_for(opened, lambda v: not v, 3):
                 raise RuntimeError("control bar customization did not close")
         finally:
@@ -2404,7 +2868,10 @@ RunLoop.main.run()
         self.created_document = None
 
     def read_document_count(self):
-        return int(self.osa("get count of documents") or 0)
+        count = self.osa("get count of documents")
+        if not count.isdecimal():
+            raise RuntimeError("unreadable Logic document count")
+        return int(count)
 
     def read_wav(self):
         """[name, rate, channels, bits, longer than a second] of every bounced file."""
@@ -2689,7 +3156,8 @@ RunLoop.main.run()
                             and not self.read_playing() and self.read_bar_beat() == target[:2]):
                         continue
                 if refused:
-                    raise RuntimeError(f"preparing with {step['call']} was refused")
+                    raise RuntimeError(f"preparing with {step['call']} was refused: "
+                                       f"{(reply.get('hint') or reply.get('text') or reply.get('error') or '')[:160]}")
 
     @timed
     def edit_undo(self, what, first, limit=4, *, changed_now=False):
@@ -2798,8 +3266,8 @@ RunLoop.main.run()
         self.names.update(regions=[r["name"] for r in regions], project_ref=lambda: self.call("project.inspect_session", {"scope": "whole_project", "domains": ["tracks"]})[0]["project"]["project_ref"], track_ref2=lambda: self.track_field(2, "track_ref"),
                           strip0=lambda: self.reference(0), output0=lambda: self.reference(0, require_header=False),
                           send0=self.send_ordinal, send0_level=self.read_send0_level, trace=lambda: self.trace[0],
-                          insert0=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][0]["plugin_insert_ref"], receipt=lambda: self.last["mixer.ensure_aux_bus_verified"]["receipt"],
-                          insert1=lambda: self.call("plugins.get_inventory", {"track": 0})[0]["plugins"][1]["plugin_insert_ref"],
+                          insert0=lambda: self.insert_ref(0), receipt=lambda: self.last["mixer.ensure_aux_bus_verified"]["receipt"],
+                          insert1=lambda: self.insert_ref(1),
                           dialog=lambda: self.call("system.dialog_state")[0]["dialog_ref"], saga_key=saga_key, saga_last=lambda: key[-1],
                           saga_steps=lambda: [{"operation_id": "tracks.mute", "target_ref": self.track_field(1, "track_ref"), "params": {"enabled": True},
                                                "expected_inverse": {"operation_id": "tracks.mute", "value_parameter": "enabled"}}])
@@ -2879,6 +3347,18 @@ RunLoop.main.run()
                     time.sleep(0.05)
         shared = vars(self).get("prepared")
         self.prepared = None
+        if r["op"] == "project.new":
+            if self.dialog_window() is not None:
+                raise RuntimeError("unexpected dialog before project.new")
+            self.steps([{"use":"go_to_dialog"}], states)
+            dialog = self.owned_go_to()
+            denied, failed = self.call(r["op"], {})
+            if self.dialog_window() != dialog:
+                raise RuntimeError("new changed the blocking dialog")
+            self.by_menu(["cancel"])
+            if (not failed or denied.get("write_attempted") is not False or denied.get("error") != "unsupported_state"
+                    or not modal_refusal(r, denied) or self.read_document_count() != 1):
+                raise RuntimeError("new did not preserve the fixture under a dialog")
         if shared is None:
             clean = self.read(r["clean"]) if "clean" in r else None
             self.steps([{"use": r["state"]}] if "state" in r else [], states)
@@ -2897,6 +3377,10 @@ RunLoop.main.run()
                 self.learn_sort(clean)
             else:
                 self.save_rail()
+        if r["op"] == "midi.transform_region":
+            self.prepare_event_list()
+            self.save_rail()
+            self.names["note_plan"] = None
         if r["op"] == "midi.read_region_events":
             self.prepare_event_list()
             self.save_rail()
@@ -2918,6 +3402,59 @@ RunLoop.main.run()
             self.names.update(mode_before=mode["mode"], mode_after=other, checked_after=dict(mode, mode=other))
         if r["op"] in ("project.organize_plan", "project.plan_session_repair", "project.apply_session_repair"):
             self.prepare_plan(r["op"])
+        if what in ("eq_gain", "eq_controls", "host_rows"):
+            from probe_1906 import Background
+            self.names.update(eq_ref=self.names["insert0"](), eq_key="recipe-"+os.urandom(12).hex())
+            self.reading_manifest = what == "host_rows"
+            self.full_eq = what == "eq_gain"
+            if self.reading_manifest:
+                app = self.AppKit.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.L.logic_pid())
+                self.names["logic_build"] = "sha256:" + sha256(Path(app.bundleURL().path()) / "Contents/Info.plist")
+            editor_op = "plugins.get_channel_eq_state_verified"
+            self.adjustments.enter_context(Background.parameter_editor(self, editor_op))
+            if r["op"] == "plugins.undo_parameters_verified":
+                original = self.whole()
+                flat_eq = self.read_eq_gain()
+                if float(level_db(flat_eq["Peak 1 Gain"][1])) != 0:
+                    raise RuntimeError("expected flat EQ before undo preparation")
+                applied, denied = self.call("plugins.apply_parameters_verified",dict(
+                    target_ref=self.names["eq_ref"], idempotency_key=self.names["eq_key"],confirmed=True,
+                    changes=[dict(param="Peak1Gai",value=-3)]))
+                now = self.whole()
+                if denied or applied.get("state") != "A" or now != effect_view(original, now, r.get("effect"), applied):
+                    raise RuntimeError("EQ preparation not verified")
+                if now != original:      # the write leaves its track selected, and says so
+                    self.steps([{"call": "tracks.select", "params": {"index": original["tracks_selected"][0]}}], states)
+                    self.restore_selection(original)
+        if what == "saved_colors":
+            # Logic's first save of a project renumbers headers and clears strip flags, whatever was changed (13.0.1,
+            # 2026-12-29). Let it save once without a colour, so that the comparison shows only what the colour does.
+            for op, params in (("tracks.mute", {"index": 0, "enabled": True}), ("tracks.mute", {"index": 0, "enabled": False}),
+                               ("project.save", {"path": str(self.copy)})):
+                reply, denied = self.call(op, params)
+                if denied or reply.get("state") != "A":
+                    raise RuntimeError(f"no saved baseline: {op} {reply.get('error') or reply.get('reason')}")
+            baseline = self.read_saved_colors()
+            initial = baseline["rows"]
+            if ([t["name"] for t in initial] != self.read_tracks() or initial[2]["color"] != 9
+                    or self.read_tracks_selected() != [2]):
+                raise RuntimeError("unexpected saved color target")
+            # Within a few seconds after the project was opened again the report can say "unstable" and give no references yet.
+            for wait in (0, 1.5, 3):
+                time.sleep(wait)
+                report, denied = self.call("project.inspect_session", {"scope":"whole_project","domains":["tracks","color"]})
+                target, = [t for t in report["tracks"]["rows"] if t["track_index"] == 2 and t["name"] == initial[2]["name"]]
+                if denied or target.get("track_ref"):
+                    break
+            if denied or not target.get("track_ref"):
+                raise RuntimeError("no bound color target")
+            expected = [dict(t) for t in initial]
+            expected[2]["color"] = 81
+            self.names.update(initial_rows=baseline, expected_rows=dict(baseline,rows=expected), color_ref=target["track_ref"])
+        if what == "tempo_events":
+            self.prepare_tempo_event()
+        if what in ("saved_colors", "tempo_events"):
+            self.names["saved_inverse"] = fill(r["undo"][0]["params"], self.names)
         template = r.get("params", {})
         if template.get("project_ref") == "$project_ref" and template.get("target_ref") == "$track_ref2":
             template = {**template, **self.midi_refs(2)}
@@ -2930,8 +3467,31 @@ RunLoop.main.run()
             before = snapshot_value(view, what)
         else:
             before, view = self.read(what), self.whole()
+        if r["op"] == "midi.transform_region":
+            from probe_302 import event_table
+            # At bar 1 record_sequence needs no placement controller: a region that holds one is not only notes, and the edit refuses it.
+            table = event_table(self, 2)
+            row, = [item for item in self.get(table, "AXRows")
+                    if self.get(self.ax.children(self.ax.children(item)[5])[0], "AXValue") == 60]
+            self.ax.set(table, "AXSelectedRows", [row])
+            if list(self.get(table, "AXSelectedRows") or []) != [row]:
+                raise RuntimeError("cannot select the fixture note")
+            observation, refused = self.call("midi.read_selected_region_events")
+            if refused or observation.get("canonical_notes_complete") is not True:
+                raise RuntimeError("incomplete transform baseline")
+            plan, refused = self.call("midi.transform_region", {
+                "action": "preview", "region_ref": observation["region_ref"], "velocity": 90})
+            if refused or plan.get("write_attempted") is not False or plan.get("before", {}).get("pitch") != 60:
+                raise RuntimeError("incorrect transform preview")
+            params["plan_ref"] = self.names["note_plan"] = plan["plan_ref"]
         if r["op"] == "project.cleanup_apply" and before != ["RecipePair", "RecipePair"] + self.names["cleanup_original"][2:]:
             raise RuntimeError("cleanup targets moved")
+        if r["op"] == "plugins.undo_parameters_verified" and not eq_change(flat_eq,before,[0,-3]):
+            raise RuntimeError("EQ preparation changed another control")
+        if "eq_gain" in r["expect"] and float(level_db(before["Peak 1 Gain"][1])) != r["expect"]["eq_gain"][0]:
+            raise RuntimeError("EQ gain moved before write")
+        if what in ("saved_colors", "tempo_events") and before != self.names["initial_rows"]:
+            raise RuntimeError("fixture changed before write")
         if what == "send0_level":
             if params["expected_current"] != before:
                 raise RuntimeError("send level moved before write")
@@ -2965,8 +3525,16 @@ RunLoop.main.run()
         expect = fill(r["expect"], self.names)
         # The independent Compressor read opens the editor a second time.
         command_view = self.whole() if what in ("threshold", "side_chain") else None
-        after = self.settle(what, lambda x: not unmet(expect, before, x, reply))
+        if what in ("eq_gain", "eq_controls") and (self.behind or self.typing):
+            # From behind, a window that was opened in front shows no state on its switches (LB-226).
+            self.bring("com.apple.logic10")
+        # A later background poll cannot stand in for this synchronous refresh.
+        after = self.read(what) if what == "refresh" else self.settle(what, lambda x: not unmet(expect, before, x, reply))
         wrong = unmet(expect, before, after, reply) + (["refused"] if refused else [])
+        if r["op"] in STOPPED and r["op"] not in vars(self).get("stopped_passes", set()):
+            wrong.append("missing stopped-app negative")
+        if r["op"] == "project.cleanup_plan" and not cleanup_pair(reply["steps"],False):
+            wrong.append("spurious duplicate rename")
         if r["op"] == "project.organize_plan" and "organize" in wrong:
             wrong.append(f"unmatched={reply.get('unmatched_overrides')}, steps={reply.get('steps')}, "
                          f"exclusions={[(t.get('track_index'), t.get('excluded')) for t in reply.get('tracks', [])]}")
@@ -2988,10 +3556,32 @@ RunLoop.main.run()
             self.bring("com.apple.logic10")
         if refused and reply.get("write_attempted") is False:
             back = after == before and observed == view
+        elif r["op"] == "plugins.undo_parameters_verified":
+            back = after == flat_eq and self.read_eq_gain() == flat_eq
+        elif what == "eq_gain" and r["undo"]:
+            moved, again, now = eq_change(before,after,expect["eq_gain"]), self.read_eq_gain(), self.whole()
+            if not moved or again != after or now != expected_view:
+                differs = [k for k in set(expected_view) | set(now) if expected_view.get(k) != now.get(k)]
+                return wrong, [f"unproved EQ inverse: changed={moved} read_again={again == after} view={differs}"], before, after
+            step, = r["undo"]
+            inverse, denied = self.call(step["call"], fill(step["params"],self.names))
+            back = not denied and inverse.get("state") == "A" and self.settle(what, lambda x:x==before) == before
+        elif what in ("saved_colors", "tempo_events"):
+            if (after != self.names["expected_rows"] or self.read(what) != after or view != observed
+                    or self.whole() != observed):
+                return wrong, ["unproved target before inverse"], before, after
+            inverse, denied = self.call(r["op"], self.names["saved_inverse"])
+            back = not denied and inverse.get("state") == "A" and self.read(what) == before
         elif what == "autopunch" and (after == before or self.read(what) != after):
             return wrong, ["cannot safely invert Autopunch"], before, after
         elif r["op"] == "project.apply_session_repair" and (before == after or self.read(what) != after):
             return wrong, ["cannot safely invert Mixer visibility"], before, after
+        elif what == "windows" and (not keyboard_opened(before,after) or self.read_windows() != after):
+            return wrong, ["unproved keyboard inverse"], before, after
+        elif what == "pasted_regions":
+            if not pasted(before,after) or self.read_pasted_regions() != after or self.whole() != observed:
+                return wrong, ["unproved pasted region"], before, after
+            back = self.edit_undo(what,before,limit=1,changed_now=True)
         elif what == "instrument_patch":
             back = after == "Punchy Bottom" and self.edit_undo(what, before, limit=1, changed_now=True)
         elif r["undo"] == "edit":
@@ -3034,6 +3624,8 @@ RunLoop.main.run()
                      and what != "logic_running"
                      and r["op"] not in ("edit.rename_region", "tracks.record_sequence"))
         restored = observed if untouched else self.whole()
+        if what == "instrument_patch":
+            self.note(patch_probe=r["op"], before=view, after=observed, restored=restored)
         if "mixer" in view and (r["op"] == "tracks.create_drummer" or
                                 view["mixer"] != observed.get("mixer") or view["mixer"] != restored.get("mixer")):
             self.note(mixer_probe=r["op"], before=view["mixer"], after=observed.get("mixer"),
@@ -3101,12 +3693,15 @@ RunLoop.main.run()
         if "error" in negative and (refusal.get("error") != negative["error"]
                                     or refusal.get("write_attempted") is not False):
             wrong.append("missing zero-write refusal: " + negative["error"])
+        if "reason" in negative and (refusal.get("state") != "C" or refusal.get("reason") != negative["reason"]):
+            wrong.append("unexpected handler refusal")
         if negative.get("unknown") and (refusal.get("unknown_params") != ["recipe_unknown"]
                                         or refusal.get("write_attempted") is not False):
             wrong.append("missing strict parameter refusal")
         current = self.whole()
         expected = effect_view(prior, current, negative.get("effect"), refusal)
-        if current != expected or (snapshot_value(current, what) if from_snapshot else self.read(what)) != still:
+        now = snapshot_value(current, what) if from_snapshot else self.read(what)
+        if current != expected or not negative_unchanged(what,still,now):
             if r["op"] == "mixer.set_input_bus_verified":
                 self.note(input_refusal_delta={key: [expected.get(key), current.get(key)]
                                               for key in expected.keys() | current.keys()
@@ -3129,10 +3724,13 @@ RunLoop.main.run()
             if self.dialog_window() != dialog:
                 return wrong, ["blocking dialog changed"], before, after
             self.by_menu(["cancel"])
-            if (not refused or refusal.get("error") != "unsupported_state"
+            if r["op"] in ("project.audit", "system.refresh_cache"):
+                if refused or not modal_refusal(r, refusal):
+                    wrong.append("missing blocked report")
+            elif (not refused or (r["op"] not in EDIT_DIALOG and refusal.get("error") != "unsupported_state")
                     or refusal.get("write_attempted") is not False or not modal_refusal(r, refusal)):
                 wrong.append("missing zero-write modal refusal")
-            if self.read(what) != still or self.whole() != restored:
+            if not negative_unchanged(what,still,self.read(what)) or self.whole() != restored:
                 return wrong, ["modal refusal changed state"], before, after
         if (vars(self).get("share_next") and not wrong and view == observed == restored == prior == current
                 and (r["state"] != "send" or all(current[k] == start_view[k] for k in ("tracks", "regions")))):
@@ -3145,7 +3743,7 @@ RunLoop.main.run()
             self.prepared = start_view, clean, current, witness
             return wrong, lost, before, after
         # Four renames before the sort can leave a fifth, unseen step in Logic's Undo list.
-        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") == "event_sequence" else 8 if r.get("state") == "sequence" or r["op"] == "tracks.sort_verified" else 4):
+        if "clean" in r and not self.edit_undo(r["clean"], clean, limit=9 if r.get("state") in ("event_sequence", "note_sequence") else 8 if r.get("state") == "sequence" or r["op"] == "tracks.sort_verified" else 4):
             lost.append("preparation not undone")
         # These readers do not touch Logic's UI. With no inverse or preparation
         # left to run, the post-refusal snapshot is also the final snapshot.
@@ -3158,6 +3756,49 @@ RunLoop.main.run()
         # Setup itself can select a different track or region. Compare selection around
         # each command above, and the project contents across the entire recipe.
         lost += [k for k in ("tracks", "regions") if end_view.get(k) != start_view.get(k)]
+        if not lost and r["op"] == "project.cleanup_plan":
+            original = self.read_tracks()
+            self.steps(states["duplicate_pair"],states)
+            duplicates = self.whole()
+            names = self.read_tracks()
+            if names != ["RecipePair","RecipePair"] + original[2:]:
+                raise RuntimeError("cleanup plan duplicate setup moved")
+            plan, denied = self.call(r["op"], {})
+            if denied or not cleanup_pair(plan["steps"],True):
+                wrong.append("missing duplicate rename")
+            if self.whole() != duplicates or not self.edit_undo("tracks",original,limit=2):
+                return wrong, ["duplicate fixture moved"], before, after
+            if self.read_tracks_selected() != end_view["tracks_selected"]:   # Undo of a rename selects the track it renamed
+                selected, = end_view["tracks_selected"]
+                self.call("tracks.select", {"index": selected})
+            self.restore_selection(end_view)
+            left = self.whole()
+            if left != end_view:
+                self.note(not_restored={k: [end_view.get(k), left.get(k)] for k in {*end_view, *left} if end_view.get(k) != left.get(k)})
+                lost.append("cleanup plan fixture not restored")
+        if not lost and r["op"] in SECOND_CALL:
+            op = r["op"]
+            if op in NO_PROJECT:
+                shown = [w for w in self.get(self.app(), "AXWindows") or [] if self.get(w, "AXDocument")]
+                self.close_own()
+                # The document is gone before its window is, and a call in between still finds the rest of the window (12-29).
+                wait_for(lambda: not any(w in shown for w in self.get(self.app(), "AXWindows") or []), bool, 5)
+                read, required = self.read_document_count, 0
+            elif op == "project.launch":
+                read, required = self.L.logic_pid, self.L.logic_pid()
+                if not required:
+                    raise RuntimeError("missing launched process")
+            else:
+                read, required = self.read_dialog, ""
+            if read() != required:
+                raise RuntimeError("negative precondition moved")
+            self.timing.switch("call")
+            answer, failed = self.call(op, {})
+            self.timing.switch("independent")
+            if not handler_negative(op, answer, failed):
+                wrong.append("missing handler negative")
+            if read() != required or (op not in NO_PROJECT and self.whole() != end_view):
+                lost.append("negative changed the fixture")
         return wrong, lost, before, after
 
 
@@ -3198,14 +3839,15 @@ LIST = REPO / "docs/qualification/not-qualified-logic13.json"
 
 # Keep the strict parser probe. The one-bar commands also have to refuse a
 # well-formed command with Logic's Go To dialog in front.
-MODAL_PROBES = {"transport.rewind", "transport.fast_forward", "transport.record",
+EDIT_DIALOG = {"edit.undo", "edit.redo", "edit.paste", "edit.select_all"}
+MODAL_PROBES = EDIT_DIALOG | {"project.audit", "system.refresh_cache", "transport.rewind", "transport.fast_forward", "transport.record",
                 "transport.rewind_continuous", "transport.fast_forward_continuous",
                 "tracks.create_audio", "tracks.create_instrument", "tracks.create_drummer",
                 "tracks.create_external_midi"}
 
 
 def parser_only(row):
-    return row["refuse"].get("unknown") is True and row["op"] not in MODAL_PROBES
+    return row["refuse"].get("unknown") is True and row["op"] not in MODAL_PROBES | SECOND_CALL | STOPPED | {"project.new", "project.cleanup_plan"}
 
 
 def select_rows(rows, only, release):
@@ -3273,7 +3915,9 @@ def recipe_fingerprints(rows, states):
                     if "use" in step:
                         include(step["use"], stack + (name,))
 
-        if row["op"] in MODAL_PROBES:
+        if row["op"] == "project.cleanup_plan":
+            include("duplicate_pair")
+        if row["op"] in MODAL_PROBES or row["op"] == "project.new":
             include("go_to_dialog")
         if row["read"] in ("midi_in", "timed_notes"):
             include("midi_port")
@@ -3284,6 +3928,14 @@ def recipe_fingerprints(rows, states):
             for step in row["undo"]:
                 if "use" in step:
                     include(step["use"])
+        if row["read"] in ("eq_gain","eq_controls","host_rows"):
+            used["readers"] = [sha256(HERE / name) for name in ("probe_1906.py","probe_1921.py")]
+        if row["read"] == "eq_gain":
+            used["osc_reference"] = sha256(EQ_RECORD)
+        if row["read"] == "pasted_regions":
+            used["reader"] = sha256(HERE / "probe_1516.py")
+        if row["read"] in ("saved_colors","tempo_events"):
+            used["reader"] = sha256(HERE / ("probe_970.py" if row["read"] == "saved_colors" else "probe_304.py"))
         data = canonical([common, row, used])
         fingerprints[row["op"]] = hashlib.sha256(data.encode()).hexdigest()
     return fingerprints
@@ -3379,8 +4031,11 @@ def run_rows(it, rows, states, results):
                 retry_cleanup = False
             original = it.overlays()
             baseline = original
-            if reset:
+            # An organize plan needs the saved order of the tracks, which only an unchanged project has.
+            if reset or (index and (row.get("read") in ("saved_colors", "tempo_events") or op == "project.organize_plan")):
                 it.recover()
+            if (op in OSC_ROWS) != vars(it).get("surface_on", False):
+                it.switch_surface(op in OSC_ROWS)
             wrong, lost, before, after = it.row(row, states)
         except Exception as error:
             source = traceback.extract_tb(error.__traceback__)[-1]
@@ -3400,7 +4055,7 @@ def run_rows(it, rows, states, results):
                     retry_cleanup = True
                     source = traceback.extract_tb(error.__traceback__)[-1]
                     lost.append(f"cleanup: {Path(source.filename).name}:{source.lineno} {error} AX={it.window_evidence()}")
-        reset = bool(wrong or lost)
+        reset = bool(wrong or lost or op in NO_PROJECT)
         timing.switch(None)
         it.timing = None
         pending.append(dict(row=op, verdict="parser only" if parser_only(row) else "pass",
@@ -3520,13 +4175,14 @@ def session(args, out, rows, states, report):
         signal.signal(number, stop)
     signal.alarm(args.limit)
     opened = False
-    count = ["osascript", "-e", 'if application "Logic Pro" is running then tell application "Logic Pro" to get count of documents']
+    count = ["osascript", "-e", 'if application "Logic Pro" is not running then return 0',
+             "-e", 'if application "Logic Pro" is running then tell application "Logic Pro" to get count of documents']
     fixture = FIXTURE
     if args.release:
         fixture = release_fixture(it)
     try:
-        if subprocess.run(count, capture_output=True, text=True, timeout=20).stdout.strip() not in ("", "0"):
-            raise SystemExit("a document is open already")
+        if subprocess.run(count, capture_output=True, text=True, timeout=20, check=True).stdout.strip() != "0":
+            raise SystemExit("cannot verify that Logic has no open documents")
         shutil.copytree(fixture, copy)
         shutil.copytree(fixture, out / "Second.logicx")
         it.owned_documents.add(str(out / "Second.logicx"))
@@ -3549,6 +4205,16 @@ def session(args, out, rows, states, report):
                         uneven=tone(out / "uneven.wav", (440, 20000), steps=(1.0, 0.1)), copy=str(copy), saved=str(out / "Saved.logicx"), second=str(out / "Second.logicx"), bounces=str(out / "bounces"),
                         midi_in=str(out / "in.mid"), midi_out=str(out / "out.mid"))
         it.copy, it.fixture = copy, fixture
+        # scan_library writes Resources/library-inventory-disk.json relative to the server.
+        if any(row["op"] in ("tracks.scan_library", "tracks.resolve_path") for row in rows):
+            it.server_directory = out / "library-scan"
+            it.server_directory.mkdir()
+            it.binary = os.path.abspath(it.binary)
+        it.measure_refresh = any(row["op"] == "system.refresh_cache" for row in rows)
+        stopped = [row["op"] for row in rows if row["op"] in STOPPED]
+        if stopped:
+            it.start()
+            it.stopped_checks(stopped)
         it.listen()
         opened = True
         subprocess.run(["open", "-b", "com.apple.logic10", str(copy)], check=True, timeout=30)
@@ -3557,12 +4223,8 @@ def session(args, out, rows, states, report):
         report["locale"] = it.locale()
         if getattr(args, "locale", None) and report["locale"] != args.locale:
             raise RuntimeError(f"expected {args.locale}, observed {report['locale']}")
-        # scan_library writes Resources/library-inventory-disk.json relative to the server.
-        if any(row["op"] in ("tracks.scan_library", "tracks.resolve_path") for row in rows):
-            it.server_directory = out / "library-scan"
-            it.server_directory.mkdir()
-            it.binary = os.path.abspath(it.binary)
-        it.start()
+        if not stopped:
+            it.start()
         original = it.overlays()
         try:
             it.call("navigate.capture_markers")

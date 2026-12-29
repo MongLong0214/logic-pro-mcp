@@ -40,6 +40,7 @@ enum SelectedRegionEventListReader {
     }
 
     struct PartialRead: Equatable, Sendable {
+        var soleSelectedIndex: Int?
         var canonical: CanonicalRead?
         var canonicalUnavailable: String?
         var candidate: CanonicalRead?
@@ -337,6 +338,7 @@ enum SelectedRegionEventListReader {
                 "\(note.startTicks),\(note.durationTicks),\(note.pitch),\(note.velocity),\(note.channel)"
             }.sorted().joined(separator: ";")
             let data = Data("\(candidate.snapshot.ppq)|\(candidate.origin)|\(lines)".utf8)
+            response["qualification_hint"] = "Unmeasured Event List build. Incorrect note timing could change the wrong notes. Run probe_302.py --qualify on Desktop in en-US and ko-KR."
             response["qualification_sha256"] = Data(SHA256.hash(data: data)).base64EncodedString()
             response["logic_version"] = candidate.version
             response["logic_build"] = candidate.build

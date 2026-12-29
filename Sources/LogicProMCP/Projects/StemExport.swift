@@ -14,14 +14,21 @@ struct StemPanel {
                 // Its title is that of every Open panel, the user's too.
                 isWanted: { panel.identifier($0) == "open-panel" && isOneFilePerTrack(read($0)) }
             )
-            try panel.go(to: folder, in: window)
+            try panel.requireAlone(window)
+            guard panel.owns(project, window) else {
+                throw ExportPanel.Refusal(stage: "project_changed", hint: "Another project came to the front.")
+            }
+            let token = try panel.reserve(folder, stems: true)
+            try panel.createFolder(token, in: window)
             let settings = read(window)
             guard isOneFilePerTrack(settings) else {
                 throw ExportPanel.Refusal(stage: "one_file_per_track_not_shown", hint: "The panel does not show One File per Track.")
             }
-            try panel.press(window, project: project, marker: marker, name: nil) { try beforePress(settings) }
+            try panel.press(window, project: project, name: nil, folder: token) { try beforePress(settings) }
         } catch let refusal as ExportPanel.Refusal {
             throw panel.closing(refusal)
+        } catch {
+            throw panel.closing(.init(stage: "output_folder_not_writable", hint: error.localizedDescription))
         }
     }
 
@@ -55,7 +62,7 @@ enum StemExport {
         let end = ExportRun(
             logic: logic, staging: staging, project: project, target: destination, asked: [:], timeout: timeoutSeconds,
             press: { try logic.exportStems(project, staging.folder, $0, $1) },
-            incomplete: { _, files in
+            expectedFiles: tracks, incomplete: { _, files in
                 guard files.count == tracks else { return "it holds \(files.count) files for \(tracks) tracks" }
                 return files.lazy.compactMap { ExportStaging.unfinished($0, pause: logic.pause) }.first
             }

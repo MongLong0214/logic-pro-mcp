@@ -119,6 +119,7 @@ struct HCGlobalInvariantTests {
             RouteCase(tool: "logic_tracks", command: "arm_only", params: ["index": .int(1)], operation: "track.arm_only", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "set_automation", params: ["index": .int(0), "mode": .string("read")], operation: "track.set_automation", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "set_instrument", params: ["index": .int(2), "path": .string("/Library/Application Support/Logic/Patches/Instrument/HC.patch"), "expected_name": .string("Bass")], operation: "track.set_instrument", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_tracks", command: "set_color_verified", params: ["target_ref": .string("trk_hc_missing"), "color": .int(73), "expected_before": .int(81), "confirmed": .bool(true), "save": .bool(true)], operation: "track.set_color_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "sort_verified", params: ["criterion": .string("track_name"), "expected_order": .array([.string("trk_hc_bass"), .string("trk_hc_kick")]), "confirmed": .bool(true)], operation: "track.sort_verified", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_tracks", command: "stack", params: ["action": .string("flatten"), "stack_index": .int(0)], operation: "track.stack", destinations: [], invariant: .minimumV1),
 
@@ -350,6 +351,10 @@ struct HCGlobalInvariantTests {
             // other region readbacks.
             RouteCase(tool: "logic_midi", command: "export_track_midi", params: ["project_ref": .string("prj_00000000-0000-0000-0000-000000000001"), "target_ref": .string("trk_00000000-0000-0000-0000-000000000002"), "path": .string("/tmp/hc-track.mid")], operation: "midi.export_track_midi", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_midi", command: "read_track_notes", params: ["project_ref": .string("prj_00000000-0000-0000-0000-000000000001"), "target_ref": .string("trk_00000000-0000-0000-0000-000000000002")], operation: "midi.read_track_notes", destinations: [], invariant: .minimumV1),
+            RouteCase(tool: "logic_midi", command: "transform_region",
+                params: ["action": .string("apply"), "plan_ref": .string("plan_00000000-0000-0000-0000-000000000001"),
+                         "save_project": .bool(true)],
+                operation: "midi.transform_region", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "move_to_playhead", params: [:], operation: "region.move_to_playhead", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "rename_region", params: ["track": .int(0), "start_bar": .int(1), "current_name": .string("MIDI Region"), "name": .string("Verse"), "replace_existing": .bool(true)], operation: "region.rename", destinations: [], invariant: .minimumV1),
             RouteCase(tool: "logic_edit", command: "create_region", params: ["track": .int(0), "track_name": .string("Lyrics"), "start_bar": .int(5)], operation: "region.create", destinations: [], invariant: .minimumV1),
@@ -456,6 +461,21 @@ struct HCGlobalInvariantTests {
             saveAsProjectPath: try Self.makeLogicProjectPath(create: false)
         )
         for routeCase in Self.routeCases(fixtures: fixtures) where routeCase.tool == "logic_midi" {
+            if routeCase.command == "transform_region" {
+                // The dispatcher resolves the session plan before any editor write.
+                #expect(ChannelRouter.routingTable[routeCase.operation] == nil)
+                let result = try await Self.execute(routeCase)
+                let body = try #require(sharedJSONObject(sharedToolText(result)))
+                let failed = try #require(result.isError as Bool?)
+                #expect(failed)
+                #expect(body["error"] as? String == "stale_plan")
+                #expect(body["state"] as? String == "B")
+                for field in ["success", "verified", "write_attempted", "safe_to_retry"] {
+                    let flag = try #require(body[field] as? Bool, "Missing boolean \(field)")
+                    #expect(!flag)
+                }
+                continue
+            }
             if ["export_track_midi", "read_track_notes"].contains(routeCase.command) {
                 // These use the request-owned native provider, not ChannelRouter.
                 #expect(ChannelRouter.routingTable[routeCase.operation] == nil)
@@ -657,6 +677,9 @@ struct HCGlobalInvariantTests {
             }
             return await MixerDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache, sagaJournal: SagaJournal(), verifiedGate: VerifiedOpGate())
         case "logic_midi":
+            if routeCase.command == "transform_region" {
+                await cache.updateProject(ProjectInfo(name: "Fixture", filePath: "/tmp/Fixture.logicx"))
+            }
             return await MIDIDispatcher.handle(command: routeCase.command, params: routeCase.params, router: router, cache: cache,
                 trackFileExport: { _, _, _, _ in
                     // Envelope/dispatcher fixture, never native qualification.

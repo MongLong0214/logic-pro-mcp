@@ -81,10 +81,14 @@ private final class FakeMixer: @unchecked Sendable {
     var noSideChainPlugin: String?
     var firstOpenDoesNothing = false
     var redrawOpenButton = false
+    var redrawSideSelector = false
     var replaceInsertOnOpen = false
     var insertPresses = 0
     private var clipped: [(item: AXUIElement, input: AXUIElement, output: AXUIElement)] = []
     private var redrawProfile: String?
+    /// The new Aux right of the view: a generic caption until Scroll To Outputs has shown it.
+    private var newAux: (input: AXUIElement, output: AXUIElement)?
+    private var newAuxDrawn = false
 
     private var anchored: Bool { redrawProfile?.hasPrefix("anchor") == true }
 
@@ -110,6 +114,11 @@ private final class FakeMixer: @unchecked Sendable {
                 if self.anchored {
                     let origin = self.strips.count == 34 ? -523 : -450
                     self.positionBank(audio ? 0 : origin - (profile == "anchor_change" ? 1 : 0))
+                }
+                if !audio, let new = self.newAux, let strip = self.strips.first(where: { $0.input?.hasPrefix("버스") == true }) {
+                    self.newAuxDrawn = true
+                    self.b.setAttribute(new.input, kAXDescriptionAttribute as String, strip.input ?? "")
+                    self.b.setAttribute(new.output, kAXDescriptionAttribute as String, strip.output ?? "")
                 }
                 for (i, row) in self.clipped.enumerated() {
                     let visible = audio && profile != "unread"
@@ -373,6 +382,15 @@ private final class FakeMixer: @unchecked Sendable {
                             b.setAttribute(output, kAXDescriptionAttribute as String, "output")
                         }
                     }
+                    if clipping, redrawProfile == "new_undrawn", input.hasPrefix("버스"), let output = children.last {
+                        newAux = (slot, output)
+                        b.setAttribute(item, kAXPositionAttribute as String, axPoint(1950, 300))
+                        b.setAttribute(item, kAXSizeAttribute as String, axSize(73, 700))
+                        if !newAuxDrawn {
+                            b.setAttribute(slot, kAXDescriptionAttribute as String, "")
+                            b.setAttribute(output, kAXDescriptionAttribute as String, "output")
+                        }
+                    }
                     b.setAttribute(slot, kAXHelpAttribute as String, "입력 슬롯. 선택합니다.")
                     children.append(slot)
                 }
@@ -540,13 +558,23 @@ private final class FakeMixer: @unchecked Sendable {
         b.setAttribute(popup, kAXHelpAttribute as String, "사이드 체인 팝업 메뉴. 사이드 체인 소스를 선택합니다.")
         b.setAttribute(popup, kAXValueAttribute as String, "내부")   // stays, as Logic's does
         let names = [plugin, track].map { name in let text = make(kAXStaticTextRole as String); b.setAttribute(text, kAXValueAttribute as String, name); return text }
-        on(popup) { [unowned self] _ in
-            let echo = sideChain == "내부" ? [] : [(sideChain, [String]())]
-            openMenu(under: popup, echo + [("내부", [])] + sideChainEntries, mark: sideChain) { title in
-                if !self.deaf { self.sideChain = title }
-                if self.loseOriginalAfterSelection { self.sideChainEntries.removeAll { $0.0 == "버스" } }
+        func bindSelector(_ popup: AXUIElement) {
+            on(popup) { [unowned self] _ in
+                let echo = sideChain == "내부" ? [] : [(sideChain, [String]())]
+                openMenu(under: popup, echo + [("내부", [])] + sideChainEntries, mark: sideChain) { title in
+                    if !self.deaf { self.sideChain = title }
+                    if self.redrawSideSelector {
+                        let next = self.make(kAXPopUpButtonRole as String)
+                        self.b.setAttribute(next, kAXHelpAttribute as String, "사이드 체인 팝업 메뉴. 사이드 체인 소스를 선택합니다.")
+                        self.b.setAttribute(next, kAXValueAttribute as String, "내부")
+                        bindSelector(next)
+                        self.b.setChildren(editor, self.b.makeAXRuntime().children(editor).map { CFEqual($0, popup) ? next : $0 })
+                    }
+                    if self.loseOriginalAfterSelection { self.sideChainEntries.removeAll { $0.0 == "버스" } }
+                }
             }
         }
+        bindSelector(popup)
         b.setAttribute(editor, kAXCloseButtonAttribute as String, close)
         on(close) { [unowned self] _ in b.setAttribute(app, kAXWindowsAttribute as String, [window]) }
         b.setChildren(editor, [close, make(kAXCheckBoxRole as String, "바이패스")] + (hasSideChain && plugin != noSideChainPlugin ? [popup] : []) + names)
@@ -640,6 +668,22 @@ private final class FakeMixer: @unchecked Sendable {
 
 @Suite("#967 a track's return: made, found again, taken back", .serialized)
 struct Issue967AuxBusTests {
+    @Test func passiveAllocationNamesOnlyUnreadRoutes() {
+        var row = ChannelStripState(trackIndex: 0)
+        row.name = "Source"
+        row.inputObservation = .init(state: .noSlot, source: nil)
+        row.outputObservation = .init(state: .observedDestination, destination: "Stereo Out")
+        row.sendSlots = []
+        row.sendEvidence = .init(slots: [], clusters: [])
+        #expect(ApprovedSessionRepair.proposedOutput(row, checked: [], passive: true) == .stereoOutput)
+        #expect(ApprovedSessionRepair.proposedOutput(row, checked: [], passive: false) == nil)
+        #expect(ApprovedSessionRepair.unreadAllocationRows([row]).isEmpty)
+        var clipped = row
+        clipped.name = "Peer"
+        clipped.outputObservation = .init(state: .observedDestination, destination: "output")
+        #expect(ApprovedSessionRepair.unreadAllocationRows([row, clipped]) == ["Peer"])
+    }
+
     private let timing = AccessibilityChannel.MixerPopupTiming(popup: 0.2, landing: 0.4, poll: 0.001)
     private func request(_ f: FakeMixer, _ journal: SagaJournal, _ params: [String: Value],
                          removing: Bool = false, epoch: UInt64 = 0, compensatingRepair: Bool = false, strictSettings: Bool = false,
@@ -684,6 +728,23 @@ struct Issue967AuxBusTests {
     private func remove(_ f: FakeMixer, _ kept: SagaJournal, _ made: [String: Any]) async throws -> [String: Any] {
         let id = try #require(made["receipt"] as? String)
         return try await request(f, kept, ["receipt": .string(id), "confirmed": .bool(true)], removing: true)
+    }
+
+    @Test func heldSourceWithIdenticalUnrelatedRoutes() async throws {
+        let f = FakeMixer()
+        f.strips.insert(.init(name: "오디오 2", input: "입력 1", output: "스테레오 출력"), at: 2)
+        let strip = try #require(f.b.makeAXRuntime().children(f.area).first)
+        let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.area,
+            strip: strip, document: "file:///tmp/Aux.logicx")
+        let journal = SagaJournal()
+        let args: [String: Value] = ["target_ref": .string("mix_test")]
+        let made = try await AXMixerStripBinding.$current.withValue(owner) {
+            let preview = try await request(f, journal, args)
+            return try await request(f, journal, approve(preview, args))
+        }
+        #expect(made["state"] as? String == "A")
+        #expect(f.strips[0].sends.count == 1)
+        #expect(f.strips[1].sends.isEmpty && f.strips[2].sends.isEmpty)
     }
 
     @Test(arguments: ["unchanged", "source", "hidden_peer"])
@@ -1054,7 +1115,10 @@ struct Issue967AuxBusTests {
         }
     }
 
-    @Test(arguments: ["restored", "anchor", "anchor_change", "unread", "unread_after_unlink", "drawn_change", "exposed_change"])
+    /// new_undrawn: the Aux Logic made stood right of the view and read as "input" and "output" (13.0.1, 12-28), so
+    /// nothing was scrolled and a finished connection was answered as unknown.
+    /// anchor_change: the Mixer cannot be scrolled back to where it stood; the answer says so and the route counts.
+    @Test(arguments: ["restored", "new_undrawn", "anchor", "anchor_change", "unread", "unread_after_unlink", "drawn_change", "exposed_change"])
     func creationRereadsClippedPeerAfterRedraw(profile: String) async throws {
         let names = (1...32).map { "오디오 \($0)" }
         let rows = names.map { FakeMixer.Strip(name: $0, input: "입력 1", output: "스테레오 출력") }
@@ -1063,14 +1127,11 @@ struct Issue967AuxBusTests {
         f.select(24)
         f.simulateClippedRedraw(profile)
         let made = try await ensure(f, journal, ["track": "24", "bus": "7", "name": "Session Room", "level_db": "-6.0"])
-        let changed = profile.hasSuffix("_change")
-        if profile == "anchor_change" {
-            #expect(made["landing_failure"] as? String == "mixer_scroll_not_restored")
-            #expect(made["strip_count_after"] as? Int == 34)
-        }
-        if profile == "anchor" {
+        let changed = ["drawn_change", "exposed_change"].contains(profile)
+        if profile.hasPrefix("anchor") {
             let restored = try #require(made["mixer_scroll_restored"] as? Bool)
-            #expect(restored)
+            #expect(profile == "anchor" ? restored : !restored)
+            #expect(profile == "anchor_change" ? made["mixer_origin_after"] != nil : made["mixer_origin_after"] == nil)
         }
         let visits = f.pressed.filter { ["Audio", "Outputs"].contains($0) }
         #expect(visits == (changed ? ["Audio", "Outputs"] : ["Audio", "Outputs", "Audio", "Outputs"]))
@@ -1099,6 +1160,19 @@ struct Issue967AuxBusTests {
             }
             #expect(f.selection == [24])
         }
+    }
+
+    @Test func approvedAllocationDistinguishesStockSkipsFromMissingSideChainEvidence() {
+        let stock = ["Channel EQ", "Gain", "ChromaVerb"]
+        let clear = AccessibilityChannel.approvedBusHasNoSideChainConsumer
+        let stockOnly = clear((nil, stock, false, 3))
+        let consumer = clear(("Compressor", stock, false, 3))
+        let unknown = clear((nil, stock + ["Compressor unread"], false, 3))
+        let interrupted = clear((nil, stock, true, 3))
+        #expect(stockOnly)
+        #expect(!consumer)
+        #expect(!unknown)
+        #expect(!interrupted)
     }
 
     @Test func removalDoesNotOpenNinetySixGainEditors() async throws {
@@ -2188,6 +2262,15 @@ struct Issue291SideChainTests {
         #expect(!f.editorIsOpen)
     }
 
+    @Test func sideChainReopensTheRedrawnSelectorOnTheSameInsert() async throws {
+        let f = FakeMixer()
+        f.redrawSideSelector = true
+        let result = try await run(f, ["source": "input:1", "expected_current": "none"])
+        #expect(result["state"] as? String == "A")
+        #expect((result["after"] as? [String: Any])?["kind"] as? String == "input")
+        #expect(!f.editorIsOpen)
+    }
+
     @Test func aConsumedOpenDoesNotAuthorizeARetryOnAReplacementStrip() async throws {
         let f = FakeMixer()
         f.replaceInsertOnOpen = true
@@ -2259,6 +2342,19 @@ struct Issue291SideChainTests {
         f.firstOpenDoesNothing = true
         #expect(try await run(f, ["source": "bus:7"])["state"] as? String == "A")
         #expect(try await run(f, ["plugin_name": "Limiter", "source": "none"])["error"] as? String == "target_plugin_mismatch")
+    }
+
+    /// #291, 13.0.1, 2026-12-28: after a named track was chosen the pop-up said "Internal" for a while, then its new source.
+    @Test func aCaptionThatCameLateNamesTheCheckedEntry() {
+        let title = "오디오 1 (Audio 1)  (오디오 1)"
+        for caption in [title, "오디오 1", "Audio 1", "오디오 1 (Audio 1)", "오디오…"] {
+            #expect(SideChainSource.caption(caption, names: title), "\(caption)")
+        }
+        for caption in ["", "Internal", "오디오", "오디오 10", "Audio", "…", "(Audio 1"] {
+            #expect(!SideChainSource.caption(caption, names: title), "\(caption)")
+        }
+        #expect(!SideChainSource.caption("Vox 1", names: "Vox 10 (Audio 10)"))
+        #expect(SideChainSource.caption("Vox (dry)", names: "Vox (dry) (Audio 3)"))
     }
 
     @Test func titlesAreReadAsLogicWritesThem() {

@@ -50,7 +50,24 @@ extension AccessibilityChannel {
         func slot(_ result: RegionEnumerationResult) -> [(item: AXUIElement, info: RegionInfo)] {
             result.regions.filter { $0.info.trackIndex == track && $0.info.startBar == startBar }
         }
-        guard case .success(let before) = enumerateRegionItems(runtime: runtime) else {
+        // AXHelp during enumeration can end an existing inline edit (#1079).
+        guard let app = AXLogicProElements.appRoot(runtime: runtime),
+              let window: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax) else {
+            return refused(.readbackUnavailable, "The project window could not be verified.")
+        }
+        func focusAllowsRename() -> Bool {
+            let focus = projectFocus(app, runtime: runtime, target: window)
+            guard let current: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax),
+                  CFEqual(window, current) else { return false }
+            if case .failed = focus { return false }
+            guard case .element(let field) = focus else { return true }
+            guard let role = AXHelpers.getRole(field, runtime: runtime.ax), !role.isEmpty else { return false }
+            return role != kAXTextFieldRole
+        }
+        guard focusAllowsRename() else {
+            return refused(.unsupportedState, "A text editor is active or focus could not be verified.")
+        }
+        guard case .success(let before) = enumerateRegionItems(runtime: runtime, in: window) else {
             return refused(.readbackUnavailable, "The arrange regions could not be read; nothing was renamed.")
         }
         let occupants = slot(before)
@@ -99,45 +116,72 @@ extension AccessibilityChannel {
         }
 
         guard let field = AXHelpers.getChildren(target.item, runtime: runtime.ax)
-                .first(where: { AXHelpers.getRole($0, runtime: runtime.ax) == kAXTextFieldRole }),
-              let app = AXLogicProElements.appRoot(runtime: runtime) else {
+                .first(where: { AXHelpers.getRole($0, runtime: runtime.ax) == kAXTextFieldRole }) else {
             return refused(.elementNotFound, "The region's name field was not found; nothing was renamed.")
-        }
-        // An editor already open before the press could be another region's; refuse rather than type into it.
-        if let prior: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
-           AXHelpers.getRole(prior, runtime: runtime.ax) == kAXTextFieldRole {
-            return refused(.unsupportedState, "A text field is already being edited in Logic; nothing was renamed.")
         }
         if Task.isCancelled {
             return refused(.cancelled, "Cancelled before the name editor was opened; nothing was renamed.")
         }
-        // The editor decides, not the answer (#1991); one that opened is closed on every way out below.
+        guard focusAllowsRename() else {
+            return refused(.unsupportedState, "Focus changed or could not be verified before opening the editor.")
+        }
         Press.once(field, runtime: runtime.ax)
         await settle()
-        // The editor must be open on THIS region's name before anything is typed into it.
         guard let editor: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
-              AXHelpers.getRole(editor, runtime: runtime.ax) == kAXTextFieldRole,
-              (AXHelpers.getValue(editor, runtime: runtime.ax) as? String).map({ $0.utf8.elementsEqual(expected.utf8) }) == true,
-              AXHelpers.isAttributeSettable(editor, kAXValueAttribute, runtime: runtime.ax) == true else {
-            return refused(.axWriteFailed,
-                "Logic did not open an editable name field holding '\(expected)'; nothing was renamed.",
-                ["editor_closed": await closeEditor(app, runtime: runtime)])
+              AXHelpers.getRole(editor, runtime: runtime.ax) == kAXTextFieldRole else {
+            return refused(.axWriteFailed, "Logic did not open a name editor.")
+        }
+        func ownsEditor() -> Bool {
+            guard let current: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax),
+                  CFEqual(current, window), rect(target.item) == targetFrame,
+                  regionSelectionFlag(target.item, runtime: runtime.ax) == true,
+                  let parent: AXUIElement = AXHelpers.getAttribute(editor, kAXParentAttribute, runtime: runtime.ax),
+                  let focus: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+                  CFEqual(focus, editor) else { return false }
+            if CFEqual(parent, target.item) || CFEqual(parent, field) { return true }
+            // A window-level inline field must start inside this region alone.
+            guard CFEqual(parent, window), let box = rect(editor), !box.isEmpty else { return false }
+            let anchor = CGPoint(x: box.minX + 1, y: box.midY)
+            guard targetFrame.contains(anchor) else { return false }
+            for other in before.regions where !CFEqual(other.item, target.item) {
+                guard let frame = rect(other.item), !frame.isEmpty, !frame.contains(anchor) else { return false }
+            }
+            return true
+        }
+        func closeOwnedEditor() async -> Bool {
+            guard ownsEditor() else { return false }
+            _ = AXHelpers.performAction(editor, kAXCancelAction, runtime: runtime.ax)
+            await settle()
+            switch projectFocus(app, runtime: runtime, target: window) {
+            case .element(let after): return !CFEqual(after, editor)
+            case .missing, .absent: return true
+            case .failed: return false
+            }
+        }
+        guard (AXHelpers.getValue(editor, runtime: runtime.ax) as? String).map({ $0.utf8.elementsEqual(expected.utf8) }) == true,
+              AXHelpers.isAttributeSettable(editor, kAXValueAttribute, runtime: runtime.ax) == true,
+              ownsEditor() else {
+            return refused(.axWriteFailed, "The focused editor was not verified for this region and name.",
+                ["editor_closed": await closeOwnedEditor()])
         }
         if Task.isCancelled {
             return refused(.cancelled, "Cancelled before the name was written; nothing was renamed.",
-                ["editor_closed": await closeEditor(app, runtime: runtime)])
+                ["editor_closed": await closeOwnedEditor()])
         }
         _ = AXHelpers.setAttribute(editor, kAXValueAttribute, name as CFString, runtime: runtime.ax)
-        if Task.isCancelled {
-            return refused(.cancelled, "Cancelled before the name was committed; nothing was renamed.",
-                ["editor_closed": await closeEditor(app, runtime: runtime)])
+        guard !Task.isCancelled,
+              (AXHelpers.getValue(editor, runtime: runtime.ax) as? String).map({ $0.utf8.elementsEqual(name.utf8) }) == true,
+              ownsEditor() else {
+            let closed = await closeOwnedEditor()
+            return .success(unverifiedEdit1588(reason: .readbackUnavailable,
+                extras: base.merging(["editor_closed": closed, "write_attempted": true, "safe_to_retry": false]) { _, new in new }))
         }
         _ = AXHelpers.performAction(editor, kAXConfirmAction, runtime: runtime.ax)
         await settle()
 
         // Independent readback: a fresh enumeration, the region's own AXDescription.
-        guard case .success(let after) = enumerateRegionItems(runtime: runtime) else {
-            return .success(HonestContract.encodeStateB(
+        guard focusAllowsRename(), case .success(let after) = enumerateRegionItems(runtime: runtime, in: window) else {
+            return .success(unverifiedEdit1588(
                 reason: .readbackUnavailable,
                 extras: base.merging(["via": "ax_inline_editor", "write_attempted": true, "safe_to_retry": false]) { _, new in new }
             ))
@@ -148,12 +192,12 @@ extension AccessibilityChannel {
         let same = after.regions.first { CFEqual($0.item, target.item) }
         let observed = (landed.count == 1 && same.map({ CFEqual($0.item, landed[0].item) }) == true)
             ? same?.info.name : nil
-        if let observed, observed.utf8.elementsEqual(name.utf8) {
+        if !Task.isCancelled, let observed, observed.utf8.elementsEqual(name.utf8) {
             return .success(HonestContract.encodeStateA(
                 extras: base.merging(["observed": observed, "via": "ax_inline_editor", "write_attempted": true]) { _, new in new }
             ))
         }
-        return .success(HonestContract.encodeStateB(
+        return .success(unverifiedEdit1588(
             reason: observed == nil ? .readbackUnavailable : .readbackMismatch,
             extras: base.merging([
                 "observed": observed as Any? ?? NSNull(),
@@ -162,16 +206,5 @@ extension AccessibilityChannel {
                 "via": "ax_inline_editor", "write_attempted": true, "safe_to_retry": false,
             ]) { _, new in new }
         ))
-    }
-
-    /// Cancel an inline editor this request opened (AXCancel = Escape on that field) and report
-    /// whether focus left the text field.
-    private static func closeEditor(_ app: AXUIElement, runtime: AXLogicProElements.Runtime) async -> Bool {
-        guard let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
-              AXHelpers.getRole(focused, runtime: runtime.ax) == kAXTextFieldRole else { return true }
-        _ = AXHelpers.performAction(focused, kAXCancelAction, runtime: runtime.ax)
-        try? await Task.sleep(nanoseconds: 200_000_000)
-        guard let after: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax) else { return true }
-        return AXHelpers.getRole(after, runtime: runtime.ax) != kAXTextFieldRole
     }
 }

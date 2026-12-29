@@ -53,6 +53,8 @@ def matches(text, key):
     if not text:
         return False
     mode, names = label(key)
+    text = text.replace("\xa0", " ")
+    names = [name.replace("\xa0", " ") for name in names]
     if mode == "contains":
         return any(name.casefold() in text.casefold() for name in names)
     if mode == "exact_strict":
@@ -197,10 +199,16 @@ def control_bar_boxes(ax, window, *, transport=False):
                     or not matches(ax.value(bar, "AXDescription"), "controlBarGroupLabel")):
                 continue
             children = ax.children(bar)
-            for group in [bar] + [c for c in children if ax.value(c, "AXRole") == "AXGroup"]:
-                boxes = [e for e in ax.children(group) if ax.value(e, "AXRole") == "AXCheckBox"]
-                if any(ax.value(e, "AXIdentifier") == "controlBar/playButton"
-                       or matches(ax.value(e, "AXDescription"), "transportPlayControl") for e in boxes):
+            groups = [[e for e in ax.children(group) if ax.value(e, "AXRole") == "AXCheckBox"]
+                      for group in [bar] + [c for c in children if ax.value(c, "AXRole") == "AXGroup"]]
+
+            def plays(boxes):
+                return any(ax.value(e, "AXIdentifier") == "controlBar/playButton"
+                           or matches(ax.value(e, "AXDescription"), "transportPlayControl") for e in boxes)
+            # 13.0.1 gives every control of the bar a group of its own: then all of them belong to the transport (12-29).
+            alone = all(len(boxes) <= 1 for boxes in groups[1:]) and any(plays(boxes) for boxes in groups[1:])
+            for boxes in groups:
+                if alone or plays(boxes):
                     for e in boxes:
                         if e not in controls:
                             controls.append(e)

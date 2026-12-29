@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np, soundfile as sf
 from Scripts.score_rebuild import exchange, locales, logic, proof, unattended as u
 from Scripts.score_rebuild.storage import Refuse, private_dir, read_json, require
-import edits, renders
+import edits, owner_away, renders
 
 
 PORTS = ('testMIDIPortManagerProductionRuntimeSmoke', 'testMIDIEngineProductionRuntimeStartStopSmoke', 'testCGEventProductionRuntimeSmoke')
@@ -28,6 +28,7 @@ def unit_tests_may_run():
 
 def session(build, work=None):
     """One attempt in the build's Host folder; work(session, ...) replaces the building of the project."""
+    owner_away.apply()
     folder = private_dir(private_dir(private_dir(build / 'Host') / 'arrangement') / str(time.time_ns())); before = u._work
     try:
         if work:u._work = work
@@ -36,7 +37,9 @@ def session(build, work=None):
             try:u.one_session(build, 'arrangement', folder.name); break
             except Refuse as e:
                 if str(e) != 'live_lane_busy' or time.monotonic() > end:raise
-                print('live lane busy, once more', flush=True); time.sleep(4)
+                from Scripts.verify.live import exclusive
+                print('live lane busy, once more:', [str(x.get('args'))[:160] for x in exclusive.competing_now().get('value') or []][:3], flush=True)
+                time.sleep(4)
     finally:u._work = before
     return folder
 
@@ -70,22 +73,39 @@ end tell'''
 def restart():
     """Quit Logic, which has no document open, and start it again."""
     from AppKit import NSRunningApplication
-    running = lambda: list(NSRunningApplication.runningApplicationsWithBundleIdentifier_('com.apple.logic10')); old = running()[0].processIdentifier()
+    from Foundation import NSDate, NSRunLoop
+
+    def running():
+        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.1))
+        return list(NSRunningApplication.runningApplicationsWithBundleIdentifier_('com.apple.logic10'))
+
+    def answered(end, why):
+        # The launch services can have no answer about a running Logic for a moment (LB-230), so an empty list proves nothing.
+        while not (found := running()):require(time.monotonic() < end, why); time.sleep(.5)
+        return found[0]
+
+    def alive(pid):
+        try:os.kill(pid, 0)
+        except ProcessLookupError:return False
+        return True
+
+    old = answered(time.monotonic() + 20, 'logic_not_running').processIdentifier()
     subprocess.run(['osascript', '-e', 'tell application "Logic Pro" to quit'], timeout=30, check=True); end = time.monotonic() + 60
-    while running():require(time.monotonic() < end, 'logic_did_not_quit'); time.sleep(1)
+    while alive(old):require(time.monotonic() < end, 'logic_did_not_quit'); time.sleep(1)
     time.sleep(3); subprocess.run(['open', '-a', 'Logic Pro'], timeout=30, check=True); end = time.monotonic() + 90
-    while not (running() and running()[0].isFinishedLaunching()):require(time.monotonic() < end, 'logic_did_not_start'); time.sleep(1)
-    require(running()[0].processIdentifier() != old, 'same_logic'); end = time.monotonic() + 60; clear = 0
+    while not answered(end, 'logic_did_not_start').isFinishedLaunching():require(time.monotonic() < end, 'logic_did_not_start'); time.sleep(1)
+    pid = answered(end, 'logic_did_not_start').processIdentifier(); require(pid != old, 'same_logic'); end = time.monotonic() + 60; clear = 0
     while clear < 4:      # a fresh Logic opens its project chooser after a while: close that window, by its own button, and no other
         require(time.monotonic() < end, 'start_window_stays'); time.sleep(3)
         left = subprocess.run(['osascript', '-e', CHOOSER], capture_output=True, text=True, timeout=30, check=True).stdout.strip(); clear = clear + 1 if left == '0' else 0
+    return answered(time.monotonic() + 20, 'logic_did_not_start')
 
 
 def matrix(build, existing=None):
     """Capture the control on a separate, closed copy of the exact package that was heard."""
     from Scripts.score_project import populated
     from Scripts.score_bounces.revision import score_pair
-    from project_edits import Server
+    from project_edits import Server, saved_mix
     normal = again(existing) if existing else u._work
 
     def work(s, folder, kind, score, path, hashes):
@@ -101,9 +121,11 @@ def matrix(build, existing=None):
         changes = populated.delete_notes(primary)
         server = Server(os.environ['LPM_SERVER'])
         try:
+            mix = saved_mix(server, package)
             result = server('offline_edit', source=str(package), destination=str(empty),
                             confirmed=True, edits=changes)
             require(result.get('success') is True, 'note_deletion_failed')
+            populated.check_empty_state(mix, saved_mix(server, empty))
         finally:
             server.close()
         silent = proof.package(empty, score, hashes)

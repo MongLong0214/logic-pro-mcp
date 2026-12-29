@@ -1,6 +1,54 @@
-/// Native definitions projected by Scripts/ui_flows.py alongside the router's ordered
-/// channels. The shipped binary never has to locate a writable copy of docs/.
+import Foundation
+
 enum UIFlow {
+    enum Rung: String, Decodable, Sendable {
+        case press = "AXPress"
+        case keyboard
+    }
+
+    struct Plan: Decodable, Equatable, Sendable {
+        let channels: [String: [String]]
+        let ladders: [String: [Rung]]
+    }
+
+    struct Registry: Decodable {
+        let server: Plan
+        let logic: [String: String]
+    }
+
+    // The executable may be distributed by itself. Accept a registry only when
+    // its complete routing section agrees with this binary, never arbitrary routes.
+    static let plan: Plan? = {
+        let decoder = JSONDecoder()
+        guard let shipped = try? decoder.decode(Plan.self, from: Data(embedded.utf8)) else { return nil }
+        var url = Bundle.main.url(forResource: "ui-flows", withExtension: "json")
+        #if DEBUG
+        let source = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("docs/ui-flows.json")
+        if url == nil && FileManager.default.fileExists(atPath: source.path) { url = source }
+        #endif
+        guard let url else { return shipped }
+        guard let bytes = try? Data(contentsOf: url),
+              let registry = try? decoder.decode(Registry.self, from: bytes),
+              registry.logic["measured_host"] == censusHost,
+              registry.server == shipped else { return nil }
+        return registry.server
+    }()
+
+    static let channels: [String: [ChannelID]] = {
+        guard let plan else { return [:] }
+        var routes: [String: [ChannelID]] = [:]
+        for (name, paths) in plan.channels {
+            let ids = paths.compactMap(ChannelID.init(rawValue:))
+            guard ids.count == paths.count else { return [:] }
+            routes[name] = ids
+        }
+        return routes
+    }()
+
+    static func rungs(_ key: String) -> [Rung] { plan?.ladders[key] ?? [] }
+
     struct Button: Sendable {
         let operation: OperationID
         let name: String

@@ -121,7 +121,8 @@ final class InputBusSagaAdapter: @unchecked Sendable {
             guard pair.strip.matches(original.strip),
                   let held = AccessibilityChannel.HeldSelectionAssociation(window: pair.track.window,
                     logic: runtime, expectedProject: nil, requiresProjectReference: false,
-                    allowsSelectedChildRailEntry: true) else { return false }
+                    allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
+                    retainedMixerSource: pair.strip) else { return false }
             proof = held
         }
         guard CFEqual(proof.window, pair.track.window), CFEqual(proof.window, pair.strip.window),
@@ -145,7 +146,7 @@ final class InputBusSagaAdapter: @unchecked Sendable {
                     runtime: runtime, readingTypeHelp: false, stoppingWhen: stop).states)
             let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: pair.strip.mixer, runtime: runtime.ax)
                 .flatMap { AccessibilityChannel.readChannelStrips(from: $0.strips, runtime: runtime,
-                    window: pair.strip.window, mixer: pair.strip.mixer, readingScalarHelp: false, stoppingWhen: stop) }
+                    window: pair.strip.window, mixer: pair.strip.mixer, readingScalarHelp: false, batchingRouting: true, stoppingWhen: stop) }
             return (tracks, strips)
         }
         guard let tracks = fields.0, let strips = fields.1, permitted(),
@@ -266,7 +267,7 @@ final class InputBusSagaAdapter: @unchecked Sendable {
                 if captured.strip.currentIndex(runtime: captured.track.runtime) == nil {
                     // A Track intent addresses this exact original header, not the retired mix_ ref.
                     let renewal = await AccessibilityChannel.renewSourceThroughOriginalHeader(captured,
-                        original: captured.strip, runtime: captured.track.runtime)
+                        original: captured.strip, runtime: captured.track.runtime, observingPeerHeaders: [])
                     guard let source = renewal.source, source.permits(runtime: captured.track.runtime) else {
                         Log.info("Input Saga source renewal unavailable: restoration=\(renewal.effects.restoration),reason=\(renewal.effects.reason ?? "none")", subsystem: "saga")
                         return nil
@@ -284,7 +285,8 @@ final class InputBusSagaAdapter: @unchecked Sendable {
             let reading = await AXMixerStripBinding.$current.withValue(held.strip) {
                 await AXMixerStripBinding.$outputAssociation.withValue(held) {
                     await AccessibilityChannel.getInputBusObservation(runtime: held.track.runtime,
-                        requiringOriginalInputControl: self.capture == nil ? nil : self.readControl)
+                        requiringOriginalInputControl: self.capture == nil ? nil : self.readControl,
+                        readingOriginalScope: self.readRenewal?.observation ?? self.footprintProof)
                 }
             }
             let current = reading.inputRenewal?.pair ?? held

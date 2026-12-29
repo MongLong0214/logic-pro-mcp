@@ -114,6 +114,8 @@ protocol TrackStackSurface {
     func toggleDisclosure(row: Int, restoring original: [TrackStackRow]?) -> Bool
     /// Make exactly these visible rows the selection, through the Mixer.
     func select(rows: [Int]) -> Bool
+    /// The rail still has exactly these rows and exactly `selected` of them is selected.
+    func holds(_ rows: [TrackStackRow], selected: [Int]) -> Bool
     func pressCreateTrackStack() -> Bool
     /// The Create Track Stack sheet: choose the kind and confirm it reads chosen.
     func chooseInSheet(_ kind: TrackStackKind) -> Bool
@@ -127,6 +129,11 @@ protocol TrackStackSurface {
 
 extension TrackStackSurface {
     func completePopulation(_ rows: [TrackStackRow]) -> Bool { populationFailure(rows) == nil }
+
+    func holds(_ rows: [TrackStackRow], selected: [Int]) -> Bool {
+        guard let now = self.rows(), now.elementsEqual(rows, by: { $0.stillBound(to: $1) }) else { return false }
+        return now.indices.allSatisfy { now[$0].selected == selected.contains($0) }
+    }
 }
 
 /// A stack's main track and its direct members, in track order.
@@ -684,13 +691,10 @@ enum TrackStackEngine {
             return stateC(.readbackMismatch, reason: "track_order_changed", hint: "The original track list changed before selection.",
                           action: action, written: false)
         }
-        func stillSelected() -> Bool {
-            guard let now = surface.rows(), now.elementsEqual(initial, by: { $0.stillBound(to: $1) }) else { return false }
-            return now.indices.allSatisfy { now[$0].selected == rows.contains($0) }
-        }
         func restoreSelection() {
             let original = initial.indices.filter { initial[$0].selected == true }
-            guard !original.isEmpty, initial.allSatisfy({ $0.selected != nil }), stillSelected() else { return }
+            guard !original.isEmpty, initial.allSatisfy({ $0.selected != nil }),
+                  surface.holds(initial, selected: rows) else { return }
             _ = surface.select(rows: original)
         }
         guard surface.completePopulation(initial), surface.select(rows: rows) else {
@@ -712,7 +716,8 @@ enum TrackStackEngine {
                           hint: "Track > Create Track Stack… did not open its sheet; nothing was created.",
                           action: action, written: true, residual: residualRows(surface))
         }
-        guard surface.chooseInSheet(kind), stillSelected(), surface.completePopulation(initial), surface.pressSheetCreate() else {
+        // The population was complete right before the sheet, which is modal for this window.
+        guard surface.chooseInSheet(kind), surface.holds(initial, selected: rows), surface.pressSheetCreate() else {
             _ = surface.pressSheetCancel()
             let closed = surface.wait(2) { !surface.sheetIsOpen() }
             if closed { restoreSelection() }
@@ -828,6 +833,10 @@ enum TrackStackEngine {
         }
         checks.report(into: &body)
         guard checks.failed.isEmpty else {
+            let fields = Dictionary(grouping: checks.failed, by: { $0["field"] ?? "" })
+            Log.info("Created stack differs: " + fields.sorted { $0.key < $1.key }.prefix(6).map { field, rows in
+                "\(field) x\(rows.count) \(rows[0]["before"]?.prefix(60) ?? "") -> \(rows[0]["after"]?.prefix(60) ?? "")"
+            }.joined(separator: "; "), subsystem: "ax")
             return stateC(.readbackMismatch, reason: "created_stack_mismatch",
                           hint: "The created stack differs from the requested result. See failed_checks.",
                           action: action, written: true, residual: after.json, extras: body)
@@ -1136,6 +1145,20 @@ struct AXTrackStackSurface: TrackStackSurface {
         return out
     }
 
+    /// While Logic shows a sheet every Accessibility answer takes 6 ms instead of 0.03 (13.0.1, 30 tracks): a whole
+    /// reading of the rail then costs a second per track. The elements and their selection are what can have changed.
+    func holds(_ rows: [TrackStackRow], selected: [Int]) -> Bool {
+        let held = rows.compactMap { $0.binding?.header }
+        guard window() != nil, held.count == rows.count, let first = held.first,
+              let rail: AXUIElement = AXHelpers.getAttribute(first, kAXParentAttribute as String, runtime: ax),
+              case .success(let children) = AXHelpers.childrenResult(rail, runtime: ax) else { return false }
+        let live = children.filter { child in
+            held.contains { CFEqual($0, child) } || [nil, kAXLayoutItemRole as String].contains(AXHelpers.getRole(child, runtime: ax))
+        }
+        return live.elementsEqual(held, by: { CFEqual($0, $1) })
+            && held.indices.allSatisfy { AXValueExtractors.extractSelectedState(held[$0], runtime: ax) == selected.contains($0) }
+    }
+
     private static let createdFolders = TrackFolderReceipts()
     var folders: TrackFolderReceipts { Self.createdFolders }
 
@@ -1152,10 +1175,18 @@ struct AXTrackStackSurface: TrackStackSurface {
 
     func routes(for rail: [TrackStackRow], range: Range<Int>) -> [AuxBus.Strip]? {
         guard let mixer = mixerStrips(matching: rail) else { return nil }
-        let routes = mixer.strips[range].map { AccessibilityChannel.routing(of: $0, runtime: ax) }
+        let routes = mixer.strips[range].map { Self.drawn(AccessibilityChannel.routing(of: $0, runtime: ax)) }
         guard let fresh = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer.mixer, runtime: ax),
               fresh.strips.elementsEqual(mixer.strips, by: { CFEqual($0, $1) }) else { return nil }
         return routes
+    }
+
+    /// A strip that Logic has not drawn yet, as after a sort, says "output" there (LB-204). That is no destination.
+    static func drawn(_ route: AuxBus.Strip) -> AuxBus.Strip {
+        guard case .destination(let label) = route.output, AccessibilityChannel.isGenericOutputCaption(label) else { return route }
+        var undrawn = route
+        undrawn.output = .unreadable
+        return undrawn
     }
 
     static func permitsStripNameMismatch(
@@ -1331,6 +1362,8 @@ extension AccessibilityChannel {
             }
         }
 
+        var restored: Bool { !fields.isEmpty && fields.values.allSatisfy { $0 } }
+
         func reporting(_ result: ChannelResult) -> ChannelResult {
             fields.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(fields, into: result)
         }
@@ -1338,7 +1371,7 @@ extension AccessibilityChannel {
 
     /// The Tracks presentation omits Mixer-only receivers. Borrow #967's
     /// complete presentation on each side of the one host Create action.
-    private static func stackDrawing(_ runtime: AXLogicProElements.Runtime, owner: AXUIElement,
+    static func stackDrawing(_ runtime: AXLogicProElements.Runtime, owner: AXUIElement,
                                      restoration: inout StackRestoration) async -> AuxBus.Drawing? {
         var drawing: AuxBus.Drawing?
         let result = await WholeMixer.withView(runtime: runtime, timing: .live,
@@ -1352,6 +1385,18 @@ extension AccessibilityChannel {
             })
         restoration.record(result)
         return drawing
+    }
+
+    static func commonStackOutput(rows: [TrackStackRow], indices: [Int], routes: [AuxBus.Strip]) -> OutputAssignment? {
+        var common: OutputAssignment?
+        for i in indices {
+            guard rows.indices.contains(i) else { return nil }
+            let matches = routes.filter { $0.name == rows[i].name }
+            guard matches.count == 1, let output = matches.first?.outputAssignment, output != .noOutput,
+                  common == nil || common == output else { return nil }
+            common = output
+        }
+        return common
     }
 
     static func stackReceiver(before: [AuxBus.Strip], after: [AuxBus.Strip], bus: Int,
@@ -1395,7 +1440,10 @@ extension AccessibilityChannel {
 
     /// `track.stack`: params `action` (read | create | flatten), `kind`, `indices` (comma-separated),
     /// `stack_index`.
-    static func trackStack(params: [String: String], runtime: AXLogicProElements.Runtime) async -> ChannelResult {
+    static func trackStack(params: [String: String], runtime: AXLogicProElements.Runtime,
+                           approvedRows: [TrackStackRow]? = nil,
+                           priorMixer: AuxBus.Drawing? = nil,
+                           verifiedMixer: (@Sendable (AuxBus.Drawing) -> Void)? = nil) async -> ChannelResult {
         var surface = AXTrackStackSurface(runtime: runtime)
         let action = params["action"] ?? ""
         if case .found(let owner) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
@@ -1431,12 +1479,23 @@ extension AccessibilityChannel {
                 }
                 held = rows
                 before = await stackDrawing(runtime, owner: owner, restoration: &restoration)
+                if approvedRows != nil {
+                    guard let before, restoration.restored, before.routes.allSatisfy({ $0.complete }),
+                          priorMixer.map({ before.routes == $0.routes && before.follows($0) }) ?? true,
+                          commonStackOutput(rows: rows, indices: indices, routes: before.routes) != nil else {
+                        return restoration.reporting(TrackStackEngine.stateC(.readbackUnavailable, reason: "receiver_census",
+                            hint: "Cannot establish exclusive receiver ownership.", action: action, written: false))
+                    }
+                }
             } else {
                 held = nil
                 before = nil
             }
             let creating = AXTrackStackSurface(runtime: runtime, watch: watch, project: surface.project)
-            let result = TrackStackEngine.create(creating, kind: kind, indices: indices, held: held)
+            if let approvedRows, let held, !held.elementsEqual(approvedRows, by: { $0.stillBound(to: $1) }) {
+                return restoration.reporting(TrackStackEngine.failureResult(.railUnreadable, action: action, written: false, surface: surface))
+            }
+            let result = TrackStackEngine.create(creating, kind: kind, indices: indices, held: approvedRows ?? held)
             guard watch.additions()?.isEmpty == true else {
                 let failure = result.isSuccess ? TrackStackEngine.stateC(.readbackUnavailable,
                     reason: "sheet_state_changed", hint: "Could not confirm the final sheet state.",
@@ -1466,6 +1525,9 @@ extension AccessibilityChannel {
                 return restoration.reporting(mismatch)
             }
             guard after.follows(before, inserted: index) else { return unverified("Mixer elements remapped") }
+            if restoration.restored, body["track_routes_verified"] as? Bool == true {
+                verifiedMixer?(after)
+            }
             // A multi-source return is not a disposable single-source Aux.
             let created: [String: Any] = ["strip_index": index, "bus": bus, "name": name, "creator": "track.stack"]
             return restoration.reporting(mergingInventoryExtras(["created_aux": created, "aux_removal_authorized": false], into: result))

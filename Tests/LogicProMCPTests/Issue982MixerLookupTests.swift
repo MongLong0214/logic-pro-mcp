@@ -66,7 +66,8 @@ extension Issue982UnreadChildrenTests {
 
     /// Logic 13's hidden Mixer is an observed negative result. The default read-only inventory
     /// must not descend an unrelated deep track tree before returning that result.
-    @Test func logic13InventoryBoundsAHiddenMixerLookup() {
+    @Test(arguments: ["13.0", "13.0.1", "13.1"])
+    func logic13InventoryBoundsAHiddenMixerLookup(_ version: String) {
         let f = Self.fixture(.logic123, mixerShowing: false)
         let existing = f.builder.makeAXRuntime().children(f.window)
         let branch = (0...4).map { f.builder.element(9860 + $0) }
@@ -88,7 +89,7 @@ extension Issue982UnreadChildrenTests {
             setAttributeHandler: nil,
             performActionHandler: nil
         )
-        let runtime = Self.runtime(observingLogicVersion: "13.0", from: base)
+        let runtime = Self.runtime(observingLogicVersion: version, from: base)
 
         #expect(AccessibilityChannel.mixerWithoutRevealForInventory(
             runtime: runtime, revealRequested: false) == nil)

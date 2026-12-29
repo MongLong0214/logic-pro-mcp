@@ -226,6 +226,11 @@ class PublicEvidenceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             q.release_notes(self.summary, self.root)
 
+    def test_release_claims_include_plain_ids_alongside_formatted_commands(self):
+        (self.root / "CHANGELOG.md").write_text("## [3.24.0-rc.1]\n- Fixed `tracks.mute` and tracks.arm.\n")
+        with patch.object(q, "registry_ops", return_value=set(self.gate)):
+            self.assertEqual(q.declared_claims(self.version, self.root), {"tracks.mute", "tracks.arm"})
+
     def test_release_notes_require_mappings_without_environment_claims(self):
         with patch.object(q, "registry_ops", return_value=set(self.gate)):
             self.assertEqual(q.declared_claims(self.version, self.root), {"tracks.mute", "tracks.solo"})
@@ -247,7 +252,9 @@ class PublicEvidenceTests(unittest.TestCase):
         self.verify()
         self.assertNotIn("tracks.arm", self.summary["exercised"])
         self.assertEqual(self.summary["locale_exceptions"]["ko-KR"], {"tracks.arm": "recipe_refused"})
-        for change in [dict(logic_version=f"{LOGIC['version']} ({int(LOGIC['build']) + 1})"), dict(source_commit="f"*40), dict(locale="en-US"),
+        prefix, _, patch_number = LOGIC["build"].rpartition(".")
+        other_build = ".".join(filter(None, (prefix, str(int(patch_number) + 1))))
+        for change in [dict(logic_version=f"{LOGIC['version']} ({other_build})"), dict(source_commit="f"*40), dict(locale="en-US"),
                        dict(evidence_sha256="0"*64), dict(cycles={}), dict(raw="/Users/private"),
                        dict(verdicts={"tracks.mute": "exercised"}), dict(release_version="v3.23.0")]:
             with patch.dict(self.ko, change), self.assertRaises(ValueError):

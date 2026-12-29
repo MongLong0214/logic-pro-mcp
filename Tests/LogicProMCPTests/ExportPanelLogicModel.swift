@@ -24,21 +24,12 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     var unsaved = false
 
     // What goes wrong.
-    var folderSheetOpens = true
-    /// The folder sheet opens without the keyboard focus.
-    var focusStaysAway = false
-    var pathOnDeactivation: String?
-    var deactivatesBeforePath = false
-    private var foregroundReads = 0
-    var backgroundDuringSheet = false
-    var changeEditorOnBlur = false, replaceSheetOnBlur = false
-    var editedPath: String?
-    private var currentEditor = ID.path
-    private var currentSheet = ID.sheet
-    private(set) var sheetCancels = 0
-    var folderSheetArrivesAt: String?
+    private var handles: [FileHandle] = []
+    var rejectFolderWrite = false
+    private(set) var token = ""
     var offersDepths = ["16비트", "24비트", "32비트 부동소수"]
     var ignoresDepth = false
+    var redrawDestinations = false
     var renderWritesNothing = false
     /// A closed menu goes on showing its items off until it was opened once.
     var itemsStale = false
@@ -84,11 +75,17 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     /// The render goes on whether or not anyone waits for it.
     func advance(_ time: TimeInterval) {
         clock += time
-        if backgroundDuringSheet && sheet != nil { sheet = "" }
+
         if let due = menuDue, clock >= due.at { (openMenu, menuDue) = (due.id, nil) }
         if open == .progress, clock >= renderEnds {
             if !renderWritesNothing {
-                for file in pendingFiles { Self.writePCM(file, seconds: writtenSeconds, rate: Int(Double(rate.dropLast(3))! * 1000), bits: Int(depth.prefix(2))!) }
+                for file in pendingFiles {
+                    Self.writePCM(file, seconds: writtenSeconds, rate: Int(Double(rate.dropLast(3))! * 1000), bits: Int(depth.prefix(2))!)
+                }
+            }
+            handles.removeAll()
+            if rememberedFolder.hasSuffix(token) {
+                rememberedFolder = (rememberedFolder as NSString).deletingLastPathComponent
             }
             open = .none
         }
@@ -98,39 +95,29 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     func closeAll() { (open, userPanel, whenPanelComes) = (.none, nil, nil) }
 
     /// Someone presses Cancel on Logic's progress window.
-    func cancelRender() { open = .none; pendingFiles = [] }
+    func cancelRender() {
+        handles.removeAll()
+        for path in pendingFiles { unlink(path) }
+        open = .none
+        pendingFiles = []
+    }
 
     var logic: ExportRun.Logic {
         .driving(ExportPanel(
-            runtime: runtime, key: { [self] key, title in title == (open == .stemPanel ? "열기" : "‘Same’ 바운스") && self.key(key) },
+            runtime: runtime, capturePID: getpid(), observeCapture: { [self] in token = $0.token },
             pause: { [self] in advance($0) }, now: { [self] in clock }
         ))
     }
-
-    private(set) var keys: [PanelKey] = []
-    private func key(_ key: PanelKey) -> Bool {
-        keys.append(key)
-        guard open == .savePanel || open == .stemPanel else { return false }
-        switch key {
-        case .goToFolder: if folderSheetOpens { sheet = "" }
-        case .confirm:
-            if let sheet { rememberedFolder = folderSheetArrivesAt ?? (sheet as NSString).standardizingPath }
-            (sheet, confirmOnAt) = (nil, clock + confirmPause)
-        }
-        return true
-    }
-
-    // MARK: Elements. 0 is the application.
 
     private enum ID {
         static let menuBar = 1, file = 2, bounceMenu = 3, bounceItem = 4, exportMenu = 5, stemItem = 6, openItem = 7, fileMenu = 8
         static let window = 100, close = 150
         static let userPanel = 190, userSplit = 191, userName = 192, userConfirm = 193, userCancel = 194, plugIn = 195, panel = 196
-        static let dialog = 200, table = 201, pcm = 202, mp3 = 203, group = 204, add = 205
+        static let dialog = 200, table = 201, pcm = 202, mp3 = 203, group = 204, add = 205, redrawnMP3 = 206
         static let type = 210, depth = 211, rate = 212, normalize = 213, perTrack = 214, labels = 220
         static let start = 230, end = 231, sliderStart = 232, sliderEnd = 233, text = 234, ok = 235, cancel = 236
         static let split = 300, name = 301, confirm = 302, cancelPanel = 303, browser = 304, list = 305
-        static let sheet = 310, path = 311, replacement = 312, cancelSheet = 313, editor = 314, progress = 320, items = 400, menus = 600, choices = 2000
+        static let newFolder = 316, sheet = 310, path = 311, replacement = 312, cancelSheet = 313, editor = 314, go = 315, progress = 320, items = 400, menus = 600, choices = 2000
     }
 
     private var ids: [Int: Int] = [:]
@@ -174,18 +161,18 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             switch open {
             case .none: return []
             case .bounce: return [ID.table, ID.group, ID.start, ID.end, ID.text, ID.normalize + 10, ID.normalize, ID.ok, ID.cancel]
-            case .savePanel, .stemPanel: return [ID.split] + (sheet == nil ? [] : [currentSheet])
+            case .savePanel, .stemPanel: return [ID.split] + (sheet == nil ? [] : [ID.sheet])
             case .progress: return [ID.progress]
             }
-        case ID.table: return [ID.pcm, ID.mp3]
+        case ID.table: return [ID.pcm, redrawDestinations && !mp3 ? ID.redrawnMP3 : ID.mp3]
         case ID.group: return [ID.type, ID.depth, ID.rate, ID.add]
         case ID.start: return [ID.sliderStart]
         case ID.end: return [ID.sliderEnd]
         case ID.split:
-            return [ID.browser, ID.confirm, ID.cancelPanel] + (open == .savePanel ? [ID.name] : [ID.perTrack])
+            return [ID.browser, ID.confirm, ID.cancelPanel] + (open == .savePanel ? [ID.name] : [ID.perTrack, ID.newFolder])
         case ID.browser: return [ID.list]
         case ID.list: return listed.indices.map { ID.items + $0 }
-        case ID.sheet, ID.replacement: return [currentEditor]
+        case ID.sheet, ID.replacement: return [ID.path, ID.go, ID.cancelSheet]
         case openMenu.map({ ID.menus + $0 }): return offered.indices.map { ID.choices + $0 }
         case openMenu: return [ID.menus + id]
         default: return []
@@ -202,8 +189,6 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         }
     }
     private var listed: [String] {
-        beforeProof?(self)
-        beforeProof = nil
         return ((try? FileManager.default.contentsOfDirectory(atPath: rememberedFolder)) ?? []).sorted().map { rememberedFolder + "/" + $0 }
     }
 
@@ -213,35 +198,27 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXMenuBarAttribute as String where id == 0: return e(ID.menuBar)
         case kAXWindowsAttribute as String where id == 0: return windows.map(e) as NSArray
         case kAXMainWindowAttribute as String where id == 0: return e(userPanel != nil ? ID.userPanel : filePanelIsOpen ? ID.panel : ID.window + front)
-        case kAXFocusedUIElementAttribute as String where id == 0:
-            if sheet != nil && focusStaysAway {
-                if changeEditorOnBlur { currentEditor = ID.editor; sheet = "" }
-                if let editedPath { sheet = editedPath }
-                if replaceSheetOnBlur { currentSheet = ID.replacement }
-            }
-            return e(sheet != nil && !focusStaysAway ? ID.path : ID.name)
         case kAXDocumentAttribute as String where projects.indices.contains(project):
             return URL(fileURLWithPath: projects[project], isDirectory: true).absoluteString
-        case kAXCancelButtonAttribute as String where id == ID.sheet && (changeEditorOnBlur || pathOnDeactivation != nil): return e(ID.cancelSheet)
+        case kAXCancelButtonAttribute as String where id == ID.sheet: return e(ID.cancelSheet)
+        case kAXDefaultButtonAttribute as String where id == ID.sheet: return e(ID.go)
+        case kAXSelectedChildrenAttribute as String where id == ID.list: return [e(ID.items)] as NSArray
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)
         case kAXEditedAttribute as String: return unsaved
         case kAXEnabledAttribute as String where id == ID.openItem: return open == .none
         case kAXEnabledAttribute as String where id == ID.bounceItem || id == ID.stemItem: return open == .none && !itemsStale
-        case kAXEnabledAttribute as String where id == ID.confirm: return clock >= confirmOnAt
+        case kAXEnabledAttribute as String where id == ID.confirm:
+            beforeProof?(self)
+            beforeProof = nil
+            return clock >= confirmOnAt
         case kAXSelectedAttribute as String where id == ID.file: return menuIsOpen
         case kAXFocusedAttribute as String where id == ID.path: return true
-        case kAXFrontmostAttribute as String where pathOnDeactivation != nil && sheet != nil:
-            foregroundReads += 1
-            if foregroundReads == 1 && !deactivatesBeforePath { return true }
-            sheet = pathOnDeactivation
-            return false
-        case kAXFrontmostAttribute as String where backgroundDuringSheet && sheet != nil: return false
         case kAXEnabledAttribute as String, kAXFrontmostAttribute as String: return true
         case kAXSubroleAttribute as String: 
             return [ID.dialog, ID.panel, ID.userPanel, ID.plugIn].contains(id) ? kAXDialogSubrole : nil
         case kAXModalAttribute as String: return id != ID.plugIn
         case kAXIdentifierAttribute as String:
-            return [ID.openItem: "openDocument:", ID.name: "saveAsNameTextField", ID.confirm: "OKButton", ID.cancelPanel: "CancelButton", ID.path: "PathTextField", ID.editor: "PathTextField", ID.sheet: "GoToWindow", ID.replacement: "GoToWindow",
+            return [ID.openItem: "openDocument:", ID.name: "saveAsNameTextField", ID.confirm: "OKButton", ID.cancelPanel: "CancelButton", ID.path: "PathTextField", ID.editor: "PathTextField", ID.newFolder: "NewFolderButton", ID.sheet: "NewFolder", ID.replacement: "GoToWindow",
                     ID.userName: "saveAsNameTextField", ID.userConfirm: "OKButton", ID.userCancel: "CancelButton",
                     ID.userPanel: userPanel?.identifier ?? "", ID.panel: open == .savePanel ? "save-panel" : "open-panel"][id]
         case kAXRoleAttribute as String: return role(id)
@@ -251,15 +228,18 @@ final class ExportPanelLogicModel: @unchecked Sendable {
                     ID.userPanel: userPanel?.title ?? "", ID.plugIn: "Studio Grand", ID.file: "파일", ID.bounceMenu: "바운스", ID.bounceItem: "프로젝트 또는 섹션…", ID.exportMenu: "내보내기",
                     ID.stemItem: "모든 트랙을 오디오 파일로…", ID.ok: "확인", ID.cancel: "취소", ID.add: "프로젝트에 추가"][id]
         case kAXDescriptionAttribute as String:
-            return [ID.pcm: "비압축", ID.mp3: "MP3", ID.start: "\t1\t1\t1\t1", ID.end: "\t2\t1\t1\t1"][id]
+            return [ID.pcm: "비압축", ID.mp3: "MP3", ID.redrawnMP3: "MP3", ID.start: "\t1\t1\t1\t1", ID.end: "\t2\t1\t1\t1"][id]
         case kAXTitleUIElementAttribute as String:
             return [ID.type, ID.depth, ID.rate].contains(id) ? e(id + 10) : nil
         case kAXPositionAttribute as String:
             return [ID.normalize: axPoint(100, 50), ID.normalize + 10: axPoint(20, 52), ID.text: axPoint(20, 90)][id]
         case kAXSizeAttribute as String: return axSize(60, 16)
+        case kAXURLAttribute as String where id == ID.items: return NSURL(fileURLWithPath: rememberedFolder)
         case kAXURLAttribute as String where id >= ID.items && id < ID.menus:
             let files = listed
             return files.indices.contains(id - ID.items) ? NSURL(fileURLWithPath: files[id - ID.items]) : nil
+        case kAXValueAttribute as String where id == ID.mp3 && redrawDestinations && !mp3: return nil
+        case kAXValueAttribute as String where id == ID.redrawnMP3: return 0
         case kAXValueAttribute as String:
             return [ID.type: fileType, ID.depth: depth, ID.rate: rate, ID.normalize: "끔", ID.perTrack: "트랙당 하나의 파일",
                     ID.type + 10: "파일 유형:", ID.depth + 10: "비트 심도:", ID.rate + 10: "샘플률:", ID.normalize + 10: "노멀라이즈:",
@@ -277,10 +257,10 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.openItem, ID.bounceMenu, ID.bounceItem, ID.exportMenu, ID.stemItem: return kAXMenuItemRole
         case ID.table: return kAXScrollAreaRole
         case ID.group, ID.start, ID.end: return kAXGroupRole
-        case ID.pcm, ID.mp3, ID.add: return kAXCheckBoxRole
+        case ID.pcm, ID.mp3, ID.redrawnMP3, ID.add: return kAXCheckBoxRole
         case ID.type, ID.depth, ID.rate, ID.normalize, ID.perTrack: return kAXPopUpButtonRole
         case ID.sliderStart, ID.sliderEnd: return kAXSliderRole
-        case ID.ok, ID.cancel, ID.cancelSheet, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
+        case ID.newFolder, ID.go, ID.ok, ID.cancel, ID.cancelSheet, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
         case ID.split, ID.browser, ID.userSplit: return kAXSplitGroupRole
         case ID.list: return kAXListRole
         case ID.sheet, ID.replacement: return kAXSheetRole
@@ -295,12 +275,11 @@ final class ExportPanelLogicModel: @unchecked Sendable {
 
     private func write(_ id: Int, _ attribute: String, _ value: CFTypeRef) -> Bool {
         switch id {
-        case ID.name where attribute == kAXSelectedTextAttribute as String && value as? String == "/":
-            if folderSheetOpens { sheet = "" }
         case ID.name:
             name = value as? String ?? ""
+            confirmOnAt = clock + confirmPause
             whenNamed?(self)
-        case ID.path: if attribute == kAXValueAttribute as String { sheet = value as? String }
+        case ID.path: if rejectFolderWrite { return false }; if attribute == kAXValueAttribute as String { sheet = value as? String }
         case ID.userName: userPanelPresses += 1
         case ID.window..<ID.close where attribute == kAXMainAttribute as String: front = id - ID.window
         default: return false
@@ -314,7 +293,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.file where action == kAXPressAction as String: (menuIsOpen, itemsStale) = (true, false)
         case ID.fileMenu where action == kAXCancelAction as String: menuIsOpen = false
         // Out of an open menu the panel comes, but takes neither its folder nor Cancel.
-        case ID.bounceItem where menuIsOpen, ID.stemItem where menuIsOpen: folderSheetOpens = false
+        case ID.bounceItem where menuIsOpen, ID.stemItem where menuIsOpen: return false
         case ID.bounceItem where open == .none:
             (open, menuPresses) = (.bounce, menuPresses + 1)
             panelComes()
@@ -325,7 +304,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             (open, name) = (folderPanelStaysAway ? .none : .savePanel, "Same")
             panelComes()
         case ID.cancelSheet:
-            sheetCancels += 1
+
             sheet = nil
         case ID.cancel, ID.cancelPanel: (open, sheet) = (.none, nil)
         case ID.userConfirm, ID.userCancel:
@@ -335,6 +314,13 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.add: addToProject.toggle()
         case ID.type, ID.depth, ID.rate:
             if menuDelay > 0 { menuDue = (clock + menuDelay, id) } else { openMenu = id }
+        case ID.path where action == kAXConfirmAction as String: return true // no effect (LB-131)
+        case ID.newFolder: sheet = ""
+        case ID.go where action == kAXPressAction as String:
+            guard let sheet, sheet == token else { return false }
+            rememberedFolder += "/" + sheet
+            try? FileManager.default.createDirectory(atPath: rememberedFolder, withIntermediateDirectories: false)
+            self.sheet = nil
         case ID.confirm:
             presses += 1
             whenPressed?(self)
@@ -343,6 +329,12 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             pendingFiles = open == .savePanel
                 ? [rememberedFolder + "/" + name + "." + ["WAVE": "wav", "AIFF": "aif", "CAF": "caf"][fileType]!]
                 : stems.map { rememberedFolder + "/" + $0 + ".wav" }
+            if !renderWritesNothing {
+                handles = pendingFiles.compactMap { path in
+                    guard FileManager.default.createFile(atPath: path, contents: Data([0])) else { return nil }
+                    return FileHandle(forWritingAtPath: path)
+                }
+            }
             (open, renderEnds) = (.progress, clock + renderTime)
         case (ID.choices)...:
             let item = offered[id - ID.choices]
@@ -380,6 +372,12 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             guard byte % sample == sample - 1 else { return 0 }
             return (byte / frame) % 100 < 50 ? 32 : 224
         })
-        try? data.write(to: URL(fileURLWithPath: path))
+        if let handle = FileHandle(forWritingAtPath: path) {
+            defer { try? handle.close() }
+            try? handle.truncate(atOffset: 0)
+            try? handle.write(contentsOf: data)
+        } else {
+            try? data.write(to: URL(fileURLWithPath: path))
+        }
     }
 }

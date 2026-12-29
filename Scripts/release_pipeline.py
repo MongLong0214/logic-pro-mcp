@@ -261,6 +261,7 @@ SERVER_CONFIG = "Sources/LogicProMCP/Server/ServerConfig.swift"
 
 # Whole lines, ignoring surrounding whitespace. README has published and candidate
 # forms, so capture the published wording and keep it verbatim.
+LISTING = "Sources/LogicProMCPListing/Listing.swift"
 DECLARATIONS = {
     "README.md": (
         r"\| Server version \| {v} \(`ServerConfig\.serverVersion`\)(?:, not yet published)? \|",
@@ -282,7 +283,7 @@ DECLARATIONS = {
         'curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v{v}/Scripts/install.sh -o install.sh',
         '# inspect install.sh, then copy the archive pin from the v{v} release:',
     ),
-    "Sources/LogicProMCPListing/Listing.swift": (
+    LISTING: (
         '"version": "{v}"',
         '"lastModified": "{date}T00:00:00Z",',
     ),
@@ -360,6 +361,12 @@ def changelog_cut(text, version, date):
     entries = "\n".join(line for line in body.strip().splitlines() if not PLACEHOLDER.match(line)).strip()
     if not any(re.match(r"^[-*] ", line) for line in entries.splitlines()):
         raise Stop("failed", "unreleased-empty: nothing under ## [Unreleased] to release")
+    lines = entries.splitlines()
+    lacking = release_notes.verification_problems("Unreleased", lines)
+    if lacking:
+        raise Stop("failed", "; ".join(lacking))
+    headers = [line for line in lines if line.startswith(("Verified on: ", "Not verified: "))]
+    entries = "\n".join(headers) + "\n\n" + "\n".join(line for line in lines if line not in headers).strip()
     if not rest.startswith("---"):
         rest = "---\n\n" + rest
     placeholder = f"- No caller-facing changes have landed after the v{version} source candidate."
@@ -383,7 +390,15 @@ def apply_cut(root, ctx, old, old_date):
         if path == "CHANGELOG.md":
             new = changelog_cut(text, ctx.ver, ctx.date)
         else:
-            new = update_declarations(path, text, before, after)
+            source = before
+            # The generated listing can lag one release. Require its version and
+            # every resource stamp to agree with that same dated section.
+            if path == LISTING and f'"version": "{old}"' not in text:
+                releases = release_notes.sections((root / "CHANGELOG.md").read_text())
+                if len(releases) >= 2 and releases[0][0] == old:
+                    number, date, _ = releases[1]
+                    source = dict(v=number, date=date)
+            new = update_declarations(path, text, source, after)
         if new != text:
             edits[path] = new
     for path, text in edits.items():
@@ -1158,6 +1173,9 @@ def stage_candidate(ctx):
         if ctx.dry:
             return "skipped", f"dry-run: main is at {at}; once the cut lands would dispatch release.yml for main's head"
         raise Stop("failed", f"origin/main carries {at}, not {ctx.ver}")
+    lacking = release_notes.unverified_problems(main_file(ctx, "CHANGELOG.md"))
+    if lacking and not ctx.dry:
+        raise Stop("failed", "; ".join(lacking))
     done = candidate_run(ctx, sha)
     if done:
         return "skipped", f"run {done['id']} success for {sha[:8]} with a usable artifact"

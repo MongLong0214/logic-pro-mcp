@@ -1,5 +1,6 @@
 import ApplicationServices
 import Foundation
+import os
 
 /// Central policy for unavoidable Logic UI text matching.
 ///
@@ -85,11 +86,11 @@ enum AXLocalePolicy {
     /// from the observation record it cites. A reading whose release differs from this one is not
     /// `measured` on the current Logic, and `Scripts/locale_labels.py` counts it as such per locale.
     /// Moving to a new Logic is therefore one edit: change these two literals, run the census for each
-    /// locale (docs/adr/ADR-019, "Runbook: a Logic update"), and the ledger reports exactly what has
+    /// locale (docs/locale/CAMPAIGN-RUNBOOK.md, "When Logic itself is updated"), and the ledger reports exactly what has
     /// not been read on the new release yet. `Scripts/locale_labels.py --check` refuses a second
     /// statement of either value anywhere else in the repository.
-    static let currentLogicVersion = "13.0"
-    static let currentLogicBuild = "7801"
+    static let currentLogicVersion = "13.0.1"
+    static let currentLogicBuild = "7801.111.1"
 
     enum MatchMode {
         case exact
@@ -303,11 +304,27 @@ enum AXLocalePolicy {
                 .joined(separator: " ")
         }
 
+        /// Logic answers with the same few hundred help sentences for every slot of every strip.
+        /// Comparing each of them again in ten languages took half the time of reading a Mixer
+        /// (measured 2026-12-27 with `sample`: 1,872 of 3,852 samples on 37 strips), so the answer
+        /// for a sentence is kept. Nothing here depends on Logic's state: same labels, same text, same answer.
         func containsAny(in haystack: String) -> Bool {
-            labels.contains { label in
-                haystack.range(of: label, options: [.caseInsensitive]) != nil
+            let question = Question(labels: labels, text: haystack)
+            if let known = Self.answers.withLock({ $0[question] }) { return known }
+            let answer = labels.contains { haystack.range(of: $0, options: [.caseInsensitive]) != nil }
+            Self.answers.withLock {
+                if $0.count >= 4096 { $0.removeAll(keepingCapacity: true) }
+                $0[question] = answer
             }
+            return answer
         }
+
+        private struct Question: Hashable {
+            let labels: [String]
+            let text: String
+        }
+
+        private static let answers = OSAllocatedUnfairLock<[Question: Bool]>(initialState: [:])
 
         /// True when `haystack` BEGINS with one of the labels.
         ///
@@ -1073,6 +1090,28 @@ enum AXLocalePolicy {
     /// was measured on Logic 12.3 with `AppleLanguages=ja` and is a third spelling rather than a
     /// variant. Moving them here does not add a measurement; it puts them where the next measured
     /// language can join them instead of becoming a fourth element in a literal array.
+    static let assignTrackColor = LabelSet(
+        canonical: "Assign Track Color…",
+        variants: ["Spurfarbe zuweisen\u{00A0}…", "トラックカラーを割り当て…", "分配轨道颜色…", "Asignar color de pista…", "Assegna colore traccia…", "트랙 색상 할당…", "指定音軌顏色⋯", "Attribuer une couleur de piste…", "Atribuir Cor à Pista…"],
+        rationale: "Track menu item in the 2026-12-12 English and Korean navigation-free censuses.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value"
+    )
+
+    static let colorsWindowMenuItem = LabelSet(
+        canonical: "Colors",
+        variants: ["색상", "カラー", "Farben", "Colores", "Couleurs", "Colori", "Cores", "颜色", "顏色"],
+        rationale: "Colors palette command under View in all ten Logic 13.0 menu censuses. The globalMenuItemCall: identifier is shared.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Colors#value"
+    )
+
+    static let trackColorWindow = LabelSet(
+        canonical: "Color",
+        variants: ["Farbe", "カラー", "颜色", "Colore", "색상", "顏色", "Couleur", "Cor", "Farben", "Colors", "Colores", "Colori", "Couleurs", "Cores"],
+        rationale: "Logic track colour palette window (#448), also identified by its 96 swatches.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Color#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Colors#value"]
+    )
+
     static let trackMenuBar = LabelSet(
         canonical: "Track",
         variants: ["트랙", "トラック", "Spur", "Pista", "Piste", "Traccia", "轨道", "音軌"],
@@ -2782,7 +2821,7 @@ enum AXLocalePolicy {
         canonical: "write",
         variants: ["쓰기"],
         rationale: "Classifies the track-header automation mode as Write; read-only classifier."
-            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Write` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 32.title` also reads Write in English and differs in French and Traditional Chinese; it is a choice in the All Tracks To Write Mode dialog, a different control, so its values are not carried. Checked offline by Scripts/check-labelsets-are-derived.py.",
+            + " Traditional Chinese also accepts the installed MAToolKit translation in the newer release. Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Write` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 32.title` also reads Write in English and differs in French and Traditional Chinese; it is a choice in the All Tracks To Write Mode dialog, a different control, so its values are not carried. Checked offline by Scripts/check-labelsets-are-derived.py.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Write#value"
     )
     static let automationModeTrim = LabelSet(
@@ -3539,8 +3578,9 @@ enum AXLocalePolicy {
     /// never used as a title readback.
     static let pluginWindowControlsViewMenuItem = LabelSet(
         canonical: "Controls",
-        variants: ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制"],
+        variants: ["컨트롤", "コントロール", "Regler", "Controles", "Commandes", "Controlli", "控制", "控制項目"],
         rationale: "Measured live on 2026-09-02 in Compressor's scoped View menu; use to select Controls only."
+            + " Logic 13.0.1 renamed the Traditional Chinese item from 控制 to 控制項目; both stay, since 13.0 has the first."
             + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `PluginWindow_Controls` in MAToolKit.framework's Localizable.strings, the plug-in window's own namespace; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. The plug-in window header this menu belongs to is MAToolKit's (see pluginEditorBypassControl), and MAToolKitHighLevel carries the same ten values; Logic.framework's plain `Controls` row differs in Japanese, German and Traditional Chinese and is not keyed to the plug-in window. Checked offline by Scripts/check-labelsets-are-derived.py.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/PluginWindow_Controls#value"
     )
@@ -4458,6 +4498,19 @@ enum AXLocalePolicy {
         ]
     )
 
+    /// The word before the ports on a strip's output slot once a physical pair is chosen: the menu entry and the new
+    /// Mixer strip say `Output 3-4`, the slot says `Out 3-4`. Read by `OutputAssignment.pairPorts(ofRuntimeLabel:)`.
+    static let outputSlotShortTitle = LabelSet(
+        canonical: "Out",
+        variants: ["출력", "アウト", "Salida", "Sortie", "In uscita", "出", "縮小"],
+        rationale: "The short form of a physical output pair on a channel strip's output slot, measured live on"
+            + " Logic Pro 13.0.1 (en) on 2026-12-29 as `Out 3-4` after Output > Output 3-4 was chosen. The other"
+            + " locales are Logic.framework's `Out` row; German and Portuguese ship the English value. Only a pair of"
+            + " ports after it is read, so the word alone never names a destination. Checked offline by"
+            + " Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Out#value"
+    )
+
     static let showMixerMenuPath = MenuPath(bar: viewMenuBar, item: showMixerMenuItem)
     static let showStepInputKeyboardMenuPath = MenuPath(
         bar: windowMenuBar,
@@ -4795,6 +4848,7 @@ enum AXLocalePolicy {
         stemExportProgressWindowTitle,
         editMenuBar,
         navigateMenuBar,
+        assignTrackColor, colorsWindowMenuItem, trackColorWindow,
         trackMenuBar,
         toggleHideViewMenuItem,
         trackHideControl,
@@ -5015,6 +5069,7 @@ enum AXLocalePolicy {
         regionHelpKeyword,
         outputPopupBusSubmenuTitle,
         outputPopupOutputSubmenuTitle,
+        outputSlotShortTitle,
         quantizeModePopupValue,
         quantizeGridWholeNote,
         quantizeGridHalfNote,

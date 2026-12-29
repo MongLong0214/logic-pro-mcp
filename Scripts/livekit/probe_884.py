@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 """Compare the same 20 seconds of MIDI pulses with and without two saved volume points."""
 import array
+import hashlib
 import math
+import queue
 import re
-import shutil
+import subprocess
 import struct
 import wave
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 from probe_1723 import DATA, edit, failure, mixer_strips, only, opened, run, saved, seek, snapshot
-from recipe_runner import census_menus, label_matches
+from recipe_runner import logic_major, census_menus, label_matches
 
 # QualFixtureR11's MIDI region belongs to Inst 2 (ivnE 232). One beat is 960 ticks.
 TRACK = 232
@@ -51,8 +53,11 @@ def read_pair(it, path):
     row, = [r for r in reply["project"]["automation"] if r["source"] == "track" and r["track_object"] == TRACK]
     lane, = [v for v in row["lanes"] if v["parameter"] == "volume"]
     points = [(p["tick"], p.get("tick_fraction", 0), p["raw"], p["value"]) for p in lane["points"]]
+    anchor = lane["start_point"]
     if (row["channel"] != "Inst 2" or not row["target_ref"] or lane["unit"] != "dB"
-            or lane["point_count"] != 3 or points != [(ORIGIN, 0, 90, 0), (START, 0, 90, 0), (END, 0, 0, "-inf")]):
+            or (anchor["tick"], anchor.get("tick_fraction", 0), anchor["raw"], anchor["value"]) != (ORIGIN, 0, 90, 0)
+            or lane["points"][0].get("interpolation") != "line"
+            or lane["point_count"] != 2 or points != [(START, 0, 90, 0), (END, 0, 0, "-inf")]):
         raise ValueError(row)
 
 
@@ -69,14 +74,54 @@ def fade_reading(reference, faded):
                 flat_tail_pairs=sum(a == b for a, b in zip(ratios[600:], ratios[601:])) if ratios else None)
 
 
-def envelope(reference, faded):
-    """Compare 25 ms windows of sustained output. Reject silence, steps and early attenuation."""
-    if len(reference) != 800 or len(faded) != 800 or min(reference) < 32:
+def envelope(reference, faded, raw, reading=None, *, continuous=False):
+    """Check consecutive 25 ms windows against the saved fader steps."""
+    levels = [(value / raw[0])**2 for value in raw]
+    limit = 1.1 * max(a-b for a, b in zip(levels, levels[1:]))
+    ratios = [b/a if a else None for a, b in zip(reference, faded)]
+    if reading is not None:
+        reading.update(ratios=ratios, max_drop=limit)
+
+    def fail(i, reason):
+        if reading is not None:
+            start = max(0, i-2)
+            reading["failure"] = f"{reason} at window {i}, ratios from {start}: {ratios[start:i+2]}"
         return False
-    ratios = [b/a for a, b in zip(reference, faded)]
-    tail = ratios[600:]
-    return (all(.94 <= x <= 1.06 for x in ratios[:600]) and .85 <= tail[0] <= 1.06
-            and 0 <= tail[-1] < .06 and all(0 < a-b < .02 for a, b in zip(tail, tail[1:])))
+
+    if len(reference) != 800 or len(faded) != 800:
+        return fail(min(len(ratios), 800), f"expected 800 windows, got {len(reference)}/{len(faded)}")
+    low = high = reference[0]
+    drops = 0
+    run = 1
+    for i, ratio in enumerate(ratios):
+        low, high = min(low, reference[i]), max(high, reference[i])
+        if low < 32 or high > 1.2 * low:
+            return fail(i, f"reference RMS range {low}..{high}")
+        if i < 600:
+            if not .94 <= ratio <= 1.06:
+                return fail(i, "early level outside 0.94..1.06")
+        elif i == 600:
+            if not .85 <= ratio <= 1.06:
+                return fail(i, "fade start outside 0.85..1.06")
+        else:
+            drop = ratios[i-1] - ratio
+            step = 1 / reference[i]
+            if drop < -step:
+                return fail(i, f"rise of {-drop}")
+            # Under two steps the fade is quieter than the file can tell apart.
+            if continuous and drop <= 0 and ratio > 2 * step:
+                return fail(i, "plateau or rise between two endpoints")
+            if drop > limit:
+                return fail(i, f"drop of {drop} exceeds {limit}")
+            run = run + 1 if abs(drop) < step and ratio > 2 * step else 1
+            if run > 3:
+                return fail(i, "four equal windows")
+            drops += drop >= step
+    if not 0 <= ratios[-1] < .06:
+        return fail(799, "end level outside [0, 0.06)")
+    if drops < len(raw)-1:
+        return fail(799, f"only {drops} decreases for {len(raw)-1} steps")
+    return True
 
 
 def strip_mode(labels, groups):
@@ -281,6 +326,15 @@ def monitored_edit(it, source, name, edits):
             except Exception as unreadable:
                 volume = failure(unreadable)
             it.note(failed_edit=name, last_windows=last_windows, saved_volume=volume)
+            if isinstance(error, queue.Empty) and it.server.poll() is None:
+                # Capture the outstanding open/save before run() closes the server.
+                try:
+                    sample = subprocess.run(["/usr/bin/sample", str(it.server.pid), "1", "-mayDie",
+                                             "-file", str(it.out / "offline-timeout.sample.txt")],
+                                            timeout=5, capture_output=True)
+                    it.note(timeout_edit=name, sample_exit=sample.returncode)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    it.note(timeout_edit=name, sample_error=str(exc))
             raise RuntimeError(f"{failure(error)} last_windows={last_windows} saved_volume={volume}") from error
     if failures or not safe_samples(samples):
         raise RuntimeError(f"{name} unsafe or unreadable mutation samples {failures[:2] or 'no samples'}")
@@ -293,102 +347,52 @@ def check_start_receipt(name, reply):
         raise ValueError(f"{name} unexpected start point receipt {added}")
 
 
-# Absolute volume events from Logic's automation-c12-volume-fade-13-0.
-# Preserve the half-tick boundary and selection bytes, without assuming they control playback.
-C12 = bytes.fromhex("50000080ff9500000000005a07000000"
-                    "50000000009600000000005a07000001"
-                    "50000000809d00000000003c07000081")
+def line_bytes(level, deleted=False):
+    def row(tick, word, kind):
+        return struct.pack("<HHIIB2xB", 80, 0, tick, word, 7, kind)
+    anchor = row(ORIGIN, 90 << 24, 0)
+    if deleted:
+        return [anchor, row(START, level << 24, 0xa1)]
+    return [anchor] + [row(tick, (level << 24) - (level << 24) * (tick-START) // (END-START),
+                           0xa1 if tick in (START, END) else 0x40)
+                       for tick in range(START, END+1, 15)]
 
 
-def pair_offset(data):
-    pos, hits = 24, []
-    while pos + 36 <= len(data):
-        start = pos + 36
-        end = start + struct.unpack_from("<I", data, pos + 28)[0]
-        if end > len(data):
-            raise ValueError("truncated ProjectData")
-        if data[pos:pos+4] == b"qSvE":
-            for at in range(start, end - 47, 16):
-                if all(data[at+i:at+i+15] == struct.pack("<HHIIBBB", 80, 0, tick, level << 24, 7, 0, 0)
-                       and data[at+i+15] in (0, 1, 129)
-                       for i, tick, level in [(0, ORIGIN, 90), (16, START, 90), (32, END, 0)]):
-                    hits.append(at)
-        pos = end
-    if pos != len(data) or len(hits) != 1:
-        raise ValueError(f"expected one saved volume triple, saw {hits}")
-    return hits[0]
+def check_line(path, before, expected):
+    observed = saved(path, event_bytes=True)
+    if observed != {**before, TRACK: {VOLUME: expected}}:
+        rows = observed.get(TRACK, {}).get(VOLUME, [])
+        diff = next(((i, a.hex(), b.hex()) for i, (a, b) in enumerate(zip(rows, expected)) if a != b), None)
+        raise ValueError(f"{path} saved events {len(rows)}/{len(expected)}, first difference {diff}, "
+                         f"other folders changed={any(observed.get(k) != v for k, v in before.items() if k != TRACK)}")
 
 
-def native_controls(it, pair, reference):
-    data = (pair / DATA).read_bytes()
-    at = pair_offset(data)
-    original = data[at:at+48]
-    selected = original[:15] + C12[15:16] + original[16:31] + C12[31:32] + original[32:47] + C12[47:]
-    results = {}
-    for name, rows in [("C12", C12), ("Selected", selected)]:
-        path = pair.with_name(name + ".logicx")
-        shutil.copytree(pair, path)
-        (path / DATA).write_bytes(data[:at] + rows + data[at+48:])
-        expected = saved(pair)
-        expected[TRACK][VOLUME] = [(tick, fraction, word) for _, fraction, tick, word, _ in
-                                   struct.iter_unpack("<HHIII", rows)]
-        if saved(path) != expected:
-            raise ValueError(f"{name} changed unexpected automation")
-        it.note(control_bytes=name, original=original.hex(), comparison=rows.hex())
-        take = render(it, path, name)
-        # C12 runs from 0 to 1 s. Compare the interior and the settled level separately.
-        indices = (4, 20, 36, 44) if name == "C12" else (604, 700, 780, 799)
-        results[name] = {i/40: round(take[i]/reference[i], 5) for i in indices}
-        it.note(native_control=name, ratios=results[name])
-    return results
+def fade_copy(it, source, before):
+    path, reply = monitored_edit(it, source, "Dense", [
+        dict(field="automation_fade", channel="Inst 2", parameter="volume",
+             from_tick=START, to_tick=END, from_value=0, to_value="-inf")])
+    check_source(path)
+    check_start_receipt("Dense", reply)
+    check_line(path, before, line_bytes(90))
+    return path
 
 
-def fade_controls(it, source, pair, reference):
-    # Separate missing initial level, a special silence endpoint and a held
-    # segment. Each control is a fresh copy and none earns acceptance credit.
-    controls = [
-        ("NoAnchor", pair, dict(field="automation_delete", tick=ORIGIN)),
-        ("Finite", pair, dict(field="automation_change", tick=END, value=-6)),
-        # Put the endpoint a full second inside the bounce to separate a held
-        # segment from a renderer that excludes the event at the right locator.
-        ("Inside", pair, dict(field="automation_set", points=[
-            dict(tick=START, value=0), dict(tick=END - 1920, value="-inf")])),
-        ("Dense", source, dict(field="automation_fade", from_tick=START, to_tick=END,
-                               from_value=0, to_value="-inf")),
-    ]
-    first, last = (START, 0, 90 << 24), (END, 0, 0)
-    readings = {}
-    for name, src, edit in controls:
-        path, reply = monitored_edit(it, src, name, [dict(edit, channel="Inst 2", parameter="volume")])
-        check_source(path)
-        points = saved(path)[TRACK][VOLUME]
-        if name in ("Dense", "Inside"):
-            check_start_receipt(name, reply)
-        if name == "Dense":
-            valid = (len(points) == 92 and points[0] == (ORIGIN, 0, 90 << 24)
-                     and points[1] == first and points[-1] == last
-                     and all(word == (90-i) << 24 and
-                             abs((tick-START)*65536 + fraction - i*(END-START)*65536/90) <= 1
-                             for i, (tick, fraction, word) in enumerate(points[1:])))
-        elif name == "Inside":
-            valid = points == [(ORIGIN, 0, 90 << 24), first, (END - 1920, 0, 0)]
-        else:
-            expected = ([first, last] if name == "NoAnchor"
-                        else [(ORIGIN, 0, 90 << 24), first, (END, 0, 64 << 24)])
-            valid = points == expected
-        if not valid:
-            raise ValueError(f"{name} unexpected saved volume {points}")
-        readings[name] = fade_reading(reference, render(it, path, name))
-        it.note(control=name, reading=readings[name])
-    return readings
+def bound_inverse(inverse, output, current):
+    def ref(path):
+        digest = hashlib.sha256((path / DATA).read_bytes()).hexdigest()
+        return f"offline_{digest}_{TRACK}"
+
+    if inverse["target_ref"] != ref(output):
+        raise ValueError(f"inverse does not identify {output}: {inverse['target_ref']}")
+    return inverse if current == output else dict(inverse, target_ref=ref(current))
 
 
 def measure(it, passed):
     version = it.read_logic_version()
     it.note(version=version, locale=it.locale())
-    if not version.startswith("13."):
+    if logic_major(version) != 13:
         raise RuntimeError(f"Logic {version} is outside the measured Logic 13 offline editor path")
-    before = saved(it.copy)
+    before = saved(it.copy, event_bytes=True)
     if before[TRACK]:
         raise ValueError("expected empty instrument automation")
     first, rest = it.copy.parent / "first.mid", it.copy.parent / "rest.mid"
@@ -401,66 +405,76 @@ def measure(it, passed):
                        dict(field="import_midi", region="#1", value=str(first)),
                        dict(field="import_midi", region="#1", value=str(rest), tick=42240)])
     check_source(source)
-    if saved(source) != before:
+    if saved(source, event_bytes=True) != before:
         raise ValueError("MIDI setup changed automation")
     passed.append("20s-midi")
 
     def change(src, name, field, expected, **params):
         path, reply = monitored_edit(it, src, name, [dict(field=field, channel="Inst 2", parameter="volume", **params)])
-        observed = saved(path)
-        if observed != {**before, TRACK: {VOLUME: [(t, 0, v << 24) for t, v in expected]}}:
-            raise ValueError(f"{name} {observed}")
+        check_line(path, before, expected)
         return path, reply
 
     points = [dict(tick=START, value=0), dict(tick=END, value="-inf")]
-    expected = [(ORIGIN, 90), (START, 90), (END, 0)]
+    expected = line_bytes(90)
     pair, reply = change(source, "Pair", "automation_set", expected, points=points)
     check_start_receipt("Pair", reply)
     passed.append("two-points")
     read_pair(it, pair)
     passed.append("readback")
-    modified, change_reply = change(pair, "Change", "automation_change", [(ORIGIN, 90), (START, 64), (END, 0)], tick=START, value=-6)
+    modified, change_reply = change(pair, "Change", "automation_change", line_bytes(64), tick=START, value=-6)
     passed.append("modify")
-    deleted, delete_reply = change(modified, "Delete", "automation_delete", [(ORIGIN, 90), (START, 64)], tick=END)
+    deleted, delete_reply = change(modified, "Delete", "automation_delete", line_bytes(64, deleted=True), tick=END)
     passed.append("delete")
     restored = deleted
-    for label, reply, prior in [("UndoDelete", delete_reply, modified), ("UndoChange", change_reply, pair)]:
-        # Snapshot refs expire across Logic saves. Resolve only the same track on the verified undo output.
+    for label, reply, output, prior in [("UndoDelete", delete_reply, deleted, modified),
+                                         ("UndoChange", change_reply, modified, pair)]:
         inverse, = reply["inverse_edits"]
-        if not inverse["target_ref"].endswith(f"_{TRACK}"):
-            raise ValueError(inverse)
-        rows = it.call("project.offline_read", {"path": str(restored)})[0]["project"]["automation"]
-        ref, = [r["target_ref"] for r in rows if r["source"] == "track" and r["track_object"] == TRACK]
-        restored, _ = monitored_edit(it, restored, label, [dict(inverse, target_ref=ref)])
-        if saved(restored) != saved(prior):
+        edit = bound_inverse(inverse, output, restored)
+        restored, _ = monitored_edit(it, restored, label, [edit])
+        if saved(restored, event_bytes=True) != saved(prior, event_bytes=True):
             raise ValueError(f"{label} did not restore prior automation")
     read_pair(it, restored)
     passed.append("restore")
+    dense = fade_copy(it, source, before)
+    reference = render(it, source, "Reference")
+    score_bounces(it, dense, reference, "Dense", passed)
+    score_pair(it, source, pair, passed, reference)
+
+
+def score_pair(it, source, pair, passed, reference=None):
     check_source(pair)
-    reference, faded = render(it, source, "Reference"), render(it, pair, "Fade")
-    reading = fade_reading(reference, faded)
-    it.note(fade=reading)
-    rewound = render(it, pair, "Rewind", rewind=True)
-    comparison = fade_reading(reference, rewound)
-    it.note(rewound=comparison)
-    passed.append("stopped-read-mode")
+    points = saved(pair, event_bytes=True)[TRACK][VOLUME]
+    if points != line_bytes(90):
+        raise ValueError("expected only the start anchor, two nodes and their generated values")
+    if reference is None:
+        reference = render(it, source, "Reference")
+    score_bounces(it, pair, reference, "Pair", passed)
+
+
+def score_bounces(it, path, reference, name, passed):
+    raw = range(90, -1, -1)
     sustained = min(reference) >= 32 and max(reference) <= 1.2 * min(reference)
+    faded = render(it, path, name)
+    rewound = render(it, path, name + "Rewind", rewind=True)
+    reading, comparison = fade_reading(reference, faded), fade_reading(reference, rewound)
+    original_ok = envelope(reference, faded, raw, reading, continuous=True)
+    rewind_ok = envelope(reference, rewound, raw, comparison, continuous=True)
+    it.note(project=name, fade=reading, rewound=comparison)
+    if name == "Dense":
+        if not original_ok or not rewind_ok:
+            raise ValueError(f"automation_fade {reading.get('failure')} rewind {comparison.get('failure')}")
+        passed.append("automation-fade")
+        return
+    passed.append("stopped-read-mode")
     if sustained and all(.94 <= b/a <= 1.06 for take in (faded, rewound)
                          for a, b in zip(reference[:600], take[:600])):
         passed.append("first-15s")
-    if not sustained or not all(envelope(reference, take) for take in (faded, rewound)):
-        cause = "fade mismatch" if sustained else "reference outside sustained level range"
-        controls, native = {}, {}
-        if sustained:
-            try:
-                controls = fade_controls(it, source, pair, reference)
-                native = native_controls(it, pair, reference)
-            except Exception as exc:
-                raise RuntimeError(f"{cause}, original {reading}, after rewind {comparison}, control failed {failure(exc)}") from exc
-        summary = {name: (r["early_ratio"], r["mid_ratio"], r["late_ratio"]) for name, r in controls.items()}
-        raise ValueError(f"{cause}, native {native}, controls (early, 17.5s, 19.5s) {summary}, original {reading}, after rewind {comparison}")
+    if not original_ok:
+        raise ValueError(f"original {reading['failure']}")
+    if not rewind_ok:
+        raise ValueError(f"after rewind {comparison['failure']}")
     passed.append("continuous-fade")
 
 
 if __name__ == "__main__":
-    raise SystemExit(run("20s-midi two-points readback modify delete restore stopped-read-mode first-15s continuous-fade".split(), measure))
+    raise SystemExit(run("20s-midi two-points readback modify delete restore stopped-read-mode first-15s automation-fade continuous-fade".split(), measure))

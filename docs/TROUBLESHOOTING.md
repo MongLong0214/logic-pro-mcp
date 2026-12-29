@@ -30,6 +30,10 @@ brew reinstall logic-pro-mcp
 
 ## Server Startup
 
+### A client sends `initialize` again
+
+The server answers repeated `initialize` requests without resetting the session. Callers on one process share target references, subscriptions and notifications, the Saga journal and write gate, traces, MIDI port ownership, and request IDs for cancellation. Give a second person or client a separate server process.
+
 ### MCP client registers but does not respond
 
 Run:
@@ -64,6 +68,8 @@ The server produces every response, complete and well-formed, under concurrent l
 One rule covers Accessibility, PostEvent, Automation to Logic Pro and Automation to System Events: grant the process that `logic_system permissions`, called from the affected client, or `LogicProMCP --check-permissions` run the way that client runs it, names as the **TCC principal**. Do not guess it from the launcher. macOS checks these permissions against the server's *responsible process*, and the launcher decides which process that is. Some clients start MCP servers with responsibility disclaimed, so the principal is the LogicProMCP binary itself and a grant on the client app does not apply. Other clients leave it inherited, so the principal is the client app.
 
 The principal is reported as a public label only: `LogicProMCP` with an install kind (`homebrew`, `source build`, `app bundle` or `other install`), a bundle identifier from a short list of known clients such as Terminal, or `another executable` / `another application`. It is never a directory or a copied name. You see it as the `TCC principal:` line, as `tcc_principal` and `tcc_principal_is_self` in `logic_system permissions`, and in the evidence of `permissions.launch_context` in `doctor`.
+
+Codex lends the grants of the app it runs in: a server started by the Codex CLI answers for that terminal, one started by the desktop app for that app, installed as `ChatGPT.app` and shown as `com.openai.codex`. *Codex Computer Use* is a separate app, and a grant there does not count. Reported on macOS 27.3.1, not reproduced by the maintainers (#2051).
 
 Procedure:
 
@@ -131,6 +137,10 @@ claude mcp add --scope user logic-pro -- LogicProMCP
 If `install.share_dir=warn`, packaged helper assets are missing from the resolved share directory. Reinstall the package; source-build runs may show `share_dir_unresolved`, which is expected unless you set `LOGIC_PRO_MCP_SHARE_DIR`.
 
 ## Logic Pro State
+
+### `ax_unresponsive`
+
+Two Accessibility requests each took at least one second and returned `cannotComplete` without an intervening answer. Wait for Logic to finish loading or bouncing and check for a modal dialog. Retry when `safe_to_retry` is true. If this persists while Logic is idle, check the app named in the hint under System Settings → Privacy & Security → Accessibility (System & App Protection Override on macOS 27.3 and later).
 
 ### Health says Logic is not ready
 
@@ -237,7 +247,7 @@ Read `get_inventory`, choose an explicit empty physical slot, and pass the requi
 
 ### `set_param_verified` fails
 
-Only Compressor `threshold` is currently verified writable. Unsupported parameters return `unsupported_param_readback`; arbitrary Scripter writes are legacy unverified State B.
+[The API reference](API.md) lists the writable parameters. Unsupported parameters return `unsupported_param_readback`; arbitrary Scripter writes are legacy unverified State B.
 
 ## Project Lifecycle
 

@@ -904,6 +904,8 @@ enum Late1417Editor {
     case mountsLateWithItsEditor
     case frontEditor
     case redraw, redrawWithPeerEdit, receiverRedraw, peerRedraw
+    /// The peer stands outside the view and is drawn only with the redraw (LB-204); the second also changes its name.
+    case redrawUndrawnPeer, redrawUndrawnPeerRenamed
     case slotLostOnClose
     case visibleWhenMixerRaised
     /// Nothing mounts; a Gain editor on the same track (one the user opened) appears instead.
@@ -1000,13 +1002,28 @@ private func makeSlotPopupInsertFixture(
 
     let redraw = late1417Editor == .redraw || late1417Editor == .redrawWithPeerEdit
         || late1417Editor == .receiverRedraw || late1417Editor == .peerRedraw
+        || late1417Editor == .redrawUndrawnPeer || late1417Editor == .redrawUndrawnPeerRenamed
+    let undrawnPeer = late1417Editor == .redrawUndrawnPeer || late1417Editor == .redrawUndrawnPeerRenamed
+    let renamedPeer = late1417Editor == .redrawUndrawnPeerRenamed
     let drawPeer: @Sendable (Int, String) -> AXUIElement = { id, name in
         let peer = b.element(id), field = b.element(id + 1)
         b.setRole(peer, kAXLayoutItemRole as String)
         b.setRole(field, kAXTextFieldRole as String)
         b.setAttribute(field, kAXDescriptionAttribute as String, "Name")
-        b.setAttribute(field, kAXValueAttribute as String, "Peer")
-        b.setChildren(peer, [field, addOccupiedSlot(b, id + 2, name: name)])
+        b.setAttribute(field, kAXValueAttribute as String, renamedPeer && id != 9200 ? "Other" : "Peer")
+        var children = [field, addOccupiedSlot(b, id + 2, name: undrawnPeer && id == 9200 ? "audio plug-in" : name)]
+        if undrawnPeer {
+            let slots = [(id == 9200 ? "output" : "Stereo Output", "출력 슬롯. 선택합니다."),
+                         (id == 9200 ? "" : "Input 1", "입력 슬롯. 선택합니다."), ("보내기 버튼", "센드 슬롯. 보냅니다.")]
+            for (offset, slot) in slots.enumerated() {
+                let button = b.element(id + 3 + offset)
+                b.setRole(button, kAXButtonRole as String)
+                b.setAttribute(button, kAXDescriptionAttribute as String, slot.0)
+                b.setAttribute(button, kAXHelpAttribute as String, slot.1)
+                children.append(button)
+            }
+        }
+        b.setChildren(peer, children)
         return peer
     }
     if redraw {
@@ -1883,6 +1900,17 @@ func testPlugin1417AllStripsRedrawnAfterPick(peerChanged: Bool) async throws {
         let trace = try #require(result["select_trace"] as? [String: Any])
         #expect(trace["mount_last_refusal"] as? String == "chains[1]")
     }
+}
+
+@Test(arguments: [false, true])
+func testPlugin291UndrawnPeerDoesNotSpoilAnInsert(renamed: Bool) async throws {
+    let f = makeSlotPopupInsertFixture(late1417Editor: renamed ? .redrawUndrawnPeerRenamed : .redrawUndrawnPeer)
+    let result = await runRealInsert(runtime: f.runtime)
+    #expect(result["state"] as? String == (renamed ? "B" : "A"), "\(result)")
+    let trace = try #require(result["select_trace"] as? [String: Any])
+    let readable = try #require(trace["redraw_baseline_readable"] as? Bool)
+    #expect(readable, "\(trace["redraw_baseline_refusal"] ?? "")")
+    if renamed { #expect(trace["mount_last_refusal"] as? String == "routes[1].name") }
 }
 
 @Test(arguments: [false, true])

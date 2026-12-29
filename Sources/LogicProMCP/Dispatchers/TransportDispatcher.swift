@@ -71,7 +71,7 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     static let tool = Tool(
         name: "logic_transport",
-        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-990.0); goto_position -> { bar: Int (1..43201) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\"), sent through Logic's Go To Position dialog, which brings Logic to the front, or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"), sent over the control surface (MCU) and refused without it; set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
+        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-990.0); goto_position -> { bar: Int (1..43201) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\"), sent through Logic's Go To Position dialog, which brings Logic to the front, or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"), sent over the control surface (MCU) and refused without it; rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}. Legacy set_cycle_range is unsupported on Logic 13 and returns State C not_implemented without writing.",
         inputSchema: commandParamsToolSchema(commandDescription: "Transport command to execute")
     )
 
@@ -367,12 +367,13 @@ struct TransportDispatcher: OperationTraceDispatching {
         // wind pending (a stale flag must not block a normal playback stop).
         let initial = await cache.currentVersion(for: .transport)
         let winding = await windState.isActive()
-        var beforeState = await readTransportState(router: router)
+        var reading = await router.route(operation: "transport.get_state")
         var beforeWrite = await cache.currentVersion(for: .transport)
         // A resource poll advances the revision even for identical observations.
         // Refresh once, but never wait for a quiet cache before sending Stop.
-        if beforeWrite.projectEpoch == initial.projectEpoch, beforeWrite.sectionRevision != initial.sectionRevision {
-            beforeState = await readTransportState(router: router)
+        if !isUnanswered(reading), beforeWrite.projectEpoch == initial.projectEpoch,
+           beforeWrite.sectionRevision != initial.sectionRevision {
+            reading = await router.route(operation: "transport.get_state")
             beforeWrite = await cache.currentVersion(for: .transport)
         }
         guard beforeWrite.projectEpoch == initial.projectEpoch else {
@@ -380,6 +381,13 @@ struct TransportDispatcher: OperationTraceDispatching {
                 error: .staleSnapshot, hint: "Transport changed before Stop.",
                 extras: ["write_attempted": false]), isError: true)
         }
+        if isUnanswered(reading) {
+            return toolStateCResult(.axUnresponsive, hint: DialogGate.unansweredHint(), extras: [
+                "operation": "transport.stop", "failure_stage": "transport.get_state",
+                "write_attempted": false, "safe_to_retry": true
+            ])
+        }
+        let beforeState = decodeTransportReading(reading)
         let playbackObserved = beforeState.map { $0.isPlaying || $0.isRecording } ?? false
         if winding && !playbackObserved {
             return await verifiedWindStopResult(
@@ -1674,7 +1682,14 @@ struct TransportDispatcher: OperationTraceDispatching {
     }
 
     private static func readTransportState(router: ChannelRouter) async -> TransportState? {
-        let result = await router.route(operation: "transport.get_state")
+        decodeTransportReading(await router.route(operation: "transport.get_state"))
+    }
+
+    private static func isUnanswered(_ result: ChannelResult) -> Bool {
+        !result.isSuccess && HonestContract.stateCErrorCode(result.message) == HonestContract.FailureError.axUnresponsive.rawValue
+    }
+
+    private static func decodeTransportReading(_ result: ChannelResult) -> TransportState? {
         guard result.isSuccess,
               let dict = jsonValue(from: result.message) as? [String: Any] else {
             return nil

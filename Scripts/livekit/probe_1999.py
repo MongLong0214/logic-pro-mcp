@@ -243,14 +243,69 @@ def added_audio(it, before, after):
         return inputs > 0 and midi == 0
 
 
+def five_audio(it):
+    # The runner closes this private copy without saving.
+    pane(it, "library", False)
+    tracks = it.read_tracks()
+    if len(tracks) != 4 or len(it.regions()) != 1:
+        raise RuntimeError("unexpected R11 fixture")
+    it.steps([{"regions": "first"}], {})
+    if it.read_regions_selected() != 1:
+        raise RuntimeError("fixture region not selected")
+    it.call("edit.delete")
+    if it.regions() or it.read_tracks() != tracks:
+        raise RuntimeError("fixture region not removed")
+    for index in (3, 2):
+        it.call("tracks.delete", dict(index=index, expected_name=tracks[index]))
+        if it.read_tracks() != tracks[:index]:
+            raise RuntimeError("wrong remaining headers")
+    for _ in range(3):
+        before = it.read_tracks()
+        it.call("tracks.create_audio")
+        if not added_audio(it, before, it.read_tracks()):
+            raise RuntimeError("fixture audio creation unverified")
+    names = it.read_tracks()
+    with it.mixer_for_read():
+        mixer, = it.project_mixers(it.window())
+        strips = [s for s in it.ax.children(mixer) if it.get(s, "AXRole") == "AXLayoutItem"]
+        if len(names) != 5 or len(strips) < 5:
+            raise RuntimeError("expected five tracks")
+        for name, strip in zip(names, strips):
+            tips = [it.get(c, "AXHelp") for c in it.ax.children(strip)]
+            if (it.strip(strip)["name"] != name or not any(it.L.matches(t, "inputSlotHelpKeyword") for t in tips)
+                    or any(it.L.matches(t, "midiEffectSlotHelpKeyword") for t in tips)):
+                raise RuntimeError(f"unverified audio strip {name}")
+    pane(it, "library", True)
+    if it.read_region_names() or it.read_tracks() != names:
+        raise RuntimeError("expected five empty tracks")
+
+
+def populated(it):
+    return it.read_library_visible() and len(it.get(browser(it)[2], "AXRows") or []) >= 200
+
+
+def reporter_environment(environment):
+    return (environment["version"] == "13.0.1"
+            and environment["locale"].replace("_", "-").split("-")[0].lower() == "en")
+
+
+def complete_empty(reply, headers):
+    debug = reply.get("_debug") or {}
+    return (len(headers) == 5 and reply.get("complete") is True and reply.get("scope") == "whole_arrangement"
+            and debug.get("track_headers") == debug.get("track_headers_in_viewport") == len(headers)
+            and reply.get("regions") == [] and reply.get("returned_count") == 0)
+
+
 def measure(it, check):
-    exact = (it.environment["locale"] == "en-US" and it.environment["version"] == "13.0.1"
-             and it.environment["build"] == "7801.111.1")
-    print("NOTE reporter_environment", "reporter match" if exact else "diagnostic only", it.environment, flush=True)
+    print("NOTE installed_logic", it.environment,
+          "reporter environment" if reporter_environment(it.environment) else "diagnostic only", flush=True)
     skip_tables(it)
     pid = it.L.logic_pid()
 
     def trial(label, create=False, slow=False):
+        opened = not label.startswith("closed_")
+        if opened and not populated(it):
+            raise RuntimeError("Browser not populated before " + label)
         before = it.read_tracks()
         regions = it.read_region_names()
         cpu = []
@@ -259,6 +314,7 @@ def measure(it, check):
         start = uptime_ns()
         reply, refused = it.call("tracks.create_audio" if create else "project.get_regions")
         end = it.received
+        stayed = not opened or populated(it)
         for _ in range(6):
             cpu.append(subprocess.check_output(["ps", "-p", str(pid), "-o", "%cpu="],
                                                timeout=3, text=True).strip())
@@ -307,6 +363,12 @@ def measure(it, check):
             ok = (before == after and not refused and elapsed < 25 and "regions" in reply
                   and type(reply.get("returned_count")) is int and reply["returned_count"] == len(regions)
                   and sorted(r["name"] for r in reply["regions"]) == sorted(regions) == sorted(it.read_region_names()))
+        evidence["browser_preserved"] = stayed and (not opened or populated(it))
+        ok = ok and evidence["browser_preserved"]
+        if label.startswith("five_audio_"):
+            ok = ok and len(before) == 5 and regions == [] and it.read_region_names() == []
+            if not create:
+                ok = ok and complete_empty(reply, before)
         check(label, ok, evidence)
         # An unclassified late read on the forced read-only timeout cannot prove quiescence.
         stopped = (any(k == ("R" if not create else "S") for k, _, _ in calls) and not pending and not evidence["late_searches"]
@@ -334,8 +396,12 @@ def measure(it, check):
             trial(("open_" if opened else "closed_") + ("create_audio" if create else "get_regions"), create)
     pane(it, "library", True)
     trial("timeout", slow=True)
+    five_audio(it)
+    trial("five_audio_get_regions")
+    trial("five_audio_create_audio", create=True)
 
 
 if __name__ == "__main__":
-    labels = ("closed_get_regions", "closed_create_audio", "open_get_regions", "open_create_audio", "timeout")
+    labels = ("closed_get_regions", "closed_create_audio", "open_get_regions", "open_create_audio", "timeout",
+              "five_audio_get_regions", "five_audio_create_audio")
     run(measure, *(point for label in labels for point in (label, label + "_search_end")), live=Timed)

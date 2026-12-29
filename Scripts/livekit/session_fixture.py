@@ -1,14 +1,14 @@
-"""Build a disposable mixed Logic session. The caller owns folder and the Live server."""
+"""Use a private copy of a closed session_build cache."""
 import json
 import shutil
-import subprocess
+import hashlib
 import time
 import traceback
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
-from probe_slot_kinds import owned, select_mode
-from recipe_runner import FIXTURE
+from probe_slot_kinds import owned, modes, require
+from recipe_runner import sha256
 
 SHARE = ("New Track With Same Channel", "동일한 채널이 있는 새로운 트랙")
 HIDE = ("Hide/Show Selected Tracks", "선택한 트랙 가리기/보기")
@@ -47,6 +47,15 @@ def _route_sample(live, phase, indices=None):
 def prepare_mixer(live):
     """Expose routing labels on the private copy before taking any references."""
     _fit_strips(live)
+    # Selecting a header can leave the first bank unpainted. Expose both
+    # ends on the disposable copy before asking for a passive snapshot.
+    window = owned(live)
+    area, = live.project_mixers(window)
+    rows = _strips(live, area)
+    frame = live.ax.frame(area)
+    first = live.ax.frame(rows[0]) if rows else None
+    if frame and first and first[0] < frame[0]:
+        _scroll_outputs(live, window, area, live.get(area, "AXParent"), "mixerTypeFilterAudio")
     _expose_tail(live)
 
 
@@ -94,15 +103,14 @@ def _expose_tail(live, hit_test=None):
             and value is not None and 0 <= value < 1 and live.front() == "com.apple.logic10"
             and owned(live) == window and hit_test(x, y) == hit and live.ax.frame(area) == frame):
         status = live.ax.set(bar, "AXValue", 1.0)
-        time.sleep(.5)
         live.note(mixer_scroll=dict(before=value, status=status, after=live.get(bar, "AXValue")))
-        _route_sample(live, "right_edge")
+
         if live.get(bar, "AXValue") == 1:
             return
     _scroll_outputs(live, window, area, parent)
 
 
-def _scroll_outputs(live, window, area, parent, *, audio=False):
+def _scroll_outputs(live, window, area, parent, key="mixerScrollToOutputsMenuItem"):
     """Use the embedded Mixer's View menu when Logic hides the native bar."""
     siblings = live.ax.children(parent) if parent is not None else None
     if not isinstance(siblings, list) or area not in siblings:
@@ -158,24 +166,18 @@ def _scroll_outputs(live, window, area, parent, *, audio=False):
     try:
         branches = items(root, "mixerScrollToMenuItem")
         sub = children(branches[0], "AXMenu") if len(branches) == 1 else []
-        key = "mixerTypeFilterAudio" if audio else "mixerScrollToOutputsMenuItem"
         leaves = items(sub[0], key) if len(sub) == 1 else []
         if (len(leaves) != 1 or not live.get(leaves[0], "AXEnabled") or not held()
                 or children(view, "AXMenu") != [root]):
             return
         status = live.ax.perform(leaves[0], "AXPress")
         live.note(mixer_scroll_outputs=dict(status=status, destination=key))
-        time.sleep(.6)
+        wait_for(lambda: not children(view, "AXMenu"), "Mixer View menu")
     finally:
         if children(view, "AXMenu") == [root] and held():
             live.ax.perform(root, "AXCancel")
-            time.sleep(.25)
-        if children(view, "AXMenu"):
-            raise RuntimeError("Mixer View menu did not close")
+            wait_for(lambda: not children(view, "AXMenu"), "Mixer View dismissal")
     owned(live)
-    count = len(_strips(live, area))
-    _route_sample(live, "scroll_audio" if audio else "scroll_outputs",
-                  sorted(set(range(8)) | set(range(count-10, count))))
     return True
 
 
@@ -187,7 +189,7 @@ def _fit_strips(live):
         pane = live.pane(key)
         if pane is not None and live.get(pane, "AXValue") == 1 and live.front() == "com.apple.logic10":
             live.ax.perform(pane, "AXPress")
-            time.sleep(.6)
+            wait_for(lambda: live.get(live.pane(key), "AXValue") == 0, key)
     select_mode(live, "mixerPresentationAll")
     frame, width, count = _route_sample(live, "expanded_layout")
     if not frame or not width or width * (count + 2) <= frame[2]:
@@ -217,13 +219,13 @@ def _fit_strips(live):
         return
     pair, original = controls
     live.ax.perform(pair[1-original], "AXPress")
-    time.sleep(.6)
+    wait_for(lambda: live.get(pair[1-original], "AXValue") == 1, "Mixer strip width")
     _, alternate, _ = _route_sample(live, "alternate_width")
     if not alternate or alternate >= width:
         current = width_controls()
         if current and current[1] != original and live.front() == "com.apple.logic10":
             live.ax.perform(current[0][original], "AXPress")
-            time.sleep(.6)
+            wait_for(lambda: live.get(current[0][original], "AXValue") == 1, "original strip width")
             _route_sample(live, "restored_width")
 
 
@@ -256,7 +258,7 @@ def _filter_menu(live, button, hosts):
     finally:
         if menus() == [menu]:
             live.ax.perform(menu, "AXCancel")
-            time.sleep(.25)
+            wait_for(lambda: not menus(), "filter dismissal")
         if menus():
             raise RuntimeError("filter menu did not close")
 
@@ -287,8 +289,8 @@ def diagnose(live, phase, **details):
                            if live.get(c, "AXRole") == "AXTextField"), None) for row in rows]
             data["unnamed"] = [i for i, n in enumerate(names) if not n]
             data["strip_names"] = names
-            if bounds:
-                x, _, width, _ = bounds
+            if data["mixer_frame"]:
+                x, _, width, _ = data["mixer_frame"]
                 frames = [live.ax.frame(r) for r in rows]
                 data["no_frame"] = [i for i, f in enumerate(frames) if not f]
                 data["outside"] = [i for i, f in enumerate(frames) if f and
@@ -355,327 +357,160 @@ def report_window(live):
         raise
 
 
-def _target(live, name):
-    area, = live.project_mixers(owned(live))
-    strip, = [row for row in _strips(live, area) if _name(live, row) == name]
-    return area, strip
+DEFAULT = Path.home() / ".hermes/cache/logic-cto/astra/session-fx"
 
 
-def select_track(live, name, *, flat=False):
+def wait_for(predicate, what):
+    limit = time.monotonic() + 5
+    while not predicate():
+        if time.monotonic() >= limit:
+            raise RuntimeError(f"{what} did not settle")
+        time.sleep(.05)
+
+
+def select_mode(live, key):
+    current, controls = modes(live)
+    if current != key:
+        live.ax.perform(controls[key], "AXPress")
+        wait_for(lambda: modes(live)[0] == key, key)
+
+
+def set_mixer(live, visible):
+    owned(live)
+
+    def confirmed():
+        button = live.pane("mixer")
+        return button is not None and live.get(button, "AXValue") == visible
+
+    if not confirmed():
+        reply, refused = live.call("navigate.toggle_view", dict(view="mixer", visible=visible))
+        if refused:
+            raise RuntimeError(f"Mixer visibility: {reply}")
+        wait_for(confirmed, "Mixer pane button")
+    owned(live)
+
+
+def reveal_headers(it, saved, *, show=True):
+    def switches():
+        return [it.get(e, "AXValue") for e, _ in it.ax.walk(it.window(), 12)
+                if it.get(e, "AXRole") == "AXCheckBox"
+                and it.L.matches((it.get(e, "AXDescription") or "").split("   ")[0], "trackHiddenViewControl")]
+
+    owned(it)
+    require(switches() == [int(not show)], "unexpected initial hidden view switch")
+    bar = it.get(it.app(), "AXMenuBar")
+    track, = [e for e in it.ax.children(bar) if it.L.matches(it.get(e, "AXTitle"), "trackMenuBar")]
+    leaf, = [e for menu in it.ax.children(track) for e in it.ax.children(menu)
+             if it.get(e, "AXRole") == "AXMenuItem" and it.L.matches(it.get(e, "AXTitle"), "toggleHideViewMenuItem")]
+    require(it.get(it.app(), "AXFocusedWindow") == it.window() and it.get(leaf, "AXEnabled") == 1,
+            "Toggle Hide View unavailable")
+    status = it.ax.perform(leaf, "AXPress")
+    end = time.monotonic() + 5
+    while True:
+        tracks = it.read_tracks()
+        if tracks == saved or time.monotonic() >= end:
+            values = switches()
+            it.note(hidden_view=dict(press_status=status, switches=values, headers=tracks))
+            if tracks == saved and values == [int(show)]:
+                return tracks
+            if time.monotonic() >= end:
+                raise RuntimeError(f"Toggle Hide View AXPress={status}, switches={values}, headers={tracks}")
+        time.sleep(.12)
+
+
+def header_visible(live, index):
+    rows = live.headers()
+    if not 0 <= index < len(rows):
+        return False
+    row = rows[index]
+    rail = live.get(row, "AXParent")
+    viewport = live.get(rail, "AXParent") if rail is not None else None
+    if viewport is None or live.get(viewport, "AXRole") != "AXScrollArea":
+        return False
+    rect, bounds = live.ax.frame(row), live.ax.frame(viewport)
+    if not rect or not bounds:
+        return False
+    x, y, w, h = rect
+    left, top, width, height = bounds
+    return w > 0 and h > 0 and left <= x and top <= y and x+w <= left+width and y+h <= top+height
+
+
+@contextmanager
+def rail_access(live, index=None):
+    owned(live)
+    button = live.pane("mixer")
+    value = live.get(button, "AXValue") if button is not None else None
+    if value not in (0, 1):
+        raise RuntimeError("unreadable Mixer pane button")
+    restore = value == 1 and (index is None or not header_visible(live, index))
+    if restore:
+        set_mixer(live, False)
+    try:
+        yield
+    finally:
+        if restore:
+            set_mixer(live, True)
+
+
+def select_track(live, name, *, rail_only=False):
+    owned(live)
+    if rail_only:
+        set_mixer(live, False)
     names = live.read_tracks()
     index, = [i for i, n in enumerate(names) if n == name]
-    owned(live)
-    if flat and live.read_tracks_selected() != [index]:
-        # The index writer requires Tracks. All may interleave Preview and Click.
-        diagnose(live, "before_view_change", target=index)
-        select_mode(live, "mixerPresentationTracks")
-        diagnose(live, "before_tracks_select", target=index)
+    with nullcontext() if rail_only else rail_access(live, index):
+        if not rail_only and live.read_mixer_visible():
+            select_mode(live, "mixerPresentationTracks")
         if live.read_tracks() != names:
-            raise RuntimeError("rail changed in Tracks view")
-        owned(live)
-        with (live.out / "server.stderr").open("rb") as log:
-            log.seek(0, 2)
+            raise RuntimeError("rail changed before selection")
+        if live.read_tracks_selected() != [index]:
             reply, refused = live.call("tracks.select", dict(index=index))
-            attempts = [line for line in log.read().decode(errors="replace").splitlines()
-                        if "track_select_ax " in line]
-        diagnose(live, "after_tracks_select", target=index, ax_attempts=attempts,
-                 refused=refused, error=reply.get("error"))
-        owned(live)
+            if refused:
+                raise RuntimeError(f"tracks.select {name}: {reply}")
+    if not rail_only:
         select_mode(live, "mixerPresentationAll")
-
-    # All is required for routing. Shared channels also invalidate ordinal mapping.
-    # Only the disposable project's unique target may be selected directly.
-    area, strip = _target(live, name)
-
-    def settled():
-        return (live.read_tracks_selected() == [index]
-                and list(live.get(area, "AXSelectedChildren") or []) == [strip])
-
-    if not settled():
-        diagnose(live, "before_direct_selection", target=index)
-        window = owned(live)
-        if (live.front() != "com.apple.logic10" or live.get(window, "AXSheets")
-                or live.read_tracks() != names or _target(live, name) != (area, strip)):
-            raise RuntimeError("selection target changed")
-        if live.ax.set(area, "AXSelectedChildren", [strip]) != 0:
-            raise RuntimeError(f"Mixer refused selection of {name}")
-        time.sleep(.25)
-    if live.read_tracks() != names or _target(live, name) != (area, strip) or not settled():
-        raise RuntimeError(f"could not isolate {name}")
+    wait_for(lambda: live.read_tracks_selected() == [index], f"selection of {name}")
+    owned(live)
+    if live.read_tracks() != names:
+        raise RuntimeError("rail changed during selection")
     return index
 
 
-def _verify_share(live, before, expected, first):
-    """Check the one added header and every field of the original Mixer."""
-    full = live.read_tracks()
-    after = live.strips()
-    live.note(shared_track=dict(first=first, expected=expected, headers=full, before=before, after=after))
-    if full != expected:
-        print("DIAG shared headers", full, "expected", expected, flush=True)
-        # The first read can precede the new header. Never press Share twice.
-        if full != expected[:first+1] + expected[first+2:]:
-            raise RuntimeError("shared header order differs")
-        full = live.read_tracks()
-        live.note(shared_headers_settled=full)
-        if full != expected:
-            raise RuntimeError("shared header did not appear in order")
-    if before == after:
-        return full
-    if [r["name"] for r in before] != [r["name"] for r in after]:
-        raise RuntimeError("shared track changed Mixer strip count, names or order")
-    changes = {i: {k: [a.get(k), b.get(k)] for k in a.keys() | b.keys()
-                   if k not in a or k not in b or a[k] != b[k]}
-               for i, (a, b) in enumerate(zip(before, after)) if a != b}
-    print("DIAG shared strip changes", changes, flush=True)
-    _route_sample(live, "after_share", changes)
-    window = owned(live)
-    area, = live.project_mixers(window)
-    rows = _strips(live, area)
-    frame = live.ax.frame(area)
-    if not frame or len(rows) != len(before):
-        raise RuntimeError("shared strip population unavailable")
-    first_rect = live.ax.frame(rows[0])
-    for i in changes:
-        rect = live.ax.frame(rows[i])
-        if not rect or rect[0] + rect[2] > frame[0]:
-            raise RuntimeError(f"shared track changed drawn strip {i}: {changes[i]}")
-
-    # A redraw can leave the clipped audio bank with placeholder slots.
-    # Require exact agreement both in view and back at Outputs.
-    parent = live.get(area, "AXParent")
-    if not _scroll_outputs(live, window, area, parent, audio=True):
-        raise RuntimeError("could not expose shared strip differences")
-    try:
-        if _strips(live, area) != rows:
-            raise RuntimeError("shared strip identities changed during exposure")
-        for i in changes:
-            rect = live.ax.frame(rows[i])
-            if not rect or not frame[0] <= rect[0] <= frame[0]+frame[2]-rect[2]:
-                raise RuntimeError(f"strip {i} still clipped")
-            seen = live.strip(rows[i])
-            live.note(shared_exposed=dict(index=i, strip=seen))
-            if seen != before[i]:
-                raise RuntimeError(f"shared strip {i} differs in view: {seen}")
-    finally:
-        if not _scroll_outputs(live, window, area, parent) or _strips(live, area) != rows:
-            raise RuntimeError("could not restore Mixer Outputs")
-    restored = live.strips()
-    live.note(shared_restored=restored, shared_origin_before=first_rect, shared_origin_after=live.ax.frame(rows[0]))
-    if restored != before or live.read_tracks() != expected:
-        raise RuntimeError("shared strip or header changed on return to Outputs")
-    return full
+def digest(project):
+    return sha256(project / "Alternatives/000/ProjectData")
 
 
-def _return_bus(live, reply, label, parallel):
-    strips = live.strips()
-    receivers = [s for s in strips if s["name"] == label]
-    senders = [s for s in strips if s["name"] == parallel]
-    route = receivers[0]["input"] if len(receivers) == 1 else None
-    if (reply.get("state") == "A" and reply.get("verified") is True and reply.get("outcome") == "created"
-            and route and route.get("kind") == "bus" and len(senders) == 1
-            and [s[0] for s in senders[0]["sends"]].count(route) == 1):
-        return route["number"]
-    evidence = dict(expected=label, senders=senders, inputs=[
-        (s["name"], s.get("input")) for s in strips if (s.get("input") or {}).get("kind") == "bus"])
-    live.note(return_readback=evidence)
-    print("DIAG return_readback", evidence, flush=True)
-    why = reply.get("landing_failure") or reply.get("hint") or "return and send disagree"
-    raise RuntimeError(f"{label} creation state {reply.get('state')}: {why}")
+def seal(info):
+    return hashlib.sha256(json.dumps(info, sort_keys=True).encode()).hexdigest()
 
 
-def make(live, folder, *, tracks=32):
-    """Return (closed project Path, JSON-compatible inventory). Indices are zero-based."""
+def inventory(project):
+    info = json.loads(project.with_suffix(".json").read_text())
+    checksum = info.pop("inventory_sha256", None)
+    if (info.get("stage") != project.stem or checksum != seal(info)
+            or info.get("sha256") != digest(project)):
+        raise RuntimeError(f"inventory or ProjectData mismatch for {project}")
+    return info
+
+
+def copy(folder, session=None):
+    """Return the private Session and its inventory with a private Flat for sorting."""
+    root = Path(session or DEFAULT).expanduser()
+    if root.name == "Session.logicx":
+        root = root.parent
+    root = root.resolve()
     folder = Path(folder).resolve()
     folder.mkdir(parents=True, exist_ok=True)
-    seed, flat, routed, project = [folder / (name + ".logicx") for name in
-                                   ("Seed", "Flat", "Returns", "Session")]
-    if live.osa("get count of documents") != "0" or any(p.exists() for p in (seed, flat, routed, project)):
-        raise RuntimeError("need Logic with no documents and fresh fixture paths")
-    if not live.server:
-        live.start()
-
-    def call(op, **params):
-        if live.pinned_document:
-            owned(live)
-        elif live.osa("get count of documents") != "0":
-            raise RuntimeError("closed-project edit requires an empty workspace")
-        front, start = live.front(), time.monotonic()
-        tool, command = op.split(".")
-        result = live.send("tools/call", {"name": "logic_" + tool, "arguments": {
-            "command": command, "params": params}}, limit=180)["result"]
-        report, refused = live.record_reply(op, params, front, start, result)
-        if refused or report.get("success") is False:
-            if report.get("error") == "routing_dependency_unknown" and live.pinned_document:
-                missing = report.get("strips") or []
-                print("DIAG unread", missing, flush=True)
-                _route_sample(live, "unread_routes", [s["strip_index"] for s in missing
-                              if isinstance(s, dict) and isinstance(s.get("strip_index"), int)])
-            raise RuntimeError(f"{op} failed: {report.get('error')} {report.get('hint')}")
-        return report
-
-    def rows(path):
-        # Colour-only planning leaves the names, order and nesting intact.
-        return call("project.organize_plan", path=str(path), steps=["color"])["result"]
-
-    def edit(src, dest, edits):
-        reply = call("project.offline_edit", source=str(src), destination=str(dest),
-                     edits=edits, confirmed=True)
-        if reply.get("success") is not True or not dest.is_dir():
-            raise RuntimeError("closed-project edit did not produce a verified copy")
-        return rows(dest)
-
-    def open_copy(path):
-        live.held = None
-        live.copy = path
-        subprocess.run(["open", "-b", "com.apple.logic10", str(path)], check=True, timeout=20)
-        live.bring("com.apple.logic10")
-        live.pinned_document = str(path)
-        live.ready()
-        owned(live)
-
-    def close_copy():
-        live.osa(f"close (every document whose path is {json.dumps(str(live.copy))}) saving no")
-        if live.osa("get count of documents") != "0":
-            raise RuntimeError("fixture did not close")
-        live.held = live.pinned_document = None
-
-    def menu(*titles):
-        owned(live)
-        bar = live.get(live.app(), "AXMenuBar")
-        track, = [e for e in live.ax.children(bar) if live.L.matches(live.get(e, "AXTitle"), "trackMenuBar")]
-        item, = [e for e, _ in live.ax.walk(track, 6) if live.get(e, "AXRole") == "AXMenuItem"
-                 and live.get(e, "AXTitle") in titles and live.get(e, "AXEnabled")]
-        live.ax.perform(item, "AXPress")
-        time.sleep(.5)
-        owned(live)
-
-    live.pinned_document = None
-    shutil.copytree(FIXTURE, seed)
-    initial = rows(seed)
-    # Two folder headers and one shared-channel track are added below.
-    count = tracks - len(initial) - 3
-    if count < 12 or not initial or any(r["depth"] for r in initial):
-        raise RuntimeError("need a flat seed and room for twelve new audio tracks")
-    # Explicit names avoid translated default channel names on reopening and
-    # give the flat intermediate project a locale-independent, non-sorted order.
-    originals = [r["channel"] for r in initial]
-    if not all(originals) or len(set(originals)) != len(originals):
-        raise RuntimeError("seed tracks must have distinct channels")
-    anchor = next(c for c in originals if c.startswith(("Audio ", "Inst ")))
-    names = [f"Session {i:03}" for i in range(1, count+1)]
-    renames = [dict(field="track_name", channel=c, value=f"Seed {len(initial)-i:03}")
-               for i, c in enumerate(originals)]
-    population = edit(seed, flat, renames + [dict(field="track_create", value="audio", after=anchor, name=n)
-                                             for n in reversed(names)])
-    if len(population) != tracks-3 or any(sum(r["name"] == n for r in population) != 1 for n in names):
-        raise RuntimeError("unexpected offline track population")
-    source, peer, parallel, wrong, shared, *rest = names
-    hidden = rest[:2]
-    duplicate = "Session Twin"
-    members = rest[2:5]
-    twins = rest[5:7]
-    shutil.copytree(flat, routed)
-    buses = []
-    returns = ["Session Room", "Session Delay"]
-    try:
-        open_copy(routed)
-        with live.mixer_for_read(), report_window(live):
-            prepare_mixer(live)
-            # The editor cannot create an Aux by assigning a send to an unused bus.
-            for label in returns:
-                params = dict(track=select_track(live, parallel, flat=not buses), via="send", name=label, level_db="-12.0")
-                # Tracks → All can scroll back to the selected channel.
-                _expose_tail(live)
-                _route_sample(live, "before_aux_preview")
-                if live.read_tracks_selected() != [params["track"]]:
-                    raise RuntimeError("track selection changed while exposing routing controls")
-                preview = call("mixer.ensure_aux_bus_verified", **params)
-                if preview.get("will_create_aux") is not True or preview.get("outcome") != "preview":
-                    raise RuntimeError("return is not a new allocation")
-                reply = call("mixer.ensure_aux_bus_verified", **params, confirmed=True, allow_create_aux=True,
-                             confirmed_plan_hash=preview["confirmed_plan_hash"], idempotency_key=preview["idempotency_key"])
-                buses.append(_return_bus(live, reply, label, parallel))
-        owned(live)
-        live.save_rail(force=True)
-    except Exception as exc:
-        unexpected(live, exc)
-        raise
-    finally:
-        close_copy()
-
-    channels = {r["name"]: r["channel"] for r in rows(routed) if r["name"] in names}
-    if set(channels) != set(names) or len(set(channels.values())) != count or None in channels.values():
-        raise RuntimeError("audio channel identity changed")
-    edits = [dict(field="output", channel=channels[wrong], value=f"Bus {buses[0]}"),
-             dict(field="send_add", channel=channels[twins[0]], value=buses[1], level_db=-12),
-             *[dict(field="track_name", channel=channels[n], value=duplicate) for n in twins],
-             dict(field="track_stack", value="Session Outer", members=[channels[n] for n in members]),
-             dict(field="track_stack", value="Session Inner", members=[channels[n] for n in members[:2]])]
-    arranged = edit(routed, project, edits)
-    if len(arranged) != tracks-1 or sum(r["depth"] == 2 for r in arranged if r["name"] in members) != 2:
-        raise RuntimeError("nested stack was not saved")
-    try:
-        open_copy(project)
-        with live.mixer_for_read(), report_window(live):
-            prepare_mixer(live)
-            for name in ("Session Outer", "Session Inner"):
-                header = live.headers()[live.read_tracks().index(name)]
-                tri, = [e for e in live.ax.children(header) if live.get(e, "AXRole") == "AXDisclosureTriangle"]
-                if live.get(tri, "AXValue") == 0:
-                    live.ax.perform(tri, "AXPress")
-                    time.sleep(.5)
-            first = select_track(live, shared)
-            before = live.strips()
-            menu(*SHARE)
-            expected = [r["name"] for r in arranged]
-            expected.insert(first+1, shared)
-            if len(expected) != tracks or expected.count(duplicate) != 2 or expected[first] != shared:
-                raise RuntimeError("invalid shared track inventory")
-            full = _verify_share(live, before, expected, first)
-            for name in hidden:
-                index = select_track(live, name)
-                expected = live.read_tracks()
-                expected.pop(index)
-                menu(*HIDE)
-                if live.read_tracks() != expected:
-                    raise RuntimeError(f"could not hide only {name}")
-            select_track(live, source)
-            strips = live.strips()
-            by_name = {n: [s for s in strips if s["name"] == n] for n in (source, peer, parallel, wrong)}
-            src, other, sender, bad = (v[0] for v in by_name.values() if len(v) == 1)
-            routes = [dict(kind="bus", number=b) for b in buses]
-            destinations = [send[0] for send in sender["sends"]]
-            if (src["output"] != dict(kind="stereo_output") or src["sends"] or other["output"] != src["output"]
-                    or bad["output"] != routes[0] or len(destinations) != 2 or buses[0] == buses[1]
-                    or any(destinations.count(r) != 1 for r in routes)):
-                raise RuntimeError("unexpected source, output or parallel sends")
-            for label, route in zip(returns, routes):
-                receiver, = [s for s in strips if s["input"] == route]
-                if receiver["name"] != label or label in full:
-                    raise RuntimeError(f"{label} is not a mixer-only return")
-            occupied = [r for s in strips for r in [s["input"], s["output"], *[x[0] for x in s["sends"]]]]
-            missing = next(b for b in range(7, 257) if dict(kind="bus", number=b) not in occupied)
-            visible = live.read_tracks()
-            if visible != [n for n in full if n not in hidden]:
-                raise RuntimeError("hidden headers differ from the requested pair")
-        owned(live)
-        live.save_rail(force=True)
-    except Exception as exc:
-        unexpected(live, exc)
-        raise
-    finally:
-        close_copy()
-    saved = rows(project)
-    if (len(saved) != tracks or [r for i, r in enumerate(saved) if i != first+1] != arranged
-            or saved[first]["channel"] != channels[shared]
-            or saved[first+1]["channel"] != channels[shared] or [r["name"] for r in saved] != full):
-        raise RuntimeError("saved shared channel or track inventory differs")
-    info = dict(tracks=tracks, rows=saved, visible=visible, hidden=hidden, duplicate=duplicate,
-                stacks=["Session Outer", "Session Inner"], shared_indices=[first, first+1],
-                source=source, peer=peer, parallel=parallel, buses=buses, missing_bus=missing,
-                shared_channel=channels[shared], returns=dict(zip(returns, buses)), strips=strips,
-                wrong_route=dict(track=wrong, actual=routes[0], expected=src["output"]),
-                missing_subgroup=dict(track=source, bus=missing), flat=str(flat),
-                flat_names=[r["name"] for r in population])
-    live.note(session_fixture=info)
-    return project, info
+    project, flat = root / "Session.logicx", root / "Flat.logicx"
+    info = inventory(project)
+    if inventory(flat)["sha256"] != info["flat_sha256"]:
+        raise RuntimeError("Flat differs from the Session inventory")
+    if any((folder / p.name).exists() for p in (project, flat)):
+        raise RuntimeError("need fresh fixture paths")
+    for src, expected in ((project, info["sha256"]), (flat, info["flat_sha256"])):
+        dest = folder / src.name
+        shutil.copytree(src, dest)
+        if digest(dest) != expected:
+            raise RuntimeError(f"ProjectData changed while copying {src}")
+    info["flat"] = str(folder / flat.name)
+    return folder / project.name, info
