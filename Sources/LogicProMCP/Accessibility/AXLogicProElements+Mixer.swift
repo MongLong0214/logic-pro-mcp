@@ -1817,7 +1817,8 @@ extension AXLogicProElements {
     /// one: `button, Bus 3, button, Bus 1, knob of Bus 3, knob of Bus 1`. A new knob can also become the strip's
     /// first child. There the element after a group is another Send's knob, or none.
     ///
-    /// On screen a knob always starts where its own group ends, inside the group's height, and rows do not overlap.
+    /// On screen a knob always touches its own group, inside the group's height, and rows do not overlap. It stands on
+    /// the right after a post-fader Send and on the left after a pre-fader one (Logic 13.0, measured 2026-12-29).
     /// So a displaced list is paired by row. Every knob needs one group and every group one knob; an unread frame,
     /// a moving row or a group without a knob leaves the strip unknown.
     private static func sendLayout(
@@ -1908,8 +1909,10 @@ extension AXLogicProElements {
         }
         guard let column = groups.first(where: { pairs[$0.index] != nil })?.frame else { return .unread }
         for group in groups {
-            // The automation row has the same children but is wider. A group in the Send column is a Send.
-            let isInColumn = abs(group.frame.minX - column.minX) <= 2 && abs(group.frame.maxX - column.maxX) <= 2
+            // The automation row has the same children but is wider. A group as wide as a Send in that column is a
+            // Send, also when it is shifted by its knob: pre-fader the knob stands before it.
+            let isInColumn = abs(group.frame.width - column.width) <= 2
+                && group.frame.minX < column.maxX && column.minX < group.frame.maxX
             guard pairs[group.index] != nil || !isInColumn,
                   frame(of: walk[group.index].element, runtime: runtime) == group.frame else { return .unread }
         }
@@ -1917,7 +1920,9 @@ extension AXLogicProElements {
     }
 
     private static func isKnobPlace(_ knob: CGRect, of group: CGRect) -> Bool {
-        abs(knob.minX - group.maxX) <= 2 && knob.minY >= group.minY && knob.maxY <= group.maxY
+        // Post-fader the knob is on the right of its group, pre-fader on the left.
+        (abs(knob.minX - group.maxX) <= 2 || abs(group.minX - knob.maxX) <= 2)
+            && knob.minY >= group.minY && knob.maxY <= group.maxY
     }
 
     /// The knobs of a strip with several Sends, by the ordinal of their Send. The list keeps those knobs apart from
