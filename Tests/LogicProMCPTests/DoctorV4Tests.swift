@@ -160,7 +160,7 @@ private func doctorV4Report(
 
 @Test func doctorV5SchemaProfilesAndCapabilitiesAreInJSON() throws {
     let report = doctorV4Report()
-    #expect(report.schema == "logic_pro_mcp_doctor.v5")
+    #expect(report.schema == "logic_pro_mcp_doctor.v6")
     #expect(report.doctorProfile == .core)
     #expect(report.doctorProfileBasis == "default_core")
     #expect(report.clientProfile == .claudeCode)
@@ -229,7 +229,7 @@ private struct DoctorCapabilityEnvelope: Encodable {
         (capability as? [String: Any])?["operations"] as? [[String: Any]]
     }.flatMap { $0 }
 
-    #expect(object["schema"] as? String == "logic_pro_mcp_doctor.v5")
+    #expect(object["schema"] as? String == "logic_pro_mcp_doctor.v6")
     #expect(rows.contains { $0["readiness"] as? String == "prerequisite_unavailable" })
     #expect(throws: DecodingError.self) {
         try JSONDecoder().decode(FrozenDoctorV4Report.self, from: data)

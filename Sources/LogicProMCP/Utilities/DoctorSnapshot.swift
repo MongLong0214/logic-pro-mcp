@@ -97,6 +97,17 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
     var principal = "unknown"
     var starter = "unknown"
     var copies: [Copy] = []
+    var os = "unknown"
+    var build = "unknown"
+    var logic = "unknown"
+    var logicBuild = "unknown"
+    var variant = "unknown"
+    var permissions: [String: String] = [:]
+    var screen = ""
+    var cause = "unknown"
+    var observations: [String: String] = [:]
+    var readable: [String] = []
+    var notes: [String] = []
 
     static func host(_ pid: pid_t) -> String {
         guard let path = TCCResponsibility.executablePath(of: pid) else { return "unknown" }
@@ -120,6 +131,23 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         let owner = DoctorOwner.read()
         var result = Self(client: client, principal: status.principal.map { host($0.pid) } ?? "unknown",
                           starter: launcher(getpid()))
+        let os = ProcessInfo.processInfo.operatingSystemVersion
+        result.os = "\(os.majorVersion).\(os.minorVersion).\(os.patchVersion)"
+        var bytes = [CChar](repeating: 0, count: 64)
+        var size = bytes.count
+        if sysctlbyname("kern.osversion", &bytes, &size, nil, 0) == 0 {
+            let build = String(decoding: bytes.prefix(while: { $0 != 0 }).map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            if build.range(of: #"^[0-9]{2}[A-Z][0-9]{1,6}[a-z]?$"#, options: .regularExpression) != nil {
+                result.build = build
+            }
+        }
+        result.logic = DoctorClient.number(ProcessUtils.logicProVersion())
+        result.logicBuild = DoctorClient.number(ProcessUtils.logicProBuild().map { $0.contains(".") ? $0 : $0 + ".0" })
+        result.variant = LogicProTarget.current.variantLabel
+        result.permissions = ["Accessibility": status.accessibilityState.rawValue,
+                              "Automation Logic": status.automationState.rawValue,
+                              "Automation System Events": status.systemEventsAutomationState.rawValue,
+                              "PostEvent": status.postEventAccessState.rawValue]
         let entries = ProcessUtils.inProcessProcessList().split(separator: "\n")
         for entry in entries where entry.hasSuffix("/LogicProMCP") {
             guard let pid = pid_t(entry.prefix(while: { $0 != " " })), pid > 0,

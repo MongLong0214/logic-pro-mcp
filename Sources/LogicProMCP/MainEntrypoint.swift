@@ -136,6 +136,8 @@ enum MainEntrypoint {
                 // --json is the machine contract: identical bytes regardless of
                 // verbosity/color flags (AC-5.5).
                 writeStdout(encodeJSON(report) + "\n")
+            } else if arguments.contains("--report") {
+                writeStdout((report.snapshot?.markdown ?? SetupDoctor.renderHuman(report)) + "\n")
             } else {
                 let mode: SetupDoctor.OutputMode = arguments.contains("--verbose")
                     ? .verbose

@@ -918,7 +918,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                     manualStoreHealth: health, client: DoctorClient.session.value
                 )
             }.value
-            let text = SetupDoctor.renderHuman(result)
+            let text = params["report"] == .bool(true)
+                ? result.snapshot?.markdown ?? SetupDoctor.renderHuman(result)
+                : SetupDoctor.renderHuman(result)
             return toolTextResult(text: text, structured: .object([
                 "operation": .string("system.doctor"), "diagnosis": .string(text)
             ]))

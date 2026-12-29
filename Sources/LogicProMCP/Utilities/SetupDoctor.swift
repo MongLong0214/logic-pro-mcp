@@ -327,7 +327,7 @@ enum SetupDoctor {
             SetupDoctor.productionMCUPortReferenceProbe()
         }
         var launchContext: () -> LaunchContextInfo = { SetupDoctor.productionLaunchContext() }
-        var tccCrossContextProbe: () -> TCCCrossContextProbe = { SetupDoctor.productionTCCCrossContextProbe() }
+        var tccCrossContextProbe: () -> TCCCrossContextProbe = { .skipped(reason: .intentionallySkipped) }
         var blockingDialogInfo: () -> AXLogicProElements.BlockingDialogInfo? = {
             AXLogicProElements.blockingDialogInfo()
         }
@@ -404,7 +404,7 @@ enum SetupDoctor {
         case timeout
     }
 
-    static let schema = "logic_pro_mcp_doctor.v5"
+    static let schema = "logic_pro_mcp_doctor.v6"
 
     static let remediationAnchorsByCheckID: [String: String] = Dictionary(
         uniqueKeysWithValues: checkDefinitions.compactMap { definition in
@@ -500,6 +500,7 @@ enum SetupDoctor {
         if runtime.collectSnapshot {
             report.snapshot = DoctorSnapshot.capture(client: client, status: permissionStatus,
                                                     executable: executablePath, version: staticVersionForPath)
+            report.snapshot?.diagnose(checks, intended: clientProfileBasis == "explicit_flag" ? clientProfile.rawValue : nil)
         }
         return report
     }
