@@ -2554,6 +2554,8 @@ extension AccessibilityChannel {
                     a.size == b.size && b.minX - a.minX == deltaX && b.minY - a.minY == deltaY
                 }), await referenceIsCurrent(),
                       let deciding = observedMixerViewportGeometry(), deciding.hasSameViewportPosition(as: final),
+                      // The bar that is written has to be read in this very moment; one that faded is not written.
+                      MixerViewportGeometry.samePosition(horizontal ? deciding.horizontal : deciding.vertical, after),
                       childMenus(view)?.isEmpty == true, scopeHeld(),
                       !stop(),
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
