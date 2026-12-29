@@ -15,6 +15,15 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertOccupiedSingleSendRenewal(extraHeaders: true)
     }
 
+    @Test(arguments: ["mode", "physical", "stereo", "bus", "remove", "empty", "ambiguous"],
+          ["unchanged", "before", "after"])
+    func middleSendAfterRedraw(_ change: String, _ neighbour: String) async throws {
+        try await assertOccupiedSingleSendRenewal(existingBus: change == "bus" || change == "ambiguous",
+            removing: change == "remove" || change == "empty",
+            modeCommand: change == "mode" ? "roundtrip" : nil, freshPhysicalReturn: change == "stereo",
+            middleSend: change, neighbour: neighbour)
+    }
+
     func assertOccupiedSingleSendRenewal(_ fault: String? = nil, existingBus: Bool = false,
                                                removing: Bool = false, restoring: Bool = false,
                                                inverseFault: String? = nil, survivingSource: Bool = false,
@@ -71,7 +80,8 @@ extension Issue965HeldSelectionAssociationTests {
                                                peerDisplayHydration: Bool = false,
                                                peerDisplaySecondSampleFault: String? = nil,
                                                restoredNameCaption: RestoredNameCaptionScenario? = nil,
-                                               menuClock: LateMenuClock? = nil) async throws {
+                                               menuClock: LateMenuClock? = nil,
+                                               middleSend: String? = nil, neighbour: String = "unchanged") async throws {
         func assertTerminalAssociationRefusal(_ body: [String: Any]) throws {
             let hint = try #require(body["hint"] as? String)
             #expect(!hint.localizedCaseInsensitiveContains("acquire"))
@@ -259,6 +269,53 @@ extension Issue965HeldSelectionAssociationTests {
             b.setRole(name, kAXTextFieldRole as String); b.setAttribute(name, kAXDescriptionAttribute as String, "Name")
             b.setAttribute(name, kAXValueAttribute as String, "Duplicate"); b.setChildren(name, [])
             b.setChildren(replacement, [name] + renewedSend)
+            if let middleSend {
+                func rows(_ target: [AXUIElement], base: Int, after: Bool) -> [AXUIElement] {
+                    let left = send(base), right = send(base + 10)
+                    for (offset, row) in [left, target, right].enumerated() {
+                        let y = CGFloat(617 - 21 * offset)
+                        let pre = after && offset == 1 && middleSend == "mode"
+                        b.setFrame(row[1], x: pre ? 515 : 497, y: y, width: 48, height: 22)
+                        b.setFrame(row[2], x: pre ? 497 : 545, y: y + 2, width: 18, height: 18)
+                    }
+                    b.setAttribute(left[1], kAXDescriptionAttribute as String, "Bus 1")
+                    b.setAttribute(right[1], kAXDescriptionAttribute as String, "Bus 3")
+                    b.setAttribute(left[2], kAXValueAttribute as String, middleSend == "ambiguous" ? 0 : 10)
+                    b.setAttribute(right[2], kAXValueAttribute as String, after && neighbour == "after" ? 31 : 30)
+                    let beforeTitle = freshPhysicalReturn ? "Output 3-4" : "Stereo Output"
+                    let afterTitle = existingBus ? "Bus 1" : freshPhysicalReturn ? "Stereo Output" : "Output 3-4"
+                    b.setAttribute(target[1], kAXDescriptionAttribute as String,
+                        after && modeCommand == nil ? afterTitle : beforeTitle)
+                    if after && removing {
+                        let padding = middleSend == "empty" ? [left[0]] : []
+                        return [target[0], left[1]] + padding + [right[1], left[2], right[2]]
+                    }
+                    if after && modeCommand != nil {
+                        return [target[2], target[0], left[1], target[1], right[1], left[2], right[2]]
+                    }
+                    return [target[0], left[1], target[1], right[1], left[2], target[2], right[2]]
+                }
+                b.setChildren(f.strips[1], originalChildren + rows(originalSend, base: 1_978_100, after: false))
+                b.setChildren(replacement, [name] + rows(renewedSend, base: 1_978_200, after: true))
+            }
+            func checkMiddleSend(_ body: [String: Any]) {
+                let expected = neighbour == "before" ? "C" : neighbour == "after" || middleSend == "ambiguous" ? "B" : "A"
+                #expect(body["state"] as? String == expected, "\(body)")
+                #expect(f.routingDestinationPresses + f.routingModePresses == (neighbour == "before" ? 0 : 1))
+                #expect(body["inverse"] == nil)
+                if expected == "A" {
+                    #expect(body["send_ordinal"] as? Int == 2)
+                    if middleSend == "mode" { #expect(body["after"] as? String == "pre_fader") }
+                }
+                if expected == "B" {
+                    #expect(body["hint"] != nil)
+                    if middleSend == "ambiguous" {
+                        #expect(body["verification_checkpoint"] as? String == "ambiguous_send")
+                    } else if !removing {
+                        #expect(body["verification_checkpoint"] as? String == "protected_footprint")
+                    }
+                }
+            }
             b.setRole(restoredSource, kAXLayoutItemRole as String)
             b.setAttribute(restoredSource, kAXNumberOfCharactersAttribute as String, 0)
             b.setAttribute(restoredSource, kAXInsertionPointLineNumberAttribute as String, 0)
@@ -281,6 +338,10 @@ extension Issue965HeldSelectionAssociationTests {
                     b.setAttribute(item, "AXMenuItemMarkChar", ""); b.setActionNames(item, [kAXPressAction as String])
                 }
                 b.setChildren(root, [echo, independentPan, postPan, mode, preFader, parent])
+                if middleSend == "mode" {
+                    b.setAttribute(mode, "AXMenuItemMarkChar", "")
+                    b.setAttribute(postPan, "AXMenuItemMarkChar", "✓")
+                }
                 if modeCommand == "independent_pan" { b.setAttribute(independentPan, "AXMenuItemMarkChar", "✓") }
                 if inspectTypedMode {
                     b.setAttribute(mode, "AXMenuItemMarkChar", "")
@@ -408,6 +469,12 @@ extension Issue965HeldSelectionAssociationTests {
                             b.setAttribute(preFader, "AXMenuItemMarkChar", CFEqual(element, preFader) ? "✓" : "")
                             b.setAttribute(postPan, "AXMenuItemMarkChar", CFEqual(element, postPan) ? "✓" : "")
                         }
+                        if middleSend != nil {
+                            f.routingReplacement = replacement
+                            b.setChildren(f.mixer, [f.strips[0], replacement] + Array(f.strips.dropFirst(2)))
+                            b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, replacement)
+                            return true
+                        }
                         if survivingSource, f.routingModePresses == 1 {
                             b.setChildren(f.strips[1], originalChildren + renewedSend)
                             if fault == "mode_control_peer" { b.setChildren(f.strips[0], peerChildren + extraSend) }
@@ -502,6 +569,9 @@ extension Issue965HeldSelectionAssociationTests {
                     if action == kAXPressAction as String, CFEqual(element, originalList) || CFEqual(element, renewedList)
                         || (canonicalSend != nil && CFEqual(element, b.element(1_965_2799)))
                         || (restoring && CFEqual(element, b.element(1_965_2663))) {
+                        if middleSend != nil, neighbour == "before", CFEqual(element, originalList) {
+                            b.setAttribute(b.element(1_978_114), kAXValueAttribute as String, 31)
+                        }
                         if f.routingInputReadRenewed, f.routingDestinationPresses == 1 {
                             f.routingInverseRenewedSendMenuOpens += 1
                         }
@@ -572,7 +642,7 @@ extension Issue965HeldSelectionAssociationTests {
                         f.routingDestinationPresses += 1; f.routingReplacement = replacement
                         b.setAttribute(echo, kAXTitleAttribute as String, freshBusStereoReturn ? "Stereo Output" : existingBus ? "Bus 1 → Existing" : freshPhysicalReturn ? "Stereo Output" : "Output 3-4")
                         b.setAttribute(stereo, "AXMenuItemMarkChar", ""); b.setAttribute(destination, "AXMenuItemMarkChar", "✓")
-                        if removing {
+                        if removing, middleSend == nil {
                             b.setChildren(replacement, [name, renewedSend[0]])
                             b.setAttribute(echo, "AXMenuItemMarkChar", "")
                             if emptyModeMenu {
@@ -2654,8 +2724,8 @@ extension Issue965HeldSelectionAssociationTests {
                     let handler = try #require(OperationHandlerRegistry.handler(tool: "logic_mixer", command: "set_send_mode_verified"))
                     let desiredMode = modeCommand == "noop" ? "post_fader"
                         : modeCommand == "post_pan_roundtrip" ? "post_pan" : "pre_fader"
-                    var prepared: [String: Value] = ["target_ref": .string(reference.rawValue), "ordinal": .int(1),
-                        "mode": .string(desiredMode), "expected_current": .string("post_fader")]
+                    var prepared: [String: Value] = ["target_ref": .string(reference.rawValue), "ordinal": .int(middleSend == nil ? 1 : 2),
+                        "mode": .string(desiredMode), "expected_current": .string(middleSend == "mode" ? "post_pan" : "post_fader")]
                     switch modeCommand {
                     case "boolean_raw": b.setAttribute(b.element(1_965_2624), kAXValueAttribute as String, false)
                     case "wrong_target": prepared["target_ref"] = .string(try #require(capture.mixerReference(at: 0)).rawValue)
@@ -2795,6 +2865,7 @@ extension Issue965HeldSelectionAssociationTests {
                         await AccessibilityChannel.$sendModeChangeObserver.withValue(effectObserver) { await handler(dependencies, params) }
                     }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
+                    if middleSend != nil { checkMiddleSend(body); return }
                     if menuClock != nil {
                         #expect(body["stopped_at"] as? String == "send_popup_acquired")
                         #expect(body["state"] as? String == "C")
@@ -2951,7 +3022,7 @@ extension Issue965HeldSelectionAssociationTests {
                 try await runFreshEmptyPhase()
                 return
             }
-            var preparedParams: [String: Value] = ["target_ref": .string(reference.rawValue), "ordinal": .int(1),
+            var preparedParams: [String: Value] = ["target_ref": .string(reference.rawValue), "ordinal": .int(middleSend == nil ? 1 : 2),
                 "destination": removing ? .object(["kind": .string("no_send")])
                     : existingBus ? .object(["kind": .string("bus"), "number": .int(1)])
                     : .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])]),
@@ -3262,6 +3333,7 @@ extension Issue965HeldSelectionAssociationTests {
                 }
             }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
+            if middleSend != nil { checkMiddleSend(body); return }
             if menuClock != nil {
                 #expect(body["stopped_at"] as? String == "send_popup_acquired")
                 #expect(body["state"] as? String == "C")

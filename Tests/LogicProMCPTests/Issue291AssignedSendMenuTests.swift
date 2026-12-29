@@ -68,6 +68,19 @@ struct Issue291AssignedSendMenuTests {
             f.b.routingMenuLeaf(291_996, "Post Fader"), f.b.routingMenuLeaf(291_997, "Pre Fader")])
         return Prepared(f:f,anchor:anchor,group:group,bypass:bypass,knob:knob,checkedEcho:echo,checkedLeaf:leaf)
     }
+    @Test func removingOneOfTwoSendsToTheSameBusRequiresDistinctEvidence() {
+        typealias Rows = AccessibilityChannel.SendRows
+        let empty = SendSlotObservation(ordinal: 0, state: .observedEmpty)
+        let first = SendSlotObservation(ordinal: 1, state: .occupiedUnknownDestination,
+            levelRaw: 10, bypassed: false, destinationDisplay: "Bus 4")
+        var second = first
+        second.ordinal = 2
+        #expect(!Rows.removed(2, from: [empty, first, second], to: [empty, first]))
+        second.levelRaw = 20
+        #expect(Rows.removed(2, from: [empty, first, second], to: [empty, first]))
+        #expect(!Rows.removed(1, from: [empty, first, second], to: [empty, first]))
+    }
+
     @Test func singletonSendVerifiesEveryPaddedRow() {
         var slots = (0..<3).map { SendSlotObservation(ordinal: $0, state: .observedEmpty) }
         #expect(AccessibilityChannel.singletonSend(in: slots) == nil)
