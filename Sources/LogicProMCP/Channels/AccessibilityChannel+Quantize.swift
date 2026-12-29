@@ -30,12 +30,15 @@ extension AccessibilityChannel {
         let selected: [AXUIElement]
 
         func matches(_ other: QuantizeScope) -> Bool {
+            sameArrangement(other) && AccessibilityChannel.quantizeSameSet(selected, other.selected)
+        }
+
+        func sameArrangement(_ other: QuantizeScope) -> Bool {
             CFEqual(window, other.window) && CFEqual(content, other.content)
                 && AccessibilityChannel.quantizeSameSet(selectionAreas, other.selectionAreas)
                 && AccessibilityChannel.quantizeSameSet(areas, other.areas)
                 && AccessibilityChannel.quantizeSameSet(headers, other.headers)
                 && AccessibilityChannel.quantizeSameSet(regions, other.regions)
-                && AccessibilityChannel.quantizeSameSet(selected, other.selected)
         }
     }
 
@@ -62,6 +65,146 @@ extension AccessibilityChannel {
     ) async -> ChannelResult {
         let grid = params["value"] ?? params["grid"] ?? ""
         var extras: [String: Any] = ["operation": "edit.quantize", "grid": grid, "method": "region_inspector"]
+        func refuse(_ error: HonestContract.FailureError, _ reason: String, _ hint: String? = nil) -> ChannelResult {
+            extras["quantize_refusal"] = reason
+            extras["write_attempted"] = false
+            extras["safe_to_retry"] = true
+            return .error(HonestContract.encodeStateC(error: error,
+                hint: hint ?? "The retained Region inspector target could not be certified (\(reason)).", extras: extras))
+        }
+        guard let label = AXLocalePolicy.quantizeGridLabels[grid] else {
+            return refuse(.invalidParams, "unsupported_grid")
+        }
+        guard !Task.isCancelled else { return refuse(.readbackUnavailable, "cancelled") }
+        let initial: QuantizeInventory
+        do {
+            initial = try quantizeInventory(runtime)
+            extras["regions_selected"] = initial.scope.selected.count
+            extras["selection_source"] = "AXSelectedChildren_and_complete_region_census"
+            guard !initial.scope.selected.isEmpty else {
+                return refuse(.elementNotFound, "selection_empty", "Select a region in Arrange before quantizing.")
+            }
+            guard try selectedRegionsVisible(initial.scope, runtime.ax) else {
+                return refuse(.unsupportedState, "selected_region_out_of_view",
+                              "Scroll to bring every selected region into view before quantizing.")
+            }
+        } catch let failure as QuantizeReadFailure {
+            extras["read_stage"] = failure.stage
+            extras["read_status"] = failure.status
+            return refuse(.readbackUnavailable, failure.reason)
+        } catch { return refuse(.readbackUnavailable, "inventory_unavailable") }
+
+        func one(_ inventory: QuantizeInventory, _ fields: inout [String: Any]) async -> ChannelResult {
+            await quantizeOne(inventory, label: label, runtime: runtime, timing: timing,
+                              popupCleaner: popupCleaner, escape: escape, extras: &fields)
+        }
+        let scope = initial.scope
+        if scope.selected.count == 1 { return await one(initial, &extras) }
+
+        func reading() -> RegionSelectionReading<AXUIElement>? {
+            guard let current = regionSelectionReading(runtime: runtime, requireSelectionFlags: true),
+                  current.scopeComplete, quantizeSameSet(current.regions.map(\.item), scope.regions) else { return nil }
+            return current
+        }
+        guard let before = reading() else { return refuse(.readbackUnavailable, "selection_incomplete") }
+        let targets = before.regions.filter(\.selected)
+        guard quantizeSameSet(targets.map(\.item), scope.selected),
+              targets.allSatisfy({ !$0.info.name.isEmpty && $0.info.trackIndex >= 0 && $0.info.startBar > 0 }),
+              Set(targets.map { RegionSelectionKey($0.info) }).count == targets.count else {
+            return refuse(.readbackUnavailable, "selection_incomplete")
+        }
+
+        func toggle(_ item: AXUIElement) -> Bool {
+            AXHelpers.setAttribute(item, kAXSelectedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
+        }
+        var borrowed = false
+        // Only borrow the retained selection. A newly selected outsider is never cleared.
+        func isolate(_ wanted: AXUIElement?, expecting: [AXUIElement]? = nil) -> QuantizeInventory? {
+            guard let live = try? quantizeInventory(runtime), scope.sameArrangement(live.scope),
+                  live.scope.selected.allSatisfy({ item in scope.selected.contains { CFEqual(item, $0) } }) else { return nil }
+            if let expecting {
+                guard quantizeSameSet(live.scope.selected, expecting),
+                      (try? selectedRegionsVisible(live.scope, runtime.ax)) == true else { return nil }
+            }
+            for item in live.scope.selected where wanted.map({ !CFEqual(item, $0) }) ?? true {
+                guard wanted == nil || (!Task.isCancelled && OperationTraceContext.canPrepareMenu),
+                      regionSelectionFlag(item, runtime: runtime.ax) == true else { return nil }
+                borrowed = true
+                _ = toggle(item)
+            }
+            if let wanted, regionSelectionFlag(wanted, runtime: runtime.ax) == false {
+                guard !Task.isCancelled, OperationTraceContext.canPrepareMenu else { return nil }
+                borrowed = true
+                _ = toggle(wanted)
+            }
+            guard let fresh = try? quantizeInventory(runtime), scope.sameArrangement(fresh.scope),
+                  quantizeSameSet(fresh.scope.selected, wanted.map { [$0] } ?? []) else { return nil }
+            return fresh
+        }
+
+        var rows: [[String: Any]] = targets.map {
+            ["name": $0.info.name, "track": $0.info.trackIndex, "start_bar": $0.info.startBar, "not_attempted": true]
+        }
+        var failed = false
+        var wrote = false
+        var expected = scope.selected
+        OperationTraceContext.current?.reserveMenuCleanup?()
+        for (i, target) in targets.enumerated() {
+            rows[i]["not_attempted"] = nil
+            guard !Task.isCancelled, OperationTraceContext.canPrepareMenu else {
+                rows[i]["error"] = Task.isCancelled ? "cancelled" : OperationTraceContext.menuChoiceError.rawValue
+                failed = true
+                break
+            }
+            guard let inventory = isolate(target.item, expecting: expected),
+                  (try? selectedRegionsVisible(inventory.scope, runtime.ax)) == true else {
+                rows[i]["error"] = "selection_unconfirmed"
+                failed = true
+                break
+            }
+            expected = [target.item]
+            var fields: [String: Any] = [:]
+            let result = await one(inventory, &fields)
+            if let number = fields["quantize_popup_window"] { extras["quantize_popup_window"] = number }
+            wrote = wrote || fields["item_press_returned"] != nil
+            for key in ["before", "after", "changed"] { rows[i][key] = fields[key] }
+            guard result.isSuccess else {
+                rows[i]["error"] = fields["quantize_refusal"] ?? "readback_unavailable"
+                failed = true
+                break
+            }
+        }
+        let restored: RegionSelectionRestoreOutcome
+        if !borrowed { restored = .unchanged }
+        else if isolate(nil) == nil { restored = .notRestored }
+        else {
+            restored = restoreRegionSelection(before: before, read: reading, select: { item in
+                guard regionSelectionFlag(item, runtime: runtime.ax) == false else { return false }
+                return toggle(item)
+            }, settle: { if timing.pollIntervalMs > 0 { usleep(350_000) } })
+        }
+        let back = !borrowed || ((restored == .restored || restored == .unchanged)
+            && (try? scope.matches(quantizeInventory(runtime).scope)) == true)
+        extras["regions"] = rows
+        extras["region_selection"] = back ? restored.rawValue : "not_restored"
+        extras["write_attempted"] = wrote
+        if back && !failed { return .success(HonestContract.encodeStateA(extras: extras)) }
+        extras["safe_to_retry"] = false
+        if wrote || !back { return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras)) }
+        return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+            hint: "Check the failed region before quantizing again.", extras: extras))
+    }
+
+    private static func selectedRegionsVisible(_ scope: QuantizeScope, _ ax: AXHelpers.Runtime) throws -> Bool {
+        let window = try quantizeFrame(scope.window, ax)
+        return try scope.selected.allSatisfy { window.intersects(try quantizeFrame($0, ax)) }
+    }
+
+    private static func quantizeOne(
+        _ initial: QuantizeInventory, label: AXLocalePolicy.LabelSet,
+        runtime: AXLogicProElements.Runtime, timing: QuantizeTiming,
+        popupCleaner: PluginPopupMenuCleaner?, escape: (pid_t) -> Void, extras: inout [String: Any]
+    ) async -> ChannelResult {
         var written = false
         var cleanupNeeded = false
         var ownedPopup: QuantizeTarget?
@@ -99,10 +242,6 @@ extension AccessibilityChannel {
             if reason == "quantize_section_did_not_open" {
                 hint = "The Quantize section did not expose its grid button."
             }
-            if reason == "single_region_required" {
-                hint = "Select exactly one region. The inspector cannot verify each region’s grid in a mixed selection."
-            }
-            if reason == "selection_empty" { hint = "Select a region in Arrange before quantizing." }
             if !restored || reason == "region_inspector_restoration_unconfirmed" {
                 hint = "Check the Region inspector. The original section states could not be confirmed."
             }
@@ -167,18 +306,8 @@ extension AccessibilityChannel {
                 return clean
             } catch { extras["popup"] = "unread"; return false }
         }
-        guard let label = AXLocalePolicy.quantizeGridLabels[grid] else {
-            return await refusal(.invalidParams, "unsupported_grid")
-        }
         guard !Task.isCancelled else { return await refusal(.readbackUnavailable, "cancelled") }
         do {
-            let initial = try quantizeInventory(runtime)
-            extras["regions_selected"] = initial.scope.selected.count
-            extras["selection_source"] = "AXSelectedChildren_and_complete_region_census"
-            guard !initial.scope.selected.isEmpty else { return await refusal(.elementNotFound, "selection_empty") }
-            guard initial.scope.selected.count == 1 else {
-                return await refusal(.readbackUnavailable, "single_region_required")
-            }
             // AXPress can return after the deadline with the popup already visible.
             // Reserve dismissal before borrowing UI, never extend choice admission.
             OperationTraceContext.current?.reserveMenuCleanup?()
@@ -196,7 +325,9 @@ extension AccessibilityChannel {
                 repeat {
                     guard !Task.isCancelled else { return await refusal(.readbackUnavailable, "cancelled") }
                     let fresh = try quantizeInventory(runtime)
-                    guard initial.scope.matches(fresh.scope) else { return await refusal(.readbackUnavailable, "target_changed") }
+                    guard initial.scope.matches(fresh.scope), try selectedRegionsVisible(fresh.scope, runtime.ax) else {
+                        return await refusal(.readbackUnavailable, "target_changed")
+                    }
                     if let current = try? regionSection(fresh.nodes, runtime.ax), current.isOpen(level) {
                         observed = current
                         break
@@ -432,16 +563,13 @@ extension AccessibilityChannel {
         case .unreadable(let stage, let status): throw QuantizeReadFailure(reason: "inventory_unavailable", stage: stage, status: status)
         default: throw quantizeFailure("track_headers")
         }
-        let frame = try quantizeFrame(window, ax)
-        for element in headers + regions {
-            guard frame.contains(try quantizeFrame(element, ax)) else { throw quantizeFailure("outside_arrangement") }
-        }
         return (QuantizeScope(window: window, content: content, selectionAreas: owners.map(\.area), areas: areas,
                               headers: headers, regions: regions, selected: selected), nodes)
     }
 
     private static func quantizeTarget(_ runtime: AXLogicProElements.Runtime) throws -> QuantizeTarget {
         let inventory = try quantizeInventory(runtime)
+        guard try selectedRegionsVisible(inventory.scope, runtime.ax) else { throw quantizeFailure("selected_region_out_of_view") }
         return try quantizeTarget(regionSection(inventory.nodes, runtime.ax), inventory.scope, runtime.ax)
     }
 

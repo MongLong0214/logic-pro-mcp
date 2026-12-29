@@ -8,6 +8,7 @@ import Foundation
 actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    private let regionClipboard = RegionClipboard()
     private var tempoGeneration: TempoGeneration?
     nonisolated var guardsControlWrites: Bool { runtime.observesWriteEffects }
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
@@ -2522,7 +2523,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             command, runtime: runtime.logicRuntime,
             processRuntime: .init(logicProPID: live.logicProPID, fallbackLogicProPID: live.fallbackLogicProPID,
                                   logicProRunning: live.logicProRunning, activateLogicPro: runtime.activateLogicPro,
-                                  logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL))
+                                  logicIsFrontmost: { ProcessUtils.logicIsTheFocusedApplication() }, logicProBundleURL: live.logicProBundleURL),
+            regionClipboard: regionClipboard)
     }
 
     nonisolated func execute(operation: String, params: [String: String]) async -> ChannelResult {
