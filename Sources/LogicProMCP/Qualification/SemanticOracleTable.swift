@@ -2994,7 +2994,7 @@ enum SemanticOracleTable {
     // genuine State A with DISJOINT non-envelope keys:
     //   * AX-dialog (`AccessibilityChannel.saveAsViaAXDialog`): `requested`,
     //     `observed` (the on-disk path confirmed by FileManager.fileExists), and
-    //     `via` ∈ {"save-dialog","save-dialog-with-ext"} — and NO `operation`/
+    //     `via` ∈ {"save-dialog","save-dialog-with-ext","save-dialog-in-folder"} — and NO `operation`/
     //     `method`/`path`.
     //   * AppleScript (`wrapSaveAsResult`): `operation:"project.save_as"`,
     //     `method:"applescript"`, `path`, `observed` (the confirmed package path),
