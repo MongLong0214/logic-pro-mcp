@@ -2724,7 +2724,7 @@ RunLoop.main.run()
             if components(self) != initial:
                 raise RuntimeError("Mixer components not restored")
 
-    def customize_autopunch(self, show):
+    def customize_autopunch(self, show, *, options=None, original=None):
         from probe_slot_kinds import owned
         window = owned(self)
         if self.overlays():
@@ -2756,15 +2756,24 @@ RunLoop.main.run()
             controls = [(e, self.get(e,"AXRole"), self.get(e,"AXTitle") or self.get(e,"AXDescription"))
                         for e, _ in self.ax.walk(dialog, 10) if self.get(e,"AXRole") in ("AXCheckBox","AXButton")]
             self.note(control_bar_options=[(role,title) for _,role,title in controls])
-            box, = [e for e,role,title in controls if role == "AXCheckBox" and title == strings["Autopunch"]]
+            boxes = {}
+            for key in options or ["Autopunch"]:
+                boxes[key], = [e for e,role,title in controls if role == "AXCheckBox" and title == strings[key]]
             done = [e for e,role,title in controls if role == "AXButton" and title in (strings["Done"],strings["OK"])]
             if len(done) != (self.get(dialog, "AXRole") != "AXPopover"):      # a popover has no such button
                 raise RuntimeError(f"unexpected buttons {[c[1:] for c in controls if c[1] == 'AXButton']}")
-            if checkbox(self.get(box,"AXValue")) == show or opened() != [dialog]:
-                raise RuntimeError("unexpected Autopunch visibility before customization")
-            self.ax.perform(box, "AXPress")
-            if wait_for(lambda: self.get(box,"AXValue"), lambda v: v == show, 1) != show or opened() != [dialog]:
-                raise RuntimeError("Autopunch visibility did not change")
+            for key, box in boxes.items():
+                before = checkbox(self.get(box, "AXValue"))
+                if original is not None:
+                    original.setdefault(key, before)
+                target = options[key] if options else show
+                if options and before == target:
+                    continue
+                if before == target or opened() != [dialog]:
+                    raise RuntimeError(f"unexpected {key} visibility before customization")
+                self.ax.perform(box, "AXPress")
+                if wait_for(lambda: self.get(box,"AXValue"), lambda v: v == target, 1) != target or opened() != [dialog]:
+                    raise RuntimeError(f"{key} visibility did not change")
             if done:
                 self.ax.perform(done[0], "AXPress")
             else:

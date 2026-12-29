@@ -36,6 +36,72 @@ struct Issue1565PassiveTracksRefreshTests {
         return false
     }
 
+    @Test func closedMixerEndsWaitAfterAttempt() async {
+        let log = Harness.ReadLog()
+        let sleeps = Counter()
+        let poller = Harness.makePoller(log: log, focus: { .notTextEditing },
+            mixerState: { .error("closed") }, sleep: Self.countingSleep(sleeps))
+        await poller.start()
+        await Self.until("initial read", { sleeps.value >= 1 })
+        let attempted = await poller.awaitPassiveTracksRefresh(section: .mixer, timeoutNs: 3_000_000_000)
+        #expect(attempted)
+        #expect(log.count(.mixer) == 2)
+        await poller.stop()
+    }
+
+    @Test(arguments: [true, false])
+    func mixerReadAlreadyInProgress(expires: Bool) async {
+        let log = Harness.ReadLog()
+        let entered = Flag()
+        let release = DispatchSemaphore(value: 0)
+        let sleeps = Counter()
+        let poller = Harness.makePoller(log: log, focus: { .notTextEditing }, mixerState: {
+            if !entered.isSet {
+                entered.set()
+                release.wait()
+            }
+            return .success("[]")
+        }, sleep: Self.countingSleep(sleeps))
+        await poller.start()
+        guard await Self.until("Mixer walk", { entered.isSet }) else {
+            release.signal()
+            await poller.stop()
+            return
+        }
+        if expires {
+            let completed = await poller.awaitPassiveTracksRefresh(section: .mixer, timeoutNs: 100_000_000)
+            #expect(!completed)
+            release.signal()
+        } else {
+            let waiter = Task { await poller.awaitPassiveTracksRefresh(section: .mixer, timeoutNs: 6_000_000_000) }
+            await Self.until("Mixer waiter", { await poller.passiveTracksWaiterCount == 1 })
+            release.signal()
+            #expect(await waiter.value)
+        }
+        await Self.until("sleep", { sleeps.value >= 1 })
+        #expect(log.count(.mixer) == (expires ? 1 : 2))
+        #expect(await poller.passiveTracksWaiterCount == 0)
+        await poller.stop()
+    }
+
+    @Test(arguments: ["mixer", "mixer/0"])
+    func staleProjectAndBothMixerResourcesWaitOnce(first: String) async throws {
+        let cache = StateCache()
+        let attempts = Counter()
+        await cache.updateProject(ProjectInfo(name: "Song", lastUpdated: Date(timeIntervalSinceNow: -7)))
+        for path in ["project/info", "project/info", first, "mixer", "mixer/0"] {
+            _ = try await ResourceHandlers.read(uri: "logic://" + path, cache: cache, router: ChannelRouter(),
+                populateColdTracks: {
+                    attempts.bump()
+                    await cache.updateProject(ProjectInfo(name: "Song", lastUpdated: Date()))
+                }, populateColdMixer: {
+                    attempts.bump()
+                    await cache.updateChannelStrips([ChannelStripState(trackIndex: 0, levelDB: "-6.0")])
+                })
+        }
+        #expect(attempts.value == 2)
+    }
+
     @Test("a woken loop runs one guarded cycle and the read gets its track commit")
     func wakeRunsOneGuardedCycle() async {
         let log = Harness.ReadLog()

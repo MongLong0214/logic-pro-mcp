@@ -152,7 +152,7 @@ func S2_MixerPanelFocused_TracksFallbackToFileCount() async throws {
     #expect(cachedTracks.isEmpty, "G5: cache must remain empty after placeholder emission")
 
     let cachedProject = await cache.getProject()
-    #expect(cachedProject.tempo == 120.0, "cache project must remain at default tempo")
+    #expect(cachedProject.tempo == nil)
 }
 
 // MARK: - S3: No document open
@@ -176,7 +176,7 @@ func S3_NoDocument_AllResourcesDefault() async throws {
     let projectEnv = try parseEnvelope(projectResult)
     #expect(projectEnv["source"] as? String == "default")
     let projectData = projectEnv["data"] as? [String: Any] ?? [:]
-    #expect(projectData["tempo"] as? Double == 120)
+    #expect(projectData["tempo"] == nil)
 
     let markersResult = try await ResourceHandlers.read(
         uri: "logic://markers", cache: cache, router: ChannelRouter(), fileReader: reader

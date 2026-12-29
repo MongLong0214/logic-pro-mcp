@@ -145,7 +145,7 @@ extension AccessibilityChannel {
         for (index, strip) in strips.enumerated() {
             if stop() { return nil }
             if namesOnly {
-                var state = ChannelStripState(trackIndex: index, levelDB: nil, pan: 0)
+                var state = ChannelStripState(trackIndex: index, levelDB: nil, pan: nil)
                 if let window, let mixer, let document {
                     state.physicalBinding = .init(window: window, mixer: mixer, strip: strip, document: document)
                 }
@@ -228,7 +228,7 @@ extension AccessibilityChannel {
                 var state = ChannelStripState(
                     trackIndex: index,
                     levelDB: scalars.levelDB,
-                    pan: scalars.pan ?? 0
+                    pan: scalars.pan
                 )
                 state.volumeReadback = scalars.observedVolume
                 state.panReadback = scalars.observedPan
@@ -375,7 +375,6 @@ extension AccessibilityChannel {
             .flatMap { AXValueExtractors.levelDB(of: $0, runtime: runtime.ax) }
         let pan = AXLogicProElements.findPanControl(in: strip, runtime: runtime.ax)
             .flatMap { AXValueExtractors.panValue(of: $0, runtime: runtime.ax) }
-            ?? 0.0
 
         var state = ChannelStripState(trackIndex: index, levelDB: levelDB, pan: pan)
         readStripName(of: strip, into: &state, runtime: runtime)

@@ -37,7 +37,8 @@ struct LateTransportPressTests {
                 ]))
             }
             if pressed { reads += 1 }
-            let state = pressed && reads > landsAfterReads ? after : before
+            var state = pressed && reads > landsAfterReads ? after : before
+            state.lastUpdated = Date()
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             return .success(String(decoding: try! encoder.encode(state), as: UTF8.self))

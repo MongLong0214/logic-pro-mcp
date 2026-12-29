@@ -18,7 +18,7 @@ Use the [public release verification procedure](../README.md#verify-the-download
 
 `initialize` advertises `resources.subscribe: true`, `resources.listChanged: false`, `prompts.listChanged: false`, and `tools.listChanged: false`.
 
-Resource subscriptions are session-scoped. `resources/subscribe` and `resources/unsubscribe` accept any listed resource URI or concrete resource-template URI. When a subscribed state resource changes, the server sends `notifications/resources/updated` with the changed `uri`. Change detection hashes the stable `data` payload of cache-envelope resources, or the whole payload for non-envelope resources, after recursively excluding volatile keys: `generated_at`, `fetched_at`, `cache_age_sec`, and `mcu_last_feedback_age_ms`.
+Subscriptions last for the session. Use `resources/subscribe` and `resources/unsubscribe` for `logic://transport/state`, `logic://project/info`, `logic://tracks`, `logic://tracks/{index}`, `logic://mixer`, `logic://mixer/{strip}`, `logic://markers`, `logic://project/audit` and `logic://project/cleanup-plan`. Supply a concrete index or strip number. Use `resources/read` for other resources. The server compares against a reading taken at subscription and sends `notifications/resources/updated` with the changed URI. If the initial read fails, the first successful publication sends a notice. While idle, notices can arrive 10 seconds or more after a change.
 
 `prompts/list` and `prompts/get` expose the workflow skill catalog as prompt templates. Prompt definitions are derived from `WorkflowSkillCatalog`, the same source used by `logic://workflow-skills`.
 
@@ -61,12 +61,12 @@ Allowed values are recorded only where the dispatcher keeps a list as a named co
 | Resource | Returns |
 |----------|---------|
 | `logic://system/health` | channel readiness, permissions, manual-validation state |
-| `logic://transport/state` | tempo, position, cycle, play/record state, optional current key signature |
+| `logic://transport/state` | tempo, position, cycle, play/record state and current key signature when read |
 | `logic://tempo/map` | Live observations from an already-open, uniquely resolved Tempo List belonging to the current held Arrange document: `data.reportedEventCount` and `data.events[]` with raw `position`, numeric `tempo` (BPM), and raw `smpte`. The actual chosen window's document/membership and original Arrange CF/document are checked before and after the existing two-pass reader. `source: "ax_live"`, `readable: true`, `coverage: "partial"`, `complete: false`, and `reason: "tempo_list_count_agreement_only"` distinguish observed rows/count agreement from a globally complete rendered map. An observed zero-row/zero-count list remains readable; missing, foreign, ambiguous, unreadable or changing windows, invalid rows and count disagreements refuse without cached/default events. This read does not open or close views, modify tempo, convert musical/SMPTE positions, or claim multi-event/global-map completeness. The existing measured English/Korean locale restriction is unchanged. |
 | `logic://tracks` | exposed track rows with source/freshness metadata; before the first AX track read, MCU feedback can supply scalar-only rows with generated names: these remain `source: "cache"`, `readable: false`, `fetched_at: null`, and `reason: "no_live_track_read_yet"`, without track references. AX-observed rows remain `readable: true`, but this legacy cache does not verify whole-project membership, so `complete` and `verified_empty` remain false. Known collapsed stacks retain `reason: "collapsed_track_stack"`; otherwise live rows report `reason: "track_population_not_verified"`. An out-of-range indexed track read reports the visible index set, not proof that a hidden project track is absent. |
 | `logic://mixer` | mixer strips (with per-strip `send_slots` occupancy), plugin slots, data-source labels, and the read-only `routing_graph` (#291): capture-bound source nodes and supported observed endpoints/edges; source `output_classification` remains display evidence, not destination authority. Fresh checked-menu routing facts require the explicit registered inspection described below. A `snapshot_id` identifies the capture (separate resource and inspection reads have different IDs; resource graph IDs are not retained inspection-report handles), and `coverage` reports each domain (`population`, `strip_track_association`, `main_output`, `physical_output`, `bus_to_aux_input`, `sends`: `complete` / `partial` / `unavailable` / `unstable` / `not_observed` with `reasons`); whole-graph completeness remains unverified |
 | `logic://markers` | passive marker-list snapshot when Logic already exposes it; only the exact `marker_list_not_open` outcome carries the terminal `logic_navigate capture_markers` alternative, while unverified identity, row-readback, malformed-payload, and generic channel failures retain their own reason without inheriting that recovery claim |
-| `logic://project/info` | project name (the document's own name, without Logic's localized ` - Tracks` window suffix)/path, tempo, sample rate, track count |
+| `logic://project/info` | project name (the document's own name, without Logic's localized ` - Tracks` window suffix)/path, tempo, saved sample rate, track count and `unsavedChanges` when the window mark is readable |
 | `logic://project/audit` | read-only project/session audit |
 | `logic://project/cleanup-plan` | read-only cleanup plan |
 | `logic://midi/ports` | CoreMIDI ports visible to the process |
@@ -81,6 +81,10 @@ Allowed values are recorded only where the dispatcher keeps a list as a named co
 | `logic://workflow-skills/schema` | workflow recipe schema |
 
 ## Resource Templates
+
+`logic://tracks/{index}` includes the list’s freshness and source fields alongside the track fields. `logic://tracks/{index}/regions` returns an array when it finds regions or verifies that the track is empty. A failed scan or an unverified empty result returns State C with `region_read_failed` or `track_may_be_out_of_view`.
+
+Track, project info and Mixer reads older than five seconds wait up to eight seconds for the background poller. If it cannot refresh in time, check the age of the returned reading.
 
 `logic://system/operations` (exact read-only catalog URI), `logic://tracks/{index}`, `logic://tracks/{index}/regions`, `logic://mixer/{strip}`,
 `logic://stock-plugins/{id}`, `logic://stock-plugins/search?query={query}`,
@@ -136,9 +140,9 @@ The server checks for Logic in process with `NSRunningApplication`. Idle polls, 
 
 ### Track state values (`logic://tracks`)
 
-`logic://tracks` and `logic://mixer` report each fader as `level_db`, the level in dB as Logic writes it (`"-6.0"`, `"0.7"`, `"-∞"`), read from the track header or the Mixer strip. The key is absent when the level was not read. It replaces the 0 to 1 `volume` of earlier versions. `pan` runs from -1 to 1 with Logic's centre at 0. A `pan` that was not read is given as 0; `logic://tracks` lists those tracks in `pan_unread`. An `automationMode` that was not read is given as `off`, without a mark of its own.
+`logic://tracks` and `logic://mixer` report each fader as `level_db`, the level in dB as Logic writes it (`"-6.0"`, `"0.7"`, `"-∞"`), read from the track header or the Mixer strip. The key is absent when the level was not read. It replaces the 0 to 1 `volume` of earlier versions. `pan` runs from -1 to 1 with Logic's centre at 0. Unread pan, automation mode and selection are omitted. Tracks retain `panObserved` and the `pan_unread` list. Mixer strips describe the control in `pan_mode`.
 
-Track objects do **not** carry a sample rate. Sample rate is a project/transport-level value exposed on `logic://project/info`: it comes from the saved metadata of the current project, and the field is missing when that is not available.
+Track objects do **not** carry a sample rate. Sample rate is a project-level value exposed on `logic://project/info`: it comes from the saved metadata of the current project, and the field is missing when that is not available.
 
 ## Command Notes
 

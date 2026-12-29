@@ -72,9 +72,9 @@ enum ProjectSessionAudit {
         let name: String
         let filePath: String?
         let sampleRate: Int?
-        let tempo: Double
-        let timeSignature: String
-        let trackCount: Int
+        let tempo: Double?
+        let timeSignature: String?
+        let trackCount: Int?
         let provenance: String
 
         enum CodingKeys: String, CodingKey {

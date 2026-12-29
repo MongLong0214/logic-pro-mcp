@@ -1003,7 +1003,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         pollAttempts: Int,
         writePayload: Any
     ) -> [String: Any] {
-        [
+        var extras: [String: Any] = [
             "operation": "transport.stop",
             "requested_state": "stopped",
             "verify_source": "ax_transport_state",
@@ -1012,9 +1012,10 @@ struct TransportDispatcher: OperationTraceDispatching {
             "observed_isPlaying": state.isPlaying,
             "observed_isRecording": state.isRecording,
             "observed_position": state.position,
-            "observed_time_position": state.timePosition,
             "write_result": writePayload,
         ]
+        extras["observed_time_position"] = state.timePosition
+        return extras
     }
 
     private static func cacheAgeExtra(for state: TransportState) -> Any {
@@ -1706,7 +1707,6 @@ struct TransportDispatcher: OperationTraceDispatching {
             state.positionReadback = try? JSONDecoder().decode(TransportPositionReadback.self, from: data)
         }
         if let timePosition = dict["timePosition"] as? String { state.timePosition = timePosition }
-        if let sampleRate = dict["sampleRate"] as? Int { state.sampleRate = sampleRate }
         return state
     }
 
