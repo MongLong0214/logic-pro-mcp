@@ -3441,12 +3441,22 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime
     ) -> (element: AXUIElement, value: Bool)? {
         guard case let .success(children) = AXHelpers.childrenResult(controlBar, runtime: runtime.ax) else { return nil }
-        var controls: [AXUIElement] = []
+        var controls: [AXUIElement] = [], candidates: [AXUIElement] = []
+        func role(_ element: AXUIElement) -> String? {
+            let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                element, kAXRoleAttribute, runtime: runtime.ax)
+            guard case let .success(role?) = read else { return nil }
+            return role
+        }
         for child in children {
-            let roleRead: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                child, kAXRoleAttribute, runtime: runtime.ax)
-            guard case let .success(role?) = roleRead else { return nil }
-            guard role == kAXCheckBoxRole as String else { continue }
+            guard let kind = role(child) else { return nil }
+            if kind == kAXCheckBoxRole as String { candidates.append(child) }
+            guard kind == kAXGroupRole as String else { continue }
+            // Logic 13.0.1 puts every control of the bar into a group of its own (12-29).
+            guard case let .success(inside) = AXHelpers.childrenResult(child, runtime: runtime.ax) else { return nil }
+            if inside.count == 1, role(inside[0]) == kAXCheckBoxRole as String { candidates.append(inside[0]) }
+        }
+        for child in candidates {
             switch AXLocalePolicy.elementMatchesResult(child, AXLocalePolicy.transportAutopunchControl,
                 mode: .exactStrict, runtime: runtime.ax) {
             case .success(true): controls.append(child)

@@ -37,6 +37,15 @@ extension AccessibilityChannel {
     /// description. A plug-in not listed here is read back under its full name.
     static let slotDisplayNames: [String: [String]] = [
         "Pitch Correction": ["PitchCor"],
+        // Measured in the insert slot of a stereo strip, one stock effect after the other (13.0.1 en, 2026-12-29).
+        "Linear Phase EQ": ["Linear EQ"], "Single Band EQ": ["Single EQ"], "Adaptive Limiter": ["AdLimit"],
+        "Multipressor": ["Multipr"], "Delay Designer": ["Delay D"], "Microphaser": ["McrPhas"], "Modulation Delay": ["ModDel"],
+        "Ringshifter": ["Ringshift"], "Rotor Cabinet": ["Rotor"], "Scanner Vibrato": ["ScanVib"], "Clip Distortion": ["ClipDist"],
+        "EVOC 20 Filterbank": ["EVOC FB"], "Spectral Gate": ["SpecGate"], "Direction Mixer": ["DirMix"],
+        "Stereo Spread": ["Spread"], "Pitch Shifter": ["PShft"], "Vocal Transformer": ["VocalTrf"],
+        "Distortion II": ["Dist II"], "Phase Distortion": ["PhaseDist"], "Test Oscillator": ["TestOsc"], "Beat Breaker": ["Beat Break"],
+        "Correlation Meter": ["Correlatio"], "Level Meter": ["Level Mtr"], "Loudness Meter": ["Loudness"],
+        "Amp Designer": ["Amp"], "Bass Amp Designer": ["Bass Amp"],
         // #1417 — measured on Logic 13.0 (ko-KR): a Sample Delay slot reads back "SmpleDly".
         "Sample Delay": ["SmpleDly"],
         // #1430: measured in the insert slots on a mono-to-stereo track.
@@ -998,20 +1007,8 @@ extension AccessibilityChannel {
         beforeSelection: () -> Bool
     ) async -> MenuPathOutcome {
         guard !path.isEmpty else { return .segmentMissing("") }
-        var menu = rootMenu
-        for segment in path.dropLast() {
-            guard let item = menuItem(named: segment, in: menu, runtime: runtime) else {
-                return .segmentMissing(segment)
-            }
-            // The whole tree is in AX once the root is open, so a category is read and never pressed:
-            // an entry without a submenu is a plug-in, and pressing it would insert it.
-            guard let submenu = AXHelpers.getChildren(item, runtime: runtime).first(where: {
-                (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuRole as String)
-            }) else {
-                return .submenuNeverAppeared(segment)
-            }
-            menu = submenu
-        }
+        var failure = MenuPathOutcome.segmentMissing(path[0])
+        guard let menu = pluginFormatMenu(path.dropLast(), in: rootMenu, runtime: runtime, failure: &failure) else { return failure }
         let preferred = path[path.count - 1]
         let offered = AXHelpers.getChildren(menu, runtime: runtime)
             .filter { (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuItemRole as String) }
@@ -1026,6 +1023,37 @@ extension AccessibilityChannel {
         // AX can answer an error to a press Logic carried out. The strip says what happened.
         _ = AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
         return .pressed(leaf: wanted)
+    }
+
+    /// The menu at the end of `path`. The whole tree is in AX once the root is open, so a category is read and never pressed:
+    /// an entry without a submenu is a plug-in, and pressing it would insert it.
+    ///
+    /// Measured on 13.0.1 (12-29): the root also lists the plug-ins used last under their own names, so after `Distortion` was
+    /// inserted the first `Distortion` is that effect and the category follows; and `EQ` holds the three vintage equalizers
+    /// inside `Vintage EQ Collection`. So every entry of a name is followed, and the last name is also looked for one menu deeper.
+    static func pluginFormatMenu(
+        _ path: ArraySlice<String>, in menu: AXUIElement, runtime: AXHelpers.Runtime, failure: inout MenuPathOutcome
+    ) -> AXUIElement? {
+        guard let segment = path.first else { return menu }
+        func entries(_ menu: AXUIElement) -> [(title: String?, submenu: AXUIElement?)] {
+            AXHelpers.getChildren(menu, runtime: runtime)
+                .filter { (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuItemRole as String) }
+                .map { item in
+                    (AXHelpers.getTitle(item, runtime: runtime), AXHelpers.getChildren(item, runtime: runtime).first {
+                        (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuRole as String)
+                    })
+                }
+        }
+        let here = entries(menu), named = here.filter { $0.title == segment }
+        for submenu in named.compactMap(\.submenu) {
+            if let found = pluginFormatMenu(path.dropFirst(), in: submenu, runtime: runtime, failure: &failure) { return found }
+        }
+        if named.isEmpty { failure = .segmentMissing(segment) } else if named.allSatisfy({ $0.submenu == nil }) {
+            failure = .submenuNeverAppeared(segment)
+        }
+        guard path.count == 1, named.isEmpty else { return nil }
+        let deeper = here.compactMap(\.submenu).flatMap(entries).filter { $0.title == segment }.compactMap(\.submenu)
+        return deeper.count == 1 ? deeper[0] : nil
     }
 
     static func menuItem(

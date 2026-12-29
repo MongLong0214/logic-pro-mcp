@@ -162,6 +162,9 @@ extension AccessibilityChannel {
         let deadline = Date().addingTimeInterval(Double(readbackTimeoutMs) / 1000.0)
         repeat {
             after = pluginSlotSnapshot(position: position, runtime: runtime)
+            if after?.count == slotIndex, slotIndex > 0, emptiedRowIsClipped(position: position, runtime: runtime) {
+                after?.append(.init(status: .empty, name: nil))
+            }
             outcome = classifyRemoveChain(before: baseline, after: after, slot: slotIndex)
             if outcome == .removed { break }
             try? await Task.sleep(for: .milliseconds(100))
@@ -181,7 +184,8 @@ extension AccessibilityChannel {
                   let next = population.after(position: position, slot: slotIndex, removing: true, runtime: runtime),
                   let rows = verifiedInsertSlots(in: next.drawing.elements[position], runtime: runtime.ax)
             else { return false }
-            return rows.map(InsertSlotSnapshot.init) == after
+            let chain = rows.map(InsertSlotSnapshot.init)
+            return chain == after || chain + [.init(status: .empty, name: nil)] == after
         }
         if outcome == .removed, !removalIsBound() {
             outcome = .unreadable
@@ -227,6 +231,18 @@ extension AccessibilityChannel {
         case .unreadable:
             return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
         }
+    }
+
+    /// When the plug-ins left on the strip take every full row, the row of the one that was removed is the clipped row below
+    /// them, which the census does not list (13.0.1, 12-29: the last of four). Its shape proves the row empty; a row that
+    /// merely did not read has no such stub.
+    private static func emptiedRowIsClipped(position: Int, runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let host = trailingRowHost(runtime), host != .older,
+              let mixer = AXLogicProElements.getMixerArea(runtime: runtime),
+              let strips = AXLogicProElements.mixerChannelStrips(in: mixer, runtime: runtime.ax), strips.indices.contains(position),
+              let slots = verifiedInsertSlots(in: strips[position], runtime: runtime.ax),
+              let children = AXLogicProElements.childrenIfRead(strips[position], runtime: runtime.ax) else { return false }
+        return AXLogicProElements.trailingAppendStub(after: slots, children: children, runtime: runtime.ax) != nil
     }
 
     static func openPluginSlotMenu(_ button: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
