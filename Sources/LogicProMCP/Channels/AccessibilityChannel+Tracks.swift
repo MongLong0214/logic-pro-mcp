@@ -6509,15 +6509,18 @@ extension AccessibilityChannel {
 
     // A duplicate has no requested type and never uses region evidence.
     static func newTrackType(
-        strip: AXLogicProElements.StripReading, requested: TrackType?, emptyRow: Bool?
+        strip: AXLogicProElements.StripReading, requested: TrackType?, rowRegions: [String]?
     ) -> (type: TrackType, mismatch: Bool) {
         switch strip {
         case .type(let type):
             return (type, requested.map { $0 != type } ?? false)
-        case .instrumentFamily where requested == .softwareInstrument && emptyRow == true:
+        case .instrumentFamily where requested == .softwareInstrument && rowRegions?.isEmpty == true:
             return (.softwareInstrument, false)
+        case .instrumentFamily where requested == .drummer && rowRegions?.count == 1:
+            // Logic 13.0.1 (2026-12-29) names the first region after its player: "Drummer - Pop Rock", "Bass Player - …".
+            let player = rowRegions?[0].components(separatedBy: " - ").first
+            return (AXLocalePolicy.trackTypeDrummer.matches(player, mode: .exact) ? .drummer : .unknown, false)
         default:
-            // Session Player region labels still need a comparison across player types.
             return (.unknown, false)
         }
     }
@@ -6572,6 +6575,7 @@ extension AccessibilityChannel {
         // observations (`deletionCleanObservationStreakIsSettled`) instead of
         // certifying State A off attempt 0 alone.
         var consecutiveCleanIncreasedObservations = 0
+        var lookedAgainForRegion = false
         for attempt in 0..<4 {
             let currentTracks = observedTrackStates(in: arrangeWindow, runtime: runtime)
             let currentCount = currentTracks?.count
@@ -6648,22 +6652,24 @@ extension AccessibilityChannel {
                             expectedName: observedTrack.name, runtime: runtime
                           )
                         : .undetermined
-                    // A generated region can arrive after the header. Give it the rest of
-                    // the existing polling window before using an empty row as evidence.
-                    if stripReading == .instrumentFamily, expectedTrackType == .softwareInstrument, attempt < 3 {
-                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                    // A generated region was there with the header every time (13.0.1); one more look
+                    // half a second later before an empty row counts as evidence.
+                    if stripReading == .instrumentFamily, expectedTrackType == .softwareInstrument,
+                       !lookedAgainForRegion, attempt < 3 {
+                        lookedAgainForRegion = true
+                        try? await Task.sleep(nanoseconds: 500_000_000)
                         continue
                     }
-                    var emptyRow: Bool?
-                    if stripReading == .instrumentFamily, expectedTrackType == .softwareInstrument,
+                    var rowRegions: [String]?
+                    if stripReading == .instrumentFamily, [.softwareInstrument, .drummer].contains(expectedTrackType),
                        case .found(let window) = arrangeWindow,
                        case .success(let inventory) = enumerateRegionItems(
                            runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true, in: window
                        ), inventory.readsWholeTree, inventory.trackHeaderCount == currentTracks.count,
                        inventory.regions.allSatisfy({ currentTracks.indices.contains($0.info.trackIndex) }) {
-                        emptyRow = !inventory.regions.contains { $0.info.trackIndex == observedTrack.id }
+                        rowRegions = inventory.regions.filter { $0.info.trackIndex == observedTrack.id }.map(\.info.name)
                     }
-                    let reading = newTrackType(strip: stripReading, requested: expectedTrackType, emptyRow: emptyRow)
+                    let reading = newTrackType(strip: stripReading, requested: expectedTrackType, rowRegions: rowRegions)
                     merged["type_verified"] = reading.type != .unknown
                     merged["observed_track_type"] = reading.type.rawValue
                     switch stripReading {

@@ -145,7 +145,7 @@ extension AccessibilityChannel {
             extras["new_track_name"] = newName
             if after.names.filter({ $0 == newName }).count == 1 {
                 let strip = AXLogicProElements.inspectorStripReading(expectedName: newName, runtime: runtime)
-                let reading = newTrackType(strip: strip, requested: nil, emptyRow: nil)
+                let reading = newTrackType(strip: strip, requested: nil, rowRegions: nil)
                 extras["observed_track_type"] = reading.type.rawValue
                 extras["type_verified"] = reading.type != .unknown
             }

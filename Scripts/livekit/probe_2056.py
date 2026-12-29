@@ -47,12 +47,11 @@ def observation(it, row):
     name = it.read_tracks()[row]
     strips = [e for e, _ in it.ax.walk(it.window(), 8) if it.get(e, "AXRole") == "AXLayoutItem"
               and contains(it, it.get(e, "AXHelp"), "inspectorChannelStripHelpPrefix")]
-    if len(strips) == 1:
-        names = [it.get(strips[0], "AXDescription")] + [
-            it.get(e, "AXValue") for e in it.ax.children(strips[0]) if it.get(e, "AXRole") == "AXTextField"]
-        if name not in names:
-            it.note(unmatched_strip=names, expected=name)
-            strips = []
+    # The inspector shows the strip of the track and the one it feeds; the track's carries its name.
+    def names(strip):
+        return [it.get(strip, "AXDescription")] + [
+            it.get(e, "AXValue") for e in it.ax.children(strip) if it.get(e, "AXRole") == "AXTextField"]
+    strips = [e for e in strips if name in names(e)]
     if len(strips) != 1:
         it.note(inspector_candidates=len(strips))
         strips = []
@@ -143,7 +142,8 @@ def added(it, op, shared=False):
             require(len(kinds) == 1, kinds)
             expected = kinds[0]
             if expected == "family":
-                expected = "software_instrument" if op == "create_instrument" and not regions else "unknown"
+                expected = "software_instrument" if op == "create_instrument" and not regions else \
+                    "drummer" if op == "create_drummer" and len(regions) == 1 else "unknown"
             require(body.get("type_verified") is (expected != "unknown")
                     and body.get("observed_track_type") == expected, (body, kinds, regions))
         if op == "create_drummer":
@@ -160,6 +160,10 @@ def measure(it, check):
     with point(check, "restore"):
         selection(it, check)
     samples = {}
+    # A new instrument track is called like its patch, and the fixture has such a track.
+    for index, name in enumerate(it.read_tracks()):
+        if index >= 2:
+            call(it, "tracks.rename", index=index, name=f"Fixture {index}")
     for op in creates:
         with point(check, op):
             samples[op] = added(it, op)
