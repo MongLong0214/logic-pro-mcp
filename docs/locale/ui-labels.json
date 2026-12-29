@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 192, "unmeasured": 15, "retired": 1, "not_measured_on_current": 393},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 194, "unmeasured": 16, "retired": 1, "not_measured_on_current": 393},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 209, "unmeasured": 16, "retired": 1, "not_measured_on_current": 394},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 16, "retired": 1, "not_measured_on_current": 393},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 16, "retired": 1, "not_measured_on_current": 394},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 17, "retired": 1, "not_measured_on_current": 394},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 25, "retired": 1, "not_measured_on_current": 394},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 24, "retired": 1, "not_measured_on_current": 394},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 16, "retired": 1, "not_measured_on_current": 394},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 211, "unmeasured": 27, "retired": 1, "not_measured_on_current": 394}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 206, "unmeasured": 1, "retired": 1, "not_measured_on_current": 393},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 209, "unmeasured": 1, "retired": 1, "not_measured_on_current": 393},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 223, "unmeasured": 2, "retired": 1, "not_measured_on_current": 394},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 220, "unmeasured": 2, "retired": 1, "not_measured_on_current": 393},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 220, "unmeasured": 2, "retired": 1, "not_measured_on_current": 394},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 3, "retired": 1, "not_measured_on_current": 394},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 220, "unmeasured": 11, "retired": 1, "not_measured_on_current": 394},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 243, "unmeasured": 10, "retired": 1, "not_measured_on_current": 394},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 394},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 13, "retired": 1, "not_measured_on_current": 394}
  },
  "labels": {
   "adaptProjectTempo": {
@@ -26,7 +26,8 @@
    "variants": ["프로젝트 템포 조정", "プロジェクトテンポを調整", "Projekttempo anpassen", "Adaptar tempo del proyecto", "Adapter le tempo du projet", "Adatta il ritmo del progetto", "Adaptar Andamento do Projeto", "调整项目速度", "調整計畫案拍速"],
    "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Adapt Project Tempo", "ko-KR": "quickhelp:ko:ships_up_to_case:프로젝트 템포 조정", "ja-JP": "quickhelp:ja:ships_up_to_case:プロジェクトテンポを調整", "de-DE": "quickhelp:de:ships_up_to_case:Projekttempo anpassen", "es-ES": "quickhelp:es:ships_up_to_case:Adaptar tempo del proyecto", "fr-FR": "strings:fr:ships_up_to_case:Adapter le tempo du projet", "it-IT": "strings:it:ships_up_to_case:Adatta il ritmo del progetto", "pt-BR": "strings:pt:ships_up_to_case:Adaptar Andamento do Projeto", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:调整项目速度", "zh-TW": "strings:zh_TW:ships_up_to_case:調整計畫案拍速"}
   },
   "allMIDITracksAsMIDIFileMenuItem": {
    "canonical": "All MIDI Tracks as MIDI File…",
@@ -178,7 +179,8 @@
    "variants": ["자동", "自動", "Automatisch", "Automático", "Automatique", "Automatico", "自动"],
    "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:Automatic", "ko-KR": "niblabels:ko:ships_up_to_case:자동", "ja-JP": "niblabels:ja:ships_up_to_case:自動", "de-DE": "niblabels:de:ships_up_to_case:Automatisch", "es-ES": "niblabels:es:ships_up_to_case:Automático", "fr-FR": "niblabels:fr:ships_up_to_case:Automatique", "it-IT": "niblabels:it:ships_up_to_case:Automatico", "pt-BR": "niblabels:pt:ships_up_to_case:Automático", "zh-CN": "niblabels:zh_CN:ships_up_to_case:自动", "zh-TW": "niblabels:zh_TW:ships_up_to_case:自動"}
   },
   "automationModeContext": {
    "canonical": "automation",
@@ -2073,7 +2075,8 @@
    "variants": ["프로젝트 템포 유지", "プロジェクトテンポを保持", "Projekttempo beibehalten", "Conservar tempo del proyecto", "Garder le tempo du projet", "Mantieni il ritmo del progetto", "Manter Andamento do Projeto", "保留项目速度", "保留計畫案拍速"],
    "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Keep Project Tempo", "ko-KR": "quickhelp:ko:ships_up_to_case:프로젝트 템포 유지", "ja-JP": "quickhelp:ja:ships_up_to_case:プロジェクトテンポを保持", "de-DE": "strings:de:ships_up_to_case:Projekttempo beibehalten", "es-ES": "quickhelp:es:ships_up_to_case:Conservar tempo del proyecto", "fr-FR": "strings:fr:ships_up_to_case:Garder le tempo du projet", "it-IT": "strings:it:ships_up_to_case:Mantieni il ritmo del progetto", "pt-BR": "strings:pt:ships_up_to_case:Manter Andamento do Projeto", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:保留项目速度", "zh-TW": "strings:zh_TW:ships_up_to_case:保留計畫案拍速"}
   },
   "keyCommandsControlSurfaceColumnTitle": {
    "canonical": "Control Surface",
@@ -4204,14 +4207,16 @@
    "variants": ["프로젝트 설정", "プロジェクト設定", "Projekteinstellungen", "Ajustes del proyecto", "Réglages du projet", "Impostazioni progetto", "Ajustes do projeto", "项目设置", "計畫案設定"],
    "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Project Settings", "ko-KR": "strings:ko:ships_up_to_case:프로젝트 설정", "ja-JP": "strings:ja:ships_up_to_case:プロジェクト設定", "de-DE": "strings:de:ships_up_to_case:Projekteinstellungen", "es-ES": "strings:es:ships_up_to_case:Ajustes del proyecto", "fr-FR": "strings:fr:ships_up_to_case:Réglages du projet", "it-IT": "strings:it:ships_up_to_case:Impostazioni progetto", "pt-BR": "strings:pt:ships_up_to_case:Ajustes do projeto", "zh-CN": "strings:zh_CN:ships_up_to_case:项目设置", "zh-TW": "strings:zh_TW:ships_up_to_case:計畫案設定"}
   },
   "projectTempoModeLabel": {
    "canonical": "Project Tempo Mode:",
    "variants": ["프로젝트 템포 모드:", "“プロジェクトテンポ”モード:", "Projekttempomodus:", "Modo de tempo del proyecto:", "Mode Tempo du projet :", "Modalità ritmo progetto:", "Modo de andamento do projeto:", "项目速度模式：", "計畫案拍速模式："],
    "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Project Tempo Mode:", "ko-KR": "strings:ko:ships_up_to_case:프로젝트 템포 모드:", "ja-JP": "strings:ja:ships_up_to_case:“プロジェクトテンポ”モード:", "de-DE": "strings:de:ships_up_to_case:Projekttempomodus:", "es-ES": "strings:es:ships_up_to_case:Modo de tempo del proyecto:", "fr-FR": "strings:fr:ships_up_to_case:Mode Tempo du projet :", "it-IT": "strings:it:ships_up_to_case:Modalità ritmo progetto:", "pt-BR": "strings:pt:ships_up_to_case:Modo de andamento do projeto:", "zh-CN": "strings:zh_CN:ships_up_to_case:项目速度模式：", "zh-TW": "strings:zh_TW:ships_up_to_case:計畫案拍速模式："}
   },
   "quantizeGridEighthNote": {
    "canonical": "1/8 Note",
@@ -4492,14 +4497,16 @@
    "variants": ["Ein + Takte ausrichten", "Activado + Alinear compases", "Activé + Aligner les mesures", "Attivo + Allinea misure", "オン＋小節を揃える", "켬 + 마디 정렬", "Ativado + Alinhar Compassos", "开 + 匹配小节", "開啟 + 對齊小節"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:On + Align Bars", "ko-KR": "quickhelp:ko:ships_up_to_case:켬 + 마디 정렬", "ja-JP": "quickhelp:ja:ships_up_to_case:オン＋小節を揃える", "de-DE": "quickhelp:de:ships_up_to_case:Ein + Takte ausrichten", "es-ES": "strings:es:ships_up_to_case:Activado + Alinear compases", "fr-FR": "strings:fr:ships_up_to_case:Activé + Aligner les mesures", "it-IT": "strings:it:ships_up_to_case:Attivo + Allinea misure", "pt-BR": "strings:pt:ships_up_to_case:Ativado + Alinhar Compassos", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:开 + 匹配小节", "zh-TW": "strings:zh_TW:ships_up_to_case:開啟 + 對齊小節"}
   },
   "regionAlignBeats": {
    "canonical": "On + Align Bars and Beats",
    "variants": ["Ein + Takte und Beats ausrichten", "Activado + Alinear compases y tiempos", "Activé + Aligner les mesures et les temps", "Attivo + Allinea misure e battiti", "オン＋小節とビートを揃える", "켬 + 마디 및 비트 정렬", "Ativado + Alinhar Compassos e Batidas", "开 + 匹配小节和节拍", "開啟 + 對齊小節和節拍"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:On + Align Bars and Beats", "ko-KR": "quickhelp:ko:ships_up_to_case:켬 + 마디 및 비트 정렬", "ja-JP": "quickhelp:ja:ships_up_to_case:オン＋小節とビートを揃える", "de-DE": "quickhelp:de:ships_up_to_case:Ein + Takte und Beats ausrichten", "es-ES": "strings:es:ships_up_to_case:Activado + Alinear compases y tiempos", "fr-FR": "strings:fr:ships_up_to_case:Activé + Aligner les mesures et les temps", "it-IT": "strings:it:ships_up_to_case:Attivo + Allinea misure e battiti", "pt-BR": "strings:pt:ships_up_to_case:Ativado + Alinhar Compassos e Batidas", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:开 + 匹配小节和节拍", "zh-TW": "strings:zh_TW:ships_up_to_case:開啟 + 對齊小節和節拍"}
   },
   "regionBarsSentence": {
    "canonical": "Region starts at %@ and ends at %@",
@@ -4514,28 +4521,32 @@
    "variants": ["Reduziert", "Contraído", "Condensé", "Contratto", "非表示", "축소됨", "Contraída", "已折叠", "已收合"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Collapsed", "ko-KR": "strings:ko:ships_up_to_case:축소됨", "ja-JP": "strings:ja:ships_up_to_case:非表示", "de-DE": "strings:de:ships_up_to_case:Reduziert", "es-ES": "strings:es:ships_up_to_case:Contraído", "fr-FR": "strings:fr:ships_up_to_case:Condensé", "it-IT": "strings:it:ships_up_to_case:Contratto", "pt-BR": "strings:pt:ships_up_to_case:Contraída", "zh-CN": "strings:zh_CN:ships_up_to_case:已折叠", "zh-TW": "strings:zh_TW:ships_up_to_case:已收合"}
   },
   "regionExpanded": {
    "canonical": "Expanded",
    "variants": ["Erweitert", "Ampliado", "Développé", "Espansa", "展開済み", "확장됨", "Expandida", "已展开", "已展開"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Expanded", "ko-KR": "strings:ko:ships_up_to_case:확장됨", "ja-JP": "strings:ja:ships_up_to_case:展開済み", "de-DE": "strings:de:ships_up_to_case:Erweitert", "es-ES": "strings:es:ships_up_to_case:Ampliado", "fr-FR": "strings:fr:ships_up_to_case:Développé", "it-IT": "strings:it:ships_up_to_case:Espansa", "pt-BR": "strings:pt:ships_up_to_case:Ampliado", "zh-CN": "strings:zh_CN:ships_up_to_case:已展开", "zh-TW": "strings:zh_TW:ships_up_to_case:已展開"}
   },
   "regionFlex": {
    "canonical": "Flex",
    "variants": [],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Flex", "ko-KR": "strings:ko:ships_up_to_case:Flex", "ja-JP": "strings:ja:ships_up_to_case:Flex", "de-DE": "strings:de:ships_up_to_case:Flex", "es-ES": "strings:es:ships_up_to_case:Flex", "fr-FR": "strings:fr:ships_up_to_case:Flex", "it-IT": "strings:it:ships_up_to_case:Flex", "pt-BR": "strings:pt:ships_up_to_case:Flex", "zh-CN": "strings:zh_CN:ships_up_to_case:Flex", "zh-TW": "strings:zh_TW:ships_up_to_case:Flex"}
   },
   "regionGeneral": {
    "canonical": "General",
    "variants": ["Allgemein", "Général", "Generali", "一般", "일반", "Geral", "通用"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:General", "ko-KR": "quickhelp:ko:ships_up_to_case:일반", "ja-JP": "strings:ja:ships_up_to_case:一般", "de-DE": "strings:de:ships_up_to_case:Allgemein", "es-ES": "strings:es:ships_up_to_case:General", "fr-FR": "strings:fr:ships_up_to_case:Général", "it-IT": "strings:it:ships_up_to_case:Generali", "pt-BR": "strings:pt:ships_up_to_case:Geral", "zh-CN": "strings:zh_CN:ships_up_to_case:通用", "zh-TW": "niblabels:zh_TW:ships_up_to_case:一般"}
   },
   "regionHelpKeyword": {
    "canonical": "region",
@@ -4607,15 +4618,16 @@
    "variants": ["Mehr", "Más", "Plus", "Altro", "その他", "더 보기", "Mais", "更多"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "unmeasured", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:More", "ja-JP": "strings:ja:ships_up_to_case:その他", "de-DE": "niblabels:de:ships_up_to_case:Mehr", "es-ES": "niblabels:es:ships_up_to_case:Más", "fr-FR": "niblabels:fr:ships_up_to_case:Plus", "it-IT": "niblabels:it:ships_up_to_case:Altro", "pt-BR": "niblabels:pt:ships_up_to_case:Mais", "zh-CN": "niblabels:zh_CN:ships_up_to_case:更多", "zh-TW": "niblabels:zh_TW:ships_up_to_case:更多"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:More", "ko-KR": "strings:ko:ships_up_to_case:더 보기", "ja-JP": "strings:ja:ships_up_to_case:その他", "de-DE": "niblabels:de:ships_up_to_case:Mehr", "es-ES": "niblabels:es:ships_up_to_case:Más", "fr-FR": "niblabels:fr:ships_up_to_case:Plus", "it-IT": "niblabels:it:ships_up_to_case:Altro", "pt-BR": "niblabels:pt:ships_up_to_case:Mais", "zh-CN": "niblabels:zh_CN:ships_up_to_case:更多", "zh-TW": "niblabels:zh_TW:ships_up_to_case:更多"}
   },
   "regionSmartTempo": {
    "canonical": "Smart Tempo",
    "variants": ["Tempo inteligente", "Ritmo smart", "スマートテンポ", "스마트 템포", "Andamento Inteligente", "智能速度", "智慧拍速"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Smart Tempo", "ko-KR": "strings:ko:ships_up_to_case:스마트 템포", "ja-JP": "strings:ja:ships_up_to_case:スマートテンポ", "de-DE": "strings:de:ships_up_to_case:Smart Tempo", "es-ES": "strings:es:ships_up_to_case:Tempo inteligente", "fr-FR": "strings:fr:ships_up_to_case:Smart Tempo", "it-IT": "strings:it:ships_up_to_case:Ritmo smart", "pt-BR": "strings:pt:ships_up_to_case:Andamento Inteligente", "zh-CN": "strings:zh_CN:ships_up_to_case:智能速度", "zh-TW": "strings:zh_TW:ships_up_to_case:智慧拍速"}
   },
   "regionTempoOff": {
    "canonical": "Off",
@@ -4630,7 +4642,8 @@
    "variants": ["Ein", "Sí", "Activé", "Attivo", "オン", "켬", "Ativado", "开", "開啟"],
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "niblabels:en:ships_up_to_case:On", "ko-KR": "niblabels:ko:ships_up_to_case:켬", "ja-JP": "niblabels:ja:ships_up_to_case:オン", "de-DE": "niblabels:de:ships_up_to_case:Ein", "es-ES": "strings:es:ships_up_to_case:On", "fr-FR": "niblabels:fr:ships_up_to_case:Activé", "it-IT": "niblabels:it:ships_up_to_case:Attivo", "pt-BR": "niblabels:pt:ships_up_to_case:Ativado", "zh-CN": "niblabels:zh_CN:ships_up_to_case:开", "zh-TW": "niblabels:zh_TW:ships_up_to_case:開啟"}
   },
   "renameMarkerMenuItem": {
    "canonical": "Rename Marker",
@@ -5084,7 +5097,8 @@
    "variants": ["스마트 템포…", "スマートテンポ…", "Smart Tempo …", "Tempo inteligente…", "Ritmo smart…", "Andamento Inteligente…", "智能速度…", "智慧拍速⋯", "Smart Tempo", "스마트 템포", "スマートテンポ", "Tempo inteligente", "Ritmo smart", "Andamento Inteligente", "智能速度", "智慧拍速"],
    "rationale": "Project Settings > Smart Tempo (#304), from Logic’s menu and settings resources.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Smart Tempo…", "ko-KR": "strings:ko:ships_up_to_case:스마트 템포…", "ja-JP": "strings:ja:ships_up_to_case:スマートテンポ…", "de-DE": "strings:de:ships_up_to_case:Smart Tempo …", "es-ES": "strings:es:ships_up_to_case:Tempo inteligente…", "fr-FR": "strings:fr:ships_up_to_case:Smart Tempo…", "it-IT": "strings:it:ships_up_to_case:Ritmo smart…", "pt-BR": "strings:pt:ships_up_to_case:Andamento Inteligente…", "zh-CN": "strings:zh_CN:ships_up_to_case:智能速度…", "zh-TW": "strings:zh_TW:ships_up_to_case:智慧拍速⋯"}
   },
   "sortTracksByAudioChannelMenuItem": {
    "canonical": "오디오 채널",

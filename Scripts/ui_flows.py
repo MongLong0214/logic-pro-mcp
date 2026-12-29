@@ -273,6 +273,10 @@ def source_selectors(labels):
     for name, args in re.findall(r"static let (\w+) = MenuPath\(([^)]+)\)", policy):
         if name in used:
             used.update(re.findall(r"(?:bar|item): (\w+)", args))
+    # A list of policies is looked up entry by entry.
+    for name, entries in re.findall(r"static let (\w+)(?:: \[LabelSet\])? = \[([\w,\s]+)\]", policy):
+        if name in used:
+            used.update(re.findall(r"\w+", entries))
     return sorted(used & labels.keys()), sorted(identifiers)
 
 

@@ -21,7 +21,7 @@
   },
   "sites": {
     "Accessibility/AXHelpers.swift": ["base.setAttributeValue($0, $1)", "base.performAction($0, $1)", "AXUIElementSetAttributeValue(element, attribute as CFString)", "AXUIElementPerformAction(element, action as CFString)", "AXUIElementPerformAction(element, action as CFString)", "runtime.setAttributeValue(element, attribute)", "runtime.performAction(element, action)", "runtime.performAction(element, action)"],
-    "Accessibility/AXLogicProElements+DisplayMode.swift": ["AXHelpers.performAction( beats[0].element, kAXPressAction as String)", "AXHelpers.performAction(originals[0].element, kAXPressAction as String)", "AXHelpers.performAction(popup, kAXShowMenuAction as String)", "AXHelpers.performAction(menu, kAXCancelAction as String)", "AXHelpers.performAction(checkedItem, kAXPressAction as String)"],
+    "Accessibility/AXLogicProElements+DisplayMode.swift": ["AXHelpers.performAction( beats[0].element, kAXPressAction as String)", "AXHelpers.performAction(originals[0].element, kAXPressAction as String)", "AXHelpers.performAction(popup, kAXShowMenuAction as String)", "AXHelpers.performActionResult(item.element, kAXPressAction as String)", "AXHelpers.performAction(menu, kAXCancelAction as String)", "AXHelpers.performAction(checkedItem, kAXPressAction as String)"],
     "Accessibility/AXLogicProElements+Markers.swift": ["AXHelpers.setAttribute(bar, kAXValueAttribute)", "AXHelpers.setAttribute(bar, kAXValueAttribute)"],
     "Accessibility/AXLogicProElements+Tracks.swift": ["AXHelpers.setAttribute(railNow, kAXSelectedChildrenAttribute)", "AXHelpers.setAttribute(header, kAXSelectedAttribute)", "AXHelpers.performAction(header, kAXPressAction)", "AXHelpers.performAction(child, kAXPressAction)", "AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute)", "AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute)", "AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute)", "AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute)"],
     "Accessibility/AXLogicProElements+Transport.swift": ["AXHelpers.performAction(element, kAXPressAction)"],
@@ -64,6 +64,7 @@
     "Channels/AccessibilityChannel+RegionRename.swift": ["AXHelpers.performAction(editor, kAXCancelAction)", "AXHelpers.setAttribute(editor, kAXValueAttribute)", "AXHelpers.performAction(editor, kAXConfirmAction)"],
     "Channels/AccessibilityChannel+RegionRender.swift": ["AXHelpers.performAction(child, kAXCancelAction)", "AXHelpers.performAction(button, kAXPressAction)", "AXHelpers.performAction(target, kAXCancelAction)", "AXHelpers.performAction(menu, kAXCancelAction as String)"],
     "Channels/AccessibilityChannel+RegionSelectionRestore.swift": ["AXHelpers.setAttribute($0, kAXSelectedAttribute)", "AXHelpers.setAttribute(item, kAXSelectedAttribute)"],
+    "Channels/AccessibilityChannel+RegionTempo.swift": ["AXHelpers.performAction(state.button, kAXPressAction as String)", "AXHelpers.performAction(target.group, kAXPressAction as String)"],
     "Channels/AccessibilityChannel+Regions.swift": ["AXHelpers.performAction(item, kAXPressAction)", "AXHelpers.setAttribute(element, kAXSelectedAttribute)"],
     "Channels/AccessibilityChannel+SelectionAssociation.swift": ["AXHelpers.setAttribute(actionBoundary.child, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(selected, kAXFocusedAttribute as String)", "AXHelpers.performAction(root, kAXCancelAction as String)", "AXHelpers.performAction(view, kAXPressAction as String)", "AXHelpers.performAction(leaf, kAXPressAction as String)", "AXHelpers.setAttribute(live.control, kAXValueAttribute as String)", "AXHelpers.performAction(headers[index], kAXPressAction as String)", "AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute as String)", "AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute as String)", "AXHelpers.setAttribute(control, kAXValueAttribute as String)", "AXHelpers.setAttribute(originalFocus, kAXFocusedAttribute as String)"],
     "Channels/AccessibilityChannel+SideChain.swift": ["AXHelpers.performAction(target, kAXPressAction as String)", "AXHelpers.performAction(close, kAXPressAction as String)", "AXHelpers.performAction(first.items[chosen[0]], kAXPressAction as String)", "AXHelpers.setAttribute(saved, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(had, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(fields[0], kAXFocusedAttribute as String)", "AXHelpers.setAttribute(editor, kAXValueAttribute as String)", "AXHelpers.performAction(editor, kAXConfirmAction as String)"],
@@ -83,6 +84,7 @@
     "Projects/BouncePanel.swift": ["panel.press( confirm, opens: { panel.identifier($0)", "panel.press(save, project: request.projectPath)", "AXHelpers.performAction(box, kAXPressAction as String)", "AXHelpers.performAction(popup, kAXPressAction as String)", "AXHelpers.performAction(items[0], kAXPressAction as String)", "AXHelpers.performAction(menu, kAXCancelAction as String)", "AXHelpers.performAction(box, kAXPressAction as String)"],
     "Projects/ExportPanel.swift": ["AXHelpers.setAttribute(app, kAXFrontmostAttribute as String)", "AXHelpers.performAction(window, kAXRaiseAction as String)", "AXHelpers.setAttribute(window, kAXMainAttribute as String)", "AXHelpers.performAction(menu, kAXPressAction as String)", "AXHelpers.performAction(list, kAXCancelAction as String)", "AXHelpers.performAction(control, kAXPressAction as String)", "AXHelpers.setAttribute(field, kAXValueAttribute as String)", "AXHelpers.performAction(confirm, kAXPressAction as String)", "AXHelpers.performAction(create, kAXPressAction as String)", "AXHelpers.performAction(cancel, kAXPressAction as String)", "AXHelpers.setAttribute(field, kAXValueAttribute as String)", "AXHelpers.performAction(button, kAXPressAction as String)", "AXHelpers.performAction(button, kAXPressAction as String)"],
     "Projects/StemExport.swift": ["panel.press(window, project: project)"],
+    "SmartTempo/ProjectTempoModeAX.swift": ["AXHelpers.performAction(item, \"AXPress\")", "AXHelpers.performAction(button, \"AXPress\")"],
     "SmartTempo/TempoMapAX.swift": ["AXHelpers.performActionResult(boundControl, action)"],
     "Workflows/ExactTrackNameAdapter.swift": ["AXHelpers.setAttribute(pair.strip.mixer, kAXSelectedChildrenAttribute as String)"],
     "Workflows/OwnedAuxLifecycle.swift": ["AXHelpers.performAction(ownedMenu.menu, kAXCancelAction as String)", "AXHelpers.setAttribute(bindings[0].mixer, kAXSelectedChildrenAttribute)", "AXHelpers.performAction(options, kAXPressAction)", "AXHelpers.performAction(options, kAXPressAction)", "AXHelpers.performAction(edit, kAXPressAction)", "AXHelpers.performAction(finalDelete, kAXPressAction)"],
@@ -245,6 +247,7 @@
       "edit.split": {"find": {"operation": "edit.split", "menu": ["편집", "분할", "리전을 재생헤드에서"], "steps": ["editMenuBar", "editSplitMenuItem", "editSplitAtPlayheadMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_cut_here"}, "readback": {"read": "regions", "expect": {"delta": 1}}},
       "edit.join": {"find": {"operation": "edit.join", "menu": ["편집", "바운스 또는 결합", "결합"], "steps": ["editMenuBar", "editBounceOrJoinMenuItem", "editJoinMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_halves"}, "readback": {"read": "regions", "expect": {"delta": -1}}},
       "edit.move_to_focused_track": {"find": {"operation": "edit.move_to_focused_track", "controls": ["toFocusedTrackMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "region on focused track with unchanged position and length"},
+      "edit.region_tempo": {"find": {"operation": "edit.region_tempo", "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "Flex and Smart Tempo read back on the same selected audio region"},
       "edit.quantize": {"find": {"operation": "edit.quantize", "controls": ["quantizeModePopupValue"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "sequence"}, "readback": {"read": "notes2", "expect": {"adds": [[32.0, 60, 100, 0.8], [33.0, 64, 90, 0.8]]}}},
       "edit.bounce_in_place": {"find": {"operation": "edit.bounce_in_place", "menu": ["파일", "바운스", "리전 바운스 후 대치…"], "steps": ["fileMenuBar", "bounceMenuItem", "bounceRegionsInPlaceMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region"}, "readback": {"read": "tracks", "expect": {"delta": 1}}},
       "edit.normalize": {"find": {"operation": "edit.normalize", "controls": ["tracksFunctionsControl", "normalizeRegionGainMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_audio"}, "readback": {"read": "undo_title", "expect": {"differs": true}}},
@@ -256,6 +259,7 @@
       "project.save_as": {"find": {"operation": "project.save_as", "selectors": ["projectSaveFilenameField"], "controls": ["savePanelWindowTitle", "saveConfirmationButton"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "saved_file", "expect": {"adds": ["Saved.logicx"]}}},
       "project.close": {"find": {"operation": "project.close", "controls": ["arrangeWindowTitleSuffix"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "second_open"}, "readback": {"read": "documents", "expect": {"removes": ["Second.logicx"]}}},
       "project.get_info": {"find": {"operation": "project.get_info", "controls": ["arrangeWindowTitleSuffix"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "AXDocument matches front project"},
+      "project.tempo_mode": {"find": {"operation": "project.tempo_mode", "menu": ["파일", "프로젝트 설정", "스마트 템포…"], "steps": ["fileMenuBar", "projectSettingsMenuItem", "smartTempoSettingsMenuItem"], "controls": ["projectSettingsMenuItem", "smartTempoSettingsMenuItem", "projectTempoModeLabel", "keepProjectTempo", "adaptProjectTempo", "automaticProjectTempo"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "tempo_mode", "expect": {"equals": "$new_mode", "inverse_params": "$saved_inverse", "reply_says": {"state": "A", "observed": "$new_mode", "write_attempted": true}}}},
       "project.set_tempo_event": {"find": {"operation": "project.set_tempo_event", "controls": ["tempoListNumberOfItemsLabel"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "tempo_events", "expect": {"equals": "$expected_rows", "inverse_params": "$saved_inverse", "reply_says": {"state": "A", "observed": "$new_bpm", "write_attempted": true}}}},
       "project.get_tempo_map": {"find": {"operation": "project.get_tempo_map", "controls": ["tempoListNumberOfItemsLabel"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "readable tempo events"},
       "project.bounce": {"find": {"operation": "project.bounce", "menu": ["파일", "바운스", "프로젝트 또는 섹션…"], "panel_caption": "바운스"}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "bounced", "expect": {"adds": [["Recipe.wav", 48000, 2, true]]}}},
@@ -309,8 +313,8 @@
       "tracks.record_sequence": {"find": {"operation": "tracks.record_sequence", "controls": ["transportRecordControl", "transportPlayControl", "regionHelpKeyword"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "tracks"}, "readback": {"read": "notes2", "expect": {"adds": [[32.0, 60, 100, 1.0], [33.0, 64, 90, 1.0]]}}},
       "midi.export_track_midi": {"find": {"operation": "midi.export_track_midi", "controls": ["allMIDITracksAsMIDIFileMenuItem"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "sequence"}, "readback": {"read": "exported", "expect": {"adds": [[32.06, 60, 100, 0.8], [33.06, 64, 90, 0.8]]}}},
       "midi.read_track_notes": {"find": {"operation": "midi.read_track_notes", "controls": ["eventListTab"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "sequence"}, "readback": {"read": "notes2", "expect": {"reply_notes": true}}},
-      "midi.read_selected_region_events": {"find": {"operation": "midi.read_selected_region_events", "controls": ["eventListTab"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "event_sequence"}, "readback": {"read": "notes2", "expect": {"reply_pitches": true, "reply_says": {"state": "B", "verified": false, "reason": "timing_and_traversal_unproven", "event_list_owner_proven": true, "observed_rows_content_stable": true, "selected_region_observation.track_index": 2}}}},
       "midi.read_region_events": {"find": {"operation": "midi.read_region_events", "controls": ["eventListTab"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "event_sequence"}, "readback": {"read": "notes2", "expect": {"reply_pitches": true, "reply_says": {"state": "B", "verified": false, "reason": "timing_and_traversal_unproven", "event_list_owner_proven": true, "observed_rows_content_stable": true, "selected_region_observation.track_index": 2}}}},
+      "midi.read_selected_region_events": {"find": {"operation": "midi.read_selected_region_events", "controls": ["eventListTab"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "event_sequence"}, "readback": {"read": "notes2", "expect": {"reply_pitches": true, "reply_says": {"state": "B", "verified": false, "reason": "timing_and_traversal_unproven", "event_list_owner_proven": true, "observed_rows_content_stable": true, "selected_region_observation.track_index": 2}}}},
       "midi.transform_region": {"find": {"operation": "midi.transform_region", "controls": ["eventListTab", "eventListColumnNumber", "eventListColumnValue"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "note_sequence"}, "readback": {"read": "notes2", "expect": {"equals": [[0.06, 60, 90, 0.8], [1.06, 64, 90, 0.8]], "reply_says": {"state": "A", "verified": true, "phase": "applied"}}}},
       "project.export_run": {"find": {"operation": "project.export_run", "controls": ["exportMenuItem", "allTracksAsAudioFilesMenuItem"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "bounced", "expect": {"adds": [["Recipes-bounce.wav", 48000, 2, true]], "reply_says": {"artifacts_verified": 1}}}},
       "project.export_resume": {"find": {"operation": "project.export_resume", "controls": ["exportMenuItem", "allTracksAsAudioFilesMenuItem"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "resume_seed"}, "readback": {"read": "resume_files", "expect": {"differs": false, "reply_says": {"projects.0.artifacts.0.reason": "skipped_already_verified", "projects.0.artifacts.0.bounce_fired": false, "projects.0.artifacts.0.verified": true}}}},
@@ -488,6 +492,7 @@
       "edit.split": {"find": {"operation": "edit.split", "menu": ["Edit", "Split", "Regions at Playhead"], "steps": ["editMenuBar", "editSplitMenuItem", "editSplitAtPlayheadMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_cut_here"}, "readback": {"read": "regions", "expect": {"delta": 1}}},
       "edit.join": {"find": {"operation": "edit.join", "menu": ["Edit", "Bounce or Join", "Join"], "steps": ["editMenuBar", "editBounceOrJoinMenuItem", "editJoinMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_halves"}, "readback": {"read": "regions", "expect": {"delta": -1}}},
       "edit.move_to_focused_track": {"find": {"operation": "edit.move_to_focused_track", "controls": ["toFocusedTrackMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "region on focused track with unchanged position and length"},
+      "edit.region_tempo": {"find": {"operation": "edit.region_tempo", "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "Flex and Smart Tempo read back on the same selected audio region"},
       "edit.quantize": {"find": {"operation": "edit.quantize", "controls": ["quantizeModePopupValue"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "sequence"}, "readback": {"read": "notes2", "expect": {"adds": [[32.0, 60, 100, 0.8], [33.0, 64, 90, 0.8]]}}},
       "edit.bounce_in_place": {"find": {"operation": "edit.bounce_in_place", "menu": ["File", "Bounce", "Regions in Place…"], "steps": ["fileMenuBar", "bounceMenuItem", "bounceRegionsInPlaceMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region"}, "readback": {"read": "tracks", "expect": {"delta": 1}}},
       "edit.normalize": {"find": {"operation": "edit.normalize", "controls": ["tracksFunctionsControl", "normalizeRegionGainMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_audio"}, "readback": {"read": "undo_title", "expect": {"differs": true}}},
@@ -499,6 +504,7 @@
       "project.save_as": {"find": {"operation": "project.save_as", "selectors": ["projectSaveFilenameField"], "controls": ["savePanelWindowTitle", "saveConfirmationButton"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "saved_file", "expect": {"adds": ["Saved.logicx"]}}},
       "project.close": {"find": {"operation": "project.close", "controls": ["arrangeWindowTitleSuffix"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "second_open"}, "readback": {"read": "documents", "expect": {"removes": ["Second.logicx"]}}},
       "project.get_info": {"find": {"operation": "project.get_info", "controls": ["arrangeWindowTitleSuffix"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "AXDocument matches front project"},
+      "project.tempo_mode": {"find": {"operation": "project.tempo_mode", "menu": ["File", "Project Settings", "Smart Tempo…"], "steps": ["fileMenuBar", "projectSettingsMenuItem", "smartTempoSettingsMenuItem"], "controls": ["projectSettingsMenuItem", "smartTempoSettingsMenuItem", "projectTempoModeLabel", "keepProjectTempo", "adaptProjectTempo", "automaticProjectTempo"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "tempo_mode", "expect": {"equals": "$new_mode", "inverse_params": "$saved_inverse", "reply_says": {"state": "A", "observed": "$new_mode", "write_attempted": true}}}},
       "project.set_tempo_event": {"find": {"operation": "project.set_tempo_event", "controls": ["tempoListNumberOfItemsLabel"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "tempo_events", "expect": {"equals": "$expected_rows", "inverse_params": "$saved_inverse", "reply_says": {"state": "A", "observed": "$new_bpm", "write_attempted": true}}}},
       "project.get_tempo_map": {"find": {"operation": "project.get_tempo_map", "controls": ["tempoListNumberOfItemsLabel"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "readable tempo events"},
       "project.bounce": {"find": {"operation": "project.bounce", "menu": ["File", "Bounce", "Project or Section…"], "panel_caption": "Bounce"}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "bounced", "expect": {"adds": [["Recipe.wav", 48000, 2, true]]}}},
@@ -552,8 +558,8 @@
       "tracks.record_sequence": {"find": {"operation": "tracks.record_sequence", "controls": ["transportRecordControl", "transportPlayControl", "regionHelpKeyword"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "tracks"}, "readback": {"read": "notes2", "expect": {"adds": [[32.0, 60, 100, 1.0], [33.0, 64, 90, 1.0]]}}},
       "midi.export_track_midi": {"find": {"operation": "midi.export_track_midi", "controls": ["allMIDITracksAsMIDIFileMenuItem"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "sequence"}, "readback": {"read": "exported", "expect": {"adds": [[32.06, 60, 100, 0.8], [33.06, 64, 90, 0.8]]}}},
       "midi.read_track_notes": {"find": {"operation": "midi.read_track_notes", "controls": ["eventListTab"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "sequence"}, "readback": {"read": "notes2", "expect": {"reply_notes": true}}},
-      "midi.read_selected_region_events": {"find": {"operation": "midi.read_selected_region_events", "controls": ["eventListTab"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "event_sequence"}, "readback": {"read": "notes2", "expect": {"reply_pitches": true, "reply_says": {"state": "B", "verified": false, "reason": "timing_and_traversal_unproven", "event_list_owner_proven": true, "observed_rows_content_stable": true, "selected_region_observation.track_index": 2}}}},
       "midi.read_region_events": {"find": {"operation": "midi.read_region_events", "controls": ["eventListTab"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "event_sequence"}, "readback": {"read": "notes2", "expect": {"reply_pitches": true, "reply_says": {"state": "B", "verified": false, "reason": "timing_and_traversal_unproven", "event_list_owner_proven": true, "observed_rows_content_stable": true, "selected_region_observation.track_index": 2}}}},
+      "midi.read_selected_region_events": {"find": {"operation": "midi.read_selected_region_events", "controls": ["eventListTab"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "event_sequence"}, "readback": {"read": "notes2", "expect": {"reply_pitches": true, "reply_says": {"state": "B", "verified": false, "reason": "timing_and_traversal_unproven", "event_list_owner_proven": true, "observed_rows_content_stable": true, "selected_region_observation.track_index": 2}}}},
       "midi.transform_region": {"find": {"operation": "midi.transform_region", "controls": ["eventListTab", "eventListColumnNumber", "eventListColumnValue"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "note_sequence"}, "readback": {"read": "notes2", "expect": {"equals": [[0.06, 60, 90, 0.8], [1.06, 64, 90, 0.8]], "reply_says": {"state": "A", "verified": true, "phase": "applied"}}}},
       "project.export_run": {"find": {"operation": "project.export_run", "controls": ["exportMenuItem", "allTracksAsAudioFilesMenuItem"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "bounced", "expect": {"adds": [["Recipes-bounce.wav", 48000, 2, true]], "reply_says": {"artifacts_verified": 1}}}},
       "project.export_resume": {"find": {"operation": "project.export_resume", "controls": ["exportMenuItem", "allTracksAsAudioFilesMenuItem"]}, "preferred": [{"path": "dispatcher", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "resume_seed"}, "readback": {"read": "resume_files", "expect": {"differs": false, "reply_says": {"projects.0.artifacts.0.reason": "skipped_already_verified", "projects.0.artifacts.0.bounce_fired": false, "projects.0.artifacts.0.verified": true}}}},
@@ -586,12 +592,15 @@
   },
   "atlas": {
     "ko-KR": {
+      "adaptProjectTempo": {"labels": ["프로젝트 템포 조정"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "allMIDITracksAsMIDIFileMenuItem": {"labels": ["모든 MIDI 트랙을 MIDI 파일로…"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact_strict", "coverage": "measured"},
       "allTracksAsAudioFilesMenuItem": {"labels": ["모든 트랙을 오디오 파일로…"], "roles": ["AXMenuItem"], "reads": ["value", "title", "description"], "match": "exact", "coverage": "measured"},
       "applicationMenuBarItem": {"labels": ["Logic Pro"], "roles": ["AXMenuBarItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "arrangeWindowTitleSuffix": {"labels": ["트랙"], "roles": ["AXSheet"], "reads": ["title", "description"], "match": "contains", "coverage": "measured"},
       "assignControlHelpKeyword": {"labels": ["할당 컨트롤"], "roles": ["AXButton", "AXSlider"], "reads": [], "match": "contains", "coverage": "derived"},
+      "assignTrackColor": {"labels": ["트랙 색상 할당…"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "audioPluginSlotLabel": {"labels": ["오디오 플러그인", "오디오 이펙트", "오디오 이펙트 슬롯"], "roles": ["AXButton"], "reads": ["identifier", "description", "title", "help"], "match": "contains", "coverage": "measured"},
+      "automaticProjectTempo": {"labels": ["자동"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "automationModeContext": {"labels": ["오토메이션"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
       "automationModeLatch": {"labels": ["래치"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "automationModeOff": {"labels": ["끔"], "roles": ["AXButton", "AXMenuItem", "AXPopUpButton"], "reads": ["description", "title", "value"], "match": "exact", "coverage": "measured"},
@@ -602,6 +611,7 @@
       "barSliderLabel": {"labels": ["마디"], "roles": ["AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "beatSliderLabel": {"labels": ["비트"], "roles": ["AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "beatsDisplayModeItem": {"labels": ["비트"], "roles": ["AXMenuItem", "AXSlider"], "reads": ["title"], "match": "exact", "coverage": "measured"},
+      "beatsUnitWord": {"labels": ["비트"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "bounceAddToProjectSetting": {"labels": ["프로젝트에 추가"], "roles": ["AXCheckBox"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "bounceBitDepthLabel": {"labels": ["비트 심도:"], "roles": ["AXStaticText"], "reads": ["value"], "match": "exact", "coverage": "measured"},
       "bounceFileTypeAiff": {"labels": ["AIFF"], "roles": ["AXPopUpButton"], "reads": [], "match": "exact", "coverage": "measured"},
@@ -628,6 +638,7 @@
       "chordQualityMinor": {"labels": ["마이너"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordQualitySus2": {"labels": ["서스테인 2"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordQualitySus4": {"labels": ["서스테인 4"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "chordTrackChordContainer": {"labels": ["코드 컨테이너"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordTrackChordGroupFormat": {"labels": ["코드 그룹 %@"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordTrackCreateChordButton": {"labels": ["코드 생성"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordTrackGlobalTracksMenuItem": {"labels": ["글로벌 트랙"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
@@ -689,18 +700,23 @@
       "eventListTab": {"labels": ["이벤트"], "roles": ["AXGroup", "AXRadioButton"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
       "eventPositionAsTimeMenuItem": {"labels": ["이벤트 위치 및 길이를 시간으로"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "exportMenuItem": {"labels": ["내보내기"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
+      "externalMIDILane": {"labels": ["외부 MIDI"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "fileMenuBar": {"labels": ["파일"], "roles": ["AXMenuBarItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
       "flattenStackMenuItem": {"labels": ["스택 평탄화"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "folderStackRadio": {"labels": ["폴더 스택"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "goToMenuItem": {"labels": ["이동"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "goToPositionDialogTitle": {"labels": ["위치로 이동"], "roles": ["AXWindow"], "reads": ["title"], "match": "exact_strict", "coverage": "measured"},
       "goToPositionMenuItem": {"labels": ["위치…"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
+      "headerPanHint": {"labels": ["팬", "밸런스"], "roles": ["AXSlider"], "reads": ["description"], "match": "exact", "coverage": "retired"},
+      "hideAllPluginWindowsMenuItem": {"labels": ["모든 플러그인 윈도우"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
       "hideBrowserMenuItem": {"labels": ["브라우저 가리기"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "hideChordTrackMenuItem": {"labels": ["Hide Chord Track", "코드 트랙 가리기"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "horizontalZoomSlider": {"labels": ["수평 확대/축소", "가로 확대/축소", "가로 확대"], "roles": ["AXSlider"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "importMenuItem": {"labels": ["가져오기"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
+      "independentPanMenuItem": {"labels": ["독립 패닝"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "inputSlotHelpKeyword": {"labels": ["입력 슬롯"], "roles": ["AXButton"], "reads": ["help", "description", "title", "identifier"], "match": "contains", "coverage": "measured"},
       "inspectorChannelStripHelpPrefix": {"labels": ["왼쪽 인스펙터 채널 스트립"], "roles": ["AXLayoutItem"], "reads": ["help"], "match": "prefix", "coverage": "measured"},
+      "keepProjectTempo": {"labels": ["프로젝트 템포 유지"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "keyCommandsControlSurfaceColumnTitle": {"labels": ["컨트롤 서피스"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "keyCommandsWindowTitle": {"labels": ["키 명령 할당"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "keySignaturePopupLabel": {"labels": ["조표"], "roles": ["AXPopUpButton"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
@@ -708,13 +724,19 @@
       "learnNewAssignmentControl": {"labels": ["새로운 할당 학습"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "levelUnit": {"labels": ["dB"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "libraryPanelLabel": {"labels": ["라이브러리"], "roles": ["AXCheckBox"], "reads": ["description", "title"], "match": "exact_strict", "coverage": "measured"},
+      "markerCellPlaceholder": {"labels": ["셀"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "markerContainerKeywords": {"labels": ["마커"], "roles": ["AXRadioButton"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "markerListDeleteMenuItem": {"labels": ["삭제"], "roles": ["AXMenuItem"], "reads": [], "match": "exact", "coverage": "derived"},
       "markerListEditMenuButton": {"labels": ["편집"], "roles": ["AXMenuButton"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "markerListNumberOfItemsLabel": {"labels": ["항목 수"], "roles": ["AXStaticText"], "reads": ["description", "help"], "match": "exact_strict", "coverage": "measured"},
+      "markerListWindowTitle": {"labels": ["마커 목록"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "masterStripDimButton": {"labels": ["dim"], "roles": ["AXButton"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "menuActionNameFragment": {"labels": ["메뉴"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "metronomeClickKeyCommandName": {"labels": ["Toggle Metronome Click", "토글 메트로놈 클릭"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "midiCommandBounceInPlace": {"labels": ["리전/셀 바운스 후 대치…", "리전/셀 바운스 후 대치"], "roles": ["AXStaticText"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "midiCommandRegionEnd": {"labels": ["리전/이벤트/마키 끝점을 재생헤드 위치로 설정"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "midiCommandRegionLoop": {"labels": ["루프 리전/셀/폴더 켬/끔"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "midiCommandRegionStart": {"labels": ["리전/이벤트/마키 시작점을 재생헤드 위치로 설정"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "midiEffectSlotHelpKeyword": {"labels": ["MIDI 이펙트 슬롯"], "roles": ["AXButton"], "reads": ["help", "description", "title", "identifier"], "match": "contains", "coverage": "measured"},
       "midiFileMenuItem": {"labels": ["MIDI 파일…"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "midiImportCommitButton": {"labels": ["가져오기"], "roles": ["AXButton"], "reads": ["title"], "match": "exact", "coverage": "measured"},
@@ -725,6 +747,7 @@
       "mixerAssignKnob": {"labels": ["MIDI 할당 노브"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "mixerBounceButton": {"labels": ["바운스"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "mixerChannelModeControl": {"labels": ["채널 모드"], "roles": ["AXButton"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
+      "mixerComponentsMenu": {"labels": ["채널 스트립 구성요소"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "mixerCreateAuxiliaryChannelStrip": {"labels": ["Create New Auxiliary Channel Strip", "새로운 보조 채널 스트립 생성"], "roles": [], "reads": [], "match": "exact_strict", "coverage": "derived"},
       "mixerEQButton": {"labels": ["EQ"], "roles": [], "reads": [], "match": "exact_strict", "coverage": "derived"},
       "mixerGainReductionMeterControl": {"labels": ["게인 축소 측정기"], "roles": ["AXButton"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
@@ -758,6 +781,7 @@
       "mixerTypeFilterMasterVCA": {"labels": ["마스터/VCA"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "mixerTypeFilterOutput": {"labels": ["출력"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "moveMenuItem": {"labels": ["이동"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
+      "mutedRegionDescription": {"labels": ["%@, 음소거"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "navigateMenuBar": {"labels": ["탐색"], "roles": ["AXMenuBarItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "newAudioTrackMenuItem": {"labels": ["새로운 오디오 트랙"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "newExternalMIDITrackMenuItem": {"labels": ["새로운 외부 MIDI 트랙"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
@@ -807,7 +831,9 @@
       "pluginAutomationLabelSubstring": {"labels": ["오토메이션"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "contains", "coverage": "derived"},
       "pluginBypassControl": {"labels": ["바이패스"], "roles": ["AXCheckBox"], "reads": ["identifier", "description", "title", "help"], "match": "contains", "coverage": "measured"},
       "pluginEditorBypassControl": {"labels": ["바이패스"], "roles": ["AXCheckBox", "AXButton"], "reads": ["description", "identifier", "title", "help"], "match": "exact", "coverage": "measured"},
+      "pluginFormatDualMono": {"labels": ["듀얼 모노"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "pluginFormatMono": {"labels": ["모노"], "roles": ["AXButton"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "pluginFormatMonoToStereo": {"labels": ["모노->스테레오"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "pluginFormatStereo": {"labels": ["스테레오"], "roles": ["AXButton"], "reads": ["title"], "match": "exact", "coverage": "derived"},
       "pluginMenuAudioUnits": {"labels": ["Audio Units"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "derived"},
       "pluginMenuAudioUnitsManufacturerItem": {"labels": ["Audio Units:"], "roles": [], "reads": [], "match": "prefix", "coverage": "derived"},
@@ -819,6 +845,14 @@
       "pluginWindowEditorViewMenuItem": {"labels": ["편집기"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
       "pluginWindowSmartControlsControl": {"labels": ["Smart Controls", "smart controls"], "roles": ["AXCheckBox", "AXMenuItem"], "reads": ["identifier", "description", "title", "help"], "match": "exact", "coverage": "measured"},
       "pluginWindowViewSwitcher": {"labels": ["보기"], "roles": ["AXMenuButton"], "reads": ["description"], "match": "exact", "coverage": "measured"},
+      "positionBar": {"labels": ["%@마디"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionBars": {"labels": ["%@마디"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionBeat": {"labels": ["%@개의 비트"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionBeats": {"labels": ["%@개의 비트"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionDivision": {"labels": ["%@개의 디비전"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionDivisions": {"labels": ["%@개의 디비전"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionTick": {"labels": ["%@번의 틱"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionTicks": {"labels": ["%@번의 틱"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "postFaderMenuItem": {"labels": ["포스트 페이더"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "postPanMenuItem": {"labels": ["포스트 패닝"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "preFaderMenuItem": {"labels": ["프리 페이더"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
@@ -827,12 +861,35 @@
       "projectChooserWindowTitle": {"labels": ["프로젝트 선택"], "roles": ["AXWindow"], "reads": ["title"], "match": "exact_strict", "coverage": "measured"},
       "projectOrSectionMenuItem": {"labels": ["프로젝트 또는 섹션…", "프로젝트 또는 섹션..."], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "projectPickerWindow": {"labels": ["프로젝트 선택"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
+      "projectSettingsMenuItem": {"labels": ["프로젝트 설정"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "projectTempoModeLabel": {"labels": ["프로젝트 템포 모드:"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "quantizeGridEighthNote": {"labels": ["8분음표"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridEighthTriplet": {"labels": ["셋잇단 8분음표(1/12)"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "quantizeGridHalfNote": {"labels": ["2분음표"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridQuarterNote": {"labels": ["4분음표"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "quantizeGridQuarterTriplet": {"labels": ["셋잇단 4분음표(1/6)"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridSixteenthNote": {"labels": ["16분음표"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "quantizeGridSixteenthTriplet": {"labels": ["셋잇단 16분음표(1/24)"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridSixtyFourthNote": {"labels": ["64분음표"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "quantizeGridThirtySecondNote": {"labels": ["32분음표"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridWholeNote": {"labels": ["온음표"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
       "quantizeModePopupValue": {"labels": ["퀀타이즈"], "roles": ["AXButton"], "reads": ["value"], "match": "exact", "coverage": "derived"},
       "recordArmKeyCommandName": {"labels": ["트랙 녹음 활성화 토글"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionAlignBars": {"labels": ["켬 + 마디 정렬"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionAlignBeats": {"labels": ["켬 + 마디 및 비트 정렬"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionBarsSentence": {"labels": ["리전은 %@에서 시작하여 %@에서 끝납니다."], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionCollapsed": {"labels": ["축소됨"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionExpanded": {"labels": ["확장됨"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionFlex": {"labels": ["Flex"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionGeneral": {"labels": ["일반"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "regionHelpKeyword": {"labels": ["리전"], "roles": ["AXButton", "AXLayoutItem"], "reads": ["help"], "match": "contains", "coverage": "derived"},
       "regionKindAudio": {"labels": ["오디오"], "roles": ["AXLayoutItem", "AXMenuItem"], "reads": ["description", "help"], "match": "contains", "coverage": "derived"},
       "regionKindDrummer": {"labels": ["드러머", "세션 플레이어"], "roles": ["AXRadioButton"], "reads": ["description", "help"], "match": "contains", "coverage": "measured"},
       "regionKindMidi": {"labels": ["midi"], "roles": ["AXMenuItem"], "reads": [], "match": "contains", "coverage": "measured"},
+      "regionMore": {"labels": ["더 보기"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionSmartTempo": {"labels": ["스마트 템포"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionTempoOff": {"labels": ["Off", "끔"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionTempoOn": {"labels": ["켬"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "renameMarkerMenuItem": {"labels": ["마커 이름 변경"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "renameTrackMenuItem": {"labels": ["트랙 이름 변경", "이름 변경"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "saveAsMenuItem": {"labels": ["별도 저장…"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
@@ -846,16 +903,19 @@
       "sendOrIOControlLabel": {"labels": ["출력", "입력", "센드", "센드 슬롯", "입력 슬롯", "출력 슬롯"], "roles": ["AXCheckBox"], "reads": ["identifier", "description", "title", "help"], "match": "contains", "coverage": "measured"},
       "sendSlotHelpKeyword": {"labels": ["센드 슬롯"], "roles": ["AXButton"], "reads": ["help", "identifier", "description", "title"], "match": "contains", "coverage": "measured"},
       "setLocatorsMenuItem": {"labels": ["로케이터 설정", "로케이터 설정…"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "settingPopupValue": {"labels": ["기본 프리셋"], "roles": ["AXPopUpButton"], "reads": [], "match": "exact", "coverage": "derived"},
       "showBrowserMenuItem": {"labels": ["브라우저 보기"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "showChordTrackMenuItem": {"labels": ["Show Chord Track", "코드 트랙 보기"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "showLibraryMenuItem": {"labels": ["Show Library", "라이브러리 보기", "라이브러리"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "showMixerMenuItem": {"labels": ["믹서 보기", "믹서 가리기"], "roles": ["AXMenuItem"], "reads": [], "match": "exact", "coverage": "derived"},
       "showStepInputKeyboardMenuItem": {"labels": ["스텝 입력 키보드"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
+      "showTempoListMenuItem": {"labels": ["템포 목록 보기"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sideChainPopupHelp": {"labels": ["사이드 체인 팝업 메뉴"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "sliderPanHint": {"labels": ["패닝", "밸런스"], "roles": ["AXSlider"], "reads": ["help", "description", "identifier", "title"], "match": "contains", "coverage": "measured"},
       "sliderSendHint": {"labels": ["센드", "센드 레벨 노브"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "sliderVolumeHint": {"labels": ["볼륨", "볼륨 페이더"], "roles": ["AXSlider"], "reads": ["description", "help", "title", "identifier"], "match": "contains", "coverage": "measured"},
       "sliderZoomHint": {"labels": ["확대", "수직 확대/축소", "수평 확대/축소"], "roles": ["AXSlider"], "reads": ["identifier", "description", "title", "help"], "match": "contains", "coverage": "measured"},
+      "smartTempoSettingsMenuItem": {"labels": ["스마트 템포…", "스마트 템포"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "sortTracksByAudioChannelMenuItem": {"labels": ["오디오 채널"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sortTracksByCreationDateMenuItem": {"labels": ["생성일"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sortTracksByInstrumentNameMenuItem": {"labels": ["악기 이름"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
@@ -864,6 +924,9 @@
       "sortTracksByOutputChannelMenuItem": {"labels": ["출력 채널"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sortTracksByTrackNameMenuItem": {"labels": ["트랙 이름"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sortTracksByUsedMenuItem": {"labels": ["사용 여부"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
+      "stemExportCommitButton": {"labels": ["내보내기"], "roles": ["AXButton"], "reads": ["value", "title", "description"], "match": "exact", "coverage": "measured"},
+      "stemExportDismissButton": {"labels": ["취소"], "roles": ["AXButton"], "reads": ["value", "title", "description"], "match": "exact", "coverage": "measured"},
+      "stemExportProgressWindowTitle": {"labels": ["Logic Pro"], "roles": ["AXWindow"], "reads": ["title"], "match": "exact", "coverage": "derived"},
       "stepEditorWindowTitle": {"labels": ["스텝 편집기"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "stepInputKeyboardWindowTitle": {"labels": ["스텝 입력 키보드"], "roles": ["AXWindow"], "reads": [], "match": "contains", "coverage": "derived"},
       "stereoOutputLabel": {"labels": ["스테레오 출력", "Stereo Out"], "roles": ["AXButton"], "reads": ["description", "title"], "match": "exact_strict", "coverage": "measured"},
@@ -871,7 +934,10 @@
       "summingStackRadio": {"labels": ["서밍 스택"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "systemOverloadAlertText": {"labels": ["시스템 과부하\n오디오 엔진이 필요한 모든 데이터를 제시간에 처리할 수 없습니다.", "시스템 과부하\n오디오 엔진이 필요한 모든 데이터를 제시간에 처리할 수 없습니다.\n\nLogic Pro > 설정 > 오디오 > 기기에서 I/O 버퍼 크기를 늘리거나 멀티 스레드 옵션을 변경할 수 있습니다.", "시스템 과부하\n오디오 엔진이 필요한 모든 데이터를 제시간에 처리할 수 없습니다.\n\nLogic Pro > 설정 > 오디오 > 기기에서 I/O 버퍼 크기를 늘리거나 멀티 스레드 옵션을 변경할 수 있으며, 필요 없는 경우 ReWire 동작을 끔으로 설정할 수 있습니다."], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoFieldLabel": {"labels": ["템포"], "roles": ["AXRadioButton", "AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
+      "tempoListColumnSMPTEPosition": {"labels": ["SMPTE 위치"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "tempoListColumnTempo": {"labels": ["템포"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoListNumberOfItemsLabel": {"labels": ["항목 수"], "roles": ["AXStaticText"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
+      "tempoMenuItem": {"labels": ["템포"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "tempoSliderContainsLabel": {"labels": ["템포"], "roles": ["AXRadioButton", "AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "tempoSliderLabel": {"labels": ["템포"], "roles": ["AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "tickSliderLabel": {"labels": ["틱"], "roles": ["AXMenuItem"], "reads": ["description"], "match": "exact", "coverage": "derived"},
@@ -962,12 +1028,15 @@
       "GoToWindow": {"identifier": "GoToWindow"}
     },
     "en-US": {
+      "adaptProjectTempo": {"labels": ["Adapt Project Tempo"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "allMIDITracksAsMIDIFileMenuItem": {"labels": ["All MIDI Tracks as MIDI File…"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact_strict", "coverage": "measured"},
       "allTracksAsAudioFilesMenuItem": {"labels": ["All Tracks as Audio Files…"], "roles": ["AXMenuItem"], "reads": ["value", "title", "description"], "match": "exact", "coverage": "measured"},
       "applicationMenuBarItem": {"labels": ["Logic Pro"], "roles": ["AXMenuBarItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "arrangeWindowTitleSuffix": {"labels": ["Tracks"], "roles": ["AXSheet"], "reads": ["title", "description"], "match": "contains", "coverage": "derived"},
       "assignControlHelpKeyword": {"labels": ["assign control"], "roles": ["AXButton", "AXSlider"], "reads": [], "match": "contains", "coverage": "derived"},
+      "assignTrackColor": {"labels": ["Assign Track Color…"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "audioPluginSlotLabel": {"labels": ["audio effect", "Audio Effect slot", "audio plug-in"], "roles": ["AXButton"], "reads": ["identifier", "description", "title", "help"], "match": "contains", "coverage": "measured"},
+      "automaticProjectTempo": {"labels": ["Automatic"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "automationModeContext": {"labels": ["automation", "Automation"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
       "automationModeLatch": {"labels": ["latch"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "automationModeOff": {"labels": ["off"], "roles": ["AXButton", "AXMenuItem", "AXPopUpButton"], "reads": ["description", "title", "value"], "match": "exact", "coverage": "measured"},
@@ -978,6 +1047,7 @@
       "barSliderLabel": {"labels": ["bar"], "roles": ["AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "beatSliderLabel": {"labels": ["beat"], "roles": ["AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "beatsDisplayModeItem": {"labels": ["Beats"], "roles": ["AXMenuItem", "AXSlider"], "reads": ["title"], "match": "exact", "coverage": "derived"},
+      "beatsUnitWord": {"labels": ["beats"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "bounceAddToProjectSetting": {"labels": ["Add to Project"], "roles": ["AXCheckBox"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "bounceBitDepthLabel": {"labels": ["Bit Depth:"], "roles": ["AXStaticText"], "reads": ["value"], "match": "exact", "coverage": "measured"},
       "bounceFileTypeAiff": {"labels": ["AIFF"], "roles": ["AXPopUpButton"], "reads": [], "match": "exact", "coverage": "measured"},
@@ -1004,6 +1074,7 @@
       "chordQualityMinor": {"labels": ["Minor"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordQualitySus2": {"labels": ["Sus 2"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordQualitySus4": {"labels": ["Sus 4"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "chordTrackChordContainer": {"labels": ["chord container"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordTrackChordGroupFormat": {"labels": ["chord group %@"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordTrackCreateChordButton": {"labels": ["Create Chord"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "chordTrackGlobalTracksMenuItem": {"labels": ["Global Tracks"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
@@ -1065,18 +1136,23 @@
       "eventListTab": {"labels": ["event"], "roles": ["AXGroup", "AXRadioButton"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
       "eventPositionAsTimeMenuItem": {"labels": ["Event Position and Length as Time"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "exportMenuItem": {"labels": ["Export"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
+      "externalMIDILane": {"labels": ["External MIDI"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "fileMenuBar": {"labels": ["File"], "roles": ["AXMenuBarItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
       "flattenStackMenuItem": {"labels": ["Flatten Stack"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "folderStackRadio": {"labels": ["Folder stack", "Folder Stack"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "goToMenuItem": {"labels": ["Go To"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "goToPositionDialogTitle": {"labels": ["Go To Position"], "roles": ["AXWindow"], "reads": ["title"], "match": "exact_strict", "coverage": "measured"},
       "goToPositionMenuItem": {"labels": ["Position…"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
+      "headerPanHint": {"labels": ["pan"], "roles": ["AXSlider"], "reads": ["description"], "match": "exact", "coverage": "retired"},
+      "hideAllPluginWindowsMenuItem": {"labels": ["All Plug-in Windows"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
       "hideBrowserMenuItem": {"labels": ["Hide Browser"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "hideChordTrackMenuItem": {"labels": ["Hide Chord Track"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "horizontalZoomSlider": {"labels": ["Horizontal Zoom"], "roles": ["AXSlider"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "importMenuItem": {"labels": ["Import"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
+      "independentPanMenuItem": {"labels": ["Independent Pan"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "inputSlotHelpKeyword": {"labels": ["input slot"], "roles": ["AXButton"], "reads": ["help", "description", "title", "identifier"], "match": "contains", "coverage": "measured"},
       "inspectorChannelStripHelpPrefix": {"labels": ["left inspector channel strip"], "roles": ["AXLayoutItem"], "reads": ["help"], "match": "prefix", "coverage": "measured"},
+      "keepProjectTempo": {"labels": ["Keep Project Tempo"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "keyCommandsControlSurfaceColumnTitle": {"labels": ["Control Surface"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "keyCommandsWindowTitle": {"labels": ["Key Command Assignments"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "keySignaturePopupLabel": {"labels": ["Key Signature"], "roles": ["AXPopUpButton"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
@@ -1084,13 +1160,19 @@
       "learnNewAssignmentControl": {"labels": ["Learn New Assignment"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "levelUnit": {"labels": ["dB"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "libraryPanelLabel": {"labels": ["library"], "roles": ["AXCheckBox"], "reads": ["description", "title"], "match": "exact_strict", "coverage": "measured"},
+      "markerCellPlaceholder": {"labels": ["Cell"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "markerContainerKeywords": {"labels": ["marker"], "roles": ["AXRadioButton"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "markerListDeleteMenuItem": {"labels": ["Delete"], "roles": ["AXMenuItem"], "reads": [], "match": "exact", "coverage": "derived"},
       "markerListEditMenuButton": {"labels": ["Edit"], "roles": ["AXMenuButton"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "markerListNumberOfItemsLabel": {"labels": ["Number of Items"], "roles": ["AXStaticText"], "reads": ["description", "help"], "match": "exact_strict", "coverage": "measured"},
+      "markerListWindowTitle": {"labels": ["Marker List"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "masterStripDimButton": {"labels": ["dim"], "roles": ["AXButton"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "menuActionNameFragment": {"labels": ["Menu"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "metronomeClickKeyCommandName": {"labels": ["Toggle Metronome Click"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "midiCommandBounceInPlace": {"labels": ["Bounce Regions/Cells in Place…", "Bounce Regions/Cells in Place"], "roles": ["AXStaticText"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "midiCommandRegionEnd": {"labels": ["Set Region/Event/Marquee End to Playhead Position"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "midiCommandRegionLoop": {"labels": ["Loop Regions/Cells/Folders On/Off"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "midiCommandRegionStart": {"labels": ["Set Region/Event/Marquee Start to Playhead Position"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "midiEffectSlotHelpKeyword": {"labels": ["midi effect slot"], "roles": ["AXButton"], "reads": ["help", "description", "title", "identifier"], "match": "contains", "coverage": "measured"},
       "midiFileMenuItem": {"labels": ["MIDI File…"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "midiImportCommitButton": {"labels": ["Import"], "roles": ["AXButton"], "reads": ["title"], "match": "exact", "coverage": "measured"},
@@ -1101,6 +1183,7 @@
       "mixerAssignKnob": {"labels": ["midi assign knob"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "mixerBounceButton": {"labels": ["bounce"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "mixerChannelModeControl": {"labels": ["channel mode"], "roles": ["AXButton"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
+      "mixerComponentsMenu": {"labels": ["Channel Strip Components"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "mixerCreateAuxiliaryChannelStrip": {"labels": ["Create New Auxiliary Channel Strip"], "roles": [], "reads": [], "match": "exact_strict", "coverage": "derived"},
       "mixerEQButton": {"labels": ["EQ"], "roles": [], "reads": [], "match": "exact_strict", "coverage": "derived"},
       "mixerGainReductionMeterControl": {"labels": ["gain reduction meter"], "roles": ["AXButton"], "reads": ["description"], "match": "exact_strict", "coverage": "measured"},
@@ -1134,6 +1217,7 @@
       "mixerTypeFilterMasterVCA": {"labels": ["Master/VCA"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "mixerTypeFilterOutput": {"labels": ["Output"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "exact", "coverage": "measured"},
       "moveMenuItem": {"labels": ["Move"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
+      "mutedRegionDescription": {"labels": ["%@, muted"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "navigateMenuBar": {"labels": ["Navigate"], "roles": ["AXMenuBarItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "newAudioTrackMenuItem": {"labels": ["New Audio Track"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "newExternalMIDITrackMenuItem": {"labels": ["New External MIDI Track"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
@@ -1183,7 +1267,9 @@
       "pluginAutomationLabelSubstring": {"labels": ["automation", "Automation"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "pluginBypassControl": {"labels": ["bypass"], "roles": ["AXCheckBox"], "reads": ["identifier", "description", "title", "help"], "match": "contains", "coverage": "measured"},
       "pluginEditorBypassControl": {"labels": ["bypass"], "roles": ["AXCheckBox", "AXButton"], "reads": ["description", "identifier", "title", "help"], "match": "exact", "coverage": "measured"},
+      "pluginFormatDualMono": {"labels": ["Dual Mono"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "pluginFormatMono": {"labels": ["Mono"], "roles": ["AXButton"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "pluginFormatMonoToStereo": {"labels": ["Mono->Stereo"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "pluginFormatStereo": {"labels": ["Stereo"], "roles": ["AXButton"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "pluginMenuAudioUnits": {"labels": ["Audio Units"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "derived"},
       "pluginMenuAudioUnitsManufacturerItem": {"labels": ["Audio Units:"], "roles": [], "reads": [], "match": "prefix", "coverage": "derived"},
@@ -1195,6 +1281,14 @@
       "pluginWindowEditorViewMenuItem": {"labels": ["Editor"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
       "pluginWindowSmartControlsControl": {"labels": ["smart controls"], "roles": ["AXCheckBox", "AXMenuItem"], "reads": ["identifier", "description", "title", "help"], "match": "exact", "coverage": "measured"},
       "pluginWindowViewSwitcher": {"labels": ["View"], "roles": ["AXMenuButton"], "reads": ["description"], "match": "exact", "coverage": "measured"},
+      "positionBar": {"labels": ["%@ bar"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionBars": {"labels": ["%@ bars"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionBeat": {"labels": ["%@ beat", "%@ Beat"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionBeats": {"labels": ["%@ beats", "%@ Beats"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionDivision": {"labels": ["%@ division"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionDivisions": {"labels": ["%@ divisions"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionTick": {"labels": ["%@ tick", "%@ Tick"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "positionTicks": {"labels": ["%@ ticks", "%@ Ticks"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "postFaderMenuItem": {"labels": ["Post Fader"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "postPanMenuItem": {"labels": ["Post Pan"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "preFaderMenuItem": {"labels": ["Pre Fader"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
@@ -1203,12 +1297,35 @@
       "projectChooserWindowTitle": {"labels": ["Choose a Project"], "roles": ["AXWindow"], "reads": ["title"], "match": "exact_strict", "coverage": "derived"},
       "projectOrSectionMenuItem": {"labels": ["Project or Section…"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "projectPickerWindow": {"labels": ["new from template", "choose a project"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
+      "projectSettingsMenuItem": {"labels": ["Project Settings"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "projectTempoModeLabel": {"labels": ["Project Tempo Mode:"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "quantizeGridEighthNote": {"labels": ["1/8 Note"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridEighthTriplet": {"labels": ["1/8 Triplet (1/12)"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "quantizeGridHalfNote": {"labels": ["1/2 Note"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridQuarterNote": {"labels": ["1/4 Note"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "quantizeGridQuarterTriplet": {"labels": ["1/4 Triplet (1/6)"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridSixteenthNote": {"labels": ["1/16 Note"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "quantizeGridSixteenthTriplet": {"labels": ["1/16 Triplet (1/24)"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridSixtyFourthNote": {"labels": ["1/64 Note"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
+      "quantizeGridThirtySecondNote": {"labels": ["1/32 Note"], "roles": ["AXMenuItem"], "reads": ["title", "value"], "match": "exact", "coverage": "measured"},
+      "quantizeGridWholeNote": {"labels": ["1/1 Note"], "roles": ["AXMenuItem"], "reads": ["value", "title"], "match": "exact", "coverage": "measured"},
       "quantizeModePopupValue": {"labels": ["Quantize"], "roles": ["AXButton"], "reads": ["value"], "match": "exact", "coverage": "derived"},
       "recordArmKeyCommandName": {"labels": ["Toggle Track Record Enable"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionAlignBars": {"labels": ["On + Align Bars"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionAlignBeats": {"labels": ["On + Align Bars and Beats"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionBarsSentence": {"labels": ["Region starts at %@ and ends at %@"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionCollapsed": {"labels": ["Collapsed"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionExpanded": {"labels": ["Expanded"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionFlex": {"labels": ["Flex"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionGeneral": {"labels": ["General"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "regionHelpKeyword": {"labels": ["region"], "roles": ["AXButton", "AXLayoutItem"], "reads": ["help"], "match": "contains", "coverage": "derived"},
       "regionKindAudio": {"labels": ["오디오", "audio"], "roles": ["AXLayoutItem", "AXMenuItem"], "reads": ["description", "help"], "match": "contains", "coverage": "measured"},
       "regionKindDrummer": {"labels": ["drummer"], "roles": ["AXRadioButton"], "reads": ["description", "help"], "match": "contains", "coverage": "measured"},
       "regionKindMidi": {"labels": ["midi"], "roles": ["AXMenuItem"], "reads": [], "match": "contains", "coverage": "measured"},
+      "regionMore": {"labels": ["More"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionSmartTempo": {"labels": ["Smart Tempo"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionTempoOff": {"labels": ["Off"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "regionTempoOn": {"labels": ["On"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "renameMarkerMenuItem": {"labels": ["Rename Marker"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "renameTrackMenuItem": {"labels": ["Rename Track"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "saveAsMenuItem": {"labels": ["Save As…"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
@@ -1222,16 +1339,19 @@
       "sendOrIOControlLabel": {"labels": ["output", "input", "send"], "roles": ["AXCheckBox"], "reads": ["identifier", "description", "title", "help"], "match": "contains", "coverage": "measured"},
       "sendSlotHelpKeyword": {"labels": ["Send slot"], "roles": ["AXButton"], "reads": ["help", "identifier", "description", "title"], "match": "contains", "coverage": "measured"},
       "setLocatorsMenuItem": {"labels": ["Set Locators", "Set Locators…"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "settingPopupValue": {"labels": ["Default Preset"], "roles": ["AXPopUpButton"], "reads": [], "match": "exact", "coverage": "derived"},
       "showBrowserMenuItem": {"labels": ["Show Browser"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "showChordTrackMenuItem": {"labels": ["Show Chord Track"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "showLibraryMenuItem": {"labels": ["Show Library"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "showMixerMenuItem": {"labels": ["Show Mixer"], "roles": ["AXMenuItem"], "reads": [], "match": "exact", "coverage": "derived"},
       "showStepInputKeyboardMenuItem": {"labels": ["Step Input Keyboard"], "roles": ["AXMenuItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
+      "showTempoListMenuItem": {"labels": ["Show Tempo List"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sideChainPopupHelp": {"labels": ["Side Chain pop-up menu"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "sliderPanHint": {"labels": ["pan"], "roles": ["AXSlider"], "reads": ["help", "description", "identifier", "title"], "match": "contains", "coverage": "measured"},
       "sliderSendHint": {"labels": ["send"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "sliderVolumeHint": {"labels": ["fader", "volume", "volume fader"], "roles": ["AXSlider"], "reads": ["description", "help", "title", "identifier"], "match": "contains", "coverage": "measured"},
       "sliderZoomHint": {"labels": ["Vertical Zoom", "Horizontal Zoom", "zoom"], "roles": ["AXSlider"], "reads": ["identifier", "description", "title", "help"], "match": "contains", "coverage": "measured"},
+      "smartTempoSettingsMenuItem": {"labels": ["Smart Tempo…"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "sortTracksByAudioChannelMenuItem": {"labels": ["Audio Channel"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sortTracksByCreationDateMenuItem": {"labels": ["Creation Date"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sortTracksByInstrumentNameMenuItem": {"labels": ["Instrument Name"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
@@ -1240,6 +1360,9 @@
       "sortTracksByOutputChannelMenuItem": {"labels": ["Output Channel"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sortTracksByTrackNameMenuItem": {"labels": ["Track Name"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "sortTracksByUsedMenuItem": {"labels": ["Used, Unused"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
+      "stemExportCommitButton": {"labels": ["Export"], "roles": ["AXButton"], "reads": ["value", "title", "description"], "match": "exact", "coverage": "measured"},
+      "stemExportDismissButton": {"labels": ["Cancel"], "roles": ["AXButton"], "reads": ["value", "title", "description"], "match": "exact", "coverage": "measured"},
+      "stemExportProgressWindowTitle": {"labels": ["Logic Pro"], "roles": ["AXWindow"], "reads": ["title"], "match": "exact", "coverage": "derived"},
       "stepEditorWindowTitle": {"labels": ["Step Editor"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "stepInputKeyboardWindowTitle": {"labels": ["Step Input Keyboard"], "roles": ["AXWindow"], "reads": [], "match": "contains", "coverage": "derived"},
       "stereoOutputLabel": {"labels": ["Stereo Out"], "roles": ["AXButton"], "reads": ["description", "title"], "match": "exact_strict", "coverage": "derived"},
@@ -1247,7 +1370,10 @@
       "summingStackRadio": {"labels": ["Summing stack", "Summing Stack"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "systemOverloadAlertText": {"labels": ["System Overload\nThe audio engine was unable to process all required data in time."], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoFieldLabel": {"labels": ["tempo"], "roles": ["AXRadioButton", "AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
+      "tempoListColumnSMPTEPosition": {"labels": ["SMPTE Position"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "tempoListColumnTempo": {"labels": ["Tempo"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoListNumberOfItemsLabel": {"labels": ["Number of Items"], "roles": ["AXStaticText"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
+      "tempoMenuItem": {"labels": ["Tempo"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "tempoSliderContainsLabel": {"labels": ["tempo"], "roles": ["AXRadioButton", "AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "tempoSliderLabel": {"labels": ["tempo"], "roles": ["AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "tickSliderLabel": {"labels": ["tick"], "roles": ["AXMenuItem"], "reads": ["description"], "match": "exact", "coverage": "measured"},
@@ -1474,18 +1600,19 @@
   },
   "bindings": {
     "Accessibility/AXHelpers.swift": {
-      "base.setAttributeValue($0, $1)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
-      "base.performAction($0, $1)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
-      "AXUIElementSetAttributeValue(element, attribute as CFString)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
-      "AXUIElementPerformAction(element, action as CFString)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
-      "runtime.setAttributeValue(element, attribute)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
-      "runtime.performAction(element, action)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"]
+      "base.setAttributeValue($0, $1)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.region_tempo", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.tempo_mode", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
+      "base.performAction($0, $1)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.region_tempo", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.tempo_mode", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
+      "AXUIElementSetAttributeValue(element, attribute as CFString)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.region_tempo", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.tempo_mode", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
+      "AXUIElementPerformAction(element, action as CFString)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.region_tempo", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.tempo_mode", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
+      "runtime.setAttributeValue(element, attribute)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.region_tempo", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.tempo_mode", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"],
+      "runtime.performAction(element, action)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.region_tempo", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.tempo_mode", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"]
     },
     "Accessibility/AXLogicProElements+DisplayMode.swift": {
       "AXHelpers.performAction( beats[0].element, kAXPressAction as String)": ["transport.get_state"],
       "AXHelpers.performAction(originals[0].element, kAXPressAction as String)": ["transport.get_state"],
-      "AXHelpers.performAction(popup, kAXShowMenuAction as String)": ["transport.get_state"],
-      "AXHelpers.performAction(menu, kAXCancelAction as String)": ["transport.get_state"],
+      "AXHelpers.performAction(popup, kAXShowMenuAction as String)": ["transport.get_state", "project.tempo_mode"],
+      "AXHelpers.performActionResult(item.element, kAXPressAction as String)": ["project.tempo_mode"],
+      "AXHelpers.performAction(menu, kAXCancelAction as String)": ["transport.get_state", "project.tempo_mode"],
       "AXHelpers.performAction(checkedItem, kAXPressAction as String)": ["transport.get_state"]
     },
     "Accessibility/AXLogicProElements+Markers.swift": {
@@ -1544,7 +1671,7 @@
       "AXHelpers.performAction(chosen, kAXPressAction as String)": ["plugin.get_inventory"]
     },
     "Accessibility/Press.swift": {
-      "AXHelpers.performActionResult(element, kAXPressAction)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"]
+      "AXHelpers.performActionResult(element, kAXPressAction)": ["transport.play", "transport.stop", "transport.record", "transport.rewind", "transport.fast_forward", "transport.toggle_cycle", "transport.toggle_metronome", "transport.set_tempo", "transport.get_state", "transport.get_tempo", "transport.goto_position", "transport.set_cycle_range", "transport.toggle_count_in", "transport.toggle_autopunch", "track.get_tracks", "track.get_selected", "track.select", "track.create_audio", "track.create_instrument", "track.create_drummer", "track.create_external_midi", "track.delete", "track.rename", "track.sort_verified", "track.stack", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_input_monitoring", "track.duplicate", "track.set_color", "track.set_automation", "track.set_instrument", "library.list", "library.scan_all", "library.resolve_path", "mixer.get_state", "mixer.set_volume", "mixer.set_pan", "mixer.set_output_verified", "mixer.get_output_verified", "mixer.get_input_bus_verified", "mixer.set_input_bus_verified", "mixer.get_send_destination_verified", "mixer.set_send_output_verified", "mixer.get_send_bypass_verified", "mixer.set_send_bypass_verified", "mixer.set_send_level_verified", "mixer.set_send_mode_verified", "mixer.ensure_aux_bus_verified", "mixer.remove_aux_bus_verified", "mixer.get_side_chain_verified", "mixer.set_side_chain_verified", "mixer.get_channel_strip", "mixer.set_master_volume", "plugin.insert", "plugin.get_inventory", "plugin.get_host_parameter_manifest", "plugin.get_param_verified", "plugin.get_channel_eq_state_verified", "plugin.set_param_verified", "plugin.set_eq_band_verified", "plugin.insert_verified", "plugin.set_bypass_verified", "midi.import_file", "nav.open_marker_list", "nav.release_marker_list", "nav.create_marker", "nav.delete_marker", "nav.rename_marker", "nav.get_markers", "nav.capture_markers", "nav.zoom_to_fit", "nav.set_zoom_level", "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete", "edit.select_all", "edit.split", "edit.join", "edit.move_to_focused_track", "edit.region_tempo", "edit.quantize", "edit.bounce_in_place", "edit.normalize", "edit.toggle_step_input", "edit.duplicate", "project.new", "project.save", "project.save_as", "project.close", "project.get_info", "project.tempo_mode", "project.set_tempo_event", "project.get_tempo_map", "project.bounce", "project.quit", "view.set_mixer_visibility", "view.toggle_mixer", "view.toggle_piano_roll", "view.toggle_score_editor", "view.toggle_step_editor", "view.toggle_library", "view.toggle_inspector", "region.get_regions", "region.select_last", "region.move_to_playhead", "region.rename", "region.create", "chord.write", "chord.read", "plugin.remove", "plugin.scan_presets", "automation.toggle_view", "system.setup_arm_key", "system.setup_midi_key_commands", "system.setup_control_surface", "navigate.goto_bar"]
     },
     "Channels/AccessibilityChannel+AutomationMode.swift": {
       "AXHelpers.performAction(owned, kAXCancelAction as String)": ["automation.set_mode"]
@@ -1714,12 +1841,12 @@
       "AXHelpers.performAction(item, kAXPressAction)": ["project.open"]
     },
     "Channels/AccessibilityChannel+Quantize.swift": {
-      "AXHelpers.setAttribute(item, kAXSelectedAttribute as String)": ["edit.quantize"],
-      "AXHelpers.performAction(menu, kAXCancelAction as String)": ["edit.quantize"],
-      "AXHelpers.performAction(control, kAXPressAction as String)": ["edit.quantize"],
-      "AXHelpers.performAction(target.value, kAXPressAction as String)": ["edit.quantize"],
-      "AXHelpers.performAction(item, kAXPressAction as String)": ["edit.quantize"],
-      "AXHelpers.performAction(button, kAXPressAction as String)": ["edit.quantize"]
+      "AXHelpers.setAttribute(item, kAXSelectedAttribute as String)": ["edit.quantize", "edit.region_tempo"],
+      "AXHelpers.performAction(menu, kAXCancelAction as String)": ["edit.quantize", "edit.region_tempo"],
+      "AXHelpers.performAction(control, kAXPressAction as String)": ["edit.quantize", "edit.region_tempo"],
+      "AXHelpers.performAction(target.value, kAXPressAction as String)": ["edit.quantize", "edit.region_tempo"],
+      "AXHelpers.performAction(item, kAXPressAction as String)": ["edit.quantize", "edit.region_tempo"],
+      "AXHelpers.performAction(button, kAXPressAction as String)": ["edit.quantize", "edit.region_tempo"]
     },
     "Channels/AccessibilityChannel+RegionCreate.swift": {
       "AXHelpers.performAction(held.element, kAXShowMenuAction)": ["region.create"],
@@ -1740,6 +1867,10 @@
     "Channels/AccessibilityChannel+RegionSelectionRestore.swift": {
       "AXHelpers.setAttribute($0, kAXSelectedAttribute)": ["edit.select_all"],
       "AXHelpers.setAttribute(item, kAXSelectedAttribute)": ["edit.select_all"]
+    },
+    "Channels/AccessibilityChannel+RegionTempo.swift": {
+      "AXHelpers.performAction(state.button, kAXPressAction as String)": ["edit.region_tempo"],
+      "AXHelpers.performAction(target.group, kAXPressAction as String)": ["edit.region_tempo"]
     },
     "Channels/AccessibilityChannel+Regions.swift": {
       "AXHelpers.performAction(item, kAXPressAction)": ["region.select_last"],
@@ -1900,6 +2031,10 @@
     "Projects/StemExport.swift": {
       "panel.press(window, project: project)": ["project.export_run"]
     },
+    "SmartTempo/ProjectTempoModeAX.swift": {
+      "AXHelpers.performAction(item, \"AXPress\")": ["project.tempo_mode"],
+      "AXHelpers.performAction(button, \"AXPress\")": ["project.tempo_mode"]
+    },
     "SmartTempo/TempoMapAX.swift": {
       "AXHelpers.performActionResult(boundControl, action)": ["project.set_tempo_event"]
     },
@@ -2029,7 +2164,7 @@
   "resources": {
     "locales": ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"],
     "keyCount": 10146,
-    "digest": "16af31de7d230ae901749f7fef9819586a52f2d13dd8e8b39404bcf733646ad9"
+    "digest": "5fe12f4c8f97da13f70be388027483bc80522a83ab57ae76cc08f330a17e785e"
   },
   "commands": [
     {"id": "globalMenuItemCall:Logic Pro/Settings/General…:1", "role": "AXMenuItem", "conditional": false, "ancestry": {"en-US": ["Logic Pro", "Settings"], "ko-KR": ["Logic Pro", "설정"], "ja-JP": ["Logic Pro", "設定"], "de-DE": ["Logic Pro", "Projekteinstellungen"], "es-ES": ["Logic Pro", "Ajustes"], "fr-FR": ["Logic Pro", "Réglages"], "it-IT": ["Logic Pro", "Impostazioni"], "pt-BR": ["Logic Pro", "Ajustes"], "zh-CN": ["Logic Pro", "设置"], "zh-TW": ["Logic Pro", "設定"]}, "keys": [["Localizable.strings", "General…"]], "labels": {"en-US": "General…", "ko-KR": "일반…", "ja-JP": "一般…", "de-DE": "Allgemein …", "es-ES": "General…", "fr-FR": "Générales…", "it-IT": "Generali…", "pt-BR": "Geral…", "zh-CN": "通用…", "zh-TW": "一般⋯"}},
@@ -2464,6 +2599,18 @@
     {"id": "globalMenuItemCall:Help/Quick Help appears as/Bubbles at Pointer Location:1", "role": "AXMenuItem", "conditional": false, "ancestry": {"en-US": ["Help", "Quick Help appears as"], "ko-KR": ["도움말", "빠른 도움말이 다음으로 나타남"], "ja-JP": ["ヘルプ", "クイックヘルプの表示形式"], "de-DE": ["Hilfe", "Dynamische Hilfe erscheint als"], "es-ES": ["Ayuda", "La ayuda rápida aparece como"], "fr-FR": ["Aide", "Aide rapide apparaît sous forme de"], "it-IT": ["Aiuto", "L’aiuto rapido viene visualizzato come"], "pt-BR": ["Ajuda", "Ajuda Rápida Aparece como"], "zh-CN": ["帮助", "快速帮助显示为"], "zh-TW": ["輔助說明", "「快速輔助說明」顯示為"]}, "keys": [["Localizable.strings", "Bubbles at Pointer Location"]], "labels": {"en-US": "Bubbles at Pointer Location", "ko-KR": "포인터 위치에 풍선", "ja-JP": "ポインタの位置に吹き出し", "de-DE": "Blasen an Zeigerposition", "es-ES": "Bocadillos en la ubicación del puntero", "fr-FR": "Bulles au niveau du pointeur", "it-IT": "Fumetti nella posizione del puntatore", "pt-BR": "Balões no Local do Cursor", "zh-CN": "指针位置上的气泡", "zh-TW": "指標位置的泡泡"}}
   ],
   "controls": {
+    "adaptProjectTempo": {
+      "keys": [
+        {
+          "ref": "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100233.title#value",
+          "value": "Adapt Project Tempo"
+        }
+      ],
+      "labels": {"en-US": ["Adapt Project Tempo"], "ko-KR": ["프로젝트 템포 조정"], "ja-JP": ["プロジェクトテンポを調整"], "de-DE": ["Projekttempo anpassen"], "es-ES": ["Adaptar tempo del proyecto"], "fr-FR": ["Adapter le tempo du projet"], "it-IT": ["Adatta il ritmo del progetto"], "pt-BR": ["Adaptar Andamento do Projeto"], "zh-CN": ["调整项目速度"], "zh-TW": ["調整計畫案拍速"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
     "allMIDITracksAsMIDIFileMenuItem": {
       "keys": [
         {
@@ -2524,6 +2671,18 @@
       "roles": ["AXButton", "AXSlider"],
       "locations": {}
     },
+    "assignTrackColor": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Assign%20Track%20Color%E2%80%A6#value",
+          "value": "Assign Track Color…"
+        }
+      ],
+      "labels": {"en-US": ["Assign Track Color…"], "ko-KR": ["트랙 색상 할당…"], "ja-JP": ["トラックカラーを割り当て…"], "de-DE": ["Spurfarbe zuweisen …"], "es-ES": ["Asignar color de pista…"], "fr-FR": ["Attribuer une couleur de piste…"], "it-IT": ["Assegna colore traccia…"], "pt-BR": ["Atribuir Cor à Pista…"], "zh-CN": ["分配轨道颜色…"], "zh-TW": ["指定音軌顏色⋯"]},
+      "areas": ["arrange.menus"],
+      "roles": [],
+      "locations": {}
+    },
     "audioPluginSlotLabel": {
       "keys": [
         {
@@ -2538,6 +2697,18 @@
       "labels": {"en-US": ["Audio Effect slot", "audio plug-in"], "ko-KR": ["오디오 이펙트 슬롯", "오디오 플러그인"], "ja-JP": ["オーディオエフェクトスロット", "オーディオプラグイン"], "de-DE": ["Audio-Plug-in", "Audioeffekt-Slot"], "es-ES": ["Ranura de efectos de audio", "módulo de audio"], "fr-FR": ["Slot d’effet audio ", "module audio"], "it-IT": ["Audio Effect slot", "plugin audio"], "pt-BR": ["Audio Effect slot", "plug-in de áudio"], "zh-CN": ["音频插件", "音频效果插槽"], "zh-TW": ["Audio Effect slot", "音訊外掛模組"]},
       "areas": ["mixer"],
       "roles": ["AXButton"],
+      "locations": {}
+    },
+    "automaticProjectTempo": {
+      "keys": [
+        {
+          "ref": "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100234.title#value",
+          "value": "Automatic"
+        }
+      ],
+      "labels": {"en-US": ["Automatic"], "ko-KR": ["자동"], "ja-JP": ["自動"], "de-DE": ["Automatisch"], "es-ES": ["Automático"], "fr-FR": ["Automatique"], "it-IT": ["Automatico"], "pt-BR": ["Automático"], "zh-CN": ["自动"], "zh-TW": ["自動"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "automationModeContext": {
@@ -2653,6 +2824,18 @@
       "labels": {"en-US": ["Beats"], "ko-KR": ["비트"], "ja-JP": ["ビート"], "de-DE": ["Beats"], "es-ES": ["Tiempos"], "fr-FR": ["Temps"], "it-IT": ["Battiti"], "pt-BR": ["Batidas"], "zh-CN": ["节拍"], "zh-TW": ["節拍"]},
       "areas": [],
       "roles": ["AXMenuItem", "AXSlider"],
+      "locations": {}
+    },
+    "beatsUnitWord": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/beats#value",
+          "value": "beats"
+        }
+      ],
+      "labels": {"en-US": ["beats"], "ko-KR": ["비트"], "ja-JP": ["拍"], "de-DE": ["Schläge"], "es-ES": ["tiempos"], "fr-FR": ["temps"], "it-IT": ["battiti"], "pt-BR": ["batidas"], "zh-CN": ["个节拍"], "zh-TW": ["節拍"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "bounceAddToProjectSetting": {
@@ -2963,6 +3146,18 @@
         }
       ],
       "labels": {"en-US": ["Sus 4"], "ko-KR": ["서스테인 4"], "ja-JP": ["Sus 4"], "de-DE": ["Vorhalt 4"], "es-ES": ["Sos 4"], "fr-FR": ["Sus 4"], "it-IT": ["Sus 4"], "pt-BR": ["sus4"], "zh-CN": ["Sus 4"], "zh-TW": ["延音 4"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "chordTrackChordContainer": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/chord%20container#value",
+          "value": "chord container"
+        }
+      ],
+      "labels": {"en-US": ["chord container"], "ko-KR": ["코드 컨테이너"], "ja-JP": ["コードコンテナ"], "de-DE": ["Akkordcontainer"], "es-ES": ["contenedor de acordes"], "fr-FR": ["conteneur d’accords"], "it-IT": ["contenitore accordi"], "pt-BR": ["contêiner de acordes"], "zh-CN": ["和弦容器"], "zh-TW": ["和弦容器"]},
       "areas": [],
       "roles": [],
       "locations": {}
@@ -3703,6 +3898,18 @@
       "roles": ["AXMenuItem"],
       "locations": {}
     },
+    "externalMIDILane": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/External%20MIDI#value",
+          "value": "External MIDI"
+        }
+      ],
+      "labels": {"en-US": ["External MIDI"], "ko-KR": ["외부 MIDI"], "ja-JP": ["外部MIDI"], "de-DE": ["Externes MIDI"], "es-ES": ["MIDI externo"], "fr-FR": ["MIDI externe"], "it-IT": ["MIDI esterno"], "pt-BR": ["MIDI Externo"], "zh-CN": ["外部 MIDI"], "zh-TW": ["外部 MIDI"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
     "fileMenuBar": {
       "keys": [
         {
@@ -3779,6 +3986,30 @@
       "roles": ["AXMenuItem"],
       "locations": {}
     },
+    "headerPanHint": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Pan%23par#value",
+          "value": "Pan"
+        }
+      ],
+      "labels": {"en-US": ["Pan"], "ko-KR": ["Pan"], "ja-JP": ["パン"], "de-DE": ["Pan"], "es-ES": ["Pan"], "fr-FR": ["Pan"], "it-IT": ["Panning"], "pt-BR": ["Pan"], "zh-CN": ["声像"], "zh-TW": ["聲像"]},
+      "areas": ["mixer"],
+      "roles": ["AXSlider"],
+      "locations": {}
+    },
+    "hideAllPluginWindowsMenuItem": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/All%20Plug-in%20Windows%23acc#value",
+          "value": "All Plug-in Windows"
+        }
+      ],
+      "labels": {"en-US": ["All Plug-in Windows"], "ko-KR": ["모든 플러그인 윈도우"], "ja-JP": ["すべてのプラグインウインドウ"], "de-DE": ["Alle Plug-in-Fenster"], "es-ES": ["Todas las ventanas de módulos"], "fr-FR": ["Toutes les fenêtres de module"], "it-IT": ["tutte le finestre dei plugin"], "pt-BR": ["Todas as Janelas de Plug‑ins"], "zh-CN": ["所有插件窗口"], "zh-TW": ["所有外掛模組視窗"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
     "hideBrowserMenuItem": {
       "keys": [
         {
@@ -3822,6 +4053,18 @@
       "roles": ["AXMenuItem"],
       "locations": {}
     },
+    "independentPanMenuItem": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Independent%20Pan#value",
+          "value": "Independent Pan"
+        }
+      ],
+      "labels": {"en-US": ["Independent Pan"], "ko-KR": ["독립 패닝"], "ja-JP": ["インディペンデントパン"], "de-DE": ["Unabhängiger Pan"], "es-ES": ["Panorámica independiente"], "fr-FR": ["Panoramique indépendant"], "it-IT": ["Panning indipendente"], "pt-BR": ["Pan Independente"], "zh-CN": ["独立声像"], "zh-TW": ["獨立聲像"]},
+      "areas": [],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
     "inputSlotHelpKeyword": {
       "keys": [
         {
@@ -3844,6 +4087,18 @@
       "labels": {"en-US": ["Left inspector channel strip"], "ko-KR": ["왼쪽 인스펙터 채널 스트립"], "ja-JP": ["インスペクタの左チャンネルストリップ"], "de-DE": ["Linkes Informationsfenster für Channel-Strip"], "es-ES": ["Canal de inspector izquierdo"], "fr-FR": ["Tranche de console d’inspecteur gauche "], "it-IT": ["Left inspector channel strip"], "pt-BR": ["Left inspector channel strip"], "zh-CN": ["左检查器通道条"], "zh-TW": ["Left inspector channel strip"]},
       "areas": [],
       "roles": ["AXLayoutItem"],
+      "locations": {}
+    },
+    "keepProjectTempo": {
+      "keys": [
+        {
+          "ref": "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100219.title#value",
+          "value": "Keep Project Tempo"
+        }
+      ],
+      "labels": {"en-US": ["Keep Project Tempo"], "ko-KR": ["프로젝트 템포 유지"], "ja-JP": ["プロジェクトテンポを保持"], "de-DE": ["Projekttempo beibehalten"], "es-ES": ["Conservar tempo del proyecto"], "fr-FR": ["Garder le tempo du projet"], "it-IT": ["Mantieni il ritmo del progetto"], "pt-BR": ["Manter Andamento do Projeto"], "zh-CN": ["保留项目速度"], "zh-TW": ["保留計畫案拍速"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "keyCommandsControlSurfaceColumnTitle": {
@@ -3942,6 +4197,18 @@
       "roles": ["AXCheckBox"],
       "locations": {}
     },
+    "markerCellPlaceholder": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAApplication.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Cell#value",
+          "value": "Cell"
+        }
+      ],
+      "labels": {"en-US": ["Cell"], "ko-KR": ["셀"], "ja-JP": ["セル"], "de-DE": ["Zelle"], "es-ES": ["Celda"], "fr-FR": ["Cellule"], "it-IT": ["Cella"], "pt-BR": ["Célula"], "zh-CN": ["单元格"], "zh-TW": ["輸入格"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
     "markerContainerKeywords": {
       "keys": [
         {
@@ -3994,6 +4261,22 @@
       "roles": ["AXStaticText"],
       "locations": {}
     },
+    "markerListWindowTitle": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrTabBtnLabel%7C%7C%7CMarker%20List#value",
+          "value": "Marker List"
+        },
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Marker%20List#value",
+          "value": "Marker List"
+        }
+      ],
+      "labels": {"en-US": ["Marker List"], "ko-KR": ["마커 목록"], "ja-JP": ["マーカーリスト"], "de-DE": ["Marker-Liste"], "es-ES": ["Lista de marcadores", "Lista marcadores"], "fr-FR": ["Liste des marqueurs"], "it-IT": ["Elenco marcatori"], "pt-BR": ["Lista de Marcadores"], "zh-CN": ["标记列表"], "zh-TW": ["標記列表"]},
+      "areas": [],
+      "roles": ["AXWindow"],
+      "locations": {}
+    },
     "masterStripDimButton": {
       "keys": [
         {
@@ -4021,6 +4304,54 @@
     "metronomeClickKeyCommandName": {
       "keys": [],
       "labels": {"en-US": [], "ko-KR": [], "ja-JP": [], "de-DE": [], "es-ES": [], "fr-FR": [], "it-IT": [], "pt-BR": [], "zh-CN": [], "zh-TW": []},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "midiCommandBounceInPlace": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/StrToolbTooltip%7C%7C%7CBounce%20Regions%2FCells%20in%20Place#value",
+          "value": "Bounce Regions/Cells in Place"
+        }
+      ],
+      "labels": {"en-US": ["Bounce Regions/Cells in Place"], "ko-KR": ["리전/셀 바운스 후 대치"], "ja-JP": ["リージョン/セルを所定の場所にバウンス"], "de-DE": ["Regionen/Zellen an gleicher Stelle bouncen"], "es-ES": ["Bounce de pasajes/celdas in situ"], "fr-FR": ["Bounce des régions/cellules à leur place"], "it-IT": ["Esegui il bounce delle regioni/celle in posizione"], "pt-BR": ["Renderiza as regiões/células in loco"], "zh-CN": ["原位并轨片段/单元格"], "zh-TW": ["在原處與區段/輸入格併軌"]},
+      "areas": [],
+      "roles": ["AXStaticText"],
+      "locations": {}
+    },
+    "midiCommandRegionEnd": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Set%20Region%2FEvent%2FMarquee%20End%20to%20Playhead%20Position#value",
+          "value": "Set Region/Event/Marquee End to Playhead Position"
+        }
+      ],
+      "labels": {"en-US": ["Set Region/Event/Marquee End to Playhead Position"], "ko-KR": ["리전/이벤트/마키 끝점을 재생헤드 위치로 설정"], "ja-JP": ["リージョン/イベント/マーキーの終了位置を再生ヘッドの位置に設定"], "de-DE": ["Region/Event/Marquee-Ende auf Abspielposition setzen"], "es-ES": ["Establecer el final de pasaje/evento/marquesina en la posición del cursor de reproducción"], "fr-FR": ["Régler la fin de la région/l’évènement/la sélection sur la tête de lecture"], "it-IT": ["Imposta fine regione/evento/selezione a cornice sulla posizione della testina di riproduzione"], "pt-BR": ["Definir Fim da Região/Evento/Marquee na Posição do Cursor de Reprodução"], "zh-CN": ["将片段/事件/选取框末端设定到播放头位置"], "zh-TW": ["將區段/事件/跑馬燈結尾設為播放磁頭位置"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "midiCommandRegionLoop": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Loop%20Regions%2FCells%2FFolders%20On%2FOff#value",
+          "value": "Loop Regions/Cells/Folders On/Off"
+        }
+      ],
+      "labels": {"en-US": ["Loop Regions/Cells/Folders On/Off"], "ko-KR": ["루프 리전/셀/폴더 켬/끔"], "ja-JP": ["リージョン/セル/フォルダをループ　オン/オフ"], "de-DE": ["„Loop für Regionen/Zellen/Ordner“ ein/aus"], "es-ES": ["Activar/desactivar loop de pasajes/celdas/carpetas"], "fr-FR": ["Régions/Cellules/Dossiers de boucle activés/désactivés"], "it-IT": ["Attiva/disattiva loop regioni/celle/cartelle"], "pt-BR": ["Ativar/Desativar Loop de Regiões/Células/Pastas"], "zh-CN": ["循环片段/单元格/文件夹开/关"], "zh-TW": ["開啟/關閉循環區段/輸入格/檔案夾"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "midiCommandRegionStart": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Set%20Region%2FEvent%2FMarquee%20Start%20to%20Playhead%20Position#value",
+          "value": "Set Region/Event/Marquee Start to Playhead Position"
+        }
+      ],
+      "labels": {"en-US": ["Set Region/Event/Marquee Start to Playhead Position"], "ko-KR": ["리전/이벤트/마키 시작점을 재생헤드 위치로 설정"], "ja-JP": ["リージョン/イベント/マーキーの開始位置を再生ヘッドの位置に設定"], "de-DE": ["Region/Event/Marquee-Start auf Abspielposition setzen"], "es-ES": ["Establecer el inicio de pasaje/evento/marquesina en la posición del cursor de reproducción"], "fr-FR": ["Régler le début de la région/l’évènement/la sélection sur la tête de lecture"], "it-IT": ["Imposta inizio regione/evento/selezione a cornice sulla posizione della testina di riproduzione"], "pt-BR": ["Definir Início da Região/Evento/Marquee na Posição do Cursor de Reprodução"], "zh-CN": ["将片段/事件/选取框开头设定到播放头位置"], "zh-TW": ["將區段/事件/跑馬燈起點設為播放磁頭位置"]},
       "areas": [],
       "roles": [],
       "locations": {}
@@ -4143,6 +4474,18 @@
       "labels": {"en-US": ["channel mode"], "ko-KR": ["채널 모드"], "ja-JP": ["チャンネルモード"], "de-DE": ["Kanalmodus"], "es-ES": ["modo de canal"], "fr-FR": ["mode canal"], "it-IT": ["modalità canale"], "pt-BR": ["modo do canal"], "zh-CN": ["通道模式"], "zh-TW": ["聲道模式"]},
       "areas": ["mixer"],
       "roles": ["AXButton"],
+      "locations": {}
+    },
+    "mixerComponentsMenu": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Channel%20Strip%20Components#value",
+          "value": "Channel Strip Components"
+        }
+      ],
+      "labels": {"en-US": ["Channel Strip Components"], "ko-KR": ["채널 스트립 구성요소"], "ja-JP": ["チャンネルストリップのコンポーネント"], "de-DE": ["Channel-Strip-Komponenten"], "es-ES": ["Componentes de canal"], "fr-FR": ["Composants de tranche de console"], "it-IT": ["Componenti della channel strip"], "pt-BR": ["Componentes do Canal"], "zh-CN": ["通道条组件"], "zh-TW": ["聲道控制排組件"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "mixerCreateAuxiliaryChannelStrip": {
@@ -4543,6 +4886,18 @@
       "labels": {"en-US": ["Move"], "ko-KR": ["이동"], "ja-JP": ["移動"], "de-DE": ["Bewegen"], "es-ES": ["Trasladar"], "fr-FR": ["Déplacer"], "it-IT": ["Sposta"], "pt-BR": ["Mover"], "zh-CN": ["移动"], "zh-TW": ["移動"]},
       "areas": ["arrange.menus"],
       "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "mutedRegionDescription": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%2C%20muted#value",
+          "value": "%@, muted"
+        }
+      ],
+      "labels": {"en-US": ["%@, muted"], "ko-KR": ["%@, 음소거"], "ja-JP": ["%@、ミュート中"], "de-DE": ["%@, stummgeschaltet"], "es-ES": ["%@, silenciado"], "fr-FR": ["%@, son désactivé"], "it-IT": ["%@, muta"], "pt-BR": ["%@, silenciado"], "zh-CN": ["%@，已静音"], "zh-TW": ["%@，已靜音"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "navigateMenuBar": {
@@ -5136,6 +5491,18 @@
       "roles": ["AXCheckBox", "AXButton"],
       "locations": {}
     },
+    "pluginFormatDualMono": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Dual%20Mono#value",
+          "value": "Dual Mono"
+        }
+      ],
+      "labels": {"en-US": ["Dual Mono"], "ko-KR": ["듀얼 모노"], "ja-JP": ["デュアルモノ"], "de-DE": ["Monokanäle"], "es-ES": ["Mono dual"], "fr-FR": ["Mono dual"], "it-IT": ["Dual mono"], "pt-BR": ["Mono Dual"], "zh-CN": ["双单声道"], "zh-TW": ["雙單聲道"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
     "pluginFormatMono": {
       "keys": [
         {
@@ -5146,6 +5513,18 @@
       "labels": {"en-US": ["Mono"], "ko-KR": ["모노"], "ja-JP": ["モノラル"], "de-DE": ["Mono"], "es-ES": ["Mono"], "fr-FR": ["Mono"], "it-IT": ["Mono"], "pt-BR": ["Mono"], "zh-CN": ["单声道"], "zh-TW": ["單聲道"]},
       "areas": [],
       "roles": ["AXButton"],
+      "locations": {}
+    },
+    "pluginFormatMonoToStereo": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Mono-%3EStereo#value",
+          "value": "Mono->Stereo"
+        }
+      ],
+      "labels": {"en-US": ["Mono->Stereo"], "ko-KR": ["모노->스테레오"], "ja-JP": ["モノラル->ステレオ"], "de-DE": ["Mono->Stereo"], "es-ES": ["Mono->Estéreo"], "fr-FR": ["Mono->Stéréo"], "it-IT": ["Mono->Stereo"], "pt-BR": ["Mono->Estéreo"], "zh-CN": ["单声道->立体声"], "zh-TW": ["單聲道->立體聲"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "pluginFormatStereo": {
@@ -5280,6 +5659,102 @@
       "roles": ["AXMenuButton"],
       "locations": {}
     },
+    "positionBar": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20bar#value",
+          "value": "%@ bar"
+        }
+      ],
+      "labels": {"en-US": ["%@ bar"], "ko-KR": ["%@마디"], "ja-JP": ["%@小節"], "de-DE": ["%@ Takt"], "es-ES": ["%@ compás"], "fr-FR": ["%@ mesure"], "it-IT": ["%@ misura"], "pt-BR": ["%@ compasso"], "zh-CN": ["%@ 小节"], "zh-TW": ["%@ 小節"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "positionBars": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20bars#value",
+          "value": "%@ bars"
+        }
+      ],
+      "labels": {"en-US": ["%@ bars"], "ko-KR": ["%@마디"], "ja-JP": ["%@小節"], "de-DE": ["%@ Takte"], "es-ES": ["%@ compases"], "fr-FR": ["%@ mesures"], "it-IT": ["%@ misure"], "pt-BR": ["%@ compassos"], "zh-CN": ["%@ 小节"], "zh-TW": ["%@ 小節"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "positionBeat": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20beat#value",
+          "value": "%@ beat"
+        }
+      ],
+      "labels": {"en-US": ["%@ beat"], "ko-KR": ["%@개의 비트"], "ja-JP": ["%@拍"], "de-DE": ["%@ Beat"], "es-ES": ["%@ tiempo"], "fr-FR": ["%@ temps"], "it-IT": ["%@ battito"], "pt-BR": ["%@ batida"], "zh-CN": ["%@ 个节拍"], "zh-TW": ["%@ 拍"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "positionBeats": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20beats#value",
+          "value": "%@ beats"
+        }
+      ],
+      "labels": {"en-US": ["%@ beats"], "ko-KR": ["%@개의 비트"], "ja-JP": ["%@拍"], "de-DE": ["%@ Beats"], "es-ES": ["%@ tiempos"], "fr-FR": ["%@ temps"], "it-IT": ["%@ battiti"], "pt-BR": ["%@ batidas"], "zh-CN": ["%@ 个节拍"], "zh-TW": ["%@ 拍"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "positionDivision": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20division#value",
+          "value": "%@ division"
+        }
+      ],
+      "labels": {"en-US": ["%@ division"], "ko-KR": ["%@개의 디비전"], "ja-JP": ["%@ディビジョン"], "de-DE": ["%@ Rasterwert"], "es-ES": ["%@ división"], "fr-FR": ["%@ division"], "it-IT": ["%@ divisione"], "pt-BR": ["%@ divisão"], "zh-CN": ["%@ 个等份"], "zh-TW": ["%@ 細分"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "positionDivisions": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20divisions#value",
+          "value": "%@ divisions"
+        }
+      ],
+      "labels": {"en-US": ["%@ divisions"], "ko-KR": ["%@개의 디비전"], "ja-JP": ["%@ディビジョン"], "de-DE": ["%@ Rasterwerte"], "es-ES": ["%@ divisiones"], "fr-FR": ["%@ divisions"], "it-IT": ["%@ divisioni"], "pt-BR": ["%@ divisões"], "zh-CN": ["%@ 个等份"], "zh-TW": ["%@ 細分"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "positionTick": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20tick#value",
+          "value": "%@ tick"
+        }
+      ],
+      "labels": {"en-US": ["%@ tick"], "ko-KR": ["%@번의 틱"], "ja-JP": ["%@ティック"], "de-DE": ["%@ Tick"], "es-ES": ["%@ tic"], "fr-FR": ["%@ tic"], "it-IT": ["%@ tick"], "pt-BR": ["%@ tick"], "zh-CN": ["%@ 个 Tick"], "zh-TW": ["%@ 個 Tick"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "positionTicks": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAAccessibility.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/%25%40%20ticks#value",
+          "value": "%@ ticks"
+        }
+      ],
+      "labels": {"en-US": ["%@ ticks"], "ko-KR": ["%@번의 틱"], "ja-JP": ["%@ティック"], "de-DE": ["%@ Ticks"], "es-ES": ["%@ tics"], "fr-FR": ["%@ tics"], "it-IT": ["%@ tick"], "pt-BR": ["%@ ticks"], "zh-CN": ["%@ 个 Tick"], "zh-TW": ["%@ 個 Tick"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
     "postFaderMenuItem": {
       "keys": [
         {
@@ -5376,6 +5851,150 @@
       "roles": [],
       "locations": {}
     },
+    "projectSettingsMenuItem": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Project%20Settings#value",
+          "value": "Project Settings"
+        }
+      ],
+      "labels": {"en-US": ["Project Settings"], "ko-KR": ["프로젝트 설정"], "ja-JP": ["プロジェクト設定"], "de-DE": ["Projekteinstellungen"], "es-ES": ["Ajustes del proyecto"], "fr-FR": ["Réglages du projet"], "it-IT": ["Impostazioni progetto"], "pt-BR": ["Ajustes do projeto"], "zh-CN": ["项目设置"], "zh-TW": ["計畫案設定"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "projectTempoModeLabel": {
+      "keys": [
+        {
+          "ref": "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100213.title#value",
+          "value": "Project Tempo Mode:"
+        }
+      ],
+      "labels": {"en-US": ["Project Tempo Mode:"], "ko-KR": ["프로젝트 템포 모드:"], "ja-JP": ["“プロジェクトテンポ”モード:"], "de-DE": ["Projekttempomodus:"], "es-ES": ["Modo de tempo del proyecto:"], "fr-FR": ["Mode Tempo du projet :"], "it-IT": ["Modalità ritmo progetto:"], "pt-BR": ["Modo de andamento do projeto:"], "zh-CN": ["项目速度模式："], "zh-TW": ["計畫案拍速模式："]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "quantizeGridEighthNote": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F8%20Note#value",
+          "value": "1/8 Note"
+        }
+      ],
+      "labels": {"en-US": ["1/8 Note"], "ko-KR": ["8분음표"], "ja-JP": ["1/8 -音符"], "de-DE": ["1/8 Note"], "es-ES": ["Corchea"], "fr-FR": ["1/8 Note"], "it-IT": ["Nota da 1/8"], "pt-BR": ["Colcheia"], "zh-CN": ["1/8 音符"], "zh-TW": ["8 分音符"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "quantizeGridEighthTriplet": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F8%20Triplet%20%281%2F12%29#value",
+          "value": "1/8 Triplet (1/12)"
+        }
+      ],
+      "labels": {"en-US": ["1/8 Triplet (1/12)"], "ko-KR": ["셋잇단 8분음표(1/12)"], "ja-JP": ["1/8 - 3連符（1/12）"], "de-DE": ["1/8 Triole (1/12)"], "es-ES": ["Tresillo de corcheas"], "fr-FR": ["Triolet 1/8 (1/12)"], "it-IT": ["Terzina da 1/8 (1/12)"], "pt-BR": ["Tercina de Colcheias (1/12)"], "zh-CN": ["8 分三连音符 (1/12)"], "zh-TW": ["1/8 三連音（1/12）"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "quantizeGridHalfNote": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F2%20Note#value",
+          "value": "1/2 Note"
+        }
+      ],
+      "labels": {"en-US": ["1/2 Note"], "ko-KR": ["2분음표"], "ja-JP": ["1/2 - 音符"], "de-DE": ["1/2 Note"], "es-ES": ["Blanca"], "fr-FR": ["1/2 Note"], "it-IT": ["Nota da 1/2"], "pt-BR": ["Mínima"], "zh-CN": ["2 分音符"], "zh-TW": ["2 分音符"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "quantizeGridQuarterNote": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F4%20Note#value",
+          "value": "1/4 Note"
+        }
+      ],
+      "labels": {"en-US": ["1/4 Note"], "ko-KR": ["4분음표"], "ja-JP": ["1/4 - 音符"], "de-DE": ["1/4 Note"], "es-ES": ["Negra"], "fr-FR": ["1/4 Note"], "it-IT": ["Nota da 1/4"], "pt-BR": ["Semínima"], "zh-CN": ["1/4 音符"], "zh-TW": ["4 分音符"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "quantizeGridQuarterTriplet": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F4%20Triplet%20%281%2F6%29#value",
+          "value": "1/4 Triplet (1/6)"
+        }
+      ],
+      "labels": {"en-US": ["1/4 Triplet (1/6)"], "ko-KR": ["셋잇단 4분음표(1/6)"], "ja-JP": ["1/4 - 3連符（1/6）"], "de-DE": ["1/4 Triole (1/6)"], "es-ES": ["Tresillo de negras"], "fr-FR": ["Triolet 1/4 (1/6)"], "it-IT": ["Terzina da 1/4 (1/6)"], "pt-BR": ["Tercina de Semínimas (1/6)"], "zh-CN": ["4 分三连音符 (1/6)"], "zh-TW": ["1/4 三連音（1/6）"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "quantizeGridSixteenthNote": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F16%20Note#value",
+          "value": "1/16 Note"
+        }
+      ],
+      "labels": {"en-US": ["1/16 Note"], "ko-KR": ["16분음표"], "ja-JP": ["1/16 -音符"], "de-DE": ["1/16 Note"], "es-ES": ["Semicorchea"], "fr-FR": ["1/16 Note"], "it-IT": ["Nota da 1/16"], "pt-BR": ["Semicolcheia"], "zh-CN": ["1/16 音符"], "zh-TW": ["16 分音符"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "quantizeGridSixteenthTriplet": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F16%20Triplet%20%281%2F24%29#value",
+          "value": "1/16 Triplet (1/24)"
+        }
+      ],
+      "labels": {"en-US": ["1/16 Triplet (1/24)"], "ko-KR": ["셋잇단 16분음표(1/24)"], "ja-JP": ["1/16 - 3連符（1/24）"], "de-DE": ["1/16 Triole (1/24)"], "es-ES": ["Tresillo de semicorcheas"], "fr-FR": ["Triolet 1/16 (1/24)"], "it-IT": ["Terzina da 1/16 (1/24)"], "pt-BR": ["Tercina de Semicolcheias (1/24)"], "zh-CN": ["16 分三连音符 (1/24)"], "zh-TW": ["1/16 三連音（1/24）"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "quantizeGridSixtyFourthNote": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F64%20Note#value",
+          "value": "1/64 Note"
+        }
+      ],
+      "labels": {"en-US": ["1/64 Note"], "ko-KR": ["64분음표"], "ja-JP": ["1/64 - 音符"], "de-DE": ["1/64 Note"], "es-ES": ["Semifusa"], "fr-FR": ["1/64 Note"], "it-IT": ["Nota da 1/64"], "pt-BR": ["Semifusa"], "zh-CN": ["1/64 音符"], "zh-TW": ["64 分音符"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "quantizeGridThirtySecondNote": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F32%20Note#value",
+          "value": "1/32 Note"
+        }
+      ],
+      "labels": {"en-US": ["1/32 Note"], "ko-KR": ["32분음표"], "ja-JP": ["1/32 -音符"], "de-DE": ["1/32 Note"], "es-ES": ["Fusa"], "fr-FR": ["1/32 Note"], "it-IT": ["Nota da 1/32"], "pt-BR": ["Fusa"], "zh-CN": ["1/32 音符"], "zh-TW": ["32 分音符"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "quantizeGridWholeNote": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/1%2F1%20Note#value",
+          "value": "1/1 Note"
+        }
+      ],
+      "labels": {"en-US": ["1/1 Note"], "ko-KR": ["온음표"], "ja-JP": ["1/1 - 音符"], "de-DE": ["1/1 Note"], "es-ES": ["Redonda"], "fr-FR": ["1/1 Note"], "it-IT": ["Nota da 1/1"], "pt-BR": ["Semibreve"], "zh-CN": ["全音符"], "zh-TW": ["1 分音符"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
     "quantizeModePopupValue": {
       "keys": [
         {
@@ -5400,6 +6019,90 @@
         }
       ],
       "labels": {"en-US": ["Toggle Track Record Enable"], "ko-KR": ["트랙 녹음 활성화 토글"], "ja-JP": ["トラックの録音可能を切り替え", "トラックの録音可能を切り替える"], "de-DE": ["Spur für die Aufnahme aktivieren ein-/aus", "Spur für die Aufnahme aktivieren ein-/ausschalten"], "es-ES": ["Activar/desactivar grabación de pista"], "fr-FR": ["Activer/Désactiver l’enregistrement sur piste", "Activer/Désactiver l’enregistrement sur piste "], "it-IT": ["Attiva/disattiva abilitazione registrazione traccia", "Toggle Track Record Enable"], "pt-BR": ["Ativar/Desativar Gravação das Pistas", "Toggle Track Record Enable"], "zh-CN": ["开关轨道录音启用"], "zh-TW": ["Toggle Track Record Enable", "切換音軌錄音啟用"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionAlignBars": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/On%20%2B%20Align%20Bars#value",
+          "value": "On + Align Bars"
+        }
+      ],
+      "labels": {"en-US": ["On + Align Bars"], "ko-KR": ["켬 + 마디 정렬"], "ja-JP": ["オン＋小節を揃える"], "de-DE": ["Ein + Takte ausrichten"], "es-ES": ["Activado + Alinear compases"], "fr-FR": ["Activé + Aligner les mesures"], "it-IT": ["Attivo + Allinea misure"], "pt-BR": ["Ativado + Alinhar Compassos"], "zh-CN": ["开 + 匹配小节"], "zh-TW": ["開啟 + 對齊小節"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionAlignBeats": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/On%20%2B%20Align%20Bars%20and%20Beats#value",
+          "value": "On + Align Bars and Beats"
+        }
+      ],
+      "labels": {"en-US": ["On + Align Bars and Beats"], "ko-KR": ["켬 + 마디 및 비트 정렬"], "ja-JP": ["オン＋小節とビートを揃える"], "de-DE": ["Ein + Takte und Beats ausrichten"], "es-ES": ["Activado + Alinear compases y tiempos"], "fr-FR": ["Activé + Aligner les mesures et les temps"], "it-IT": ["Attivo + Allinea misure e battiti"], "pt-BR": ["Ativado + Alinhar Compassos e Batidas"], "zh-CN": ["开 + 匹配小节和节拍"], "zh-TW": ["開啟 + 對齊小節和節拍"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionBarsSentence": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Region%20starts%20at%20%25%40%20and%20ends%20at%20%25%40#value",
+          "value": "Region starts at %@ and ends at %@"
+        }
+      ],
+      "labels": {"en-US": ["Region starts at %@ and ends at %@"], "ko-KR": ["리전은 %@에서 시작하여 %@에서 끝납니다."], "ja-JP": ["リージョンの開始位置は%@、終了位置は%@です"], "de-DE": ["Region beginnt bei %@ und endet bei %@"], "es-ES": ["El pasaje comienza en %@ y termina en %@"], "fr-FR": ["La région commence à %@ et se termine à %@"], "it-IT": ["Inizio regione: %@; fine regione: %@"], "pt-BR": ["A região começa em %@ e termina em %@"], "zh-CN": ["片段开始于 %@，结束于 %@"], "zh-TW": ["區段起始於 %@，並結束於 %@"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionCollapsed": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Collapsed#value",
+          "value": "Collapsed"
+        }
+      ],
+      "labels": {"en-US": ["Collapsed"], "ko-KR": ["축소됨"], "ja-JP": ["非表示"], "de-DE": ["Reduziert"], "es-ES": ["Contraído"], "fr-FR": ["Condensé"], "it-IT": ["Contratto"], "pt-BR": ["Contraída"], "zh-CN": ["已折叠"], "zh-TW": ["已收合"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionExpanded": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Expanded#value",
+          "value": "Expanded"
+        }
+      ],
+      "labels": {"en-US": ["Expanded"], "ko-KR": ["확장됨"], "ja-JP": ["展開済み"], "de-DE": ["Erweitert"], "es-ES": ["Ampliado"], "fr-FR": ["Développé"], "it-IT": ["Espansa"], "pt-BR": ["Expandida"], "zh-CN": ["已展开"], "zh-TW": ["已展開"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionFlex": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Flex#value",
+          "value": "Flex"
+        }
+      ],
+      "labels": {"en-US": ["Flex"], "ko-KR": ["Flex"], "ja-JP": ["Flex"], "de-DE": ["Flex"], "es-ES": ["Flex"], "fr-FR": ["Flex"], "it-IT": ["Flex"], "pt-BR": ["Flex"], "zh-CN": ["Flex"], "zh-TW": ["Flex"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionGeneral": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/General#value",
+          "value": "General"
+        }
+      ],
+      "labels": {"en-US": ["General"], "ko-KR": ["일반"], "ja-JP": ["一般"], "de-DE": ["Allgemein"], "es-ES": ["General"], "fr-FR": ["Général"], "it-IT": ["Generali"], "pt-BR": ["Geral"], "zh-CN": ["通用"], "zh-TW": ["一般"]},
       "areas": [],
       "roles": [],
       "locations": {}
@@ -5454,6 +6157,54 @@
       "labels": {"en-US": ["MIDI"], "ko-KR": ["MIDI"], "ja-JP": ["MIDI"], "de-DE": ["MIDI"], "es-ES": ["MIDI"], "fr-FR": ["MIDI"], "it-IT": ["MIDI"], "pt-BR": ["MIDI"], "zh-CN": ["MIDI"], "zh-TW": ["MIDI"]},
       "areas": ["arrange.menus"],
       "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "regionMore": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/More#value",
+          "value": "More"
+        }
+      ],
+      "labels": {"en-US": ["More"], "ko-KR": ["더 보기"], "ja-JP": ["その他"], "de-DE": ["Mehr"], "es-ES": ["Más"], "fr-FR": ["Plus"], "it-IT": ["Altro"], "pt-BR": ["Mais"], "zh-CN": ["更多"], "zh-TW": ["更多"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionSmartTempo": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Smart%20Tempo#value",
+          "value": "Smart Tempo"
+        }
+      ],
+      "labels": {"en-US": ["Smart Tempo"], "ko-KR": ["스마트 템포"], "ja-JP": ["スマートテンポ"], "de-DE": ["Smart Tempo"], "es-ES": ["Tempo inteligente"], "fr-FR": ["Smart Tempo"], "it-IT": ["Ritmo smart"], "pt-BR": ["Andamento Inteligente"], "zh-CN": ["智能速度"], "zh-TW": ["智慧拍速"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionTempoOff": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Off#value",
+          "value": "Off"
+        }
+      ],
+      "labels": {"en-US": ["Off"], "ko-KR": ["끔"], "ja-JP": ["オフ"], "de-DE": ["Aus"], "es-ES": ["Desactivado"], "fr-FR": ["Désactivé"], "it-IT": ["Non attivo"], "pt-BR": ["Desativado"], "zh-CN": ["关"], "zh-TW": ["關閉"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "regionTempoOn": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/On#value",
+          "value": "On"
+        }
+      ],
+      "labels": {"en-US": ["On"], "ko-KR": ["켬"], "ja-JP": ["オン"], "de-DE": ["Ein"], "es-ES": ["Sí"], "fr-FR": ["Activé"], "it-IT": ["Attivo"], "pt-BR": ["Ativado"], "zh-CN": ["开"], "zh-TW": ["開啟"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "renameMarkerMenuItem": {
@@ -5615,6 +6366,18 @@
       "roles": ["AXMenuItem"],
       "locations": {}
     },
+    "settingPopupValue": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Default%20Preset#value",
+          "value": "Default Preset"
+        }
+      ],
+      "labels": {"en-US": ["Default Preset"], "ko-KR": ["기본 프리셋"], "ja-JP": ["デフォルトプリセット"], "de-DE": ["Standard-Preset"], "es-ES": ["Preajuste por omisión"], "fr-FR": ["Préréglage par défaut"], "it-IT": ["Preset di default"], "pt-BR": ["Pré-ajuste Padrão"], "zh-CN": ["默认预置"], "zh-TW": ["預設組"]},
+      "areas": [],
+      "roles": ["AXPopUpButton"],
+      "locations": {}
+    },
     "showBrowserMenuItem": {
       "keys": [
         {
@@ -5666,6 +6429,18 @@
       ],
       "labels": {"en-US": ["Step Input Keyboard"], "ko-KR": ["스텝 입력 키보드"], "ja-JP": ["ステップインプットキーボード"], "de-DE": ["Step-Input-Keyboard"], "es-ES": ["Teclado de introducción por pasos"], "fr-FR": ["Clavier d’entrée pas à pas"], "it-IT": ["tastiera di inserimento step"], "pt-BR": ["Teclado de Entrada de Passos"], "zh-CN": ["逐个输入键盘"], "zh-TW": ["循步輸入鍵盤"]},
       "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "showTempoListMenuItem": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%20Tempo%20List#value",
+          "value": "Show Tempo List"
+        }
+      ],
+      "labels": {"en-US": ["Show Tempo List"], "ko-KR": ["템포 목록 보기"], "ja-JP": ["テンポリストを表示"], "de-DE": ["Tempoliste einblenden"], "es-ES": ["Mostrar lista de tempo"], "fr-FR": ["Afficher la liste du tempo"], "it-IT": ["Mostra “Elenco ritmo”"], "pt-BR": ["Mostrar Lista de Andamentos"], "zh-CN": ["显示速度列表"], "zh-TW": ["顯示拍速列表"]},
+      "areas": ["tempo"],
       "roles": ["AXMenuItem"],
       "locations": {}
     },
@@ -5739,6 +6514,22 @@
       "labels": {"en-US": ["Horizontal Zoom", "Vertical Zoom"], "ko-KR": ["수직 확대/축소", "수평 확대/축소"], "ja-JP": ["横方向にズーム", "縦方向にズーム"], "de-DE": ["Horizontal-Zoom", "Vertikal-Zoom"], "es-ES": ["Zoom horizontal", "Zoom vertical"], "fr-FR": ["Zoom horizontal", "Zoom vertical"], "it-IT": ["Zoom orizzontale", "Zoom verticale"], "pt-BR": ["Zoom horizontal", "Zoom vertical"], "zh-CN": ["垂直缩放", "水平缩放"], "zh-TW": ["垂直縮放", "水平縮放"]},
       "areas": ["tracks"],
       "roles": ["AXSlider"],
+      "locations": {}
+    },
+    "smartTempoSettingsMenuItem": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Smart%20Tempo%E2%80%A6#value",
+          "value": "Smart Tempo…"
+        },
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Smart%20Tempo#value",
+          "value": "Smart Tempo"
+        }
+      ],
+      "labels": {"en-US": ["Smart Tempo", "Smart Tempo…"], "ko-KR": ["스마트 템포", "스마트 템포…"], "ja-JP": ["スマートテンポ", "スマートテンポ…"], "de-DE": ["Smart Tempo", "Smart Tempo …"], "es-ES": ["Tempo inteligente", "Tempo inteligente…"], "fr-FR": ["Smart Tempo", "Smart Tempo…"], "it-IT": ["Ritmo smart", "Ritmo smart…"], "pt-BR": ["Andamento Inteligente", "Andamento Inteligente…"], "zh-CN": ["智能速度", "智能速度…"], "zh-TW": ["智慧拍速", "智慧拍速⋯"]},
+      "areas": ["arrange.menus"],
+      "roles": ["AXMenuItem"],
       "locations": {}
     },
     "sortTracksByAudioChannelMenuItem": {
@@ -5835,6 +6626,42 @@
       "labels": {"en-US": ["Used, Unused"], "ko-KR": ["사용 여부"], "ja-JP": ["使用、不使用"], "de-DE": ["Benutzt, Unbenutzt"], "es-ES": ["En uso, Sin usar"], "fr-FR": ["Utilisé/Inutilisé"], "it-IT": ["Usate, non usate"], "pt-BR": ["Usadas, Não Usadas"], "zh-CN": ["已使用, 未使用"], "zh-TW": ["已使用、未使用"]},
       "areas": ["arrange.menus"],
       "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "stemExportCommitButton": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Export%23mti#value",
+          "value": "Export"
+        }
+      ],
+      "labels": {"en-US": ["Export"], "ko-KR": ["내보내기"], "ja-JP": ["書き出す"], "de-DE": ["Exportieren"], "es-ES": ["Exportar"], "fr-FR": ["Exporter"], "it-IT": ["Esporta"], "pt-BR": ["Exportar"], "zh-CN": ["导出"], "zh-TW": ["輸出"]},
+      "areas": [],
+      "roles": ["AXButton"],
+      "locations": {}
+    },
+    "stemExportDismissButton": {
+      "keys": [
+        {
+          "ref": "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FAddSelToArrange.strings/en/100050.title#value",
+          "value": "Cancel"
+        }
+      ],
+      "labels": {"en-US": ["Cancel"], "ko-KR": ["취소"], "ja-JP": ["キャンセル"], "de-DE": ["Abbrechen"], "es-ES": ["Cancelar"], "fr-FR": ["Annuler"], "it-IT": ["Annulla"], "pt-BR": ["Cancelar"], "zh-CN": ["取消"], "zh-TW": ["取消"]},
+      "areas": [],
+      "roles": ["AXButton"],
+      "locations": {}
+    },
+    "stemExportProgressWindowTitle": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Logic%20Pro#value",
+          "value": "Logic Pro"
+        }
+      ],
+      "labels": {"en-US": ["Logic Pro"], "ko-KR": ["Logic Pro"], "ja-JP": ["Logic Pro"], "de-DE": ["Logic Pro"], "es-ES": ["Logic Pro"], "fr-FR": ["Logic Pro"], "it-IT": ["Logic Pro"], "pt-BR": ["Logic Pro"], "zh-CN": ["Logic Pro"], "zh-TW": ["Logic Pro"]},
+      "areas": [],
+      "roles": ["AXWindow"],
       "locations": {}
     },
     "stepEditorWindowTitle": {
@@ -5955,6 +6782,30 @@
       "roles": ["AXRadioButton", "AXSlider"],
       "locations": {}
     },
+    "tempoListColumnSMPTEPosition": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/SMPTE%20Position#value",
+          "value": "SMPTE Position"
+        }
+      ],
+      "labels": {"en-US": ["SMPTE Position"], "ko-KR": ["SMPTE 위치"], "ja-JP": ["SMPTE位置"], "de-DE": ["SMPTE-Position"], "es-ES": ["Posición SMPTE"], "fr-FR": ["Position SMPTE"], "it-IT": ["Posizione SMPTE"], "pt-BR": ["Posição no SMPTE"], "zh-CN": ["SMPTE 位置"], "zh-TW": ["SMPTE 位置"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "tempoListColumnTempo": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Tempo#value",
+          "value": "Tempo"
+        }
+      ],
+      "labels": {"en-US": ["Tempo"], "ko-KR": ["템포"], "ja-JP": ["テンポ"], "de-DE": ["Tempo"], "es-ES": ["Tempo"], "fr-FR": ["Tempo"], "it-IT": ["Ritmo"], "pt-BR": ["Andamento"], "zh-CN": ["速度"], "zh-TW": ["拍速"]},
+      "areas": ["tempo"],
+      "roles": [],
+      "locations": {}
+    },
     "tempoListNumberOfItemsLabel": {
       "keys": [
         {
@@ -5965,6 +6816,18 @@
       "labels": {"en-US": ["Number of Items"], "ko-KR": ["항목 수"], "ja-JP": ["項目数"], "de-DE": ["Anzahl der Objekte"], "es-ES": ["Número de ítems"], "fr-FR": ["Nombre d’éléments"], "it-IT": ["Numero di elementi"], "pt-BR": ["Número de Itens"], "zh-CN": ["项目数"], "zh-TW": ["項目數量"]},
       "areas": ["event"],
       "roles": ["AXStaticText"],
+      "locations": {}
+    },
+    "tempoMenuItem": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Tempo%23mti#value",
+          "value": "Tempo"
+        }
+      ],
+      "labels": {"en-US": ["Tempo"], "ko-KR": ["템포"], "ja-JP": ["テンポ"], "de-DE": ["Tempo"], "es-ES": ["Tempo"], "fr-FR": ["Tempo"], "it-IT": ["Ritmo"], "pt-BR": ["Andamento"], "zh-CN": ["速度"], "zh-TW": ["拍速"]},
+      "areas": ["tempo"],
+      "roles": ["AXMenuItem"],
       "locations": {}
     },
     "tempoSliderContainsLabel": {
@@ -8984,6 +9847,19 @@
       "readback": "region on focused track with unchanged position and length",
       "lastMeasuredBuild": null
     },
+    "edit.region_tempo": {
+      "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"],
+      "commands": [],
+      "roles": [],
+      "owner": "owned project",
+      "area": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"],
+      "foldedForms": [],
+      "selection": null,
+      "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true},
+      "routes": ["Accessibility"],
+      "readback": "Flex and Smart Tempo read back on the same selected audio region",
+      "lastMeasuredBuild": null
+    },
     "edit.quantize": {
       "controls": ["quantizeModePopupValue"],
       "commands": [],
@@ -9125,6 +10001,19 @@
       "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true},
       "routes": ["Accessibility"],
       "readback": "AXDocument matches front project",
+      "lastMeasuredBuild": null
+    },
+    "project.tempo_mode": {
+      "controls": ["projectSettingsMenuItem", "smartTempoSettingsMenuItem", "projectTempoModeLabel", "keepProjectTempo", "adaptProjectTempo", "automaticProjectTempo", "smartTempoSettingsMenuItem"],
+      "commands": ["globalMenuItemCall:File/Project Settings/Smart Tempo…:1"],
+      "roles": ["AXMenuItem"],
+      "owner": "owned project",
+      "area": "menu bar",
+      "foldedForms": [],
+      "selection": null,
+      "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true},
+      "routes": ["Accessibility"],
+      "readback": {"read": "tempo_mode", "expect": {"equals": "$new_mode", "inverse_params": "$saved_inverse", "reply_says": {"state": "A", "observed": "$new_mode", "write_attempted": true}}},
       "lastMeasuredBuild": null
     },
     "project.set_tempo_event": {
@@ -9816,7 +10705,7 @@
       "readback": {"read": "notes2", "expect": {"reply_notes": true}},
       "lastMeasuredBuild": null
     },
-    "midi.read_selected_region_events": {
+    "midi.read_region_events": {
       "controls": ["eventListTab"],
       "commands": [],
       "roles": ["AXGroup", "AXRadioButton"],
@@ -9829,7 +10718,7 @@
       "readback": {"read": "notes2", "expect": {"reply_pitches": true, "reply_says": {"state": "B", "verified": false, "reason": "timing_and_traversal_unproven", "event_list_owner_proven": true, "observed_rows_content_stable": true, "selected_region_observation.track_index": 2}}},
       "lastMeasuredBuild": null
     },
-    "midi.read_region_events": {
+    "midi.read_selected_region_events": {
       "controls": ["eventListTab"],
       "commands": [],
       "roles": ["AXGroup", "AXRadioButton"],
@@ -10336,6 +11225,7 @@
       "edit.split": ["Accessibility"],
       "edit.join": ["Accessibility"],
       "edit.move_to_focused_track": ["Accessibility"],
+      "edit.region_tempo": ["Accessibility"],
       "edit.quantize": ["Accessibility"],
       "edit.bounce_in_place": ["Accessibility"],
       "edit.normalize": ["Accessibility"],
@@ -10347,6 +11237,7 @@
       "project.save_as": ["Accessibility"],
       "project.close": ["Accessibility"],
       "project.get_info": ["Accessibility"],
+      "project.tempo_mode": ["Accessibility"],
       "project.set_tempo_event": ["Accessibility"],
       "project.get_tempo_map": ["Accessibility"],
       "project.bounce": ["Accessibility"],

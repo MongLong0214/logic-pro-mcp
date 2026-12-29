@@ -4832,7 +4832,10 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         for (i, strip) in capture.channelStrips.enumerated() {
             guard ExactTrackNameAdapter.operationPermitted(), let physical = strip.physicalBinding,
                   CFEqual(physical.strip, census.strips[i]), CFEqual(physical.mixer, mixer),
-                  let initialStrip = strip.name else { return nil }
+                  let initialStrip = strip.name else {
+                return refused("strip \(i) mixer=\(strip.physicalBinding.map { CFEqual($0.mixer, mixer) } as Any) "
+                    + "strip=\(strip.physicalBinding.map { CFEqual($0.strip, census.strips[i]) } as Any)")
+            }
             let pair = batch.pairs.indices.contains(i) ? batch.pairs[i] : nil
             let goal = pair.flatMap { held in nameGoals.first { $0.binding.matches(held.track) } }
             let effect = goal.flatMap { nameExecutions[$0.reference]?.inverse }.flatMap(ExactTrackNameAdapter.recordedNameEffect)
@@ -4841,22 +4844,19 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard case .success(let observed?) = AXPluginInstanceIdentity.stripNameResult(physical.strip,
                 runtime: first.track.runtime.ax, batching: true),
                   ExactTrackNameAdapter.stripMatches(observed, expected: expectedStrip, strip: physical.strip,
-                    runtime: first.track.runtime.ax) else {
-                Log.info("Name batch refused: strip name at index \(i)", subsystem: "ax")
-                return nil
-            }
+                    runtime: first.track.runtime.ax) else { return refused("strip name at index \(i)") }
             guard let pair else { continue }
             let expected = effect?.trackName ?? capture.tracks[i].name
             headerReads += 1
             guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: pair.track.header,
-                runtime: pair.track.runtime.ax), name.utf8.elementsEqual(expected.utf8) else { return nil }
+                runtime: pair.track.runtime.ax), name.utf8.elementsEqual(expected.utf8) else { return refused("header name at index \(i)") }
             guard let goal else { continue }
             guard !afterExecution || effect != nil || goal.before.utf8.elementsEqual(goal.name.utf8), effect?.matches(pair) != false,
                   name.utf8.elementsEqual((effect == nil ? goal.before : goal.name).utf8),
                   let target = await registry.resolve(goal.reference), target.physicalTrack?.matches(pair.track) == true,
                   target.descriptor.trackName.utf8.elementsEqual(name.utf8),
                   let ref = capture.mixerReference(at: i), await registry.resolve(ref)?.physicalMixerStrip?.matches(physical) == true
-            else { return nil }
+            else { return refused("reference at index \(i)") }
             func sample(_ value: String) -> Any? {
                 let read = SagaReadEvidence(readSource: .axTrackName, provenance: .liveIndependent, trackIndex: i,
                     projectReference: projectRef.rawValue, field: "name", observed: .string(value),
@@ -4867,22 +4867,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             headerReads += 1
             guard let before = sample(name), case .success(let final?) = AXValueExtractors.extractTrackNameResult(
                 from: pair.track.header, runtime: pair.track.runtime.ax), final.utf8.elementsEqual(expected.utf8),
-                let read = sample(final) else { return nil }
+                let read = sample(final) else { return refused("second header name at index \(i)") }
             evidence.append(["target_ref": goal.reference.rawValue, "before": before, "read": read])
         }
         guard evidence.count == nameGoals.count, await projectIsCurrent(), await registry.currentSnapshot == snapshot,
               originalSelectionHeld(), case .success(let headers) = AXHelpers.childrenResult(batch.rail, runtime: first.track.runtime.ax),
               headers.elementsEqual(batch.pairs, by: { CFEqual($0, $1.track.header) }),
               let closing = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: first.track.runtime.ax),
-              closing.strips.elementsEqual(census.strips, by: { CFEqual($0, $1) }) else { return nil }
+              closing.strips.elementsEqual(census.strips, by: { CFEqual($0, $1) }) else { return refused("closing census") }
         var colorSamples: [TargetReference: ObservedState] = [:]
         if !colorGoals.isEmpty {
-            guard let path = capture.project.filePath, let digest = savedDigest else { return nil }
+            guard let path = capture.project.filePath, let digest = savedDigest else { return refused("saved digest") }
             if nameExecutions.isEmpty {
-                guard let saved = try? SavedTrackColor.Reader.live.read(path), saved.sha == digest else { return nil }
+                guard let saved = try? SavedTrackColor.Reader.live.read(path), saved.sha == digest else { return refused("saved file") }
                 for (ref, goal) in colorGoals {
                     guard let reading = goal.observed(saved),
-                          reading.value == .int(writtenColors.contains(ref) ? goal.after : goal.before) else { return nil }
+                          reading.value == .int(writtenColors.contains(ref) ? goal.after : goal.before) else { return refused("saved color") }
                     colorSamples[ref] = reading
                 }
             } else {
@@ -4891,7 +4891,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 guard writtenColors.count == colorWriteCount,
                       let file = try? OfflineProjectEditor.projectDataURL(URL(fileURLWithPath: path)),
                       let bytes = try? Data(contentsOf: file), OfflineOrganize.sha256(Array(bytes)) == digest
-                else { return nil }
+                else { return refused("saved colors \(writtenColors.count)/\(colorWriteCount)") }
                 colorSamples = retainedColorSamples
             }
             retainedColorSamples = colorSamples
