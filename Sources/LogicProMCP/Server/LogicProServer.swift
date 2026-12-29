@@ -1410,7 +1410,7 @@ actor LogicProServer {
             || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
             // OSC stops between rows and shields the inverse of an interrupted apply.
             || operationID == .pluginsApplyParametersVerified || operationID == .pluginsUndoParametersVerified
-            || (tool == "logic_midi" && ["send_note", "send_chord", "transform_region"].contains(command))
+            || (tool == "logic_midi" && ["send_note", "send_chord", "play_sequence", "transform_region"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
                 extras: ["write_attempted": false, "navigation_performed": false])

@@ -6504,6 +6504,21 @@ extension AccessibilityChannel {
         }
     }
 
+    // A duplicate has no requested type and never uses region evidence.
+    static func newTrackType(
+        strip: AXLogicProElements.StripReading, requested: TrackType?, emptyRow: Bool?
+    ) -> (type: TrackType, mismatch: Bool) {
+        switch strip {
+        case .type(let type):
+            return (type, requested.map { $0 != type } ?? false)
+        case .instrumentFamily where requested == .softwareInstrument && emptyRow == true:
+            return (.softwareInstrument, false)
+        default:
+            // Session Player region labels still need a comparison across player types.
+            return (.unknown, false)
+        }
+    }
+
     private static func verifyTrackCreation(
         title: String,
         pressRefusal: String?,
@@ -6525,6 +6540,7 @@ extension AccessibilityChannel {
             "track_count_before": beforeCount ?? NSNull(),
             "requested_delta": 1,
             "requested_track_type": expectedTrackType.rawValue,
+            "type_verified": false,
             "dialog_confirmation_attempted": dialogConfirmationAttempted,
             "verification_source": "track_count_delta"
         ]
@@ -6565,7 +6581,7 @@ extension AccessibilityChannel {
             )
             lastModal = modal
             let countIncreased = beforeTracks.map { before in
-                currentTracks.map { $0.count > before.count } ?? false
+                currentTracks.map { $0.count == before.count + 1 } ?? false
             } ?? false
             let settledClean = deletionModalObservationIsSettledClean(
                 modal,
@@ -6629,20 +6645,37 @@ extension AccessibilityChannel {
                             expectedName: observedTrack.name, runtime: runtime
                           )
                         : .undetermined
+                    // A generated region can arrive after the header. Give it the rest of
+                    // the existing polling window before using an empty row as evidence.
+                    if stripReading == .instrumentFamily, expectedTrackType == .softwareInstrument, attempt < 3 {
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        continue
+                    }
+                    var emptyRow: Bool?
+                    if stripReading == .instrumentFamily, expectedTrackType == .softwareInstrument,
+                       case .found(let window) = arrangeWindow,
+                       case .success(let inventory) = enumerateRegionItems(
+                           runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true, in: window
+                       ), inventory.readsWholeTree, inventory.trackHeaderCount == currentTracks.count,
+                       inventory.regions.allSatisfy({ currentTracks.indices.contains($0.info.trackIndex) }) {
+                        emptyRow = !inventory.regions.contains { $0.info.trackIndex == observedTrack.id }
+                    }
+                    let reading = newTrackType(strip: stripReading, requested: expectedTrackType, emptyRow: emptyRow)
+                    merged["type_verified"] = reading.type != .unknown
+                    merged["observed_track_type"] = reading.type.rawValue
                     switch stripReading {
-                    case let .type(readType):
-                        merged["observed_track_type"] = readType.rawValue
+                    case .type:
                         merged["track_type_verification_source"] = "inspector_channel_strip"
                     case .instrumentFamily:
-                        // The strip WAS read and its answer is a family this read cannot narrow —
-                        // a drummer's strip and a software instrument's are identical. The type
-                        // stays `unknown`, and the source says which of the two unknowns this is:
-                        // a read that answered a family, not a read that did not happen.
-                        merged["observed_track_type"] = TrackType.unknown.rawValue
                         merged["track_type_verification_source"] = "inspector_channel_strip_instrument_family"
                     case .undetermined:
                         merged["observed_track_type"] = observedTrack.type.rawValue
                         merged["track_type_verification_source"] = "observed_header"
+                    }
+                    if reading.mismatch {
+                        merged["write_attempted"] = true
+                        merged["safe_to_retry"] = false
+                        return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: merged))
                     }
                 }
                 return .success(HonestContract.encodeStateA(extras: merged))

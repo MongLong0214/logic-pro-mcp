@@ -3068,6 +3068,7 @@ enum SemanticOracleTable {
                 "inspector_channel_strip_instrument_family",
             ]),
             .typedField(key: "requested_track_type", type: .string),
+            .typedField(key: "type_verified", type: .bool),
             .typedField(key: "observed_track_type", type: .string),
             .numericRange(key: "observed_delta", min: 1, max: 10_000),
             .typedField(key: "track_count_before", type: .number),

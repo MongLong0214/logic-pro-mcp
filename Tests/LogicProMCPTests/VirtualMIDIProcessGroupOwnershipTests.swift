@@ -46,24 +46,28 @@ struct VirtualMIDIProcessGroupOwnershipTests {
     }
 
     @Test(arguments: [false, true])
-    func losingOrUnavailableProcessCannotAcquireALaterSubset(unavailable: Bool) {
+    func losingOrUnavailableProcessRetriesUntilItOwnsTheGroup(unavailable: Bool) {
         let counts = Counts()
         let group = VirtualMIDIEndpointOwnershipLock.ProcessGroup(acquireGroup: {
             let attempt = counts.update { $0.group += 1; return $0.group }
-            // A second attempt would win: refusal must remain process-consistent.
             if attempt > 1 { return .acquired(.testing()) }
             return unavailable ? .unavailable("fixture failure") : .held
         }, acquireCreation: {
             counts.update { $0.creation += 1 }; return .acquired(.testing())
         })
-        for _ in 0..<4 {
-            switch group.acquire() {
-            case .held: #expect(!unavailable)
-            case .unavailable(let reason): #expect(unavailable && reason == "fixture failure")
-            case .acquired: Issue.record("A denied process must not create any port later")
-            }
+        switch group.acquire() {
+        case .held: #expect(!unavailable)
+        case .unavailable(let reason): #expect(unavailable && reason == "fixture failure")
+        case .acquired: Issue.record("The first request must be refused")
         }
-        counts.update { #expect($0.group == 1 && $0.creation == 0) }
+        for _ in 0..<2 {
+            guard case .acquired(let lease) = group.acquire() else {
+                Issue.record("The next request should acquire the released group")
+                return
+            }
+            lease.release()
+        }
+        counts.update { #expect($0.group == 2 && $0.creation == 2) }
     }
 
     @Test func concurrentChannelsInTheWinningProcessDoNotRejectEachOther() {

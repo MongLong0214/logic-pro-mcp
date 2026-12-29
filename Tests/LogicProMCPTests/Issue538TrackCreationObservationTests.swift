@@ -162,8 +162,8 @@ struct Issue538TrackCreationObservationTests {
     }
 
     @Test("observed_track_type is read from the newly observed header rather than requested menu type",
-          arguments: [TrackType.softwareInstrument, .drummer])
-    func createPublishesObservedHeaderType(requested: TrackType) async throws {
+          arguments: [TrackType.softwareInstrument, .drummer], ["header", "strip", "shared"])
+    func createPublishesObservedHeaderType(requested: TrackType, evidence: String) async throws {
         let builder = FakeAXRuntimeBuilder()
         let app = builder.element(620)
         let window = builder.element(621)
@@ -188,6 +188,18 @@ struct Issue538TrackCreationObservationTests {
         builder.setAttribute(existing, kAXDescriptionAttribute as String, "Audio Track")
         builder.setAttribute(createdAudio, kAXRoleAttribute as String, kAXLayoutItemRole as String)
         builder.setAttribute(createdAudio, kAXTitleAttribute as String, "Actually Audio")
+        if evidence != "header" {
+            let strip = builder.element(628), slot = builder.element(629)
+            builder.setChildren(window, [headers, strip])
+            builder.setAttribute(strip, kAXRoleAttribute, kAXLayoutItemRole)
+            builder.setAttribute(strip, kAXHelpAttribute, "Left inspector channel strip")
+            builder.setAttribute(strip, kAXDescriptionAttribute, "Actually Audio")
+            builder.setAttribute(slot, kAXHelpAttribute, "Input slot. Choose the source.")
+            builder.setChildren(strip, [slot])
+            if evidence == "shared" {
+                builder.setAttribute(existing, kAXTitleAttribute, "Actually Audio")
+            }
+        }
         builder.setAttribute(createdAudio, kAXDescriptionAttribute as String, "Audio Track")
         builder.setAttribute(createdAudio, kAXSelectedAttribute as String, true)
         builder.setChildren(menuBar, [trackMenu])
@@ -230,11 +242,22 @@ struct Issue538TrackCreationObservationTests {
         // software-instrument request then hides this newly read Audio header.
         let verified = try #require(envelope["verified"] as? Bool)
         let state = try #require(envelope["state"] as? String)
+        if evidence == "strip" {
+            #expect(!verified)
+            #expect(state == "B")
+            #expect(envelope["reason"] as? String == "readback_mismatch")
+            let retry = try #require(envelope["safe_to_retry"] as? Bool)
+            #expect(!retry)
+            #expect(typeSource == "inspector_channel_strip")
+            return
+        }
         #expect(verified)
         #expect(state == "A")
         let note = envelope["region_note"] as? String
         #expect(note == nil)
         #expect(envelope["observed_region_selection"] == nil)
+        let typeVerified = try #require(envelope["type_verified"] as? Bool)
+        #expect(!typeVerified)
         #expect(observedType == "audio")
         #expect(typeSource == "observed_header")
         #expect(createPresses.current() == 1, "the count-increase seam must be caused by the requested menu press")
@@ -1217,4 +1240,16 @@ struct Issue538TrackCreationObservationTests {
         #expect(envelope["reconciled_modal_observation"] as? String == "incomplete")
         #expect(menuBarReadFailures.current() > 0, "the unreadable stray-menu scan seam must fire")
     }
+}
+
+@Test func issue2056TrackTypeNeedsStripAndCompleteRegionEvidence() {
+    let read = AccessibilityChannel.newTrackType
+    #expect(read(.type(.audio), .audio, nil).type == .audio)
+    #expect(read(.type(.externalMIDI), .externalMIDI, nil).type == .externalMIDI)
+    #expect(read(.type(.audio), .drummer, nil).mismatch)
+    #expect(read(.instrumentFamily, .softwareInstrument, true).type == .softwareInstrument)
+    #expect(read(.instrumentFamily, .softwareInstrument, false).type == .unknown)
+    #expect(read(.instrumentFamily, .softwareInstrument, nil).type == .unknown)
+    #expect(read(.instrumentFamily, .drummer, false).type == .unknown)
+    #expect(read(.undetermined, .softwareInstrument, true).type == .unknown)
 }

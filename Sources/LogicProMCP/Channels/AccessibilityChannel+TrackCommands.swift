@@ -100,7 +100,7 @@ extension AccessibilityChannel {
     ) async -> ChannelResult {
         func refuse(_ error: HonestContract.FailureError, _ hint: String) -> ChannelResult {
             .error(HonestContract.encodeStateC(error: error, hint: "track.duplicate sent nothing: \(hint)",
-                extras: ["operation": "track.duplicate", "track": index, "write_attempted": false]))
+                extras: ["operation": "track.duplicate", "type_verified": false, "track": index, "write_attempted": false]))
         }
         guard case .found(let item) = AXLogicProElements.menuItemRead(
             labelPath: [AXLocalePolicy.trackMenuBar, AXLocalePolicy.trackOtherMenuItem,
@@ -133,6 +133,7 @@ extension AccessibilityChannel {
             return after.map { $0.names.count == before.names.count + 1 && $0.names(without: index + 1) == before.names } == true
         }
         var extras: [String: Any] = [
+            "type_verified": false, "observed_track_type": TrackType.unknown.rawValue,
             "operation": "track.duplicate", "via": "track_menu_item", "track": index, "track_name": name,
             "write_attempted": true, "press_returned": pressReturned, "menu_item_shown_enabled": shownEnabled,
             "verify_source": "track_names_in_order", "read_to_press_ms": gap,
@@ -140,7 +141,14 @@ extension AccessibilityChannel {
         ]
         if landed, let after {
             extras["new_track_index"] = index + 1
-            extras["new_track_name"] = after.names[index + 1]
+            let newName = after.names[index + 1]
+            extras["new_track_name"] = newName
+            if after.names.filter({ $0 == newName }).count == 1 {
+                let strip = AXLogicProElements.inspectorStripReading(expectedName: newName, runtime: runtime)
+                let reading = newTrackType(strip: strip, requested: nil, emptyRow: nil)
+                extras["observed_track_type"] = reading.type.rawValue
+                extras["type_verified"] = reading.type != .unknown
+            }
             return .success(HonestContract.encodeStateA(extras: extras))
         }
         if let after { extras["tracks_added"] = before.missing(from: after.names) }
