@@ -1225,7 +1225,7 @@ enum SessionPopulationObservation {
                                   qualified: Bool) -> [SendSlotObservation]? {
         guard let slots = strip.sendSlots else { return nil }
         return slots.map { slot in
-            var result = slot
+            var result = strip.addingRowLevel(to: slot)
             result.checkedDestination = nil; result.destinationSource = nil
             result.checkedNonRoutingTitles = nil; result.nonRoutingSource = nil
             result.mode = nil; result.independentPan = nil; result.modeSource = nil

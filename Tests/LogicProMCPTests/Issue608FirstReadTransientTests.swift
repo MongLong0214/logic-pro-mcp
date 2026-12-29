@@ -3,6 +3,12 @@ import Foundation
 import Testing
 @testable import LogicProMCP
 
+private func immediateDialogReason(_ runtime: AXLogicProElements.Runtime) -> AXLogicProElements.DialogPresenceReason {
+    AXHelpers.$readTiming.withValue(.init(pauseBeforeReread: {})) {
+        AXLogicProElements.dialogPresenceReason(runtime: runtime)
+    }
+}
+
 /// #608: the FIRST windows read in a fresh process answers `kAXErrorCannotComplete`, and every
 /// mutating operation was refused as `blocking_dialog_present` on a screen holding one ordinary
 /// window. Measured four trials out of four; the same read succeeds milliseconds later.
@@ -75,7 +81,7 @@ struct Issue608FirstReadTransientTests {
         )
         let runtime = makeRuntime(reader: reader, builder: builder, app: app)
 
-        let reason = AXLogicProElements.dialogPresenceReason(runtime: runtime)
+        let reason = immediateDialogReason(runtime)
         #expect(reason == .noBlockingWindow)
         #expect(!reason.isBlocked)
         // Exactly two: the failure and the one re-read. Not a loop.
@@ -90,13 +96,164 @@ struct Issue608FirstReadTransientTests {
         )
         let runtime = makeRuntime(reader: reader, builder: builder, app: app)
 
-        let reason = AXLogicProElements.dialogPresenceReason(runtime: runtime)
+        let reason = immediateDialogReason(runtime)
         // Fail-closed is preserved — the guard still blocks.
         #expect(reason.isBlocked)
         // But it does not claim a dialog, which is the whole point: an operator told
         // `blocking_dialog_present` goes looking for a modal that is not on screen.
         #expect(!reason.namesAnActualDialog)
         #expect(reason == .appNotYetAddressable)
+        #expect(reader.reads == 2)
+    }
+
+    private final class Clock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var time = ContinuousClock.now
+        private var timer: (ContinuousClock.Instant, DispatchWorkItem)?
+        var now: ContinuousClock.Instant { lock.withLock { time } }
+        var timing: AXHelpers.ReadTiming {
+            .init(now: { self.now }, pauseBeforeReread: { self.advance(milliseconds: 200) })
+        }
+        func install(_ deadline: ContinuousClock.Instant, _ item: DispatchWorkItem) {
+            lock.withLock { timer = (deadline, item) }
+        }
+        func advance(milliseconds: Int) {
+            let due = lock.withLock { () -> DispatchWorkItem? in
+                time = time.advanced(by: .milliseconds(milliseconds))
+                guard let (deadline, item) = timer, time >= deadline else { return nil }
+                timer = nil
+                return item
+            }
+            due?.perform()
+        }
+    }
+
+    // Five returned windows, then silence. Before #2051 the Help-tag filter alone
+    // asked five times for AXRole (about 30 s at the estimated 6 s element wait).
+    // Count the actual calls rather than sleeping or relying on a system timeout.
+    @Test(arguments: ["windows", "roles", "transport"])
+    func stopNamesUnansweredAX(_ stage: String) async throws {
+        let builder = FakeAXRuntimeBuilder()
+        let app = builder.element(0)
+        let clock = Clock()
+        let windows = WindowsReader(failures: 0, status: 0, windows: (1...5).map { builder.element($0) })
+        let silent = WindowsReader(failures: 99, status: AXError.cannotComplete.rawValue, windows: [])
+        let runtime = builder.makeLogicRuntime(
+            appElement: app,
+            attributeValueResultHandler: { _, attribute in
+                if stage == "roles", attribute == kAXWindowsAttribute as String { return windows.read() }
+                clock.advance(milliseconds: stage == "roles" ? 6_000 : 2_500)
+                return silent.read()
+            },
+            setAttributeHandler: nil, performActionHandler: nil)
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: .axBacked(
+            isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
+            logicRuntime: runtime)))
+        let (installed, signal) = AsyncStream<Void>.makeStream()
+        let (drained, finish) = AsyncStream<Void>.makeStream()
+        let deadline = LogicProServer.DeadlineClock(now: { clock.now }, schedule: { instant, item in
+            clock.install(instant, item)
+            signal.finish()
+        })
+        let result = await LogicProServer.runWithDeadline(tool: "logic_transport", command: "stop",
+            mutationGate: LogicMutationGate(), deadlineClock: deadline) {
+            defer { finish.finish() }
+            for await _ in installed {}
+            return await AXHelpers.$readTiming.withValue(clock.timing) {
+                await TransportDispatcher.handle(command: "stop", params: [:], router: router,
+                    cache: StateCache(), dialogPresent: {
+                        stage != "transport" && AXLogicProElements.dialogPresent(runtime: runtime)
+                    })
+            }
+        }
+        for await _ in drained {}
+        let body = try #require(decodedJSONObject(sharedToolText(result)))
+        #expect(body["state"] as? String == "C")
+        #expect(body["error"] as? String == "ax_unresponsive")
+        let hint = try #require(body["hint"] as? String)
+        let writeAttempted = try #require(body["write_attempted"] as? Bool)
+        let safeToRetry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(hint.contains("Accessibility"))
+        #expect(!writeAttempted)
+        #expect(safeToRetry)
+        #expect(silent.reads == 2)
+        #expect(builder.allActionCalls.isEmpty)
+        #expect(builder.setCalls.isEmpty)
+        let report = await AXHelpers.$readTiming.withValue(clock.timing) { await router.healthReport(askingLogic: true) }
+        let accessibility = try #require(report[.accessibility])
+        #expect(!accessibility.ready)
+        #expect(silent.reads == 3)
+        // The report that a repair reads before it starts asks Logic nothing: a missed read refused 118 checks (12-29).
+        let preflight = await AXHelpers.$readTiming.withValue(clock.timing) { await router.healthReport() }
+        #expect(try #require(preflight[.accessibility]).ready)
+        #expect(silent.reads == 3)
+    }
+
+    @Test func onlySlowMissesCount() {
+        let clock = Clock()
+        let failures = AXHelpers.ReadFailures()
+        func miss(_ ms: Int) -> Result<String?, AXHelpers.AXStatusError> {
+            clock.advance(milliseconds: ms)
+            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }
+        AXHelpers.$readTiming.withValue(clock.timing) {
+            _ = failures.observe(miss(2_500))
+            _ = failures.observe(Result<String, AXHelpers.AXStatusError>.success("AXWindow"))
+            _ = failures.observe(miss(1_000))
+            #expect(!failures.unanswered)
+            for _ in 0..<5 { _ = failures.observe(miss(999)) }
+            #expect(!failures.unanswered)
+            _ = failures.observe(miss(1_000))
+            #expect(failures.unanswered)
+        }
+    }
+
+    @Test func redrawPreservesTheExistingCensusReread() {
+        let (builder, app, window) = makeApp()
+        let clock = Clock()
+        let windows = WindowsReader(failures: 0, status: 0, windows: [window])
+        let quick = WindowsReader(failures: 99, status: AXError.cannotComplete.rawValue, windows: [])
+        let runtime = builder.makeLogicRuntime(appElement: app,
+            attributeValueResultHandler: { _, attribute in
+                if attribute == kAXWindowsAttribute as String { return windows.read() }
+                return windows.reads == 1 ? quick.read() : nil
+            }, childrenResultHandler: { _ in
+                windows.reads == 1 ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : .success([])
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        let gate = DialogGate { AXLogicProElements.dialogPresent(runtime: runtime) }
+        let start = clock.now
+        let blocked = AXHelpers.$readTiming.withValue(clock.timing) { gate.blocked() }
+        #expect(!blocked)
+        #expect(quick.reads >= 2)
+        #expect(windows.reads == 2)
+        #expect(start.duration(to: clock.now) == .milliseconds(200))
+    }
+
+    @Test func healthConfirmsQuickRoleFailure() async throws {
+        let builder = FakeAXRuntimeBuilder(), clock = Clock()
+        let reader = WindowsReader(failures: 1, status: AXError.cannotComplete.rawValue, windows: [])
+        let runtime = builder.makeLogicRuntime(appElement: builder.element(0),
+            attributeValueResultHandler: { _, _ in
+                reader.read().map { _ in (kAXApplicationRole as String) as NSString }
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: .axBacked(
+            isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
+            logicRuntime: runtime)))
+        let report = await AXHelpers.$readTiming.withValue(clock.timing) { await router.healthReport(askingLogic: true) }
+        let accessibility = try #require(report[.accessibility])
+        #expect(accessibility.ready)
+        #expect(reader.reads == 2)
+    }
+
+    @Test func oneMissDoesNotPoisonTheGate() {
+        let (builder, app, window) = makeApp()
+        let reader = WindowsReader(failures: 1, status: AXError.cannotComplete.rawValue, windows: [window])
+        let runtime = makeRuntime(reader: reader, builder: builder, app: app)
+        let gate = DialogGate { AXLogicProElements.dialogPresent(runtime: runtime) }
+        let blocked = AXHelpers.$readTiming.withValue(Clock().timing) { gate.blocked() }
+        #expect(!blocked)
         #expect(reader.reads == 2)
     }
 
@@ -109,7 +266,7 @@ struct Issue608FirstReadTransientTests {
         )
         let runtime = makeRuntime(reader: reader, builder: builder, app: app)
 
-        let reason = AXLogicProElements.dialogPresenceReason(runtime: runtime)
+        let reason = immediateDialogReason(runtime)
         #expect(reason == .windowsReadFailed)
         #expect(reason.isBlocked)
         #expect(reader.reads == 1)
@@ -134,7 +291,7 @@ struct Issue608FirstReadTransientTests {
         )
         let runtime = makeRuntime(reader: reader, builder: b, app: app)
 
-        let reason = AXLogicProElements.dialogPresenceReason(runtime: runtime)
+        let reason = immediateDialogReason(runtime)
         #expect(reason == .blockingWindowFound)
         #expect(reason.isBlocked)
         #expect(reason.namesAnActualDialog)
@@ -155,7 +312,7 @@ struct Issue608FirstReadTransientTests {
         let reader = WindowsReader(failures: 0, status: 0, windows: [dialog])
         let runtime = makeRuntime(reader: reader, builder: b, app: app)
 
-        let reason = AXLogicProElements.dialogPresenceReason(runtime: runtime)
+        let reason = immediateDialogReason(runtime)
         #expect(reason == .blockingWindowFound)
         #expect(reason.namesAnActualDialog)
         #expect(reader.reads == 1)
@@ -202,7 +359,7 @@ struct Issue608UnreadableIsNotADialogTests {
             performActionHandler: nil
         )
 
-        let reason = AXLogicProElements.dialogPresenceReason(runtime: runtime)
+        let reason = immediateDialogReason(runtime)
         // Fail-closed is preserved.
         #expect(reason.isBlocked)
         // But it does not claim anyone saw a dialog.
@@ -243,7 +400,7 @@ struct Issue608UnreadableIsNotADialogTests {
             performActionHandler: nil
         )
 
-        let reason = AXLogicProElements.dialogPresenceReason(runtime: runtime)
+        let reason = immediateDialogReason(runtime)
         #expect(reason == .blockingWindowFound)
         #expect(reason.namesAnActualDialog)
     }

@@ -979,6 +979,29 @@ extension AccessibilityChannel {
         }
     }
 
+    /// Where the Mixer stands before a write opens its menu. Logic draws the strips again after the press and can move them
+    /// by a strip while it does (13.0.1, 30 tracks, 12-29), so a place read later is not the one to come back to.
+    static func mixerGeometry(beforeWriteOn physical: AXMixerStripBinding.Binding, pair: HeldSelectionAssociation.Pair?,
+                              runtime: AXLogicProElements.Runtime) -> HeldSelectionAssociation.MixerViewportGeometry? {
+        guard let pair, pair.strip.matches(physical),
+              let proof = HeldSelectionAssociation(window: physical.window, logic: runtime,
+                expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                allowsMixerGroupEntry: true, retainedMixerSource: physical),
+              CFEqual(proof.mixer, physical.mixer), proof.document.utf8.elementsEqual(physical.document.utf8),
+              proof.headers.filter({ CFEqual($0, pair.track.header) }).count == 1 else { return nil }
+        // Presentation restoration duty only: this supplies no source or control identity.
+        return proof.observedMixerViewportGeometry()
+    }
+
+    /// `restored` is said only against a place that was read before the write.
+    static func uiEffects(of effects: SessionPopulationObservation.UIEffects,
+                          mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?) -> [String: Any] {
+        let isKnown = mixerBefore != nil || effects.restoration != "restored"
+        return ["navigation_performed": effects.navigationPerformed, "attempted": effects.attempted, "changed": effects.changed,
+                "restoration": isKnown ? effects.restoration : "not_verified",
+                "reason": effects.reason as Any? ?? (isKnown ? NSNull() : "association_mixer_viewport_baseline_unavailable")]
+    }
+
     /// Shared physical observation only: callers retain their own slot/readback contract.
     /// A successful inverse and original header CF are required; no reference is rebound.
     /// `observingPeerHeaders` names the other tracks whose strips the caller needs as well. Nil walks over every
@@ -1110,10 +1133,11 @@ extension AccessibilityChannel {
             // its controls offscreen. Reuse the existing owned native recovery;
             // an acknowledgement without exact layout readback is not restoration.
             let mixerRestored: Bool
-            if let currentGeometry = observation.observedMixerViewportGeometry() {
-                if currentGeometry.hasSameViewportPosition(as: originalMixerGeometry) { mixerRestored = true }
+            if let currentGeometry = observation.observedMixerViewportGeometry(),
+               let target = originalMixerGeometry.withRows(of: currentGeometry) {
+                if currentGeometry.hasSameViewportPosition(as: target) { mixerRestored = true }
                 else {
-                    mixerRestored = await observation.recoverMixerReadability(restoring: originalMixerGeometry,
+                    mixerRestored = await observation.recoverMixerReadability(restoring: target,
                         referenceIsCurrent: { originalPair.track.currentIndex(in: observation) != nil },
                         stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil })
                 }

@@ -367,12 +367,13 @@ struct TransportDispatcher: OperationTraceDispatching {
         // wind pending (a stale flag must not block a normal playback stop).
         let initial = await cache.currentVersion(for: .transport)
         let winding = await windState.isActive()
-        var beforeState = await readTransportState(router: router)
+        var reading = await router.route(operation: "transport.get_state")
         var beforeWrite = await cache.currentVersion(for: .transport)
         // A resource poll advances the revision even for identical observations.
         // Refresh once, but never wait for a quiet cache before sending Stop.
-        if beforeWrite.projectEpoch == initial.projectEpoch, beforeWrite.sectionRevision != initial.sectionRevision {
-            beforeState = await readTransportState(router: router)
+        if !isUnanswered(reading), beforeWrite.projectEpoch == initial.projectEpoch,
+           beforeWrite.sectionRevision != initial.sectionRevision {
+            reading = await router.route(operation: "transport.get_state")
             beforeWrite = await cache.currentVersion(for: .transport)
         }
         guard beforeWrite.projectEpoch == initial.projectEpoch else {
@@ -380,6 +381,13 @@ struct TransportDispatcher: OperationTraceDispatching {
                 error: .staleSnapshot, hint: "Transport changed before Stop.",
                 extras: ["write_attempted": false]), isError: true)
         }
+        if isUnanswered(reading) {
+            return toolStateCResult(.axUnresponsive, hint: DialogGate.unansweredHint(), extras: [
+                "operation": "transport.stop", "failure_stage": "transport.get_state",
+                "write_attempted": false, "safe_to_retry": true
+            ])
+        }
+        let beforeState = decodeTransportReading(reading)
         let playbackObserved = beforeState.map { $0.isPlaying || $0.isRecording } ?? false
         if winding && !playbackObserved {
             return await verifiedWindStopResult(
@@ -1674,7 +1682,14 @@ struct TransportDispatcher: OperationTraceDispatching {
     }
 
     private static func readTransportState(router: ChannelRouter) async -> TransportState? {
-        let result = await router.route(operation: "transport.get_state")
+        decodeTransportReading(await router.route(operation: "transport.get_state"))
+    }
+
+    private static func isUnanswered(_ result: ChannelResult) -> Bool {
+        !result.isSuccess && HonestContract.stateCErrorCode(result.message) == HonestContract.FailureError.axUnresponsive.rawValue
+    }
+
+    private static func decodeTransportReading(_ result: ChannelResult) -> TransportState? {
         guard result.isSuccess,
               let dict = jsonValue(from: result.message) as? [String: Any] else {
             return nil

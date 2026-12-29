@@ -31,6 +31,7 @@ import Testing
 @Test func testExistingFailureErrorsUnaffected() {
     #expect(HonestContract.FailureError.invalidParams.rawValue == "invalid_params")
     #expect(HonestContract.FailureError.elementNotFound.rawValue == "element_not_found")
+    #expect(HonestContract.FailureError.axUnresponsive.rawValue == "ax_unresponsive")
     #expect(HonestContract.FailureError.axWriteFailed.rawValue == "ax_write_failed")
     #expect(HonestContract.FailureError.notImplemented.rawValue == "not_implemented")
     #expect(HonestContract.FailureError.permissionDenied.rawValue == "permission_denied")

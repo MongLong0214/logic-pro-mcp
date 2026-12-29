@@ -77,6 +77,7 @@ enum TCCResponsibility {
         "com.googlecode.iterm2",
         "com.microsoft.VSCode",
         "com.todesktop.230313mzl4w4u92",
+        "com.openai.codex",     // the Codex desktop app, installed as ChatGPT.app (26.1209, 12-29, #2051)
     ]
 
     /// The public-safe identifier for an executable path (see `Principal.label`). Built only from
@@ -113,6 +114,8 @@ enum TCCResponsibility {
         "cursor": "Cursor.app",
         "com.exafunction.windsurf": "com.exafunction.windsurf",
         "windsurf": "Windsurf.app",
+        "com.openai.codex": "com.openai.codex",
+        "chatgpt": "ChatGPT.app",
         "dev.zed.zed": "dev.zed.Zed",
         "zed": "Zed.app",
     ]

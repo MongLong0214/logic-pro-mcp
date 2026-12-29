@@ -4,6 +4,40 @@ import Foundation
 /// Low-level wrappers around the macOS Accessibility (AX) API.
 /// All functions are synchronous; they block briefly while the AX subsystem responds.
 enum AXHelpers {
+    struct ReadTiming: Sendable {
+        var now: @Sendable () -> ContinuousClock.Instant = { .now }
+        var pauseBeforeReread: @Sendable () -> Void = { usleep(200_000) }
+    }
+    @TaskLocal static var readTiming = ReadTiming()
+
+    /// One synchronous preflight or state read. Never share evidence across requests, or
+    /// count a synthetic failure from cancellation. A fresh process often misses once (#608).
+    final class ReadFailures: @unchecked Sendable {
+        private let lock = NSLock()
+        private var misses = 0
+        var unanswered: Bool { lock.withLock { misses >= 2 } }
+
+        // Redraws can fail immediately with -25204. One second filters that burst
+        // while staying below both the 2.5 s app and ~6 s element messaging waits.
+        static let slow = Duration.seconds(1)
+
+        func observe<T>(_ read: @autoclosure () -> Result<T, AXStatusError>) -> Result<T, AXStatusError> {
+            let now = AXHelpers.readTiming.now
+            let start = now()
+            let result = read()
+            let elapsed = start.duration(to: now())
+            lock.withLock {
+                guard misses < 2 else { return }
+                if case .failure(let error) = result, error.raw == AXError.cannotComplete.rawValue {
+                    if elapsed >= Self.slow { misses += 1 }
+                } else {
+                    misses = 0
+                }
+            }
+            return result
+        }
+    }
+
     struct Runtime: @unchecked Sendable {
         let axApp: @Sendable (pid_t) -> AXUIElement
         let attributeValue: @Sendable (AXUIElement, String) -> AnyObject?
@@ -87,11 +121,15 @@ enum AXHelpers {
         }
 
         /// #1917: the same guard for any stop condition, e.g. an operation's time budget running out.
-        func stopping(when stop: @escaping @Sendable () -> Bool) -> Runtime {
+        func stopping(failures: ReadFailures? = nil, when stop: @escaping @Sendable () -> Bool) -> Runtime {
             let base = self
             let gone = AXStatusError(raw: AXError.cannotComplete.rawValue)
             let attributeValue: @Sendable (AXUIElement, String) -> AnyObject? = {
-                stop() ? nil : base.attributeValue($0, $1)
+                guard !stop() else { return nil }
+                if let failures, let read = base.attributeValueResult {
+                    return try? failures.observe(read($0, $1)).get()
+                }
+                return base.attributeValue($0, $1)
             }
             let attributeIsSettable: @Sendable (AXUIElement, String) -> Bool? = {
                 stop() ? nil : base.attributeIsSettable($0, $1)
@@ -111,11 +149,15 @@ enum AXHelpers {
             }
             // Always supplied: a nil seam would fall through to the native read unguarded.
             let childrenResult: @Sendable (AXUIElement) -> Result<[AXUIElement], AXStatusError> = {
-                stop() ? .failure(gone) : AXHelpers.childrenResult($0, runtime: base)
+                guard !stop() else { return .failure(gone) }
+                return failures?.observe(AXHelpers.childrenResult($0, runtime: base)) ?? AXHelpers.childrenResult($0, runtime: base)
             }
             var attributeValueResult: (@Sendable (AXUIElement, String) -> Result<AnyObject?, AXStatusError>)?
             if let read = base.attributeValueResult {
-                attributeValueResult = { stop() ? .failure(gone) : read($0, $1) }
+                attributeValueResult = {
+                    guard !stop() else { return .failure(gone) }
+                    return failures?.observe(read($0, $1)) ?? read($0, $1)
+                }
             }
             var performActionResult: (@Sendable (AXUIElement, String) -> Result<Void, AXStatusError>)?
             if let act = base.performActionResult {
@@ -127,7 +169,10 @@ enum AXHelpers {
             }
             var attributeValuesResult: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXStatusError>)?
             if let read = base.attributeValuesResult {
-                attributeValuesResult = { stop() ? .failure(gone) : read($0, $1) }
+                attributeValuesResult = {
+                    guard !stop() else { return .failure(gone) }
+                    return failures?.observe(read($0, $1)) ?? read($0, $1)
+                }
             }
             return Runtime(
                 axApp: base.axApp, attributeValue: attributeValue, attributeIsSettable: attributeIsSettable,

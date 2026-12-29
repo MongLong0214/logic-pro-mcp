@@ -69,6 +69,8 @@ One rule covers Accessibility, PostEvent, Automation to Logic Pro and Automation
 
 The principal is reported as a public label only: `LogicProMCP` with an install kind (`homebrew`, `source build`, `app bundle` or `other install`), a bundle identifier from a short list of known clients such as Terminal, or `another executable` / `another application`. It is never a directory or a copied name. You see it as the `TCC principal:` line, as `tcc_principal` and `tcc_principal_is_self` in `logic_system permissions`, and in the evidence of `permissions.launch_context` in `doctor`.
 
+Codex lends the grants of the app it runs in: a server started by the Codex CLI answers for that terminal, one started by the desktop app for that app, installed as `ChatGPT.app` and shown as `com.openai.codex`. *Codex Computer Use* is a separate app, and a grant there does not count. Reported on macOS 27.3.1, not reproduced by the maintainers (#2051).
+
 Procedure:
 
 1. From the affected client, read the principal label. For a desktop client, ask it to run `logic_system permissions`; for a terminal client, run `LogicProMCP --check-permissions` in it. A run from another app measures that app, not the client that is failing.
@@ -135,6 +137,10 @@ claude mcp add --scope user logic-pro -- LogicProMCP
 If `install.share_dir=warn`, packaged helper assets are missing from the resolved share directory. Reinstall the package; source-build runs may show `share_dir_unresolved`, which is expected unless you set `LOGIC_PRO_MCP_SHARE_DIR`.
 
 ## Logic Pro State
+
+### `ax_unresponsive`
+
+Two Accessibility requests each took at least one second and returned `cannotComplete` without an intervening answer. Wait for Logic to finish loading or bouncing and check for a modal dialog. Retry when `safe_to_retry` is true. If this persists while Logic is idle, check the app named in the hint under System Settings → Privacy & Security → Accessibility (System & App Protection Override on macOS 27.3 and later).
 
 ### Health says Logic is not ready
 

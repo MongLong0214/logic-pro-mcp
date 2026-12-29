@@ -991,6 +991,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return proved
     }
 
+    // A passive capture can still need a checked source menu to identify Bus
+    // readers. This selects prerequisite discovery only, never admission.
     private static func openedNoMenu(_ capture: SessionPopulationObservation.Capture) -> Bool {
         capture.freshPopulation.map { $0.checkedInputs.isEmpty && $0.checkedOutputs.isEmpty } == true
     }
@@ -1576,11 +1578,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
 
     func sendRemovalCustody(for step: SagaStep) -> (AccessibilityChannel.HeldSelectionAssociation.Pair,
-        AXLogicProElements.AssignedSendMenuControl)? {
+        AXLogicProElements.AssignedSendMenuControl, [SendSlotObservation])? {
         guard let task = sendTask, step.operationID == .mixerSetSendOutputVerified,
               supports(step), plan.canonicalPlanID != nil,
               plan.canonicalDigest != nil else { return nil }
-        return (task.pair, task.control)
+        return (task.pair, task.control, task.footprint)
     }
 
     var requiresCombinedOutputSendHandoff: Bool {
@@ -1599,6 +1601,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     struct CombinedOutputSourceHandoff: Sendable {
         let registered: AccessibilityChannel.HeldSelectionAssociation.Pair
         let current: AccessibilityChannel.HeldSelectionAssociation.Pair
+        let menuScope: AccessibilityChannel.HeldSelectionAssociation?
     }
 
     /// The Output writer may have retired the registry-bound source before the
@@ -1614,7 +1617,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               checked.effect.original.track.matches(writer.track),
               checked.effect.current.strip.matches(current.strip),
               checked.effect.current.track.matches(current.track) else { return nil }
-        return .init(registered: output.pair, current: current)
+        return .init(registered: output.pair, current: current, menuScope: outputProof)
     }
 
     /// The preceding Output step may redraw the exact approved source. Its
@@ -1669,7 +1672,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 taskOverride: output, ownedSendChange: ownedChange) else { return false }
         let checked = await AXMixerStripBinding.$current.withValue(source.pair.strip) {
             await AXMixerStripBinding.$outputAssociation.withValue(source.pair) {
-                await AccessibilityChannel.getOutputObservation(runtime: source.pair.track.runtime)
+                await AccessibilityChannel.getOutputObservation(runtime: source.pair.track.runtime, readingOriginalScope: source.observation)
             }
         }
         guard checked.assignment == output.desired,
@@ -1708,7 +1711,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 taskOverride: output, ownedSendRemoval: removed) else { return false }
         let checked = await AXMixerStripBinding.$current.withValue(source.pair.strip) {
             await AXMixerStripBinding.$outputAssociation.withValue(source.pair) {
-                await AccessibilityChannel.getOutputObservation(runtime: source.pair.track.runtime)
+                await AccessibilityChannel.getOutputObservation(runtime: source.pair.track.runtime, readingOriginalScope: source.observation)
             }
         }
         guard checked.assignment == output.desired,
@@ -1724,7 +1727,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     /// Discover header witnesses in the existing independent read budget, not
     /// the route-write budget. These are hints for a later actual input read,
     /// never cached Bus values, renewed public references or write authority.
-    func prepareSendInputPeerHeaders(at original: AccessibilityChannel.HeldSelectionAssociation.Pair) async -> Bool {
+    func prepareSendInputPeerHeaders(at original: AccessibilityChannel.HeldSelectionAssociation.Pair,
+        menuScope: inout AccessibilityChannel.HeldSelectionAssociation?) async -> Bool {
+        menuScope = outputProof
         let parentHelpGuard = AXHelpers.HelpReadGuard.current
         guard parentHelpGuard?.stopped != true else { return false }
         guard let task = sendTask, case .bus(let before) = task.before else { return true }
@@ -1760,6 +1765,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                                     associations: fresh.selectionAssociations) != nil {
             // No captured receiver header to challenge. The writer still checks
             // both physical receiver inputs and the original source.
+            menuScope = proof
             sendInputPeerHeaders = [original.track]
             return true
         }
@@ -1775,6 +1781,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard observed.effects.restoration == "restored", let renewed = observed.source,
               renewed.pair.strip.matches(original.strip), renewed.pair.track.matches(original.track),
               renewed.permits(runtime: runtime) else { return observed.effects.attempted.isEmpty }
+        menuScope = renewed.observation
         var headers: [AXTrackBinding.Binding] = []
         var covered = Set<Int>()
         for row in task.capture.channelStrips {
@@ -2201,7 +2208,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let read = await AXMixerStripBinding.$current.withValue(pair.strip) {
             await AXMixerStripBinding.$outputAssociation.withValue(pair) {
                 await AccessibilityChannel.getOutputObservation(runtime: pair.track.runtime,
-                    sendOrdinal: task.ordinal, requiringOriginalSendControl: current)
+                    sendOrdinal: task.ordinal, requiringOriginalSendControl: current, readingOriginalScope: outputProof)
             }
         }
         guard read.result.isSuccess, read.assignment == task.before,
@@ -3131,7 +3138,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: pair.strip.mixer, runtime: runtime.ax)
                     .flatMap { AccessibilityChannel.readChannelStrips(from: $0.strips, runtime: runtime,
                         window: pair.strip.window, mixer: pair.strip.mixer, readingScalarHelp: false,
-                        stoppingWhen: metadataStopped) }
+                        // Each strip gets its own synchronous extraction, including on
+                        // corroboration, after popup dismissal and at the deciding leaf.
+                        batchingRouting: true, stoppingWhen: metadataStopped) }
                 return (tracks, strips)
             }
         }
@@ -3549,7 +3558,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             let current = outputPair ?? task.pair
             let reading = await AXMixerStripBinding.$current.withValue(current.strip) {
                 await AccessibilityChannel.getOutputObservation(runtime: runtime,
-                    observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) })
+                    readingOriginalScope: outputProof, observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) })
             }
             if reading.assignment == assignment, outputRenewal?.permits(runtime: runtime) == true,
                outputMenuProvesInputs(task.prerequisiteBuses, capture: task.capture, captured: task.pair,
@@ -3582,7 +3591,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                         restoringMixerGeometry: outputOriginalMixerGeometry,
                         observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) },
                         observingRenewedFocus: { inputFocus.retainAssociation($0) },
-                        observingPeerHeaders: peerHeaders)
+                        observingPeerHeaders: peerHeaders, readingOriginalScope: outputProof)
                 }
             }
             stage = "source_checked_read"
@@ -3637,7 +3646,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                             restoringMixerGeometry: outputOriginalMixerGeometry,
                             observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) },
                             observingRenewedFocus: { inputFocus.retainAssociation($0) },
-                            observingPeerHeaders: roster.observedPairs.map(\.track))
+                            observingPeerHeaders: roster.observedPairs.map(\.track),
+                            readingOriginalScope: outputProof)
                     }
                 }
                 stage = "receiver_checked_read"
@@ -3743,7 +3753,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                                     restoringMixerGeometry: outputOriginalMixerGeometry,
                                     observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) },
                                     observingRenewedFocus: { inputFocus.retainAssociation($0) },
-                                    observingPeerHeaders: roster.observedPairs.map(\.track))
+                                    observingPeerHeaders: roster.observedPairs.map(\.track),
+                                    readingOriginalScope: renewedSource.observation)
                             }
                         }
                         return await finishReceiverRead()
@@ -3841,7 +3852,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard await recoverOutputPeerReadability(pair: pair, assignment: assignment) else { return false }
         }
         let checked = await AXMixerStripBinding.$current.withValue(pair.strip) {
-            await AccessibilityChannel.getOutputObservation(runtime: runtime)
+            await AccessibilityChannel.getOutputObservation(runtime: runtime, readingOriginalScope: outputProof)
         }
         return checked.assignment == assignment
             && outputFootprintHeld(pair: pair, assignment: assignment)
@@ -3903,7 +3914,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         stage = "checked_output_and_footprint"
         let reading = await AXMixerStripBinding.$current.withValue(pair.strip) {
-            await AccessibilityChannel.getOutputObservation(runtime: runtime)
+            await AccessibilityChannel.getOutputObservation(runtime: runtime, readingOriginalScope: outputProof)
         }
         guard let assignment = reading.assignment else {
             let details = decodedJSONObject(reading.result.message)
@@ -3922,7 +3933,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             outputReadFailure = nil
             stage = "checked_output_after_recovery"
             let recoveredReading = await AXMixerStripBinding.$current.withValue(pair.strip) {
-                await AccessibilityChannel.getOutputObservation(runtime: runtime)
+                await AccessibilityChannel.getOutputObservation(runtime: runtime, readingOriginalScope: outputProof)
             }
             guard recoveredReading.assignment == assignment,
                   outputFootprintHeld(pair: pair, assignment: assignment) else { return nil }
@@ -4014,7 +4025,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 // checkmark cannot cross it; reacquire that one leaf only after
                 // the original viewport and protected peers are readable again.
                 let recovered = await AXMixerStripBinding.$current.withValue(checkedPair.strip) {
-                    await AccessibilityChannel.getOutputObservation(runtime: checkedPair.track.runtime)
+                    await AccessibilityChannel.getOutputObservation(runtime: checkedPair.track.runtime, readingOriginalScope: outputProof)
                 }
                 guard recovered.assignment == retained.assignment,
                       outputFootprintHeld(pair: checkedPair,
@@ -4041,7 +4052,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             // outputs before a retained inverse may cross its write boundary.
             let checked = await AXMixerStripBinding.$current.withValue(retained.effect.current.strip) {
                 await AccessibilityChannel.getOutputObservation(
-                    runtime: retained.effect.current.track.runtime)
+                    runtime: retained.effect.current.track.runtime, readingOriginalScope: proof)
             }
             guard checked.assignment == retained.assignment,
                   outputFootprintHeld(pair: retained.effect.current,
@@ -4142,7 +4153,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         if !forwardBusReceiptChecksOutput {
             let checked = await AXMixerStripBinding.$current.withValue(pair.strip) {
                 await AXMixerStripBinding.$outputAssociation.withValue(pair) {
-                    await AccessibilityChannel.getOutputObservation(runtime: runtime)
+                    await AccessibilityChannel.getOutputObservation(runtime: runtime, readingOriginalScope: outputProof)
                 }
             }
             guard checked.assignment == assignment else { return false }
@@ -4632,6 +4643,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return ""
     }
 
+    // With no other goal to protect, the single step's mandatory live
+    // before-state is also the complete availability test for this plan.
+    var hasSingleStepAndGoal: Bool {
+        guard plan.steps.count == 1 else { return false }
+        let tasks = [mixerTask != nil, sortTask != nil, outputTask != nil, inputTask != nil, sendTask != nil]
+        return tasks.filter { $0 }.count + nameGoals.count + colorGoals.count + receiverKeeps.count + layoutSteps.count == 1
+    }
+
     var verifiesMatchingNamesOnly: Bool { !nameGoals.isEmpty && mixerTask == nil && inputTask == nil && plan.steps.isEmpty }
     var verifiesReceiverKeepsOnly: Bool { !receiverKeeps.isEmpty && nameGoals.isEmpty && mixerTask == nil && plan.steps.isEmpty }
     var verifiesMatchingSendOnly: Bool { sendTask.map { $0.desired == $0.before } == true && plan.steps.isEmpty }
@@ -5110,7 +5129,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     let read = await AXMixerStripBinding.$current.withValue(pair.strip) {
                         await AXMixerStripBinding.$outputAssociation.withValue(pair) {
                             await AccessibilityChannel.getInputBusObservation(runtime: runtime,
-                                requiringOriginalInputControl: owned.control)
+                                requiringOriginalInputControl: owned.control, readingOriginalScope: current.observation)
                         }
                     }
                     let message = decodedJSONObject(read.result.message)

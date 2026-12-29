@@ -947,7 +947,9 @@ actor ChannelRouter {
     }
 
     /// Get health status for all registered channels.
-    func healthReport() async -> [ChannelID: ChannelHealth] {
+    /// `askingLogic` waits for one real answer from Logic. Only the health answer to a user does: a repair's preflight
+    /// reads the same report, and one missed read must not refuse the whole plan as `route_unavailable`.
+    func healthReport(askingLogic: Bool = false) async -> [ChannelID: ChannelHealth] {
         var report: [ChannelID: ChannelHealth] = [:]
         for (id, channel) in channels {
             if id == .mcu && mcuDeferred {
@@ -956,6 +958,8 @@ actor ChannelRouter {
                 report[id] = .unavailable("MIDI endpoint startup is deferred until routed demand")
             } else if let failure = midiGroupStartFailures[id] {
                 report[id] = .unavailable("Deferred MIDI endpoint startup failed: \(failure)")
+            } else if askingLogic, let ax = channel as? AccessibilityChannel {
+                report[id] = await ax.connectionHealth(probe: true)
             } else {
                 report[id] = await channel.healthCheck()
             }

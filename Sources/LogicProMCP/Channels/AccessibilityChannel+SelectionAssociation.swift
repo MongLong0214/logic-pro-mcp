@@ -2006,10 +2006,32 @@ extension AccessibilityChannel {
 
             var isComplete: Bool { horizontal != nil && vertical != nil }
 
+            /// This place in the Mixer with the rows of `current`. A Send that comes or goes gives every strip a row more
+            /// or less: all of them get another top and height at once and keep their lower edge (13.0.1, 12-29). Only
+            /// the horizontal place is ours to bring back then. Strips of the same height at another top were scrolled
+            /// up or down, and that is brought back as well. Nil when they differ in any other way.
+            func withRows(of current: Self) -> Self? {
+                guard frames.count == current.frames.count, let old = frames.first, let new = current.frames.first else { return nil }
+                let down = new.minY - old.minY, taller = new.height - old.height
+                guard zip(frames, current.frames).allSatisfy({ before, after in
+                    after.width == before.width && after.minY - before.minY == down && after.height - before.height == taller
+                }) else { return nil }
+                if taller == 0 { return self }
+                guard down == -taller else { return nil }
+                var bar = current.horizontal
+                if let before = horizontal, let after = current.horizontal {
+                    guard CFEqual(before.control, after.control), CFEqual(before.owner, after.owner) else { return nil }
+                    bar = after.with(value: before.value)
+                }
+                return .init(window: window, mixer: mixer, headers: headers, document: document,
+                    frames: zip(frames, current.frames).map { CGRect(x: $0.minX, y: $1.minY, width: $0.width, height: $1.height) },
+                    horizontal: bar, vertical: current.vertical, conflictingHorizontalControl: conflictingHorizontalControl)
+            }
+
             func hasSameViewportPosition(as other: Self) -> Bool {
                 !conflictingHorizontalControl && !other.conflictingHorizontalControl
-                    && frames == other.frames && Self.samePosition(horizontal, other.horizontal)
-                    && Self.samePosition(vertical, other.vertical)
+                    && frames == other.frames && Self.agrees(horizontal, other.horizontal)
+                    && Self.agrees(vertical, other.vertical)
             }
 
             /// This layout is `other` with exactly one strip inserted at `index` and nothing scrolled, `index` being the
@@ -2020,7 +2042,7 @@ extension AccessibilityChannel {
             /// still agree. Any other shape is not restored.
             func hasSameScrollPosition(as other: Self, insertedAt index: Int) -> Bool {
                 guard frames.count == other.frames.count + 1, index >= 1, index <= other.frames.count,
-                      Self.samePosition(horizontal, other.horizontal), Self.samePosition(vertical, other.vertical) else { return false }
+                      Self.agrees(horizontal, other.horizontal), Self.agrees(vertical, other.vertical) else { return false }
                 for earlier in 0..<index where frames[earlier] != other.frames[earlier] { return false }
                 if index == other.frames.count { return true }
                 guard frames[index].origin == other.frames[index].origin else { return false }
@@ -2032,6 +2054,19 @@ extension AccessibilityChannel {
                           moved.origin.x - before.origin.x == shift else { return false }
                 }
                 return true
+            }
+
+            /// For callers that compare the strips' frames as well. When macOS shows scroll bars only while scrolling,
+            /// Logic's bar can be read for about a second after each scroll and then not at all (13.0, 12-29, #2043).
+            /// A bar that only one reading has is therefore no difference: the frames decide.
+            static func agrees(_ lhs: MixerViewportPosition?, _ rhs: MixerViewportPosition?) -> Bool {
+                lhs == nil || rhs == nil || samePosition(lhs, rhs)
+            }
+
+            /// The same place in two readings one after the other. The bar may have faded in between, which needs a second
+            /// without scrolling; one that appeared says that something scrolled.
+            static func heldPosition(_ before: MixerViewportPosition?, _ after: MixerViewportPosition?) -> Bool {
+                after == nil || samePosition(before, after)
             }
 
             static func samePosition(_ lhs: MixerViewportPosition?, _ rhs: MixerViewportPosition?) -> Bool {
@@ -2052,6 +2087,11 @@ extension AccessibilityChannel {
             let mixerFrame: CGRect
             let ownerFrame: CGRect
             let controlFrame: CGRect
+
+            func with(value: Double) -> Self {
+                .init(control: control, owner: owner, value: value, windowFrame: windowFrame, mixerFrame: mixerFrame,
+                      ownerFrame: ownerFrame, controlFrame: controlFrame)
+            }
 
             func sameControlAndLayout(as other: Self) -> Bool {
                 CFEqual(control, other.control) && CFEqual(owner, other.owner)
@@ -2162,8 +2202,8 @@ extension AccessibilityChannel {
                 mixer: mixer, path: path, runtime: runtime, horizontal: true, conflict: { conflictingHorizontal = true })
             let verticalAfter = mixerViewportPosition(app: app, window: window,
                 mixer: mixer, path: path, runtime: runtime, horizontal: false)
-            guard MixerViewportGeometry.samePosition(horizontalBefore, horizontalAfter),
-                  MixerViewportGeometry.samePosition(verticalBefore, verticalAfter),
+            guard MixerViewportGeometry.heldPosition(horizontalBefore, horizontalAfter),
+                  MixerViewportGeometry.heldPosition(verticalBefore, verticalAfter),
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
             return .init(window: window, mixer: mixer, headers: headers, document: document,
                 frames: frames, horizontal: horizontalAfter, vertical: verticalAfter,
@@ -2207,7 +2247,8 @@ extension AccessibilityChannel {
             let vertical = expected.vertical.map { CFEqual($0.control, control) } ?? false
             func positionMatches(_ before: MixerViewportPosition?, _ after: MixerViewportPosition?) -> Bool {
                 guard let before, let after else {
-                    return MixerViewportGeometry.samePosition(before, after)
+                    // The bar that was just set has to be read; of the other one the frames below decide.
+                    return before.map { !CFEqual($0.control, control) } ?? true
                 }
                 if CFEqual(before.control, control) {
                     return before.sameControlAndLayout(as: after) && after.value == value
@@ -2440,6 +2481,7 @@ extension AccessibilityChannel {
                 AXHelpers.getPosition(mixer, runtime: logic.ax).map { first.minX < $0.x }
             } == true
             var outputPosition: CGFloat?
+            var firstEnd: MixerViewportGeometry?
             let ends = Self.scrollEnds(drawingAll: drawingAll, clippedStart: clippedStart)
             for (name, labels) in ends.map({ ($0, $0 == "output" ? AXLocalePolicy.mixerScrollToOutputsMenuItem
                                                                  : AXLocalePolicy.mixerTypeFilterAudio) })
@@ -2505,6 +2547,7 @@ extension AccessibilityChannel {
                     repeat {
                         guard !stop(), scopeHeld(), await referenceIsCurrent() else { return false }
                         let observed = observedMixerViewportGeometry()
+                        if name == ends.first { firstEnd = observed }
                         outputPosition = observed?.frames.first?.minX
                         if observed.map(landed) == true {
                             returned = true
@@ -2514,15 +2557,41 @@ extension AccessibilityChannel {
                         do { try await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) } catch { return false }
                     } while true
                     if returned { break }
+                } else if onlyLeaf == nil, original.horizontal == nil, name == ends.first {
+                    firstEnd = observedMixerViewportGeometry()
                 }
             }
             recoveryStage = "final_geometry_read"
             guard var final = observedMixerViewportGeometry() else { return false }
-            // Scroll To may also reset the omitted native vertical bar. Restore
-            // only sampled original controls; coordinates never drive an action.
+            // A fading bar gives us no saved value. Interpolate only within two owned
+            // scrolls of the same row, in either menu order. Outputs need not be 1.
+            func inferredHorizontal() -> MixerViewportPosition? {
+                guard onlyLeaf == nil, original.horizontal == nil, let firstEnd,
+                      !firstEnd.conflictingHorizontalControl, !final.conflictingHorizontalControl,
+                      let a = firstEnd.horizontal, let b = final.horizontal, a.sameControlAndLayout(as: b),
+                      a.value == 0 || b.value == 0, a.value != b.value,
+                      let x = original.frames.first?.minX, let start = firstEnd.frames.first?.minX,
+                      let finish = final.frames.first?.minX, start != finish, x != finish,
+                      (start < finish) == (a.value > b.value), (min(start, finish)...max(start, finish)).contains(x),
+                      zip(firstEnd.frames, original.frames).allSatisfy({ sample, saved in
+                          sample.size == saved.size && sample.minY == saved.minY && sample.minX - saved.minX == start - x
+                      }) else { return nil }
+                let (zero, other, scale) = a.value == 0 ? (start, finish, b.value) : (finish, start, a.value)
+                let value = scale * Double((zero - x) / (zero - other))
+                guard (0...1).contains(value) else { return nil }
+                return b.with(value: value)
+            }
+            let wayBack = inferredHorizontal()
+            if onlyLeaf == nil, original.horizontal == nil, wayBack == nil, !landed(final) {
+                let ends = [firstEnd, final].map { end in
+                    "x=\(end?.frames.first?.minX.description ?? "unread") bar=\(end?.horizontal?.value.description ?? "unread")"
+                }
+                Log.info("Owned Mixer way back unknown: \(ends.joined(separator: ", "))", subsystem: "ax")
+            }
+            // Scroll To may also reset the omitted native vertical bar.
             // Restore Y first so an owned two-axis displacement can then restore X.
             for horizontal in [false, true] {
-                let beforePosition = horizontal ? original.horizontal : original.vertical
+                let beforePosition = horizontal ? (original.horizontal ?? wayBack) : original.vertical
                 let afterPosition = horizontal ? final.horizontal : final.vertical
                 guard let before = beforePosition, let after = afterPosition,
                       before.value != after.value else { continue }
@@ -2540,17 +2609,23 @@ extension AccessibilityChannel {
                     a.size == b.size && b.minX - a.minX == deltaX && b.minY - a.minY == deltaY
                 }), await referenceIsCurrent(),
                       let deciding = observedMixerViewportGeometry(), deciding.hasSameViewportPosition(as: final),
+                      // The bar that is written has to be read in this very moment; one that faded is not written.
+                      let live = horizontal ? deciding.horizontal : deciding.vertical,
+                      MixerViewportGeometry.samePosition(live, after),
                       childMenus(view)?.isEmpty == true, scopeHeld(),
                       !stop(),
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
                 let effect = horizontal ? "mixer_horizontal_viewport" : "mixer_vertical_viewport"
                 effects.attempted.append(effect)
-                let accepted = AXHelpers.setAttribute(before.control, kAXValueAttribute as String,
+                let accepted = AXHelpers.setAttribute(live.control, kAXValueAttribute as String,
                     NSNumber(value: before.value), runtime: logic.ax)
                 guard let restored = observedMixerViewportGeometry(),
                       let position = horizontal ? restored.horizontal : restored.vertical,
-                      accepted, position.sameControlAndLayout(as: before), position.value == before.value,
-                      MixerViewportGeometry.samePosition(horizontal ? restored.vertical : restored.horizontal,
+                      accepted, position.sameControlAndLayout(as: before),
+                      // AX can store the interpolated Double as a Float. Strip coordinates remain exact.
+                      (horizontal && original.horizontal == nil
+                          ? Float(position.value) == Float(before.value) : position.value == before.value),
+                      MixerViewportGeometry.agrees(horizontal ? restored.vertical : restored.horizontal,
                           horizontal ? final.vertical : final.horizontal),
                       zip(zip(original.frames, final.frames), restored.frames).allSatisfy({ prior, current in
                           let (baseline, previous) = prior
@@ -3764,8 +3839,8 @@ extension AccessibilityChannel {
             let originalMixerViewport: MixerViewportGeometry?
             if horizontal != nil || vertical != nil {
                 guard let geometry = observedMixerViewportGeometry(),
-                      MixerViewportGeometry.samePosition(horizontal, geometry.horizontal),
-                      MixerViewportGeometry.samePosition(vertical, geometry.vertical) else {
+                      MixerViewportGeometry.heldPosition(horizontal, geometry.horizontal),
+                      MixerViewportGeometry.heldPosition(vertical, geometry.vertical) else {
                     effects.reason = "association_restoration_unverified"
                     return []
                 }

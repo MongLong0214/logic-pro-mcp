@@ -224,3 +224,12 @@ func testPermissionCheckerProductionWrapperFunctionsReturnStatuses() {
 
     #expect(!status.summary.isEmpty)
 }
+
+/// #2051: the summary said "Logic Pro not running" for every unanswered question, also with Logic open.
+@Test func testUnansweredAutomationSaysWhetherLogicRuns() {
+    var status = PermissionChecker.PermissionStatus(accessibilityState: .granted, automationState: .notVerifiable,
+                                                    systemEventsAutomationState: .granted, postEventAccessState: .granted)
+    #expect(status.summary.contains("Automation (Logic Pro): NOT VERIFIABLE (Logic Pro not running)"))
+    status.logicProIsRunning = true
+    #expect(status.summary.contains("Automation (Logic Pro): NOT VERIFIABLE (Logic Pro is running, macOS gave no answer)"))
+}

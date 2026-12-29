@@ -819,7 +819,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             return traceResult
 
         case "health":
-            let report = await router.healthReport()
+            let report = await router.healthReport(askingLogic: true)
             // #851 — ONE reading of MCU staleness for the whole payload. It is taken here, before
             // the channel rows are built, and the same boolean decides both `mcu.feedback_stale`
             // below and the clause appended to the MCU channel's `detail`. Previously `healthCheck`
@@ -1922,17 +1922,25 @@ struct SystemDispatcher: OperationTraceDispatching {
                             // Availability includes synchronous AX reads. It belongs to
                             // the same lifecycle race as execution, not before its timer.
                             let preflight = await saga.preflight(plan)
+                            // For the singleton, check availability at the journal read itself.
+                            // No earlier popup or value survives a suspension. MutationSaga
+                            // rejects a missing before-state before it can dispatch the step.
+                            let checkAvailabilityAtStep = approvedSessionRepair?.hasSingleStepAndGoal == true
+                                && !nameBatch && preflight.passed && verifiedPrefix == nil
                             let availability: [SagaBeforeStateAvailability]
-                            if nameBatch, let sampled = approvedSessionRepair?.orderedAvailability {
+                            if checkAvailabilityAtStep {
+                                availability = []
+                            } else if nameBatch, let sampled = approvedSessionRepair?.orderedAvailability {
                                 availability = sampled
                             } else {
                                 availability = await executor.captureBeforeStateAvailability(plan: plan)
                             }
-                            let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan).map { issue in
-                                approvedSessionRepair?.beforeStateIssue(issue) ?? issue
-                            }
-                            let expired = deadlineReached()
-                            if expired || !preflight.issues.isEmpty || !availabilityIssues.isEmpty {
+                            func rejectIfUnavailable(_ availability: [SagaBeforeStateAvailability]) async -> Bool {
+                                let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan).map { issue in
+                                    approvedSessionRepair?.beforeStateIssue(issue) ?? issue
+                                }
+                                let expired = deadlineReached()
+                                guard expired || !preflight.issues.isEmpty || !availabilityIssues.isEmpty else { return false }
                                 let result = SagaWire.scopedStateC(
                                     expired ? .operationTimeout : SagaWire.executionFailureError(
                                         preflightIssues: preflight.issues,
@@ -1959,8 +1967,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 let didWin = race.resume(continuation,
                                     returning: toolTextResult(winner.body, isError: winner.isError))
                                 if didWin { timeoutHandle.cancel() }
-                                return
+                                return true
                             }
+                            if await rejectIfUnavailable(availability) { return }
                             let outcome = await OperationTraceParentBoundary.$onWriteBoundary.withValue(
                                 onWriteBoundary
                             ) {
@@ -1981,6 +1990,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     deadlineReached: deadlineReached
                                 )
                             }
+                            if checkAvailabilityAtStep, let first = outcome.journal.first, first.beforeState == nil,
+                               first.executionResult == nil, !first.writeBoundaryCrossed,
+                               await rejectIfUnavailable([.init(stepIndex: 0, state: nil)]) { return }
                             // Preserve the prior behavior: a cancel that raced in
                             // after the saga's last checkpoint (so it completed)
                             // compensates the applied writes before terminalizing.
@@ -2636,7 +2648,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 manualStoreHealth: manualStoreHealth
             )
         }
-        let channels = await router.healthReport().sorted { $0.key.rawValue < $1.key.rawValue }.map {
+        let channels = await router.healthReport(askingLogic: true).sorted { $0.key.rawValue < $1.key.rawValue }.map {
             SupportBundleBuilder.ChannelMetadata(
                 id: $0.key.rawValue,
                 available: $0.value.available,

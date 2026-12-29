@@ -191,7 +191,8 @@ def drawn_strips(it):
 
     before, views = settled(unread), {}
     if before:
-        for end in ("mixerScrollToOutputsMenuItem", "mixerTypeFilterAudio"):
+        # The Master stands behind the last output, outside the view that starts at the outputs (LB-235).
+        for end in ("mixerScrollToOutputsMenuItem", "mixerTypeFilterMasterVCA", "mixerTypeFilterAudio"):
             scroll_mixer(it, end)
             settled(lambda: graph_layout(it))
             # Logic draws a strip a moment after it came into view (the Master after a new output, 12-29).
@@ -523,7 +524,7 @@ def exercise(it, results, info):
         owned(it)
         seen = read()
         check(point, seen == expected and not refused and body.get("state") == "A",
-              [seen, body.get("state"), body.get("error"), body.get("reason")])
+              [seen, body.get("state"), body.get("error"), body.get("reason"), body.get("hint")])
 
         return body.get("inverse")
 
@@ -665,7 +666,7 @@ def exercise(it, results, info):
             ref = reference(source)
             owned(it)
             result, refused = it.call("mixer.set_output_verified", dict(target_ref=ref, expected_current=old, destination=new))
-            require(not refused and result.get("state") == "A" and output(it) == new, [result.get("error"), output(it)])
+            require(not refused and result.get("state") == "A" and output(it) == new, [result.get("error"), result.get("hint"), output(it)])
             return result.get("inverse")
 
         third = dict(kind="bus", number=info["buses"][0])
@@ -738,7 +739,7 @@ def cancel_after(it, plan, observed):
     def seen():
         try:
             return observed()
-        except ValueError:   # the strips are being drawn again: for a moment none has the name
+        except (ValueError, RuntimeError):   # the strips are being drawn again: for a moment none has the name, or a child of one has no role
             return None
     wait_for(seen, 120)
     pending, refused = it.call("system.saga_cancel", key)

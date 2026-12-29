@@ -46,7 +46,9 @@ extension SetupDoctor {
         case let .unavailable(reason):
             return .configUnavailable(reason: reason)
         }
-        guard let servers = object["mcpServers"] as? [String: Any] else {
+        // Claude Desktop writes this file without `mcpServers` until the first server is added.
+        guard let section = object["mcpServers"] else { return .notRegistered }
+        guard let servers = section as? [String: Any] else {
             return .configUnavailable(reason: "config_unreadable")
         }
         return matchClaudeRegistration(in: [servers])
