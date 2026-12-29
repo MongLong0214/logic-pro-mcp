@@ -146,7 +146,7 @@ final class InputBusSagaAdapter: @unchecked Sendable {
                     runtime: runtime, readingTypeHelp: false, stoppingWhen: stop).states)
             let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: pair.strip.mixer, runtime: runtime.ax)
                 .flatMap { AccessibilityChannel.readChannelStrips(from: $0.strips, runtime: runtime,
-                    window: pair.strip.window, mixer: pair.strip.mixer, readingScalarHelp: false, stoppingWhen: stop) }
+                    window: pair.strip.window, mixer: pair.strip.mixer, readingScalarHelp: false, batchingRouting: true, stoppingWhen: stop) }
             return (tracks, strips)
         }
         guard let tracks = fields.0, let strips = fields.1, permitted(),
@@ -285,7 +285,8 @@ final class InputBusSagaAdapter: @unchecked Sendable {
             let reading = await AXMixerStripBinding.$current.withValue(held.strip) {
                 await AXMixerStripBinding.$outputAssociation.withValue(held) {
                     await AccessibilityChannel.getInputBusObservation(runtime: held.track.runtime,
-                        requiringOriginalInputControl: self.capture == nil ? nil : self.readControl)
+                        requiringOriginalInputControl: self.capture == nil ? nil : self.readControl,
+                        readingOriginalScope: self.readRenewal?.observation ?? self.footprintProof)
                 }
             }
             let current = reading.inputRenewal?.pair ?? held

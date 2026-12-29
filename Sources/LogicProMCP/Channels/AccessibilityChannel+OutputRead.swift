@@ -643,7 +643,8 @@ extension AccessibilityChannel {
                 destination: params["destination"].flatMap(OutputAssignment.init(token:)), creation: creation,
                 createAux: createAux, inverseState: inverseState),
             observingPeerHeaders: standaloneReplacement && peers == nil ? [] : peers,
-            readingOriginalScope: SendRemovalSagaAdapter.checkedReadRenewal?.observation).result
+            readingOriginalScope: SendRemovalSagaAdapter.checkedReadRenewal?.observation
+                ?? SendRemovalSagaAdapter.checkedOutputHandoff?.menuScope).result
     }
 
     /// What a strip says about itself that a Send write does not touch. Logic Pro 13.0 rebuilds every strip's AX
@@ -819,7 +820,7 @@ extension AccessibilityChannel {
         guard created.permits(runtime: runtime) else { return nil }
         let reading = await AXMixerStripBinding.$current.withValue(created.source.pair.strip) {
             await getOutputObservation(runtime: runtime, sendOrdinal: created.control.ordinal,
-                timing: timing, observingSendMode: true)
+                timing: timing, observingSendMode: true, readingOriginalScope: created.source.observation)
         }
         guard created.permits(runtime: runtime), reading.assignment == .stereoOutput,
               reading.sendNonRoutingChecks == created.nonRoutingChecks, reading.sendMode == created.mode else { return nil }
@@ -837,7 +838,7 @@ extension AccessibilityChannel {
                 await getCheckedRoutingDestination(params: [:], sendOrdinal: created.control.ordinal,
                     runtime: runtime, timing: timing,
                     sendReplacement: .init(expected: .stereoOutput, destination: nil, createdRemoval: created),
-                    observingSendMode: true)
+                    observingSendMode: true, readingOriginalScope: created.source.observation)
             }
         }
     }
@@ -903,7 +904,8 @@ extension AccessibilityChannel {
             await AXMixerStripBinding.$outputAssociation.withValue(removed.source.pair) {
                 await getCheckedRoutingDestination(params: [:], sendOrdinal: ordinal,
                     runtime: runtime, timing: timing, sendReplacement: .init(expected: removed.checkedDestination,
-                        destination: removed.checkedDestination, restoration: removed))
+                        destination: removed.checkedDestination, restoration: removed),
+                    readingOriginalScope: removed.source.observation)
             }
         }
     }
@@ -1181,14 +1183,13 @@ extension AccessibilityChannel {
                 return refuse(.staleTargetReference, "The original physical source is no longer in its bound project/window.")
             }
         }
-        @Sendable func currentPhysicalMembership(ownedPopup: AXUIElement? = nil)
+        @Sendable func currentPhysicalMembership(ownedPopup: AXUIElement?, mayOpenNativeWindow: Bool)
             -> (index: Int?, checkedInHeldScope: Bool) {
             if let readingOriginalScope {
-                if inputBusOnly {
+                if mayOpenNativeWindow {
                     // The original scope qualifies a popup-free main window or
-                    // one reciprocal ordinary Mixer popup. Native Input windows
-                    // retain their existing reader; neutral Output custody is
-                    // never an Input-popup capability (including NoValue focus).
+                    // one reciprocal ordinary Mixer popup. Native Input and No
+                    // Output windows need their own focus proof (including AXNoValue).
                     let menus = checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)
                     if let ownedPopup, let menus, menus.count == 1, CFEqual(menus[0], ownedPopup) {
                         return (physical.currentIndex(in: readingOriginalScope, ownedPopup: ownedPopup), true)
@@ -1324,12 +1325,14 @@ extension AccessibilityChannel {
         guard requiringOriginalInputControl.map({ $0.matches(.init(owner: physical, control: slot, source: originalLabel)) }) ?? true else {
             return refuse(.staleTargetReference, "The previewed input control is no longer current; nothing was pressed.")
         }
+        let mayOpenNativeWindow = inputBusOnly || (sendOrdinal == nil && sendReplacement == nil
+            && OutputAssignment.observed(slotLabel: originalLabel) == .noOutput)
         // Deciding reads may themselves observe a host transition. Recheck the
         // held physical membership, then the exact current main window/document
         // after those reads. AX still offers no atomic compare-and-act primitive.
         @Sendable func ownerBoundaryStillCurrent(ownedPopup: AXUIElement? = nil) -> Bool {
             guard !Task.isCancelled, runtime.logicProPID() == pid else { return false }
-            let membership = currentPhysicalMembership(ownedPopup: ownedPopup)
+            let membership = currentPhysicalMembership(ownedPopup: ownedPopup, mayOpenNativeWindow: mayOpenNativeWindow)
             guard membership.index != nil else { return false }
             // The actual held-scope read just renewed its main/focused window,
             // original native paths and complete rail/Mixer membership. Keep the
@@ -3184,7 +3187,7 @@ extension AccessibilityChannel {
                     checkpoint: "created_aux_absent")
             }
             let after = await getOutputObservation(runtime: runtime, sendOrdinal: sendOrdinal, timing: timing,
-                observingSendMode: request.modeChange != nil)
+                observingSendMode: request.modeChange != nil, readingOriginalScope: readingOriginalScope)
             if let data = after.result.message.data(using: .utf8), let receipt = try? JSONSerialization.jsonObject(with: data) {
                 extras["after_acquisition"] = receipt
             }

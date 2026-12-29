@@ -1326,7 +1326,16 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                 }
             }
+            let menusAtAdmission = f.inputMenuPresses
             let result = await apply(dependencies, params)
+            // A matching name is still a second approved goal and keeps separate admission.
+            let menusThroughJournal = menusAtAdmission + (retainedName ? 2 : 1)
+            if outcome == "completed" {
+                #expect(f.routingMenusAtFirstWrite == menusThroughJournal + 2, "Writer check and deciding Input")
+            }
+            if outcome == "dispatch_peer" {
+                #expect(f.inputMenusAtDispatch == menusThroughJournal, "Inject peer drift just after the journal")
+            }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             let prewriteRefusal = ["wrong_digest", "replaced_control", "foreign_project", "changed_peer", "changed_name", "foreign_focus", "dispatch_control", "dispatch_peer", "dispatch_focus", "dispatch_name", "late_proof_document"].contains(outcome)
             if prewriteRefusal {
@@ -1804,6 +1813,7 @@ extension Issue965HeldSelectionAssociationTests {
                         f.inputInverseScopeOrderedAtWrite = f.inputInverseLastInput > 0
                             && f.inputInverseLastDocument > f.inputInverseLastInput
                     }
+                    if f.routingDestinationPresses == 0 { f.routingMenusAtFirstWrite = f.inputMenuPresses }
                     f.routingDestinationPresses += 1
                     let title = CFEqual(element, one) ? "Bus 1" : "Bus 2"
                     b.setAttribute(input, kAXDescriptionAttribute as String, title); b.setAttribute(echo, kAXTitleAttribute as String, title)
@@ -2070,6 +2080,7 @@ extension Issue965HeldSelectionAssociationTests {
                     } else if outcome == "dispatch_focus" {
                         injectForeignInputEditor(f)
                     } else if outcome == "dispatch_peer" {
+                        f.inputMenusAtDispatch = f.inputMenuPresses
                         b.setAttribute(b.element(1_291_401), kAXValueAttribute as String, NSNumber(value: 0.4))
                     } else {
                         b.setButton(replacementInput, description: "Bus 1", help: "Input slot. Choose the channel strip input source.", x: 0, y: 0, width: 60, height: 20)

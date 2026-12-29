@@ -251,10 +251,13 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
     init?(approved: ApprovedSessionRepair) {
         let sends = approved.plan.steps.filter { $0.operationID == .mixerSetSendOutputVerified }
         guard sends.count == 1, let forward = sends.first,
-              let (pair, control) = approved.sendRemovalCustody(for: forward) else { return nil }
+              let (pair, control, slots) = approved.sendRemovalCustody(for: forward) else { return nil }
         self.forward = forward
         self.pair = pair
         self.currentControl = control
+        // Compare the first live read with the approved slots even when the
+        // journal itself performs admission. The writer checks the live tuple again.
+        self.footprint = slots
         self.approved = approved
     }
 
@@ -381,12 +384,16 @@ final class SendRemovalSagaAdapter: @unchecked Sendable {
                         guard let current = AXLogicProElements.assignedSendMenuControl(in: physical.strip,
                             ordinal: ordinal, runtime: runtime.ax), captured.matches(current) else { return refused("send_source", "assigned_control") }
                     }
+                    var preparedScope: AccessibilityChannel.HeldSelectionAssociation?
                     if let approved = self.approved {
-                        guard await approved.prepareSendInputPeerHeaders(at: held) else { return refused("send_source", "receiver_header_observation") }
+                        guard await approved.prepareSendInputPeerHeaders(at: held, menuScope: &preparedScope) else {
+                            return refused("send_source", "receiver_header_observation")
+                        }
                     }
+                    let menuScope = preparedScope
                     let checked = await AXMixerStripBinding.$current.withValue(physical) {
                         await AXMixerStripBinding.$outputAssociation.withValue(held) {
-                            await AccessibilityChannel.getOutputObservation(runtime: runtime, sendOrdinal: ordinal)
+                            await AccessibilityChannel.getOutputObservation(runtime: runtime, sendOrdinal: ordinal, readingOriginalScope: menuScope)
                         }
                     }
                     guard let before = Self.expectedBefore(self.forward), checked.assignment == before else {
