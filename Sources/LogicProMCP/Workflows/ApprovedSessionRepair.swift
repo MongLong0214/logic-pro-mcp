@@ -4814,14 +4814,19 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             let t = start.duration(to: .now).components
             Log.info("name_population final=\(afterExecution) headers=\(headerReads) strips=\(stripReads) ms=\(t.seconds * 1000 + t.attoseconds / 1_000_000_000_000_000)", subsystem: "ax")
         }
-        guard let batch = ExactTrackNameAdapter.OrderedBatch(capture), let first = batch.pairs.first,
-              let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot,
-              originalSelectionHeld(),
-              AXTrackBinding.Binding.currentIndices(of: batch.pairs.map(\.track)) == batch.pairs.indices.map({ Optional($0) }),
-              case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: first.track.window, runtime: first.track.runtime),
+        func refused(_ what: String) -> [[String: Any]]? {
+            Log.info("Name batch refused: \(what), final=\(afterExecution)", subsystem: "ax")
+            return nil
+        }
+        guard let batch = ExactTrackNameAdapter.OrderedBatch(capture), let first = batch.pairs.first else { return refused("tracks and strips") }
+        guard let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot else { return refused("a newer snapshot") }
+        guard originalSelectionHeld() else { return refused("selection") }
+        guard AXTrackBinding.Binding.currentIndices(of: batch.pairs.map(\.track)) == batch.pairs.indices.map({ Optional($0) })
+        else { return refused("track order") }
+        guard case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: first.track.window, runtime: first.track.runtime),
               CFEqual(mixer, first.strip.mixer),
               let census = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: first.track.runtime.ax),
-              census.strips.count == capture.channelStrips.count else { return nil }
+              census.strips.count == capture.channelStrips.count else { return refused("Mixer") }
         var evidence: [[String: Any]] = []
         var samples: [TargetReference: ObservedState] = [:]
         for (i, strip) in capture.channelStrips.enumerated() {
