@@ -151,6 +151,7 @@ enum SetupDoctor {
         let clientProfile: ClientProfile
         let clientProfileBasis: String
         let capabilities: [String: CapabilityReadiness]
+        var snapshot: DoctorSnapshot? = nil
 
         enum CodingKeys: String, CodingKey {
             case schema
@@ -165,7 +166,7 @@ enum SetupDoctor {
             case doctorProfileBasis = "doctor_profile_basis"
             case clientProfile = "client_profile"
             case clientProfileBasis = "client_profile_basis"
-            case capabilities
+            case capabilities, snapshot
         }
     }
 
@@ -354,6 +355,8 @@ enum SetupDoctor {
             return isDirectory.boolValue
         }
 
+        var collectSnapshot = false
+
         static let production = Runtime(
             resolveExecutablePath: { raw in
                 SetupDoctor.resolveProductionExecutablePath(raw)
@@ -384,7 +387,8 @@ enum SetupDoctor {
             logicTarget: { LogicProTarget.current.bundleID },
             bindingHistory: .standard,
             runningExecutableIdentity: TCCResponsibility.executablePath(of: getpid()).flatMap(Runtime.fileIdentity),
-            executableIdentity: Runtime.fileIdentity
+            executableIdentity: Runtime.fileIdentity,
+            collectSnapshot: true
         )
     }
 
@@ -413,7 +417,8 @@ enum SetupDoctor {
         permissionStatus: PermissionChecker.PermissionStatus,
         approvals: [ManualValidationChannel: ManualValidationApproval],
         runtime: Runtime = .production,
-        manualStoreHealth: ManualValidationStoreHealth = .ok
+        manualStoreHealth: ManualValidationStoreHealth = .ok,
+        client: DoctorClient? = nil
     ) -> Report {
         let executablePath = runtime.resolveExecutablePath(arguments.first)
         let installSource = detectInstallSource(executablePath: executablePath, runtime: runtime)
@@ -477,7 +482,7 @@ enum SetupDoctor {
         )
 
         let totalDurationMs = checks.reduce(0.0) { $0 + $1.durationMs }
-        return Report(
+        var report = Report(
             schema: schema,
             status: status,
             version: ServerConfig.serverVersion,
@@ -492,6 +497,11 @@ enum SetupDoctor {
             clientProfileBasis: clientProfileBasis,
             capabilities: capabilities(for: checks, profile: doctorProfile)
         )
+        if runtime.collectSnapshot {
+            report.snapshot = DoctorSnapshot.capture(client: client, status: permissionStatus,
+                                                    executable: executablePath, version: staticVersionForPath)
+        }
+        return report
     }
 
     /// Shared binary-resolve precondition for the binary/release checks: the

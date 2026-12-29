@@ -589,7 +589,7 @@ struct SystemDispatcher: OperationTraceDispatching {
         name: "logic_system",
         description: """
             Diagnostics, help, and saga coordination for the Logic Pro MCP server. \
-            Commands: health, permissions, refresh_cache, export_support_bundle, saga_preflight, \
+            Commands: health, doctor, permissions, refresh_cache, export_support_bundle, saga_preflight, \
             saga_execute, saga_status, saga_cancel, list_recent_traces, get_trace, clear_traces, \
             setup_arm_key, setup_midi_key_commands, setup_control_surface, dialog_state, dialog_respond, help. \
             Params by command: \
@@ -603,7 +603,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             list_recent_traces -> { limit?: Int }; \
             get_trace -> { trace_id: String }; \
             clear_traces -> { confirmed: Bool }; \
-            export_support_bundle -> { dir?: String } (local files only; never uploaded); \
+            doctor -> { report?: Bool } (read-only diagnosis in this client); export_support_bundle -> { dir?: String } (local files only; never uploaded); \
             saga_preflight/saga_execute -> { steps: [step], idempotency_key: String }; \
             Selected Compressor Saga: exactly threshold and limiter_on on one occupied ins_ref; \
             step params are {param,unit,value,expected_before}, inverse value_parameter is value. \
@@ -906,6 +906,22 @@ struct SystemDispatcher: OperationTraceDispatching {
             )
             let json = encodeJSON(health)
             return toolTextResult(json)
+
+        case "doctor":
+            let store = ManualValidationStore()
+            let approvals = await store.list()
+            let health = await store.health()
+            let result = await Task.detached {
+                SetupDoctor.generate(
+                    arguments: [CommandLine.arguments.first ?? "LogicProMCP", "doctor"],
+                    permissionStatus: PermissionChecker.check(), approvals: approvals,
+                    manualStoreHealth: health, client: DoctorClient.session.value
+                )
+            }.value
+            let text = SetupDoctor.renderHuman(result)
+            return toolTextResult(text: text, structured: .object([
+                "operation": .string("system.doctor"), "diagnosis": .string(text)
+            ]))
 
         case "permissions":
             // The human-readable summary is what an operator wants to read, but a caller needs the
@@ -2989,7 +3005,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                   health            -> {} — Channel status + cache info
                   permissions       -> {} — macOS permission status
                   refresh_cache     -> {} — Force AX re-poll
-                  export_support_bundle -> { dir?: String } — Write privacy-safe local diagnostics; never upload
+                  doctor -> { report?: Bool } (read-only diagnosis in this client); export_support_bundle -> { dir?: String } — Write privacy-safe local diagnostics; never upload
                   list_recent_traces -> { limit?: Int } — List recent in-process operation traces
                   get_trace         -> { trace_id: String } — Read one in-process operation trace
                   clear_traces      -> { confirmed: Bool } — Clear diagnostic evidence; requires confirmed:true

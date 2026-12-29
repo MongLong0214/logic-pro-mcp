@@ -1,0 +1,142 @@
+import Darwin
+import Foundation
+
+struct DoctorClient: Codable, Equatable, Sendable {
+    let name: String
+    let version: String
+
+    init(name: String?, version: String? = nil) {
+        switch name?.lowercased() {
+        case "codex", "codex-mcp-client", "codex_cli_rs", "com.openai.codex": self.name = "Codex"
+        case "claude", "claude desktop", "claude-desktop", "com.anthropic.claudefordesktop": self.name = "Claude Desktop"
+        case "claude-code", "claude_code", "claude code": self.name = "Claude Code"
+        case "cursor", "com.todesktop.230313mzl4w4u92": self.name = "Cursor"
+        case "vscode", "visual studio code", "com.microsoft.vscode": self.name = "VS Code"
+        case "windsurf", "com.exafunction.windsurf": self.name = "Windsurf"
+        case "zed", "dev.zed.zed": self.name = "Zed"
+        case "com.apple.terminal", "terminal": self.name = "Terminal"
+        case "com.googlecode.iterm2", "iterm2": self.name = "iTerm"
+        case "logicpromcp": self.name = "LogicProMCP"
+        default: self.name = "unknown"
+        }
+        self.version = Self.number(version)
+    }
+
+    static func number(_ value: String?) -> String {
+        guard let value, value.range(of: #"^[0-9]{1,9}(\.[0-9]{1,9}){1,4}\z"#, options: .regularExpression) != nil
+        else { return "unknown" }
+        return value
+    }
+
+    // One stdio connection per server process. Never retain the raw initialize frame.
+    final class Session: @unchecked Sendable {
+        private let lock = NSLock()
+        private var first: DoctorClient?
+        var value: DoctorClient { lock.withLock { first ?? DoctorClient(name: nil) } }
+        func record(_ client: DoctorClient) { lock.withLock { if first == nil { first = client } } }
+    }
+    static let session = Session()
+}
+
+// The lifetime group lease used to contain zero bytes. Only its holder writes,
+// at acquisition, never while diagnosing. Reject stale records even after PID reuse.
+struct DoctorOwner: Codable {
+    static let filename = "logic-pro-mcp-virtual-midi-group-ownership.lock"
+    let pid: pid_t
+    let start: UInt64
+    let version: String
+
+    static func info(_ pid: pid_t) -> proc_bsdinfo? {
+        var info = proc_bsdinfo()
+        let size = Int32(MemoryLayout<proc_bsdinfo>.size)
+        return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
+    }
+
+    static func startTime(_ pid: pid_t) -> UInt64? {
+        info(pid).map { $0.pbi_start_tvsec * 1_000_000 + $0.pbi_start_tvusec }
+    }
+
+    static func record(_ fd: Int32) {
+        var file = stat()
+        guard fstat(fd, &file) == 0, file.st_uid == geteuid(), file.st_nlink == 1,
+              file.st_mode & S_IFMT == S_IFREG, let start = startTime(getpid()),
+              let data = try? JSONEncoder().encode(Self(pid: getpid(), start: start, version: ServerConfig.serverVersion)),
+              ftruncate(fd, 0) == 0 else { return }
+        _ = data.withUnsafeBytes { pwrite(fd, $0.baseAddress, $0.count, 0) }
+    }
+
+    static func read() -> Self? {
+        let path = FileManager.default.temporaryDirectory.appendingPathComponent(filename).path
+        let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        var bytes = [UInt8](repeating: 0, count: 256)
+        let count = Darwin.read(fd, &bytes, bytes.count)
+        guard count > 0, let owner = try? JSONDecoder().decode(Self.self, from: Data(bytes.prefix(count))),
+              owner.pid > 0, startTime(owner.pid) == owner.start else { return nil }
+        return owner
+    }
+}
+
+struct DoctorSnapshot: Codable, Equatable, Sendable {
+    struct Copy: Codable, Equatable, Sendable {
+        let current: Bool
+        let version: String
+        let installed: String
+        let missing: Bool
+        let starter: String
+        let principal: String
+        let midiOwner: Bool
+
+        var older: Bool {
+            version != "unknown" && installed != "unknown" && SetupDoctor.compareVersions(version, installed) < 0
+        }
+    }
+
+    var client: DoctorClient?
+    var principal = "unknown"
+    var starter = "unknown"
+    var copies: [Copy] = []
+
+    static func host(_ pid: pid_t) -> String {
+        guard let path = TCCResponsibility.executablePath(of: pid) else { return "unknown" }
+        return DoctorClient(name: TCCResponsibility.bundleIdentifier(forExecutablePath: path)
+                            ?? (path as NSString).lastPathComponent).name
+    }
+
+    static func launcher(_ pid: pid_t) -> String {
+        var cursor = pid
+        for _ in 0..<10 {
+            guard let info = DoctorOwner.info(cursor), info.pbi_ppid > 1 else { break }
+            cursor = pid_t(info.pbi_ppid)
+            let label = host(cursor)
+            if label != "unknown" { return label }
+        }
+        return "unknown"
+    }
+
+    static func capture(client: DoctorClient?, status: PermissionChecker.PermissionStatus,
+                        executable: String?, version: (String) -> SetupDoctor.StaticVersionResult) -> Self {
+        let owner = DoctorOwner.read()
+        var result = Self(client: client, principal: status.principal.map { host($0.pid) } ?? "unknown",
+                          starter: launcher(getpid()))
+        let entries = ProcessUtils.inProcessProcessList().split(separator: "\n")
+        for entry in entries where entry.hasSuffix("/LogicProMCP") {
+            guard let pid = pid_t(entry.prefix(while: { $0 != " " })), pid > 0,
+                  pid != getpid() || client != nil,
+                  let path = TCCResponsibility.executablePath(of: pid), path.hasSuffix("/LogicProMCP") else { continue }
+            let current = pid == getpid()
+            let owns = owner?.pid == pid
+            let running = current ? ServerConfig.serverVersion : (owns ? owner?.version : nil)
+            let responsible = TCCResponsibility.responsiblePID(for: pid).map(host) ?? "unknown"
+            let missing = !FileManager.default.fileExists(atPath: path)
+            let target = current ? executable ?? path : path
+            var installed = "unknown"
+            if case let .version(value) = version(target) { installed = DoctorClient.number(value) }
+            result.copies.append(Copy(current: current, version: DoctorClient.number(running),
+                                      installed: installed, missing: missing, starter: launcher(pid),
+                                      principal: responsible, midiOwner: owns))
+        }
+        return result
+    }
+}

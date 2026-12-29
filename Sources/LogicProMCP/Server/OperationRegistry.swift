@@ -49,6 +49,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case audioRecommendCompressor = "audio.recommend_compressor"
     case audioCompareSpectra = "audio.compare_spectra"
     case systemHealth = "system.health"
+    case systemDoctor = "system.doctor"
     case systemPermissions = "system.permissions"
     case systemDialogState = "system.dialog_state"
     case systemDialogRespond = "system.dialog_respond"
@@ -365,7 +366,7 @@ enum OperationRegistry {
             "audio.compare_spectra",
         ],
         ToolID.logicSystem.rawValue: [
-            "system.health", "system.permissions", "system.refresh_cache",
+            "system.health", "system.doctor", "system.permissions", "system.refresh_cache",
             "system.list_recent_traces", "system.get_trace", "system.clear_traces",
             "system.export_support_bundle", "system.help", "system.saga_preflight",
             "system.saga_execute", "system.saga_status", "system.saga_cancel",
@@ -432,7 +433,7 @@ enum OperationRegistry {
             "compare_spectra",
         ],
         ToolID.logicSystem.rawValue: [
-            "health", "permissions", "refresh_cache", "export_support_bundle", "help",
+            "health", "doctor", "permissions", "refresh_cache", "export_support_bundle", "help",
             "list_recent_traces", "get_trace", "clear_traces",
             "saga_preflight", "saga_execute", "saga_status", "saga_cancel",
             "setup_arm_key", "setup_midi_key_commands", "setup_control_surface",
@@ -755,6 +756,7 @@ enum OperationRegistry {
         )
     } + ([
         (.systemHealth, "health", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
+        (.systemDoctor, "doctor", Mutability.readOnly, DeadlineClass.medium, VerificationPolicy.none, ["report"]),
         (.systemPermissions, "permissions", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
         (.systemRefreshCache, "refresh_cache", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, []),
         (.systemListRecentTraces, "list_recent_traces", Mutability.readOnly, DeadlineClass.short, VerificationPolicy.none, ["limit"]),

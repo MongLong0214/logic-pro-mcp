@@ -26,8 +26,11 @@ enum InitializeExperimentalFilter {
         let unchanged = Outcome(frame: frame, droppedKeys: [])
         guard var message = (try? JSONSerialization.jsonObject(with: frame)) as? [String: Any],
               message["method"] as? String == "initialize",
-              var params = message["params"] as? [String: Any],
-              var capabilities = params["capabilities"] as? [String: Any],
+              var params = message["params"] as? [String: Any] else { return unchanged }
+        if let info = params["clientInfo"] as? [String: Any] {
+            DoctorClient.session.record(DoctorClient(name: info["name"] as? String, version: info["version"] as? String))
+        }
+        guard var capabilities = params["capabilities"] as? [String: Any],
               let experimental = capabilities["experimental"] as? [String: Any]
         else { return unchanged }
         let dropped = experimental.filter { !($0.value is String) }.map(\.key).sorted()

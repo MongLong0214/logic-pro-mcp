@@ -323,7 +323,7 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
     }
 
     private static let processGroup = ProcessGroup(
-        acquireGroup: { acquireFile(named: "logic-pro-mcp-virtual-midi-group-ownership.lock") },
+        acquireGroup: { acquireFile(named: DoctorOwner.filename) },
         acquireCreation: { acquireFile(named: "logic-pro-mcp-virtual-midi-ownership.lock") }
     )
 
@@ -346,7 +346,7 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
         let path = FileManager.default.temporaryDirectory
             .appendingPathComponent(name)
             .path
-        let descriptor = open(path, O_CREAT | O_RDWR | O_CLOEXEC, S_IRUSR | S_IWUSR)
+        let descriptor = open(path, O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, S_IRUSR | S_IWUSR)
         guard descriptor >= 0 else {
             // Without a lock file there is no safe cross-process exclusion, so
             // callers degrade and refuse creation rather than risk a twin.
@@ -360,6 +360,7 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
             }
             return .unavailable("could not acquire virtual MIDI ownership lock (errno \(lockError))")
         }
+        if name == DoctorOwner.filename { DoctorOwner.record(descriptor) }
         return .acquired(Self(releaseAction: {
             _ = flock(descriptor, LOCK_UN)
             _ = close(descriptor)
