@@ -819,7 +819,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             return traceResult
 
         case "health":
-            let report = await router.healthReport()
+            let report = await router.healthReport(askingLogic: true)
             // #851 — ONE reading of MCU staleness for the whole payload. It is taken here, before
             // the channel rows are built, and the same boolean decides both `mcu.feedback_stale`
             // below and the clause appended to the MCU channel's `detail`. Previously `healthCheck`
@@ -2648,7 +2648,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 manualStoreHealth: manualStoreHealth
             )
         }
-        let channels = await router.healthReport().sorted { $0.key.rawValue < $1.key.rawValue }.map {
+        let channels = await router.healthReport(askingLogic: true).sorted { $0.key.rawValue < $1.key.rawValue }.map {
             SupportBundleBuilder.ChannelMetadata(
                 id: $0.key.rawValue,
                 available: $0.value.available,
