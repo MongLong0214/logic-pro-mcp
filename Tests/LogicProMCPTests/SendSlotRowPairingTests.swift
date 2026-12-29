@@ -10,7 +10,8 @@ import Testing
         let strip: AXUIElement
         private(set) var parts: [String: AXUIElement] = [:]
 
-        init(_ layout: [String], framed: Bool = true) {
+        /// Logic draws the knob of a pre-fader Send before its group, on the same row.
+        init(_ layout: [String], framed: Bool = true, pre: Set<String> = []) {
             strip = builder.element(1)
             builder.setRole(strip, kAXLayoutItemRole as String)
             var children: [AXUIElement] = []
@@ -34,7 +35,7 @@ import Testing
                     builder.setChildren(element, [box, list])
                     builder.setAttribute(element, kAXParentAttribute as String, strip)
                     let row = order.firstIndex(of: token).map { 617 - 21 * CGFloat($0) } ?? 706
-                    if framed { place(element, CGRect(x: 497, y: row, width: token == "a" ? 66 : 48, height: 22)) }
+                    if framed { place(element, CGRect(x: pre.contains(token) ? 515 : 497, y: row, width: token == "a" ? 66 : 48, height: 22)) }
                 default:
                     let bus = String(token.dropFirst())
                     builder.setRole(element, kAXSliderRole as String)
@@ -42,7 +43,7 @@ import Testing
                     builder.setAttribute(element, kAXValueAttribute as String, Double(bus)! * 100)
                     builder.setAttribute(element, kAXValueDescriptionAttribute as String, "-\(bus).0")
                     if framed, let row = order.firstIndex(of: bus) {
-                        place(element, CGRect(x: 545, y: 619 - 21 * CGFloat(row), width: 18, height: 18))
+                        place(element, CGRect(x: pre.contains(bus) ? 497 : 545, y: 619 - 21 * CGFloat(row), width: 18, height: 18))
                     }
                 }
             }
@@ -114,6 +115,22 @@ import Testing
         #expect(cluster.1.count == own.count && zip(cluster.1, own).allSatisfy { CFEqual($0, $1) })
     }
 
+    /// Logic 13.0 (7801), 2026-12-29, 38 tracks: `e, Bus 1, e, k1`, group x807-855 and knob x789-807.
+    @Test("a pre-fader Send is read with the knob before it on its row", arguments: [Set(["1"]), ["1", "3"], ["3"]])
+    func preFaderSends(pre: Set<String>) throws {
+        let one = try #require(Strip(["a", "e", "1", "e", "k1"], pre: pre).read())
+        #expect(one.buses == [nil, "Bus 1", nil] && one.levels == [nil, 100, nil])
+
+        let strip = Strip(["a", "e", "3", "e", "1", "k3", "k1"], pre: pre), two = try #require(strip.read())
+        #expect(two.buses == [nil, "Bus 3", nil, "Bus 1"])
+        let own = [try #require(strip.parts["k3"]), try #require(strip.parts["k1"])]
+        let knobs = try #require(two.clusters.first).1
+        #expect(knobs.count == 2 && zip(knobs, own).allSatisfy { CFEqual($0, $1) })
+
+        // Bus 1 has no knob: the strip is unknown, on whichever side the knobs stand.
+        #expect(Strip(["a", "e", "3", "e", "1", "k3"], pre: pre).read() == nil)
+    }
+
     /// 13.0.1, 2026-12-29: with several Sends on a strip `set_send_level_verified` refused every one of them.
     @Test("the level census gives every Send the level on its own row", arguments: [
         ["a", "e", "3", "2", "1", "k3", "k2", "k1"],
@@ -123,16 +140,18 @@ import Testing
         ["a", "e", "1", "k1"],
     ])
     func levelsByRow(layout: [String]) throws {
-        let strip = Strip(layout)
-        let read = try #require(AXLogicProElements.sendLevelCensus(in: strip.strip, runtime: strip.builder.makeAXRuntime()))
-        let slots = layout.filter { $0 == "e" || Int($0) != nil }
-        #expect(read.slots.map(\.levelRaw) == slots.map { Double($0).map { $0 * 100 } })
-        #expect(read.slots.map(\.levelDescription) == slots.map { $0 == "e" ? nil : "-\($0).0" })
-        #expect(read.knobs.count == slots.filter { $0 != "e" }.count)
-        for (ordinal, bus) in slots.enumerated() where bus != "e" {
-            #expect(CFEqual(try #require(read.knobs[ordinal]), try #require(strip.parts["k" + bus])))
+        for pre in [Set<String>(), ["1"], ["2", "3"]] {
+            let strip = Strip(layout, pre: pre)
+            let read = try #require(AXLogicProElements.sendLevelCensus(in: strip.strip, runtime: strip.builder.makeAXRuntime()))
+            let slots = layout.filter { $0 == "e" || Int($0) != nil }
+            #expect(read.slots.map(\.levelRaw) == slots.map { Double($0).map { $0 * 100 } })
+            #expect(read.slots.map(\.levelDescription) == slots.map { $0 == "e" ? nil : "-\($0).0" })
+            #expect(read.knobs.count == slots.filter { $0 != "e" }.count)
+            for (ordinal, bus) in slots.enumerated() where bus != "e" {
+                #expect(CFEqual(try #require(read.knobs[ordinal]), try #require(strip.parts["k" + bus])))
+            }
+            #expect(strip.builder.setCalls.isEmpty && strip.builder.actionCalls.isEmpty)
         }
-        #expect(strip.builder.setCalls.isEmpty && strip.builder.actionCalls.isEmpty)
     }
 
     @Test("a knob on no row, or two on one, leave the listed Sends without levels", arguments: [

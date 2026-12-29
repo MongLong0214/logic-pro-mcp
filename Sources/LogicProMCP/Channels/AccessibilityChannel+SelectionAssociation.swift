@@ -2008,8 +2008,8 @@ extension AccessibilityChannel {
 
             func hasSameViewportPosition(as other: Self) -> Bool {
                 !conflictingHorizontalControl && !other.conflictingHorizontalControl
-                    && frames == other.frames && Self.samePosition(horizontal, other.horizontal)
-                    && Self.samePosition(vertical, other.vertical)
+                    && frames == other.frames && Self.agrees(horizontal, other.horizontal)
+                    && Self.agrees(vertical, other.vertical)
             }
 
             /// This layout is `other` with exactly one strip inserted at `index` and nothing scrolled, `index` being the
@@ -2020,7 +2020,7 @@ extension AccessibilityChannel {
             /// still agree. Any other shape is not restored.
             func hasSameScrollPosition(as other: Self, insertedAt index: Int) -> Bool {
                 guard frames.count == other.frames.count + 1, index >= 1, index <= other.frames.count,
-                      Self.samePosition(horizontal, other.horizontal), Self.samePosition(vertical, other.vertical) else { return false }
+                      Self.agrees(horizontal, other.horizontal), Self.agrees(vertical, other.vertical) else { return false }
                 for earlier in 0..<index where frames[earlier] != other.frames[earlier] { return false }
                 if index == other.frames.count { return true }
                 guard frames[index].origin == other.frames[index].origin else { return false }
@@ -2032,6 +2032,19 @@ extension AccessibilityChannel {
                           moved.origin.x - before.origin.x == shift else { return false }
                 }
                 return true
+            }
+
+            /// For callers that compare the strips' frames as well. When macOS shows scroll bars only while scrolling,
+            /// Logic's bar can be read for about a second after each scroll and then not at all (13.0, 12-29, #2043).
+            /// A bar that only one reading has is therefore no difference: the frames decide.
+            static func agrees(_ lhs: MixerViewportPosition?, _ rhs: MixerViewportPosition?) -> Bool {
+                lhs == nil || rhs == nil || samePosition(lhs, rhs)
+            }
+
+            /// The same place in two readings one after the other. The bar may have faded in between, which needs a second
+            /// without scrolling; one that appeared says that something scrolled.
+            static func heldPosition(_ before: MixerViewportPosition?, _ after: MixerViewportPosition?) -> Bool {
+                after == nil || samePosition(before, after)
             }
 
             static func samePosition(_ lhs: MixerViewportPosition?, _ rhs: MixerViewportPosition?) -> Bool {
@@ -2162,8 +2175,8 @@ extension AccessibilityChannel {
                 mixer: mixer, path: path, runtime: runtime, horizontal: true, conflict: { conflictingHorizontal = true })
             let verticalAfter = mixerViewportPosition(app: app, window: window,
                 mixer: mixer, path: path, runtime: runtime, horizontal: false)
-            guard MixerViewportGeometry.samePosition(horizontalBefore, horizontalAfter),
-                  MixerViewportGeometry.samePosition(verticalBefore, verticalAfter),
+            guard MixerViewportGeometry.heldPosition(horizontalBefore, horizontalAfter),
+                  MixerViewportGeometry.heldPosition(verticalBefore, verticalAfter),
                   (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
             return .init(window: window, mixer: mixer, headers: headers, document: document,
                 frames: frames, horizontal: horizontalAfter, vertical: verticalAfter,
@@ -2207,7 +2220,8 @@ extension AccessibilityChannel {
             let vertical = expected.vertical.map { CFEqual($0.control, control) } ?? false
             func positionMatches(_ before: MixerViewportPosition?, _ after: MixerViewportPosition?) -> Bool {
                 guard let before, let after else {
-                    return MixerViewportGeometry.samePosition(before, after)
+                    // The bar that was just set has to be read; of the other one the frames below decide.
+                    return before.map { !CFEqual($0.control, control) } ?? true
                 }
                 if CFEqual(before.control, control) {
                     return before.sameControlAndLayout(as: after) && after.value == value
@@ -2550,7 +2564,7 @@ extension AccessibilityChannel {
                 guard let restored = observedMixerViewportGeometry(),
                       let position = horizontal ? restored.horizontal : restored.vertical,
                       accepted, position.sameControlAndLayout(as: before), position.value == before.value,
-                      MixerViewportGeometry.samePosition(horizontal ? restored.vertical : restored.horizontal,
+                      MixerViewportGeometry.agrees(horizontal ? restored.vertical : restored.horizontal,
                           horizontal ? final.vertical : final.horizontal),
                       zip(zip(original.frames, final.frames), restored.frames).allSatisfy({ prior, current in
                           let (baseline, previous) = prior
@@ -3764,8 +3778,8 @@ extension AccessibilityChannel {
             let originalMixerViewport: MixerViewportGeometry?
             if horizontal != nil || vertical != nil {
                 guard let geometry = observedMixerViewportGeometry(),
-                      MixerViewportGeometry.samePosition(horizontal, geometry.horizontal),
-                      MixerViewportGeometry.samePosition(vertical, geometry.vertical) else {
+                      MixerViewportGeometry.heldPosition(horizontal, geometry.horizontal),
+                      MixerViewportGeometry.heldPosition(vertical, geometry.vertical) else {
                     effects.reason = "association_restoration_unverified"
                     return []
                 }
