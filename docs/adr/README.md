@@ -4,9 +4,9 @@
 
 Start with the [roadmap](../roadmap/README.md) for design decisions and open work. The tables below link each ADR to the issue that defines its implementation and acceptance criteria. If this history differs from the owning issue, follow the issue.
 
-The `Status` column is a closed vocabulary that `Scripts/adr-index-matches-github.py` compares with issue state. The sections under *Implementation status* are dated records of what each increment merged; their headings carry the status at the time they were written unless a correction below says otherwise.
+The `Status` column uses a closed vocabulary. The sections under *Implementation status* are dated records of what each increment merged; their headings carry the status at the time they were written unless a correction below says otherwise.
 
-**Retired, kept as history.** Until the 2026-09-21/22 reconciliation this section stated a binding core execution order (ADR-002/#285 → ADR-001/#367 `LPMCP-PRD-001` remediation → ADR-003/#286 → ADR-005/#288 → ADR-004/#287 → ADR-001/#284 terminal closure), CTO-review and CEO exact-head approval gates, and that every ADR starts in `Proposed`. #308 now owns order; its §1 says old approval chains and status packets are evidence at their dates, not instructions.
+**Retired, kept as history.** Until the 2026-09-21/22 reconciliation this section stated a binding core execution order (ADR-002/#285 → ADR-001/#367 `LPMCP-PRD-001` remediation → ADR-003/#286 → ADR-005/#288 → ADR-004/#287 → ADR-001/#284 terminal closure), CTO-review and CEO exact-head approval gates, and that every ADR starts in `Proposed`. The [roadmap](../roadmap/README.md) owns order now, as #308 did before it; #308 §1 says old approval chains and status packets are evidence at their dates, not instructions.
 
 **Written at v3.12.0, kept as history, corrected where it is now wrong:** The kernel ADRs are being delivered incrementally; their individual status entries below are authoritative. As of v3.12.0, the ADR-002 (session-stable target references), ADR-003 (operation-contract registry, strict params), ADR-004 (verified-mutation saga preflight/deadline), and ADR-005 (operation trace) runtime kernels ship enabled by default; each ADR remains `In Implementation` until its own qualification evidence completes, and ADR-001's terminal same-release live qualification gate (#284) remains open. ADR-001 currently provides a fail-closed qualification foundation only: independent release authority, the complete real-Logic fixture matrix, and published release evidence remain deferred. Earlier live qualification receipts cover their stated historical heads and feature-flag combinations, not completion of the ADR-001 assurance chain or current-head release promotion.
 
@@ -54,17 +54,17 @@ Two parts of that paragraph no longer hold. ADR-004's in-memory `MutationSaga` i
 
 ## Category E — Session repair (selected 2026-09-22)
 
-Filed 2026-09-22 and selected in #308 §3 as incremental extensions over #28/#95/#102 and the existing Saga, not a replacement audit or workflow platform. `Accepted` here means #308 selected the issue; no implementation is claimed. None of these has a document in `docs/adr/`; the issue body is the ADR. ADR-008/#291 (Category C) is this lane's routing owner: R0–R3 are selected, R4 sidechain mutation stays later scope.
+Filed 2026-09-22 and selected in #308 §3 as incremental extensions over #28/#95/#102 and the existing Saga, not a replacement audit or workflow platform. Parts of ADR-022, ADR-024, ADR-025 and ADR-026 have shipped since v3.21.0; what is left of them stands in their issues and in the [roadmap](../roadmap/README.md). None of these has a document in `docs/adr/`; the issue body is the ADR. ADR-008/#291 (Category C) is this lane's routing owner: R0–R3 are selected, R4 sidechain mutation stays later scope.
 
 | ADR | Name | Category | Status | GitHub issue |
 | --- | --- | --- | --- | --- |
 | ADR-020 | Whole-session Observation | E | `Closed` | [#965](https://github.com/MongLong0214/logic-pro-mcp/issues/965) |
 | ADR-021 | Intent-aware Session Audit and Repair Planning | E | `Closed` | [#966](https://github.com/MongLong0214/logic-pro-mcp/issues/966) |
-| ADR-022 | Verified Bus/Aux Lifecycle | E | `Accepted` | [#967](https://github.com/MongLong0214/logic-pro-mcp/issues/967) |
+| ADR-022 | Verified Bus/Aux Lifecycle | E | `In Implementation` | [#967](https://github.com/MongLong0214/logic-pro-mcp/issues/967) |
 | ADR-023 | Non-destructive Session Cleanup (exact naming) | E | `Closed` | [#968](https://github.com/MongLong0214/logic-pro-mcp/issues/968) |
-| ADR-024 | Stack-safe Track Organization | E | `Accepted` | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
-| ADR-025 | Verified Track/Strip Colors | E | `Accepted` | [#970](https://github.com/MongLong0214/logic-pro-mcp/issues/970) |
-| ADR-026 | End-to-end Session Repair | E | `Accepted` | [#971](https://github.com/MongLong0214/logic-pro-mcp/issues/971) |
+| ADR-024 | Stack-safe Track Organization | E | `In Implementation` | [#969](https://github.com/MongLong0214/logic-pro-mcp/issues/969) |
+| ADR-025 | Verified Track/Strip Colors | E | `In Implementation` | [#970](https://github.com/MongLong0214/logic-pro-mcp/issues/970) |
+| ADR-026 | End-to-end Session Repair | E | `In Implementation` | [#971](https://github.com/MongLong0214/logic-pro-mcp/issues/971) |
 
 #448's missing layout and colour requirements were transferred here, not completed: population and hierarchy to #965, naming to #968, arbitrary order and stacks to #969, colour to #970, plan and execution to #966/#971. Its shipped `tracks.sort_verified` stays (#308 §3).
 
