@@ -1102,12 +1102,14 @@ struct Issue1688OrganizePlanTests {
         #expect(!ExactTrackNameAdapter.displayedName("...", matches: full, aliases: { [full] }))
     }
 
-    private func colorBatchFixture() async throws -> (Issue965HeldSelectionAssociationTests.Fixture,
+    private func colorBatchFixture(fourTracks: Bool = false) async throws -> (Issue965HeldSelectionAssociationTests.Fixture,
         SessionPopulationObservation.Capture, ExactTrackNameAdapter.OrderedBatch) {
-        let f = try Issue965HeldSelectionAssociationTests.Fixture()
-        let names = ["Kick", "Duplicate"]
-        f.builder.setAttribute(f.headers[0], kAXTitleAttribute as String, names[0])
-        f.builder.setAttribute(f.builder.element(f.nameFieldID(0)), kAXValueAttribute as String, names[0])
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(fourTracks: fourTracks)
+        let names = ["Kick", "Duplicate", "Bass", "Vox"]
+        for i in f.headers.indices {
+            f.builder.setAttribute(f.headers[i], kAXTitleAttribute as String, names[i])
+            f.builder.setAttribute(f.builder.element(f.nameFieldID(i)), kAXValueAttribute as String, names[i])
+        }
         let cache = StateCache()
         let boundary = await cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
         let now = Date(), document = f.bundle.absoluteString
@@ -1141,6 +1143,140 @@ struct Issue1688OrganizePlanTests {
         return (f, capture, batch)
     }
 
+    // Use the real compensation loop with a fake native surface. Sort in
+    // either direction discards every element, including the unchanged peer.
+    private final class RedrawnPlan: SagaStepExecutor, @unchecked Sendable {
+        let f: Issue965HeldSelectionAssociationTests.Fixture
+        let capture: SessionPopulationObservation.Capture
+        var batch: ExactTrackNameAdapter.OrderedBatch?
+        let changed: Bool
+        var headers: [AXUIElement]
+        var fields: [AXUIElement]
+        var names: [String]
+        var written: [Int: (track: String, strip: String)] = [:]
+        var inverseWrites: [Int] = []
+        var color: Value = .int(1)
+        var order = [0, 1, 2, 3]
+
+        init(_ f: Issue965HeldSelectionAssociationTests.Fixture, _ capture: SessionPopulationObservation.Capture,
+             _ batch: ExactTrackNameAdapter.OrderedBatch, changed: Bool) {
+            self.f = f
+            self.capture = capture
+            self.batch = batch
+            self.changed = changed
+            headers = f.headers
+            fields = f.headers.indices.map { f.builder.element(f.nameFieldID($0)) }
+            names = capture.tracks.map(\.name)
+        }
+
+        func redraw(restoring: Bool) {
+            order = restoring ? [0, 1, 2, 3] : [2, 1, 0, 3]
+            let base = restoring ? 1_688_810 : 1_688_710
+            headers = order.map { f.builder.element(base + $0) }
+            fields = order.map { f.builder.element(base + 10 + $0) }
+            let strips = order.map { f.builder.element(base + 20 + $0) }
+            for (i, row) in order.enumerated() {
+                f.builder.setRole(headers[i], kAXLayoutItemRole as String)
+                f.builder.setAttribute(headers[i], kAXTitleAttribute as String,
+                    restoring && changed && row == 1 ? "Other" : names[row])
+                f.builder.setAttribute(headers[i], kAXSelectedAttribute as String, row == 0)
+                f.builder.setChildren(headers[i], [])
+                f.builder.setRole(strips[i], kAXLayoutItemRole as String)
+                f.builder.setRole(fields[i], kAXTextFieldRole as String)
+                f.builder.setAttribute(fields[i], kAXDescriptionAttribute as String, "Name")
+                f.builder.setAttribute(fields[i], kAXValueAttribute as String, names[row])
+                f.builder.setChildren(strips[i], [fields[i]])
+            }
+            f.builder.setChildren(f.rail, headers)
+            f.builder.setChildren(f.mixer, strips)
+            if restoring {
+                batch = batch?.renewed(capture, restoredHeaders: headers, written: written)
+            }
+        }
+
+        func run(_ step: SagaStep) async -> StepResult {
+            switch step.operationID {
+            case .tracksSetColorVerified:
+                color = step.params["color"] ?? .null
+                if color == .int(9) { batch = batch?.renewed(capture) }
+            case .tracksRename:
+                guard let i = step.targetRef.flatMap({ Int($0.rawValue) }),
+                      let name = step.params["name"]?.stringValue, let batch, batch.holds(batch.pairs[i])
+                else { return .init(state: .stateC, writeBoundaryCrossed: false, detail: "lost") }
+                if name == capture.tracks[i].name { inverseWrites.append(i) }
+                else { written[i] = (name, name) }
+                names[i] = name
+                f.builder.setAttribute(headers[i], kAXTitleAttribute as String, name)
+                f.builder.setAttribute(fields[i], kAXValueAttribute as String, name)
+            case .tracksSortVerified:
+                redraw(restoring: step.params["expected_order"] == .string("[0, 1, 2, 3]"))
+            default:
+                return .init(state: .stateC, writeBoundaryCrossed: false, detail: "folder refused")
+            }
+            return .init(state: .stateA, writeBoundaryCrossed: true, detail: "applied")
+        }
+
+        func readState(_ step: SagaStep) async -> ObservedState? {
+            let value: Value
+            switch step.operationID {
+            case .tracksSetColorVerified: value = color
+            case .tracksSortVerified: value = .string(String(describing: order))
+            case .tracksRename:
+                guard let batch, let i = step.targetRef.flatMap({ Int($0.rawValue) }),
+                      batch.holds(batch.pairs[i]), batch.headerMatches(batch.pairs[i], allowed: [names[i]])
+                else { return nil }
+                value = .string(names[i])
+            default: value = .bool(false)
+            }
+            return .init(value: value, evidence: "fixture")
+        }
+    }
+
+    @Test(arguments: [false, true])
+    func failedFolderAfterThreeNamesAndSort(changedRow: Bool) async throws {
+        let (f, capture, batch) = try await colorBatchFixture(fourTracks: true)
+        let surface = RedrawnPlan(f, capture, batch, changed: changedRow)
+        func step(_ operation: OperationID, _ row: Int, _ key: String, _ value: Value) -> SagaStep {
+            .init(operationID: operation, targetRef: .init(rawValue: String(row)), params: [key: value],
+                  expectedInverse: .init(operationID: operation, valueParameter: key))
+        }
+        let steps = [step(.tracksSetColorVerified, 0, "color", .int(9)),
+                     step(.tracksRename, 0, "name", .string("C")),
+                     step(.tracksRename, 1, "name", .string("B")),
+                     step(.tracksRename, 2, "name", .string("A")),
+                     step(.tracksSortVerified, 0, "expected_order", .string("[2, 1, 0, 3]")),
+                     step(.tracksStack, 2, "grouped", .bool(true))]
+        let plan = SagaPlan(steps: steps, idempotencyKey: "folder", canonicalPlanID: "p", canonicalDigest: "d")
+        var journal: [CompensationJournalRecord] = []
+        for (i, forward) in steps.enumerated() {
+            let before = try #require(await surface.readState(forward))
+            let result = await surface.run(forward)
+            let after = try #require(await surface.readState(forward))
+            let key = forward.expectedInverse.valueParameter
+            let inverse = SagaStep(operationID: forward.operationID, targetRef: forward.targetRef,
+                params: [key: before.value], expectedInverse: forward.expectedInverse)
+            #expect(result.state == (i == 5 ? .stateC : .stateA))
+            journal.append(.init(stepIndex: i, beforeState: before, writeBoundaryCrossed: result.writeBoundaryCrossed,
+                executionResult: result, verificationEvidence: .init(disposition: result.writeBoundaryCrossed ? .applied : .notApplied,
+                    readback: after), inverseOperation: inverse))
+        }
+        let saga = MutationSaga(targetRegistry: TargetRegistry(), enabled: true, routeAvailable: { _ in true })
+        let outcome = await saga.cancel(outcome: .init(idempotencyKey: plan.idempotencyKey, state: .running,
+            complete: false, journal: journal, stateHistory: [.running], preflightIssues: []), executor: surface)
+        let body = try #require(sharedJSONObject(SagaWire.storedOutcome(plan: plan, outcome: outcome).body))
+        #expect(surface.order == [0, 1, 2, 3])
+        #expect(surface.color == .int(1))
+        if changedRow {
+            #expect(surface.inverseWrites.isEmpty)
+            #expect(outcome.journal[1...3].allSatisfy { $0.compensationEvidence?.disposition == .uncertain })
+            #expect(body["final_disposition"] as? String == "stopped_with_residuals")
+        } else {
+            #expect(surface.inverseWrites == [2, 1, 0])
+            #expect(surface.names == capture.tracks.map(\.name))
+            #expect(body["final_disposition"] as? String == "stopped_fully_compensated")
+        }
+    }
+
     @Test func orderedNameAfterColorsRequiresSamePlaceAndNeighbours() async throws {
         let (f, capture, batch) = try await colorBatchFixture()
         let replacements = f.strips.indices.map { i in
@@ -1156,19 +1292,19 @@ struct Issue1688OrganizePlanTests {
         f.builder.setChildren(f.mixer, replacements)
         f.builder.setAttribute(f.rail, kAXSelectedChildrenAttribute as String, [f.headers[0]])
         f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [replacements[0]])
-        let current = try #require(batch.afterColors(capture))
+        let current = try #require(batch.renewed(capture))
         #expect(current.exclusive(current.pairs[0].track))
         #expect(current.holds(current.pairs[0]))
         #expect(current.holds(current.pairs[1]))
         #expect(!batch.holds(batch.pairs[0]))
         f.builder.setAttribute(f.builder.element(1_688_981), kAXValueAttribute as String, "Changed")
-        #expect(batch.afterColors(capture) == nil)
+        #expect(batch.renewed(capture) == nil)
         f.builder.setAttribute(f.builder.element(1_688_981), kAXValueAttribute as String, "Duplicate")
         f.builder.setChildren(f.mixer, Array(replacements.reversed()))
-        #expect(batch.afterColors(capture) == nil)
+        #expect(batch.renewed(capture) == nil)
         f.builder.setChildren(f.mixer, replacements)
         f.builder.setChildren(f.rail, Array(f.headers.reversed()))
-        #expect(batch.afterColors(capture) == nil)
+        #expect(batch.renewed(capture) == nil)
     }
 
     @Test func orderedNameStepRequiresTheOriginalHeaderAndStrip() async throws {

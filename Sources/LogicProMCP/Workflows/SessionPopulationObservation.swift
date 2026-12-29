@@ -681,7 +681,7 @@ enum SessionPopulationObservation {
         )
     }
 
-    private static func issueMixerReferences(
+    static func issueMixerReferences(
         _ strips: [ChannelStripState], registry: TargetRegistry,
         snapshot: TargetRegistrySnapshot, stoppingWhen stop: @Sendable () -> Bool
     ) async -> [TargetReference?]? {

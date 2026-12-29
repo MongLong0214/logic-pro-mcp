@@ -917,7 +917,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private let mixerTask: MixerTask?
     private let nameGoals: [NameGoal]
     private let renameCapture: SessionPopulationObservation.Capture?
-    private let selectionOrigin: AXTrackBinding.Binding?
+    private var selectionOrigin: AXTrackBinding.Binding?
     private var sortTask: SortTask?
     private var renewedHeaders: [String: AXUIElement] = [:]
     private var saves = 0
@@ -2523,7 +2523,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return .string(json)
     }
 
-    private func sortReading() -> (rows: [TrackState], order: [String])? {
+    private func sortReading(verifiedOrder: [String]? = nil) -> (rows: [TrackState], order: [String])? {
         guard let sort = sortTask, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
         let binding = sort.binding, runtime = binding.runtime
         func scopeHeld() -> Bool {
@@ -2553,9 +2553,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard scopeHeld(), case .read(let headers) = AXLogicProElements.allTrackHeadersVerifiedRead(in: binding.window, runtime: runtime),
               recordContradictions(headers: headers, rows: nil),
               headers.count == sort.rows.count,
-              sort.rows.allSatisfy({ row in row.physicalBinding.map { original in
-                  headers.filter { CFEqual($0, original.header) }.count == 1
-              } == true }),
+              headers.allSatisfy({ header in headers.filter { CFEqual($0, header) }.count == 1 }),
               (AXLogicProElements.hiddenTrackViewRead(headers: headers, in: binding.window, runtime: runtime)?.shown == true
                 || renameCapture?.freshPopulation?.audioOrder == true),
               let rawRows = AccessibilityChannel.readTrackStates(from: headers, in: binding.window,
@@ -2574,6 +2572,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               CFEqual(transport.record, originalTransport.record),
               case .locale(let locale) = AXLogicProElements.logicUILocaleIdentifierRead(runtime: runtime),
               locale == binding.uiLocale else { return nil }
+        // The sort leaf independently verified the complete order. LB-227:
+        // a later read may already see new elements. Before the inverse, only
+        // accept replacements the whole layout read has just identified.
+        let held = sort.rows.allSatisfy { row in
+            row.physicalBinding.map { original in headers.contains { CFEqual($0, original.header) } } == true
+        }
+        let expectedOrder = verifiedOrder ?? sortLeafOrder ?? currentSortOrder
+        if !held {
+            guard renameCapture != nil, orderedBatch != nil else { return nil }
+            if verifiedOrder == nil {
+                guard sortApplied, let expected = expectedOrder,
+                      headers.elementsEqual(expected, by: { header, ref in
+                          renewedHeaders[ref].map { CFEqual(header, $0) } == true
+                      }) else { return nil }
+            }
+        }
         func footprint(_ row: TrackState) -> Data? {
             guard let data = try? JSONEncoder().encode(row),
                   var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
@@ -2588,6 +2602,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             order.append(sort.before[index])
         }
         guard scopeHeld(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return nil }
+        guard held || order == expectedOrder else { return nil }
         return (rows, order)
     }
 
@@ -2675,7 +2690,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             let afterSnapshot = await registry.currentSnapshot
             guard afterSnapshot.projectEpoch == snapshot.projectEpoch,
                   afterSnapshot.topologyGeneration == snapshot.topologyGeneration + 1,
-                  body?["state"] as? String == "A", let after = sortReading(), after.order == desired,
+                  body?["state"] as? String == "A", let after = sortReading(verifiedOrder: desired), after.order == desired,
                   case .issued(let renewedProject) = await ProjectReferenceIssuance.issue(cached: project,
                     registry: registry, snapshot: afterSnapshot),
                   await TrackReferenceIssuance.issue(for: after.rows, registry: registry, snapshot: afterSnapshot) != nil,
@@ -2869,7 +2884,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             let result = await performSort(step, router: router)
             layoutChanged = sortAttempted
             layoutSnapshot = await registry.currentSnapshot
-            if !forward, toolResultIsVerified(result) { await renewColorTargets(router) }
+            if !forward, toolResultIsVerified(result) { await layoutReturned(router) }
             return result
         }
         let order = sortedOrder ?? original
@@ -2963,9 +2978,89 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 sortSnapshot = snapshot
                 sortProject = project
             }
-            if !forward, channelResultIsVerified(result) { await renewColorTargets(router) }
+            if !forward, channelResultIsVerified(result) { await layoutReturned(router) }
         }
         return toolTextResultTreatingUnverifiedAsError(result)
+    }
+
+    private struct RestoredName {
+        let index: Int
+        let track: TargetReference
+        let strip: TargetReference
+    }
+    private var restoredNames: [TargetReference: RestoredName] = [:]
+    private var namesLost = false
+
+    private func layoutReturned(_ router: ChannelRouter) async {
+        guard createdStacks.isEmpty, !sortAttempted || sortInverseConsumed,
+              let capture = renameCapture, let issued = capture.issued else { return }
+        let original = capture.tracks.compactMap { issued.byTrackIndex[$0.id]?.rawValue }
+        guard sortedOrder == nil || sortedOrder == original else { return }
+        await renewColorTargets(router)
+        guard !ownedNameEffects.isEmpty else { return }
+        func refuse(_ check: String) {
+            Log.info("Name batch after layout refused: \(check)", subsystem: "ax")
+            namesLost = true
+        }
+        guard let batch = orderedBatch,
+              let originIndex = capture.tracks.firstIndex(where: { $0.selectionReadback == true }),
+              let snapshot = layoutSnapshot, await registry.currentSnapshot == snapshot,
+              snapshot.projectEpoch == registryProjectEpoch, await cache.currentProjectIdentity()?.epoch == cacheProjectEpoch,
+              let path = capture.project.filePath,
+              await cache.getProject().filePath?.utf8.elementsEqual(path.utf8) == true else { return refuse("project or snapshot") }
+        guard let live = readLayout(), live.groups.isEmpty, live.order == original
+        else { return refuse("original order or groups") }
+        let headers = live.order.compactMap { renewedHeaders[$0] }
+        var written: [Int: (track: String, strip: String)] = [:]
+        for goal in changedNameGoals {
+            guard let i = live.order.firstIndex(of: goal.reference.rawValue),
+                  let proof = nameExecutions[goal.reference]?.inverse,
+                  let effect = ExactTrackNameAdapter.recordedNameEffect(proof),
+                  effect.trackName.utf8.elementsEqual(goal.name.utf8), effect.matches(batch.pairs[i])
+            else { return refuse("original name receipt") }
+            written[i] = (effect.trackName, effect.stripName)
+        }
+        guard let current = batch.renewed(capture, restoredHeaders: headers, written: written) else {
+            namesLost = true // renewed logged the failing row
+            return
+        }
+        var rows = capture.tracks
+        for i in rows.indices {
+            rows[i].physicalBinding = current.pairs[i].track
+            rows[i].name = written[i]?.track ?? rows[i].name
+        }
+        guard case .issued(let project) = await ProjectReferenceIssuance.issue(cached: capture.project,
+                  registry: registry, snapshot: snapshot),
+              let tracks = await TrackReferenceIssuance.issue(for: rows, registry: registry, snapshot: snapshot),
+              let strips = await SessionPopulationObservation.issueMixerReferences(current.strips,
+                  registry: registry, snapshot: snapshot, stoppingWhen: { !ExactTrackNameAdapter.operationPermitted() })
+        else { return refuse("registry issuance") }
+        let origin = current.pairs[originIndex].track
+        var executions = nameExecutions
+        var references: [TargetReference: RestoredName] = [:]
+        for i in written.keys {
+            guard let ref = issued.byTrackIndex[rows[i].id], let proof = executions[ref]?.inverse,
+                  let target = tracks.byRow[i], let strip = strips[i],
+                  let renewed = ExactTrackNameAdapter.rebinding(proof, from: batch, to: current, index: i,
+                      rows: rows, origin: origin, project: project, target: target, strip: strip, snapshot: snapshot)
+            else { return refuse("name receipt at \(i)") }
+            executions[ref]?.inverse = renewed
+            references[ref] = RestoredName(index: i, track: target, strip: strip)
+        }
+        guard await registry.currentSnapshot == snapshot, current.originalOwnersHeld(origin) else {
+            return refuse("closing snapshot or owners")
+        }
+        // Flatten may leave both former members selected.
+        guard current.exclusive(origin) || current.select(origin, permitting: {
+            current.originalOwnersHeld(origin)
+        }, willWrite: { self.selectionMoved = true }) else { return refuse("origin selection") }
+        // The registry reuses the saved-color references for the same physical
+        // rows. Each verified inverse rebinds its reference to the restored name.
+        restoredProject = project
+        orderedBatch = current
+        selectionOrigin = origin
+        nameExecutions = executions
+        restoredNames = references
     }
 
     private var restoredProject: TargetReference?
@@ -3103,7 +3198,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             writtenColors = restoring ? [] : Set(goals.keys)
             if returned {
                 if !restoring {
-                    guard let capture = renameCapture, let current = batch.afterColors(capture),
+                    guard let capture = renameCapture, let current = batch.renewed(capture),
                           current.exclusive(origin) else {
                         Log.info("Color batch refused: renewed census or origin selection", subsystem: "ax")
                         return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras), isError: true)
@@ -3127,27 +3222,43 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         Log.info("organize_step operation=\(step.operationID.rawValue) phase=\(phase) ms=\(elapsed.seconds * 1000 + elapsed.attoseconds / 1_000_000_000_000_000)", subsystem: "ax")
     }
 
-    /// The rows held since the capture. An inverse of a name may use them too, as long as nothing was sorted or stacked
-    /// and the selection is where the batch left it: without them each name took 45 s to go back instead of 0.5 s (#1688).
     private func batch(for step: SagaStep) -> ExactTrackNameAdapter.OrderedBatch? {
         guard let orderedBatch, !plan.steps.contains(step) else { return orderedBatch }
-        guard step.operationID == .tracksRename, !sortAttempted, !layoutChanged, let origin = selectionOrigin,
-              let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }),
-              orderedBatch.index(goal.binding) != nil, orderedBatch.exclusive(origin) else { return nil }
-        return orderedBatch
+        guard step.operationID == .tracksRename, !namesLost, let origin = selectionOrigin,
+              let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }) else { return nil }
+        if layoutChanged || sortAttempted {
+            guard restoredNames[goal.reference] != nil else { return nil }
+        } else if orderedBatch.index(goal.binding) == nil { return nil }
+        return orderedBatch.exclusive(origin) ? orderedBatch : nil
     }
 
     func readState(_ step: SagaStep) async -> ObservedState? {
+        let inverse = step.operationID == .tracksRename && orderedBatch != nil && !plan.steps.contains(step)
+        if inverse && namesLost { return nil }
         let start = ContinuousClock.now
         defer { logOrganizeTime(step, phase: "read", start: start) }
-        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch(for: step)) {
+        let batch = batch(for: step)
+        if inverse && batch == nil {
+            Log.info("Name batch lost: layout or original selection not verified", subsystem: "ax")
+            namesLost = true
+            return nil
+        }
+        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch) {
             await readStateHeld(step)
         }
     }
 
     private func readStateHeld(_ step: SagaStep) async -> ObservedState? {
         if isLayoutStep(step) {
-            guard let live = readLayout() else { return nil }
+            guard let live = readLayout() else {
+                if !restoredNames.isEmpty { namesLost = true }
+                return nil
+            }
+            if !restoredNames.isEmpty, !namesLost, let capture = renameCapture,
+               !live.groups.isEmpty || live.order != capture.tracks.compactMap({ capture.issued?.byTrackIndex[$0.id]?.rawValue }) {
+                Log.info("Name batch lost: layout readback changed", subsystem: "ax")
+                namesLost = true
+            }
             return layoutObservation(step, order: live.order, groups: live.groups)
         }
         if step.operationID == .tracksSetColorVerified {
@@ -3186,16 +3297,17 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     Log.info("Ordered name read refused: \(check)", subsystem: "ax")
                     return nil
                 }
-                guard let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot
-                else { return refused("snapshot") }
-                guard let index = batch.index(goal.binding) else { return refused("header position") }
-                guard let ref = capture.mixerReference(at: index),
-                      let original = capture.channelStrips[index].physicalBinding,
-                      await registry.resolve(ref)?.physicalMixerStrip?.matches(original) == true
-                else { return refused("registered strip") }
-                guard await registry.resolve(goal.reference)?.physicalTrack?.matches(goal.binding) == true
-                else { return refused("registered header") }
+                let renewed = restoredNames[goal.reference]
+                guard let snapshot = renewed == nil ? capture.targetSnapshot : layoutSnapshot,
+                      await registry.currentSnapshot == snapshot else { return refused("snapshot") }
+                guard let index = renewed?.index ?? batch.index(goal.binding) else { return refused("header position") }
                 let pair = batch.pairs[index]
+                guard let ref = renewed?.strip ?? capture.mixerReference(at: index),
+                      let original = capture.channelStrips[index].physicalBinding,
+                      await registry.resolve(ref)?.physicalMixerStrip?.matches(renewed == nil ? original : pair.strip) == true
+                else { return refused("registered strip") }
+                guard await registry.resolve(renewed?.track ?? goal.reference)?.physicalTrack?.matches(pair.track) == true
+                else { return refused("registered header") }
                 guard effect?.matches(pair) != false else { return refused("name receipt") }
                 guard batch.holds(pair) else { return refused("initial pair position") }
                 guard case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(pair.strip.strip,
@@ -3219,8 +3331,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                     capturedRead: execution?.capturedRead,
                     ownedPeerEffects: step.params["name"] == .string(goal.before) ? [] : ownedNameEffects)
             }
+            let binding = restoredNames[goal.reference].flatMap { orderedBatch?.pairs[$0.index].track } ?? goal.binding
             guard let name = observed,
-                  let initialIndex = ExactTrackNameAdapter.nameIndex(goal.binding),
+                  let initialIndex = ExactTrackNameAdapter.nameIndex(binding),
                   await projectIsCurrent(allowPendingCancellation: true), originalSelectionHeld() else { return nil }
             var index = initialIndex
             if step.params["name"] == .string(goal.before), let original = execution?.restoredInputControl {
@@ -5243,7 +5356,11 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         restoredInput: AccessibilityChannel.ChangedInputObservation? = nil) async -> CallTool.Result {
         let start = ContinuousClock.now
         defer { logOrganizeTime(step, phase: "write", start: start) }
-        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch(for: step)) {
+        let batch = batch(for: step)
+        if orderedBatch != nil, !plan.steps.contains(step), batch == nil {
+            return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
+        }
+        return await ExactTrackNameAdapter.$orderedBatch.withValue(batch) {
             await performHeldName(step, router: router, restoredInput: restoredInput)
         }
     }
