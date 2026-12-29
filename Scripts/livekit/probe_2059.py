@@ -60,7 +60,7 @@ def single(it, large):
             it.call("tracks.create_instrument")
             require(len(it.headers()) == n + 1, ("track count", len(it.headers())))
     else:
-        create(it, 2, 180)
+        create(it, 2, 100)
     at_start(it)
     rows = regions(it)
     index, = [i for i, (_, bar) in enumerate(locations(rows)) if bar == 1]
@@ -80,7 +80,7 @@ def single(it, large):
     if large:
         require(len(headers) == 31 and any(not visible(f) for f in headers), headers)
     else:
-        require(len(rows) == 2 and not visible(frames[locations(rows).index((2, 180))]), frames)
+        require(len(rows) == 2 and not visible(frames[locations(rows).index((2, 100))]), frames)
     reply, refused = it.call("edit.quantize", {"grid": "1/16"})
     after = grid(it)
     require(before != after and it.L.matches(after, "quantizeGridSixteenthNote"), (before, after, reply))
@@ -147,7 +147,7 @@ def paste(it):
 
 def measure(it, check):
     """Check each case on a separate fixture copy."""
-    cases = {"31_tracks": lambda it: single(it, True), "bar_180": lambda it: single(it, False),
+    cases = {"31_tracks": lambda it: single(it, True), "bar_100": lambda it: single(it, False),
              "multiple": multiple, "paste": paste}
     for i, (name, case) in enumerate(cases.items()):
         if i:
@@ -170,4 +170,4 @@ def measure(it, check):
 
 
 if __name__ == "__main__":
-    run(measure, "31_tracks", "bar_180", "multiple", "paste")
+    run(measure, "31_tracks", "bar_100", "multiple", "paste")
