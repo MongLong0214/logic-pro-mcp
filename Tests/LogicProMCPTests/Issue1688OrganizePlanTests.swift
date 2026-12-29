@@ -6,13 +6,23 @@ import MCP
 
 @Suite("Issue1688 organize dry-run plan")
 struct Issue1688OrganizePlanTests {
+    @Test func temporaryFolderPreview() {
+        let inputs = [input(0, "A"), input(1, "B"), input(2, "C"), input(3, "D")]
+        var steps: [[String: Any]] = [["kind": "move"]]
+        let desired = ["trk_0", "trk_1", "trk_3", "trk_2"]
+        let plan = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs, desired: desired, summing: false)
+        #expect(plan.order == desired)
+        #expect(plan.actions.first?.objectValue?["tracks"] == .array([.string("trk_1"), .string("trk_3")]))
+        #expect(steps.first?["via"] as? String == "temporary_folder")
+    }
+
     @Test(arguments: [true, false])
     func nativeSortAndStackFollowTheExactPreview(summing: Bool) throws {
         let tracks = [input(0, "Cello"), input(1, "Alto"), input(2, "Bass")]
         let members = ["trk_1", "trk_2"]
         let initial: [[String: Any]] = [
             ["kind": "move", "executable": false],
-            ["kind": "stack", "members": members, "executable": false]]
+            ["kind": "stack", "group": "vocals", "members": members, "executable": false]]
         var steps = initial
         let sorted = members + ["trk_0"]
         let plan = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: tracks, desired: sorted, summing: summing, inverse: .audioChannel)
@@ -25,6 +35,8 @@ struct Issue1688OrganizePlanTests {
         #expect(plan.actions.compactMap { $0.objectValue?["kind"]?.stringValue } == ["sort", "stack"])
         let stack = try #require(plan.actions.last?.objectValue)
         #expect(stack["stack"] == .string(summing ? "summing" : "folder"))
+        #expect(stack["name"] == .string("Vocals"))
+        #expect(steps.last?["name"] as? String == "Vocals")
         #expect(stack["members"] == .array(members.map(Value.string)))
         #expect(stack["parent_before"] == .string("root"))
         #expect(stack["parent_after"] == stack["id"])
@@ -41,6 +53,29 @@ struct Issue1688OrganizePlanTests {
             desired: ["trk_2", "trk_1", "trk_0"], summing: summing)
         #expect(arbitrary.actions.isEmpty)
         #expect(blocked[1]["reason"] as? String == "deferred_969_noncontiguous_members")
+    }
+
+    @Test func headerNameChangesApprovalDigest() throws {
+        let naming = #"{"steps":[],"executable":true}"#
+        func digest(_ title: String) throws -> String {
+            let layout = Value.object(["kind": .string("stack"), "name": .string(title)])
+            return try SessionOrganizePlanner.includingColors([], layout: [layout], in: naming).digest
+        }
+        let first = try digest("Vocals")
+        let second = try digest("Drums")
+        #expect(first != second)
+    }
+
+    @Test func oneColorStepCarriesEveryReference() throws {
+        let naming = #"{"steps":[],"executable":true}"#
+        let changes: [Value] = ["a", "b"].map { ref in
+            .object(["target_ref": .string(ref), "before": .object(["color": .int(81)]), "after": .object(["color": .int(11)])])
+        }
+        let plan = try SessionOrganizePlanner.includingColors(changes, in: naming)
+        let body = try #require(try JSONDecoder().decode(Value.self, from: Data(plan.json.utf8)).objectValue)
+        let steps = try #require(body["steps"]?.arrayValue)
+        #expect(steps.count == 1)
+        #expect(steps.first?.objectValue?["colors"] == .array(changes))
     }
 
     @Test func paletteSaveIsPartOfTheApprovedDigest() throws {

@@ -464,7 +464,7 @@ enum SessionOrganizePlanner {
     }
 
     // A native name sort is admissible only when its entire expected
-    // permutation equals the preview. Other moves stay with #969.
+    // permutation equals the preview. Otherwise try temporary folder passes.
     static func nativeLayout(steps: inout [[String: Any]], inputs: [Input], desired: [String],
                              summing: Bool, inverse: TrackSortCriterion? = nil) -> (order: [String], actions: [Value]) {
         var order = inputs.compactMap(\.targetRef)
@@ -475,8 +475,7 @@ enum SessionOrganizePlanner {
         for row in steps where row["kind"] as? String == "rename" {
             if let ref = row["target_ref"] as? String, let name = row["to"] as? String { names[ref] = name }
         }
-        guard Set(names.values).count == names.count else { return (order, []) }
-        if let inverse, desired != order, desired.count == order.count, Set(desired) == Set(order),
+        if Set(names.values).count == names.count, let inverse, desired != order, desired.count == order.count, Set(desired) == Set(order),
            zip(desired, desired.dropFirst()).allSatisfy({ names[$0]!.localizedStandardCompare(names[$1]!) == .orderedAscending }) {
             actions.append(.object(["kind": .string("sort"), "id": .string("organize_sort"),
                 "criterion": .string("track_name"), "inverse_criterion": .string(inverse.rawValue), "before": .array(order.map(Value.string)),
@@ -485,6 +484,22 @@ enum SessionOrganizePlanner {
             for i in steps.indices where steps[i]["kind"] as? String == "move" {
                 steps[i]["executable"] = true
                 steps[i]["via"] = "sort_verified"
+                steps[i].removeValue(forKey: "reason")
+            }
+        }
+        if desired != order, Set(names.values).count == names.count,
+           let passes = TrackStackEngine.passes(from: order, to: desired) {
+            for (i, pass) in passes.enumerated() {
+                let before = order
+                order = TrackStackEngine.gathered(order, pass: pass)
+                actions.append(.object(["kind": .string("move"), "id": .string("organize_move_\(i)"),
+                    "via": .string("temporary_folder"), "tracks": .array(pass.map(Value.string)),
+                    "before": .array(before.map(Value.string)), "after": .array(order.map(Value.string))]))
+            }
+            for i in steps.indices where steps[i]["kind"] as? String == "move" {
+                steps[i]["executable"] = true
+                steps[i]["via"] = "temporary_folder"
+                steps[i]["passes"] = passes
                 steps[i].removeValue(forKey: "reason")
             }
         }
@@ -501,6 +516,10 @@ enum SessionOrganizePlanner {
             var action: [String: Value] = ["kind": .string("stack"), "id": .string("organize_stack_\(i)"),
                 "stack": .string(summing ? "summing" : "folder"), "members": targets,
                 "parent_before": .string("root"), "parent_after": .string("organize_stack_\(i)")]
+            if let raw = steps[i]["group"] as? String, let group = Group(rawValue: raw), let title = OfflineOrganize.stackName[group] {
+                steps[i]["name"] = title
+                action["name"] = .string(title)
+            }
             if summing {
                 action["new_aux"] = .object(["owner": .string("organize_stack_\(i)"),
                     "count": .int(1), "bus": .string("unused"), "sources": targets,
@@ -519,13 +538,16 @@ enum SessionOrganizePlanner {
               !colors.isEmpty || !layout.isEmpty else { throw OfflineOrganize.failure("Missing executable naming footprint") }
         let keeps = colors.filter { $0.objectValue?["before"] == $0.objectValue?["after"] }
         if !keeps.isEmpty { body["color_keeps"] = .array(keeps) }
-        body["steps"] = .array(colors.filter { !keeps.contains($0) } + names + layout)
+        let changes = colors.filter { !keeps.contains($0) }
+        let batch: [Value] = changes.isEmpty ? [] : [.object(["kind": .string("color"), "id": .string("color_batch"),
+            "colors": .array(changes), "save": .bool(true)])]
+        body["steps"] = .array(batch + names + layout)
         let inventory = layout.compactMap { $0.objectValue?["new_aux"] }
         if !inventory.isEmpty { body["new_object_inventory"] = .array(inventory) }
         body["preview"] = body["steps"]
         if !colors.isEmpty {
             body["save"] = .bool(true)
-            body["save_scope"] = .string("Save each color change and the final organized document for current-color verification.")
+            body["save_scope"] = .string("Save the changed colors together and save any later name or layout changes for verification.")
         }
         body.removeValue(forKey: "plan_id")
         body.removeValue(forKey: "digest")

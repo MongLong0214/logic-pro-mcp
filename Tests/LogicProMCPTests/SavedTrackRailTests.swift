@@ -3,6 +3,24 @@ import Testing
 @testable import LogicProMCP
 
 struct SavedTrackRailTests {
+    @Test func nestedAndSummingVisibility() {
+        typealias Row = SavedTrackRail.Row
+        let folder = Row(name: "Folder", isStackHeader: true, collapsed: false)
+        let sum = Row(name: "Sum", isStackHeader: true, collapsed: false, depth: 1)
+        let child = Row(name: "Voice", depth: 2), end = Row(name: "End")
+        let saved = [folder, sum, child, end]
+        var folded = folder, inner = sum
+        folded.collapsed = true
+        inner.collapsed = true
+        #expect(SavedTrackRail.visibleRows(saved: saved, live: saved) == [0, 1, 2, 3])
+        #expect(SavedTrackRail.visibleRows(saved: saved, live: [folded, end]) == [0, 3])
+        #expect(SavedTrackRail.visibleRows(saved: saved, live: [folder, inner, end]) == [0, 1, 3])
+        #expect(SavedTrackRail.visibleRows(saved: saved, live: [folder, sum, end]) == nil)
+        #expect(SavedTrackRail.visibleRows(saved: saved, live: [folded, Row(name: "Other")]) == nil)
+        #expect(SavedTrackRail.visibleRows(saved: saved, live: [folded]) == nil)
+        #expect(SavedTrackRail.visibleRows(saved: Array(saved.dropLast()), live: [folded]) == [0])
+    }
+
     private static func project(names: [String]) -> Data {
         typealias Edit = Issue1906OfflineTracksEditTests
         typealias Create = Issue1906OfflineTrackCreateTests

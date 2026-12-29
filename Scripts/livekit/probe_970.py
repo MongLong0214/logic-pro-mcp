@@ -661,7 +661,70 @@ def controls(it, shape, base, results):
         results["linked"] = not document(it) and snapshot(it.copy)[0] == stamp
 
 
+def batch_colors(it):
+    with project(it, it.seed, "batch"):
+        it.call("system.refresh_cache")
+        before, after = [], []
+        rows = saved_rows(data(it.copy), inventory=before)
+        require(len(rows) == 4 and [r["name"] for r in rows] == it.read_tracks(), "need four flat tracks")
+        report, _ = it.call("project.inspect_session", dict(scope="whole_project", domains=["tracks", "color"]))
+        refs = {r["track_index"]: r["track_ref"] for r in report["tracks"]["rows"]}
+        colors = [c for c in range(1, 97) if c not in {r["color"] for r in rows}][:2]
+        entries = [dict(target_ref=refs[i], color=colors[i % 2], expected_before=r["color"]) for i, r in enumerate(rows)]
+        stopped(it)
+        stamp = snapshot(it.copy)[0]
+        it.call("tracks.set_color_verified", dict(colors=entries[:-1] + [dict(entries[-1], color=97)],
+                                                 confirmed=True, save=True))
+        require(not document(it) and snapshot(it.copy)[0] == stamp, "bad last entry wrote")
+        result, refused = it.call("tracks.set_color_verified", dict(colors=entries, confirmed=True, save=True))
+        actual = saved_rows(data(it.copy), inventory=after)
+        it.note(batch_saves=result.get("saves"), actual=actual)
+        # Only the color byte of the four matched environment objects may differ.
+        def unchanged(items):
+            ids = {r["uuid"] for r in rows}
+            return [(k[0], k[1][:2]) if isinstance(k[0], int) and isinstance(k[1], tuple)
+                    and k[1][0].hex() in ids else k for k in items]
+        require(not refused and not document(it) and actual == [dict(r, color=colors[i % 2]) for i, r in enumerate(rows)]
+                and unchanged(before) == unchanged(after), "batch changed inventory or missed color")
+        stamp = snapshot(it.copy)[0]
+        result, refused = it.call("tracks.set_color_verified", dict(colors=[dict(e, expected_before=e["color"]) for e in entries],
+                                                             confirmed=True, save=True))
+        require(not refused and result.get("state") == "A" and result.get("write_attempted") is False
+                and not document(it) and snapshot(it.copy)[0] == stamp, "matching colors wrote")
+
+
+def folded(it):
+    with project(it, it.seed, "folded"):
+        require(len(it.read_tracks()) == 4, "expected four tracks")
+        it.call("tracks.stack", dict(action="create", kind="folder", indices=[1, 2]))
+        require(len(it.read_tracks()) == 3 and document(it), "middle folder did not fold")
+        stopped(it)
+        press(it, it.L.label("fileMenuBar")[1], it.L.label("savePanelWindowTitle")[1], "saveDocument:")
+        require(wait_for(lambda: not document(it), bool, 15), "save failed")
+        saved = saved_rows(data(it.copy))
+        require([r["depth"] for r in saved] == [0, 0, 1, 1, 0], saved)
+        expected = [(r["name"], r["color"]) for r in saved if not r["depth"]]
+        it.call("system.refresh_cache")
+        report, _ = it.call("project.inspect_session", dict(scope="whole_project", domains=["tracks", "color"]))
+        actual = [(r["name"], r["color"].get("palette_index")) for r in report["tracks"]["rows"]]
+        require(actual == expected and it.read_tracks() == [n for n, _ in expected], (actual, expected))
+
+
 def measure(it, results):
+    try:
+        batch_colors(it)
+        results["batch"] = True
+    except TimeoutError:
+        raise
+    except Exception as exc:
+        results["batch"] = diagnostic(exc)
+    try:
+        folded(it)
+        results["folded"] = True
+    except TimeoutError:
+        raise
+    except Exception as exc:
+        results["folded"] = diagnostic(exc)
     rows = saved_rows(data(it.seed))
     flat = [r["channel"] for r in rows if r["depth"] == 0 and r["channel"].startswith("Audio ")]
     nested = []
@@ -696,19 +759,38 @@ def measure(it, results):
             if shape == "stacked" and not nested:
                 edits.append(dict(field="track_stack", value="Colour Pair", members=members, stack="folder"))
             base = edit(it, source, shape + "-base", edits)
-            controls(it, shape, base, local)
+            try:
+                controls(it, shape, base, local)
+            except TimeoutError:
+                raise
+            except Exception as exc:
+                reason = diagnostic(exc)
+                for point in POINTS:
+                    if point != "duplicate":
+                        local.setdefault(point, reason)
             duplicate = edit(it, base, shape + "-duplicate", [
                 dict(field="track_name", channel=members[1], value="Target")])
             with project(it, duplicate, shape + "-duplicate"):
                 it.call("system.refresh_cache")
-                stamp, contents = snapshot(it.copy)
+                _, contents = snapshot(it.copy)
                 twins = [i for i, r in enumerate(saved_rows(contents)) if r["name"] == "Target"]
                 require(len(twins) == 2 and not document(it), "duplicate targets missing")
-                for index in twins:
-                    reading = inspect_target(it, index, require_ref=False)["color"]
-                    require(reading.get("known") is False and reading.get("reason") == "ambiguous_track_object",
-                            f"duplicate name not exposed as ambiguous {reading}")
-                local["duplicate"] = not document(it) and snapshot(it.copy)[0] == stamp
+                if shape == "stacked" and "Target" not in it.read_tracks():
+                    from probe_969 import disclose
+                    parent = max(i for i, r in enumerate(saved_rows(contents)) if i < min(twins) and not r["depth"])
+                    disclose(it, parent, saved_rows(contents)[parent]["name"])
+                    require(it.settle("tracks", lambda x: x.count("Target") == 2).count("Target") == 2, "closed twins")
+                for index, color in zip(reversed(twins), (11, 45)):
+                    before = saved_rows(data(it.copy))
+                    it.call("system.refresh_cache")
+                    target = inspect_target(it, index)
+                    stopped(it)
+                    it.call("tracks.set_color_verified", dict(target_ref=target["track_ref"], color=color,
+                            expected_before=before[index]["color"], confirmed=True, save=True))
+                    uid = before[index]["row_uuid"]
+                    expected = [dict(r, color=color) if r["row_uuid"] == uid else r for r in before]
+                    require(not document(it) and saved_rows(data(it.copy)) == expected, f"wrong twin {uid}")
+                local["duplicate"] = True
         except TimeoutError:
             raise
         except Exception as exc:
@@ -727,4 +809,4 @@ POINTS = ("modified-turns-true", "read-clean", "read-dirty-is-unknown", "write",
           "inverse", "foreign-change-blocks-inverse", "retry", "selection-change", "reopen", "linked", "duplicate")
 
 if __name__ == "__main__":
-    raise SystemExit(run([shape + "-" + p for shape in SHAPES for p in POINTS], measure, timeout_seconds=370))
+    raise SystemExit(run(["folded", "batch"] + [shape + "-" + p for shape in SHAPES for p in POINTS], measure, timeout_seconds=545))

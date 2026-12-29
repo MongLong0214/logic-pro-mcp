@@ -378,7 +378,9 @@ enum TargetRefResolver {
             .filter { $0.value.utf8.elementsEqual(expected.utf8) }
             .map(\.key)
             .sorted()
-        guard ambiguousIndices.count <= 1 else {
+        // The colour writer additionally binds the unique saved row and object
+        // UUIDs before selecting the exact header. Other writers still need a unique name.
+        guard ambiguousIndices.count <= 1 || (operation == "track.set_color_verified" && binding.physicalTrack != nil) else {
             return staleLiveIdentityResult(
                 rawReference,
                 operation: operation,

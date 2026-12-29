@@ -22,7 +22,7 @@ def interrupt(it, params, steps, indices, before, after, rows, refs):
     colors = [s for s in steps if s["kind"] == "color"]
     require(colors, "cancellation requires a mixed plan")
     colored = [dict(r) for r in rows]
-    for step in colors:
+    for step in colors[0]["colors"]:
         colored[refs[step["target_ref"]]]["color"] = step["after"]["color"]
     fields = [next(c for c in it.ax.children(h) if it.get(c, "AXRole") == "AXTextField")
               for h in it.headers()]
@@ -65,11 +65,7 @@ def interrupt(it, params, steps, indices, before, after, rows, refs):
     expected = ["residual" if final[i] == after[i] else "recovered" if i in seen else "not_run"
                 for i in indices]
     saved = saved_rows(data(it.copy))
-    statuses = []
-    for step in colors:
-        index = refs[step["target_ref"]]
-        require(saved[index] in (rows[index], colored[index]), "unexpected surviving color or ownership")
-        statuses.append("recovered" if saved[index] == rows[index] else "residual")
+    statuses = ["recovered" if saved == rows else "residual"]
     require(all(row == rows[i] or row == colored[i] for i, row in enumerate(saved)), "other saved edits after cancel")
     expected = statuses + expected
     it.note(observed_changes=sorted(seen), final=final, expected=expected)
@@ -117,6 +113,7 @@ def compare_full(plan, refs, before, saved, original_routes, routes):
         if ref in members:
             group = members[ref]
             if (order[i:i+len(group)] != group or cursor >= len(saved)
+                    or saved[cursor]["name"] != ("Vocals" if group == groups[0] else "Drums")
                     or saved[cursor]["depth"] != 0 or saved[cursor]["uuid"] in ids.values()
                     or (cursor+1+len(group) < len(saved) and saved[cursor+1+len(group)]["depth"] != 0)):
                 return "wrong stack boundary " + ref
@@ -223,7 +220,8 @@ def check_live(it, source, size, results, cancel):
             require(layout[0]["kind"] == "sort" and layout[0]["after"] == full["planned_order"],
                         "missing exact native sort")
         colored = [dict(r) for r in rows]
-        for step in colors:
+        require(len(colors) == 1, "expected a single color step")
+        for step in colors[0]["colors"]:
             i = refs[step["target_ref"]]
             require(colored[i]["color"] == step["before"]["color"] != step["after"]["color"], "wrong starting color")
             colored[i]["color"] = step["after"]["color"]
@@ -262,7 +260,7 @@ def check_live(it, source, size, results, cancel):
             receipt(steps, reply["step_status"], ["done"] * done + ["not_run"] * (len(steps)-done))
             expected = before.copy()
             partial = [dict(r) for r in rows]
-            for step in colors[:done]:
+            for step in colors[0]["colors"] if done else []:
                 index = refs[step["target_ref"]]
                 partial[index]["color"] = step["after"]["color"]
             require(saved_rows(data(it.copy)) == partial, "saved checkpoint differs from color receipts")
@@ -272,7 +270,7 @@ def check_live(it, source, size, results, cancel):
                 require(it.read_tracks() == expected, "checkpoint differs from the live rail")
             applied = done
             stopped(it)
-        print(f"MEASURE apply colors={len(colors)} names={len(names)} seconds={time.monotonic()-apply_start:.3f}", flush=True)
+        print(f"MEASURE apply colors={len(colors[0]['colors'])} saves={reply.get('saves')} names={len(names)} seconds={time.monotonic()-apply_start:.3f}", flush=True)
         elapsed = time.monotonic()-start
         print(f"MEASURE live_mixed tracks={size} seconds={elapsed:.3f} calls={it.number-initial} manual_seconds_for_100x={100*elapsed:.3f}", flush=True)
         require(not refused and reply.get("digest") == plan["digest"] and reply.get("verified") is True
@@ -303,6 +301,13 @@ def check_live(it, source, size, results, cancel):
                 and not document(it), "incorrect live replay")
         receipt(steps, replay["step_status"], ["done"]*len(steps))
         results["live-retry"] = True
+        if size in (30, 60):
+            fresh = inspect(it, visible)
+            again, refused = it.call("project.organize_plan", dict(args, snapshot_id=fresh["snapshot_id"]))
+            require(not refused and again.get("live_plan", {}).get("steps") == []
+                    and hashlib.sha256(data(it.copy)).digest() == generation and not document(it),
+                    f"second plan changed the session or proposed work: {again.get('hint')}")
+            results["live-replan"] = True
 
 
 def fixture_edits(rows, size):
@@ -375,7 +380,7 @@ def check_saved(it, source, size, results):
 
 POINTS = ("dry-run", "four-edits", "name", "color", "channel", "depth",
           "source-preserved", "retry")
-LIVE = ("live-full", "live-names", "live-retry")
+LIVE = ("live-full", "live-names", "live-retry", "live-replan")
 ALL = POINTS + LIVE + ("interruption",)
 
 

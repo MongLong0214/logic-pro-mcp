@@ -2254,9 +2254,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             let saved: SavedTrackRail?
             if request.scope == .wholeProject, before.hiddenView?.shown != false,
                let document = before.document, let count = metadata?.trackCount,
-               let tracks = before.tracks, count == tracks.count,
-               tracks.allSatisfy({ $0.isStackHeader == false && $0.hideButtonReadback != true }) {
-                saved = SavedTrackRail.read(document: document, window: window, ax: logic.ax, reader: fileReader)
+               let tracks = before.tracks, tracks.allSatisfy({ $0.hideButtonReadback != true }) {
+                saved = SavedTrackRail.read(document: document, window: window, ax: logic.ax, reader: fileReader,
+                    live: tracks.map { .init(name: $0.name, isStackHeader: $0.isStackHeader, collapsed: $0.stackCollapsed) }, count: count)
             } else { saved = nil }
             try check()
             let first = SessionPopulationObservation.FreshPopulation(
@@ -2323,7 +2323,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     var exact = true
                     for (header, state) in zip(headers, states) {
                         try checkAXRead()
-                        guard state.isStackHeader == false, state.hideButtonReadback != true,
+                        let stack = AXValueExtractors.extractTrackStackState(from: header, runtime: logic.ax)
+                        guard stack.isStackHeader == state.isStackHeader, stack.collapsed == state.stackCollapsed,
+                              state.hideButtonReadback != true,
                               case .success(.some(let name)) = AXValueExtractors.extractTrackNameResult(from: header, runtime: logic.ax),
                               name.utf8.elementsEqual(state.name.utf8) else { exact = false; break }
                     }
@@ -2744,7 +2746,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 return await ControlSelection.protect(.automation, params: params, runtime: runtime.logicRuntime) {
                     await setAutomationMode(params: params, runtime: runtime.logicRuntime)
                 }
-            default: return await trackStack(params: params, runtime: runtime.logicRuntime)
+            default:
+                return await trackStack(params: params, runtime: runtime.logicRuntime, rename: { index, name in
+                    let selected = await ControlSelection.$selectingForRename.withValue(true) {
+                        await runtime.selectTrack(["index": String(index)])
+                    }
+                    guard channelResultIsVerified(selected) else { return false }
+                    return ControlSelection.$pressedTrack.withValue(index) {
+                        channelResultIsVerified(runtime.renameTrack(["index": String(index), "name": name]))
+                    }
+                })
             }
         }
         let logic = runtime.logicRuntime
