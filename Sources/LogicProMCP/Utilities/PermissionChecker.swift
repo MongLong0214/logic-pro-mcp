@@ -194,6 +194,7 @@ enum PermissionChecker {
         /// disclaims responsibility, as some MCP clients do for stdio servers, makes
         /// this binary its own principal, so grants on the launcher app do not apply.
         var principal: TCCResponsibility.Principal?
+        var logicProIsRunning = false
 
         init(
             accessibility: Bool,
@@ -270,7 +271,8 @@ enum PermissionChecker {
             case .granted, .notGranted:
                 lines.append("Automation (Logic Pro): \(automationState.summaryLabel)")
             case .notVerifiable:
-                lines.append("Automation (Logic Pro): NOT VERIFIABLE (Logic Pro not running)")
+                lines.append("Automation (Logic Pro): NOT VERIFIABLE "
+                    + (logicProIsRunning ? "(Logic Pro is running, macOS gave no answer)" : "(Logic Pro not running)"))
             }
             lines.append("Automation (System Events): \(systemEventsAutomationState.summaryLabel)")
             lines.append("PostEvent (CGEvent): \(postEventAccessState.summaryLabel)")
@@ -348,6 +350,7 @@ enum PermissionChecker {
             postEventAccessState: runtime.postEventPreflight() ? .granted : .notGranted
         )
         status.principal = runtime.responsiblePrincipal()
+        status.logicProIsRunning = runtime.isLogicProRunning()
         return status
     }
 
