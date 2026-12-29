@@ -2522,8 +2522,8 @@ extension Issue965HeldSelectionAssociationTests {
             #expect(CFEqual(source.strip.strip, f.strips[2]))
             let mixerBefore: AccessibilityChannel.HeldSelectionAssociation.MixerViewportGeometry?
             if captureViewport {
-                mixerBefore = try #require(AccessibilityChannel.mixerGeometry(
-                    beforeWriteOn: source.strip, pair: source, runtime: f.logic()))
+                mixerBefore = try #require(AccessibilityChannel.mixerBeforeWrite(
+                    on: source.strip, pair: source, runtime: f.logic())?.geometry)
             } else {
                 mixerBefore = nil
             }

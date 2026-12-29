@@ -1486,8 +1486,9 @@ struct Issue965HeldSelectionAssociationTests {
                         }
                     }
                     if selectionKeepsPassiveMixerFocus {
-                        if let previousFocus, CFEqual(previousFocus as AnyObject, mixer) {
-                            builder.setAttribute(app, kAXFocusedUIElementAttribute as String, mixer)
+                        if let previousFocus, let owner = routingDelayedMixerOwner,
+                           CFEqual(previousFocus as AnyObject, owner) {
+                            builder.setAttribute(app, kAXFocusedUIElementAttribute as String, owner)
                         }
                     }
                     if selectionKeepsPassiveWindowFocus {
@@ -2596,12 +2597,13 @@ struct Issue965HeldSelectionAssociationTests {
                 "Source renewal must not visit unrelated headers")
     }
 
-    @Test("A delayed receiver-popup census redraw reacquires its exact checked Bus owner")
-    func canonicalBusOutputReacquiresDelayedReceiverCensus() async throws {
+    @Test("A delayed receiver-popup census redraw reacquires its exact checked Bus owner",
+          arguments: ["", "_geometry_missing_horizontal", "_geometry_missing_vertical"])
+    func canonicalBusOutputReacquiresDelayedReceiverCensus(_ suffix: String) async throws {
         let f = try Fixture()
         defer { f.removeBundle() }
         try await assertCanonicalPhysicalOutput(
-            mode: "bus_departure_execute_arrival_popup_both_delayed_census",
+            mode: "bus_departure_execute_arrival_popup_both_delayed_census" + suffix,
             fixture: f
         )
         #expect(f.routingDelayedReceiverRedrawInjected,
@@ -2650,8 +2652,8 @@ struct Issue965HeldSelectionAssociationTests {
             "The rejected handoff cannot continue to a guessed inverse")
     }
 
-    @Test("A delayed receiver handoff requires its exact complete Mixer geometry",
-          arguments: ["missing", "missing_horizontal", "missing_vertical",
+    @Test("A delayed receiver handoff requires matching Mixer geometry",
+          arguments: ["missing",
                       "horizontal_control", "horizontal_value", "horizontal_frame",
                       "vertical_control", "vertical_value", "vertical_frame", "layout"])
     func canonicalBusOutputRequiresExactDelayedReceiverMixerGeometry(fault: String) async throws {

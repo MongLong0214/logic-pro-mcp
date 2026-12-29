@@ -391,15 +391,7 @@ extension AccessibilityChannel {
         // retire the strip or move the omitted native Mixer bars; sampling only
         // during header renewal would adopt that changed position as original.
         // This geometry grants no replacement-source or assignment authority.
-        var outputRestorationGeometry: HeldSelectionAssociation.MixerViewportGeometry?
-        if let physical, outputAssociation != nil,
-           let observation = HeldSelectionAssociation(window: physical.window, logic: runtime,
-               expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
-               retainedMixerSource: physical),
-           CFEqual(observation.mixer, physical.mixer),
-           observation.document.utf8.elementsEqual(physical.document.utf8) {
-            outputRestorationGeometry = observation.observedMixerViewportGeometry()
-        }
+        let outputBefore = physical.flatMap { mixerBeforeWrite(on: $0, pair: outputAssociation, runtime: runtime) }
         // Open the popup of THIS strip and find the menu it opened: a new AXMenu among the Mixer
         // layout area's children, which is where Logic parents it (measured in ko and de).
         let menusBefore = popupMenus(in: mixer, runtime: runtime.ax)
@@ -709,7 +701,8 @@ extension AccessibilityChannel {
                     let observed = await readOutputThroughOriginalHeader(outputAssociation, original: physical, runtime: runtime,
                         sourceDisposition: retired ? .retiredOriginal : .survivingOriginal,
                         // The layout held before the press has one strip more or less than this one.
-                        restoringMixerGeometry: outputStrip == nil ? outputRestorationGeometry : nil)
+                        restoringMixerGeometry: outputStrip == nil ? outputBefore?.geometry : nil,
+                        focusBaseline: retired && outputStrip == nil ? outputBefore?.focus?.stillFocused(runtime: runtime) : nil)
                     extras["ui_effects"] = ["navigation_performed": observed.effects.navigationPerformed,
                         "attempted": observed.effects.attempted, "changed": observed.effects.changed,
                         "restoration": observed.effects.restoration, "reason": observed.effects.reason as Any? ?? NSNull()]
@@ -822,12 +815,14 @@ extension AccessibilityChannel {
         _ originalPair: HeldSelectionAssociation.Pair, original: AXMixerStripBinding.Binding,
         runtime: AXLogicProElements.Runtime,
         sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal,
-        restoringMixerGeometry: HeldSelectionAssociation.MixerViewportGeometry? = nil
+        restoringMixerGeometry: HeldSelectionAssociation.MixerViewportGeometry? = nil,
+        focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline?
     ) async -> (label: String?, index: Int?, source: String?, renewal: OriginalHeaderSourceRenewal?,
         effects: SessionPopulationObservation.UIEffects, stage: String) {
         let observed = await renewSourceThroughOriginalHeader(originalPair, original: original, runtime: runtime,
             sourceDisposition: sourceDisposition, restoringMixerGeometry: restoringMixerGeometry,
-            observingPeerHeaders: SendRemovalSagaAdapter.checkedReadPeerHeaders ?? [])
+            observingPeerHeaders: SendRemovalSagaAdapter.checkedReadPeerHeaders ?? [],
+            recoveringRetiredFocusFrom: focusBaseline)
         guard let source = observed.source else { return (nil, nil, nil, nil, observed.effects, "association") }
         switch AXLogicProElements.outputSlotReading(in: source.pair.strip.strip, runtime: runtime.ax) {
         case .noSlot: return (nil, nil, nil, nil, observed.effects, "slot_missing")
@@ -981,16 +976,19 @@ extension AccessibilityChannel {
 
     /// Where the Mixer stands before a write opens its menu. Logic draws the strips again after the press and can move them
     /// by a strip while it does (13.0.1, 30 tracks, 12-29), so a place read later is not the one to come back to.
-    static func mixerGeometry(beforeWriteOn physical: AXMixerStripBinding.Binding, pair: HeldSelectionAssociation.Pair?,
-                              runtime: AXLogicProElements.Runtime) -> HeldSelectionAssociation.MixerViewportGeometry? {
+    static func mixerBeforeWrite(on physical: AXMixerStripBinding.Binding, pair: HeldSelectionAssociation.Pair?,
+        runtime: AXLogicProElements.Runtime) -> (geometry: HeldSelectionAssociation.MixerViewportGeometry,
+        focus: HeldSelectionAssociation.OriginalHeaderFocusBaseline?)? {
         guard let pair, pair.strip.matches(physical),
               let proof = HeldSelectionAssociation(window: physical.window, logic: runtime,
                 expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
                 allowsMixerGroupEntry: true, retainedMixerSource: physical),
               CFEqual(proof.mixer, physical.mixer), proof.document.utf8.elementsEqual(physical.document.utf8),
-              proof.headers.filter({ CFEqual($0, pair.track.header) }).count == 1 else { return nil }
-        // Presentation restoration duty only: this supplies no source or control identity.
-        return proof.observedMixerViewportGeometry()
+              proof.headers.filter({ CFEqual($0, pair.track.header) }).count == 1,
+              let geometry = proof.observedMixerViewportGeometry() else { return nil }
+        let focus = CFEqual(proof.originalFocus, physical.strip)
+            ? proof.originalHeaderFocusBaseline(observedPairs: [pair], geometry: geometry) : nil
+        return (geometry, focus)
     }
 
     /// `restored` is said only against a place that was read before the write.
@@ -1022,12 +1020,15 @@ extension AccessibilityChannel {
     ) async -> (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects) {
         if let focusBaseline {
             // The caller captured this immutable before-image immediately before
-            // its checked Input. One focus write may hand off a retired native
+            // its checked menu operation. One focus write may hand off a retired native
             // selected child; the ordinary original-header observation below is
             // still the only source and inverse authority.
             let prepared = await HeldSelectionAssociation.reacquireRetiredOriginalHeaderFocus(
                 focusBaseline, runtime: runtime, restoringMixerGeometry: restoringMixerGeometry)
-            guard let handoff = prepared.handoff else { return (nil, prepared.effects) }
+            guard let handoff = prepared.handoff else {
+                sendEntryRefused?("retired_focus")
+                return (nil, prepared.effects)
+            }
             let observed = await renewSourceThroughOriginalHeader(
                 originalPair, original: original, runtime: runtime,
                 selectedHeaderRequired: selectedHeaderRequired,
@@ -1038,7 +1039,7 @@ extension AccessibilityChannel {
                 observingPeerHeaders: observingPeerHeaders,
                 observingPeerStrips: observingPeerStrips,
                 prioritizingMixerStrip: prioritizingMixerStrip,
-                recoveringRetiredFocusFrom: nil)
+                recoveringRetiredFocusFrom: nil, sendEntryRefused: sendEntryRefused)
             var effects = observed.effects
             effects.navigationPerformed = effects.navigationPerformed || prepared.effects.navigationPerformed
             effects.attempted = prepared.effects.attempted

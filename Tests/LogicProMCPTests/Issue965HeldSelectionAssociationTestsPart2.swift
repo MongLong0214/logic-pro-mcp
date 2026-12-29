@@ -1778,7 +1778,7 @@ extension Issue965HeldSelectionAssociationTests {
                         "Lost scope cannot add an inverse to the already verified forward write")
                     return
                 }
-                if delayedReceiverCensus, delayedReceiverGeometryFault != nil {
+                if let fault = delayedReceiverGeometryFault, !fault.hasPrefix("missing_") {
                     #expect(f.routingDelayedReceiverRedrawInjected,
                         "Reach both exact all-strip redraws before refusing the handoff")
                     #expect(result["saga_state"] as? String != "completed")

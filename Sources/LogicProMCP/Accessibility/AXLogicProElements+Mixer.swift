@@ -1855,6 +1855,10 @@ extension AXLogicProElements {
         }
         func isSendGroup(_ row: Int) -> Bool? { assignedSendGroupShape(walk[rows[row]].element, runtime: runtime) }
 
+        // A legacy button can own the next knob. In a list like button, button, knob, group,
+        // that would leave the last Send without one. Check the whole Send run before claiming it.
+        let buttonKnobs = kinds.indices.filter { $0 > 0 && kinds[$0] == .knob && kinds[$0 - 1] == .button }
+        let firstButton = kinds.firstIndex(of: .button) ?? kinds.count
         var isListed = true
         var row = 0
         while row < kinds.count {
@@ -1863,6 +1867,23 @@ extension AXLogicProElements {
                 let groups = run(.group, from: row), knobs = run(.knob, from: row + groups)
                 if knobs > 0 {
                     if knobs != groups { isListed = false }
+                    // In an interleaved run the second group has no button anchor for its menu.
+                    if row >= 2, row > firstButton, kinds[row - 1] == .knob, kinds[row - 2] == .group {
+                        isListed = false
+                    }
+                } else if !buttonKnobs.isEmpty {
+                    for candidate in row..<(row + groups) {
+                        guard let isSend = isSendGroup(candidate) else { return .unread }
+                        guard isSend else { continue }
+                        // Automation before the Send buttons has the same children. Only a knob
+                        // on that group's row identifies a displaced Send there.
+                        if candidate > firstButton { isListed = false; break }
+                        guard let group = frame(of: walk[rows[candidate]].element, runtime: runtime) else { return .unread }
+                        for index in buttonKnobs {
+                            guard let knob = frame(of: walk[rows[index]].element, runtime: runtime) else { return .unread }
+                            if isKnobPlace(knob, of: group) { isListed = false; break }
+                        }
+                    }
                 } else if row > 0, kinds[row - 1] == .button {
                     guard let isSend = isSendGroup(row) else { return .unread }
                     if isSend { isListed = false }

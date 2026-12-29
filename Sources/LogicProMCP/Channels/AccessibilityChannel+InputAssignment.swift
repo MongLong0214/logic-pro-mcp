@@ -7,11 +7,12 @@ extension AccessibilityChannel {
     static func renewInputWriterSource(_ pair: HeldSelectionAssociation.Pair,
         original: AXMixerStripBinding.Binding, runtime: AXLogicProElements.Runtime,
         sourceDisposition: OriginalHeaderSourceDisposition = .retiredOriginal,
-        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry? = nil
+        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry? = nil,
+        focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil
     ) async -> (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects) {
         await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false, sourceDisposition: sourceDisposition,
-            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [])
+            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [], recoveringRetiredFocusFrom: focusBaseline)
     }
 
     static func finishVerifiedInput(_ fields: [String: Any], restoring: () -> Bool?) -> ChannelResult {
@@ -163,7 +164,8 @@ extension AccessibilityChannel {
             guard direct, !OperationTraceContext.canPrepareMenu else { return nil }
             return refuseAfterRead(OperationTraceContext.menuChoiceError, "Stopped before selecting the input.")
         }
-        let mixerBefore = mixerGeometry(beforeWriteOn: original, pair: AXMixerStripBinding.outputAssociation, runtime: runtime)
+        let presentation = mixerBeforeWrite(on: original, pair: AXMixerStripBinding.outputAssociation, runtime: runtime)
+        let mixerBefore = presentation?.geometry
         let before: CheckedOutputReading
         if let ownedCreation {
             guard let checked = ownedCreation.retainedCheckedRead() else {
@@ -334,6 +336,8 @@ extension AccessibilityChannel {
             extras["verify_source"] = "ax_input_menu_checkmark"
             return finishVerifiedInput(extras, restoring: restoreInputSelection)
         }
+        // The checked read may already have replaced the strip that will receive the write.
+        let writerFocus = before.inputRenewal?.focusedOriginalHeaderBaseline(runtime: runtime) ?? presentation?.focus
         guard let pid = runtime.logicProPID(), let windows = runtime.onScreenWindowList(),
               LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0,
               checkedOutputPopupMenus(in: owner.mixer, runtime: runtime.ax)?.isEmpty == true,
@@ -512,11 +516,15 @@ extension AccessibilityChannel {
                 return uncertain(.readbackUnavailable, "The physical source retired without an original held header pair; reread before any inverse.")
             }
             let renewal: (source: OriginalHeaderSourceRenewal?, effects: SessionPopulationObservation.UIEffects)
+            let retiredFocus = writerFocus.flatMap {
+                CFEqual($0.focus, owner.strip) && CFEqual(originalFocus, owner.strip) ? $0.stillFocused(runtime: runtime) : nil
+            }
             if standalone {
-                renewal = await renewInputWriterSource(pair, original: owner, runtime: runtime, mixerBefore: mixerBefore)
+                renewal = await renewInputWriterSource(pair, original: owner, runtime: runtime,
+                    mixerBefore: mixerBefore, focusBaseline: retiredFocus)
             } else {
                 renewal = await renewSourceThroughOriginalHeader(pair, original: owner, runtime: runtime,
-                    restoringMixerGeometry: mixerBefore, observingPeerHeaders: [])
+                    restoringMixerGeometry: mixerBefore, observingPeerHeaders: [], recoveringRetiredFocusFrom: retiredFocus)
             }
             extras["ui_effects"] = uiEffects(of: renewal.effects, mixerBefore: mixerBefore)
             guard let source = renewal.source, source.permits(runtime: runtime) else {
