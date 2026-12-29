@@ -1502,6 +1502,15 @@ enum SemanticOracleFixtures {
                 """,
             readback: "{}"
         ),
+        .projectTempoMode: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","write_attempted":true,"initial":"keep",
+                "requested":"adapt","observed":"adapt","inverse":{"mode":"keep","confirmed":true}}
+                """,
+            readback: """
+                {"initial":"keep","observed":"adapt"}
+                """
+        ),
         .projectSetTempoEvent: SemanticOracleFixture(
             response: """
                 {"success":true,"verified":true,"state":"A","write_attempted":true,"initial":120,"requested":119,"observed":119,

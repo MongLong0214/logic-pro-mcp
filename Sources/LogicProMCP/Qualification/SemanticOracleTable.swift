@@ -253,6 +253,7 @@ enum SemanticOracleTable {
         .mixerSetOutputVerified,
         // #1695: standalone bounce reaches State A only when the written file's header matches.
         .projectBounce,
+        .projectTempoMode,
         .projectSetTempoEvent,
         // #1906: State A only after two Logic open/save round trips read every edited value back.
         .projectOfflineEdit,
@@ -641,6 +642,7 @@ enum SemanticOracleTable {
         midiTransformRegion,
         mixerBank,
         mixerSetOutputVerified,
+        projectTempoMode,
         projectSetTempoEvent,
         projectOfflineEdit,
     ]
@@ -1542,6 +1544,19 @@ enum SemanticOracleTable {
         ],
         independentReadbackDeferral: QualificationDeferral(code: .semanticValidatorUnavailable,
             detail: "The file reading is not compared with Logic's own display of the same project.")
+    )
+
+    static let projectTempoMode = SafeMutationOracle.oracle(
+        .projectTempoMode,
+        semantics: [
+            .valueEquals(key: "write_attempted", expected: .bool(true)),
+            .fieldsEqual(keyA: "requested", keyB: "observed"),
+            .fieldsEqual(keyA: "initial", keyB: "inverse.mode"),
+            .fieldsDiffer(keyA: "initial", keyB: "observed"),
+            .valueEquals(key: "inverse.confirmed", expected: .bool(true)),
+            .crossCheck(responseKey: "initial", readbackKey: "initial"),
+            .crossCheck(responseKey: "observed", readbackKey: "observed"),
+        ]
     )
 
     static let projectSetTempoEvent = SafeMutationOracle.oracle(

@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from recipe_runner import FIXTURE, Live
+from recipe_runner import FIXTURE, Live, wait_for
 
 
 def require(ok, detail):
@@ -154,6 +154,33 @@ def diagnostic(exc):
     return f"{frame.filename}:{frame.lineno} {exc!r}"
 
 
+MODES = {"keep": "keepProjectTempo", "adapt": "adaptProjectTempo", "automatic": "automaticProjectTempo"}
+
+
+def read_mode(it):
+    """Open our own page. Never use the server's reported setting as evidence."""
+    def pages():
+        return [w for w in it.get(it.app(), "AXWindows") or []
+                if it.L.matches((it.get(w, "AXTitle") or "").split(" - ")[-1], "projectSettingsMenuItem")]
+
+    require(owned(it, it.window()) and not pages(), "lost copy or settings left open")
+    it.press_menu(["fileMenuBar", "projectSettingsMenuItem", "smartTempoSettingsMenuItem"])
+    page, = wait_for(pages, bool, 4)
+    require((it.get(page, "AXTitle") or "").rsplit(" - ", 1)[0] in (it.copy.name, it.copy.stem),
+            "settings page for a different project")
+    try:
+        def choices():
+            return [(mode, it.get(e, "AXValue")) for e, _ in it.ax.walk(page, 12)
+                    if it.get(e, "AXRole") == "AXPopUpButton"
+                    for mode, key in MODES.items() if it.L.matches(it.get(e, "AXValue"), key)]
+        (mode, raw), = wait_for(choices, bool, 3)
+        it.note(mode=mode, popup_value=raw, page=it.get(page, "AXTitle"))
+        return mode
+    finally:
+        it.ax.perform(it.get(page, "AXCloseButton"), "AXPress")
+        require(not wait_for(pages, lambda ws: not ws, 3), "settings did not close")
+
+
 def run(it, passed, failures):
     def check(name, ok, detail):
         require(ok, f"{name} {detail}")
@@ -280,6 +307,39 @@ def run(it, passed, failures):
         # trial checks the inverse against the independently read map, including derived SMPTE.
         trial(name+"-inverse", reply["inverse"], before)
 
+    def mode_trial(target):
+        baseline = stable()
+        original = read_mode(it)
+        reading, refused = it.call("project.tempo_mode", {})
+        require(not refused and reading.get("mode") == original and reading.get("settings_closed")
+                and reading.get("write_attempted") is False, reading)
+        initial = original
+        try:
+            # Exercise a real transition even for the fixture's original mode.
+            if target == original:
+                initial = next(mode for mode in MODES if mode != target)
+                setup, failed = it.call("project.tempo_mode", dict(mode=initial, confirmed=True))
+                require(not failed and read_mode(it) == initial and stable() == baseline, setup)
+            reply, denied = it.call("project.tempo_mode", dict(mode=target, confirmed=True))
+            actual = read_mode(it)
+            require(not denied and reply.get("state") == "A" and reply.get("mode") == target == actual
+                    and reply.get("write_attempted") is True and reply.get("inverse") == dict(mode=initial, confirmed=True)
+                    and stable() == baseline, (reply, actual, baseline, read(it, window)))
+            back, failed = it.call("project.tempo_mode", reply["inverse"])
+            restored = read_mode(it)
+            it.note(point="mode-"+target, initial=initial, observed=actual, restored=restored,
+                    before=baseline, after=read(it, window))
+            require(not failed and back.get("state") == "A" and restored == initial and stable() == baseline,
+                    (back, initial, restored, read(it, window)))
+        finally:
+            if owned(it, it.window()) and read_mode(it) != original:
+                reset, failed = it.call("project.tempo_mode", dict(mode=original, confirmed=True))
+                require(not failed and read_mode(it) == original, reset)
+        check("mode-"+target, stable() == baseline, (baseline, read(it, window)))
+
+    for target in MODES:
+        attempt(["mode-"+target], lambda: mode_trial(target), baseline=stable())
+
     for size, kind in [(1, "single"), (2, "multiple")]:
         if size == 2:
             it.call("transport.goto_position", {"bar": 5})
@@ -341,14 +401,14 @@ def main():
     points = ["wrong-project", "precision", "stale-generation", "single", "single-inverse", "stale-peer",
               "multiple", "multiple-inverse", "first", "first-inverse", "single-map", "multiple-map",
               "single-settle", "multiple-settle", "single-fractional-map", "multiple-fractional-map",
-              "single-fractional-settle", "multiple-fractional-settle", "cleanup"]
+              "single-fractional-settle", "multiple-fractional-settle", "mode-keep", "mode-adapt", "mode-automatic", "cleanup"]
     passed, errors, failures = set(), [], {}
 
     def stop(*_):
         raise TimeoutError("probe time limit")
 
     signal.signal(signal.SIGALRM, stop)
-    signal.alarm(390)
+    signal.alarm(490)
     try:
         require(not it.read_logic_running() or it.osa("get count of documents") == "0", "open documents")
         shutil.copytree(FIXTURE, it.copy)

@@ -3401,6 +3401,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             return await runtime.deleteMarker(["index": String(index)])
 
         // MARK: - Project
+        case "project.tempo_mode":
+            return Self.projectTempoMode(params: params, runtime: runtime.logicRuntime, activate: runtime.activateLogicPro)
         case "project.set_tempo_event":
             guard let json = params["edit"],
                   let edit = try? JSONDecoder().decode(TempoMapAX.Edit.self, from: Data(json.utf8)),

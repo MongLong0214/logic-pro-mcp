@@ -2685,6 +2685,10 @@ RunLoop.main.run()
                                                   and r[1][0].hex() in tracks)]
         return dict(rows=rows,inventory=hashlib.sha256(repr(inventory).encode()).hexdigest())
 
+    def read_tempo_mode(self):
+        from probe_304 import read_mode
+        return read_mode(self)
+
     def read_tempo_events(self):
         from probe_304 import read
         return read(self, self.tempo_window)
@@ -3686,9 +3690,13 @@ RunLoop.main.run()
             expected = [dict(t) for t in initial]
             expected[2]["color"] = 81
             self.names.update(initial_rows=baseline, expected_rows=dict(baseline,rows=expected), color_ref=target["track_ref"])
+        if what == "tempo_mode":
+            old = self.read_tempo_mode()
+            new = "adapt" if old == "keep" else "keep"
+            self.names.update(old_mode=old, new_mode=new, initial_rows=old, expected_rows=new)
         if what == "tempo_events":
             self.prepare_tempo_event()
-        if what in ("saved_colors", "tempo_events"):
+        if what in ("saved_colors", "tempo_events", "tempo_mode"):
             self.names["saved_inverse"] = fill(r["undo"][0]["params"], self.names)
         if r.get("case") == "2set":
             self.prepare_korean()
@@ -3739,7 +3747,7 @@ RunLoop.main.run()
             raise RuntimeError("EQ preparation changed another control")
         if "eq_gain" in r["expect"] and float(level_db(before["Peak 1 Gain"][1])) != r["expect"]["eq_gain"][0]:
             raise RuntimeError("EQ gain moved before write")
-        if what in ("saved_colors", "tempo_events") and before != self.names["initial_rows"]:
+        if what in ("saved_colors", "tempo_events", "tempo_mode") and before != self.names["initial_rows"]:
             raise RuntimeError("fixture changed before write")
         if what == "stereo_volume":
             self.names["mix_before"], self.names["master_before"] = before
@@ -3827,7 +3835,7 @@ RunLoop.main.run()
             step, = r["undo"]
             inverse, denied = self.call(step["call"], fill(step["params"],self.names))
             back = not denied and inverse.get("state") == "A" and self.settle(what, lambda x:x==before) == before
-        elif what in ("saved_colors", "tempo_events"):
+        elif what in ("saved_colors", "tempo_events", "tempo_mode"):
             if (after != self.names["expected_rows"] or self.read(what) != after or view != observed
                     or self.whole() != observed):
                 return wrong, ["unproved target before inverse"], before, after
@@ -4233,7 +4241,7 @@ def recipe_fingerprints(rows, states):
             used["osc_reference"] = sha256(EQ_RECORD)
         if row["read"] == "pasted_regions":
             used["reader"] = sha256(HERE / "probe_1516.py")
-        if row["read"] in ("saved_colors","tempo_events"):
+        if row["read"] in ("saved_colors","tempo_events","tempo_mode"):
             used["reader"] = sha256(HERE / ("probe_970.py" if row["read"] == "saved_colors" else "probe_304.py"))
         if row_key(row) in fingerprints:
             raise ValueError(f"duplicate recipe {row_key(row)}")
@@ -4341,7 +4349,7 @@ def run_rows(it, rows, states, results):
             original = it.overlays()
             baseline = original
             # An organize plan needs the saved order of the tracks, which only an unchanged project has.
-            if reset or (index and (row.get("read") in ("saved_colors", "tempo_events") or op == "project.organize_plan")):
+            if reset or (index and (row.get("read") in ("saved_colors", "tempo_events", "tempo_mode") or op == "project.organize_plan")):
                 it.recover()
             if (op in OSC_ROWS) != vars(it).get("surface_on", False):
                 it.switch_surface(op in OSC_ROWS)

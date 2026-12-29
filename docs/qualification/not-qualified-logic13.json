@@ -458,6 +458,11 @@
       "detail": "The gate only probes unknown parameters. Editing an existing Tempo List event needs an independent map readback and a verified inverse."
     },
     {
+      "operation": "project.tempo_mode",
+      "reason": "unknown_param_probe_only",
+      "detail": "Changing the project tempo mode needs an independent reading after reopening Smart Tempo and a verified inverse."
+    },
+    {
       "operation": "system.clear_traces",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"

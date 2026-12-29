@@ -9,7 +9,7 @@ An operation with a row in the recipe table that the gate cannot read itself is 
 `Scripts/livekit/recipe_runner.py`, which the same qualification runs on the same binary.
 Nothing listed here is reported as qualified.
 
-Listed operations: 123
+Listed operations: 124
 
 ## By reason
 
@@ -21,7 +21,7 @@ Listed operations: 123
 | `readback_not_compared` | 21 |
 | `readback_not_independent` | 1 |
 | `semantic_validator_unavailable` | 12 |
-| `unknown_param_probe_only` | 82 |
+| `unknown_param_probe_only` | 83 |
 | `unsupported_by_contract` | 1 |
 
 ## Operations
@@ -135,6 +135,7 @@ Listed operations: 123
 | `project.save` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a saved fixture project and a host mtime readback (DESIGN 6a) |
 | `project.save_as` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the fixture builder (DESIGN 3 F2) and a host filesystem readback |
 | `project.set_tempo_event` | `unknown_param_probe_only` | The gate only probes unknown parameters. Editing an existing Tempo List event needs an independent map readback and a verified inverse. |
+| `project.tempo_mode` | `unknown_param_probe_only` | Changing the project tempo mode needs an independent reading after reopening Smart Tempo and a verified inverse. |
 | `system.dialog_respond` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; it answers whatever dialog is open, so a recipe needs a dialog the drive itself raises (#1696) |
 | `system.saga_cancel` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a running saga and its journal as the readback (DESIGN 6a) |
 | `system.saga_execute` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; the only 'probe' is the invalid_params refusal for missing params that also seeds the trace store; no saga step ever runs (DESIGN 6a) |

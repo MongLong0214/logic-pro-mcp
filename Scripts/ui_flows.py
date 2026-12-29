@@ -689,7 +689,8 @@ OutputAssignment mixer.set_output_verified native.root
 OutputRead mixer.set_send_bypass_verified before.control.bypass
 OutputRead mixer.set_send_output_verified,mixer.set_send_mode_verified slot root item
 Project project.save_as element
-DisplayMode transport.get_state beats[0].element originals[0].element popup menu checkedItem
+DisplayMode transport.get_state beats[0].element originals[0].element checkedItem
+DisplayMode transport.get_state,project.tempo_mode popup menu
 Markers nav.open_marker_list bar close main focusedWindow focusedElement original.control item window
 Tracks track.select target railNow header child mixer originalFocus saved.scrollbar scroll.scrollbar rail headers[index] trackHeaders tracksGroup window
 Tracks track.rename field editor
@@ -700,6 +701,8 @@ Transport transport.play,transport.record,transport.toggle_cycle,transport.toggl
 Transport transport.set_tempo slider digit
 Transport transport.goto_position now.sliders[i]
 TempoMapAX project.set_tempo_event boundControl
+ProjectTempoModeAX project.tempo_mode item button
+DisplayMode project.tempo_mode item.element
 VerifiedPlugins plugin.set_param_verified slider opened
 MCUChannel plugin.set_param_verified current.mixer controls[0].element close
 Transport transport.set_cycle_range s e
@@ -1017,6 +1020,8 @@ def bind_controls(rows, atlas):
     bind(r"tracks\.record_sequence", "transportRecordControl", "transportPlayControl", "regionHelpKeyword")
     bind(r"project\.save(_as)?", "savePanelWindowTitle", "saveConfirmationButton")
     bind(r"project\.(get_info|close|quit|open)", "arrangeWindowTitleSuffix")
+    bind(r"project\.tempo_mode", "projectSettingsMenuItem", "smartTempoSettingsMenuItem", "projectTempoModeLabel",
+         "keepProjectTempo", "adaptProjectTempo", "automaticProjectTempo")
     bind(r"project\.(get_tempo_map|set_tempo_event)", "tempoListNumberOfItemsLabel")
     bind(r"project\.export_(run|resume)", "exportMenuItem", "allTracksAsAudioFilesMenuItem")
     bind(r"view\..*mixer.*", "controlBar/mixerButton")
@@ -1079,6 +1084,8 @@ def observer(route):
         return "selected insert identity and parameter display values match requested settings"
     if family == "library":
         return "Browser table rows and selected path match the requested patch"
+    if route == "project.tempo_mode":
+        return "Project Tempo Mode matches after reopening Smart Tempo"
     if route == "project.set_tempo_event":
         return "requested BPM at the exact position and unchanged tempos at every other position"
     if family == "project":
