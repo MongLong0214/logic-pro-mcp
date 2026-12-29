@@ -21,7 +21,7 @@
     "cost": "Requires a disposable project and live AX access. Allow a few minutes."
   },
   "depends": [
-    "Sources/LogicProMCP/MIDI/MIDITrackExportPanel.swift:MIDITrackExportPanel.locationMatches"
+    "Sources/LogicProMCP/MIDI/MIDITrackExportPanel.swift:MIDITrackExportPanel.shownFolder"
   ],
   "evidence": [
     "evidence/2026-12-24-midi-save-location.trace.json"
