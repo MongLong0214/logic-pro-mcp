@@ -29,7 +29,7 @@ extension AccessibilityChannel {
         guard let states = readChannelStrips(from: strips, runtime: runtime, stoppingWhen: { false }) else {
             return .error(mixerChildrenUnreadMessage)
         }
-        return encodeResult(states)
+        return encodeResult(states.map(\.withRowLevels))
     }
 
     @TaskLocal static var pollMixerOwner: RailDocument?
@@ -253,8 +253,17 @@ extension AccessibilityChannel {
                         // #291: occupancy per send slot, from the send-level knob beside an assigned send's
                         // group. `nil` stays nil — an absent key is "nobody could look", never "no sends".
                         var controls: [AXLogicProElements.AssignedSendMenuControl] = []
+                        var runs: [(ordinals: [Int], knobs: [AXUIElement])] = []
                         state.sendEvidence = sendEvidence(of: strip, runtime: runtime.ax,
-                            observingAssignedGroup: { controls.append($0) })
+                            observingAssignedGroup: { controls.append($0) }, observingClusteredKnobs: { runs.append(($0, $1)) })
+                        for run in runs {
+                            let rows = AXLogicProElements.sendKnobsByRow(ordinals: run.ordinals, knobs: run.knobs,
+                                                                         controls: controls, runtime: runtime.ax) ?? [:]
+                            for (ordinal, knob) in rows {
+                                state.sendRowLevels[ordinal] = AXLogicProElements.occupiedSendSlot(
+                                    ordinal: ordinal, knob: knob, runtime: runtime.ax)
+                            }
+                        }
                         state.assignedSendControls = controls
                         state.sendSlots = state.sendEvidence?.slots
                     }
@@ -373,7 +382,7 @@ extension AccessibilityChannel {
         readPluginChain(of: strip, into: &state, runtime: runtime)
         readOutputDestination(of: strip, into: &state, runtime: runtime)
         readInputSource(of: strip, into: &state, runtime: runtime)
-        state.sendSlots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime.ax)
+        state.sendSlots = AXLogicProElements.sendLevelCensus(in: strip, runtime: runtime.ax)?.slots
         return encodeResult(state)
     }
 

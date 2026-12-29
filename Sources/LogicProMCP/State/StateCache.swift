@@ -1099,7 +1099,7 @@ actor StateCache {
     func updateChannelStrips(_ strips: [ChannelStripState]) {
         let equal = channelStrips.count == strips.count && zip(channelStrips, strips).allSatisfy { a, b in
             guard a.volumeReadback == b.volumeReadback, a.panReadback == b.panReadback,
-                  a.sendEvidence == b.sendEvidence, a.pluginsFullyObserved == b.pluginsFullyObserved,
+                  a.sendEvidence == b.sendEvidence, a.sendRowLevels == b.sendRowLevels, a.pluginsFullyObserved == b.pluginsFullyObserved,
                   a.physicalBinding.map({ owner in b.physicalBinding?.matches(owner) == true }) ?? (b.physicalBinding == nil),
                   a.assignedSendControls.count == b.assignedSendControls.count,
                   zip(a.assignedSendControls, b.assignedSendControls).allSatisfy({ $0.matches($1) }),

@@ -114,6 +114,61 @@ import Testing
         #expect(cluster.1.count == own.count && zip(cluster.1, own).allSatisfy { CFEqual($0, $1) })
     }
 
+    /// 13.0.1, 2026-12-29: with several Sends on a strip `set_send_level_verified` refused every one of them.
+    @Test("the level census gives every Send the level on its own row", arguments: [
+        ["a", "e", "3", "2", "1", "k3", "k2", "k1"],
+        ["a", "e", "3", "2", "1", "k1", "k2", "k3"],
+        ["a", "e", "3", "e", "1", "k3", "k1"],
+        ["k2", "k1", "a", "e", "2", "1"],
+        ["a", "e", "1", "k1"],
+    ])
+    func levelsByRow(layout: [String]) throws {
+        let strip = Strip(layout)
+        let read = try #require(AXLogicProElements.sendLevelCensus(in: strip.strip, runtime: strip.builder.makeAXRuntime()))
+        let slots = layout.filter { $0 == "e" || Int($0) != nil }
+        #expect(read.slots.map(\.levelRaw) == slots.map { Double($0).map { $0 * 100 } })
+        #expect(read.slots.map(\.levelDescription) == slots.map { $0 == "e" ? nil : "-\($0).0" })
+        #expect(read.knobs.count == slots.filter { $0 != "e" }.count)
+        for (ordinal, bus) in slots.enumerated() where bus != "e" {
+            #expect(CFEqual(try #require(read.knobs[ordinal]), try #require(strip.parts["k" + bus])))
+        }
+        #expect(strip.builder.setCalls.isEmpty && strip.builder.actionCalls.isEmpty)
+    }
+
+    @Test("a knob on no row, or two on one, leave the listed Sends without levels", arguments: [
+        "group_unframed", "knob_unframed", "between_rows", "same_row", "row_moves",
+    ])
+    func listedLevelsStayUnknown(fault: String) throws {
+        let strip = Strip(["a", "e", "3", "1", "k3", "k1"])
+        nonisolated(unsafe) let group = try #require(strip.parts["3"]), knob = try #require(strip.parts["k3"])
+        var runtime = strip.builder.makeAXRuntime()
+        switch fault {
+        case "group_unframed": strip.builder.setAttribute(group, kAXSizeAttribute as String, "unread")
+        case "knob_unframed": strip.builder.setAttribute(knob, kAXPositionAttribute as String, "unread")
+        case "between_rows": strip.place(knob, CGRect(x: 545, y: 608, width: 18, height: 18))
+        case "same_row": strip.place(knob, CGRect(x: 545, y: 598, width: 18, height: 18))
+        default:
+            let moves = Counter()
+            runtime = strip.builder.makeAXRuntime(attributeValueHandler: { element, attribute in
+                guard CFEqual(element, group), attribute == kAXPositionAttribute as String, moves.next() > 1 else { return nil }
+                var point = CGPoint(x: 497, y: 596)
+                return .some(AXValueCreate(.cgPoint, &point)!)
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        }
+        let read = try #require(AXLogicProElements.sendLevelCensus(in: strip.strip, runtime: runtime))
+        #expect(read.slots.count == 3 && read.slots.allSatisfy { $0.levelRaw == nil && $0.levelDescription == nil })
+        #expect(read.knobs.isEmpty)
+    }
+
+    @Test("a strip publishes the row levels, and its own slots stay as they are compared")
+    func publishedLevels() {
+        var strip = ChannelStripState(trackIndex: 0)
+        strip.sendSlots = [.init(ordinal: 0, state: .observedEmpty), .init(ordinal: 1, state: .occupiedUnknownDestination)]
+        strip.sendRowLevels = [1: .init(ordinal: 1, state: .occupiedUnknownDestination, levelRaw: 5, levelDescription: "-12.0")]
+        #expect(strip.withRowLevels.sendSlots?.map(\.levelDB) == [nil, "-12.0"])
+        #expect(strip.sendSlots?.allSatisfy { $0.levelRaw == nil } == true)
+    }
+
     @Test("a displaced list that the rows do not settle is unknown, never a neighbour's knob", arguments: [
         "no_frames", "group_unframed", "knob_unframed", "between_rows", "same_row", "knob_missing", "group_missing", "row_moves", "knob_unread",
     ])
