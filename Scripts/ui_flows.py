@@ -739,7 +739,8 @@ Plugins plugin.insert targetSlot.element acquired leaf edit entry
 Project project.new fileItem newItem chooseButton
 Project project.open held button fields[0] goToFolder item
 Project project.save_as filenameField saveButton
-Quantize edit.quantize menu control target.value item button
+Quantize edit.quantize,edit.region_tempo menu control target.value item button
+RegionTempo edit.region_tempo state.button target.group
 RegionCreate region.create held.element menu item
 RegionRename region.rename editor focused
 RegionRender edit.bounce_in_place child button target menu
@@ -1012,6 +1013,8 @@ def bind_controls(rows, atlas):
     bind(r"nav\.delete_marker", "markerListDeleteMenuItem")
     bind(r"nav\..*zoom.*", "verticalZoomSlider", "horizontalZoomSlider")
     bind(r"edit\.move_to_focused_track", "toFocusedTrackMenuItem")
+    bind(r"edit\.region_tempo", "regionGeneral", "regionMore", "regionFlex", "regionSmartTempo",
+         "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed")
     bind(r"edit\.quantize", "quantizeModePopupValue")
     bind(r"edit\.normalize", "tracksFunctionsControl", "normalizeRegionGainMenuItem")
     bind(r"edit\.toggle_step_input", "showStepInputKeyboardMenuItem")
@@ -1084,6 +1087,8 @@ def observer(route):
         return "selected insert identity and parameter display values match requested settings"
     if family == "library":
         return "Browser table rows and selected path match the requested patch"
+    if route == "edit.region_tempo":
+        return "Flex and Smart Tempo read back on the same selected audio region"
     if route == "project.tempo_mode":
         return "Project Tempo Mode matches after reopening Smart Tempo"
     if route == "project.set_tempo_event":

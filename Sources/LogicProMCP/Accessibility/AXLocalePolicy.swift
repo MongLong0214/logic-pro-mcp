@@ -631,6 +631,78 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettingsSmartTempo.strings/en/100213.title#value"
     )
 
+    static let regionGeneral = LabelSet(
+        canonical: "General",
+        variants: ["Allgemein", "Général", "Generali", "一般", "일반", "Geral", "通用"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/General#value"
+    )
+
+    static let regionMore = LabelSet(
+        canonical: "More",
+        variants: ["Mehr", "Más", "Plus", "Altro", "その他", "더 보기", "Mais", "更多"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/More#value"
+    )
+
+    static let regionFlex = LabelSet(
+        canonical: "Flex",
+        variants: [],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Flex#value"
+    )
+
+    static let regionSmartTempo = LabelSet(
+        canonical: "Smart Tempo",
+        variants: ["Tempo inteligente", "Ritmo smart", "スマートテンポ", "스마트 템포", "Andamento Inteligente", "智能速度", "智慧拍速"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Smart%20Tempo#value"
+    )
+
+    static let regionExpanded = LabelSet(
+        canonical: "Expanded",
+        variants: ["Erweitert", "Ampliado", "Développé", "Espansa", "展開済み", "확장됨", "Expandida", "已展开", "已展開"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Expanded#value"
+    )
+
+    static let regionCollapsed = LabelSet(
+        canonical: "Collapsed",
+        variants: ["Reduziert", "Contraído", "Condensé", "Contratto", "非表示", "축소됨", "Contraída", "已折叠", "已收合"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Collapsed#value"
+    )
+
+    static let regionTempoOff = LabelSet(
+        canonical: "Off",
+        variants: ["Aus", "Desactivado", "Désactivé", "Non attivo", "オフ", "끔", "Desativado", "关", "關閉"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Off#value"
+    )
+
+    static let regionTempoOn = LabelSet(
+        canonical: "On",
+        variants: ["Ein", "Sí", "Activé", "Attivo", "オン", "켬", "Ativado", "开", "開啟"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/On#value"
+    )
+
+    static let regionAlignBars = LabelSet(
+        canonical: "On + Align Bars",
+        variants: ["Ein + Takte ausrichten", "Activado + Alinear compases", "Activé + Aligner les mesures", "Attivo + Allinea misure", "オン＋小節を揃える", "켬 + 마디 정렬", "Ativado + Alinhar Compassos", "开 + 匹配小节", "開啟 + 對齊小節"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/On%20%2B%20Align%20Bars#value"
+    )
+
+    static let regionAlignBeats = LabelSet(
+        canonical: "On + Align Bars and Beats",
+        variants: ["Ein + Takte und Beats ausrichten", "Activado + Alinear compases y tiempos", "Activé + Aligner les mesures et les temps", "Attivo + Allinea misure e battiti", "オン＋小節とビートを揃える", "켬 + 마디 및 비트 정렬", "Ativado + Alinhar Compassos e Batidas", "开 + 匹配小节和节拍", "開啟 + 對齊小節和節拍"],
+        rationale: "Region inspector General section and Smart Tempo choices (#304).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/On%20%2B%20Align%20Bars%20and%20Beats#value"
+    )
+
+    static let regionTempoEntries = [regionTempoOff, regionTempoOn, regionAlignBars, regionAlignBeats]
+
     static let keepProjectTempo = LabelSet(
         canonical: "Keep Project Tempo",
         variants: ["프로젝트 템포 유지", "プロジェクトテンポを保持", "Projekttempo beibehalten", "Conservar tempo del proyecto", "Garder le tempo du projet", "Mantieni il ritmo del progetto", "Manter Andamento do Projeto", "保留项目速度", "保留計畫案拍速"],
@@ -4850,6 +4922,16 @@ enum AXLocalePolicy {
         projectSettingsMenuItem,
         smartTempoSettingsMenuItem,
         projectTempoModeLabel,
+        regionGeneral,
+        regionMore,
+        regionFlex,
+        regionSmartTempo,
+        regionExpanded,
+        regionCollapsed,
+        regionTempoOff,
+        regionTempoOn,
+        regionAlignBars,
+        regionAlignBeats,
         keepProjectTempo,
         adaptProjectTempo,
         automaticProjectTempo,

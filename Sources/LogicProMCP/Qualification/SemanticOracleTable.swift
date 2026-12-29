@@ -504,6 +504,8 @@ enum SemanticOracleTable {
         .editJoin:
             "AX route [.accessibility] (one press of Logic's Edit menu item); it can answer State A from its "
             + "own readback, but no independent semantic oracle checks that readback yet",
+        .editRegionTempo:
+            "semantic oracle pending — the independent Region inspector read and inverse need a live audio fixture (#304)",
         .editQuantize:
             "send-only — routes [.midiKeyCommands, .cgEvent] (blind CC key command / Q "
             + "keystroke); the dispatcher maps its unverified State B to isError, and neither "

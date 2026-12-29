@@ -538,7 +538,7 @@ enum WorkflowSkillCatalog {
         ],
         "logic_edit": [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all",
-            "split", "join", "quantize", "bounce_in_place", "normalize",
+            "split", "join", "quantize", "region_tempo", "bounce_in_place", "normalize",
             "duplicate", "toggle_step_input", "move_to_playhead", "rename_region", "create_region", "write_chord", "read_chords",
         ],
         "logic_navigate": [

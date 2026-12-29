@@ -1136,6 +1136,8 @@ private func operationTraceCoverageParams(
             // write, so the trace census must clear it.
             OperationRegistry.corroborationParam: .string(operationTraceCoverageTrackName),
         ]
+    case .editRegionTempo:
+        return ["flex": .bool(false), "confirmed": .bool(true)]
     case .editQuantize:
         return ["value": .string("1/16")]
     case .editRenameRegion:

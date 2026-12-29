@@ -214,6 +214,7 @@ struct OperationCatalogTests {
         .pluginsInsertVerified: [
             "insert", "mode", "plugin", "plugin_id", "plugin_name", "project_expected_path", "slot",
         ],
+        .editRegionTempo: ["confirmed", "flex", "smart_tempo"],
         .editQuantize: ["grid", "value"],
         .editRenameRegion: ["current_name", "name", "replace_existing", "start_bar", "track"],
         .editCreateRegion: ["name", "start_bar", "track", "track_name"],

@@ -714,6 +714,7 @@ struct OperationRegistryTests {
         ("edit.select_all", "select_all", .defaultInstall, .none),
         ("edit.split", "split", .defaultInstall, .none),
         ("edit.join", "join", .defaultInstall, .none),
+        ("edit.region_tempo", "region_tempo", .defaultInstall, .readbackRequired),
         ("edit.quantize", "quantize", .defaultInstall, .none),
         ("edit.bounce_in_place", "bounce_in_place", .defaultInstall, .none),
         ("edit.normalize", "normalize", .defaultInstall, .none),

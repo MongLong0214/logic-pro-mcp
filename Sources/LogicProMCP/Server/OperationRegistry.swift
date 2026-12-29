@@ -86,6 +86,7 @@ enum OperationID: String, CaseIterable, Codable, Sendable, Hashable {
     case editSelectAll = "edit.select_all"
     case editSplit = "edit.split"
     case editJoin = "edit.join"
+    case editRegionTempo = "edit.region_tempo"
     case editQuantize = "edit.quantize"
     case editBounceInPlace = "edit.bounce_in_place"
     case editNormalize = "edit.normalize"
@@ -382,7 +383,7 @@ enum OperationRegistry {
         ],
         ToolID.logicEdit.rawValue: [
             "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
-            "edit.select_all", "edit.split", "edit.join", "edit.quantize",
+            "edit.select_all", "edit.split", "edit.join", "edit.quantize", "edit.region_tempo",
             "edit.bounce_in_place", "edit.normalize", "edit.duplicate", "edit.toggle_step_input",
             "edit.move_to_playhead", "edit.rename_region", "edit.create_region", "edit.write_chord", "edit.read_chords",
         ],
@@ -453,7 +454,7 @@ enum OperationRegistry {
         ],
         ToolID.logicEdit.rawValue: [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all", "split", "join",
-            "quantize", "bounce_in_place", "normalize", "duplicate", "toggle_step_input",
+            "quantize", "region_tempo", "bounce_in_place", "normalize", "duplicate", "toggle_step_input",
             "move_to_playhead", "rename_region", "create_region", "write_chord", "read_chords",
         ],
         ToolID.logicProject.rawValue: [
@@ -944,6 +945,7 @@ enum OperationRegistry {
         (.editSelectAll, "select_all", .defaultInstall, .none, []),
         (.editSplit, "split", .defaultInstall, .none, []),
         (.editJoin, "join", .defaultInstall, .none, []),
+        (.editRegionTempo, "region_tempo", .defaultInstall, .readbackRequired, ["confirmed", "flex", "smart_tempo"]),
         (.editQuantize, "quantize", .defaultInstall, .none, ["grid", "value"]),
         (.editBounceInPlace, "bounce_in_place", .defaultInstall, .none, []),
         (.editNormalize, "normalize", .defaultInstall, .none, []),

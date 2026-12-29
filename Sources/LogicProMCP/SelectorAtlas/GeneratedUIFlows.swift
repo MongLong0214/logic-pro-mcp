@@ -410,6 +410,9 @@ extension UIFlow {
         "edit.move_to_focused_track": [
             "Accessibility"
         ],
+        "edit.region_tempo": [
+            "Accessibility"
+        ],
         "edit.quantize": [
             "Accessibility"
         ],

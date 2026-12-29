@@ -6688,7 +6688,7 @@ extension AccessibilityChannel {
         static func covers(_ operation: String) -> Bool {
             (operation.hasPrefix("mixer.") && operation.hasSuffix("_verified"))
                 || (operation.hasPrefix("plugin.") && operation != "plugin.get_inventory")
-                || ["edit.quantize", "chord.write", "region.create", "nav.delete_marker",
+                || ["edit.quantize", "edit.region_tempo", "chord.write", "region.create", "nav.delete_marker",
                     "edit.normalize", "edit.bounce_in_place", "track.duplicate", "track.delete",
                     "track.stack", "track.sort_verified", "midi.import_file",
                     "edit.undo", "edit.redo", "edit.cut", "edit.copy", "edit.paste", "edit.delete",
@@ -6751,7 +6751,7 @@ extension AccessibilityChannel {
             }
             guard let initial = count(), initial > 0 else { return result }
             let payload = decodedJSONObject(result.message)
-            let quantize = payload?["operation"] as? String == "edit.quantize"
+            let quantize = ["edit.quantize", "edit.region_tempo"].contains(payload?["operation"] as? String ?? "")
             let number = payload?["quantize_popup_window"] as? Int
             // Quantize already attempted AXCancel on its retained menu. A later
             // user popup must never inherit the earlier empty-window baseline.
@@ -6773,6 +6773,7 @@ extension AccessibilityChannel {
             }
             let remaining = count()
             var fields: [String: Any] = decodedJSONObject(result.message) ?? ["detail": result.message]
+            if fields["operation"] as? String == "edit.region_tempo" { fields["popup_closed"] = remaining == 0 }
             fields["popup_cleanup_action"] = action
             fields["popup_menu_initial_window_count"] = initial
             fields["popup_menu_state"] = remaining == 0 ? "dismissed" : remaining == nil ? "window_count_unavailable" : "could_not_be_dismissed"

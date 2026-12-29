@@ -388,6 +388,181 @@ def run(it, passed, failures):
                 lambda: timing(kind+"-fractional-settle", before, higher, fractional, bool(resource), -3))
 
 
+def select_region(it, region):
+    require(owned(it, it.tracks) and it.front() == it.L.LOGIC_BUNDLE, "lost Tracks")
+    regions = it.regions(it.tracks)
+    require(region in regions, "region replaced")
+    for selected in (False, True):
+        for item in regions:
+            if (item == region) == selected and bool(it.get(item, "AXSelected")) != selected:
+                it.ax.set(item, "AXSelected", selected)
+    time.sleep(.5)
+    flags = [it.get(item, "AXSelected") for item in it.regions(it.tracks)]
+    require(flags == [item == region for item in regions], ("selection", flags))
+
+
+def midi_refusal(it):
+    from probe_305 import foreground_tracks
+    it.tracks = it.window()
+    foreground_tracks(it, it.tracks)
+    midi = next(e for e in it.regions() if it.L.matches(it.get(e, "AXHelp"), "regionKindMidi"))
+    select_region(it, midi)
+    before = it.read_regions()
+    reply, failed = it.call("edit.region_tempo", dict(flex=True, confirmed=True))
+    require(failed and reply.get("write_attempted") is False and it.read_regions() == before
+            and it.get(midi, "AXSelected") and not it.popup_windows(), reply)
+
+
+def region_trials(it, points, passed, failures):
+    from probe_305 import foreground_tracks
+    it.tracks = it.window()
+    foreground_tracks(it, it.tracks)
+    audio = [e for e in it.regions() if it.L.matches(it.get(e, "AXHelp"), "regionKindAudio")]
+    target, = [e for e in audio if it.get(e, "AXDescription") == "v030-tone2"]
+    peer = next(e for e in audio if e != target)
+    select_region(it, target)
+    if not it.inside(9, "AXGroup", "mixerInspectorContext"):
+        it.ax.perform(it.pane("inspector"), "AXPress")
+        time.sleep(.6)
+
+    def rows():
+        pane = it.inside(9, "AXGroup", "mixerInspectorContext")
+        nodes = [(e, it.get(e, "AXRole"), it.get(e, "AXDescription")) for e, _ in it.ax.walk(pane, 15)]
+        names = {s.casefold() for s in it.L.label("regionHelpKeyword")[1]}
+        start = next(i for i, (_, role, text) in enumerate(nodes)
+                     if role == "AXButton" and (text or "").casefold() in names)
+        end = next((i for i, (_, role, text) in enumerate(nodes) if i > start and role == "AXButton"
+                    and it.L.matches(text, "quantizeModePopupValue")), start + 1)
+        return nodes[start:end]
+
+    def control(key, role="AXButton"):
+        if key == "regionHelpKeyword":
+            return rows()[0][0]
+        item, = [e for e, kind, text in rows() if kind == role and it.L.matches(text, key)]
+        return item
+
+    def expanded(key):
+        if key == "regionHelpKeyword":
+            return any(role == "AXButton" and it.L.matches(text, "regionGeneral") for _, role, text in rows())
+        state = it.get(control(key), "AXValue")
+        require(any(it.L.matches(state, k) for k in ("regionExpanded", "regionCollapsed")), (key, state))
+        return it.L.matches(state, "regionExpanded")
+
+    def unfold(key, wanted):
+        if expanded(key) != wanted:
+            require(owned(it, it.tracks) and not it.popup_windows(), "lost inspector")
+            it.ax.perform(control(key), "AXPress")
+            time.sleep(.5)
+            require(expanded(key) == wanted, key)
+
+    def read_settings(region=target):
+        require([e for e in it.regions(it.tracks) if it.get(e, "AXSelected")] == [region],
+                "inspection target changed")
+        box = it.get(control("regionFlex", "AXCheckBox"), "AXValue")
+        title = it.get(control("regionSmartTempo"), "AXValue")
+        require(box in (0, 1) and title, (box, title))
+        return dict(flex=bool(box), smart_tempo=title)
+
+    def check(name, fn):
+        try:
+            fn()
+            passed.add(name)
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            failures[name] = diagnostic(exc)
+
+    unfold("regionHelpKeyword", True)
+    unfold("regionGeneral", True)
+    unfold("regionMore", True)
+    baseline = read_settings()
+    select_region(it, peer)
+    other = read_settings(peer)
+    select_region(it, target)
+    peer_changes = []
+
+    def compare_peer():
+        select_region(it, peer)
+        try:
+            seen = read_settings(peer)
+            if seen != other:
+                peer_changes.append(seen)
+            require(not peer_changes, peer_changes)
+        finally:
+            select_region(it, target)
+
+    def reading():
+        unfold("regionMore", False)
+        unfold("regionGeneral", False)
+        try:
+            reply, failed = it.call("edit.region_tempo")
+            require(not expanded("regionGeneral"), reply)
+            unfold("regionGeneral", True)
+            require(not expanded("regionMore"), reply)
+            unfold("regionMore", True)
+            require(not failed and reply.get("write_attempted") is False and read_settings() == baseline
+                    and all(reply.get(k) == v for k, v in baseline.items()), reply)
+        finally:
+            unfold("regionGeneral", True)
+            unfold("regionMore", True)
+
+    def change(key, value):
+        before = read_settings()
+        reply, failed = it.call("edit.region_tempo", {key: value, "confirmed": True})
+        require(not it.popup_windows(), "popup still open")
+        actual = read_settings()
+        it.note(requested=value, before=before, observed=actual)
+        require(not failed and reply.get("state") == "A" and actual[key] == value == reply.get(key)
+                and reply.get("write_attempted") == (before[key] != value)
+                and reply.get("inverse") == {key: before[key], "confirmed": True}
+                and (key == "flex" or reply.get("popup_closed") is True), (reply, actual))
+        compare_peer()
+        return reply["inverse"]
+
+    def flex_trial(value):
+        if read_settings()["flex"] == value:
+            change("flex", not value)
+        change("flex", value)
+
+    check("region-read", reading)
+    check("flex-off", lambda: flex_trial(False))
+    check("flex-on", lambda: flex_trial(True))
+    entries = []
+
+    def discover():
+        # A deliberately unknown title asks the production menu owner to
+        # enumerate and cancel. Never leave a second, probe-owned popup.
+        before = read_settings()
+        reply, refused = it.call("edit.region_tempo", dict(smart_tempo="__measure_304__", confirmed=True))
+        print("Smart Tempo entries", json.dumps(reply.get("entries"), ensure_ascii=False), flush=True)
+        require(refused and reply.get("write_attempted") is False and reply.get("popup_closed") is True
+                and not it.popup_windows() and read_settings() == before, reply)
+        entries.extend(reply.get("entries", []))
+        require(len(set(entries)) == len(entries) > 1 and before["smart_tempo"] in entries, reply)
+
+    check("smart-tempo-menu", discover)
+
+    def trial(title):
+        original = read_settings()
+        try:
+            if original["smart_tempo"] == title:
+                change("smart_tempo", next(e for e in entries if e != title))
+            inverse = change("smart_tempo", title)
+            change("smart_tempo", inverse["smart_tempo"])
+        finally:
+            if read_settings()["smart_tempo"] != original["smart_tempo"]:
+                change("smart_tempo", original["smart_tempo"])
+            require(read_settings() == original, read_settings())
+
+    for index, title in enumerate(entries):
+        name = f"smart-tempo-{index+1}-{title}"
+        points.insert(-2, name)
+        check(name, lambda: trial(title))
+    if read_settings()["flex"] != baseline["flex"]:
+        change("flex", baseline["flex"])
+    check("second-audio", compare_peer)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True, type=Path)
@@ -401,7 +576,8 @@ def main():
     points = ["wrong-project", "precision", "stale-generation", "single", "single-inverse", "stale-peer",
               "multiple", "multiple-inverse", "first", "first-inverse", "single-map", "multiple-map",
               "single-settle", "multiple-settle", "single-fractional-map", "multiple-fractional-map",
-              "single-fractional-settle", "multiple-fractional-settle", "mode-keep", "mode-adapt", "mode-automatic", "cleanup"]
+              "single-fractional-settle", "multiple-fractional-settle", "mode-keep", "mode-adapt", "mode-automatic",
+              "midi-refused", "region-read", "flex-off", "flex-on", "smart-tempo-menu", "second-audio", "cleanup"]
     passed, errors, failures = set(), [], {}
 
     def stop(*_):
@@ -419,7 +595,37 @@ def main():
         (out / "run.json").write_text(json.dumps(dict(locale=it.locale(), binary=str(args.binary),
             sha256=hashlib.sha256(args.binary.read_bytes()).hexdigest(), fixture=str(FIXTURE))))
         it.start()
-        run(it, passed, failures)
+        try:
+            midi_refusal(it)
+            passed.add("midi-refused")
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            failures["midi-refused"] = diagnostic(exc)
+        try:
+            run(it, passed, failures)
+        except TimeoutError:
+            raise
+        except Exception as exc:
+            errors.append(diagnostic(exc))
+        require(it.osa("get path of every document").rstrip("/") == str(it.copy), "lost ownership")
+        it.osa(f'close (every document whose path is {json.dumps(str(it.copy))}) saving no')
+        time.sleep(2)
+        require(it.read_document_count() == 0, "copy still open")
+        shutil.rmtree(it.copy)
+        from probe_305 import audio_source
+        from measure_304_modes import audio_fixture
+        fixture = audio_fixture()
+        audio_source(fixture)
+        require(fixture not in (out, *out.parents), "output inside audio fixture")
+        it.copy = out / "Region304.logicx"
+        it.pinned_document = str(it.copy)
+        shutil.copytree(fixture, it.copy)
+        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=30)
+        it.bring(it.L.LOGIC_BUNDLE)
+        it.ready()
+        require(it.read_document_count() == 1 and owned(it, it.window()), "audio fixture ownership")
+        region_trials(it, points, passed, failures)
     except Exception as exc:
         errors.append(diagnostic(exc))
         if it.server and not isinstance(exc, TimeoutError):

@@ -463,13 +463,17 @@ class Measure(Live):
                 signal.alarm(0)
 
 
+def audio_fixture():
+    default = Path.home() / ".hermes/cache/logic-cto/train-e-live/fixture/FlexPitch.logicx"
+    return Path(os.environ.get("FLEX_305_FIXTURE", default)).resolve()
+
+
 def main(measure=Measure):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    default = Path.home() / ".hermes/cache/logic-cto/train-e-live/fixture/FlexPitch.logicx"
-    audio = Path(os.environ.get("FLEX_305_FIXTURE", default)).resolve()
+    audio = audio_fixture()
     out = args.out.resolve()
     require(all(p not in (out, *out.parents) for p in (audio, FIXTURE.resolve())), "output inside fixture")
     out.mkdir(parents=True, exist_ok=True)

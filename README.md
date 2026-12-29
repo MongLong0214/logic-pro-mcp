@@ -215,7 +215,7 @@ Ten tools, each taking `{command, params}`. The operation names come from `Opera
 | `logic_mixer` | 20 | volume, pan, master volume, plug-in insert/remove/parameter, verified output, input-bus and Send routing |
 | `logic_plugins` | 12 | verified inventory, host parameter manifest, verified parameter read/write, insert bypass, Channel EQ, parameter-change planning |
 | `logic_midi` | 21 | notes, chords, CC, program change, pitch bend, aftertouch, SysEx, MMC, sequence playback, file import, track export, note reads, virtual ports |
-| `logic_edit` | 19 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, bounce in place, normalize, duplicate, region rename |
+| `logic_edit` | 20 | undo, redo, cut, copy, paste, delete, select all, split, join, quantize, region tempo, bounce in place, normalize, duplicate, region rename |
 | `logic_navigate` | 9 | go to bar or marker, marker capture/create/rename/delete, zoom, view toggle |
 | `logic_project` | 23 | new, open, save, save as, close, launch, quit, regions, session inspection and repair, audit, cleanup, guarded export plan/run/resume |
 | `logic_audio` | 5 | read-only audio-file analysis, spectrum, EQ recommendation, spectrum comparison |
@@ -225,7 +225,7 @@ Resources and templates are listed in [docs/API.md](docs/API.md) (all 10 tools, 
 
 ### Live qualification on Logic Pro 13.0.1
 
-The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0.1 (build 7801.111.1), 124 of the 165 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
+The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0.1 (build 7801.111.1), 125 of the 166 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
 
 The native gate and recipe runner check the 41 operations outside the list. Qualification requires passing evidence for the binary under test. New recipe promotions require matching evidence from all ten languages on the same binary and fixture. A parser refusal alone earns no credit. Evidence from earlier Logic versions does not carry over to 13.0.1.
 
