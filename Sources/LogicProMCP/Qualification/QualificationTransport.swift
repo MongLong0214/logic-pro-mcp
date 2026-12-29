@@ -1833,7 +1833,7 @@ struct QualificationTransport: Sendable {
             // decided here; `probeParams` has handed `systemGetTrace` a seeded `trace_id` since
             // this file was written.
             //
-            // The seed is a REFUSED saga (`feature_disabled`), so no step ever executes and nothing
+            // The seed is a REFUSED saga (`empty_plan`), so no step ever executes and nothing
             // is mutated -- but the journal still records the outcome, which is what
             // `saga_status` reads. A zero-write seed.
             _ = try? sagaSeed(session, id: 9)

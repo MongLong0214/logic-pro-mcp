@@ -998,7 +998,7 @@ class Live:
         import queue, threading
         # Sagas are off unless the operator asks for them; their rows prove them switched on.
         versioned = {"LOGIC_MCP_ADR006_VERSIONED_CACHE": "1"} if vars(self).get("measure_refresh") else {}
-        self.server = subprocess.Popen([self.binary], env={**os.environ, **versioned, "LOGIC_MCP_ADR003_STRICT_PARAMS": "1", "LOGIC_MCP_ADR004_MUTATION_SAGA": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.server = subprocess.Popen([self.binary], env={**os.environ, **versioned, "LOGIC_MCP_ADR003_STRICT_PARAMS": "1"}, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                        cwd=getattr(self, "server_directory", None),
                                        stderr=open(self.out / "server.stderr", "a"), text=True, bufsize=1)
         self.lines = queue.Queue()

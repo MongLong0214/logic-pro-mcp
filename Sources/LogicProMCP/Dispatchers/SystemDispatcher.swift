@@ -653,7 +653,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             Selected Compressor Saga: exactly threshold and limiter_on on one occupied ins_ref; \
             step params are {param,unit,value,expected_before}, inverse value_parameter is value. \
             Preflight returns plan_hash; execute additionally requires confirmed_plan_hash for the selected subsets. \
-            Threshold is raw 0..100 percent and limiter_on is literal boolean; ADR004 opt-in is required. \
+            Threshold is raw 0..100 percent and limiter_on is literal boolean. \
             Selected Channel EQ Saga: exactly two plugins.set_eq_band_verified steps on one occupied EQ ins_ref, \
             band "Peak 1", parameter "frequency"/"gain", units Hz/dB. Params are \
             {band,parameter,unit,value,expected_before,recommendation}; expected_before is actual raw_ax_value. \
@@ -3107,7 +3107,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                   saga_execute      -> { steps: [step], idempotency_key: String, confirmed_plan_hash?: String } — Execute ordered steps with evidence and compensation
                                       Selected Compressor subset: threshold + limiter_on, same occupied ins_ref,
                                       params {param,unit,value,expected_before}; preflight plan_hash must be explicitly confirmed.
-                                      Raw threshold 0..100 percent; limiter_on literal boolean. Existing ADR004 opt-in required.
+                                      Raw threshold 0..100 percent; limiter_on literal boolean.
                                       Selected EQ subset: two plugins.set_eq_band_verified steps on one occupied EQ ins_ref,
                                       band "Peak 1", parameter "frequency"/"gain", units Hz/dB; params
                                       {band,parameter,unit,value,expected_before,recommendation}. expected_before is raw_ax_value.

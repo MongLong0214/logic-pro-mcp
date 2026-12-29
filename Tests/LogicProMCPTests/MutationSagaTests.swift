@@ -895,7 +895,7 @@ struct MutationSagaTests {
     }
 
     @Test
-    func testIdempotencyAndDefaultOff() async {
+    func testIdempotencyAndDefaultOn() async {
         let flag = "LOGIC_MCP_ADR004_MUTATION_SAGA"
         let previous = getenv(flag).map { String(cString: $0) }
         unsetenv(flag)
@@ -907,6 +907,10 @@ struct MutationSagaTests {
             }
         }
 
+        #expect(FeatureFlags.adr004MutationSaga)
+        setenv(flag, "1", 1)
+        #expect(FeatureFlags.adr004MutationSaga)
+        setenv(flag, "0", 1)
         #expect(!FeatureFlags.adr004MutationSaga)
         let registry = TargetRegistry()
         let target = await bind(registry, index: 0, name: "Idempotent")
