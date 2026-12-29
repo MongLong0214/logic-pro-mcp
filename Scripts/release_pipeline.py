@@ -1620,34 +1620,32 @@ def stage_site(ctx):
     if site_shows(ctx.ver):
         return "skipped", f"{SITE_URL} shows {ctx.ver}"
     ctx.work.mkdir(parents=True, exist_ok=True)
-    out = ctx.work / f"site-facts-{ctx.version}.json"
-    try:
-        facts = release_notes.facts(main_file(ctx, "CHANGELOG.md"), ctx.ver)
-        facts["distribution"] = {"githubRelease": "published", "homebrew": ctx.ver, "registry": ctx.ver}
-        out.write_text(json.dumps(facts, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    except ValueError as error:
-        if not ctx.dry:
-            raise Stop("failed", str(error))
-        out = f"not written: {error}"
     clone = ctx.work / "site"
     if not clone.exists():
         gh(["repo", "clone", SITE_REPO, str(clone), "--", "--depth", "1", "--quiet"])
     else:
         git(["pull", "--quiet", "--ff-only"], str(clone), check=False)
-    if "release-facts" not in (clone / "app/content/product-facts.ts").read_text(encoding="utf-8"):
-        # The site hard-codes its version in product-facts.ts, in claim-ledger sourceRefs, in per-tag
-        # evidence files and in prose, and its verify scripts pin them: reading one facts file needs a
-        # change to the site itself (CONTRIBUTING.md, Releasing, says which).
-        detail = f"site-needs-manual-structure (facts: {out})"
+    content = clone / "app/content"
+    try:
+        notes = json.loads((content / "release-facts.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        notes = None
+    if not isinstance(notes, dict) or notes.get("version") != ctx.ver:
         if ctx.dry:
-            return "skipped", f"dry-run: would fail {detail}"
-        raise Stop("failed", detail)
+            return "skipped", "dry-run: site-needs-release-notes"
+        raise Stop("failed", "site-needs-release-notes")
     if ctx.dry:
-        return "skipped", f"dry-run: would write app/content/release-facts.json, push, vercel deploy --prod ({out})"
-    shutil.copy(out, clone / "app/content/release-facts.json")
-    git(["add", "-A"], str(clone))
-    if git(["status", "--porcelain"], str(clone)).stdout.strip():
-        git(["commit", "--quiet", "-m", f"site: {ctx.version} facts"], str(clone))
+        return "skipped", "dry-run: would write app/content/surface-facts.json, push and deploy"
+    with worktree(ctx, "site-tag", ctx.version) as root:
+        try:
+            facts = dict(version=ctx.ver, **release_notes.surface_counts(root))
+        except (OSError, ValueError) as error:
+            raise Stop("failed", f"Cannot read surface counts at {ctx.version}: {error}") from error
+    path = "app/content/surface-facts.json"
+    (clone / path).write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
+    git(["add", "--", path], str(clone))
+    if git(["status", "--porcelain", "--", path], str(clone)).stdout.strip():
+        git(["commit", "--quiet", "-m", f"site: {ctx.version} facts", "--", path], str(clone))
     git(["push", "--quiet", "origin", "HEAD"], str(clone))  # a no-op when an earlier run already pushed it
     run(["vercel", "deploy", "--prod", "--yes"], cwd=str(clone))
     if not poll("the site to show the version", lambda: True if site_shows(ctx.ver) else None, interval=15, limit=300):

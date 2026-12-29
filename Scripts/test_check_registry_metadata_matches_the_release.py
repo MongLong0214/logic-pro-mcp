@@ -30,7 +30,7 @@ def check(name, condition, detail=""):
 
 
 def run(version="3.16.0", release_tag="v3.16.0", formula='  version "3.16.0"',
-        with_release=True, server_json=None):
+        with_release=True, server_json=None, resources=19):
     """Write a server.json and a Formula into a temp dir and return the guard's problems."""
     with tempfile.TemporaryDirectory() as root:
         sj = os.path.join(root, "server.json")
@@ -41,7 +41,8 @@ def run(version="3.16.0", release_tag="v3.16.0", formula='  version "3.16.0"',
                 distribution["release"] = ("https://github.com/MongLong0214/logic-pro-mcp/"
                                            f"releases/tag/{release_tag}")
             server_json = {"name": "io.github.x/y", "version": version,
-                           "_meta": {PUBLISHER: {"distribution": distribution}}}
+                           "_meta": {PUBLISHER: {"distribution": distribution, "capabilities": {
+                               "tools": 10, "resources": resources, "resourceTemplates": 12}}}}
         with open(sj, "w", encoding="utf-8") as handle:
             json.dump(server_json, handle)
         with open(fm, "w", encoding="utf-8") as handle:
@@ -50,6 +51,7 @@ def run(version="3.16.0", release_tag="v3.16.0", formula='  version "3.16.0"',
 
 
 def main() -> int:
+    check("wrong resource count", any("capabilities.resources" in p for p in run(resources=18)))
     check("agreement passes", run() == [], str(run()))
 
     # Each field alone. v3.16.0 shipped with both stale; if one check were doing the work of

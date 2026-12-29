@@ -32,6 +32,8 @@ import os
 import re
 import sys
 
+import release_notes
+
 SEMVER = re.compile(r"^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)"
                     r"(-((0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)"
                     r"(\.(0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*))?$")
@@ -74,6 +76,14 @@ def sync(path: str, version: str, mcpb_sha256: str = None) -> list:
         return [f"`distribution.release` is {distribution['release']!r}, which is not a GitHub "
                 f"release-tag URL. Refusing to substitute a tag into it."]
 
+    try:
+        counts = release_notes.surface_counts(release_notes.ROOT)
+    except (OSError, ValueError) as error:
+        return [f"Cannot read surface counts: {error}"]
+    capabilities = doc["_meta"][PUBLISHER].setdefault("capabilities", {})
+    if not isinstance(capabilities, dict):
+        return ["Invalid capabilities"]
+    capabilities.update({key: counts[key] for key in release_notes.REGISTRY_COUNTS})
     doc["version"] = version
     if mcpb_sha256 is not None:
         repository = str(doc.get("repository", {}).get("url", "")).rstrip("/")

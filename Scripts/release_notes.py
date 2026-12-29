@@ -168,6 +168,33 @@ def problems(readme, changelog):
     return []
 
 
+REGISTRY_COUNTS = ("tools", "resources", "resourceTemplates")
+
+
+def surface_counts(root):
+    source = _read("Sources/LogicProMCPListing/Listing.swift", root)
+    match = re.search(r'let listingJSON = #"""(.*?)"""#', source, re.S)
+    if not match:
+        raise ValueError("Missing listingJSON")
+    listing = json.loads(match.group(1))
+    counts = {}
+    for key in (*REGISTRY_COUNTS, "prompts"):
+        if not isinstance(listing, dict) or not isinstance(listing.get(key), list) or not listing[key]:
+            raise ValueError(f"Invalid listing: {key}")
+        counts[key] = len(listing[key])
+    commands = _read("docs/COMMAND-PARAMETERS.md", root)
+    operations = re.findall(r"^\| `\w+` \|", commands, re.M)
+    report = json.loads(_read("docs/qualification/not-qualified-logic13.json", root))
+    # Several reasons can be recorded for one operation.
+    try:
+        excluded = {row["operation"] for row in report["entries"]}
+    except (KeyError, TypeError) as error:
+        raise ValueError("Invalid qualification list") from error
+    if not operations or len(excluded) > len(operations):
+        raise ValueError("Invalid operation count")
+    return dict(counts, operations=len(operations), qualifiedOperations=len(operations) - len(excluded))
+
+
 def facts(changelog, version, root=ROOT):
     date, body = section(changelog, version)
     return {

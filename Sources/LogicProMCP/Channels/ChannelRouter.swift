@@ -125,6 +125,7 @@ actor ChannelRouter {
     private var mcuStartTask: (id: UUID, task: Task<String?, Never>)?
     private var midiGroupDeferred = false
     private var midiGroupStartTask: (id: UUID, task: Task<Void, Never>)?
+    private var heldMIDIPorts: Set<ChannelID> = []
     private var midiGroupStartFailures: [ChannelID: String] = [:]
     private var stopping = false
     private static let deferredMIDIGroup: Set<ChannelID> = [.midiKeyCommands, .scripter, .coreMIDI]
@@ -232,8 +233,8 @@ actor ChannelRouter {
         !stopping && isCurrentChannel(channel, id: .midiKeyCommands)
     }
 
-    private func startDeferredMIDIGroupIfNeeded() async {
-        guard midiGroupDeferred else { return }
+    private func startDeferredMIDIGroupIfNeeded(retryHeld: Bool = true) async {
+        guard !stopping, midiGroupDeferred || (retryHeld && !heldMIDIPorts.isEmpty) || midiGroupStartTask != nil else { return }
         let start: (id: UUID, task: Task<Void, Never>)
         if let existing = midiGroupStartTask {
             start = existing
@@ -252,13 +253,22 @@ actor ChannelRouter {
     }
 
     private func performDeferredMIDIGroupStart() async {
-        for id in channelStartOrder where Self.deferredMIDIGroup.contains(id) {
+        let pending = midiGroupDeferred ? Self.deferredMIDIGroup : heldMIDIPorts
+        for id in channelStartOrder where pending.contains(id) {
             guard !stopping else { return }
             guard let channel = channels[id] else { continue }
             do {
                 try await channel.start()
-                Log.info("Channel \(id.rawValue) started on first MIDI demand", subsystem: "router")
+                heldMIDIPorts.remove(id)
+                midiGroupStartFailures[id] = nil
+                Log.info("Channel \(id.rawValue) started on MIDI demand", subsystem: "router")
             } catch {
+                if (error as? MIDIPortError)?.heldElsewhere == true ||
+                    (error as? MIDIEngineError)?.heldElsewhere == true {
+                    heldMIDIPorts.insert(id)
+                } else {
+                    heldMIDIPorts.remove(id)
+                }
                 midiGroupStartFailures[id] = String(describing: error)
                 Log.warn("Channel \(id.rawValue) failed deferred start: \(error)", subsystem: "router")
             }
@@ -281,6 +291,7 @@ actor ChannelRouter {
         }
         midiGroupStartTask = nil
         midiGroupStartFailures = [:]
+        heldMIDIPorts.removeAll()
         midiGroupDeferred = channelStartOrder.contains(where: Self.deferredMIDIGroup.contains)
     }
 
@@ -534,7 +545,7 @@ actor ChannelRouter {
         }
 
         if !Self.deferredMIDIGroup.isDisjoint(with: restrictedTableChain) {
-            await startDeferredMIDIGroupIfNeeded()
+            await startDeferredMIDIGroupIfNeeded(retryHeld: operation.hasPrefix("midi."))
             guard !stopping else {
                 return .error(HonestContract.encodeStateC(
                     error: .cancelled,
@@ -656,7 +667,7 @@ actor ChannelRouter {
                     return .error(HonestContract.encodeStateC(
                         error: .portUnavailable,
                         hint: "Channel \(channelID.rawValue) failed deferred startup: \(failure)",
-                        extras: ["operation": operation]
+                        extras: ["operation": operation, "write_attempted": false]
                     ))
                 }
                 lastError = "Channel \(channelID.rawValue): deferred startup failed: \(failure)"
@@ -957,6 +968,8 @@ actor ChannelRouter {
                 report[id] = .unavailable("MCU is deferred until an MCU write or consented setup")
             } else if Self.deferredMIDIGroup.contains(id), midiGroupDeferred {
                 report[id] = .unavailable("MIDI endpoint startup is deferred until routed demand")
+            } else if heldMIDIPorts.contains(id) {
+                report[id] = .unavailable("MIDI port held by another server, tried again at the next MIDI command")
             } else if let failure = midiGroupStartFailures[id] {
                 report[id] = .unavailable("Deferred MIDI endpoint startup failed: \(failure)")
             } else if askingLogic, let ax = channel as? AccessibilityChannel {
