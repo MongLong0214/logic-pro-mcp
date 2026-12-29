@@ -153,16 +153,18 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
                 result.build = build
             }
         }
+        result.permissions = ["Accessibility": status.accessibilityState.rawValue,
+                              "Automation Logic": status.logicNeedsConsent ? "not_asked" : status.automationState.rawValue,
+                              "Automation System Events": status.eventsNeedConsent ? "not_asked" : status.systemEventsAutomationState.rawValue,
+                              "PostEvent": status.postEventAccessState.rawValue]
+        progress?.save(result)
         result.logic = DoctorClient.number(ProcessUtils.logicProVersion())
         if let build = ProcessUtils.logicProBuild(),
            build.range(of: #"^[0-9]{1,9}(\.[0-9]{1,9}){0,4}\z"#, options: .regularExpression) != nil {
             result.logicBuild = build
         }
         result.variant = LogicProTarget.current.variantLabel
-        result.permissions = ["Accessibility": status.accessibilityState.rawValue,
-                              "Automation Logic": status.logicNeedsConsent ? "not_asked" : status.automationState.rawValue,
-                              "Automation System Events": status.eventsNeedConsent ? "not_asked" : status.systemEventsAutomationState.rawValue,
-                              "PostEvent": status.postEventAccessState.rawValue]
+        progress?.save(result)
         let entries = ProcessUtils.inProcessProcessList().split(separator: "\n")
         for entry in entries where entry.hasSuffix("/LogicProMCP") {
             guard let pid = pid_t(entry.prefix(while: { $0 != " " })), pid > 0,

@@ -452,7 +452,7 @@ enum SetupDoctor {
         }
 
         var snapshot: DoctorSnapshot?
-        if runtime.collectSnapshot {
+        if runtime.progress != nil {
             snapshot = DoctorSnapshot.capture(client: client, status: permissionStatus,
                                               executable: executablePath, progress: runtime.progress, version: staticVersionForPath)
             if let snapshot { runtime.progress?.save(snapshot) }

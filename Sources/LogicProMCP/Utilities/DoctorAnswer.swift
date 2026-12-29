@@ -20,6 +20,7 @@ extension DoctorSnapshot {
 
     private func firstCause(_ checks: [SetupDoctor.Check], redirect: Bool, intended: String) -> (String, String, String) {
         let report = client == nil ? "Run LogicProMCP doctor --report." : "Ask for logic_system doctor with report=true."
+        let followUp = "If it persists, " + report.prefix(1).lowercased() + String(report.dropFirst())
         func failed(_ id: String) -> Bool { checks.contains { $0.id == id && $0.status == .fail } }
         let target = client?.name ?? intended
         if let registration = observations[target],
@@ -70,7 +71,7 @@ extension DoctorSnapshot {
                 let problem = os.hasPrefix("27.") ? "Open macOS 27 issue #1967. " : ""
                 return (key, allowed + "macOS refuses its key presses. Key commands and typing are blocked.", problem + report)
             }
-            if key.hasPrefix("Automation ") {
+            if key == "Automation Logic" || key == "Automation System Events" {
                 let service = key == "Automation Logic" ? "Logic" : "System Events"
                 if permissions[key] == "not_asked" {
                     return (key, "macOS hasn’t asked whether \(app) may control \(service).",
@@ -97,12 +98,15 @@ extension DoctorSnapshot {
             let why = observations["Overlap"] == "yes" ? "Another app’s window covers Logic." : "Another app has the keyboard."
             return ("cover", why, "Bring the Logic project window forward before sending key commands.")
         }
+        if ["Track headers", "Playback", "Windows"].contains(where: { observations[$0]?.hasPrefix("timeout") == true }) {
+            return ("timeout", "Logic answered, but a control took too long to read.", report)
+        }
         if observations["Track headers"]?.hasPrefix("unknown") == true {
             if observations["Library or Browser"]?.hasPrefix("readable") == true {
                 return ("panel", "A browser is open and I couldn’t read track headers.",
-                        "Close the browser and show the Tracks area. If it persists, " + report.prefix(1).lowercased() + String(report.dropFirst()))
+                        "Close the browser and show the Tracks area. " + followUp)
             }
-            return ("headers", "I couldn’t read track headers in this view.", "Show the Tracks area and check again. If it persists, " + report.prefix(1).lowercased() + String(report.dropFirst()))
+            return ("headers", "I couldn’t read track headers in this view.", "Show the Tracks area and check again. " + followUp)
         }
         if checks.contains(where: { $0.status == .fail && !$0.optional && !$0.id.hasPrefix("mcp.") && !$0.id.hasPrefix("permissions.") }) {
             return ("unknown", "I couldn’t confirm the cause.", report)

@@ -19,7 +19,8 @@ import Testing
     }
     #expect(copy("3.18.0").older)
     #expect(!copy("unknown").older)
-    #expect(!copy("3.20.0").older)
+    #expect(copy("3.20.0").older) // Newer than its path, still older than this doctor.
+    #expect(!copy(ServerConfig.serverVersion).older)
 }
 
 @Test func doctorPrincipalDrivesGuidance() {
@@ -126,6 +127,9 @@ import Testing
     var ms = 0
     let silent = DoctorReads.application(now: { ms }) { ms += 2500; return .cannotComplete }
     let result = reads.partial(client: client, intended: nil, measured: ["Application": silent])
+    let report = SetupDoctor.deadlineReport(result)
+    #expect(SetupDoctor.renderHuman(report).contains("Logic did not answer"))
+    #expect(report.snapshot?.cause == "silence")
     #expect(result.cause == "silence")
     #expect(result.markdown.contains("Accessibility — granted"))
     #expect(result.markdown.contains("This server 3.23.2"))
@@ -158,4 +162,30 @@ import Testing
     #expect(line.contains("Control%2BR"))
     #expect(line.utf8.count <= 6000)
     #expect(line.contains("doctor_report="))
+}
+
+@Test func doctorDeadlineDoesNotWaitForUnansweredWork() async {
+    let job = DoctorJob<Int>()
+    let answer = await job.run(seconds: 9, alarm: { seconds, fire in
+        #expect(seconds < 10)
+        fire() // virtual time reaches the deadline before any OS answer
+    }) { 42 }
+    #expect(answer == nil)
+}
+
+@Test func doctorLinkAndSnapshotExcludePrivateCheckEvidence() throws {
+    let secret = "SECRET-not-for-export"
+    let check = SetupDoctor.check(id: "logic.blocking_dialog", domain: "logic", status: .fail,
+                                  summary: secret, evidence: ["dialog_title": secret, "track": secret,
+                                  "path": "/Users/\(secret)/project.logicx", "server": secret, "buttons": secret],
+                                  remediationType: .none)
+    var snapshot = DoctorSnapshot(client: .init(name: secret, version: "1.0+\(secret)"))
+    snapshot.diagnose([check], intended: secret)
+    let text = snapshot.markdown
+    let address = try #require(text.split(separator: "\n").last)
+    let decoded = try #require(String(address).removingPercentEncoding)
+    #expect(!text.contains(secret))
+    #expect(!decoded.contains(secret))
+    #expect(!decoded.contains("/Users/"))
+    #expect(decoded.contains("Blocking dialog"))
 }

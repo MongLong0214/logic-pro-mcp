@@ -16,11 +16,15 @@ final class DoctorJob<Value: Sendable>: @unchecked Sendable {
         callback?.resume(returning: value)
     }
 
-    func run(seconds: Double, operation: @escaping @Sendable () async -> Value) async -> Value? {
+    typealias Alarm = @Sendable (Double, @escaping @Sendable () -> Void) -> Void
+
+    func run(seconds: Double, alarm: Alarm = { seconds, fire in
+        DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: fire)
+    }, operation: @escaping @Sendable () async -> Value) async -> Value? {
         guard Self.slots.wait(timeout: .now()) == .success else { return nil }
         return await withCheckedContinuation { continuation in
             lock.withLock { completion = continuation }
-            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) { self.finish(nil) }
+            alarm(seconds) { self.finish(nil) }
             Task.detached {
                 defer { Self.slots.signal() }
                 self.finish(await operation())
@@ -42,7 +46,10 @@ extension SetupDoctor {
                             runtime: context, manualStoreHealth: await store.health(), client: client)
         }
         if let result { return result }
-        let partial = reads.partial(client: client, intended: optionValue("--client", in: arguments))
+        return deadlineReport(reads.partial(client: client, intended: optionValue("--client", in: arguments)))
+    }
+
+    static func deadlineReport(_ partial: DoctorSnapshot) -> Report {
         let screen = partial.screen
         let checks = checksClosingRequiredGaps([], profile: .core, clientProfile: .custom)
         return Report(schema: schema, status: .failed, version: ServerConfig.serverVersion, installSource: .unknown,
@@ -215,6 +222,11 @@ extension DoctorSnapshot {
             observations[name] = reading.description
             if reading.outcome == .readable && name != "Application" { readable.append(name) }
         }
+        if let play = reads["Playback"] {
+            observations["Playback state"] = play.outcome == .readable ? "readable, playback not tested" : "unknown"
+        }
+        let typing = permissions["PostEvent"] == "not_granted" || permissions["Accessibility"] == "not_granted"
+        observations["Key commands and renaming"] = typing ? "blocked" : "unknown, no keys sent"
         if reads["Windows"]?.outcome == .absent { observations["Project"] = "no windows" }
         if let app = reads["Application"], app.outcome == .readable {
             notes.insert(app.ms >= 1000 ? "Logic answered slowly (\(app.ms) ms)." : "Logic answered in \(app.ms) ms.", at: 0)
