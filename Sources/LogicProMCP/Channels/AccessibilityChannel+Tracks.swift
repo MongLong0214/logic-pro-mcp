@@ -26,6 +26,7 @@ extension AccessibilityChannel {
         let path: String?
         let rawDocument: String?
         let name: String
+        var unsavedChanges: Bool? = nil
         func owns(_ candidate: AXUIElement) -> Bool { CFEqual(window, candidate) }
         func sameWindow(as other: RailDocument) -> Bool { owns(other.window) }
     }
@@ -158,7 +159,9 @@ extension AccessibilityChannel {
         }
         let label = name.isEmpty ? path.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } : name
         guard let label else { return (states, false, nil, false) }
-        return (states, false, RailDocument(window: window, path: path, rawDocument: document, name: label), false)
+        let rail = RailDocument(window: window, path: path, rawDocument: document, name: label,
+            unsavedChanges: unsavedChanges(in: window, runtime: runtime))
+        return (states, false, rail, false)
     }
 
     /// Read the one direct physical Hide checkbox, never an aggregate/name/ordinal join.

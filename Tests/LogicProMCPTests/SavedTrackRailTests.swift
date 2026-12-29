@@ -58,7 +58,7 @@ struct SavedTrackRailTests {
         let cold = await ProjectSessionAudit.buildAudit(cache: cache, fileReader: .unavailable)
         #expect(cold.evidence.tracks.total == 0)
         #expect(cold.evidence.tracks.selectedIndices.isEmpty)
-        #expect(cold.project.trackCount == 0)
+        #expect(cold.project.trackCount == nil)
         await cache.updateTracks([TrackState(id: 0, name: "Bass", type: .audio)])
         await cache.updateTrack(at: 7) { $0.isMuted = true }
         let warm = await ProjectSessionAudit.buildAudit(cache: cache, fileReader: .unavailable)

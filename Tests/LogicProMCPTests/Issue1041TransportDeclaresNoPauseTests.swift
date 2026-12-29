@@ -21,6 +21,7 @@ struct Issue1041TransportDeclaresNoPauseTests {
     func transportResourceDeclaresNoPause() async throws {
         let cache = StateCache()
         var transport = TransportState()
+        transport.lastUpdated = Date()
         transport.isPlaying = true
         await cache.updateTransport(transport)
         await cache.updateDocumentState(true)

@@ -710,7 +710,8 @@ actor LogicProServer {
                             cache: cache,
                             router: router,
                             targetRegistry: targetRegistry,
-                            fileReader: projectFileReader
+                            fileReader: projectFileReader,
+                            countsAsAccess: false
                         )
                     },
                     stopBeforeEachRead: stopBeforeNextRead
@@ -996,6 +997,9 @@ actor LogicProServer {
                             // #1565: wake the guarded background loop and wait for its track
                             // commit; never an unguarded cycle, never one left queued.
                             _ = await poller.awaitPassiveTracksRefresh(timeoutNs: 8_000_000_000)
+                        },
+                        populateColdMixer: { [poller] in
+                            _ = await poller.awaitPassiveTracksRefresh(section: .mixer, timeoutNs: 8_000_000_000)
                         }
                     )
                 }
@@ -2247,8 +2251,16 @@ actor LogicProServer {
             return await handlers.listResourceTemplates(params)
         }
 
+        let cache = self.cache, router = self.router
+        let registry = self.targetRegistry, reader = self.projectFileReader
         await server.withMethodHandler(ResourceSubscribe.self) { params in
-            try await subscriptions.subscribe(uri: params.uri)
+            let uri = params.uri
+            try await subscriptions.subscribe(uri: uri) {
+                try await Self.runResourceReadWithDeadline(uri: uri) {
+                    try await ResourceHandlers.read(uri: uri, cache: cache, router: router,
+                        targetRegistry: registry, fileReader: reader, countsAsAccess: false)
+                }
+            }
             return Empty()
         }
 
@@ -2414,7 +2426,6 @@ actor LogicProServer {
             await portManager.stop()
         }
         await resourceSubscriptions.clear()
-        await resourceNotifier.reset()
     }
 
     /// The mutating operation still under way, if any (#1565 disconnect drain).
@@ -2440,7 +2451,6 @@ actor LogicProServer {
         await sagaJournal.clear()
         await server.stop()
         await resourceSubscriptions.clear()
-        await resourceNotifier.reset()
     }
 
     /// #1077: the channel the server builds is the one that reads the modal set after a press.
@@ -2465,7 +2475,8 @@ actor LogicProServer {
                     cache: cache,
                     router: router,
                     targetRegistry: targetRegistry,
-                    fileReader: projectFileReader
+                    fileReader: projectFileReader,
+                    countsAsAccess: false
                 )
             }
         ) { uri in
@@ -2556,7 +2567,6 @@ actor LogicProServer {
                     await poller.stopImmediately()
                 }
                 await self.resourceSubscriptions.clear()
-                await self.resourceNotifier.reset()
             },
             stopChannels: {
                 if let stopChannels = self.runtimeOverrides?.stopChannels {

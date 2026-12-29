@@ -142,3 +142,55 @@ private func makeRegionRefreshFixture() -> (builder: FakeAXRuntimeBuilder, app: 
     // than to a constant.
     #expect(await cache.getRegionsComplete())
 }
+
+private actor RegionInventoryChannel: Channel {
+    nonisolated let id: ChannelID = .accessibility
+    let reply: ChannelResult
+    let changing: StateCache?
+
+    init(_ reply: ChannelResult, changing: StateCache? = nil) {
+        self.reply = reply
+        self.changing = changing
+    }
+
+    func start() async throws {}
+    func stop() async {}
+    func healthCheck() async -> ChannelHealth { .healthy(detail: "inventory") }
+    func execute(operation: String, params: [String: String]) async -> ChannelResult {
+        await changing?.advanceProjectEpoch()
+        return reply
+    }
+}
+
+@Test(arguments: ["failed", "invalid", "complete", "incomplete", "partial", "changed"])
+func regionsAnswerOnlyFromThisInventory(scenario: String) async throws {
+    let cache = StateCache()
+    let router = ChannelRouter()
+    let row = RegionInfo(name: "Live", trackIndex: 0, startBar: 1, endBar: 2, kind: "midi")
+    await cache.updateRegions([row.asRegionState()], complete: true)
+    let inventory = RegionInventoryPayload(regions: scenario == "partial" ? [row] : [],
+        complete: scenario == "complete", scope: nil, reason: nil, returnedCount: nil, debug: nil)
+    let reply: ChannelResult = switch scenario {
+    case "failed": .error("unavailable")
+    case "invalid": .success("invalid")
+    default: .success(String(decoding: try JSONEncoder().encode(inventory), as: UTF8.self))
+    }
+    await router.register(RegionInventoryChannel(reply, changing: scenario == "changed" ? cache : nil))
+    let result = try await ResourceHandlers.read(uri: "logic://tracks/0/regions", cache: cache, router: router)
+    let text = sharedResourceText(result)
+    if scenario == "complete" || scenario == "partial" {
+        let rows = try JSONDecoder().decode([RegionState].self, from: Data(text.utf8))
+        #expect(rows.map(\.name) == (scenario == "partial" ? ["Live"] : []))
+        return
+    }
+    let body = try #require(sharedJSONObject(text))
+    #expect(body["state"] as? String == "C")
+    if scenario == "changed" {
+        #expect(body["error"] as? String == "stale_snapshot")
+    } else {
+        #expect(body["error"] as? String == "readback_unavailable")
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!attempted)
+        #expect(body["reason"] as? String == (scenario == "incomplete" ? "track_may_be_out_of_view" : "region_read_failed"))
+    }
+}

@@ -70,11 +70,11 @@ struct Issue476TracksReadabilityTests {
         } else {
             #expect(rows[7]["isSoloed"] == nil)
         }
-        let selected = try #require(rows[7]["isSelected"] as? Bool)
-        if kind == "selection_on" {
-            #expect(selected)
+        if kind == "solo" {
+            #expect(rows[7]["isSelected"] == nil)
         } else {
-            #expect(!selected)
+            let selected = try #require(rows[7]["isSelected"] as? Bool)
+            #expect(selected == (kind == "selection_on"))
         }
         #expect(rows.allSatisfy { $0["track_ref"] == nil })
         #expect(doc["source"] as? String == "cache")

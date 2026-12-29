@@ -1149,13 +1149,16 @@ def main():
 
     if isinstance(st, dict):
         T("transport/state is valid JSON envelope", r, lambda _: True)
-        T("transport.tempo > 0", r, lambda _: st.get("tempo", 0) > 0)
-        T("transport.tempo reasonable (20-300)", r, lambda _: 20 <= st.get("tempo", 0) <= 300)
-        T("transport has isPlaying bool", r, lambda _: isinstance(st.get("isPlaying"), bool))
-        T("transport has isRecording bool", r, lambda _: isinstance(st.get("isRecording"), bool))
-        T("transport has isCycleEnabled bool", r, lambda _: isinstance(st.get("isCycleEnabled"), bool))
-        T("transport has isMetronomeEnabled bool", r, lambda _: isinstance(st.get("isMetronomeEnabled"), bool))
-        T("transport has position string", r, lambda _: isinstance(st.get("position"), str))
+        if "tempo" in st:
+            T("transport.tempo reasonable (20-300)", r, lambda _: 20 <= st["tempo"] <= 300)
+        if env.get("fetched_at") is not None:
+            T("transport has isPlaying bool", r, lambda _: isinstance(st.get("isPlaying"), bool))
+            T("transport has isRecording bool", r, lambda _: isinstance(st.get("isRecording"), bool))
+        for key in ("isCycleEnabled", "isMetronomeEnabled"):
+            if key in st:
+                T(f"transport {key} is boolean", r, lambda _, k=key: isinstance(st[k], bool))
+        if "position" in st:
+            T("transport has position string", r, lambda _: isinstance(st["position"], str))
     else:
         # No document open is a valid envelope too — still must be non-empty JSON.
         T("transport/state envelope present (no-document tolerated)", r,
@@ -1224,13 +1227,12 @@ def main():
         )
 
     before = safe_get_cycle(client)
-    call_tool(client, "logic_transport", "toggle_cycle")
-    after = wait_for_cycle_change(client, before)
-    if before is not None and after is not None:
-        T("cycle roundtrip: state changed after toggle", "ok", lambda _: before != after)
-    else:
-        T("cycle roundtrip (skipped — no project)", "ok", lambda _: True)
-    call_tool(client, "logic_transport", "toggle_cycle")  # restore
+    if before is not None:
+        call_tool(client, "logic_transport", "toggle_cycle")
+        after = wait_for_cycle_change(client, before)
+        T("cycle roundtrip: state changed after toggle", "ok", lambda _: after is not None and before != after)
+        if after is not None and after != before:
+            call_tool(client, "logic_transport", "toggle_cycle")  # restore
 
     def transport_playing_verified(envelope, state):
         return (

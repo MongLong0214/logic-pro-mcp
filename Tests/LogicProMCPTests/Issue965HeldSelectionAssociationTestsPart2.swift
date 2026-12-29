@@ -1305,7 +1305,7 @@ extension Issue965HeldSelectionAssociationTests {
                     let volume = try #require(AXLogicProElements.findVolumeFader(in: f.strips[index], runtime: f.logic().ax, requireUnique: true))
                     #expect(row.levelDB == AXValueExtractors.levelDB(of: volume, runtime: f.logic().ax))
                     if mode == "absent_pan", index == 0 {
-                        #expect(row.pan == 0)
+                        #expect(row.pan == nil)
                     } else {
                         let pan = try #require(AXLogicProElements.findPanControl(in: f.strips[index], runtime: f.logic().ax, requireUnique: true))
                         #expect(row.pan == AXValueExtractors.panValue(of: pan, runtime: f.logic().ax))
@@ -1524,7 +1524,7 @@ extension Issue965HeldSelectionAssociationTests {
                     return
                 }
                 if ["unread_scalar", "unread_range", "boolean_scalar", "unread_plugin", "unread_plugin_bypass"].contains(mode) {
-                    if mode == "unread_scalar" || mode == "boolean_scalar" { #expect(capture.channelStrips[0].pan == 0, "The legacy fallback is not an observed protected baseline") }
+                    if mode == "unread_scalar" || mode == "boolean_scalar" { #expect(capture.channelStrips[0].pan == nil) }
                     #expect(!executable)
                     #expect(f.routingDestinationPresses == 0)
                     return
