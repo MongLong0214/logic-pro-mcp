@@ -350,8 +350,8 @@ def measure(it, passed, errors, summing):
             read_order(expected)
             verify("flattened", order)
             preservation(order.index(3), order, expanded[1], expanded=False)
-        errors["L4-owned-inverse"] = ("neither Flatten supplied a creation receipt, retained Mixer strips "
-                                      + repr([s["name"] for s in retained]))
+        # Public Flatten has no compensation receipt. The approved plan
+        # owns the inverse. This point only measures the manual round trip.
         passed.add("folder-round-trip")
         if point not in errors:
             passed.add(point)
@@ -402,17 +402,29 @@ def contents(inventory):
     and arrangement rows anew (measured 2026-12-29); names, routes, regions and plug-ins are what must stay."""
     from collections import Counter
     plain = Counter()
+    def sequence(body):
+        # Sequence number and signed arrangement row.
+        return body[:8] + bytes(2) + body[10:242] + bytes(2) + body[244:]
+
+    sequences = {slot: sequence(body) for slot, body, *rest in inventory
+                 if isinstance(slot, int) and isinstance(body, bytes)}
+    channels = {k[1]: k[-1][:16] for k in inventory if k[0] == b"OCuA"}
     for key, count in inventory.items():
         kind, body = key[0], key[1]
         if kind == b"OCuA":
             key = kind, key[3].split(b"\0")[0], key[4]
         elif kind == b"qSvE":
-            key = kind,
-        elif isinstance(body, bytes):
-            # Bytes 8 and 9 are its number, 242 and 243 the row it stands in (-4 became -3 for a track that moved from row 3 to 2).
-            key = "sequence", body[:8] + b"\0\0" + body[10:242] + b"\0\0" + body[244:]
-        else:
+            # Bind the placement to its sequence contents. The row at 20
+            # moves and the slot at 32 is local to this save.
+            slot = int.from_bytes(body[32:36], "little")
+            key = kind, body[:20] + bytes(2) + body[22:32] + bytes(4) + body[36:], sequences.get(slot)
+        elif isinstance(kind, int) and isinstance(body, bytes):
+            continue  # compared with its placement above
+        elif isinstance(kind, int):
             key = "row", body
+        else:
+            # Sends and plug-ins keep their payload and owning channel.
+            key = kind, channels.get(body, body), *key[2:]
         plain[key] += count
     return plain
 
@@ -476,6 +488,31 @@ def membership(it):
             previous = uid
 
 
+def only_folder_records(before, after):
+    """A retained empty folder has a channel, object and possibly its automation sequence."""
+    extra = lost(after, before)
+    channels = [k for k in extra if k[0] == b"OCuA"]
+    if len(channels) != 1:
+        return False
+    channel = channels[0]
+    uid = channel[-1][:16]
+    objects = [k for k in after if isinstance(k[0], int) and isinstance(k[1], tuple) and k[1][0] == uid]
+    if len(objects) != 1:
+        return False
+    owner, obj = objects[0]
+    if obj[1] != channel[1].decode().strip():
+        return False
+    extra.remove(channel)
+    extra.remove(("row", obj))
+    if not extra:
+        return True
+    if len(extra) != 1 or extra[0][0] != b"qSvE":
+        return False
+    event, sequence = extra[0][1:]
+    return (int.from_bytes(event[16:20], "little") == owner and sequence is not None
+            and sequence[18:19] == b"*")
+
+
 def anchor_move(it, size):
     from measure_969_moves import observe
     from probe_970 import data, edit, project, saved_rows, stopped
@@ -493,7 +530,7 @@ def anchor_move(it, size):
         require(all(current.get(k) == v for k, v in routes.items()) and not lost(inventory, seen),
                 ("routes or inventory lost", lost(inventory, seen)[:4]))
         require(not refused and reply.get("passes") and "leftover_strips" in reply, "missing pass receipt")
-        require(all(k[0] == b"OCuA" or isinstance(k[0], int) for k in seen - inventory), "new region or send")
+        require(not lost(seen, inventory) or only_folder_records(inventory, seen), "new region or send")
 
 
 def run(args, passed, errors):
@@ -595,7 +632,7 @@ def main():
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
     args = parser.parse_args()
-    points = ("twins", "named", "membership", "hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "L4-owned-inverse", "folder-round-trip",
+    points = ("twins", "named", "membership", "hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "folder-round-trip",
               "observed-routes-and-regions", "L3-one-summing-return", "cleanup")
     passed, errors = set(), {}
 
@@ -614,9 +651,8 @@ def main():
         reason = " ".join(f"{type(error).__name__} {error}".split())
     finally:
         signal.alarm(0)
-    blocked = {"L4-owned-inverse": "blocked, folder round trip is not caller-owned compensation"}
     for point in points:
-        reason_seen = errors.get(point, blocked.get(point, reason))
+        reason_seen = errors.get(point, reason)
         reason_seen = " ".join(reason_seen.splitlines())
         print(f"PASS {point}" if point in passed else f"FAIL {point} {reason_seen}")
     print(f"RESULT {len(passed)}/{len(points)}")

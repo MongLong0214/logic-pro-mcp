@@ -964,6 +964,14 @@ struct TempoMapAXTests {
         }
     }
 
+    @Test func replacedRowDiscardsBothPasses() throws {
+        let fixture = TempoListFixture(tempo: 120, readFailureSite: .rowChildren)
+        fixture.replaceOnSecondPass = true
+        let snapshot = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime())
+        #expect(snapshot.events.first?.tempo == 120)
+        #expect(fixture.rowSamples == 4)
+    }
+
     @Test("cell and count status failures stay visible to Tempo List write authority")
     func unreadableCellAndCountSitesRefuseWithStatus() {
         let checks: [(TempoListFixture.ReadFailureSite, String)] = [
@@ -1475,6 +1483,8 @@ private final class TempoListFixture: @unchecked Sendable {
     private var activeRow: AXUIElement?
     private var staleTempoGroupIDs: Set<Int> = []
     private var axRowsReadFailures: [Int32]
+    var replaceOnSecondPass = false
+    var rowSamples = 0
     private let readFailureSite: ReadFailureSite?
     private var postWriteAXRowsReadFailures: [Int32]
     private let witnessPairs: [WitnessPair]
@@ -1722,6 +1732,11 @@ private final class TempoListFixture: @unchecked Sendable {
                 // having the recursive table census encounter the same synthetic fault first.
                 if CFEqual(element, table) { return .success([]) }
                 if shouldFailChildren(of: element, at: readFailureSite) {
+                    if replaceOnSecondPass {
+                        rowSamples += 1
+                        guard rowSamples == 2 else { return nil }
+                        return .failure(.init(raw: AXError.invalidUIElement.rawValue))
+                    }
                     return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))
                 }
                 return nil

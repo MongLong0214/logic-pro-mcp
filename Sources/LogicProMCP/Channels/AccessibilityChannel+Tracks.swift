@@ -6410,6 +6410,16 @@ extension AccessibilityChannel {
             }
         }
 
+        // #883: a New Track sheet seen after the menu press is this operation's own only when the
+        // complete preflight read saw no sheet before it. Anything else might be a sheet somebody
+        // else raised, and the give-up path must not dismiss that.
+        let newTrackSheetIsOwned = reconcileOutcome.modalObservationIsComplete
+            && !kindIsSheetShaped(reconcileOutcome.kind)
+
+        if expectedTrackType == .drummer && !newTrackSheetIsOwned {
+            return .error(HonestContract.encodeStateC(error: .unsupportedState, hint: "Cannot establish New Track sheet ownership."))
+        }
+
         // RAISE THE WINDOW THIS OPERATION ALREADY RESOLVED, before driving the menu.
         //
         // Logic's Track menu acts on the front window, and this code resolved the arrange window
@@ -6442,6 +6452,7 @@ extension AccessibilityChannel {
         try? await Task.sleep(nanoseconds: 400_000_000)
         var dialogReconcileOutcome = await reconcileAfterMutation(
             isDeleteContext: false,
+            requireDrummer: expectedTrackType == .drummer,
             runtime: runtime,
             witnessAttempts: 1,
             witnessDelayNanoseconds: 0
@@ -6460,10 +6471,12 @@ extension AccessibilityChannel {
         if !dialogReconcileOutcome.actionAttempted {
             let extraAttempts = max(0, dialogPollAttempts - 1)
             for _ in 0..<extraAttempts {
-                guard dialogReconcileOutcome.kind == .mandatoryNewTrack else { break }
+                guard dialogReconcileOutcome.kind == .mandatoryNewTrack
+                    || (expectedTrackType == .drummer && dialogReconcileOutcome.kind == .none) else { break }
                 try? await Task.sleep(nanoseconds: dialogPollDelayNanoseconds)
                 dialogReconcileOutcome = await reconcileAfterMutation(
                     isDeleteContext: false,
+                    requireDrummer: expectedTrackType == .drummer,
                     runtime: runtime,
                     witnessAttempts: 1,
                     witnessDelayNanoseconds: 0
@@ -6476,11 +6489,15 @@ extension AccessibilityChannel {
             && dialogReconcileOutcome.modalObservationIsComplete
             ? reconcileOutcome
             : dialogReconcileOutcome
-        // #883: a New Track sheet seen after the menu press is this operation's own only when the
-        // complete preflight read saw no sheet before it. Anything else might be a sheet somebody
-        // else raised, and the give-up path must not dismiss that.
-        let newTrackSheetIsOwned = reconcileOutcome.modalObservationIsComplete
-            && !kindIsSheetShaped(reconcileOutcome.kind)
+        if expectedTrackType == .drummer, !dialogConfirmationAttempted,
+           dialogReconcileOutcome.kind == .mandatoryNewTrack {
+            let cleanup = await dismissOwnedNewTrackSheet(
+                runtime: runtime, observationAttempts: newTrackSheetCleanupAttempts,
+                observationDelayNanoseconds: dialogPollDelayNanoseconds)
+            return .error(HonestContract.encodeStateC(
+                error: .unsupportedState, hint: "Could not confirm the Drummer choice.",
+                extras: ["new_track_sheet_cleanup": cleanup.envelopeValue, "write_attempted": false]))
+        }
 
         return await verifyTrackCreation(
             title: menuClickedTitle,

@@ -6185,6 +6185,16 @@
       "projectPickerWindow→choose project",
       "regionKindDrummer→드러머",
       "regionKindDrummer→세션 플레이어",
+      "regionTempoOff→Aus (Tempo der Datei ignorieren)",
+      "regionTempoOff→Desactivado (ignorar tempo del archivo)",
+      "regionTempoOff→Desativado (Ignorar Andamento do Arquivo)",
+      "regionTempoOff→Désactivé (ignorer le tempo du fichier)",
+      "regionTempoOff→No (ignora ritmo del file)",
+      "regionTempoOff→Off (Ignore File Tempo)",
+      "regionTempoOff→オフ（ファイルテンポを無視）",
+      "regionTempoOff→关（忽略文件速度）",
+      "regionTempoOff→關閉（忽略檔案拍速）",
+      "regionTempoOff→끔(파일 템포 무시)",
       "sendLevelKnobHelpKeyword→Potentiomètre Niveau d’envoi",
       "setLocatorsMenuItem→로케이터 설정…",
       "sideChainPopupHelp→Menu local Side Chain",
@@ -6742,6 +6752,22 @@
         "2026-12-28-tempo-list-decimal-comma"
       ],
       "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Measured on Logic 13.0 (7801), the version on this French Mac. The declared Logic is 13.0.1, which was not run. Measured on Logic 13.0 (7801), the version on this French Mac. The declared Logic is 13.0.1, which was not run."
+    },
+    "undocumented_variants": {
+      "date": "2026-12-30",
+      "members": [
+        "regionTempoOff→Aus (Tempo der Datei ignorieren)",
+        "regionTempoOff→Desactivado (ignorar tempo del archivo)",
+        "regionTempoOff→Desativado (Ignorar Andamento do Arquivo)",
+        "regionTempoOff→Désactivé (ignorer le tempo du fichier)",
+        "regionTempoOff→No (ignora ritmo del file)",
+        "regionTempoOff→Off (Ignore File Tempo)",
+        "regionTempoOff→オフ（ファイルテンポを無視）",
+        "regionTempoOff→关（忽略文件速度）",
+        "regionTempoOff→關閉（忽略檔案拍速）",
+        "regionTempoOff→끔(파일 템포 무시)"
+      ],
+      "reason": "The full Ignore File Tempo title is derived from Logic 13.0.1. Only the English menu was observed."
     },
     "unmeasured_coverage.it-IT": {
       "date": "2026-12-28",

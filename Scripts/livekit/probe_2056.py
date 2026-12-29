@@ -1,4 +1,5 @@
 """Measure track selection and creation on a disposable recipe project."""
+import re
 import time
 from contextlib import contextmanager
 from probe_299 import call, require
@@ -56,7 +57,10 @@ def observation(it, row):
         it.note(inspector_candidates=len(strips))
         strips = []
     tips = [it.get(k, "AXHelp") for e in strips for k in it.ax.children(e)]
-    has = lambda key: any(contains(it, tip, key) for tip in tips)
+    # The mute and fader explanations mention output strips. Only the
+    # control name at the start of each help identifies a slot.
+    labels = [re.split(r"[.。]", tip, maxsplit=1)[0] for tip in tips if tip]
+    has = lambda key: any(contains(it, label, key) for label in labels)
     kinds = []
     if has("inputSlotHelpKeyword"):
         kinds.append("audio")
@@ -121,7 +125,7 @@ def added(it, op, shared=False):
         require(after[:row] + after[row+1:] == before, after)
         for _ in range(10):
             kinds, regions = observation(it, row)
-            if shared or (kinds and (regions or op not in ("player", "create_drummer"))):
+            if (shared or kinds) and (regions or op not in ("player", "create_drummer")):
                 break
             time.sleep(.2)
         if op == "player":
@@ -129,15 +133,23 @@ def added(it, op, shared=False):
             return regions
         if op == "create_drummer" and len(regions) == 1:
             it.drummer_sample = regions
-        require((after.count(after[row]) > 1) == shared, after)
+        shared_result = after.count(after[row]) > 1
+        if op == "duplicate":
+            # Logic can give a duplicate the source name even for a unique source.
+            require((before.count(before[index]) > 1) == shared, before)
+        else:
+            require(shared_result == shared, after)
         require(not refused and body.get("state") == "A", body)
         if op == "duplicate":
-            require(row == index + 1, (row, index))
+            require(row == index + 1 and body.get("new_track_index") == row
+                    and body.get("new_track_name") == after[row], (row, index, body))
         if not shared and op.startswith("create_"):
             family = {"create_audio": "audio", "create_external_midi": "external_midi"}.get(op, "family")
             require(kinds == [family], (op, kinds))
-        if shared:
+        if shared_result:
             require(body.get("type_verified") is False, body)
+            if op == "duplicate":
+                require(body.get("observed_track_type") == "unknown", body)
         else:
             require(len(kinds) == 1, kinds)
             expected = kinds[0]
@@ -147,7 +159,8 @@ def added(it, op, shared=False):
             require(body.get("type_verified") is (expected != "unknown")
                     and body.get("observed_track_type") == expected, (body, kinds, regions))
         if op == "create_drummer":
-            require(len(regions) == 1, regions)
+            require(len(regions) == 1 and regions[0]["kind"] == op.removeprefix("create_")
+                    and it.L.matches(regions[0]["name"].split(" - ", 1)[0], "trackTypeDrummer"), regions)
         return after[row], regions
     finally:
         require(it.edit_undo("tracks", before, limit=1, changed_now=True), it.read_tracks())
@@ -188,11 +201,11 @@ def measure(it, check):
                 require(observation(it, index)[0] == ["audio" if kind == "audio" else "family"], it.read_tracks())
                 call(it, "tracks.rename", index=index, name="ProbeSource")
                 call(it, "tracks.select", index=index)
-                copy_name, _ = added(it, "duplicate")
+                added(it, "duplicate")
                 check(name, True, "")
                 with point(check, name + "-shared"):
                     other = 0 if index else 1
-                    call(it, "tracks.rename", index=other, name=copy_name)
+                    call(it, "tracks.rename", index=other, name="ProbeSource")
                     call(it, "tracks.select", index=index)
                     added(it, "duplicate", shared=True)
                     check(name + "-shared", True, "")

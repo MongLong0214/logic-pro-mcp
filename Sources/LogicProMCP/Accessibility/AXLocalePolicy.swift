@@ -675,9 +675,14 @@ enum AXLocalePolicy {
 
     static let regionTempoOff = LabelSet(
         canonical: "Off",
-        variants: ["Aus", "Desactivado", "Désactivé", "Non attivo", "オフ", "끔", "Desativado", "关", "關閉"],
+        variants: ["Off (Ignore File Tempo)", "Aus (Tempo der Datei ignorieren)",
+                   "Desactivado (ignorar tempo del archivo)", "Désactivé (ignorer le tempo du fichier)",
+                   "No (ignora ritmo del file)", "オフ（ファイルテンポを無視）", "끔(파일 템포 무시)",
+                   "Desativado (Ignorar Andamento do Arquivo)", "关（忽略文件速度）", "關閉（忽略檔案拍速）",
+                   "Aus", "Desactivado", "Désactivé", "Non attivo", "オフ", "끔", "Desativado", "关", "關閉"],
         rationale: "Region inspector General section and Smart Tempo choices (#304).",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Off#value"
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Off#value",
+        alsoDerivedFrom: ["logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Off%20%28Ignore%20File%20Tempo%29#value"]
     )
 
     static let regionTempoOn = LabelSet(
@@ -3954,7 +3959,7 @@ enum AXLocalePolicy {
     static let trackTypeDrummer = LabelSet(
         canonical: "drummer",
         variants: ["鼓手"],
-        rationale: "Classifies a drummer track by the shipped Logic Drummer noun; read-only header classifier. The lowercase English containment tolerance remains; this does not establish track/strip association or native locale qualification.",
+        rationale: "Matches the Drummer radio button and the player in a region name exactly, ignoring case. Header classification also uses this noun by containment.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Drummer#value"
     )
     static let trackTypeExternalMIDI = LabelSet(

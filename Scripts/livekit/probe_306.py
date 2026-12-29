@@ -30,6 +30,17 @@ def require(ok, detail):
         raise RuntimeError(str(detail))
 
 
+def missing_page_refused(reply):
+    # #306 requires a refusal before any write. Logic can fail the table
+    # census itself in Editor view. Other identity failures prove nothing here.
+    return (reply.get("state") == "C" and reply.get("write_attempted") is False and
+            (reply.get("error") == "plugin_view_not_confirmed" or
+             (reply.get("error") == "window_identity_unresolved"
+              and reply.get("plugin_window_read_failure") == "-25204"
+              and reply.get("what_was_observed") == "the table census was unreadable"
+              and reply.get("opener_action_attempted") is False)))
+
+
 def wait(read, seconds=8):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -618,15 +629,19 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
                 reasons[point] = f"expected {spec.start} {spec.unit}, observed {spec.value(baseline[0])}"
 
         def missing_page():
-            before = sample()
-            view(False)
-            try:
-                reply = write(spec.first if spec.value(before[0]) == spec.start else spec.start)
-                absent = editor() == window and not below(window, "AXTable")
-            finally:
-                view(True)
-            require(absent and sample() == before and reply.get("error") == "plugin_view_not_confirmed"
-                    and reply.get("write_attempted") is False, reply)
+            for trial in range(2):
+                before = sample()
+                view(False)
+                try:
+                    reply = write(spec.first if spec.value(before[0]) == spec.start else spec.start)
+                    absent = editor() == window and not below(window, "AXTable")
+                finally:
+                    view(True)
+                unchanged = sample() == before
+                it.note(missing_page_trial=trial + 1, absent=absent, unchanged=unchanged, error=reply.get("error"))
+                require(absent and unchanged and missing_page_refused(reply), reply)
+                if reply.get("error") == "plugin_view_not_confirmed":
+                    break
 
         attempt("missing-page", missing_page)
 

@@ -19,6 +19,8 @@ struct Issue304SmartTempoModeTests {
     }
 
     @Test func entrySpellings() {
+        #expect(AccessibilityChannel.tempoEntry("Off (Ignore File Tempo)") == AXLocalePolicy.regionTempoOff)
+        #expect(AccessibilityChannel.tempoEntry("끔(파일 템포 무시)") == AXLocalePolicy.regionTempoOff)
         for label in AXLocalePolicy.regionTempoEntries {
             for title in label.labels { #expect(AccessibilityChannel.tempoEntry(title) == label) }
         }

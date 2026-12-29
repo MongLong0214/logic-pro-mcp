@@ -688,6 +688,7 @@ InputAssignment mixer.set_input_bus_verified heldInput.control root item
 InsertBypass plugin.set_bypass_verified element
 MarkerNaming nav.rename_marker control
 Markers nav.open_marker_list retained
+ModalReconcile track.create_drummer choice
 ModalReconcile system.dialog_respond createButton deleteButton classifiedButton.element cancel
 OutputAssignment mixer.set_output_verified native.root
 OutputRead mixer.set_send_bypass_verified before.control.bypass
@@ -989,6 +990,7 @@ def bind_controls(rows, atlas):
     bind(r"transport\.set_cycle_range", "cycleRangeStart", "cycleRangeEnd")
     bind(r"track\.(get_tracks|get_selected|select|set_color)", "trackHeadersDescription")
     bind(r"track\.set_color", "trackHeadersDescription", "trackColorWindow")
+    bind(r"track\.create_drummer", "trackTypeDrummer", "createButton", "cancelButton")
     bind(r"track\.rename", "renameTrackMenuItem")
     bind(r"track\.sort_verified", "sortTracksByMenuItem")
     bind(r"track\.set_mute", "trackMuteButton")

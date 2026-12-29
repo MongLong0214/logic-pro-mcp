@@ -716,6 +716,23 @@ enum TrackStackEngine {
         return !events.isEmpty
     }
 
+    static func replacementChecks(_ original: TrackStackStructure, _ current: TrackStackStructure,
+                                  header: Int) -> Checks? {
+        guard original.entries.count == current.entries.count else { return nil }
+        var checks = Checks()
+        for i in original.entries.indices {
+            let a = original.entries[i], b = current.entries[i]
+            guard a.parent == b.parent, a.row.sameProjectRow(b.row) else { return nil }
+            if i == header {
+                guard a.row.sameAttributes(b.row) else { return nil }
+            } else {
+                // LB-199: a member of a muted folder blinks between 0 and unreadable (-1).
+                checks.attributes(a.row, b.row, kind: a.kind)
+            }
+        }
+        return checks.failed.isEmpty ? checks : nil
+    }
+
     static func replaceFolder(index: Int, indices: [Int], action: String, consent: Bool,
                               router: ChannelRouter) async -> ChannelResult {
         func refuse(_ reason: String) -> ChannelResult {
@@ -781,19 +798,19 @@ enum TrackStackEngine {
               current.bundleID == saved.bundleID, mode(index) == .read else { return refuse("folder_changed_or_order_unavailable") }
         let save = OfflineProjectEditor.Session.live(router: router).save
         let oldMixer = surface.mixerNames()
+        var unchecked = Set(["icon", "groups", "regions"])
         let flat = flatten(surface, index: index, approving: { before in
             guard let held = before.stack(atVisible: index), held == node,
                   before.entries.count == initial.entries.count, mode(index) == .read,
-                  (try? reader.read(path))?.sha == saved.sha else { return false }
-            return zip(before.entries, initial.entries).allSatisfy { a, b in
-                a.parent == b.parent && a.row.sameProjectRow(b.row) && a.row.sameAttributes(b.row)
-            }
+                  (try? reader.read(path))?.sha == saved.sha,
+                  let checks = replacementChecks(initial, before, header: node.position) else { return false }
+            unchecked.formUnion(checks.unread.dropFirst(2))
+            return true
         })
         let flattened = channelResultIsVerified(flat)
         guard flattened || decodedJSONObject(flat.message)?["write_attempted"] as? Bool == true else { return flat }
         var replacement: (index: Int, receipt: UUID, identity: SavedTrackColor.Reading)?
         var leftovers: [String] = []
-        var unchecked = Set(["icon", "groups", "regions"])
         if let oldMixer, let now = surface.mixerNames() {
             if now.filter({ $0 == node.header }).count >= oldMixer.filter({ $0 == node.header }).count {
                 leftovers.append(node.header)
@@ -1419,7 +1436,7 @@ enum TrackStackEngine {
             }
             expandedByUs = true
         }
-        guard let rail = surface.rows(), rail.indices.contains(index), rail[index].isStackHeader == true else {
+        guard var rail = surface.rows(), rail.indices.contains(index), rail[index].isStackHeader == true else {
             return close("track_rail_unreadable", .readbackUnavailable, "The track headers did not read whole.", written: false)
         }
         let visibleMembers = visibleDescendants(node, in: before)
@@ -1431,6 +1448,18 @@ enum TrackStackEngine {
         }
         guard rail.elementsEqual(expanded, by: { $0.sameProjectRow($1) }) else {
             return close("membership_changed", .readbackMismatch, "The folder or surrounding tracks changed.", written: false)
+        }
+        // LB-199: under a muted folder the member mute may be -1 for
+        // 730 ms. Wait for its own readable value before authorizing Flatten.
+        let range = (index + 1)..<(index + 1 + descendants.count)
+        if rail[index].muted == true, rail[range].contains(where: { $0.muted == nil }) {
+            let held = rail
+            _ = surface.wait(1) {
+                guard let fresh = surface.rows(), fresh.elementsEqual(held, by: { $0.sameProjectRow($1) }),
+                      fresh[index].sameAttributes(held[index]) else { return true }
+                rail = fresh
+                return !fresh[range].contains(where: { $0.muted == nil })
+            }
         }
         let members = Array(rail.dropFirst(index + 1).prefix(descendants.count))
         // Keep the original visible-member control requirement. Controls of

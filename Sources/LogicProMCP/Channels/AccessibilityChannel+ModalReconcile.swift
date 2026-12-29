@@ -414,6 +414,7 @@ extension AccessibilityChannel {
     /// not acted on; see `ModalActionLatch`.
     static func reconcileAfterMutation(
         isDeleteContext: Bool,
+        requireDrummer: Bool = false,
         withholding: Set<ModalReconciliation.BlockingModalKind> = [],
         runtime: AXLogicProElements.Runtime = .production,
         witnessAttempts: Int = 30,
@@ -423,6 +424,7 @@ extension AccessibilityChannel {
             isDeleteContext: isDeleteContext,
             preflight: false,
             clearMandatoryNewTrack: true,
+            requireDrummer: requireDrummer,
             withholding: withholding,
             runtime: runtime,
             witnessAttempts: witnessAttempts,
@@ -582,6 +584,7 @@ extension AccessibilityChannel {
         isDeleteContext: Bool,
         preflight: Bool,
         clearMandatoryNewTrack: Bool,
+        requireDrummer: Bool = false,
         withholding: Set<ModalReconciliation.BlockingModalKind> = [],
         runtime: AXLogicProElements.Runtime,
         witnessAttempts: Int,
@@ -615,6 +618,13 @@ extension AccessibilityChannel {
                 unreadableReason: read.unreadableReason,
                 sheetScanFailureDetail: read.sheetScanFailureDetail
             )
+        }
+
+        // Selection may rebuild the sheet. Rebind both controls on the next
+        // poll and only confirm a choice read on the classified sheet itself.
+        if requireDrummer, kind == .mandatoryNewTrack,
+           !drummerSelected(on: read.sheet, runtime: runtime.ax) {
+            return ModalReconcileOutcome(kind: kind, decision: decision, performed: false)
         }
 
         let result = await perform(
@@ -1770,6 +1780,23 @@ extension AccessibilityChannel {
             }
         }
         return ModalReconcileWitnessSummary(labels: labels)
+    }
+
+    private static func drummerSelected(on sheet: AXUIElement?, runtime: AXHelpers.Runtime) -> Bool {
+        guard let sheet else { return false }
+        let choices = AXHelpers.findAllDescendants(
+            of: sheet, role: kAXRadioButtonRole as String, maxDepth: 12, runtime: runtime
+        ).filter { choice in
+            let description = AXHelpers.getDescription(choice, runtime: runtime)
+            let label = description?.isEmpty == false ? description : AXHelpers.getTitle(choice, runtime: runtime)
+            return AXLocalePolicy.trackTypeDrummer.matches(label, mode: .exact)
+        }
+        guard choices.count == 1, let choice = choices.first,
+              let selected = AXValueExtractors.extractButtonState(choice, runtime: runtime)
+        else { return false }
+        if selected { return true }
+        _ = AXHelpers.performAction(choice, kAXPressAction as String, runtime: runtime)
+        return false
     }
 
     /// A button's visible label — `AXTitle` first (what AppleScript `button "X"`
