@@ -69,6 +69,8 @@ One rule covers Accessibility, PostEvent, Automation to Logic Pro and Automation
 
 The principal is reported as a public label only: `LogicProMCP` with an install kind (`homebrew`, `source build`, `app bundle` or `other install`), a bundle identifier from a short list of known clients such as Terminal, or `another executable` / `another application`. It is never a directory or a copied name. You see it as the `TCC principal:` line, as `tcc_principal` and `tcc_principal_is_self` in `logic_system permissions`, and in the evidence of `permissions.launch_context` in `doctor`.
 
+Codex, measured on macOS 26.3: a server started by the Codex CLI (0.180.0) is its own principal, so run `LogicProMCP --request-permissions` and grant `LogicProMCP`. The desktop app is installed as `ChatGPT.app` and appears as `com.openai.codex`; *Codex Computer Use* is a separate app, and a grant there does not count. Its behaviour on macOS 27 is not measured (#2051).
+
 Procedure:
 
 1. From the affected client, read the principal label. For a desktop client, ask it to run `logic_system permissions`; for a terminal client, run `LogicProMCP --check-permissions` in it. A run from another app measures that app, not the client that is failing.
