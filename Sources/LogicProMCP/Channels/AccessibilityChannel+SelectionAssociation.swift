@@ -1506,6 +1506,11 @@ extension AccessibilityChannel {
             // Unlike the already-qualified passive strip, a passive container gets
             // no zero-insertion/editor exception and no settable focus cleanup.
             for (attribute, reading) in zip(attributes, readings) {
+                // After a strip redraw, the exact owning Mixer pane can retain focus
+                // and report absent editor attributes as successful reads with no value.
+                // Never extend that allowance to the toolbar, rail or failed reads.
+                if case .success(nil) = reading, mixerGroupPath?.count == 2,
+                   path.count == 3, CFEqual(path[1], focus) { continue }
                 if entryCheckpoint != nil { markEntry("entry_container_" + attribute) }
                 guard case .failure(let error) = reading, error.isDefinitiveAbsence else { return lose() }
             }
