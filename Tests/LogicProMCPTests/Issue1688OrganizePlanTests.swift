@@ -1102,8 +1102,12 @@ struct Issue1688OrganizePlanTests {
         #expect(!ExactTrackNameAdapter.displayedName("...", matches: full, aliases: { [full] }))
     }
 
-    @Test func orderedNameStepRequiresTheOriginalHeaderAndStrip() async throws {
+    private func colorBatchFixture() async throws -> (Issue965HeldSelectionAssociationTests.Fixture,
+        SessionPopulationObservation.Capture, ExactTrackNameAdapter.OrderedBatch) {
         let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        let names = ["Kick", "Duplicate"]
+        f.builder.setAttribute(f.headers[0], kAXTitleAttribute as String, names[0])
+        f.builder.setAttribute(f.builder.element(f.nameFieldID(0)), kAXValueAttribute as String, names[0])
         let cache = StateCache()
         let boundary = await cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
         let now = Date(), document = f.bundle.absoluteString
@@ -1115,12 +1119,13 @@ struct Issue1688OrganizePlanTests {
                 document: document), source: "held_unique_order_selected_child")
         }
         let tracks = pairs.indices.map { i -> TrackState in
-            var row = TrackState(id: i, name: "Track \(i)", type: .audio, isStackHeader: false)
+            var row = TrackState(id: i, name: names[i], type: .audio, isStackHeader: false)
             row.physicalBinding = pairs[i].track
             return row
         }
         let strips = pairs.indices.map { i -> ChannelStripState in
             var row = ChannelStripState(trackIndex: i)
+            row.name = names[i]
             row.physicalBinding = pairs[i].strip
             return row
         }
@@ -1133,6 +1138,42 @@ struct Issue1688OrganizePlanTests {
             referencesEnabled: false, targetSnapshot: nil, issued: nil, projectIssuance: nil,
             beganAt: now, endedAt: now, freshPopulation: fresh)
         let batch = try #require(ExactTrackNameAdapter.OrderedBatch(capture))
+        return (f, capture, batch)
+    }
+
+    @Test func orderedNameAfterColorsRequiresSamePlaceAndNeighbours() async throws {
+        let (f, capture, batch) = try await colorBatchFixture()
+        let replacements = f.strips.indices.map { i in
+            let strip = f.builder.element(1_688_990 + i)
+            f.builder.setRole(strip, kAXLayoutItemRole as String)
+            let field = f.builder.element(1_688_980 + i)
+            f.builder.setRole(field, kAXTextFieldRole as String)
+            f.builder.setAttribute(field, kAXDescriptionAttribute as String, "Name")
+            f.builder.setAttribute(field, kAXValueAttribute as String, capture.tracks[i].name)
+            f.builder.setChildren(strip, [field])
+            return strip
+        }
+        f.builder.setChildren(f.mixer, replacements)
+        f.builder.setAttribute(f.rail, kAXSelectedChildrenAttribute as String, [f.headers[0]])
+        f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [replacements[0]])
+        let current = try #require(batch.afterColors(capture))
+        #expect(current.exclusive(current.pairs[0].track))
+        #expect(current.holds(current.pairs[0]))
+        #expect(current.holds(current.pairs[1]))
+        #expect(!batch.holds(batch.pairs[0]))
+        f.builder.setAttribute(f.builder.element(1_688_981), kAXValueAttribute as String, "Changed")
+        #expect(batch.afterColors(capture) == nil)
+        f.builder.setAttribute(f.builder.element(1_688_981), kAXValueAttribute as String, "Duplicate")
+        f.builder.setChildren(f.mixer, Array(replacements.reversed()))
+        #expect(batch.afterColors(capture) == nil)
+        f.builder.setChildren(f.mixer, replacements)
+        f.builder.setChildren(f.rail, Array(f.headers.reversed()))
+        #expect(batch.afterColors(capture) == nil)
+    }
+
+    @Test func orderedNameStepRequiresTheOriginalHeaderAndStrip() async throws {
+        let (f, _, batch) = try await colorBatchFixture()
+        let pairs = batch.pairs
         #expect(batch.holds(pairs[0]))
         #expect(batch.headerMatches(pairs[1], allowed: ["Duplicate"]))
         // A user edits the next row while the first step owns its receipt.

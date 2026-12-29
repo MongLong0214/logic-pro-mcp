@@ -4,6 +4,8 @@ Generate one size per run from the standard recipe fixture. Time preview and app
 The 100x figure is the manual time needed for that speedup.
 """
 import hashlib
+import json
+import subprocess
 from pathlib import Path
 import shutil
 import sys
@@ -597,18 +599,47 @@ def retention(it, results, point):
 
 CLEAR = {("EMAG", 213): "keys", ("EMAG", 216): "keys", ("EMAG", 223): "keys", ("EMAG", 238): "drums",
          ("EMAG", 281): "drums", ("CLEM", "ANML", 0): "drums", ("CLEM", "InWr", 5): "bass", ("CLEM", "InWr", 4): "keys",
-         ("CLEM", "InWr", 3): "orchestral"}
+         ("CLEM", "InWr", 3): "orchestral", ("CLEM", "InWr", 2): "orchestral"}
+
+
+TEMPLATES = {
+    "03 Songwriter.logicx": {("CLEM", "ANML", 0), ("CLEM", "InWr", 4)},
+    "04 Step Sequencer.logicx": {("EMAG", 238), ("EMAG", 281)},
+    "Neon Dreams.logicx": {("EMAG", 213)},
+}
+
+
+def saved_template(it, source):
+    require(it.read_document_count() == 0, "close other documents first")
+    it.copy = it.work / ("Instrument-" + source.name)
+    it.pinned_document, it.held = str(it.copy), None
+    shutil.copytree(source, it.copy)
+    try:
+        subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=25)
+        it.bring(it.L.LOGIC_BUNDLE)
+        it.ready()
+        document(it)  # Confirms the single document's path even when already clean.
+        it.osa(f"save (first document whose path is {json.dumps(str(it.copy))})")
+        require(wait_for(lambda: document(it), lambda dirty: not dirty, 10) is False, "save did not settle")
+    finally:
+        if it.read_document_count():
+            it.close_own()
+    require(it.read_document_count() == 0, "template still open")
+    return it.copy
 
 
 def instruments(it, results, folder):
-    """Logic's own saved projects below a folder: the code in each instrument slot, read here, against what the plan says."""
-    seen, failures = {}, []
-    for source in sorted(p for p in folder.rglob("*.logicx") if p.is_dir()):
+    """Compare the closed, upgraded copies with the independent instrument slots."""
+    seen, failures = set(), []
+    for name, required in TEMPLATES.items():
         try:
+            template, = [p for p in folder.rglob(name) if p.is_dir()]
+            source = saved_template(it, template)
             blob = data(source)
             rows = saved_rows(blob)
         except Exception as exc:
-            it.note(unread=source.name, reason=str(exc))
+            it.note(unread=name, reason=str(exc))
+            failures.append((name, str(exc)))
             continue
         strips, slots, pos = {}, {}, 24
         while pos < len(blob):
@@ -622,27 +653,40 @@ def instruments(it, results, folder):
                 slots.setdefault(owner, []).append((maker, int.from_bytes(p[140:144], "little")) if maker == "EMAG" else
                     (maker, p[140:144][::-1].decode("latin1"), int.from_bytes(p[136:140], "little")))
             pos = end
-        if not any(code in CLEAR for codes in slots.values() for code in codes):
+        found = {code for codes in slots.values() for code in codes if code in CLEAR}
+        seen.update(found)
+        it.note(template=name, codes=sorted(found))
+        if required - found:
+            failures.append((name, "missing slots", sorted(required - found)))
+        try:
+            preview, refused = it.call("project.organize_plan", dict(path=str(source)))
+            require(data(source) == blob, "the preview wrote")
+            require(not refused, preview.get("error", "preview refused"))
+            observed = {r["channel"]: r for r in preview["tracks"]}
+        except Exception as exc:
+            failures.append((name, str(exc)))
             continue
-        preview, refused = it.call("project.organize_plan", dict(path=str(source)))
-        if refused:
-            it.note(refused=source.name, reply=preview)
-            continue
-        require(data(source) == blob, "the preview wrote")
-        observed = {r["channel"]: r for r in preview["tracks"]}
+        verified = set()
         for row in rows:
             codes, track = slots.get(strips.get(row["uuid"]), []), observed.get(row["channel"])
-            if track is None or len(codes) != 1 or codes[0] not in CLEAR:
+            if not any(code in CLEAR for code in codes):
+                continue
+            if track is None or len(codes) != 1:
+                failures.append((name, row["name"], "missing track or ambiguous slot", codes))
                 continue
             component = track.get("instrument_component") or {}
             said = [e["group"] for e in track["evidence"] if e["signal"] == "instrument"]
             code = tuple(v for v in (component.get("manufacturer"), component.get("code"), component.get("variant")) if v is not None)
             it.note(project=source.name, row=row["name"], saved=codes[0], component=component, said=said)
-            seen[codes[0]] = seen.get(codes[0], 0) + 1
             if code != tuple(str(v) if codes[0][0] == "EMAG" else v for v in codes[0]) or said != [CLEAR[codes[0]]]:
                 failures.append((source.name, row["name"], codes[0], component, said))
-    it.note(seen={str(k): v for k, v in seen.items()}, missing=[str(k) for k in CLEAR if k not in seen])
-    results["instruments"] = failures[:4] or (True if len(seen) >= 5 else ("seen", {str(k): v for k, v in seen.items()}))
+            else:
+                verified.add(codes[0])
+        if found - verified:
+            failures.append((name, "unverified", sorted(found - verified)))
+    it.note(seen=sorted(seen), missing=sorted(CLEAR.keys() - seen), failures=failures)
+    print("Instrument codes seen", sorted(seen), "absent", sorted(CLEAR.keys() - seen))
+    results["instruments"] = failures[:4] or True
 
 
 def apply_chain(it, request):

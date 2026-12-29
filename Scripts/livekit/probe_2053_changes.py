@@ -7,9 +7,10 @@ from probe_2001 import run
 from probe_2053 import read
 from probe_2053_regions import populate
 from probe_2054 import move_fader
+from probe_2057 import stop_server
 from probe_970 import document
 from probe_slot_kinds import owned
-from recipe_runner import level_db, wait_for
+from recipe_runner import Live, level_db, wait_for
 from session_fixture import set_mixer
 
 
@@ -24,14 +25,27 @@ def rename(it, count):
     owned(it)
     index, = it.read_tracks_selected()
     name = f"Manual {count}"
-    field, = [k for k in it.ax.children(it.headers()[index]) if it.get(k, "AXRole") == "AXTextField"]
-    it.ax.perform(field, "AXPress")
-    if it.read_tracks_selected() != [index]:
-        raise RuntimeError("selection moved")
-    it.ax.set(field, "AXValue", name)
-    it.ax.perform(field, "AXConfirm")
-    if wait_for(lambda: it.read_tracks()[index], lambda v: v == name, 3) != name:
-        raise RuntimeError("rename not observed")
+    expected = list(it.read_tracks())
+    if expected[index] == name:
+        raise RuntimeError("rename would be a no-op")
+    expected[index] = name
+    out = it.out / f"writer-{count}"
+    out.mkdir()
+    writer = Live(it.binary, out, False)
+    writer.copy, writer.pinned_document = it.copy, it.pinned_document
+    try:
+        writer.start()
+        owned(it)
+        if it.read_tracks_selected() != [index]:
+            raise RuntimeError("selection moved")
+        writer.call("tracks.rename", dict(index=index, name=name))
+        if wait_for(it.read_tracks, lambda rows: rows == expected, 3) != expected:
+            raise RuntimeError("rename not observed on the original rail")
+    finally:
+        try:
+            stop_server(writer)
+        finally:
+            writer.record.close()
 
 
 def sample(it, count, uri):

@@ -3086,21 +3086,32 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         regions.capture(.production)
         let outcome = await writer.apply(path: path, entries: entries, expectedDigest: digest)
         saves += outcome.saves
-        let returned = renewed != nil
-            ? (!outcome.lastSelection.isEmpty && AXTrackStackSurface(runtime: origin.runtime, project: (origin.window, origin.document))
+        // Restoring the selection can itself redraw the origin. Use the same
+        // header-bound selector as the swatches, then renew only after it settles.
+        let returned = (renewed == nil && batch.exclusive(origin)) || (!outcome.lastSelection.isEmpty &&
+            AXTrackStackSurface(runtime: origin.runtime, project: (origin.window, origin.document))
                 .select(rows: [originIndex], permittingWrite: {
                     ExactTrackNameAdapter.operationPermitted() &&
+                        (renewed != nil || batch.originalOwnersHeld(origin)) &&
                         AXLogicProElements.selectedTrackIndices(runtime: origin.runtime) == outcome.lastSelection
                 }))
-            : batch.exclusive(origin) || (!outcome.lastSelection.isEmpty && batch.select(origin, permitting: {
-            AXLogicProElements.selectedTrackIndices(runtime: origin.runtime) == outcome.lastSelection
-        }, willWrite: {}))
+        if !returned { Log.info("Color batch refused: selection restoration", subsystem: "ax") }
         let extras = (["write_attempted": outcome.attempted, "observation": outcome.reason, "saves": outcome.saves,
             "selection_restoration": returned ? "restored" : "not_restored"] as [String: Any]).merging(regions.finish()) { _, new in new }
         if outcome.verified, let sha = outcome.digest {
             savedDigest = sha
             writtenColors = restoring ? [] : Set(goals.keys)
-            if returned { return toolTextResult(HonestContract.encodeStateA(extras: extras)) }
+            if returned {
+                if !restoring {
+                    guard let capture = renameCapture, let current = batch.afterColors(capture),
+                          current.exclusive(origin) else {
+                        Log.info("Color batch refused: renewed census or origin selection", subsystem: "ax")
+                        return toolTextResult(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras), isError: true)
+                    }
+                    orderedBatch = current
+                }
+                return toolTextResult(HonestContract.encodeStateA(extras: extras))
+            }
         }
         if !outcome.verified { Log.info("Colour step ended: attempted=\(outcome.attempted) \(outcome.reason)", subsystem: "saga") }
         if !outcome.attempted && returned {
@@ -3156,8 +3167,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         if step.operationID == .mixerSetOutputVerified, outputTask != nil { return await readOutputState(step) }
         if step.operationID == .tracksSortVerified, sortTask != nil { return await readSortState(step) }
         if let goal = changedNameGoals.first(where: { $0.reference == step.targetRef }), let capture = renameCapture {
-            guard supports(step), await projectIsCurrent(allowPendingCancellation: true),
-                  originalSelectionHeld() else { return nil }
+            guard supports(step), await projectIsCurrent(allowPendingCancellation: true) else {
+                Log.info("Name read refused: step or project", subsystem: "ax")
+                return nil
+            }
+            guard originalSelectionHeld() else {
+                Log.info("Name read refused: original selection", subsystem: "ax")
+                return nil
+            }
             let execution = nameExecutions[goal.reference]
             let observed: String?
             if let batch = ExactTrackNameAdapter.orderedBatch {
@@ -3165,20 +3182,29 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 // physical pair between the registry and selection bookends.
                 let effect = execution?.inverse.flatMap(ExactTrackNameAdapter.recordedNameEffect)
                 let expected = effect?.trackName ?? goal.before
-                guard let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot,
-                      let index = batch.index(goal.binding),
-                      let ref = capture.mixerReference(at: index),
-                      let strip = await registry.resolve(ref)?.physicalMixerStrip,
-                      strip.matches(batch.pairs[index].strip),
-                      await registry.resolve(goal.reference)?.physicalTrack?.matches(goal.binding) == true,
-                      effect?.matches(batch.pairs[index]) != false,
-                      batch.holds(batch.pairs[index]),
-                      case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(strip.strip,
+                func refused(_ check: String) -> ObservedState? {
+                    Log.info("Ordered name read refused: \(check)", subsystem: "ax")
+                    return nil
+                }
+                guard let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot
+                else { return refused("snapshot") }
+                guard let index = batch.index(goal.binding) else { return refused("header position") }
+                guard let ref = capture.mixerReference(at: index),
+                      let original = capture.channelStrips[index].physicalBinding,
+                      await registry.resolve(ref)?.physicalMixerStrip?.matches(original) == true
+                else { return refused("registered strip") }
+                guard await registry.resolve(goal.reference)?.physicalTrack?.matches(goal.binding) == true
+                else { return refused("registered header") }
+                let pair = batch.pairs[index]
+                guard effect?.matches(pair) != false else { return refused("name receipt") }
+                guard batch.holds(pair) else { return refused("initial pair position") }
+                guard case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(pair.strip.strip,
                         runtime: goal.binding.runtime.ax, batching: true),
                       ExactTrackNameAdapter.stripMatches(label, expected: effect?.stripName ?? expected,
-                        strip: strip.strip, runtime: goal.binding.runtime.ax),
-                      batch.headerMatches(batch.pairs[index], allowed: [expected]), batch.holds(batch.pairs[index]),
-                      await registry.currentSnapshot == snapshot else { return nil }
+                        strip: pair.strip.strip, runtime: goal.binding.runtime.ax) else { return refused("strip name") }
+                guard batch.headerMatches(pair, allowed: [expected]) else { return refused("header name") }
+                guard batch.holds(pair) else { return refused("closing pair position") }
+                guard await registry.currentSnapshot == snapshot else { return refused("closing snapshot") }
                 observed = expected
             } else if let proof = execution?.inverse {
                 observed = await ExactTrackNameAdapter.readOwnedCoupledName(proof,
@@ -4910,7 +4936,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             Log.info("Name batch refused: \(what), final=\(afterExecution)", subsystem: "ax")
             return nil
         }
-        guard let batch = ExactTrackNameAdapter.OrderedBatch(capture), let first = batch.pairs.first else { return refused("tracks and strips") }
+        guard let batch = orderedBatch ?? ExactTrackNameAdapter.OrderedBatch(capture), let first = batch.pairs.first else { return refused("tracks and strips") }
         guard let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot else { return refused("a newer snapshot") }
         guard originalSelectionHeld() else { return refused("selection") }
         guard AXTrackBinding.Binding.currentIndices(of: batch.pairs.map(\.track)) == batch.pairs.indices.map({ Optional($0) })
@@ -4921,7 +4947,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
               census.strips.count == capture.channelStrips.count else { return refused("mixer census") }
         var evidence: [[String: Any]] = []
         var samples: [TargetReference: ObservedState] = [:]
-        for (i, strip) in capture.channelStrips.enumerated() {
+        for (i, strip) in batch.strips.enumerated() {
             guard ExactTrackNameAdapter.operationPermitted(), let physical = strip.physicalBinding,
                   CFEqual(physical.strip, census.strips[i]), CFEqual(physical.mixer, mixer),
                   let initialStrip = strip.name else {
@@ -4947,7 +4973,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                   name.utf8.elementsEqual((effect == nil ? goal.before : goal.name).utf8),
                   let target = await registry.resolve(goal.reference), target.physicalTrack?.matches(pair.track) == true,
                   target.descriptor.trackName.utf8.elementsEqual(name.utf8),
-                  let ref = capture.mixerReference(at: i), await registry.resolve(ref)?.physicalMixerStrip?.matches(physical) == true
+                  let original = capture.channelStrips[i].physicalBinding, let ref = capture.mixerReference(at: i),
+                  await registry.resolve(ref)?.physicalMixerStrip?.matches(original) == true
             else { return refused("reference at index \(i)") }
             func sample(_ value: String) -> Any? {
                 let read = SagaReadEvidence(readSource: .axTrackName, provenance: .liveIndependent, trackIndex: i,
@@ -5257,6 +5284,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         let execution = nameExecutions[goal.reference]
         let restoring = execution?.ran == true && execution?.inverse != nil && step.params["name"] == .string(goal.before)
         guard await projectIsCurrent(allowPendingCancellation: restoring) else {
+            Log.info("Held name refused: project", subsystem: "ax")
             return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
         }
         let runtime = goal.binding.runtime
@@ -5433,6 +5461,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }
         } else {
             guard execution?.ran != true, step.params["name"] == .string(goal.name) else {
+                Log.info("Held name refused: step or previous execution", subsystem: "ax")
                 return toolStateCResult(.staleTargetReference, extras: ["write_attempted": false])
             }
             nameExecutions[goal.reference, default: .init()].ran = true
