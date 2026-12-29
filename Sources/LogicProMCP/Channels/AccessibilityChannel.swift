@@ -508,19 +508,6 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         // last check of the layout says whether it came back.
         var drawEffects = SessionPopulationObservation.UIEffects()
         var routingScope: HeldSelectionAssociation?
-        func noteDraw(_ draw: MixerDraw?) {
-            guard let draw else { return }
-            if !drawEffects.navigationPerformed { drawEffects.restoration = "restored" }
-            drawEffects.navigationPerformed = true
-            for step in ["mixer_scroll_to_output", "mixer_scroll_to_audio"] where !drawEffects.attempted.contains(step) {
-                drawEffects.attempted.append(step); drawEffects.changed.append(step)
-            }
-            guard !draw.restored else { return }
-            if !drawEffects.changed.contains("mixer_horizontal_viewport") { drawEffects.changed.append("mixer_horizontal_viewport") }
-            drawEffects.restoration = "partially_restored"
-            drawEffects.mixerOriginBefore = drawEffects.mixerOriginBefore ?? draw.before
-            drawEffects.mixerOriginAfter = draw.after
-        }
         var associationFocusPreparation: Bool?
         if request.allowUINavigation, (request.domains.contains(.routing) || request.domains.contains(.strips)),
            !request.domains.contains(.associations),
@@ -530,11 +517,12 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             readFocusScope?.retainPassiveRouting(in: window, logic: runtime.logicRuntime,
                 includingHeader: request.domains == [.routing])
         }
+        var entryEffects = SessionPopulationObservation.UIEffects()
         if request.allowUINavigation || request.inspectionReport, request.domains.contains(.associations),
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
-           let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
+           let candidate = HeldSelectionAssociation.enteringSelection(window: window, logic: runtime.logicRuntime,
                 expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true) {
+                mayMove: { request.allowUINavigation && !stop() }, effects: &entryEffects) {
             association = candidate
             readFocusScope?.retainAssociation(candidate)
         }
@@ -659,8 +647,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // visit both ends of the Mixer once if a hidden strip shows no route.
             if request.allowUINavigation, request.domains.contains(.strips) || request.domains.contains(.routing),
                let target = association.map({ MixerDrawTarget($0) }) ?? MixerDrawTarget(runtime: runtime.logicRuntime) {
-                noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
-                    referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
+                Self.noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
+                    referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
             }
             if request.allowUINavigation, request.scope == .selection, let association {
                 associationFocusPreparation = await association.prepareSelectedChildFocusForPopulation(
@@ -934,8 +922,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             if ready, !slotReads() {
                                 // An earlier menu made Logic replace this strip outside the view.
                                 if !job.optional {
-                                    noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
-                                        referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
+                                    Self.noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
+                                        referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
                                 }
                                 ready = !job.optional && renewCensus(census) && slotReads()
                             }
@@ -1124,8 +1112,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     var held = renewCensus(census)
                     if held, Self.routesFaded(since: rows, strips: census.owners.map(\.strip), in: census.scope.mixer,
                                               runtime: runtime.logicRuntime.ax) {
-                        noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
-                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
+                        Self.noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
+                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
                         held = renewCensus(census)
                     }
                     let boundary = await associationReadbackBoundary()
@@ -1197,8 +1185,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                        let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
                            in: target.mixer, runtime: runtime.logicRuntime.ax)?.strips,
                        Self.routesFaded(since: population.strips ?? [], strips: strips, in: target.mixer, runtime: runtime.logicRuntime.ax) {
-                        noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
-                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop))
+                        Self.noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
+                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
                     }
                     let boundary = renewals.isEmpty
                         ? population.associationReadbackBoundary : await associationReadbackBoundary()
@@ -1734,6 +1722,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 population.unchangedSelectionHeaders = association.unchangedSelectionHeaders.filter(retained)
             }
             try SessionPopulationObservation.requireOwnedAcquisition()
+            population.uiEffects = mergedEffects(population.uiEffects, entryEffects)
             return population
         } catch {
             Log.info("Population acquisition failed: \(error)", subsystem: "ax")
@@ -1746,6 +1735,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             var effects = mergedEffects(routingEffects,
                 mergedEffects(exposedMixerEndEffects,
                     mergedEffects(association?.effects ?? .init(), mergedEffects(stack, mergedEffects(mixer, drawEffects)))))
+            effects = mergedEffects(effects, entryEffects)
             regionSelection?.restore(runtime: runtime.logicRuntime, effects: &effects)
             throw SessionPopulationObservation.NavigationAcquisitionError(cause: error, effects: effects)
         }
@@ -2840,14 +2830,15 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     static func proveMixerTarget(_ pair: HeldSelectionAssociation.Pair,
                                  runtime: AXLogicProElements.Runtime) async
         -> (pair: HeldSelectionAssociation.Pair?, effects: SessionPopulationObservation.UIEffects) {
+        var entry = SessionPopulationObservation.UIEffects()
         func refused(_ reason: String) -> (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) {
-            var effects = SessionPopulationObservation.UIEffects()
+            var effects = entry
             effects.reason = reason
             return (nil, effects)
         }
-        guard let held = HeldSelectionAssociation(window: pair.strip.window, logic: runtime,
-            expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
-            allowsMixerGroupEntry: true, retainedMixerSource: pair.strip, requiresFrontmost: false)
+        guard let held = HeldSelectionAssociation.enteringSelection(window: pair.strip.window, logic: runtime,
+            expectedProject: nil, requiresProjectReference: false, retainedMixerSource: pair.strip,
+            mayMove: { OperationTraceContext.canPrepareMenu }, effects: &entry)
         else { return refused("track_mixer_view_not_held") }
         guard let i = pair.track.currentIndex(in: held), let j = pair.strip.currentIndex(in: held)
         else { return refused("target_not_in_view") }
@@ -2897,7 +2888,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         // against the parent, but let its landing and inverse finish under the gate.
         held.permitsForwardProof = { !cancelled.value && OperationTraceContext.canPrepareMenu }
         OperationTraceContext.current?.reserveMenuCleanup?()
-        let result: (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) = await withTaskCancellationHandler {
+        var result: (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) = await withTaskCancellationHandler {
             await OwnedTrackStackObservationNavigation.duringInterruptedInverse {
                 await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
                     let pairs = await held.observe(referenceIsCurrent: {
@@ -2919,10 +2910,26 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 }
             }
         } onCancel: { cancelled.set(true) }
+        result.1.attempted += entry.attempted
+        result.1.changed += entry.changed
+        result.1.navigationPerformed = result.1.navigationPerformed || entry.navigationPerformed
         guard OperationTraceContext.canPrepareMenu, result.1.reason == nil, result.1.restoration == "restored",
               pair.track.currentIndex(in: held) == i, pair.strip.currentIndex(in: held) == j,
               held.permitsRead() else { return (nil, result.1) }
         return result
+    }
+
+    static func reportingMixerFocus(_ proof: SessionPopulationObservation.UIEffects, in result: ChannelResult) -> ChannelResult {
+        guard proof.attempted.contains("mixer_focus_reacquisition"),
+              var body = decodedJSONObject(result.message) else { return result }
+        var effects = body["ui_effects"] as? [String: Any] ?? ["restoration": proof.restoration]
+        effects["navigation_performed"] = true
+        for (key, names) in [("attempted", proof.attempted), ("changed", proof.changed)] {
+            let existing = effects[key] as? [String] ?? []
+            effects[key] = names.filter { !existing.contains($0) } + existing
+        }
+        body["ui_effects"] = effects
+        return result.with(message: HonestContract.jsonString(body))
     }
 
     private func executeIsolated(operation: String, params: [String: String]) async -> ChannelResult {
@@ -2944,9 +2951,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             "restoration": effects.restoration, "reason": effects.reason as Any? ?? NSNull(),
                             "attempted": effects.attempted, "changed": effects.changed] as [String: Any]]))
             }
-            return await AXMixerStripBinding.$outputAssociation.withValue(proven) {
+            let result = await AXMixerStripBinding.$outputAssociation.withValue(proven) {
                 await self.executeBound(operation: operation, params: params)
             }
+            return Self.reportingMixerFocus(proof.effects, in: result)
         }
         return await executeBound(operation: operation, params: params)
     }

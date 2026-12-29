@@ -1575,6 +1575,10 @@ enum SessionPopulationObservation {
                             missing("selection_transition_not_observed")
                             continue
                         }
+                        if pairs.isEmpty, !request.allowUINavigation {
+                            missing("select_a_track_or_allow_ui_navigation")
+                            continue
+                        }
                         let anchored = pairs.contains { $0.source == "held_name_order" }
                         missing(anchored ? "no_unique_or_ordered_strip_match" : "name_order_or_selected_pair_unverified")
                     } else { missing("selection_transition_not_observed") }

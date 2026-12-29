@@ -2397,6 +2397,99 @@ extension Issue965HeldSelectionAssociationTests {
         try await assertInputBusRenewal(number: 1, condition: condition)
     }
 
+    @Test func retiredMixerFocusLandsOnOwnerBeforeProof() throws {
+        let f = try Fixture(), b = f.builder
+        f.enableControlSelection()
+        let pane = b.element(1_965_881), dead = b.element(1_965_995)
+        b.setRole(pane, kAXGroupRole as String)
+        b.setAttributeSettable(pane, kAXValueAttribute as String, false)
+        b.setRole(f.mixer, kAXLayoutAreaRole as String)
+        for element in [pane, f.mixer] { b.setAttribute(element, kAXDescriptionAttribute as String, "Mixer") }
+        b.setChildren(pane, [f.mixer])
+        b.setChildren(f.window, [f.rail, pane, b.element(1_965_720)])
+        b.setRole(dead, kAXLayoutItemRole as String)
+        b.setAttribute(dead, kAXDescriptionAttribute as String, "Duplicate")
+        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, dead)
+        b.setAttributeSettable(f.strips[1], kAXFocusedAttribute as String, true)
+        f.routingSetter = { element, key, _ in
+            guard key == kAXFocusedAttribute as String else { return nil }
+            f.focusRestorationWrites.append(element)
+            b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, pane)
+            return true
+        }
+        f.routingReadResult = { element, key in
+            if CFEqual(element, dead), key == kAXWindowAttribute as String {
+                return .failure(.init(raw: AXError.noValue.rawValue))
+            }
+            guard CFEqual(element, pane), ["AXValue", "AXSelectedText", "AXNumberOfCharacters",
+                "AXInsertionPointLineNumber"].contains(key) else { return nil }
+            return .failure(.init(raw: AXError.noValue.rawValue))
+        }
+        let document = try #require(b.attributeValue(f.window, kAXDocumentAttribute as String) as? String)
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "mixer.set_send_output_verified"))
+        defer { gate.release(claim) }
+        let context = OperationTraceContext(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })
+        try OperationTraceContext.$current.withValue(context) {
+            var effects = SessionPopulationObservation.UIEffects()
+            let held = AccessibilityChannel.HeldSelectionAssociation.enteringSelection(window: f.window, logic: f.logic(),
+                expectedProject: nil, requiresProjectReference: false,
+                retainedMixerSource: .init(window: f.window, mixer: f.mixer, strip: f.strips[0], document: document),
+                mayMove: { true }, effects: &effects)
+            let association = try #require(held)
+            #expect(CFEqual(association.originalFocus, pane))
+            #expect(f.focusRestorationWrites.count == 1 && CFEqual(f.focusRestorationWrites[0], f.strips[1]))
+            #expect(f.selections.isEmpty && f.mixerSelectionWrites.isEmpty)
+            let result = AccessibilityChannel.reportingMixerFocus(effects, in: .success("{}"))
+            let receipt = try #require(decodedJSONObject(result.message)?["ui_effects"] as? [String: Any])
+            #expect(receipt["changed"] as? [String] == ["keyboard_focus_replacement"])
+        }
+    }
+
+    @Test(arguments: ["dead", "passive", "editor", "foreign", "stuck", "unreadable"])
+    func retiredMixerFocusBeforeInspection(_ profile: String) async throws {
+        let f = try Fixture()
+        f.enableControlSelection()
+        let focus = f.builder.element(1_965_995)
+        f.builder.setRole(focus, profile == "editor" ? kAXTextFieldRole as String : kAXLayoutItemRole as String)
+        if profile != "editor" {
+            f.builder.setAttribute(focus, kAXDescriptionAttribute as String, "Duplicate")
+        }
+        if profile == "foreign" {
+            f.builder.setAttribute(focus, kAXWindowAttribute as String, f.builder.element(1_965_996))
+        }
+        f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, focus)
+        f.builder.setAttributeSettable(f.strips[1], kAXFocusedAttribute as String, true)
+        f.focusRestorationAckOnly = profile == "stuck"
+        if profile == "unreadable" { f.fault = "selected_child_unreadable" }
+
+        let body = try await inspect(f, navigation: profile != "passive")
+        let rows = (body["associations"] as? [String: Any])?["rows"] as? [[String: Any]] ?? []
+        if profile == "passive" {
+            let gaps = try #require((body["associations"] as? [String: Any])?["unresolved"] as? [[String: Any]])
+            #expect(gaps.first?["reason"] as? String == "select_a_track_or_allow_ui_navigation")
+        }
+        let attempted = profile == "dead" || profile == "stuck"
+        #expect(f.focusRestorationWrites.count == (attempted ? 1 : 0))
+        #expect(f.mixerSelectionWrites.isEmpty)
+        if attempted {
+            let target = try #require(f.focusRestorationWrites.first)
+            #expect(CFEqual(target, f.strips[1]))
+            let effects = try #require(body["ui_effects"] as? [String: Any])
+            let attempts = try #require(effects["attempted"] as? [String])
+            let changes = try #require(effects["changed"] as? [String])
+            #expect(attempts.filter { $0 == "mixer_focus_reacquisition" }.count == 1)
+            #expect(changes.filter { $0 == "keyboard_focus_replacement" }.count == (profile == "dead" ? 1 : 0))
+        }
+        if profile == "dead" {
+            #expect(rows.count == 2)
+            #expect(f.selections == [1, 0])
+        } else {
+            #expect(rows.isEmpty)
+            #expect(f.selections.isEmpty)
+        }
+    }
+
     @Test(arguments: [false, true])
     func heldWindowScopeUsesFreshTitleDocumentBatchOnlyOnCapableRuntimes(bulk: Bool) async throws {
         let f = try Fixture()

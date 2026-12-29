@@ -2002,6 +2002,9 @@ struct Issue967OwnedAuxLifecycleTests {
                 f.b.setRole(knob, kAXSliderRole as String); f.b.setChildren(knob, [])
                 f.b.setAttribute(knob, kAXHelpAttribute, AXLocalePolicy.sendLevelKnobHelpKeyword.canonical)
                 f.b.setAttribute(knob, kAXValueAttribute, 0)
+                f.b.setFrame(send, x: 100, y: 100, width: 40, height: 18)
+                f.b.setFrame(knob, x: 140, y: 100, width: 18, height: 18)
+                f.b.setFrame(f.controls[.automationMode]!, x: 100, y: 172, width: 58, height: 18)
                 children.append(knob)
             }
             if profile == "malformed" { f.b.setAttribute(send, kAXHelpAttribute, NSNumber(value: 7)) }
@@ -2015,10 +2018,8 @@ struct Issue967OwnedAuxLifecycleTests {
                 #expect(slots?.count == (profile == "single_empty" ? 1 : 2))
             }
             if profile == "occupied" {
-                let hasOccupiedSlot = try #require(
-                    slots?.contains { $0.state != .observedEmpty } as Bool?
-                )
-                #expect(hasOccupiedSlot)
+                let occupied = try #require(slots)
+                #expect(occupied.map(\.state) == [.occupiedUnknownDestination])
             }
             let context = try f.context(nativeControls: true)
             let receipt = await context.create()

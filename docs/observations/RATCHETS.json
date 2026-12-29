@@ -6409,9 +6409,7 @@
     "records_from_a_superseded_build": {
       "date": "2026-12-28",
       "members": [
-        "2026-12-26-en-US-tempo-list-headers",
-        "2026-12-28-controls-view-two-sliders",
-        "2026-12-28-tempo-list-decimal-comma"
+        "2026-12-26-en-US-tempo-list-headers"
       ],
       "reason": "The declared Logic moved from 13.0 (7801) to 13.0.1 (7801.111.1) on 2026-12-28. These readings were taken on 13.0 or earlier and keep that version in their records; they are not claimed for 13.0.1. Apple's text tables of both builds were compared: of the rows the labels rest on, one changed (Traditional Chinese PluginWindow_Controls). The ten-language check on 13.0.1 re-measures them. Measured on Logic 13.0 (7801), the version on this French Mac. The declared Logic is 13.0.1, which was not run. Measured on Logic 13.0 (7801), the version on this French Mac. The declared Logic is 13.0.1, which was not run."
     },
@@ -6435,14 +6433,6 @@
         "patchBrowserSetting"
       ],
       "reason": "The Browser Setting button has no localized Quick Help title in the derived label set for this locale. A live AX reading is still needed. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
-    },
-    "manual_reverify": {
-      "date": "2026-12-28",
-      "members": [
-        "2026-12-28-controls-view-two-sliders",
-        "2026-12-28-tempo-list-decimal-comma"
-      ],
-      "reason": "The measurement drives a live Logic by hand on a disposable project. Its readings are kept as evidence; there is no replay script."
     }
   },
   "schema": 2,

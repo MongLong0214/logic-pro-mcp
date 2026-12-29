@@ -65,19 +65,26 @@ struct AppleScriptMenuResolutionGeneratorTests {
 
     @Test("a menu item that is missing for a moment is looked for again; a caller with a fallback asks once (#302)")
     func missingItemIsLookedForAgain() throws {
-        func run(_ error: String?, foundAt: Int) -> String? {
+        func run(_ error: String?, foundAt: Int) throws -> String {
             let search = AppleScriptMenuResolution.candidateResolution(
                 elementKeyword: "menu item", labelSet: AXLocalePolicy.importMenuItem,
                 existsSuffix: " of menu 1 of menu bar item 1 of menu bar 1", variableName: "itemName", notFoundError: error)
                 .replacingOccurrences(of: "if exists menu item candidate of menu 1 of menu bar item 1 of menu bar 1 then",
                                       with: "set looks to looks + 1\nif looks is \(foundAt) then")
-            return NSAppleScript(source: "set looks to 0\ntry\n\(search)\nreturn (itemName as text) & \" \" & looks\non error message\nreturn message & \" \" & looks\nend try")?
-                .executeAndReturnError(nil).stringValue
+            // In a process of its own: `delay` inside this one can wait for ever outside the main thread.
+            let process = Process(), pipe = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+            process.arguments = ["-e", "set looks to 0\ntry\n\(search)\nreturn (itemName as text) & \" \" & looks\non error message\nreturn message & \" \" & looks\nend try"]
+            process.standardOutput = pipe
+            try process.run()
+            let data = pipe.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
         }
         let labels = AXLocalePolicy.importMenuItem.labels
-        #expect(run("GONE", foundAt: labels.count + 1) == "\(labels[0]) \(labels.count + 1)")
-        #expect(run("GONE", foundAt: 0) == "GONE \(5 * labels.count)")
-        #expect(run(nil, foundAt: 0) == "missing value \(labels.count)")
+        #expect(try run("GONE", foundAt: labels.count + 1) == "\(labels[0]) \(labels.count + 1)")
+        #expect(try run("GONE", foundAt: 0) == "GONE \(10 * labels.count)")
+        #expect(try run(nil, foundAt: 0) == "missing value \(labels.count)")
     }
 
     @Test("every LabelSet variant is present in the emitted candidate list")
