@@ -86,3 +86,12 @@ import Testing
                                   summary: "", evidence: [:], remediationType: .docs)
     #expect(SetupDoctor.healthSnapshot(from: [check]).satisfied["logic.version_support"] == true)
 }
+
+@Test func doctorActionOnlyBeforeWrites() {
+    for error in ["permission_denied", "post_event_denied", "activation_timed_out", "ax_unresponsive", "operation_timeout"] {
+        let fields: [String: Any] = ["error": error, "state": "C", "write_attempted": false]
+        #expect(HonestContract.jsonString(fields).contains("logic_system"))
+        #expect(!HonestContract.jsonString(fields.merging(["write_attempted": true]) { _, new in new }).contains("diagnostic"))
+    }
+    #expect(!HonestContract.jsonString(["state": "C", "error": "operation_timeout"]).contains("diagnostic"))
+}
