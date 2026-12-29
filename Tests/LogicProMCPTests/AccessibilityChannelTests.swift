@@ -2529,11 +2529,19 @@ private final class Presses: @unchecked Sendable {
     var elements: [AXUIElement] { lock.withLock { all } }
 }
 
+/// Logic's text for a tempo; a French one has a decimal comma.
+private func tempoText(_ tempo: Double, french: Bool) -> String {
+    let text = String(format: "%.4f", tempo)
+    return french ? text.replacingOccurrences(of: ".", with: ",") : text
+}
+
 /// A control bar with a tempo slider, and the Tempo List with these events; none leaves the list out.
+/// A French list has a decimal comma and a nonbreaking space in the digit names, as read on Logic 13.0.
 private func makeTempoSliderFixture(
     builder: FakeAXRuntimeBuilder,
     tempoValue: Double,
-    events: [Double]? = nil
+    events: [Double]? = nil,
+    french: Bool = false
 ) -> (app: AXUIElement, slider: AXUIElement) {
     let app = builder.element(7100)
     let window = builder.element(7101)
@@ -2568,10 +2576,10 @@ private func makeTempoSliderFixture(
     }
     let group = kAXGroupRole as String, cell = kAXCellRole as String
     let rows = events.enumerated().map { index, tempo in
-        let digits = (0..<String(format: "%.4f", tempo).count - 1).map { made(kAXSliderRole as String, "Segment \($0)") }
+        let digits = (0..<String(format: "%.4f", tempo).count - 1).map { made(kAXSliderRole as String, "Segment\(french ? "\u{00A0}" : " ")\($0)") }
         let shown = builder.element(7_290 + index)
         builder.setRole(shown, group)
-        builder.setAttribute(shown, kAXDescriptionAttribute as String, String(format: "%.4f", tempo))
+        builder.setAttribute(shown, kAXDescriptionAttribute as String, tempoText(tempo, french: french))
         builder.setChildren(shown, digits)
         return made(kAXRowRole as String, nil, [
             made(cell, nil, [made(group, "\(index + 1) 1 1 1 ")]),
@@ -4923,11 +4931,12 @@ func testSetTempoRefusesSeveralTempoEvents(tempo: String) async {
 }
 
 /// A tempo below 100 has fewer digits in the Tempo List; the tenths are counted from the right.
-@Test("tenths are found whatever the number of whole digits", arguments: [(120.0, 4), (97.0, 3), (8.0, 2)])
-func testSetTempoFindsTheTenths(start: Double, digit: Int) async {
+@Test("tenths are found whatever the number of whole digits", arguments: [(120.0, 4), (97.0, 3), (8.0, 2)], [false, true])
+func testSetTempoFindsTheTenths(tempo: (start: Double, digit: Int), french: Bool) async {
+    let (start, digit) = tempo
     let builder = FakeAXRuntimeBuilder()
     let presses = Presses()
-    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: start)
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: start, french: french)
     let shown = builder.element(7_290)
     let tenths = builder.makeAXRuntime().children(shown)[digit]
     let channel = makeAXBackedAccessibilityChannel(
@@ -4938,7 +4947,7 @@ func testSetTempoFindsTheTenths(start: Double, digit: Int) async {
             guard element == tenths, action == kAXIncrementAction as String,
                   let now = builder.attributeValue(fixture.slider, kAXValueAttribute as String) as? Double else { return true }
             builder.setAttribute(fixture.slider, kAXValueAttribute as String, NSNumber(value: now + 0.1))
-            builder.setAttribute(shown, kAXDescriptionAttribute as String, String(format: "%.4f", now + 0.1))
+            builder.setAttribute(shown, kAXDescriptionAttribute as String, tempoText(now + 0.1, french: french))
             return true
         })
     )

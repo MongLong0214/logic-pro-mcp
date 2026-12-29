@@ -6,8 +6,9 @@ import Foundation
 /// this locator binds the row's AXStaticText label to exactly one control in
 /// that row and never inherits AX traversal position.
 ///
-/// Only AXCheckBox actuation is qualified. AXSlider's advertised settable
-/// value/increment actions were measured on 2026-09-02 to be inert;
+/// Only AXCheckBox actuation is qualified here. AXSlider's advertised settable
+/// value/increment actions were measured on 2026-09-02 to be inert; the rows
+/// measured since are written by `ControlsViewSliderParameterWriter`.
 /// AXPopUpButton selection was measured on 2026-09-04: the menu opens, but it
 /// exposes only the current choice or several identically-titled options, so no
 /// choice can be named. Both roles are returned as

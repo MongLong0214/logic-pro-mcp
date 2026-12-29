@@ -237,7 +237,7 @@ Read `get_inventory`, choose an explicit empty physical slot, and pass the requi
 
 ### `set_param_verified` fails
 
-Only Compressor `threshold` is currently verified writable. Unsupported parameters return `unsupported_param_readback`; arbitrary Scripter writes are legacy unverified State B.
+[The API reference](API.md) lists the writable parameters. Unsupported parameters return `unsupported_param_readback`; arbitrary Scripter writes are legacy unverified State B.
 
 ## Project Lifecycle
 

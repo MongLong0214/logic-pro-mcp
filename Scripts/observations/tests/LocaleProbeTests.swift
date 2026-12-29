@@ -193,6 +193,15 @@ struct LocaleProbeTests {
                                     role: { [1: "AXMenuBarItem", 2: "AXMenu", 3: "AXMenuItem"][$0] ?? "" },
                                     title: { [1: "File", 3: display][$0] })
         precondition(chain == [1, 3])
+        var popups = Set<Int>()
+        let deferred = invokeMenu(pick: true, deferred: true, resolve: { chain }, same: ==,
+            popups: { popups }, submenu: { $0 }, press: { popups.insert($0); return true },
+            dismiss: { _ in false }, readyToAct: { true }, choose: { parent, pick in
+                precondition(parent == 3 && pick && popups == [1, 3])
+                popups.removeAll()
+                return true
+            }, wait: {})
+        precondition(deferred == true)
         let path = "AXMenuBar/AXMenuBarItem[File]/AXMenu/AXMenuItem[Bounce]/AXMenu/AXMenuItem[Project/Section…]"
         func resolve(_ fault: String) -> [Int]? {
             resolveMenuPath(path, bar: 0, children: { node in
@@ -445,6 +454,35 @@ struct LocaleProbeTests {
         run([main, save], last: [main, save, sheet])
         run([main, save], after: [root(8, "AXStandardWindow", "fixture")], closed: [2])
         run([save, main], closed: [2], accepted: true)
+
+        // A broken sibling supplies neither a row nor an action. Its healthy
+        // siblings still establish the identity and the named cancellation.
+        var actions = DismissalEvidence<Int>(expected)
+        let partial = readSurface(save, depth: 1, role: { $0 == 3 ? "AXTextField" : "AXButton" },
+            children: { $0 == 2 ? [3, 4, 5] : [] },
+            identifier: { .readable($0 == 3 ? "saveAsNameTextField" : "CancelButton") },
+            attr: { _, key in key == "AXEnabled" ? kCFBooleanTrue : nil },
+            hasGap: { $0 == 4 }, actions: &actions)
+        precondition(partial?.count == 3 && expected.accepts(partial ?? []))
+        precondition(!actions.permits(4, same: ==) && actions.permits(5, same: ==))
+
+        for replaced in [false, true] {
+            var visible = false, attempted = false, failedRead = false
+            let recovered = navigate(expecting: expected, same: ==, surfaces: {
+                visible ? [main, replaced && failedRead ? other : save] : [main]
+            }, open: { visible = true; return true }, read: { _ in
+                failedRead = true
+                return nil
+            }, close: { _, _, _ in preconditionFailure() }, cleanup: { window, retained in
+                precondition(window.element == save.element && retained())
+                attempted = true
+                visible = false
+                return "CancelButton(AXWindow)"
+            }, wait: { _ in })
+            precondition(attempted == !replaced && recovered.restored == !replaced)
+            precondition(!recovered.opened && recovered.census.isEmpty && recovered.error != nil)
+            precondition(recovered.closed_by == (replaced ? [] : ["CancelButton(AXWindow)"]))
+        }
     }
 
     static func traversalIdentifiers() {

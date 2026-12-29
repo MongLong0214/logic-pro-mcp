@@ -1,0 +1,163 @@
+{
+  "schema": 3,
+  "id": "2026-12-28-tempo-list-decimal-comma",
+  "date": "2026-12-28",
+  "subject": "How a French Logic writes the tempo and its digit sliders in the Tempo List",
+  "question": "Which characters does the Tempo List use for the tempo and for the digit slider names, and does set_tempo read them?",
+  "verdict": "works",
+  "issues": [
+    1939
+  ],
+  "surface": "editor.event_list",
+  "host": {
+    "app": "Logic Pro",
+    "version": "13.0",
+    "build": "7801",
+    "locale": "fr-FR",
+    "os": "macOS 27.0 (26A428)"
+  },
+  "supersedes": null,
+  "reverify": {
+    "kind": "manual",
+    "command": "On a French Logic with a disposable project that has one tempo event, open the List Editors, choose Tempo and read AXDescription of the tempo AXGroup in the first row and of its AXSlider children, printing non-ASCII characters by code point. Then call logic_transport set_tempo with 97, 97.5 and 97.125 on v3.23.2 and on a build with this change.",
+    "expected": "The group reads 120,0000 with U+002C. Each slider name has U+00A0 before its number. v3.23.2 refuses with an invalid tempo description and writes nothing; this change ends in State A at each value.",
+    "cost": "A disposable project. It changes the tempo."
+  },
+  "depends": [
+    "Sources/LogicProMCP/SmartTempo/TempoMapAX.swift:TempoMapAX.tempoSegments"
+  ],
+  "method": "Logic Pro 13.0 (7801) in French on macOS 27.0, a disposable project with one tempo event at 120. The rows were read through System Events (JXA) with the Tempo List open. set_tempo was then called on two release builds of the same source base: one without this change to TempoMapAX and one with it.",
+  "observations": [
+    {
+      "what": "tempo group of row 0",
+      "role": "AXGroup",
+      "description": "120,0000"
+    },
+    {
+      "what": "digit slider 0 of the tempo group",
+      "role": "AXSlider",
+      "description": "Segment 0",
+      "code_point_before_number": "U+00A0"
+    },
+    {
+      "what": "digit slider 1 of the tempo group",
+      "role": "AXSlider",
+      "description": "Segment 1",
+      "code_point_before_number": "U+00A0"
+    },
+    {
+      "what": "digit slider 2 of the tempo group",
+      "role": "AXSlider",
+      "description": "Segment 2",
+      "code_point_before_number": "U+00A0"
+    },
+    {
+      "what": "digit slider 3 of the tempo group",
+      "role": "AXSlider",
+      "description": "Segment 3",
+      "code_point_before_number": "U+00A0"
+    },
+    {
+      "what": "digit slider 4 of the tempo group",
+      "role": "AXSlider",
+      "description": "Segment 4",
+      "code_point_before_number": "U+00A0"
+    },
+    {
+      "what": "digit slider 5 of the tempo group",
+      "role": "AXSlider",
+      "description": "Segment 5",
+      "code_point_before_number": "U+00A0"
+    },
+    {
+      "what": "digit slider 6 of the tempo group",
+      "role": "AXSlider",
+      "description": "Segment 6",
+      "code_point_before_number": "U+00A0"
+    },
+    {
+      "build": "without this change",
+      "command": "set_tempo",
+      "requested": 97,
+      "state": "C",
+      "error": "unsupported_state",
+      "write_attempted": false,
+      "hint_ends": "Tempo List row 0 has an invalid tempo description '120,0000'."
+    },
+    {
+      "build": "without this change",
+      "command": "set_tempo",
+      "requested": 97.5,
+      "state": "C",
+      "error": "unsupported_state",
+      "write_attempted": false,
+      "hint_ends": "Tempo List row 0 has an invalid tempo description '120,0000'."
+    },
+    {
+      "build": "with this change",
+      "command": "set_tempo",
+      "requested": 97,
+      "observed": 97,
+      "state": "A",
+      "write_attempted": true,
+      "seconds": 0.7
+    },
+    {
+      "build": "with this change",
+      "command": "set_tempo",
+      "requested": 97.5,
+      "observed": 97.5,
+      "state": "A",
+      "write_attempted": true,
+      "seconds": 1.2
+    },
+    {
+      "build": "with this change",
+      "command": "set_tempo",
+      "requested": 97.125,
+      "observed": 97.125,
+      "state": "A",
+      "write_attempted": true,
+      "seconds": 2.7
+    },
+    {
+      "build": "with this change",
+      "command": "set_tempo",
+      "requested": 120,
+      "observed": 120,
+      "state": "A",
+      "write_attempted": true,
+      "seconds": 3.3
+    },
+    {
+      "build": "with this change",
+      "command": "set_tempo",
+      "requested": 88.8,
+      "observed": 88.8,
+      "state": "A",
+      "write_attempted": true,
+      "seconds": 0.9
+    },
+    {
+      "build": "with this change",
+      "command": "set_tempo",
+      "requested": 120,
+      "observed": 120,
+      "state": "A",
+      "write_attempted": true,
+      "seconds": 0.9
+    }
+  ],
+  "conclusion": "The French Tempo List writes the tempo with a decimal comma and puts U+00A0 before the number in the digit slider names. Without this change both set_tempo calls were refused before any write; with it all six were State A.",
+  "limits": [
+    "One Mac, one language, Logic 13.0. Logic 13.0.1 and other languages with a decimal comma were not run.",
+    "The Mac had its region set to France as well. Whether the comma follows the language of Logic or the region of macOS was not separated.",
+    "A project with one tempo event. logic://tempo/map still refuses fr-FR, because MeasuredLocale does not list it; this change does not touch that."
+  ],
+  "canon_not_applicable": {
+    "reason": "The number is formatted by Logic when it draws the row, and the space character is read from the running interface. Neither is a string Logic ships."
+  },
+  "evidence": [
+    "evidence/2026-12-28-tempo-list-decimal-comma.runs.json"
+  ]
+}

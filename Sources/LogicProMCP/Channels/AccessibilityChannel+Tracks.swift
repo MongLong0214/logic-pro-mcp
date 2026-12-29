@@ -3560,9 +3560,9 @@ extension AccessibilityChannel {
     /// Default key CHORD for the record-ARM key command: Ctrl+Shift+E
     /// (`kVK_ANSI_E` (14) + control + shift). Live-confirmed target: Logic's
     /// "Toggle Track Record Enable" command, which toggles record-enable on the
-    /// SELECTED track (distinct from transport Record). It ships UNASSIGNED, so
-    /// the operator assigns it to this chord (or overrides via
-    /// `LOGIC_PRO_MCP_ARM_KEYCODE` / `LOGIC_PRO_MCP_ARM_KEY_MODIFIERS`).
+    /// SELECTED track (distinct from transport Record). `setup_arm_key` assigns this chord; `tracks.arm`
+    /// posts whatever Logic's own table has assigned (`ArmKeyAssignment`) unless
+    /// `LOGIC_PRO_MCP_ARM_KEYCODE` / `LOGIC_PRO_MCP_ARM_KEY_MODIFIERS` name a chord.
     static let defaultArmKeyCode: CGKeyCode = LayoutKeyResolver.usKeyCodes["e"]!  // U.S. position; posted at the current layout's key
     static let defaultArmModifiers: CGEventFlags = [.maskControl, .maskShift]
 
@@ -3935,7 +3935,8 @@ extension AccessibilityChannel {
                 },
                 prepareMouseClick: base.prepareMouseClick,
                 inputSource: base.inputSource,
-                canPost: base.canPost
+                canPost: base.canPost,
+                armKeyAssignment: base.armKeyAssignment
             )
         }
     }
@@ -4106,8 +4107,8 @@ extension AccessibilityChannel {
             let keyRung: TrackToggleRung = ("keyboard-arm", syntheticKeyRetryPollMs, { poll in
                 // #7 configurable chord — a present-but-invalid override is a
                 // config error, never a silent fallback to the default chord.
-                let code: CGKeyCode
-                let flags: CGEventFlags
+                var code: CGKeyCode
+                var flags: CGEventFlags
                 switch resolveArmChord(environment: environment) {
                 case .resolved(let resolvedCode, let resolvedFlags):
                     code = resolvedCode
@@ -4120,6 +4121,15 @@ extension AccessibilityChannel {
                     return .refused(armConfigInvalidRefusal(
                         reason: "\(armKeyModifiersEnvVar) contains an unknown modifier token \"\(bad)\""
                     ))
+                }
+                // Without an override the key is the one Logic has assigned to the command. A chord that is not
+                // confirmed as that one can belong to another command here, so it is not posted (#2042).
+                if environment[armKeyCodeEnvVar] == nil, environment[armKeyModifiersEnvVar] == nil {
+                    switch keyRuntime.armKeyAssignment() {
+                    case let .chord(assignedCode, assignedFlags): (code, flags) = (assignedCode, assignedFlags)
+                    case .unassigned: return .refused(armKeyNotAssignedRefusal(tableRead: true))
+                    case .unreadable: return .refused(armKeyNotAssignedRefusal(tableRead: false))
+                    }
                 }
                 // A bare (no-modifier) arm key is unsafe: bare 'r' IS transport
                 // Record, and any bare key is a global single-key command. Refuse
@@ -4718,8 +4728,29 @@ extension AccessibilityChannel {
             + "(no State A); the invocation terminated without posting another key."
     }
 
+    /// Logic draws no R on a track that has nothing to record from. Seen on 13.0: every audio track, new ones
+    /// too, while the audio device chosen in Logic's settings was not connected.
+    static func noRecordButtonRefusal(index: Int) -> ChannelResult {
+        .error(HonestContract.encodeStateC(
+            error: .elementNotFound,
+            hint: "Logic shows no Record button on track \(index), so it cannot be armed as it is. An audio track shows "
+                + "one only while it has an input: check that the audio device chosen in Logic's settings is "
+                + "connected and that the track's input is not empty. The button can also be hidden in the track "
+                + "header configuration. Nothing was pressed or posted.",
+            extras: ["track": index, "button": AXLocalePolicy.trackRecordButton.canonical, "write_attempted": false,
+                     "arm_error": "no_record_button_on_track"]))
+    }
+
     static func toggleFocusRefusal(runtime: AXLogicProElements.Runtime) -> RungRefusal? {
         guard let refusal = textEditorFocusedRefusal(runtime: runtime) else { return nil }
+        // Right after a project was opened Logic 13 names no focused element (-25212). When the checks that
+        // let `select` through rule out an editor, a sheet and a menu, the Tracks area is given the focus.
+        // The ordinary reading then decides, for the press and for the key.
+        if refusal.extras["focus_guard"] as? String == "focus_unreadable", runtime.usesMixerSelection,
+           readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: true) == .notTextEditing,
+           focusTracksArea(runtime) != nil {
+            return textEditorFocusedRefusal(runtime: runtime)
+        }
         if refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String,
            leaveUnchangedNameField(runtime: runtime) { return nil }
         return refusal
@@ -4895,6 +4926,19 @@ extension AccessibilityChannel {
             hint: "record-arm key configuration is invalid: \(reason). The key was not posted and "
                 + "the invocation terminated without changing the configuration.",
             extras: terminalNoHumanExtras(["arm_key_config": "invalid"])
+        )
+    }
+
+    /// #2042: Logic's own table names no key for the command, or names none this server can post.
+    static func armKeyNotAssignedRefusal(tableRead: Bool) -> RungRefusal {
+        RungRefusal(
+            error: .armKeyConfigInvalid,
+            hint: (tableRead
+                ? "Logic has no key assigned to \"\(ArmKeyCommandSetup.commandName)\""
+                : "the key Logic has assigned to \"\(ArmKeyCommandSetup.commandName)\" could not be read from its settings")
+                + ", so no key was posted. system.setup_arm_key with consent assigns one; "
+                + "\(armKeyCodeEnvVar) and \(armKeyModifiersEnvVar) name one that is assigned already.",
+            extras: terminalNoHumanExtras(["arm_key_config": tableRead ? "unassigned" : "unreadable"])
         )
     }
 
