@@ -844,6 +844,10 @@ enum SagaWire {
     }
 
     private static func describeRun(_ body: inout [String: Any], finished: Bool = false, resumable: Bool = false) {
+        if body["final_disposition"] as? String == FinalDisposition.refusedBeforeWrite.rawValue,
+           body["write_attempted"] == nil {
+            body["write_attempted"] = false
+        }
         body["run"] = resumable ? "in_progress" : (finished ? "finished" : "stopped")
         body["safe_to_retry"] = resumable
         body["next_action"] = resumable ? "repeat_same_key" : (finished ? "none" : "inspect_and_plan_again")
