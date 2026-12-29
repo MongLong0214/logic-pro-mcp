@@ -1305,6 +1305,9 @@ def lookup_roles():
     role, = re.findall(r"let tabs = AXHelpers.findAllDescendants\(of: window, role: k(AX\w+)Role", views)
     for policy in re.findall(r"toggleEditor\(AXLocalePolicy\.(\w+)", views):
         roles[policy] = [role]
+    roles["regionFlex"] = ["AXCheckBox"]
+    for policy in ("regionGeneral", "regionMore", "regionSmartTempo"):
+        roles[policy] = ["AXButton"]
     roles["cycleRangeEnd"] = roles["cycleRangeStart"]
     return roles
 

@@ -2235,9 +2235,13 @@ struct Issue968ExactTrackNameAdapterTests {
                 // Unknown association is not an observed empty affected-object set.
                 #expect(step["associated_strip_names"] == .null)
             }
-            #expect(body["executable"] == .bool(false))
+            #expect(body["executable"] == .bool(observation == "observed"))
             let blocked = try #require(step["blocked_reasons"]?.arrayValue)
-            #expect(blocked.contains(.string("naming_preservation_adapter_unavailable")))
+            switch observation {
+            case "observed": #expect(blocked.isEmpty)
+            case "stale": #expect(blocked == [.string("snapshot_changed")])
+            default: #expect(blocked.contains(.string("naming_preservation_adapter_unavailable")))
+            }
             #expect(f.routedOperations.isEmpty && f.writes.isEmpty && f.events.isEmpty)
         }
     }

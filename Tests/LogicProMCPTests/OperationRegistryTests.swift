@@ -920,7 +920,8 @@ struct OperationRegistryTests {
     func projectDeadlineParity() {
         #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 8)
         #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 7)
-        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 7)
+        #expect(Self.projectCommands.contains { $0.command == "tempo_mode" && $0.deadline == .long })
+        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 8)
         #expect(Self.projectCommands.filter { $0.deadline == .saga }.map(\.command) == ["apply_session_repair"])
 
         for entry in Self.projectCommands {

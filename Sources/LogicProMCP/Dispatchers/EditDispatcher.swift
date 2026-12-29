@@ -139,16 +139,23 @@ struct EditDispatcher: OperationTraceDispatching {
         case "region_tempo":
             var request: [String: String] = [:]
             if !params.isEmpty {
-                guard params.count == 2, case .bool(true)? = params["confirmed"] else {
-                    return toolInvalidParamsResult("Pass one setting and confirmed: true, or {} to read.")
+                if let flex = params["flex"] {
+                    guard case .bool(let value) = flex else { return toolInvalidParamsResult("flex must be a boolean.") }
+                    request["flex"] = String(value)
                 }
-                if case .bool(let flex)? = params["flex"] {
-                    request = ["flex": String(flex), "confirmed": "true"]
-                } else if case .string(let entry)? = params["smart_tempo"], !entry.isEmpty {
-                    request = ["smart_tempo": entry, "confirmed": "true"]
-                } else {
-                    return toolInvalidParamsResult("Expected flex (boolean) or smart_tempo (menu entry).")
+                if let entry = params["smart_tempo"] {
+                    guard case .string(let title) = entry, !title.isEmpty else {
+                        return toolInvalidParamsResult("smart_tempo must be a non-empty menu entry.")
+                    }
+                    request["smart_tempo"] = title
                 }
+                guard case .bool(true)? = params["confirmed"] else {
+                    return toolInvalidParamsResult("confirmed must be true to change region tempo.")
+                }
+                guard params.count == 2, request.count == 1 else {
+                    return toolInvalidParamsResult("Pass exactly one of flex or smart_tempo.")
+                }
+                request["confirmed"] = "true"
             }
             let traceID = await startTraceIfEnabled(command: command)
             let result = toolTextResult(await router.route(operation: "edit.region_tempo", params: request))

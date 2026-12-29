@@ -60,6 +60,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
         // inject fakes so the guarded state machine is unit-testable headless.
         exportOptions: ProjectExportExecutor.Options = .live(),
         acquireSessionPopulation: (@Sendable (SessionPopulationObservation.Request) async throws -> SessionPopulationObservation.Capture)? = nil,
+        colorReader: SavedTrackColor.Reader = .live,
         applySessionRepair: (@Sendable (ApprovedSessionRepair.ApplyRequest) async -> CallTool.Result)? = nil,
         offlineSession: OfflineProjectEditor.Session? = nil
     ) async -> CallTool.Result {
@@ -574,7 +575,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 )
             }
             var report = SessionPopulationObservation.build(request: request, capture: capture,
-                colorReader: acquireSessionPopulation == nil ? nil : .live)
+                colorReader: acquireSessionPopulation == nil ? nil : colorReader)
             let bound = StateCache.sessionReportHasBoundPath(capture.project.filePath)
             if bound { await cache.setSessionProject(capture.project.filePath) }
             report.snapshotRetention = .init(retained: bound,
@@ -713,7 +714,8 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     "scope": .string("whole_project"), "allow_ui_navigation": .bool(true),
                     "domains": .array(["tracks", "associations", "color"].map(Value.string))
                 ], router: router, cache: cache, targetRegistry: targetRegistry,
-                   projectFileReader: projectFileReader, acquireSessionPopulation: acquireSessionPopulation)
+                   projectFileReader: projectFileReader, acquireSessionPopulation: acquireSessionPopulation,
+                   colorReader: colorReader)
                 var body = decodedJSONObject(cleanupApplyResultText(inspection)) ?? [:]
                 guard inspection.isError != true, let id = body["snapshot_id"] as? String else {
                     body["stage"] = "inspection"
@@ -1086,12 +1088,15 @@ struct ProjectDispatcher: OperationTraceDispatching {
             let traceID = await startTraceIfEnabled(command: command)
             var request: [String: String] = [:]
             if !params.isEmpty {
-                guard params.count == 2, case .string(let mode)? = params["mode"],
-                      ProjectTempoMode.allCases.contains(where: { $0.parameter == mode }),
-                      case .bool(true)? = params["confirmed"] else {
-                    return await finalizeTrace(toolInvalidParamsResult(
-                        "Pass {} to read or mode (keep, adapt, automatic) and confirmed: true to change it.",
-                        extras: ["operation": "project.tempo_mode", "verified": false, "write_attempted": false]), traceID: traceID)
+                let extras: [String: Any] = ["operation": "project.tempo_mode", "verified": false, "write_attempted": false]
+                guard case .string(let mode)? = params["mode"],
+                      ProjectTempoMode.allCases.contains(where: { $0.parameter == mode }) else {
+                    return await finalizeTrace(toolInvalidParamsResult("mode must be keep, adapt or automatic.",
+                        extras: extras), traceID: traceID)
+                }
+                guard case .bool(true)? = params["confirmed"], params.count == 2 else {
+                    return await finalizeTrace(toolInvalidParamsResult("Pass only mode and confirmed: true.",
+                        extras: extras), traceID: traceID)
                 }
                 request = ["mode": mode, "confirmed": "true"]
             }

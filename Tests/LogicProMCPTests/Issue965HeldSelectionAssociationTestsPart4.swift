@@ -389,6 +389,11 @@ extension Issue965HeldSelectionAssociationTests {
                 b.setChildren(menu, [stereo]); b.setChildren(busMenu, [destination]); b.setChildren(busParent, [busMenu])
                 b.setChildren(root, [echo, mode, parent, busParent])
                 if freshBusStereoReturn {
+                    // A checked send alone cannot prove a receiver. With Bus 1 on
+                    // the peer this would be a supported canonical departure.
+                    if canonicalSend == "unsupported_pair" {
+                        b.setAttribute(input, kAXDescriptionAttribute as String, "Input 1")
+                    }
                     b.setAttribute(echo, kAXTitleAttribute as String, "Bus 1 → Existing")
                     b.setAttribute(stereo, kAXTitleAttribute as String, "Bus 1 → Existing")
                     b.setAttribute(destination, kAXTitleAttribute as String, "Stereo Output")
@@ -1489,6 +1494,13 @@ extension Issue965HeldSelectionAssociationTests {
                         && !(canonicalBusStereoReturn && canonicalBusReceiverFault == "missing_after") {
                         let executable = try #require(planned["executable"] as? Bool)
                         #expect(!executable)
+                        #expect(f.routingDestinationPresses == 0)
+                        #expect(f.routingBusLeafPresses.isEmpty)
+                        return
+                    }
+                    if canonicalSend == "captured_receiver" {
+                        let executable = try #require(planned["executable"] as? Bool)
+                        #expect(executable)
                         #expect(f.routingDestinationPresses == 0)
                         #expect(f.routingBusLeafPresses.isEmpty)
                         return
