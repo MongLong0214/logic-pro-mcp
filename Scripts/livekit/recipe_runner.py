@@ -2578,7 +2578,7 @@ RunLoop.main.run()
         inventory = []
         rows = saved_rows(snapshot(self.copy)[1],inventory=inventory)
         # The tracks' own colours are judged in the rows; everything else in the file has to stay what it was.
-        tracks = {row["uuid"] for row in rows}
+        tracks = {row.get("uuid") for row in rows}
         inventory = [r for r in inventory if not (len(r) == 2 and isinstance(r[1], tuple) and isinstance(r[1][0], bytes)
                                                   and r[1][0].hex() in tracks)]
         return dict(rows=rows,inventory=hashlib.sha256(repr(inventory).encode()).hexdigest())
