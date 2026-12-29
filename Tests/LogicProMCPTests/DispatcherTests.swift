@@ -47,6 +47,14 @@ private func encodeDispatcherJSON<T: Encodable>(_ value: T) -> String {
     return String(decoding: data, as: UTF8.self)
 }
 
+func seekBaselineJSON(_ position: String = "7.1") -> String {
+    encodeDispatcherJSON(TransportState(
+        position: position,
+        positionReadback: TransportPositionReadback(value: position, observedComponents: [.bar, .beat]),
+        lastUpdated: Date(timeIntervalSince1970: 0)
+    ))
+}
+
 private func parseDispatcherObject(_ raw: String) -> [String: Any]? {
     guard let data = raw.data(using: .utf8),
           let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -535,7 +543,7 @@ private func liveTransportJSON(
 
     let gotoRouter = ChannelRouter()
     let mcu = MockChannel(id: .mcu)
-    let ax = MockChannel(id: .accessibility)
+    let ax = MockChannel(id: .accessibility, successByOperation: ["transport.get_state": seekBaselineJSON()])
     await gotoRouter.register(mcu)
     await gotoRouter.register(ax)
 
@@ -4067,10 +4075,13 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
     let router = ChannelRouter()
     let mcu = MockChannel(id: .mcu)
     let keys = MockChannel(id: .cgEvent)
-    let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([
-        MarkerState(id: 1, name: "Verse", position: "9.1.1.1"),
-        MarkerState(id: 2, name: "Chorus", position: "17.1.1.1"),
-    ])])
+    let ax = MockChannel(id: .accessibility, successByOperation: [
+        "transport.get_state": seekBaselineJSON("2.1"),
+        "nav.get_markers": sharedMarkersJSON([
+            MarkerState(id: 1, name: "Verse", position: "9.1.1.1"),
+            MarkerState(id: 2, name: "Chorus", position: "17.1.1.1"),
+        ]),
+    ])
     await router.register(mcu)
     await router.register(keys)
     await router.register(ax)
@@ -4628,7 +4639,7 @@ func testProjectDispatcherLaunchReconcilesTimeoutOnlyWithObservedRunningState(_ 
 
 @Test func testNavigateDispatcherGotoBarDelegatesToTransportGotoPosition() async {
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility)
+    let ax = MockChannel(id: .accessibility, successByOperation: ["transport.get_state": seekBaselineJSON()])
     await router.register(ax)
     let cache = StateCache()
 

@@ -1067,25 +1067,38 @@ struct TransportDispatcher: OperationTraceDispatching {
     ///   lands on the request.
     ///
     /// A post-write match alone is never enough: it can predate this request.
-    private static func handleGotoPosition(
+    static func handleGotoPosition(
         requestedPosition: String,
         router: ChannelRouter,
         cache: StateCache,
-        traceID: TraceID?
+        traceID: TraceID?,
+        markerSource: PositionSource? = nil
     ) async -> CallTool.Result {
-        let beforeTransport = await liveTransportState(router: router, cache: cache, retrySeekBaseline: true)
+        guard let beforeTransport = await liveTransportState(router: router, cache: cache, retrySeekBaseline: true) else {
+            return toolStateCResult(
+                .readbackUnavailable,
+                hint: "Could not read the live transport before moving the playhead. No seek was sent.",
+                extras: [
+                    "operation": "transport.goto_position", "requested": requestedPosition,
+                    "pre_write_readback": "transport_unavailable", "verification_source": "transport_state",
+                    "write_attempted": false, "safe_to_retry": true,
+                ]
+            )
+        }
         if let unchanged = gotoPositionUnchangedResult(
             requestedPosition: requestedPosition,
             beforeTransport: beforeTransport
         ) { return unchanged }
 
-        // A failed or partial pre-read is not evidence of absence. It only removes the option to
-        // certify a later matching read as this call's effect; the requested operation still runs.
-        let result = await withWriteBoundaryArmed(traceID) {
+        var result = await withWriteBoundaryArmed(traceID) {
             await router.route(
                 operation: "transport.goto_position",
                 params: ["position": requestedPosition]
             )
+        }
+        if let markerSource, !markerSource.isCanonical {
+            let merged = NavigateDispatcher.mergeMarkerUncertainty(into: result.message, source: markerSource)
+            result = result.isSuccess ? .success(merged) : .error(merged)
         }
         return await finalizeGotoPositionResult(
             result,
@@ -1473,19 +1486,20 @@ struct TransportDispatcher: OperationTraceDispatching {
         cache: StateCache,
         retrySeekBaseline: Bool = false
     ) async -> TransportState? {
+        // A seek gets one more live sample if the first failed, was superseded,
+        // or lacked a position. Never retry the write or substitute cached state.
+        if retrySeekBaseline {
+            let first = await liveTransportState(router: router, cache: cache)
+            if first?.positionReadback != nil || Task.isCancelled { return first }
+        }
         let version = await cache.currentVersion(for: .transport)
         let readback = await router.route(operation: "transport.get_state")
         guard readback.isSuccess,
-              let transport = decodeJSONValue(TransportState.self, from: readback.message) else {
+              let transport = decodeJSONValue(TransportState.self, from: readback.message),
+              await cache.updateTransport(transport, ifCurrent: version) else {
             return nil
         }
-        let current = await cache.updateTransport(transport, ifCurrent: version)
-        // Immediately after winding the first LCD sample can be incomplete
-        // or superseded. Only another live read can establish the baseline.
-        if retrySeekBaseline, !Task.isCancelled, !current || transport.positionReadback == nil {
-            return await liveTransportState(router: router, cache: cache)
-        }
-        return current ? transport : nil
+        return transport
     }
 
     private enum VerifiedTransportAction: String {

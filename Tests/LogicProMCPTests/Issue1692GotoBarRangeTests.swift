@@ -8,7 +8,7 @@ import Testing
 @Test func issue1692GotoBarAcceptsMeasuredUpperBound() async throws {
     #expect(TransportDispatcher.maxGotoBar == 43_201)
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility)
+    let ax = MockChannel(id: .accessibility, successByOperation: ["transport.get_state": seekBaselineJSON()])
     await router.register(ax)
     let result = await NavigateDispatcher.handle(
         command: "goto_bar", params: ["bar": .int(43_201)], router: router, cache: StateCache()
