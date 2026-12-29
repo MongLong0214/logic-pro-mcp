@@ -232,7 +232,7 @@ def valid_bounce(target):
 CANCEL_AT = [round(.1 + .2 * i, 1) for i in range(11)]
 AWAY_AT = [.2, .5, .8]
 cases = ["front", "between", "unresolved_panel", *(f"away@{t}" for t in AWAY_AT), *(f"cancel@{t}" for t in CANCEL_AT)]
-points = ["front", "between", "unresolved_panel", "away", "cancel_stops", "cancel_is_harmless"]
+points = ["metronome", "front", "between", "unresolved_panel", "away", "cancel_stops", "cancel_is_harmless"]
 
 
 def withheld(reply, attached):
@@ -262,6 +262,9 @@ def bounce(it, check):
         it.ready()
         if it.dialog_window() is not None or read():
             raise RuntimeError("unexpected dialog or ongoing export")
+        if case == "front":
+            button = it.pane("metronome")
+            click = it.get(button, "AXValue") if button is not None else None
         baseline = list(it.get(logic, "AXWindows") or [])
         if not baseline:
             raise RuntimeError("unreadable window baseline")
@@ -403,6 +406,12 @@ def bounce(it, check):
             evidence = dict(case=case, name=name, sources=list(map(str, seen)), extra=left, keys=keys, active=active,
                             cancelled=sent, files=list(map(str, files)), valid=valid, sheet=sheet, reply=message)
             it.note(**evidence)
+            if case == "front":
+                current = it.pane("metronome")
+                after = it.get(current, "AXValue") if current is not None else None
+                expected = {0: "off", 1: "on"}.get(click, "unreadable")
+                check("metronome", valid and not refused and click == after and reply.get("metronome") == expected
+                      and bool(reply.get("advice")) == (click == 1), [click, after, reply])
             missed = case == "between" and not active
             if missed and not ok and valid and clean and tries[case] < 6:
                 todo.insert(0, case)

@@ -166,6 +166,31 @@ def observe_redraw(it):
     return observe(it)
 
 
+def wide_all(it, check, info):
+    from session_fixture import select_mode
+    select_mode(it, "mixerPresentationTracks")
+    select_track(it, info["source"])
+    before = observe(it)
+    track, = before["selected"]
+    source, = before["mixer"]
+
+    def origin():
+        return it.ax.frame(next(it.named_strips(it.mixer_area()))[1])[:2]
+    home = origin()
+    clipped = [s["name"] for s in before["strips"]
+               if it.L.matches((s["output"] or {}).get("text", ""), "outputPopupOutputSubmenuTitle")]
+    route = dict(kind="bus", number=info["missing_bus"])
+    intent = dict(track=track, via="output", bus=info["missing_bus"])
+    preview = call(it, "mixer.ensure_aux_bus_verified", intent)
+    returned = origin() == home
+    made = call(it, "mixer.ensure_aux_bus_verified", dict(intent, confirmed=True, allow_create_aux=True,
+         confirmed_plan_hash=preview["confirmed_plan_hash"], idempotency_key=preview["idempotency_key"]))
+    after = observe_redraw(it)
+    check("wide_all", clipped and returned and made.get("state") == "A" and after["strips"][source]["output"] == route
+          and sum(s["input"] == route for s in after["strips"]) == 1
+          and len(after["strips"]) == len(before["strips"]) + 1, [clipped, returned, after])
+
+
 def collision(it, check, info):
     before = observe(it)
     bus = info["missing_bus"]
@@ -438,9 +463,13 @@ def run(points, body, variants=()):
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--session", type=Path, help="session_build cache directory")
+    if any(key == "wide" for key, _, _ in variants):
+        parser.add_argument("--wide-only", action="store_true")
     args = parser.parse_args()
     runs = [("repair", points, body), *variants]
-    points = ["fixture"] + [name for _, labels, _ in runs for name in labels]
+    if getattr(args, "wide_only", False):
+        runs = [r for r in runs if r[0] == "wide"]
+    points = ([] if getattr(args, "wide_only", False) else ["fixture"]) + [name for _, labels, _ in runs for name in labels]
     args.out = args.out.resolve()
     args.out.mkdir(parents=True)
     it = RepairLive(args.binary, args.out, False)
@@ -470,7 +499,7 @@ def run(points, body, variants=()):
         for scenario, labels, test in runs:
             # Each scenario has its own limit. One limit for all five ended the last
             # apply after 18 s, because the four before it had used 520 of 540 s.
-            signal.alarm(SAGA_SECONDS + 120)
+            signal.alarm(420 if scenario == "wide" else SAGA_SECONDS + 120)
             it.last_reply = ""
             if it.osa("get count of documents") != "0":
                 raise RuntimeError("expected all documents closed")
@@ -482,8 +511,9 @@ def run(points, body, variants=()):
             it.ready()
             owned(it)
             with it.mixer_for_read(), report_window(it):
-                prepare_mixer(it)
-                if scenario != "sort":
+                if scenario != "wide":
+                    prepare_mixer(it)
+                if scenario not in ("sort", "wide"):
                     saved_strips = it.strips()
                     with rail_access(it):
                         names = it.read_tracks()
@@ -549,5 +579,5 @@ def run(points, body, variants=()):
 
 if __name__ == "__main__":
     raise SystemExit(run(LIFECYCLE[:-1] + ["reuse", "foreign_consumer", "unlink_only", "owned_inverse"], lifecycle,
-                         variants=[("collision", ["competing_allocation", "occupied_refusal", "occupied_retry",
+                         variants=[("wide", ["wide_all"], wide_all), ("collision", ["competing_allocation", "occupied_refusal", "occupied_retry",
                                                  "competitor_inverse"], collision)]))
