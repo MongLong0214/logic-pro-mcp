@@ -720,10 +720,11 @@ enum SemanticOracleTable {
     ) { data, _ in
         guard let text = String(data: data, encoding: .utf8) else { return false }
         let lines = text.components(separatedBy: "\n")
-        guard (3...12).contains(lines.count), let first = lines.first, first.hasSuffix(" · Server check"),
+        guard (3...12).contains(lines.count), let first = lines.first,
               !lines.contains(where: { $0.isEmpty || $0.contains("/Users/") }) else { return false }
         let name = String(first.dropLast(" · Server check".count))
-        return (name == "unknown" || DoctorClient(name: name).name == name)
+        let named = first.hasSuffix(" · Server check") && name != "unknown" && DoctorClient(name: name).name == name
+        return (first == "Server check" || named)
             && lines[1].hasSuffix(".") && lines[2].hasSuffix(".")
     }
 

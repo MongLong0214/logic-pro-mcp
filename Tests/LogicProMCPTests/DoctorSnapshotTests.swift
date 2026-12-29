@@ -173,6 +173,26 @@ import Testing
     snapshot.readable = ["Playback"]
     snapshot.diagnose([], intended: nil)
     #expect(snapshot.cause == "read")
+    #expect(!snapshot.screen.contains("setup is fine"))
+
+    var live = DoctorSnapshot(client: .init(name: nil), principal: "Terminal",
+                              permissions: ["Accessibility": "granted", "Automation Logic": "granted",
+                                            "Automation System Events": "granted", "PostEvent": "granted"],
+                              observations: ["Keyboard window": "Logic", "Secure keyboard entry": "off",
+                                             "Text focus": "no", "Typing": "ASCII capable"])
+    live.apply(["Application": .init(outcome: .readable, ms: 1), "Windows": .init(outcome: .readable, ms: 0),
+                "Playback": .init(outcome: .readable, ms: 135), "Track headers": .init(outcome: .readable, ms: 185)])
+    live.diagnose([], intended: nil)
+    #expect(live.screen == """
+        Server check
+        Logic answered in 1 ms.
+        The setup is fine: permissions, keyboard and Logic all answered.
+        """)
+    #expect(live.markdown.contains("Client not named, responsible app Terminal"))
+    #expect(live.markdown.contains("Readable now — Windows, Playback, Track headers."))
+    live.observations.removeValue(forKey: "Keyboard window")
+    live.diagnose([], intended: nil)
+    #expect(!live.screen.contains("setup is fine"))
 }
 
 @Test func doctorIssueFormPreservesPlusAndFitsReport() throws {

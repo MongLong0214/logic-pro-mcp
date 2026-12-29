@@ -355,7 +355,7 @@ enum SemanticOracleFixtures {
         .pluginsGetParamVerified: parameterRead,
         .audioCompareSpectra: spectrumComparison,
         .systemDoctor: SemanticOracleFixture(
-            response: "Codex · Server check\nLogic answered in 40 ms.\nNo setup change indicated by these reads.",
+            response: "Server check\nLogic answered in 40 ms.\nThe setup is fine: permissions, keyboard and Logic all answered.",
             readback: health,
             customMutants: [
                 .init(.malformed, "{}"),

@@ -11,11 +11,15 @@ extension DoctorSnapshot {
         let redirect = client == nil && target != "unknown" && target != view && !(terminal && target == "Claude Code")
         let intro = redirect ? "This is \(view)’s view. For \(target), ask its assistant to run logic_system doctor."
             : client == nil ? "This is \(view)’s view. For another app, ask its assistant to run logic_system doctor."
-            : "\(view) · Server check"
+            : client?.name == "unknown" ? "Server check" : "\(view) · Server check"
         let (id, verdict, action) = firstCause(checks, redirect: redirect, intended: target)
         cause = id
-        let works = readable.isEmpty ? "" : "Readable now — " + readable.joined(separator: ", ") + "."
+        let works = id == "read" ? "" : readableSummary
         screen = [intro, verdict, action, works].filter { !$0.isEmpty }.joined(separator: "\n")
+    }
+
+    private var readableSummary: String {
+        readable.isEmpty ? "" : "Readable now — " + readable.joined(separator: ", ") + "."
     }
 
     private func firstCause(_ checks: [SetupDoctor.Check], redirect: Bool, intended: String) -> (String, String, String) {
@@ -122,7 +126,15 @@ extension DoctorSnapshot {
         }
         if !readable.isEmpty {
             let context = applicable.first { ["#1546", "#1585", "docs/SETUP.md"].contains($0.source) }
-            return ("read", notes.first ?? "Logic answered.", context?.effect ?? "No setup change indicated by these reads.")
+            let granted = ["Accessibility", "Automation Logic", "Automation System Events", "PostEvent"]
+                .allSatisfy { permissions[$0] == "granted" }
+            let keyboard = observations["Keyboard window"] == "Logic" && observations["Secure keyboard entry"] == "off"
+                && observations["Text focus"] == "no" && observations["Typing"] == "ASCII capable"
+            let controls = ["Windows", "Playback", "Track headers"].allSatisfy { readable.contains($0) }
+            let summary = granted && keyboard && controls
+                ? "The setup is fine: permissions, keyboard and Logic all answered."
+                : "The report shows which controls I could read."
+            return ("read", notes.first ?? "Logic answered.", context?.effect ?? summary)
         }
         return ("unknown", "I couldn’t verify which controls can be read.", report)
     }
@@ -130,14 +142,21 @@ extension DoctorSnapshot {
     // Render only bounded snapshot fields. Legacy check evidence, errors and
     // remediation strings can include paths, titles and user-provided text.
     var markdown: String {
+        var identity = "Client CLI"
+        if let client {
+            identity = client.name == "unknown" ? "Client not named" : "Client " + client.name
+            if client.name != "unknown", client.version != "unknown" { identity += " " + client.version }
+        }
+        if starter != "unknown" { identity += ", launcher " + starter }
         let summary = """
         ## Logic Pro MCP doctor
         \(screen)
 
-        - Client \(client?.name ?? "CLI") \(client?.version ?? ""), launcher \(starter), responsible app \(principal)
+        - \(identity), responsible app \(principal)
         - Doctor \(ServerConfig.serverVersion), macOS \(os) (\(build)), Logic \(logic) (\(logicBuild)), \(variant)
         """
         var rows = [summary]
+        if cause == "read", !readable.isEmpty { rows.append("- " + readableSummary) }
         for copy in copies {
             rows.append("- \(copy.current ? "This server" : "Peer") \(copy.version), on disk \(copy.installed), missing \(copy.missing), changed since launch \(copy.replaced), older \(copy.older), launcher \(copy.starter), responsible app \(copy.principal), MIDI lease \(copy.midiOwner)")
         }
