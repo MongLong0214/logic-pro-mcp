@@ -5,6 +5,62 @@ import Testing
 @testable import LogicProMCP
 
 extension Issue965HeldSelectionAssociationTests {
+    @Test("Bus repair reads peer children once per deciding strip extraction")
+    func busRepairBatchesPeerReadsAtBothPresses() async throws {
+        final class Counts: @unchecked Sendable {
+            var batches = [0, 0]
+            var menusBeforePress = 0
+            var repeated = 0
+        }
+        let f = try Fixture(fourTracks: true)
+        defer { f.removeBundle() }
+        let counts = Counts()
+        f.useBulkReads = true
+        f.routingChildrenRead = { [weak f] element in
+            guard let f, ApprovedSessionRepair.outputLeafPermission != nil,
+                  CFEqual(element, f.strips[0]), f.routingDestinationPresses < 2 else { return }
+            // The scalar census visits the strip first. All later classifiers
+            // within the same extraction must use that same children result.
+            if f.activeBulkAttributes?.contains(kAXValueAttribute as String) == true {
+                counts.batches[f.routingDestinationPresses] += 1
+                if f.routingDestinationPresses == 0 { counts.menusBeforePress = f.inputMenuPresses }
+            } else if AXHelpers.StripHelpSamples.current != nil {
+                counts.repeated += 1
+            }
+        }
+        try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_arrival_physical_cancel", fixture: f)
+        #expect(f.routingDestinationPresses == 2)
+        // Two inspection menus, source and receiver Inputs, checked Output, writer.
+        #expect(counts.menusBeforePress == 6)
+        #expect(counts.batches == [1, 1])
+        #expect(counts.repeated == 0)
+    }
+
+    @Test("A peer value changed in the destination popup invalidates the earlier batched sample")
+    func busRepairResamplesChangedPeerBeforePress() async throws {
+        final class Samples: @unchecked Sendable {
+            var beforePopup = false
+            var afterChange = false
+        }
+        let f = try Fixture()
+        defer { f.removeBundle() }
+        let samples = Samples()
+        f.useBulkReads = true
+        f.routingChildrenRead = { [weak f] element in
+            guard let f, CFEqual(element, f.strips[0]), f.inputMenuPresses > 1,
+                  f.activeBulkAttributes?.contains(kAXValueAttribute as String) == true else { return }
+            if !f.routingLateScopeInjected { samples.beforePopup = true }
+            if f.routingLateScopeInjected, ApprovedSessionRepair.outputLeafPermission != nil {
+                samples.afterChange = true
+            }
+        }
+        try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_arrival_late_peer", fixture: f)
+        #expect(samples.beforePopup)
+        #expect(f.routingLateScopeInjected)
+        #expect(samples.afterChange)
+        #expect(f.routingDestinationPresses == 0)
+    }
+
     @Test("A later restored document cannot authenticate already-sampled foreign or unknown Track footprint rows",
           arguments: ["foreign", "missing", "malformed"])
     func sampledTrackFootprintOwnershipCannotDisappearIntoJSON(fault: String) async throws {

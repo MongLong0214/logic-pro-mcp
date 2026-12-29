@@ -3131,7 +3131,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: pair.strip.mixer, runtime: runtime.ax)
                     .flatMap { AccessibilityChannel.readChannelStrips(from: $0.strips, runtime: runtime,
                         window: pair.strip.window, mixer: pair.strip.mixer, readingScalarHelp: false,
-                        stoppingWhen: metadataStopped) }
+                        // Each strip gets its own synchronous extraction, including on
+                        // corroboration, after popup dismissal and at the deciding leaf.
+                        batchingRouting: true, stoppingWhen: metadataStopped) }
                 return (tracks, strips)
             }
         }
@@ -3582,7 +3584,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                         restoringMixerGeometry: outputOriginalMixerGeometry,
                         observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) },
                         observingRenewedFocus: { inputFocus.retainAssociation($0) },
-                        observingPeerHeaders: peerHeaders)
+                        observingPeerHeaders: peerHeaders, readingOriginalScope: busMenuScope)
                 }
             }
             stage = "source_checked_read"
@@ -3637,7 +3639,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                             restoringMixerGeometry: outputOriginalMixerGeometry,
                             observingPopupFocus: { inputFocus.retainRoutingPopupFocus($0) },
                             observingRenewedFocus: { inputFocus.retainAssociation($0) },
-                            observingPeerHeaders: roster.observedPairs.map(\.track))
+                            observingPeerHeaders: roster.observedPairs.map(\.track),
+                            readingOriginalScope: busMenuScope)
                     }
                 }
                 stage = "receiver_checked_read"
@@ -3841,7 +3844,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             guard await recoverOutputPeerReadability(pair: pair, assignment: assignment) else { return false }
         }
         let checked = await AXMixerStripBinding.$current.withValue(pair.strip) {
-            await AccessibilityChannel.getOutputObservation(runtime: runtime)
+            await AccessibilityChannel.getOutputObservation(runtime: runtime, readingOriginalScope: busMenuScope)
         }
         return checked.assignment == assignment
             && outputFootprintHeld(pair: pair, assignment: assignment)
@@ -3903,7 +3906,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         stage = "checked_output_and_footprint"
         let reading = await AXMixerStripBinding.$current.withValue(pair.strip) {
-            await AccessibilityChannel.getOutputObservation(runtime: runtime)
+            await AccessibilityChannel.getOutputObservation(runtime: runtime, readingOriginalScope: busMenuScope)
         }
         guard let assignment = reading.assignment else {
             let details = decodedJSONObject(reading.result.message)
@@ -3922,7 +3925,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             outputReadFailure = nil
             stage = "checked_output_after_recovery"
             let recoveredReading = await AXMixerStripBinding.$current.withValue(pair.strip) {
-                await AccessibilityChannel.getOutputObservation(runtime: runtime)
+                await AccessibilityChannel.getOutputObservation(runtime: runtime, readingOriginalScope: busMenuScope)
             }
             guard recoveredReading.assignment == assignment,
                   outputFootprintHeld(pair: pair, assignment: assignment) else { return nil }
@@ -4630,6 +4633,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private func sharedOutputText(_ response: CallTool.Result) -> String {
         if case .text(let text, _, _) = response.content.first { return text }
         return ""
+    }
+
+    // With no other goal to protect, the single step's mandatory live
+    // before-state is also the complete availability test for this plan.
+    var isStandaloneStereoToBus: Bool {
+        guard let outputTask, outputTask.creationBus == nil, case .bus = outputTask.desired,
+              outputTask.before == .stereoOutput, !Self.openedNoMenu(outputTask.capture) else { return false }
+        return plan.steps.count == 1 && plan.steps.first?.operationID == .mixerSetOutputVerified
+            && nameGoals.isEmpty && inputTask == nil && sendTask == nil && mixerTask == nil && receiverKeeps.isEmpty
+    }
+
+    // As in routing inspection, reprove the original paths, window, document,
+    // transport and both populations at each menu boundary. The input reader
+    // retains its native-popup fallback. Never carry an index across a redraw.
+    private var busMenuScope: AccessibilityChannel.HeldSelectionAssociation? {
+        isStandaloneStereoToBus ? outputProof : nil
     }
 
     var verifiesMatchingNamesOnly: Bool { !nameGoals.isEmpty && mixerTask == nil && inputTask == nil && plan.steps.isEmpty }
