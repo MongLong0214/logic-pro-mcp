@@ -489,8 +489,11 @@ struct Issue957ParameterContractCensusTests {
                     // Mutually exclusive alternatives need separate valid controls.
                     switch spec.id {
                     case .editRegionTempo:
-                        if key == "smart_tempo" { control.removeValue(forKey: "flex") }
-                        else { control.removeValue(forKey: "smart_tempo"); control["flex"] = .bool(true) }
+                        if ["smart_tempo", "delete_flex_markers"].contains(key) { control.removeValue(forKey: "flex") }
+                        else {
+                            for other in ["smart_tempo", "delete_flex_markers"] { control.removeValue(forKey: other) }
+                            control["flex"] = .bool(true)
+                        }
                     case .projectOrganizePlan:
                         control.removeValue(forKey: key == "capture_current" ? "snapshot_id" : "capture_current")
                     case .tracksSetColorVerified:

@@ -104,7 +104,11 @@ private final class FakeMixer: @unchecked Sendable {
     func simulateClippedRedraw(_ profile: String) {
         redrawProfile = profile
         if anchored { positionBank(-450) }
-        if profile == "stack" { draw() }
+        if profile == "stack" {
+            draw()
+            b.setAttribute(app, kAXFrontmostAttribute as String, true)
+            b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
+        }
         b.setAttribute(area, kAXPositionAttribute as String, axPoint(0, 300))
         b.setAttribute(area, kAXSizeAttribute as String, axSize(profile == "stack" ? 1825 : 1903, 700))
         let view = make(kAXMenuButtonRole as String, "View")
@@ -609,6 +613,14 @@ private final class FakeMixer: @unchecked Sendable {
     }
 
     var runtime: AXLogicProElements.Runtime {
+        guard redrawProfile == "stack" else { return plainRuntime }
+        let base = plainRuntime
+        return .init(logicProPID: base.logicProPID, ax: base.ax, executeAppleScript: base.executeAppleScript,
+            onScreenWindowList: base.onScreenWindowList, postPopupMenuEscape: base.postPopupMenuEscape,
+            focusedApplicationPID: base.logicProPID)
+    }
+
+    private var plainRuntime: AXLogicProElements.Runtime {
         b.makeLogicRuntime(appElement: app, attributeValueResultHandler: { [self] element, key in
             if unreadableSelection, CFEqual(element, area), key == kAXSelectedChildrenAttribute as String {
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
