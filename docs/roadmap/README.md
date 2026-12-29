@@ -60,3 +60,7 @@ Also agreed for this release:
 | Flex Pitch | More than pitch shifts of isolated tones ([#305](https://github.com/MongLong0214/logic-pro-mcp/issues/305)). |
 | Plug-ins of other makers | More than the Mix value of Raum ([#306](https://github.com/MongLong0214/logic-pro-mcp/issues/306)). |
 | Creator Studio | Reports and runs from people who have it ([#2048](https://github.com/MongLong0214/logic-pro-mcp/issues/2048), [#1546](https://github.com/MongLong0214/logic-pro-mcp/issues/1546), [#1967](https://github.com/MongLong0214/logic-pro-mcp/issues/1967)). |
+| macOS 27 | A report of denied permissions with the Codex app, cause not found yet ([#2051](https://github.com/MongLong0214/logic-pro-mcp/issues/2051)). |
+| Rebuilding a song from its recording | Reach the sound limits for every part ([#1749](https://github.com/MongLong0214/logic-pro-mcp/issues/1749), [#1756](https://github.com/MongLong0214/logic-pro-mcp/issues/1756)), and finish the proof for direct edits ([#1757](https://github.com/MongLong0214/logic-pro-mcp/issues/1757)). |
+| Map of Logic's interface | One registry of how each control is found, used and read back ([#1921](https://github.com/MongLong0214/logic-pro-mcp/issues/1921)). |
+| Release evidence | The same artifact is qualified and published ([#284](https://github.com/MongLong0214/logic-pro-mcp/issues/284)), anybody can fetch and check the evidence ([#816](https://github.com/MongLong0214/logic-pro-mcp/issues/816)), and one verifier judges every language ([#1028](https://github.com/MongLong0214/logic-pro-mcp/issues/1028)). |
