@@ -6,7 +6,6 @@ import Foundation
 final class DoctorJob<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var completion: CheckedContinuation<Value?, Never>?
-    private static var slots: DispatchSemaphore { DoctorReads.runs }
 
     private func finish(_ value: Value?) {
         let callback = lock.withLock {
@@ -21,12 +20,12 @@ final class DoctorJob<Value: Sendable>: @unchecked Sendable {
     func run(seconds: Double, alarm: Alarm = { seconds, fire in
         DispatchQueue.global().asyncAfter(deadline: .now() + seconds, execute: fire)
     }, operation: @escaping @Sendable () async -> Value) async -> Value? {
-        guard Self.slots.wait(timeout: .now()) == .success else { return nil }
+        guard DoctorReads.reserveRun() else { return nil }
         return await withCheckedContinuation { continuation in
             lock.withLock { completion = continuation }
             alarm(seconds) { self.finish(nil) }
             Task.detached {
-                defer { Self.slots.signal() }
+                defer { DoctorReads.releaseRun() }
                 self.finish(await operation())
             }
         }
@@ -61,11 +60,22 @@ extension SetupDoctor {
 }
 
 final class DoctorReads: @unchecked Sendable {
-    static let runs = DispatchSemaphore(value: 2)
+    // Admission is a nonblocking try. A timed-out worker retains its slot
+    // until the OS returns, keeping subsequent calls from growing the pool.
+    private static let runs = DispatchSemaphore(value: 2)
+    static func reserveRun() -> Bool { runs.wait(timeout: .now()) == .success }
+    static func releaseRun() { runs.signal() }
+
     private static let slots = DispatchSemaphore(value: 8)
     private let lock = NSLock()
     private let group = DispatchGroup()
-    private var answers: [String: Reading] = [:]
+    private var answers: [String: Reading]
+    let prepared: DoctorSnapshot?
+
+    init(prepared: DoctorSnapshot? = nil, readings: [String: Reading] = [:]) {
+        self.prepared = prepared
+        self.answers = readings
+    }
     private let deadline = DispatchTime.now() + 8.3
     private var saved: DoctorSnapshot?
     private var modal: AXLogicProElements.DialogPresenceReason?

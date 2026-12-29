@@ -82,7 +82,7 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
     struct Copy: Codable, Equatable, Sendable {
         let current: Bool
         let version: String
-        let installed: String
+        var installed: String
         let missing: Bool
         let starter: String
         let principal: String
@@ -181,14 +181,17 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
             let changed = found ? UInt64(max(0, file.st_ctimespec.tv_sec)) * 1_000_000
                 + UInt64(file.st_ctimespec.tv_nsec / 1000) : nil
             let target = current ? executable ?? path : path
-            var installed = "unknown"
-            if case let .version(value) = version(target) { installed = DoctorClient.number(value) }
             guard start == DoctorOwner.startTime(pid) else { continue }
-            result.copies.append(Copy(current: current, version: DoctorClient.number(running),
-                                      installed: installed, missing: missing, starter: launcher(pid),
-                                      principal: responsible, midiOwner: owns,
-                                      replaced: Copy.changedAfterStart(startMicros: start, changeMicros: changed),
-                                      cellar: path.contains("/Cellar/")))
+            let copy = Copy(current: current, version: DoctorClient.number(running),
+                            installed: "unknown", missing: missing, starter: launcher(pid),
+                            principal: responsible, midiOwner: owns,
+                            replaced: Copy.changedAfterStart(startMicros: start, changeMicros: changed),
+                            cellar: path.contains("/Cellar/"))
+            result.copies.append(copy)
+            progress?.save(result)
+            if case let .version(value) = version(target) {
+                result.copies[result.copies.count - 1].installed = DoctorClient.number(value)
+            }
         }
         progress?.save(result)
         result.observations = DoctorRegistrations.inspect(version: version)

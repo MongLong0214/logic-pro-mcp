@@ -3,7 +3,7 @@ import Foundation
 package enum LogicProMCPMain {
     static func defaultRunner(
         arguments: [String],
-        permissionCheck: () -> PermissionChecker.PermissionStatus = PermissionChecker.check,
+        permissionCheck: (() -> PermissionChecker.PermissionStatus)? = nil,
         serverFactory: () -> any ServerStarting = { LogicProServer() },
         approvalStoreFactory: () -> any ManualValidationStoring = { ManualValidationStore() },
         doctorRuntime: SetupDoctor.Runtime = .production,

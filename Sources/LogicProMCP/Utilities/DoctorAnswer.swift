@@ -28,7 +28,10 @@ extension DoctorSnapshot {
             return ("target", "The configured server for \(target) is unavailable or outdated.", "Check the executable in \(target)’s MCP settings before restarting it.")
         }
         if redirect { return ("view", "This check cannot verify the other app’s permissions.", "") }
-        if let copy = copies.first(where: { $0.stale && ($0.current || client == nil || $0.midiOwner) }) {
+        let affected = copies.first { $0.current && $0.stale }
+            ?? copies.first { $0.midiOwner && $0.stale }
+            ?? copies.first { client == nil && $0.stale }
+        if let copy = affected {
             let issue: String
             if copy.missing { issue = "A running server’s file is missing." }
             else if copy.replaced { issue = "An old server is still running. It started before the installed file changed." }
@@ -146,9 +149,14 @@ extension DoctorSnapshot {
         rows.append("No writes tested.")
         var form = URLComponents(string: "https://github.com/MongLong0214/logic-pro-mcp/issues/new")!
         let body = rows.joined(separator: "\n")
-        form.queryItems = [.init(name: "template", value: "bug_report.yml"),
-                           .init(name: "macos", value: os), .init(name: "logic_version", value: logic),
-                           .init(name: "doctor_report", value: body)]
+        var fields = [URLQueryItem(name: "template", value: "bug_report.yml"),
+                      URLQueryItem(name: "macos", value: os), URLQueryItem(name: "logic_version", value: logic)]
+        for (key, field) in [("Logic interface language", "logic_language"), ("Input source", "input_source")] {
+            if let value = observations[key], value != "unknown" {
+                fields.append(URLQueryItem(name: field, value: value))
+            }
+        }
+        form.queryItems = fields + [URLQueryItem(name: "doctor_report", value: body)]
         func address() -> String { (form.string ?? "").replacingOccurrences(of: "+", with: "%2B") }
         if address().utf8.count > 6000 {
             form.queryItems?.removeLast()

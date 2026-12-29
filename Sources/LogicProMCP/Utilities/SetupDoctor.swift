@@ -422,6 +422,26 @@ enum SetupDoctor {
         client: DoctorClient? = nil
     ) -> Report {
         let executablePath = runtime.resolveExecutablePath(arguments.first)
+        var staticVersionCache: [String: StaticVersionResult] = [:]
+
+        func staticVersionForPath(_ path: String) -> StaticVersionResult {
+            guard let key = runtime.executableIdentity(path) else { return .indeterminate([]) }
+            if let cached = staticVersionCache[key] { return cached }
+            let strings = runtime.runCommand("/usr/bin/strings", ["-a", path]).output?.stdout ?? ""
+            // Never cache a scan under an identity that no longer owns the path.
+            guard runtime.executableIdentity(path) == key else { return .indeterminate([]) }
+            let result = Self.staticVersion(fromStringsOutput: strings)
+            staticVersionCache[key] = result
+            return result
+        }
+
+        var snapshot: DoctorSnapshot?
+        if let progress = runtime.progress {
+            snapshot = progress.prepared ?? DoctorSnapshot.capture(
+                client: client, status: permissionStatus, executable: executablePath,
+                progress: progress, version: staticVersionForPath)
+            if let snapshot { progress.save(snapshot) }
+        }
         let installSource = detectInstallSource(executablePath: executablePath, runtime: runtime)
         let claudeRegistration = runtime.readClaudeRegistration()
         let (doctorProfile, doctorProfileBasis) = selectedDoctorProfile(
@@ -438,25 +458,6 @@ enum SetupDoctor {
             claudeRegistration: claudeRegistration
         )
         let logicApps = runtime.logicApps()
-        var staticVersionCache: [String: StaticVersionResult] = [:]
-
-        func staticVersionForPath(_ path: String) -> StaticVersionResult {
-            guard let key = runtime.executableIdentity(path) else { return .indeterminate([]) }
-            if let cached = staticVersionCache[key] { return cached }
-            let strings = runtime.runCommand("/usr/bin/strings", ["-a", path]).output?.stdout ?? ""
-            // Never cache a scan under an identity that no longer owns the path.
-            guard runtime.executableIdentity(path) == key else { return .indeterminate([]) }
-            let result = Self.staticVersion(fromStringsOutput: strings)
-            staticVersionCache[key] = result
-            return result
-        }
-
-        var snapshot: DoctorSnapshot?
-        if runtime.progress != nil {
-            snapshot = DoctorSnapshot.capture(client: client, status: permissionStatus,
-                                              executable: executablePath, progress: runtime.progress, version: staticVersionForPath)
-            if let snapshot { runtime.progress?.save(snapshot) }
-        }
         let runContext = DoctorCheckRunContext(
             executablePath: executablePath,
             installSource: installSource,
@@ -491,7 +492,7 @@ enum SetupDoctor {
                                       remediationType: .none, skipReason: .intentionallySkipped)
                 }
             }
-            if measured["Application"]?.outcome == .readable {
+            if progress.prepared == nil && measured["Application"]?.outcome == .readable {
                 snapshot?.environment(accessibility: permissionStatus.accessibility)
             }
         }
@@ -524,7 +525,6 @@ enum SetupDoctor {
             clientProfileBasis: clientProfileBasis,
             capabilities: capabilities(for: checks, profile: doctorProfile), snapshot: snapshot
         )
-        return report
     }
 
     /// Shared binary-resolve precondition for the binary/release checks: the
