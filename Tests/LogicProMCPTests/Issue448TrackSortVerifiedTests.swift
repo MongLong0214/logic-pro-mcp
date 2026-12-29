@@ -13,13 +13,16 @@ private actor TrackSortStateBChannel: Channel {
     private(set) var calls: [(operation: String, params: [String: String])] = []
     private let result: ChannelResult
     private let runtime: AXLogicProElements.Runtime?
+    /// Runs when the sort reaches the channel, after the caller captured the list.
+    private let beforeSort: (@Sendable () -> Void)?
 
     init(result: ChannelResult = .success(HonestContract.encodeStateB(
         reason: .readbackMismatch,
         extras: ["operation": "track.sort_verified"]
-    )), runtime: AXLogicProElements.Runtime? = nil) {
+    )), runtime: AXLogicProElements.Runtime? = nil, beforeSort: (@Sendable () -> Void)? = nil) {
         self.result = result
         self.runtime = runtime
+        self.beforeSort = beforeSort
     }
 
     func start() async throws {}
@@ -28,6 +31,7 @@ private actor TrackSortStateBChannel: Channel {
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         calls.append((operation, params))
         if let runtime, operation == "track.sort_verified" {
+            beforeSort?()
             return AccessibilityChannel.defaultSortTracks(params: params, runtime: runtime)
         }
         if let runtime, operation == "view.set_mixer_visibility" {
@@ -862,9 +866,18 @@ struct Issue448TrackSortVerifiedTests {
                                 matchingMode: alreadySorted ? "clean" : nil, repeatSort: true)
     }
 
+    /// #1688, 13.0.1: between two steps of a repair its renames are not saved, so the saved file cannot prove the
+    /// list, and the list is longer than its view. The repair holds every row it captured: the same rows are the
+    /// same list, a replaced or moved row is not, and the rail is walked instead.
+    @Test(arguments: ["same", "replaced", "reordered"])
+    func aRepairSortIsProvedByItsOwnRowsBeforeTheFileIsSaved(proof: String) async throws {
+        try await canonicalSort(cancelAfterSort: false, rowsProof: proof)
+    }
+
     private func canonicalSort(cancelAfterSort: Bool, composedMode: String? = nil,
                                matchingMode: String? = nil, repeatSort: Bool = false,
-                               capturedSoloPresentation: Bool = false, menuChange: String? = nil) async throws {
+                               capturedSoloPresentation: Bool = false, menuChange: String? = nil,
+                               rowsProof: String? = nil) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             try await FeatureFlags.withAdr004MutationSagaForTests(true) {
                 // Logic's physical header CFs can stay at their rail indexes
@@ -996,7 +1009,35 @@ struct Issue448TrackSortVerifiedTests {
                 let key = "canonical-flat-name-sort"
                 let approval = try #require(await ApprovedSessionRepair.retained(id: plan.id, digest: plan.digest,
                     key: key, cache: cache, registry: registry, journal: journal))
-                await router.register(TrackSortStateBChannel(runtime: f.runtime))
+                if rowsProof != nil {
+                    let close = f.builder.element(969_099)
+                    f.builder.setAttribute(f.arrangeWindow, kAXCloseButtonAttribute as String, close)
+                    f.builder.setAttribute(close, kAXEditedAttribute as String, NSNumber(value: true))
+                    f.builder.setFrame(f.builder.element(969_020), x: 0, y: 0, width: 220, height: 40)
+                    f.builder.setAttribute(f.builder.element(969_052), kAXEnabledAttribute as String, true)
+                }
+                // After the repair captured its rows, before the sort reads the list.
+                let changeRows: (@Sendable () -> Void)?
+                if rowsProof == "replaced" || rowsProof == "reordered" { changeRows = { @Sendable () -> Void in
+                    var rows: [AXUIElement] = f.initialHeaders
+                    if rowsProof == "replaced" {
+                        let redrawn = f.builder.element(448_320)
+                        f.builder.setRole(redrawn, kAXLayoutItemRole as String)
+                        f.builder.setAttribute(redrawn, kAXTitleAttribute as String, f.initialNames[0])
+                        f.builder.setAttribute(redrawn, kAXSelectedAttribute as String, false)
+                        f.builder.setAttribute(redrawn, kAXHelpAttribute as String, "audio track")
+                        f.builder.setChildren(redrawn, [])
+                        rows[0] = redrawn
+                    } else {
+                        rows.swapAt(1, 2)
+                    }
+                    for (index, row) in rows.enumerated() {
+                        f.builder.setFrame(row, x: 0, y: CGFloat(index * 44), width: 220, height: 44)
+                    }
+                    f.actionProbe.displayed = rows
+                    f.builder.setChildren(f.headerRail, rows)
+                } } else { changeRows = nil }
+                await router.register(TrackSortStateBChannel(runtime: f.runtime, beforeSort: changeRows))
                 let generation = await registry.currentTopologyGeneration
                 let helpReads = f.actionProbe.helpReadCount
                 switch matchingMode {
@@ -1037,6 +1078,12 @@ struct Issue448TrackSortVerifiedTests {
                         }
                     }, sagaLiveReadback: .unavailable, approvedSessionRepair: approval)
                 let body = try #require(sharedJSONObject(sharedToolText(result)))
+                if changeRows != nil {
+                    #expect(f.actionProbe.scrollWrites > 0, "Rows other than the held ones are no proof: the rail is walked")
+                    #expect(f.actionProbe.pressCount == 0)
+                    #expect(body["state"] as? String != "A")
+                    return
+                }
                 if let menuChange {
                     #expect(f.actionProbe.menuRead)
                     if menuChange != "stack" { #expect(f.actionProbe.driftInjected) }
@@ -1119,6 +1166,9 @@ struct Issue448TrackSortVerifiedTests {
                 let compensates = cancelAfterSort || composedMode == "cancel_view" || composedMode == "view_refuses"
                 if composedMode == nil {
                     #expect(f.actionProbe.helpReadCount == helpReads, "The public no-Help population footprint must not acquire focus-moving Help during approved sort")
+                }
+                if rowsProof != nil {
+                    #expect(f.actionProbe.scrollWrites == 0, "The held rows prove the list without walking the rail")
                 }
                 #expect(body["saga_state"] as? String == (compensates ? "fullyCompensated" : "completed"))
                 #expect(f.actionProbe.pressCount == (compensates ? 2 : 1))

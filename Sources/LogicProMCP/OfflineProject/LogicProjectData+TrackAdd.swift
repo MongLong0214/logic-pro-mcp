@@ -114,6 +114,13 @@ extension LogicProjectData {
         return out
     }
 
+    // Slot numbers are local to the record group. Logic can save a 0x0e
+    // sequence and a track sequence (0x17) with the same slot.
+    func indexedSequences(_ triples: [Triple], table: Record) -> [Triple] {
+        let group = Self.u32(bytes, table.start + TrackAdd.groupKindAt)
+        return triples.filter { Self.u32(bytes, records[$0.start].start + TrackAdd.groupKindAt) == group }
+    }
+
     /// `(offset, object id, index, slot)` per 80-byte entry, the tail excluded.
     static func tableEntries(_ t: [UInt8]) -> [(at: Int, id: Int, index: Int, slot: Int)] {
         (0..<(t.count / TrackAdd.entry)).map { k in
@@ -147,47 +154,76 @@ extension LogicProjectData {
         tableEntries(t).first { $0.id == id }.map { ($0.index, $0.slot, Array(t[$0.at..<($0.at + TrackAdd.entry)])) }
     }
 
+    /// Logic stores a byte count and an even-padded title before a 279-byte tail.
+    /// Region automation only reads the object. Index entries also need a known
+    /// layout for the kind, index and fresh word. An unnamed 345-byte header
+    /// reserves the same space as a 12-byte title.
+    static func sequenceObjectOffset(size: Int, nameLength: Int, indexEntry: Bool) -> Int? {
+        let padded = nameLength + (nameLength & 1)
+        let end = Regions.nameAt + 2 + padded
+        switch (size, padded) {
+        case (345, 0): return TrackAdd.seqObjectAt
+        case (345, 12), (345, 16), (320, 12): break
+        default:
+            if indexEntry && size - end != 279 { return nil }
+        }
+        let offset = end + AutomationFormat.objectAfterName
+        return offset + 4 <= size ? offset : nil
+    }
+
+    func sequenceShift(_ q: Record) throws -> Int {
+        guard q.tag == "qeSM", q.payloadSize >= Regions.nameAt + 2 else {
+            throw Failure.outOfRange("invalid sequence header")
+        }
+        let length = Self.u16(bytes, q.payload + Regions.nameAt)
+        guard let offset = Self.sequenceObjectOffset(size: q.payloadSize, nameLength: length, indexEntry: true) else {
+            throw Failure.outOfRange("unknown sequence layout for index-table entry")
+        }
+        return offset - TrackAdd.seqObjectAt
+    }
+
     /// Whether `id`'s table entry leads to a track triple carrying `id` (`_sound_entry`).
-    func soundEntry(_ t: [UInt8], _ seqs: [Triple], _ id: Int) -> Bool {
+    func soundEntry(_ t: [UInt8], _ seqs: [Triple], _ id: Int) throws -> Bool {
         guard let e = Self.entry(t, id), let tr = seqs.first(where: { $0.slot == e.slot }) else { return false }
         let q = records[tr.start]
-        guard bytes[q.start + TrackAdd.groupKindAt] != TrackAdd.groupKind, q.payloadSize >= TrackAdd.seqObjectAt + 2 else { return false }
-        return Self.u16(bytes, q.payload + TrackAdd.seqObjectAt) == id
+        guard bytes[q.start + TrackAdd.groupKindAt] != TrackAdd.groupKind else { return false }
+        let shift = try sequenceShift(q)
+        return Self.u16(bytes, q.payload + TrackAdd.seqObjectAt + shift) == id
     }
 
     // MARK: - Sequence (sequence.plan_sequence, the fresh-object case)
 
     func planSequence(like: Int, objectID: Int, reuse: Bool = false, freshWord: Int = TrackAdd.seqFresh, kindByte: UInt8? = nil) throws -> SequencePlan {
-        let seqs = sequenceTriples(), tableAt = try indexTable()
+        let all = sequenceTriples(), tableAt = try indexTable()
+        let seqs = indexedSequences(all, table: records[tableAt])
         var table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
         guard let found = Self.entry(table, like) else { throw Failure.outOfRange("object \(like) has no index-table entry") }
         guard let ref = seqs.first(where: { $0.slot == found.slot }) else {
             throw Failure.outOfRange("object \(like)'s sequence triple (slot \(found.slot)) is missing")
         }
         if reuse { return try planReuse(seqs, tableAt: tableAt, table: table, objectID: objectID, index: found.index + 1) }
-        guard found.index < 255 else {
-            throw Failure.outOfRange("object \(like)'s index-table place is 255; the next place does not fit the entry's byte")
+        guard !Self.tableEntries(table).contains(where: { $0.index == 255 }) else {
+            throw Failure.outOfRange("an occupied index-table place is 255; the next place does not fit the entry's byte")
         }
         let index = found.index + 1
-        let used = Set(Self.tableEntries(table).map(\.slot)).union(seqs.map(\.slot))
+        let used = Set(Self.tableEntries(table).map(\.slot)).union(all.map(\.slot))
         var slot = TrackAdd.firstSlot
         while used.contains(slot) { slot += TrackAdd.slotStep }
-        let ids = Set(seqs.map(\.seqID))
+        let ids = Set(all.map(\.seqID))
         guard let seqID = (1..<TrackAdd.maxSeqID).first(where: { !ids.contains($0) }) else {
             throw Failure.outOfRange("no free sequence id")
         }
 
+        let base = Self.recordHeader + (try sequenceShift(records[ref.start]))
         var qesm = raw(ref.start)
         Self.put16(&qesm, TrackAdd.slotAt, slot)
         Self.put32(&qesm, Self.recordHeader + TrackAdd.seqIDAt, seqID)
-        if qesm.count >= Self.recordHeader + TrackAdd.seqIndexAt + 2 {
-            Self.put16(&qesm, Self.recordHeader + TrackAdd.seqObjectAt, objectID)
-            Self.put16(&qesm, Self.recordHeader + TrackAdd.seqIndexAt, -index)
+        Self.put16(&qesm, base + TrackAdd.seqObjectAt, objectID)
+        Self.put16(&qesm, base + TrackAdd.seqIndexAt, -index)
+        if qesm.count >= base + TrackAdd.seqFreshAt + 4 {
+            Self.put32(&qesm, base + TrackAdd.seqFreshAt, freshWord)
         }
-        if qesm.count >= Self.recordHeader + TrackAdd.seqFreshAt + 4 {
-            Self.put32(&qesm, Self.recordHeader + TrackAdd.seqFreshAt, freshWord)
-        }
-        if let kindByte, qesm.count > Self.recordHeader + TrackAdd.seqKindAt { qesm[Self.recordHeader + TrackAdd.seqKindAt] = kindByte }
+        if let kindByte { qesm[base + TrackAdd.seqKindAt] = kindByte }
         guard let markerSource = ref.marker ?? seqs.first(where: { $0.marker != nil })?.marker else {
             throw Failure.outOfRange("no sequence marker to clone")
         }
@@ -203,7 +239,7 @@ extension LogicProjectData {
         Self.put16(&qsve, TrackAdd.slotAt, slot)
 
         var bumped: [Int] = []
-        for e in Self.tableEntries(table) where index <= e.index && e.index < 255 {
+        for e in Self.tableEntries(table) where index <= e.index {
             table[e.at + TrackAdd.entryIndexAt] += 1
             bumped.append(e.slot)
         }
@@ -215,8 +251,9 @@ extension LogicProjectData {
 
         var decremented: [Int: Int] = [:]
         for s in bumped {
-            if let t = seqs.first(where: { $0.slot == s }), records[t.start].payloadSize >= TrackAdd.seqIndexAt + 2 {
-                decremented[t.start] = Self.s16(bytes, records[t.start].payload + TrackAdd.seqIndexAt) - 1
+            if let t = seqs.first(where: { $0.slot == s }) {
+                let q = records[t.start], shift = try sequenceShift(q)
+                decremented[t.start] = Self.s16(bytes, q.payload + TrackAdd.seqIndexAt + shift) - 1
             }
         }
         let size = records[ref.start].end - records[ref.start].start
@@ -252,8 +289,9 @@ extension LogicProjectData {
             else if old < e.index && e.index <= index { new = e.index - 1 }
             else if index <= e.index && e.index < old { new = e.index + 1 }
             else { continue }
-            table[e.at + TrackAdd.entryIndexAt] = UInt8(truncatingIfNeeded: new)
-            if let t = seqs.first(where: { $0.slot == e.slot }), records[t.start].payloadSize >= TrackAdd.seqIndexAt + 2 {
+            guard let place = UInt8(exactly: new) else { throw Failure.outOfRange("mixer place exceeds 255") }
+            table[e.at + TrackAdd.entryIndexAt] = place
+            if let t = seqs.first(where: { $0.slot == e.slot }) {
                 renumbered[t.start] = -new
             }
         }
@@ -277,10 +315,11 @@ extension LogicProjectData {
 
     /// stack_ids.gone_triple_kind: the kind byte (`qeSM +39`: 9 on a track) of a gone object's kept triple.
     func goneTripleKind(_ id: Int) throws -> UInt8? {
-        let table = Array(bytes[records[try indexTable()].payload..<records[try indexTable()].end])
-        guard let e = Self.entry(table, id), let t = sequenceTriples().first(where: { $0.slot == e.slot }),
-              records[t.start].payloadSize > TrackAdd.seqKindAt else { return nil }
-        return bytes[records[t.start].payload + TrackAdd.seqKindAt]
+        let record = records[try indexTable()]
+        let table = Array(bytes[record.payload..<record.end])
+        guard let e = Self.entry(table, id), let t = indexedSequences(sequenceTriples(), table: record).first(where: { $0.slot == e.slot }) else { return nil }
+        let shift = try sequenceShift(records[t.start])
+        return bytes[records[t.start].payload + TrackAdd.seqKindAt + shift]
     }
 
     static func s16(_ b: [UInt8], _ at: Int) -> Int { Int(Int16(bitPattern: UInt16(u16(b, at)))) }
@@ -413,11 +452,11 @@ extension LogicProjectData {
         guard var like = audio.max(), let likeOwner = owners[like] else {
             throw Failure.outOfRange("the project has no \(instrument ? "software instrument" : "audio") track Logic wrote to clone; tracks are never synthesized, so add one in Logic first")
         }
-        let tableAt = try indexTable(), seqs = sequenceTriples()
+        let tableAt = try indexTable(), seqs = indexedSequences(sequenceTriples(), table: records[tableAt])
         let table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
-        if !soundEntry(table, seqs, like) {
-            guard let other = audio.sorted(by: >).first(where: { soundEntry(table, seqs, $0) })
-                    ?? objectIDs.sorted(by: >).first(where: { soundEntry(table, seqs, $0) }) else {
+        if try !soundEntry(table, seqs, like) {
+            guard let other = try audio.sorted(by: >).first(where: { try soundEntry(table, seqs, $0) })
+                    ?? objectIDs.sorted(by: >).first(where: { try soundEntry(table, seqs, $0) }) else {
                 throw Failure.outOfRange("no track object with an index-table entry to clone")
             }
             like = other
@@ -589,7 +628,7 @@ extension LogicProjectData {
                 continue
             }
             var chunk = raw(i)
-            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt, v) }
+            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt + (try sequenceShift(r)), v) }
             if i == plan.tableAt {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)
@@ -806,16 +845,42 @@ extension LogicProjectData {
     /// its own triple's `+242` with it (`sync_indices`).
     mutating func syncIndexPlaces() throws {
         let run = try arrangeRun()
-        guard let flat = try? flatRun(run), flat.count > run.count else { return }
         var places: [Int: Int] = [:]
-        for (k, i) in flat.enumerated() where places[rowObject(records[i])] == nil { places[rowObject(records[i])] = k + 1 }
-        let tableAt = try indexTable(), seqs = sequenceTriples(), base = records[tableAt].payload
+        if let flat = try? flatRun(run), flat.count > run.count {
+            for (k, i) in flat.enumerated() where places[rowObject(records[i])] == nil {
+                places[rowObject(records[i])] = k + 1
+            }
+        }
+        let tableAt = try indexTable(), base = records[tableAt].payload
+        let triples = Dictionary(grouping: indexedSequences(sequenceTriples(), table: records[tableAt]), by: \.slot)
+        var ids = Set<Int>(), indices: [Int: Int] = [:], slots: [Int: Int] = [:]
         for e in Self.tableEntries(Array(bytes[base..<records[tableAt].end])) {
-            guard let place = places[e.id], place != e.index, place <= 255 else { continue }
-            bytes[base + e.at + TrackAdd.entryIndexAt] = UInt8(place)
-            if let t = seqs.first(where: { $0.slot == e.slot }), records[t.start].payloadSize >= TrackAdd.seqIndexAt + 2,
-               Self.u16(bytes, records[t.start].payload + TrackAdd.seqObjectAt) == e.id {
-                Self.put16(&bytes, records[t.start].payload + TrackAdd.seqIndexAt, -place)
+            let place = places[e.id] ?? e.index
+            guard (1...255).contains(place) else {
+                throw Failure.outOfRange("object \(e.id) has mixer place \(place) outside 1...255 (index \(e.index), slot \(e.slot))")
+            }
+            guard ids.insert(e.id).inserted else {
+                throw Failure.outOfRange("duplicate index-table object \(e.id) at slot \(e.slot)")
+            }
+            if let other = indices.updateValue(e.id, forKey: place) {
+                throw Failure.outOfRange("objects \(other) and \(e.id) share mixer place \(place) (flat rows \(places[other] ?? 0), \(places[e.id] ?? 0), index \(e.index), slot \(e.slot))")
+            }
+            if let other = slots.updateValue(e.id, forKey: e.slot) {
+                throw Failure.outOfRange("object \(e.id) shares sequence slot \(e.slot) with object \(other)")
+            }
+            let matches = triples[e.slot] ?? []
+            guard matches.count == 1, let triple = matches.first else {
+                throw Failure.outOfRange("object \(e.id) has \(matches.count) sequences at slot \(e.slot), expected one")
+            }
+            let q = records[triple.start], shift = try sequenceShift(q)
+            let indexAt = q.payload + TrackAdd.seqIndexAt + shift
+            guard Self.u16(bytes, q.payload + TrackAdd.seqObjectAt + shift) == e.id,
+                  Self.s16(bytes, indexAt) == -e.index else {
+                throw Failure.outOfRange("index-table object or place disagrees with its sequence")
+            }
+            if place != e.index {
+                bytes[base + e.at + TrackAdd.entryIndexAt] = UInt8(place)
+                Self.put16(&bytes, indexAt, -place)
             }
         }
     }
@@ -1019,7 +1084,7 @@ extension LogicProjectData {
             }
             if flatPos < 0 && i == flat[0] { out += flatRow }
             var chunk = raw(i)
-            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt, v) }
+            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt + (try sequenceShift(r)), v) }
             if i == plan.tableAt {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)
@@ -1069,5 +1134,155 @@ extension LogicProjectData {
         try next.selectTrack(objectID, flagged: true)
         try next.syncIndexPlaces()
         self = next
+    }
+}
+
+extension LogicProjectData {
+    /// Logic 13's first Virtual Out on the two inactive banks. Device 100 owns
+    /// channels 104...164. The second bank is cloned to leave another bank free.
+    mutating func createExternalMIDI(after anchor: String, name: String) throws {
+        typealias D = ExternalMIDIDonor
+        try requireSupportedFormat()
+        let encoded = try Self.trackNameBytes(name)
+        let id = try trackObject(forChannel: anchor).objectID
+        let run = try arrangeRun(), flat = try flatRun(run)
+        let rows = arrangeRows(run)
+        let positions = rows.indices.filter { rows[$0].objectID == id }
+        let unsupported = Failure.outOfRange("external_midi requires Logic 13's unused Virtual Out bank and device slot; use tracks.create_external_midi in open Logic")
+        let env = records.indices.filter { records[$0].tag == Env.tag }
+        guard positions.count == 1, let pos = positions.first, rows[pos].depth == 0,
+              pos + 1 < rows.count, rows[pos + 1].depth == 0,
+              let first = flat.first, first > 0, records[first - 1].tag == "qeSM",
+              records[first - 1].payloadSize == 325, Self.u32(bytes, records[first - 1].payload + 56) == flat.count * 60,
+              flat.allSatisfy({ records[$0].payloadSize >= Rows.minPayload && !(100...228).contains(rowObject(records[$0])) }),
+              env.allSatisfy({ records[$0].payloadSize >= 20 }),
+              let last = env.last, Self.u32(bytes, records[last].payload + 16) == 232 else { throw unsupported }
+        let byID = Dictionary(grouping: env, by: { Self.u32(bytes, records[$0].payload + 16) })
+        guard byID[100] == nil, byID.keys.allSatisfy({ $0 <= 232 }),
+              let start = byID[104]?.first, raw(start) == D.inactive else { throw unsupported }
+        var spare = [UInt8]()
+        for k in 0..<32 {
+            let object = 104 + k * 4
+            guard byID[object] == [start + k] else { throw unsupported }
+            var channel = raw(start + k)
+            guard channel.count == 298, Self.u32(channel, 36) == 468, Self.u32(channel, 10) == object,
+                  Self.u32(channel, 292) == 100, Self.u16(channel, 214) == k % 16 else { throw unsupported }
+            if k >= 16 {
+                Self.put32(&channel, 10, object + 68)
+                Self.put32(&channel, 52, object + 68)
+                spare += channel
+            }
+        }
+        let index = try indexTable(), table = records[index]
+        let all = sequenceTriples(), local = indexedSequences(all, table: table)
+        let seqIDs = Set(all.map(\.seqID))
+        guard table.payloadSize % 80 == 16, Self.u32(bytes, table.start + 6) == 23,
+              local.contains(where: { $0.start == first - 1 && $0.end == index && $0.slot == 8 }),
+              let tail = local.last, local.allSatisfy({ $0.slot < 44 }),
+              let seqID = (1..<TrackAdd.maxSeqID).first(where: { !seqIDs.contains($0) }),
+              records.filter({ $0.tag == Registry.tag }).count == 1 else { throw unsupported }
+        // The MIDI region's sequence carries a negative Arrange row, unlike
+        // its track automation sequence which carries a negative Mixer place.
+        guard let song = local.first(where: { $0.start < run[0] && run[0] < $0.end }),
+              song.slot == 4 else { throw unsupported }
+        var regionRows: [Int: (offset: Int, row: Int)] = [:]
+        for at in songEntryOffsets(records[song.end]) where Self.u16(bytes, at) == Regions.midiEntry {
+            let slot = Self.u32(bytes, at + Regions.slotAt)
+            let matches = local.filter { $0.slot == slot }
+            let row = Self.u16(bytes, at + SongEntries.rowAt)
+            let object = Self.u16(bytes, at + Regions.objectAt)
+            guard matches.count == 1, let region = matches.first, rows.indices.contains(row - 1),
+                  rows[row - 1].objectID == object else { throw unsupported }
+            let q = records[region.start], shift = try sequenceShift(q)
+            let offset = TrackAdd.seqIndexAt + shift
+            guard Self.u16(bytes, q.payload + TrackAdd.seqObjectAt + shift) == object,
+                  Self.s16(bytes, q.payload + offset) == -row else { throw unsupported }
+            if row > pos + 1 { regionRows[region.start] = (Self.recordHeader + offset, row + 1) }
+        }
+        var sequence = D.sequence, end = D.end
+        Self.put32(&sequence, 44, seqID)
+        Self.put32(&end, 14, seqID)
+        func row(_ template: [UInt8], _ object: Int) -> [UInt8] {
+            var result = template
+            Self.put32(&result, 44, object)
+            result.replaceSubrange(60..<76, with: Self.freshUUID())
+            return result
+        }
+        var out = Array(bytes.prefix(Self.bodyStart))
+        for (i, r) in records.enumerated() {
+            var chunk = raw(i)
+            if i == start {
+                out += D.device
+                chunk = D.active
+                chunk.replaceSubrange(196..<214, with: encoded + (encoded.count % 2 == 1 ? [0] : []))
+                Self.put16(&chunk, 194, encoded.count)
+                chunk[81] |= Env.namedBit
+            } else if let region = regionRows[i] {
+                Self.put16(&chunk, region.offset, -region.row)
+            } else if i == first - 1 {
+                Self.put32(&chunk, 92, (flat.count + 16) * 60)
+            } else if i == first {
+                for k in 0..<16 { out += row(k == 0 ? D.first : D.other, 104 + 4 * k) }
+            } else if i == index {
+                chunk.insert(contentsOf: D.entry, at: chunk.count - 16)
+            } else if r.tag == Registry.tag {
+                let g = Array(bytes[r.payload..<r.end])
+                guard Self.goneObjectIDs(g, floor: 100).contains(100) else { throw unsupported }
+                var updated = try Self.registerObject(g, objectID: 100, top: 232, uuid: Self.freshUUID(), slot: 44)
+                let uuids = (0..<16).map { _ in Self.freshUUID() }
+                for step in [24, 16] {
+                    guard let top = Self.registryEntries(updated, 20, step).last, top.id == 232 else { throw unsupported }
+                    var entries = [UInt8]()
+                    for (k, uuid) in uuids.enumerated() {
+                        entries += Self.le([20, 236 + 4 * k]) + (step == 24 ? uuid : Self.timeFields(uuid))
+                    }
+                    updated.insert(contentsOf: entries, at: top.at + step)
+                }
+                guard updated.count == g.count + 680 else { throw unsupported }
+                chunk = Array(chunk.prefix(Self.recordHeader)) + updated
+            }
+            Self.put32(&chunk, 28, chunk.count - Self.recordHeader)
+            out += chunk
+            if i == last { out += spare }
+            if i == run[pos] { out += row(D.arrange, 104) }
+            if i == tail.end { out += sequence + D.marker + end }
+        }
+        Self.put32(&out, 16, out.count - Self.bodyStart)
+        var next = try LogicProjectData(bytes: out)
+        next.renumberTrackRuns()
+        next = try LogicProjectData(bytes: next.bytes)
+        try next.syncSongRowCount()
+        try next.syncRegionTracks()
+        try next.selectTrack(104, flagged: true)
+        try next.syncIndexPlaces()
+        guard next.externalMIDIState() == "Logic Pro Virtual Out|1|" + name else { throw unsupported }
+        self = next
+    }
+
+    func externalMIDIState() -> String? {
+        func object(_ id: Int, _ type: Int) -> Record? {
+            let hits = records.filter { $0.tag == Env.tag && $0.payloadSize >= 20 && Self.u32(bytes, $0.payload + 16) == id }
+            guard hits.count == 1, let r = hits.first, Self.u32(bytes, r.payload) == type else { return nil }
+            return r
+        }
+        guard let device = object(100, 496), device.payloadSize >= 181,
+              Self.u16(bytes, device.payload + 158) == 21,
+              bytes[(device.payload + 160)..<(device.payload + 181)].elementsEqual("Logic Pro Virtual Out".utf8),
+              let channel = object(104, 468), channel.payloadSize >= 244,
+              Self.u32(bytes, channel.end - 6) == 100, Self.u16(bytes, channel.end - 84) == 0,
+              let index = try? indexTable(), let run = try? arrangeRun(), let flat = try? flatRun(run),
+              run.filter({ rowObject(records[$0]) == 104 }).count == 1,
+              flat.prefix(16).map({ rowObject(records[$0]) }) == Array(stride(from: 104, through: 164, by: 4))
+        else { return nil }
+        let n = Self.u16(bytes, channel.payload + 158), start = channel.payload + 160
+        let table = Array(bytes[records[index].payload..<records[index].end])
+        let entries = Self.tableEntries(table).filter { $0.id == 104 }
+        let sequences = indexedSequences(sequenceTriples(), table: records[index])
+        guard entries.count == 1, let entry = entries.first, entry.index == 1,
+              sequences.filter({ $0.slot == entry.slot }).count == 1,
+              channel.payloadSize == 244 + n + n % 2,
+              let name = String(bytes: bytes[start..<(start + n)], encoding: .utf8),
+              (try? soundEntry(table, sequences, 104)) == true else { return nil }
+        return "Logic Pro Virtual Out|1|" + name
     }
 }

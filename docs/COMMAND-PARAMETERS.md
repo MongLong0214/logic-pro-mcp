@@ -51,6 +51,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `mmc_record` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `mmc_stop` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `play_sequence` | `notes`: string, `port`: string (keycmd, midi) | `notes` | closed | mutating | none | none | none | never_automatic | default_install |
+| `read_region_events` | `region_ref`: string, `sequence_ref`: string | `region_ref` | closed | read_only | none | none | none | never_automatic | default_install |
 | `read_selected_region_events` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `read_track_notes` | `allow_temporary_track_rename`: boolean, `project_ref`: string, `target_ref`: string | `project_ref`; `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `send_aftertouch` | `channel`: integer, `port`: string (keycmd, midi), `value`: integer | `value` | closed | mutating | none | none | none | never_automatic | default_install |
@@ -61,6 +62,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `send_program_change` | `channel`: integer, `port`: string (keycmd, midi), `program`: integer | `program` | closed | mutating | none | none | none | never_automatic | default_install |
 | `send_sysex` | `bytes`, `data` | `bytes` or `data` | closed | mutating | none | none | none | never_automatic | default_install |
 | `step_input` | `duration`: stringOrInteger, `note`: integer | `note`; `duration` | closed | mutating | none | none | none | never_automatic | default_install |
+| `transform_region` | `action`: string, `pivot`: integer, `plan_ref`: string, `region_ref`: string, `save_project`: boolean, `scale_percent`: integer, `semitones`: integer, `velocity`: integer | `action`; `region_ref` or `plan_ref` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 
 ## `logic_mixer`
 
@@ -76,15 +78,15 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `insert_plugin` | `channel_configuration`, `configuration`, `confirmed`: boolean, `expected_input_bus`: integer, `index`: integer, `insert`: integer, `name`, `plugin`, `plugin_name`, `project_ref`, `slot`: integer, `target_ref`, `track`: integer, `track_index`: integer | `track` or `track_index` or `index` or `target_ref`; `plugin_name` or `plugin` or `name` | closed | mutating | l2 | accepts_stable_target | readback_required | never_automatic | default_install |
 | `remove_aux_bus_verified` | `confirmed`: boolean, `receipt`: string | `receipt` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
 | `remove_plugin` | `confirmed`: boolean, `plugin_name`: string, `project_ref`, `slot`: integer, `target_ref`, `track`: integer | `track` or `target_ref`; `slot`; `plugin_name` | closed | mutating | l2 | accepts_stable_target | readback_required | never_automatic | default_install |
-| `set_input_bus_verified` | `destination`: object, `expected_current`: object, `project_ref`, `replace_existing`: boolean, `target_ref`: string | `target_ref`; `destination`; `expected_current`; `replace_existing` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
+| `set_input_bus_verified` | `destination`: object, `expected_current`: object, `inverse_id`: string, `project_ref`, `replace_existing`: boolean, `target_ref`: string | `target_ref`; `destination`; `expected_current`; `replace_existing` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_master_volume` | `level_db`: scalar | `level_db` | closed | mutating | none | none | readback_required | never_automatic | default_install |
-| `set_output_verified` | `destination`: object, `expected_current`: object, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `destination` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
+| `set_output_verified` | `destination`: object, `expected_current`: object, `index`: integer, `inverse_id`: string, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `destination` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_pan` | `index`: integer, `pan`: number, `project_ref`, `target_ref`, `track`: integer, `value`: number | `index` or `track` or `target_ref`; `value` or `pan` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_send_bypass_verified` | `bypassed`: boolean, `expected_current`: boolean, `ordinal`: integer, `project_ref`, `target_ref`: string | `target_ref`; `ordinal`; `bypassed`; `expected_current` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_send_level_verified` | `expected_current`: string, `level_db`: string, `ordinal`: integer, `project_ref`, `target_ref`: string | `target_ref`; `ordinal`; `level_db`; `expected_current` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_send_mode_verified` | `expected_current`: string, `mode`: string, `ordinal`: integer, `project_ref`, `target_ref`: string | `target_ref`; `ordinal`; `mode`; `expected_current` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
-| `set_send_output_verified` | `allow_create_aux`: boolean, `destination`: object, `expected_current`: object, `ordinal`: integer, `project_ref`, `replace_existing`: boolean, `target_ref`: string | `target_ref`; `ordinal`; `destination`; `expected_current`; `replace_existing` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
-| `set_side_chain_verified` | `expected_current`: object, `plugin_name`: string, `project_ref`, `slot`: integer, `source`: object, `target_ref`, `track`: integer | `track` or `target_ref`; `slot`; `plugin_name`; `source` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
+| `set_send_output_verified` | `allow_create_aux`: boolean, `destination`: object, `expected_current`: object, `inverse_id`: string, `ordinal`: integer, `project_ref`, `replace_existing`: boolean, `target_ref`: string | `target_ref`; `ordinal`; `destination`; `expected_current`; `replace_existing` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
+| `set_side_chain_verified` | `expected_current`: object, `inverse_id`: string, `plugin_name`: string, `project_ref`, `slot`: integer, `source`: object, `target_ref`, `track`: integer | `track` or `target_ref`; `slot`; `plugin_name`; `source` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_volume` | `index`: integer, `level_db`: scalar, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `level_db` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 
 ## `logic_navigate`
@@ -144,6 +146,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `quit` | `confirmed`: boolean, `saving`: string | none | closed | mutating | l3 | none | readback_required | never_automatic | default_install |
 | `save` | `path`: scalar, `project_ref` | none | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 | `save_as` | `confirmed`: boolean, `path`: scalar | `path` | closed | mutating | l2 | none | readback_required | never_automatic | default_install |
+| `set_tempo_event` | `bpm`: number, `confirmed`: boolean, `events`: array, `generation`: string, `path`: string, `position`: string | `generation`; `path`; `position`; `events`; `bpm`; `confirmed` | closed | mutating | l1 | none | readback_required | never_automatic | default_install |
 
 ## `logic_system`
 
@@ -188,6 +191,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `scan_plugin_presets` | `mode`, `plugin`, `submenuOpenDelayMs`: integer | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `select` | `index`: integer, `name`, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_automation` | `index`: integer, `mode`: scalar (read, write, touch, latch, trim), `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `mode` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
+| `set_color_verified` | `color`: integer, `confirmed`: boolean, `expected_before`: integer, `project_ref`, `save`: boolean, `target_ref`: string | `target_ref`; `color`; `expected_before`; `confirmed`; `save` | closed | mutating | l2 | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_input_monitoring` | `enabled`: booleanLike, `expected_name`, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref`; `enabled`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `set_instrument` | `category`, `expected_name`, `index`: integer, `path`, `preset`, `project_ref`, `target_ref` | `index` or `target_ref`; `path` or `category` and `preset`; `expected_name` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |
 | `solo` | `enabled`: booleanLike, `index`: integer, `project_ref`, `target_ref`, `track`: integer | `index` or `track` or `target_ref` | closed | mutating | none | accepts_stable_target | readback_required | never_automatic | default_install |

@@ -136,7 +136,9 @@ final class InputCutOff: @unchecked Sendable {
                 body["write_attempted"] = false
                 body["hint"] = "No mouse or key event was sent: \(cause). \(whatToDo)\(earlier)"
             } else {
-                body["success"] = true
+                if body["state"] as? String != "B" || body["success"] as? Bool != false {
+                    body["success"] = true
+                }
                 body["state"] = "B"
                 body["reason"] = body["reason"] ?? HonestContract.UncertainReason.readbackUnavailable.rawValue
                 if let error = body.removeValue(forKey: "error") { body["stopped_with"] = error }

@@ -146,25 +146,6 @@ extension AccessibilityChannel {
         return encodeResult(["tempo": tempo])
     }
 
-    /// A control bar control by the name its operation uses: how it is found, what the receipt calls
-    /// it (an API contract since #255), and the state asked for. Nil asks for the other state.
-    private static func controlBarControl(
-        _ name: String
-    ) -> (labels: AXLocalePolicy.LabelSet, reportAs: String, desired: Bool?)? {
-        switch name {
-        case AXLocalePolicy.cycleRangeLabel.canonical: return (AXLocalePolicy.transportCycleControl, name, nil)
-        case "Metronome": return (AXLocalePolicy.transportMetronomeControl, name, nil)
-        case "CountIn":
-            return (AXLocalePolicy.transportCountInControl, AXLocalePolicy.transportCountInControl.canonical, nil)
-        case "AutoPunch":
-            return (AXLocalePolicy.transportAutopunchControl, AXLocalePolicy.transportAutopunchControl.canonical, nil)
-        case "Play": return (AXLocalePolicy.transportPlayControl, name, true)
-        case AXLocalePolicy.transportRecordControl.canonical:
-            return (AXLocalePolicy.transportRecordControl, name, true)
-        default: return nil
-        }
-    }
-
     static func defaultToggleTransportButton(
         named name: String,
         runtime: AXLogicProElements.Runtime = .production
@@ -195,7 +176,7 @@ extension AccessibilityChannel {
                 return playing || recording
             }
         } else {
-            guard let control = controlBarControl(name) else {
+            guard let control = UIFlow.controlBarControl(name) else {
                 return .notSent("Unsupported transport control: \(name)")
             }
             // Autopunch: the bar's direct mode control, never the nested Customize Control Bar option.
@@ -643,6 +624,7 @@ extension AccessibilityChannel {
     static func defaultSetCycleRange(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
+        allowWrite: Bool = true,
         runFallback: @escaping @Sendable (String, String) -> Bool = runCycleRangeFallbackScript
     ) -> ChannelResult {
         guard let startStr = params["start"], let endStr = params["end"] else {
@@ -656,6 +638,17 @@ extension AccessibilityChannel {
         let startPos = startStr.contains(".") ? startStr : "\(startStr).1.1.1"
         let endPos = endStr.contains(".") ? endStr : "\(endStr).1.1.1"
         let requested = cycleRangeRequested(start: startPos, end: endPos)
+
+        guard allowWrite else {
+            return .error(HonestContract.encodeStateC(
+                error: .notImplemented,
+                hint: "Logic 13 exposes no verified numeric locator pair. No locator was changed.",
+                extras: ["operation": "transport.set_cycle_range", "write_attempted": false,
+                         "safe_to_retry": false, "terminal": true, "requested": requested,
+                         "observed": cycleRangeObserved(start: nil, end: nil),
+                         "scanned_landmarks": cycleRangeLandmarks(runtime: runtime)]
+            ))
+        }
 
         // #1677 review (CB-05): a refused Control Bar lookup writes nothing on any route.
         if case .refused(let reason) = AXLogicProElements.controlBarResolution(runtime: runtime) {
@@ -966,6 +959,97 @@ extension AccessibilityChannel {
 
     // MARK: - Control-bar playhead position helper
 
+    /// Logic 13 (LB-136): a value write moves one step, an increment/decrement ten.
+    /// Check each landing before issuing the next step. A failed write can still have moved
+    /// the playhead, so never retry it via the dialog, MMC or a key.
+    static func backgroundSeek(
+        _ requested: String, runtime: AXLogicProElements.Runtime, originalWindow: AXUIElement? = nil, clear: () -> Bool
+    ) async -> ChannelResult {
+        let labels = [AXLocalePolicy.barSliderLabel, AXLocalePolicy.beatSliderLabel,
+                      AXLocalePolicy.subdivisionSliderLabel, AXLocalePolicy.tickSliderLabel]
+        let target = requested.split(separator: ".").compactMap { Int($0) }
+        let window = originalWindow ?? AXLogicProElements.mainWindow(runtime: runtime)
+        func sameWindow() -> Bool {
+            guard let window, let current = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
+            return CFEqual(current, window)
+        }
+        func allowed() -> Bool {
+            guard !Task.isCancelled else { return false }
+            if let context = OperationTraceContext.current {
+                guard !context.cancellationRequested(), context.ownsGate(),
+                      context.deadline.map({ ContinuousClock.now < $0 }) ?? true else { return false }
+            }
+            return true
+        }
+        func reading() -> (values: [Int], sliders: [AXUIElement])? {
+            guard AXLogicProElements.readControlBarCheckboxValue(matching: AXLocalePolicy.transportPlayControl, runtime: runtime) == false else { return nil }
+            let sliders = AXLogicProElements.playheadPositionSliders(runtime: runtime)
+            guard (2...4).contains(sliders.count) else { return nil }
+            var values: [Int] = []
+            for (slider, label) in zip(sliders, labels) {
+                guard label.matches(AXHelpers.getDescription(slider, runtime: runtime.ax), mode: .exactStrict),
+                      let raw = AXValueExtractors.extractSliderValue(slider, runtime: runtime.ax),
+                      let value = Int(exactly: raw), (1...TransportDispatcher.maxGotoBar).contains(value) else { return nil }
+                values.append(value)
+            }
+            return (values, sliders)
+        }
+        var extras: [String: Any] = ["operation": "transport.goto_position", "requested": requested,
+                                     "method": "control_bar_position_slider", "write_attempted": false]
+        func refusal(_ why: String) -> ChannelResult {
+            if extras["write_attempted"] as? Bool == true {
+                extras["hint"] = why
+                return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            }
+            return .error(HonestContract.encodeStateC(error: .readbackUnavailable, hint: why, extras: extras))
+        }
+        guard target.count == 4, allowed(), sameWindow() else { return refusal("Background seek is no longer safe.") }
+        guard let first = reading(), target.dropFirst(first.values.count).allSatisfy({ $0 == 1 }) else {
+            return .notSent(refusal("A background seek needs a stopped project and a display showing every requested non-default component.").message)
+        }
+        guard clear() else { return refusal("Background seek is no longer safe.") }
+        let wanted = Array(target.prefix(first.values.count))
+        var held = first.values
+        extras["observed_before"] = held.map(String.init).joined(separator: ".")
+        extras["observed"] = extras["observed_before"]
+        let cost = held.indices.reduce(0) { sum, i in
+            let distance = abs(held[i] - wanted[i])
+            return sum + (i == 0 ? distance / 10 + distance % 10 : distance)
+        }
+        for _ in 0..<cost {
+            guard allowed(), clear(), sameWindow(), let now = reading(), now.values == held,
+                  let i = held.indices.first(where: { held[$0] != wanted[$0] }), allowed() else {
+                return refusal("The project, playback or position changed during a background seek.")
+            }
+            let diff = wanted[i] - held[i]
+            let step = diff.signum() * (i == 0 && abs(diff) >= 10 ? 10 : 1)
+            var next = held
+            next[i] += step
+            extras["write_attempted"] = true
+            if abs(step) == 10 {
+                let action = step > 0 ? kAXIncrementAction : kAXDecrementAction
+                _ = AXHelpers.performAction(now.sliders[i], action as String, runtime: runtime.ax)
+            } else {
+                _ = AXHelpers.setAttribute(now.sliders[i], kAXValueAttribute as String, next[i] as CFNumber, runtime: runtime.ax)
+            }
+            let prior = held
+            _ = await waitForEffect(0.5) { !sameWindow() || reading()?.values != prior }
+            let landed = sameWindow() ? reading()?.values : nil
+            if let landed { extras["observed"] = landed.map(String.init).joined(separator: ".") }
+            guard landed == next else { return refusal("The position did not follow the requested slider step.") }
+            held = next
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        guard allowed(), clear(), sameWindow(), let settled = reading()?.values else {
+            return refusal("The playhead did not settle at the requested position.")
+        }
+        extras["observed"] = settled.map(String.init).joined(separator: ".")
+        guard settled == wanted else { return refusal("The playhead moved after the last slider step.") }
+        extras["verify_source"] = "control_bar_position"
+        extras["unchanged"] = cost == 0
+        return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+    }
+
     /// Set the playhead to a specific bar through Logic's `탐색 → 이동 → 위치…`
     /// dialog. The Control Bar's `bar` slider is deliberately not used as a
     /// fallback: in Logic 12.3 its AX value is a relative increment rather than
@@ -1024,6 +1108,54 @@ extension AccessibilityChannel {
             ))
         }
 
+        let logicPID = runtime.logicProPID()
+        let focusedPID = runtime.focusedApplicationPID()
+        // A missing auxiliary PID must not veto two positive keyboard-owner
+        // observations. It can never authorize bringing Logic to the front.
+        if runtime.focusedPIDReader != nil && logicPID == nil {
+            return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "Cannot identify Logic before seeking.", extras: ["write_attempted": false]))
+        }
+        let unreadFocus = runtime.focusedPIDReader != nil && focusedPID == nil
+        let original: (window: AXUIElement, document: String?)?
+        func sameProject() -> Bool {
+            guard let original else { return true }
+            guard runtime.logicProPID() == logicPID,
+                  case .found(let current) = AXLogicProElements.pollWindow(runtime: runtime),
+                  CFEqual(current, original.window) else { return false }
+            guard let document = original.document else { return true }
+            return (try? AXLogicProElements.projectPickerDocumentRead(current, runtime: runtime).get()) == document
+        }
+        func projectChanged() -> ChannelResult {
+            .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "The original Logic project could not be confirmed.", extras: ["write_attempted": false]))
+        }
+        if let pid = logicPID, let front = focusedPID, front != pid {
+            guard let version = runtime.observeHost(pid)?.logicVersion, !version.isEmpty else {
+                return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                    hint: "Background position writes require a known Logic process.", extras: ["write_attempted": false]))
+            }
+            guard case .found(let window) = AXLogicProElements.pollWindow(runtime: runtime) else { return projectChanged() }
+            original = (window, try? AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime).get())
+            if LogicProSupport.usesLogic13Behavior(version) {
+                guard let lock = GoToPositionDialogExecutionLock.acquire(path: dialogExecutionLockPath) else {
+                    return .error(HonestContract.encodeStateC(error: .mutatingOperationInProgress,
+                        hint: "Another seek owns the playhead.", extras: ["write_attempted": false]))
+                }
+                defer { lock.release() }
+                let attempt = await backgroundSeek(requestedPosition, runtime: runtime, originalWindow: window, clear: {
+                    sameProject() && runtime.focusedApplicationPID() == front
+                        && observeTempoModal(runtime: runtime).refusalLabel == nil
+                })
+                guard case .notSent = attempt else { return attempt }
+            }
+            guard sameProject(), runtime.focusedApplicationPID() == front else {
+                return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                    hint: "Focus changed before dialog preparation.", extras: ["write_attempted": false]))
+            }
+        } else {
+            original = nil
+        }
         var baseExtras: [String: Any] = ["requested": requestedPosition]
 
         // Refuse before touching anything: a non-ready result means nothing has been actuated, so
@@ -1032,10 +1164,17 @@ extension AccessibilityChannel {
         // fake gate. Production dispatch passes its observer explicitly.
         let observedPreparation = FrontmostGate.prepareObserved(
             observe: observeFrontmost, isFrontmost: isFrontmost,
-            activate: activateLogic, sleepMicros: sleepMicros
+            activate: { !unreadFocus && sameProject() && activateLogic() }, sleepMicros: sleepMicros
         )
+        guard sameProject() else { return projectChanged() }
+        if unreadFocus { baseExtras["focus_pid_unread"] = "Focused application PID unavailable" }
         let preparation = observedPreparation.preparation
         baseExtras.merge(observedPreparation.diagnosticExtras) { _, new in new }
+        if unreadFocus && !preparation.isReady {
+            baseExtras["write_attempted"] = false
+            return .error(HonestContract.encodeStateC(error: .readbackUnavailable,
+                hint: "Cannot establish keyboard ownership before seeking.", extras: baseExtras))
+        }
         guard preparation.isReady else {
             return .notSent(HonestContract.encodeStateC(
                 error: .axWriteFailed,
@@ -1135,6 +1274,7 @@ extension AccessibilityChannel {
             }
             return Set(LogicOnScreenWindows.logicOwned(windows, logicPID: logicPID).map(\.number))
         }()
+        guard sameProject() else { return projectChanged() }
         let dialogResult = await gotoPositionViaDialog(
             position: requestedPosition,
             executeScript: dialogScriptExecutor,
@@ -1159,13 +1299,41 @@ extension AccessibilityChannel {
             )
             dialogRouteExtras.merge(settlement.receiptFields) { _, new in new }
         }
+        // A script can report CLOSED while the window server still shows
+        // the modal. Keep the execution lock through the independent check.
+        var cleanupUnconfirmed = false
+        let checkDialog: Bool
+        switch dialogResult {
+        case .driven: checkDialog = true
+        case .failed(let classification, _):
+            checkDialog = classification.dialogActuationMayHaveOccurred && !classification.requiresPostLeafScreenSettlement
+        }
+        if checkDialog, let baseline = postLeafBaseline, let pid = logicPID, runtime.logicProPID() == pid,
+           let app = AXLogicProElements.appRoot(runtime: runtime),
+           let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute as String, runtime: runtime.ax),
+           AXLocalePolicy.goToPositionDialogTitle.matches(AXHelpers.getTitle(focused, runtime: runtime.ax), mode: .exactStrict) {
+            let screen = readPostLeafScreen(baseline: baseline, logicPID: pid,
+                windows: runtime.onScreenWindowList(), focusedApplicationPID: runtime.focusedApplicationPID())
+            if screen.reading.dialog == .identifiedOurs {
+                let settlement = settlePostLeafScreen(baseline: baseline, runtime: runtime,
+                    policy: .current, sleepMicros: sleepMicros)
+                dialogRouteExtras.merge(settlement.receiptFields) { _, new in new }
+                cleanupUnconfirmed = !settlement.settled
+                if cleanupUnconfirmed, case .driven = dialogResult {
+                    dialogRouteExtras["dialog_cleanup"] = "unobserved"
+                    dialogRouteExtras["dialog_submission_attempted"] = true
+                    dialogRouteExtras["write_attempted"] = true
+                    dialogRouteExtras["safe_to_retry"] = false
+                    return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: dialogRouteExtras))
+                }
+            }
+        }
         if case let .driven(payload) = dialogResult {
             // The dialog rung builds its own envelope, so without this the same operation reports
             // the frontmost gate on one path and stays silent on the other — a receipt field you
             // cannot rely on is worse than none.
             return .success(mergingJSONFields(
-                payload, fields: ["frontmost_preparation": preparation.rawValue]
-                    .merging(observedPreparation.diagnosticExtras) { _, new in new }
+                payload, fields: dialogRouteExtras
             ))
         }
         if case let .failed(classification, scriptResult) = dialogResult,
@@ -1173,7 +1341,7 @@ extension AccessibilityChannel {
             // A normal global-input result or a dead child after a durable UI/input boundary leaves
             // the target indeterminate, so another position actuator remains unsafe. The boundary
             // does not prove a Return was sent: only a normal script result can claim a submission.
-            let dialogState = classification.dialogCleanupObservedClosed ? "closed" : "unobserved"
+            let dialogState = classification.dialogCleanupObservedClosed && !cleanupUnconfirmed ? "closed" : "unobserved"
             var extras = dialogRouteExtras.merging([
                 "operation": "transport.goto_position",
                 "method": "dialog",
@@ -1254,7 +1422,7 @@ extension AccessibilityChannel {
                     // "we typed and cannot confirm". A field that appears on one refusal and is
                     // absent on the neighbouring one is not a contract.
                     "dialog_submission_attempted": false,
-                    "dialog_cleanup": classification.dialogCleanupObservedClosed ? "closed" : "unobserved",
+                    "dialog_cleanup": classification.dialogCleanupObservedClosed && !cleanupUnconfirmed ? "closed" : "unobserved",
                     "write_attempted": false,
                     "safe_to_retry": false,
                     "fallback_unsafe": true,
@@ -3273,12 +3441,22 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime
     ) -> (element: AXUIElement, value: Bool)? {
         guard case let .success(children) = AXHelpers.childrenResult(controlBar, runtime: runtime.ax) else { return nil }
-        var controls: [AXUIElement] = []
+        var controls: [AXUIElement] = [], candidates: [AXUIElement] = []
+        func role(_ element: AXUIElement) -> String? {
+            let read: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                element, kAXRoleAttribute, runtime: runtime.ax)
+            guard case let .success(role?) = read else { return nil }
+            return role
+        }
         for child in children {
-            let roleRead: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                child, kAXRoleAttribute, runtime: runtime.ax)
-            guard case let .success(role?) = roleRead else { return nil }
-            guard role == kAXCheckBoxRole as String else { continue }
+            guard let kind = role(child) else { return nil }
+            if kind == kAXCheckBoxRole as String { candidates.append(child) }
+            guard kind == kAXGroupRole as String else { continue }
+            // Logic 13.0.1 puts every control of the bar into a group of its own (12-29).
+            guard case let .success(inside) = AXHelpers.childrenResult(child, runtime: runtime.ax) else { return nil }
+            if inside.count == 1, role(inside[0]) == kAXCheckBoxRole as String { candidates.append(inside[0]) }
+        }
+        for child in candidates {
             switch AXLocalePolicy.elementMatchesResult(child, AXLocalePolicy.transportAutopunchControl,
                 mode: .exactStrict, runtime: runtime.ax) {
             case .success(true): controls.append(child)

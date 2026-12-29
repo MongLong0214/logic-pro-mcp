@@ -52,11 +52,11 @@ final class WriteFollowingAXReadback: @unchecked Sendable {
                 guard let target = self.selectedTrack else { return nil }
                 return self.nextSelectRead() == 1 ? target + 1000 : target
             },
-            selectTrack: self.sent == nil ? nil : { @Sendable (track: Int) async -> Bool in
-                guard let sent = self.sent else { return false }
+            selectTrack: self.sent == nil ? nil : { @Sendable (track: Int) async -> ChannelResult in
+                guard let sent = self.sent else { return .notSent("no transport") }
                 let count = await sent().count
                 self.lock.withLock { self.forced.append((at: count, track: track)) }
-                return true
+                return .success(HonestContract.encodeStateA())
             }
         )
     }
@@ -116,7 +116,7 @@ private func makeBankingChannel(
     following?.sent = { await surface.sentBytes }
     let channel = MCUChannel(
         transport: surface, cache: StateCache(), axReadback: following?.readback ?? axReadback,
-        sleep: CountingSleeper().closure
+        stripNames: { indexedLCDNames(rows) }, sleep: CountingSleeper().closure
     )
     await surface.attach(channel: channel)
     await surface.seedUpperRow(rows[0])
@@ -249,7 +249,7 @@ private func makeBankingChannel(
     // #1020: solo and arm read the track before pressing and confirm after; select reads the selected track (#1906).
     let soloPress = MCUProtocol.encodeButton(.solo, strip: 3, on: true)
     let armPress = MCUProtocol.encodeButton(.recArm, strip: 4, on: true)
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
@@ -294,7 +294,7 @@ private func makeBankingChannel(
 
 @Test func testMCUChannelPluginParamAndAutomationModes() async {
     let transport = AutomationTargetSurface(selectedTrack: 0, modes: [.off])
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
@@ -499,7 +499,7 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
 }
 
 @Test func testSetAutomationReturnsHonestContractEnvelope() async {
-    let channel = MCUChannel(transport: MockMCUTransport(), cache: StateCache())
+    let channel = await singleBankMCU(transport: MockMCUTransport(), cache: StateCache())
 
     let result = await channel.execute(
         operation: "track.set_automation",
@@ -523,7 +523,7 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
         readAutomationMode: { track in await transport.mode(at: track) },
         readSelectedTrack: { await transport.selectedTrackIndex() }
     )
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: transport,
         cache: StateCache(),
         axReadback: readback
@@ -549,7 +549,7 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
         selectedTrack: 0,
         modes: [.read, .read, .write]
     )
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
@@ -577,7 +577,7 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
         modes: [.read, .read, .read],
         selectionApplies: false
     )
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(
@@ -609,7 +609,7 @@ private func decodeMCUJSON(_ s: String) -> [String: Any] {
     builder.setAttribute(unreadableHeader, kAXTitleAttribute as String, "Bare Track")
     let axRuntime = builder.makeAXRuntime()
     let transport = AutomationTargetSurface(selectedTrack: 0, modes: [.read])
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: transport,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(

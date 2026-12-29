@@ -19,6 +19,7 @@ extension AccessibilityChannel {
         runtime: AXLogicProElements.Runtime = .production,
         activate: @escaping @Sendable () -> Bool = { true }
     ) async -> ChannelResult {
+        OperationTraceContext.current?.reserveMenuCleanup?()
         let origin = markerListOrigin(runtime: runtime, listWasOpen: true)
         let closedBox = paneBox(.library, runtime: runtime).flatMap { isOn($0, runtime: runtime) == false ? $0 : nil }
         let result = await readLibraryList(runtime: runtime, activate: activate)
@@ -27,6 +28,7 @@ extension AccessibilityChannel {
            reachPane(closedBox, to: false, runtime: runtime)?.reached != true {
             facts["panel_left_open"] = true
         }
+        if origin?.hadNoFocus == true { facts["focus_before"] = "none" }
         if let origin, let before = origin.focusedElement, !restoreFocus(origin, runtime: runtime) {
             facts["focus_restored"] = false
             if isInTracksArea(before, runtime), focusTracksArea(runtime) != nil { facts["focus_returned_to"] = "tracks_area" }
@@ -559,7 +561,9 @@ extension AccessibilityChannel {
     ) async {
         guard let boxes = paneBoxes(.library, runtime: runtime) else { return }
         if !boxes.isEmpty {
-            if boxes.count == 1 { _ = reachPane(boxes[0], to: true, runtime: runtime) }
+            if boxes.count == 1 {
+                _ = reachPane(boxes[0], to: true, runtime: runtime, permittingPress: OperationTraceContext.admitMenuChoice)
+            }
             return
         }
         _ = activate()
@@ -592,7 +596,7 @@ extension AccessibilityChannel {
             }
             break
         }
-        if menuIsShown(of: viewMenu, runtime: runtime) {
+        if openedHere, menuIsShown(of: viewMenu, runtime: runtime) {
             _ = await closeMenu(of: viewMenu, runtime: runtime)
         }
     }

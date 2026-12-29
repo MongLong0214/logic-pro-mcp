@@ -19,8 +19,24 @@ struct SavedTrackRail {
     private let file: URL
     private let modified: Date
     private let names: [String]
+    let types: [TrackType]
+    let sourceDigest: String
+    private let data: LogicProjectData
+    var audioOrder: Bool {
+        guard let run = try? data.arrangeRun() else { return false }
+        let channels = data.arrangeRows(run).dropLast().compactMap { row -> Int? in
+            guard let label = row.label, OfflineOrganize.trackType(forChannel: label) == .audio else { return nil }
+            return label.split(separator: " ").last.flatMap { Int($0) }
+        }
+        return channels.count == names.count && channels == channels.sorted() && Set(channels).count == channels.count
+    }
+    var evidence: [Int: [OfflineOrganize.Evidence]] { SessionOrganizePlanner.savedEvidence(data) }
 
     static func names(in data: LogicProjectData) -> [String]? {
+        decoded(in: data)?.names
+    }
+
+    static func decoded(in data: LogicProjectData) -> (names: [String], types: [TrackType])? {
         guard LogicProjectData.supportedFileFormats.contains(data.fileFormat) else { return nil }
         // Avoid the offline editor's longest-run fallback: require exactly one
         // arrange run contained in a larger mixer run, with consecutive keys.
@@ -42,7 +58,13 @@ struct SavedTrackRail {
                   row.label != nil else { return nil }
         }
         let names = rows.dropLast().compactMap(\.name)
-        return names.count == rows.count - 1 ? names : nil
+        // These are the Environment channel labels of the validated object/UUID
+        // joins above, never the editable names of the Arrange rows.
+        let types = rows.dropLast().map { row -> TrackType in
+            guard let label = row.label else { return .unknown }
+            return OfflineOrganize.trackType(forChannel: label) ?? .unknown
+        }
+        return names.count == rows.count - 1 ? (names, types) : nil
     }
 
     // Completeness compares sequences including multiplicity. Target identity
@@ -79,9 +101,10 @@ struct SavedTrackRail {
         guard !Task.isCancelled, edited(window, ax) == false, let file = leaf(document),
               let modified = reader.mtime(file),
               let bytes = reader.readPlistData(file), bytes.count <= LogicProjectFileReader.maxPlistBytes,
-              let data = try? LogicProjectData(bytes: Array(bytes)), let names = Self.names(in: data),
+              let data = try? LogicProjectData(bytes: Array(bytes)), let rail = Self.decoded(in: data),
               reader.mtime(file) == modified else { return nil }
-        return Self(document: document, file: file, modified: modified, names: names)
+        return Self(document: document, file: file, modified: modified, names: rail.names, types: rail.types,
+                    sourceDigest: OfflineOrganize.sha256(data.bytes), data: data)
     }
 
     // AXChildren includes rows beyond the viewport. Compare the unfiltered list:

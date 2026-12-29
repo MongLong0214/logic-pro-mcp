@@ -62,8 +62,14 @@ struct MCUProtocol {
         case click = 0x59
         case soloGlobal = 0x5A
 
+        // Cursor: pages of a Channel view, unless ZOOM is lit
+        case cursorLeft = 0x62
+        case cursorRight = 0x63
+
         // Modifier: held while another button is pressed
         case shift = 0x46
+        // Held while a V-Pot turns: high resolution (Apple, Control Surfaces Support guide)
+        case cmdAlt = 0x49
 
         /// Whether this function uses strip offset (0-7)
         var isStripRelative: Bool {

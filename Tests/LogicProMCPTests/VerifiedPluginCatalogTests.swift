@@ -90,7 +90,7 @@ import Testing
     }
 }
 
-@Test func testIssue1430ControlsRowsAreReadOnlyReads() {
+@Test func testIssue1430ControlsRowsReadsAndSliderWrites() {
     // Rows observed in Controls view under the Korean UI.
     let expected: [String: [(String, String, ControlsViewParameterReader.Kind)]] = [
         "logic.stock.effect.chromaverb": [
@@ -141,9 +141,14 @@ import Testing
             #expect(VerifiedPluginCatalog.canonicalParamKey(pluginID: pluginID, alias: param) == param)
             let metadata = StockPluginCatalog.entry(id: pluginID)?.parameters.first { $0.id == param }
             #expect(metadata?.controlsViewRowLabel == row)
-            #expect(metadata?.writeMethod == nil)
+            // ChromaVerb and Tape Delay continuous rows are written through the bare Controls-view
+            // slider (ax_controls_view_slider_axvalue); every other row here stays read-only.
+            let writesSlider = kind == .numericDisplay
+                && ["logic.stock.effect.chromaverb", "logic.stock.effect.tape_delay"].contains(pluginID)
+            #expect(metadata?.writeMethod == (writesSlider ? "ax_controls_view_slider_axvalue" : nil))
             #expect(metadata.flatMap(ControlsViewParameterReader.kind(for:)) == kind)
-            #expect(VerifiedPluginCatalog.paramCapability(pluginID: pluginID, paramKey: param) == .unsupported)
+            #expect(VerifiedPluginCatalog.paramCapability(pluginID: pluginID, paramKey: param)
+                == (writesSlider ? .writeReadback : .unsupported))
         }
     }
 }

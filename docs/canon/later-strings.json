@@ -1,0 +1,14 @@
+[
+  {
+    "host": {
+      "app": "Logic Pro",
+      "version": "13.0.1",
+      "build": "7801.111.1"
+    },
+    "unit": "Contents/Frameworks/MAToolKit.framework/Versions/A/Resources/Localizable.strings",
+    "key": "PluginWindow_Controls",
+    "locale": "zh_TW",
+    "prior": "控制",
+    "sha256": "76bc466828733f2b4d66dde2ec2c0cec8659b5ac086990d0125a4d1764a51088"
+  }
+]

@@ -43,7 +43,8 @@ final class MIDILearnFixture: @unchecked Sendable {
     func run(
         _ entry: MIDIKeyCommandBindingCatalog.Entry,
         channel: MIDIKeyCommandsChannel? = nil,
-        changeSelectionDuringAuthorization: Bool = false
+        changeSelectionDuringAuthorization: Bool = false,
+        cancelOnArm: Bool = false, foreignOnArm: Bool = false, cancelAfterSend: Bool = false
     ) async -> MIDIKeyCommandSetup.LearnResult {
         let window = builder.element(1)
         let header = builder.element(2)
@@ -158,6 +159,10 @@ final class MIDILearnFixture: @unchecked Sendable {
                     builder.setChildren(window, [outline, learn, extra])
                 }
                 if fault == .lostGate { owned = false }
+                if armed && foreignOnArm {
+                    builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [extra])
+                }
+                if armed && cancelOnArm { withUnsafeCurrentTask { $0?.cancel() } }
                 return true
             }
         )
@@ -178,6 +183,7 @@ final class MIDILearnFixture: @unchecked Sendable {
                     throw CancellationError()
                 }
                 sends.append(bytes)
+                if cancelAfterSend { withUnsafeCurrentTask { $0?.cancel() } }
                 if fault == .failedSend { throw CancellationError() }
                 builder.setAttribute(assignment, kAXValueAttribute as String,
                                      liveArm ? "8" : preset ? "Click (+6)" : "1")
@@ -203,7 +209,7 @@ final class MIDILearnFixture: @unchecked Sendable {
                     case .liveArm: landed = "CC 98 (127) (+7)"
                     case .liveArmNoCC: landed = "8"
                     case .otherSurfaceUnchanged: landed = "Click (+6)"
-                    default: landed = "CC 98 (127)"
+                    default: landed = "CC \(entry.cc) (127)"
                     }
                     builder.setAttribute(assignment, kAXValueAttribute as String, landed)
                 }
@@ -309,6 +315,35 @@ final class MIDILearnFixture: @unchecked Sendable {
         #expect(outcome == .failed(stage: "learn_unavailable", cleanupConfirmed: false, writeAttempted: false))
         #expect(fixture.selections == 1)
         #expect(fixture.presses == 0)
+        #expect(fixture.sends.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func cancellationCleansOnlyOwnedLearn(afterSend: Bool) async throws {
+        let fixture = MIDILearnFixture()
+        let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+        let result = await Task {
+            await fixture.run(entry, cancelOnArm: !afterSend, cancelAfterSend: afterSend)
+        }.value
+        guard case .failed(_, let cleaned, true) = result else {
+            Issue.record("Cancelled Learn reported \(result)"); return
+        }
+        #expect(cleaned)
+        #expect(fixture.presses == 2)
+        #expect(fixture.sends.count == (afterSend ? 1 : 0))
+    }
+
+    @Test(arguments: [false, true])
+    func foreignSelectionNeverAuthorizesDisarm(cancel: Bool) async throws {
+        let fixture = MIDILearnFixture()
+        let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+        let result = await Task {
+            await fixture.run(entry, cancelOnArm: cancel, foreignOnArm: true)
+        }.value
+        guard case .failed(_, false, true) = result else {
+            Issue.record("Foreign Learn reported \(result)"); return
+        }
+        #expect(fixture.presses == 1)
         #expect(fixture.sends.isEmpty)
     }
 

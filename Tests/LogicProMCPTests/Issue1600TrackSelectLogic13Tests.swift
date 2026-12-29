@@ -152,6 +152,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
             b.setChildren(toolbar, [modeGroup, filterGroup])
             b.setChildren(owner, [toolbar, mixer])
             b.setAttribute(mixer, kAXParentAttribute as String, owner)
+            mixerPane = [owner]
             windowChildren.append(owner)
         }
         if let walkProbe {
@@ -270,7 +271,6 @@ final class Logic13SelectFixture: @unchecked Sendable {
         b.setAttribute(region, kAXRoleAttribute as String, kAXLayoutItemRole as String)
         b.setAttribute(app, kAXFocusedUIElementAttribute as String, region)
         mixerButton = button
-        mixerPane = [b.element(1_600_005)]
         b.setChildren(window, [rail, bar])
     }
 
@@ -307,11 +307,49 @@ final class Logic13SelectFixture: @unchecked Sendable {
     static let firstRefusal = HonestContract.encodeStateC(error: .unsupportedState, hint: "first toggle",
         extras: ["selection_error": "selection_not_exclusive", "write_attempted": false])
 
-    func foldMixerToolbar(keepMode: Bool = false) {
+    var menuPressed = false
+    var refuseCancel = false
+    var unreadMenuRole = false
+    var cancelAttempted = false
+    var delayedUntil: Date?
+
+    func foldMixerToolbar(showMode: Bool = false, showFilters: Bool = false, menu: Bool = true, otherRows: [String] = []) {
         let more = b.element(1_600_070)
         b.setAttribute(more, kAXRoleAttribute as String, kAXMenuButtonRole as String)
         b.setChildren(more, [])
-        b.setChildren(b.element(1_600_006), keepMode ? [b.element(1_600_007), more] : [more])
+        b.setAttribute(b.element(1_600_006), kAXDescriptionAttribute as String, "mixer")
+        let menuRoot = b.element(1_602_000)
+        b.setRole(menuRoot, kAXMenuRole as String)
+        let titles = ["Single", "Tracks", "All", "Audio", "Inst", "Aux", "Bus", "Input", "Output", "Master/VCA", "MIDI"]
+        let items = titles.enumerated().map { index, title -> AXUIElement in
+            let item = b.element(1_602_001 + index)
+            b.setRole(item, kAXMenuItemRole as String)
+            b.setAttribute(item, kAXTitleAttribute as String, title)
+            b.setAttribute(item, "AXMenuItemMarkChar", index == 1 || index >= 3 ? "✓" : "")
+            return item
+        }
+        let others = otherRows.enumerated().map { index, title -> AXUIElement in
+            let item = b.element(1_602_030 + index)
+            b.setRole(item, kAXMenuItemRole as String)
+            b.setAttribute(item, kAXTitleAttribute as String, title)
+            return item
+        }
+        b.setChildren(menuRoot, (showMode ? Array(items.dropFirst(3)) : items) + others)
+        var controls: [AXUIElement] = []
+        if showMode { controls.append(b.element(1_600_007)) }
+        if showFilters { controls.append(b.element(1_600_008)) }
+        if menu { controls.append(more) }
+        let width = b.element(1_600_080)
+        b.setRole(width, kAXRadioGroupRole as String)
+        let widths = [1, 0].map { value -> AXUIElement in
+            let button = b.element(1_600_081 + value)
+            b.setRole(button, kAXRadioButtonRole as String)
+            b.setAttribute(button, kAXValueAttribute, value)
+            return button
+        }
+        b.setChildren(width, widths)
+        controls.append(width)
+        b.setChildren(b.element(1_600_006), controls)
     }
 
     func setDocument(_ document: String) { b.setAttribute(window, kAXDocumentAttribute as String, document) }
@@ -336,12 +374,24 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var redraw = false
     var shiftAfter: Int?
     var version: String?
+    /// Another application's pid: Logic is behind it.
+    var frontPID: pid_t?
     var focusErrors: [AXError] = []
+    var missingFocusReads = 0
+    /// The Tracks area above the regions. A focus write on it lands unless `tracksGroupTakesFocus` is off.
+    var tracksGroup: AXUIElement?
+    var tracksGroupTakesFocus = true
     var runtime: AXLogicProElements.Runtime {
         let base = b.makeLogicRuntime(
             pid: pid, appElement: app,
             attributeValueHandler: { [self] element, attribute in
                 axCalls += 1
+                if cancelAttempted && unreadMenuRole, CFEqual(element, b.element(1_602_000)),
+                   attribute == kAXRoleAttribute as String { return .some(nil) }
+                if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String, missingFocusReads > 0 {
+                    missingFocusReads -= 1
+                    return .some(nil)
+                }
                 if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String, !focusErrors.isEmpty { return .some(nil) }
                 if let mixer, CFEqual(element, mixer), attribute == kAXSelectedChildrenAttribute as String,
                    let next = pendingStrip {
@@ -367,10 +417,33 @@ final class Logic13SelectFixture: @unchecked Sendable {
                       !focusErrors.isEmpty else { return nil }
                 return .failure(.init(raw: focusErrors.removeFirst().rawValue))
             },
-            childrenHandler: { [self] element in countProbe(element); return nil },
-            childrenResultHandler: { [self] element in countProbe(element); return nil },
+            childrenHandler: { [self] element in
+                countProbe(element)
+                if CFEqual(element, b.element(1_600_070)) {
+                    if cancelAttempted && refuseCancel && !unreadMenuRole { return [] }
+                    if let delayedUntil, menuPressed, Date() < delayedUntil { return [] }
+                }
+                return nil
+            },
+            childrenResultHandler: { [self] element in
+                countProbe(element)
+                if CFEqual(element, b.element(1_600_070)) {
+                    if cancelAttempted && refuseCancel && !unreadMenuRole {
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
+                    if let delayedUntil, menuPressed, Date() < delayedUntil { return .success([]) }
+                }
+                return nil
+            },
             setAttributeHandler: { [self] element, attribute, value in
                 axCalls += 1
+                if let tracksGroup, CFEqual(element, tracksGroup), attribute == kAXFocusedAttribute as String {
+                    events.append("focus_tracks_area")
+                    guard tracksGroupTakesFocus else { return true }
+                    focusErrors = []
+                    b.setAttribute(app, kAXFocusedUIElementAttribute, tracksGroup)
+                    return true
+                }
                 if attribute == kAXSelectedAttribute as String,
                    let track = regionsByTrack.first(where: { CFEqual($0.value, element) })?.key {
                     guard (value as? NSNumber)?.boolValue == true else { return false }
@@ -425,6 +498,17 @@ final class Logic13SelectFixture: @unchecked Sendable {
                 return false
             },
             performActionHandler: { [self] element, action in
+                if CFEqual(element, b.element(1_600_070)), action == kAXPressAction as String {
+                    menuPressed = true
+                    b.setChildren(element, [b.element(1_602_000)])
+                    return true
+                }
+                if CFEqual(element, b.element(1_602_000)), action == kAXCancelAction as String {
+                    cancelAttempted = true
+                    if refuseCancel { return false }
+                    b.setChildren(b.element(1_600_070), [])
+                    return true
+                }
                 if let mixerButton, CFEqual(element, mixerButton) { pressMixerButton(); return true }
                 events.append("action:\(action)")
                 return false
@@ -432,7 +516,8 @@ final class Logic13SelectFixture: @unchecked Sendable {
         )
         guard let version else { return base }
         var live = AXLogicProElements.Runtime(logicProPID: { [self] in pid }, ax: base.ax,
-            executeAppleScript: base.executeAppleScript, onScreenWindowList: { nil }, observeHost: { _ in .init(logicVersion: version) })
+            executeAppleScript: base.executeAppleScript, onScreenWindowList: { nil },
+            focusedApplicationPID: { [self] in frontPID }, observeHost: { _ in .init(logicVersion: version) })
         live.modifiersDown = { [self] in shiftAfter == mixerWrites ? .maskShift : [] }
         return live
     }
@@ -496,6 +581,66 @@ struct Issue1600TrackSelectLogic13Tests {
         }
     }
 
+    @Test(arguments: [false, true])
+    func explicitNoFocusCannotBeRetriedPastAChangedAnswer(_ changes: Bool) async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.b.setAttribute(f.app, kAXFocusedWindowAttribute, f.window)
+        f.focusErrors = Array(repeating: .noValue, count: changes ? 1 : 100)
+        if changes { f.b.setAttribute(f.app, kAXFocusedUIElementAttribute, f.editor) }
+        let runtime = AXLogicProElements.Runtime(logicProPID: { [f] in f.pid }, ax: f.runtime.ax, onScreenWindowList: { [] })
+        let result = await AccessibilityChannel.defaultSelectTrack(
+            params: ["index": "0"], runtime: runtime, processRuntime: f.processRuntime)
+        if changes {
+            #expect(result.message.contains("focus_unreadable"))
+            #expect(f.events.isEmpty)
+        } else {
+            #expect(channelResultIsVerified(result))
+            #expect(await f.verify(0) == .verified)
+        }
+    }
+
+    @Test func selectionClassifiesTheSecondFocusReading() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.missingFocusReads = 1
+        let result = await f.publicSelect(0)
+        #expect(channelResultIsVerified(result))
+        #expect(await f.verify(0) == .verified)
+    }
+
+    @Test(arguments: [0, 8, 60])
+    func unreadableFocusExplainsOnlyACoveredRail(_ height: Int) async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        let viewport = f.b.element(1_600_999)
+        f.b.setRole(viewport, kAXScrollAreaRole as String)
+        f.b.setAttribute(f.rail, kAXParentAttribute as String, viewport)
+        f.b.setAttribute(viewport, kAXPositionAttribute as String, axPoint(10, 100))
+        f.b.setAttribute(viewport, kAXSizeAttribute as String, axSize(200, CGFloat(height)))
+        for (i, row) in f.rows.enumerated() {
+            f.b.setAttribute(row, kAXPositionAttribute as String, axPoint(10, 110 + CGFloat(i) * 40))
+            f.b.setAttribute(row, kAXSizeAttribute as String, axSize(200, 40))
+        }
+        f.missingFocusReads = 100
+        let result = await f.publicSelect(0)
+        #expect(result.message.contains("focus_unreadable"))
+        if height < 10 {
+            #expect(result.message.contains("covers the track list"))
+        } else {
+            #expect(!result.message.contains("covers the track list"))
+        }
+        #expect(f.events.isEmpty)
+    }
+
+    @Test func selectionRefusesPersistentlyUnreadableFocus() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.missingFocusReads = 100
+        let result = await f.publicSelect(0)
+        #expect(result.message.contains("focus_unreadable"))
+        #expect(f.missingFocusReads < 99)
+        #expect(f.events.isEmpty)
+        #expect(f.activations == 0)
+        #expect(await f.verify(2) == .verified)
+    }
+
     @Test(arguments: ["clear", "error", "secondError", "window", "sheet", "menu", "popup", "missingMenuState"])
     func emptyProjectFocus(_ scenario: String) async {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
@@ -522,6 +667,199 @@ struct Issue1600TrackSelectLogic13Tests {
             #expect(decodedJSONObject(result.message)?["focus_guard"] as? String == "focus_unreadable")
             #expect(f.events.isEmpty)
         }
+    }
+
+    @Test(arguments: ["filters", "wide", "partial", "named"])
+    func stripWidthRadiosCannotBeMistakenForTheModeGroup(layout: String) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 1)
+        f.foldMixerToolbar(showMode: layout != "partial", showFilters: layout == "wide")
+        let toolbar = f.b.element(1_600_006), widths = f.b.element(1_600_071)
+        f.b.setRole(widths, kAXRadioGroupRole as String)
+        let buttons = [1, 0].map { value -> AXUIElement in
+            let button = f.b.element(1_600_072 + value)
+            f.b.setRole(button, kAXRadioButtonRole as String)
+            f.b.setAttribute(button, kAXValueAttribute as String, value)
+            return button
+        }
+        if layout == "named" { f.b.setAttribute(buttons[0], kAXDescriptionAttribute as String, "Tracks") }
+        f.b.setChildren(widths, buttons)
+        f.b.setChildren(toolbar, f.b.makeAXRuntime().children(toolbar) + [widths])
+        if layout == "partial" || layout == "named" {
+            let result = AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+            #expect(result == .mixerRefused("mixer_view_unread"))
+            #expect(f.events.isEmpty)
+        } else {
+            #expect(f.outcome(3) == .selected)
+            #expect(f.mixerSelectedStrip == 3)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func foldedFilterOffWithAlignedNamesRefuses(showMode: Bool) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.foldMixerToolbar(showMode: showMode)
+        f.b.setAttribute(f.b.element(1_602_011), "AXMenuItemMarkChar", "")
+        let result = AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+        #expect(result == .mixerRefused("mixer_type_filter_off"))
+        #expect(f.events.isEmpty)
+        #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty)
+    }
+
+    /// The narrower the toolbar, the more it folds in. A second row for one type is still no proof.
+    @Test(arguments: [false, true])
+    func rowsThatAreNeitherModeNorTypeAreSkipped(twice: Bool) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.foldMixerToolbar(otherRows: ["Narrow Strips", twice ? "Audio" : "Wide Strips"])
+        let outcome = f.outcome(3)
+        if twice { #expect(outcome != .selected) } else { #expect(outcome == .selected) }
+        #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty)
+    }
+
+    @Test(arguments: ["deadline", "late", "unread", "role"])
+    func foldedMenuCleanup(fault: String) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.foldMixerToolbar()
+        f.unreadMenuRole = fault == "role"
+        f.refuseCancel = fault == "unread" || f.unreadMenuRole
+        if fault == "late" { f.delayedUntil = Date().addingTimeInterval(0.95) }
+        let context = OperationTraceContext(
+            cancellationRequested: { fault == "deadline" && f.menuPressed },
+            admitPhysicalEffect: { fault != "deadline" || !f.menuPressed })
+        let result = OperationTraceContext.$current.withValue(context) {
+            AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+        }
+        #expect(f.cancelAttempted)
+        if !f.refuseCancel { #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty) }
+        #expect(result != .selected)
+        #expect(f.events.isEmpty)
+    }
+
+    /// #1906, 13.0.1, 2026-12-28: opening the folded menu brought Logic to the front while the user typed elsewhere.
+    @Test(arguments: ["selected", "behind", "behind_names", "front"])
+    func theFoldedMenuStaysClosedWhereTheSelectionIsTheProof(_ state: String) {
+        let f = Logic13SelectFixture(headers: names, strips: state == "behind_names" ? Array(inOrder(names).reversed()) : inOrder(names),
+                                     selected: state == "selected" ? 3 : 2)
+        f.version = "13.0.1"
+        f.frontPID = state == "front" || state == "selected" ? nil : 1
+        f.foldMixerToolbar()
+        let outcome = f.outcome(3)
+        if state != "behind_names" { #expect(outcome == .selected) }
+        #expect(["front", "behind_names"].contains(state) ? f.menuPressed : !f.menuPressed)
+        let written = f.events.contains("mixer_write:3")
+        #expect(["behind", "front"].contains(state) ? written : !written)
+    }
+
+    @Test func missingFoldedFilterCannotBeInferredFromAlignedNames() {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.foldMixerToolbar()
+        let menu = f.b.element(1_602_000)
+        f.b.setChildren(menu, Array(f.b.makeAXRuntime().children(menu).dropLast()))
+        let result = AXLogicProElements.selectTrackOutcome(at: 3, runtime: f.runtime, requireMixer: true)
+        #expect(result == .mixerRefused("mixer_type_filters_unread"))
+        #expect(f.events.isEmpty)
+        #expect(f.b.makeAXRuntime().children(f.b.element(1_600_070)).isEmpty)
+    }
+
+    private func filterRail(_ f: Logic13SelectFixture) {
+        let b = f.b
+        let scroll = b.element(1_609_010), headers = b.element(1_609_011), split = b.element(1_609_012)
+        let tools = b.element(1_609_013), group = b.element(1_609_014), hide = b.element(1_609_015)
+        for node in [headers, split, tools] { b.setRole(node, kAXSplitGroupRole as String) }
+        b.setRole(scroll, kAXScrollAreaRole as String)
+        b.setRole(group, kAXGroupRole as String)
+        b.setRole(hide, kAXCheckBoxRole as String)
+        b.setAttribute(hide, kAXDescriptionAttribute, AXLocalePolicy.trackHiddenViewControl.canonical)
+        b.setAttribute(hide, kAXValueAttribute, 0)
+        b.setAttribute(hide, kAXWindowAttribute, f.window)
+        b.setChildren(group, [hide])
+        b.setChildren(tools, [group])
+        b.setChildren(split, [headers, tools])
+        b.setChildren(headers, [scroll])
+        b.setChildren(scroll, [f.rail])
+        b.setChildren(f.window, b.makeAXRuntime().children(f.window).map { CFEqual($0, f.rail) ? split : $0 })
+        for (child, parent) in [(scroll, headers), (headers, split), (split, f.window), (f.rail, scroll)] {
+            b.setAttribute(child, kAXParentAttribute, parent)
+        }
+        for row in f.rows { b.setAttribute(row, kAXParentAttribute, f.rail) }
+    }
+
+    @Test(arguments: [1, 2])
+    func hiddenStripDoesNotOwnTheVisibleTwin(_ mode: Int) async {
+        let f = Logic13SelectFixture(headers: ["Lead", "Keys", "Bass"],
+            strips: [.init("Lead", 0), .init("Keys", nil), .init("Keys", 1), .init("Bass", 2)],
+            selected: 0, mode: mode)
+        filterRail(f)
+        f.version = "13.0.1"
+        let result = await f.publicSelect(1)
+        #expect(channelResultIsVerified(result))
+        #expect(f.selectedRow == 1)
+        #expect(f.mixerSelectedStrip == 2)
+    }
+
+    @Test(arguments: ["lands", "ignored", "foreign", "snapshot", "snapshot_ignored"])
+    func restoreSecondaryHeader(_ outcome: String) async throws {
+        let f = Logic13SelectFixture(headers: ["Lead", "Keys", "Keys", "Bass"],
+            strips: [.init("Lead", 0), .init("Keys", 1), .init("Bass", 3)], selected: 1)
+        f.version = "13.0.1"
+        f.railWriteMoves = true
+        let selected = await f.publicSelect(2)
+        #expect(channelResultIsVerified(selected))
+        var pair = try #require(ControlSelection.Pairing(f.runtime, 0))
+        f.pressSelect(0)
+        pair.expected = .init(rows: [0], strips: [0])
+        f.railWriteMoves = !outcome.hasSuffix("ignored")
+        if outcome == "foreign" { f.wanderRowOnMixerWrite = 3 }
+        let snapshot = ControlSelection.Snapshot(runtime: f.runtime, rail: pair.rail, mixer: pair.mixer, index: 0, field: .volume)
+        let restored = outcome.hasPrefix("snapshot") ? snapshot.restore(probed: false) : pair.restore()
+        if outcome == "lands" || outcome == "snapshot" {
+            #expect(restored)
+            #expect(f.selectedRow == 2)
+            #expect(f.mixerSelectedStrip == 1)
+        } else {
+            #expect(!restored)
+            #expect(f.selectedRow == (outcome == "foreign" ? 3 : 1))
+            let body = try #require(decodedJSONObject(pair.changed(true, restoring: true).message))
+            #expect(body["reason"] as? String == "selection_changed")
+            let reported = try #require(body["selection_restored"] as? Bool)
+            #expect(!reported)
+        }
+    }
+
+    /// Measured on 13.0 (7801): after a project was opened the focused element answers -25212 until
+    /// something takes the focus. The Tracks area takes it and names itself.
+    @Test("mute, solo and arm give the Tracks area the focus right after a project was opened",
+          arguments: ["clear", "sheet", "menu", "ignored", "error", "12.4"])
+    func toggleAfterProjectOpen(_ scenario: String) {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.version = scenario == "12.4" ? "12.4" : "13.0"
+        let bar = f.b.element(1_608_000), item = f.b.element(1_608_001)
+        let group = f.b.element(1_608_002), content = f.b.element(1_608_003), scroll = f.b.element(1_608_004)
+        f.b.setAttribute(group, kAXRoleAttribute, kAXGroupRole)
+        f.b.setAttribute(scroll, kAXRoleAttribute, kAXScrollAreaRole)
+        f.b.setAttribute(content, kAXRoleAttribute, kAXGroupRole)
+        f.b.setAttribute(content, kAXDescriptionAttribute, "Tracks contents")
+        f.b.setAttribute(content, kAXParentAttribute, scroll)
+        f.b.setAttribute(scroll, kAXParentAttribute, group)
+        f.b.setChildren(group, [scroll])
+        f.b.setChildren(scroll, [content])
+        f.b.setChildren(content, [])
+        f.b.setAttribute(f.app, kAXFocusedWindowAttribute, f.window)
+        f.b.setAttribute(f.app, kAXMenuBarAttribute, bar)
+        f.b.setChildren(bar, [item])
+        f.b.setAttribute(item, kAXSelectedAttribute, scenario == "menu")
+        if scenario == "sheet" { f.b.setAttribute(f.editor, kAXRoleAttribute, kAXSheetRole) }
+        f.b.setChildren(f.window, AXHelpers.getChildren(f.window, runtime: f.runtime.ax) + [group]
+            + (scenario == "sheet" ? [f.editor] : []))
+        f.tracksGroup = group
+        f.tracksGroupTakesFocus = scenario != "ignored"
+        f.focusErrors = Array(repeating: scenario == "error" ? .cannotComplete : .noValue, count: 60)
+        let refusal = AccessibilityChannel.toggleFocusRefusal(runtime: f.runtime)
+        if scenario == "clear" {
+            #expect(refusal == nil)
+        } else {
+            #expect(refusal?.extras["focus_guard"] as? String == "focus_unreadable")
+        }
+        #expect(f.events == (["clear", "ignored"].contains(scenario) ? ["focus_tracks_area"] : []))
     }
 
     @Test(arguments: ["Keys", "Shared"])
@@ -554,28 +892,91 @@ struct Issue1600TrackSelectLogic13Tests {
         let router = ChannelRouter(), mcu = MockChannel(id: .mcu)
         await router.register(mcu)
         await router.register(AccessibilityChannel(runtime: f.toggleRuntime(guarded: true)))
-        for _ in 0..<2 { // The second request already owns the correct twin.
+        for _ in 0..<2 { // A new command must prove even an apparently aligned namesake.
             let answer = await router.route(operation: "track.select", params: ["index": "1"], debugRestriction: .unrestricted)
             #expect(channelResultIsVerified(answer))
         }
         #expect(await mcu.executedOps.isEmpty)
-        #expect(f.events == ["mixer_write:1", "mixer_write:2"])
+        #expect(f.events == ["mixer_write:1", "mixer_write:2",
+                             "mixer_write:0", "mixer_write:1", "mixer_write:2"])
         #expect(f.selectedRow == 1)
         #expect(f.mixerSelectedStrip == 2)
     }
 
+    @Test func undoLeavesTheOtherTwinHighlighted() async throws {
+        let f = Logic13SelectFixture(headers: ["A", "B", "B"], strips: [.init("A", 0), .init("B", 2), .init("B", 1)], selected: 1)
+        f.version = "13.0.1"
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute, [f.strips[1]])
+        let result = await f.publicSelect(1)
+        #expect(channelResultIsVerified(result))
+        #expect(f.selectedRow == 1)
+        #expect(f.mixerSelectedStrip == 2)
+        #expect(f.events == ["mixer_write:0", "mixer_write:1", "mixer_write:2"])
+    }
+
+    @Test func publicSelectChecksFoldedFilters() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0)
+        f.version = "13.0.1"
+        f.foldMixerToolbar(showMode: true)
+        f.b.setAttribute(f.b.element(1_602_011), "AXMenuItemMarkChar", "")
+        let result = await f.publicSelect(1)
+        #expect(!channelResultIsVerified(result))
+        #expect(f.events.isEmpty)
+        #expect(f.selectedRow == 0)
+        #expect(f.cancelAttempted)
+    }
+
+    @Test func absentArmControlOnOrdinaryTrackStaysUnknown() throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0)
+        f.version = "13.0.1"
+        let inventory = TrackRailSession.$selection.withValue(TrackRailSession()) {
+            AXLogicProElements.liveArmInventory(runtime: f.runtime)
+        }
+        let rows = try #require(inventory)
+        #expect(rows.count == names.count)
+        #expect(rows.allSatisfy({ $0.isArmed == nil }))
+    }
+
+    @Test func toggleReportsBorrowedMixerCloseFailure() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0)
+        f.version = "13.0.1"
+        for field in [ControlSelection.Field.mute, .solo, .arm] {
+            let result = await ControlSelection.protect(field, params: ["index": "1"], runtime: f.runtime) {
+                await ControlSelection.selectionLoan?.retain { false }
+                return .success(HonestContract.encodeStateA(extras: ["write_attempted": true]))
+            }
+            let body = try #require(decodedJSONObject(result.message))
+            #expect(body["state"] as? String == "B")
+            #expect(body["mixer_restoration"] as? String == "not_restored")
+            #expect(!(try #require(body["success"] as? Bool)))
+            #expect(!channelResultIsVerified(result))
+        }
+    }
+
+    @Test func sharedRenameRefusesBeforeChangingTheSingleton() async {
+        let f = Logic13SelectFixture(headers: ["Lead", "Keys", "Keys"], strips: [.init("Lead", 0), .init("Keys", 1)], selected: 0)
+        f.version = "13.0.1"
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(guarded: true)))
+        let result = await TrackDispatcher.handle(command: "rename", params: ["index": .int(1), "name": .string("Piano")],
+                                                  router: router, cache: StateCache())
+        guard case .text(let raw, _, _) = result.content.first else { Issue.record("Missing rename refusal"); return }
+        #expect(decodedJSONObject(raw)?["reason"] as? String == "shared_channel")
+        #expect(f.events.isEmpty)
+        #expect(f.selectedRow == 0)
+        #expect(f.mixerSelectedStrip == 0)
+    }
+
     @Test(arguments: [2, 5])
-    func missedTwinsReturnEveryObservationAndRestoreTheOriginal(_ count: Int) async {
+    func missedTwinsReturnEveryObservationAndRestoreTheOriginal(_ count: Int) async throws {
         let f = Logic13SelectFixture(headers: ["Lead", "Keys", "Keys", "Bass"],
             strips: [.init("Lead", 0)] + Array(repeating: Logic13SelectFixture.Strip("Keys", 2), count: count) + [.init("Bass", 3)],
             selected: 3, mode: 2)
         f.version = "13.0.1"
         let result = await f.publicSelect(1)
         let body = decodedJSONObject(result.message)
-        do {
-            let held = body?["selection_restored"] as? Bool == true
-            #expect(held)
-        }
+        #expect(try #require(body?["selection_restored"] as? Bool))
         let probes = (1...count).map { ["strip": $0, "selected": 2] }
         #expect(body?["strip_probes"] as? [[String: Int]] == probes)
         #expect(f.events.count == count + 1)
@@ -728,6 +1129,31 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.events.isEmpty)
     }
 
+    @Test func toggleDoesNotRecreateAMixerGroupLeftByUndo() async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.version = "13.0.1"
+        f.restoresMultiple = true
+        let mixer = try #require(f.mixer)
+        f.b.setAttribute(mixer, kAXSelectedChildrenAttribute, [f.strips[0], f.strips[2]])
+        let box = f.b.element(1_608_600)
+        f.b.setRole(box, kAXCheckBoxRole as String)
+        f.b.setAttribute(box, kAXDescriptionAttribute, AXLocalePolicy.trackMuteButton.canonical)
+        f.b.setAttribute(box, kAXValueAttribute, 0)
+        f.b.setChildren(box, [])
+        f.b.setChildren(f.rows[2], [f.b.element(1_600_202), box])
+        let router = ChannelRouter()
+        await router.register(AccessibilityChannel(runtime: f.toggleRuntime(guarded: true) { _ in
+            f.b.setAttribute(f.b.element(1_608_600), kAXValueAttribute, 1)
+            return .success(HonestContract.encodeStateA())
+        }))
+        let result = await router.route(operation: "track.set_mute", params: ["index": "2", "enabled": "true"],
+                                        debugRestriction: .unrestricted)
+        #expect(channelResultIsVerified(result))
+        #expect(f.events == ["mixer_write:2", "toggle_visible"])
+        #expect(f.mixerSelectedStrip == 2)
+        #expect(ControlSelection.Snapshot.Rail(runtime: f.runtime)?.selected == [false, false, true, false])
+    }
+
     // LB-198/199. A redraw lists a control twice, a member of a muted stack blinks without any solo.
     @Test(arguments: [[0, 0], [0, -1], [-1], [0, 1]])
     func aPeerThatIsDrawnAgainOrBlinks(_ peer: [Int]) async throws {
@@ -758,7 +1184,7 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.events.filter { $0.hasPrefix("toggle_") }.count == (agrees ? 1 : 0))
     }
 
-    @Test(arguments: ["same", "other", "missing", "unreadable", "restored", "failed", "sweep"])
+    @Test(arguments: ["same", "other", "missing", "unreadable", "restored", "failed", "sweep", "neutral", "generic"])
     func armInputOwnership(_ scenario: String) async throws {
         let tracks = ["A", "B", "C"]
         let f = Logic13SelectFixture(headers: tracks, strips: inOrder(tracks), selected: 0)
@@ -777,7 +1203,9 @@ struct Issue1600TrackSelectLogic13Tests {
             f.b.setRole(slot, kAXButtonRole as String)
             f.b.setAttribute(slot, kAXHelpAttribute, "Input slot. Choose the source.")
             if i != 2 || (scenario != "unreadable" && !displaced) {
-                f.b.setAttribute(slot, kAXDescriptionAttribute, i == 1 || (i == 2 && scenario == "other") ? "Input 2" : "Input 1")
+                let caption = scenario == "neutral" ? "Kein Eingang" : scenario == "generic" ? "Eingang" :
+                    (i == 1 || (i == 2 && scenario == "other") ? "Input 2" : "Input 1")
+                f.b.setAttribute(slot, kAXDescriptionAttribute, caption)
             }
             f.b.setChildren(slot, [])
             f.b.setChildren(f.strips[i], f.b.makeAXRuntime().children(f.strips[i]) + [slot])
@@ -786,6 +1214,8 @@ struct Issue1600TrackSelectLogic13Tests {
         if scenario == "missing" { #expect(input == .noSlot) }
         if scenario == "unreadable" || displaced { #expect(input == .unreadable) }
         if scenario == "other" { #expect(input == .source("Input 2")) }
+        if scenario == "neutral" { #expect(input == .source("Kein Eingang")) }
+        if scenario == "generic" { #expect(input == .source("Eingang")) }
         let router = ChannelRouter()
         let runtime = f.toggleRuntime(guarded: true) { params in
             guard let i = params["index"].flatMap(Int.init), i == f.selectedRow else { return .error("wrong selection") }
@@ -806,10 +1236,8 @@ struct Issue1600TrackSelectLogic13Tests {
         if sweep {
             let answer = await TrackDispatcher.handle(command: "arm_only", params: ["index": .int(2)],
                 router: router, cache: StateCache(), liveTrackArms: { live() })
-            do {
-                let held = answer.isError != true
-                #expect(held)
-            }
+            let failed = answer.isError ?? false
+            #expect(!failed)
             #expect(live().map(\.isArmed) == [false, false, true])
             return
         }
@@ -824,25 +1252,20 @@ struct Issue1600TrackSelectLogic13Tests {
             #expect(f.events.isEmpty)
         } else if displaced {
             #expect(body["state"] as? String == "B")
-            do {
-                let held = body["success"] as? Bool == false
-                #expect(held)
-            }
+            #expect(!(try #require(body["success"] as? Bool)))
             #expect(body["reason"] as? String == "input_already_armed")
             #expect(body["changed_peers"] as? [Int] == [0])
-            do {
-                let held = body["state_restored"] as? Bool == (scenario == "restored")
-                #expect(held)
-            }
+            let restored = try #require(body["state_restored"] as? Bool)
+            if scenario == "restored" { #expect(restored) } else { #expect(!restored) }
             #expect(live().map(\.isArmed) == [scenario == "restored", false, false])
-            #expect(f.events.filter { $0.hasPrefix("toggle_") }.count == 3)
+            #expect(f.events.filter { $0 == "toggle_visible" }.count == 3)
         } else {
             #expect(channelResultIsVerified(result))
             #expect(live().map(\.isArmed) == [true, false, true])
         }
     }
 
-    @Test func sweepRejectsSharedTargetBeforeDisarming() async {
+    @Test func sweepRejectsSharedTargetBeforeDisarming() async throws {
         let f = Logic13SelectFixture(headers: ["A", "B", "B"], strips: [.init("A", 0), .init("B", 1)], selected: 0)
         f.version = "13.0.1"
         let router = ChannelRouter()
@@ -850,20 +1273,17 @@ struct Issue1600TrackSelectLogic13Tests {
         let result = await TrackDispatcher.handle(command: "arm_only", params: ["index": .int(1)], router: router,
             cache: StateCache(), liveTrackArms: { [.init(name: "A", isArmed: true), .init(name: "B", isArmed: false),
                                                   .init(name: "B", isArmed: false)] })
-        do {
-            let held = result.isError == true
-            #expect(held)
-        }
+        #expect(try #require(result.isError))
         #expect(f.events.isEmpty)
     }
 
     @Test(arguments: ["track.set_mute", "track.set_solo", "track.set_arm"], [true, false])
-    func auditAndRestoreHiddenGroup(operation: String, coupled: Bool) async {
+    func auditAndRestoreHiddenGroup(operation: String, coupled: Bool) async throws {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0)
         f.version = "13.0.1"
         f.restoresMultiple = true
         f.selectTogether([0, 1])
-        f.foldMixerToolbar(keepMode: true)
+        f.foldMixerToolbar(showMode: true)
         f.hideMixerWithRegionInFocus()
         let labels = [AXLocalePolicy.trackMuteButton, AXLocalePolicy.trackSoloButton, AXLocalePolicy.trackRecordEnableCheckbox]
         for (i, row) in f.rows.enumerated() {
@@ -898,10 +1318,7 @@ struct Issue1600TrackSelectLogic13Tests {
         if coupled {
             let body = decodedJSONObject(answer.message)
             #expect(body?["reason"] as? String == "shared_channel")
-            do {
-                let held = body?["state_restored"] as? Bool == true
-                #expect(held)
-            }
+            #expect(try #require(body?["state_restored"] as? Bool))
         }
         #expect(ControlSelection.Snapshot.Rail(runtime: f.runtime)?.selected == [true, true, false, false])
         #expect(!f.mixerIsShown)
@@ -909,10 +1326,7 @@ struct Issue1600TrackSelectLogic13Tests {
             let events = f.events
             f.frontmost = false
             let noop = await router.route(operation: operation, params: ["index": "2", "enabled": "true"], debugRestriction: .unrestricted)
-            do {
-                let held = decodedJSONObject(noop.message)?["write_attempted"] as? Bool == false
-                #expect(held)
-            }
+            #expect(!(try #require(decodedJSONObject(noop.message)?["write_attempted"] as? Bool)))
             #expect(f.events == events && !f.frontmost)
         }
     }
@@ -962,7 +1376,7 @@ struct Issue1600TrackSelectLogic13Tests {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0)
         f.version = "13.0.1"
         f.renamePeers = coupled ? [3] : []
-        f.foldMixerToolbar(keepMode: true)
+        f.foldMixerToolbar(showMode: true)
         f.hideMixerWithRegionInFocus()
         let router = ChannelRouter()
         await router.register(AccessibilityChannel(runtime: .axBacked(
@@ -972,10 +1386,8 @@ struct Issue1600TrackSelectLogic13Tests {
             processRuntime: f.processRuntime, canPostEvents: { false })))
         let result = await TrackDispatcher.handle(command: "rename", params: ["index": .int(2), "name": .string("Piano")],
                                                   router: router, cache: StateCache())
-        do {
-            let held = (result.isError == true) == coupled
-            #expect(held)
-        }
+        let failed = result.isError ?? false
+        if coupled { #expect(failed) } else { #expect(!failed) }
         #expect(f.events == ["mixer_shown", "mixer_write:2", "action:AXPress", "rename:2",
                              "action:AXConfirm", "mixer_hidden"])
     }
@@ -1002,7 +1414,8 @@ struct Issue1600TrackSelectLogic13Tests {
         if surface {
             let transport = MockMCUTransport()
             let seen = MutableBox(0), sleeps = MutableBox(0)
-            let channel = MCUChannel(transport: transport, cache: StateCache(),
+            // #862 requires matching strip names and LCD feedback before LB-181's detour.
+            let channel = await singleBankMCU(transport: transport, cache: StateCache(),
                 axReadback: .init(readSelectedTrack: {
                     let packets = await transport.sentBytes
                     while seen.value < packets.count {
@@ -1317,14 +1730,24 @@ struct Issue1600TrackSelectLogic13Tests {
     }
 
     /// Measured on Logic 13.0, standard fixture: in All view Logic put Preview between the audio and
-    /// instrument strips. Even where the strips happen to line up, All view is refused.
-    @Test func theMixerInAllViewRefusesBeforeAnyMixerWrite() async {
+    /// instrument strips. The legacy ordinal route refuses All even if the names line up.
+    /// 65bb559eb: a different selected track is a hard mismatch, blocking further fallback.
+    @Test func theMixerInAllViewRefusesBeforeAnyMixerWrite() async throws {
         let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2, mode: 2)
         let result = await f.publicSelect(0)
         #expect(f.events == ["rail_write"])
         #expect(await f.verify(2) == .verified)
-        guard case .success(let text) = result else { Issue.record("expected State B, got \(result)"); return }
-        #expect(text.contains("mixer_not_in_tracks_view"))
+        guard case .error(let text) = result, let body = decodedJSONObject(text) else {
+            Issue.record("expected a hard selection mismatch, got \(result)")
+            return
+        }
+        #expect(body["state"] as? String == "C")
+        #expect(body["error"] as? String == "readback_mismatch")
+        #expect(body["observed"] as? Int == 2)
+        #expect(body["selected"] == nil)
+        #expect(body["mixer_refusal"] as? String == "mixer_not_in_tracks_view")
+        #expect(!(try #require(body["mixer_write_attempted"] as? Bool)))
+        #expect(try #require(body["fallback_unsafe"] as? Bool))
         #expect(!channelResultIsVerified(result))
     }
 
@@ -1335,6 +1758,22 @@ struct Issue1600TrackSelectLogic13Tests {
         #expect(f.outcome(0) == .mixerRefused("mixer_type_filter_off"))
         #expect(f.events == ["rail_write"])
         #expect(await f.verify(2) == .verified)
+    }
+
+    /// 13.0.1, 12-28: the refusal said only that the selections could not be verified.
+    @Test(arguments: [true, false])
+    func aRefusalNamesTheSwitchedOffStripType(_ off: Bool) async throws {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2, filtersOff: off ? [7] : [])
+        f.version = "13.0.1"
+        let result = await f.publicSelect(0)
+        guard off else { #expect(channelResultIsVerified(result)); return }
+        let body = try #require(decodedJSONObject(result.message))
+        #expect(body["error"] as? String == "selection_not_exclusive")
+        #expect(body["mixer_refusal"] as? String == "mixer_type_filter_off")
+        let hint = try #require(body["hint"] as? String)
+        #expect(hint.contains("Switch every type on"))
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(f.events.isEmpty)
     }
 
     /// After the write, only the SAME retained header counts: a new element in its row does not.
@@ -1680,6 +2119,51 @@ struct TrackRailSessionTests {
         let before = f.probeReads
         _ = AXLogicProElements.allTrackHeaders(runtime: f.runtime)
         return f.probeReads - before
+    }
+
+    @Test func commandDropsAStillAttachedRailWhenItsWindowGainsAPreferredList() throws {
+        let f = fixture()
+        let runtime = f.runtime
+        try TrackRailSession.$selection.withValue(TrackRailSession()) {
+            let original = try #require(AXLogicProElements.getTrackHeaders(runtime: runtime))
+            #expect(CFEqual(original, f.rail))
+            let list = f.b.element(1_600_800)
+            f.b.setRole(list, kAXListRole as String)
+            f.b.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
+            f.b.setChildren(f.window, [f.rail, list])
+            let fresh = TrackRailSession.fresh { AXLogicProElements.getTrackHeaders(runtime: runtime) }
+            let current = try #require(fresh)
+            #expect(CFEqual(current, list))
+        }
+    }
+
+    @Test func nestedPreferredRailSupersedesTheHeldGroup() throws {
+        let f = fixture(), sibling = try #require(f.walkProbe)
+        let runtime = f.runtime
+        try TrackRailSession.$selection.withValue(TrackRailSession()) {
+            let original = try #require(AXLogicProElements.getTrackHeaders(runtime: runtime))
+            #expect(CFEqual(original, f.rail))
+            let list = f.b.element(1_600_800)
+            f.b.setRole(list, kAXListRole as String)
+            f.b.setAttribute(list, kAXIdentifierAttribute as String, "Track Headers")
+            f.b.setChildren(sibling, [list])
+            let live = TrackRailSession.fresh { AXLogicProElements.getTrackHeaders(runtime: runtime) }
+            let replacement = try #require(live)
+            #expect(CFEqual(replacement, list))
+        }
+    }
+
+    @Test func mixerUnderInspectorLosesItsBinding() throws {
+        let f = fixture()
+        f.b.controlBatchReadsEnabled = true
+        let runtime = f.runtime
+        try TrackRailSession.$selection.withValue(TrackRailSession()) {
+            let owner = try #require(AXMixerStripBinding.currentMixerLookup(in: f.window, runtime: runtime).mixer)
+            let parent = try #require(AXHelpers.getAttribute(owner, kAXParentAttribute as String, runtime: runtime.ax) as AXUIElement?)
+            f.b.setAttribute(parent, kAXDescriptionAttribute as String, "Inspector")
+            let live = AXMixerStripBinding.currentMixerLookup(in: f.window, runtime: runtime)
+            if case .found = live { Issue.record("accepted Inspector as Mixer") }
+        }
     }
 
     @Test func selectionDropsDetachedOwnersEvenWithStaleParents() {

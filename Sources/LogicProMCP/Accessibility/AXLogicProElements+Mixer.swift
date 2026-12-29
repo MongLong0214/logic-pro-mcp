@@ -38,7 +38,7 @@ enum AXMixerStripBinding {
             case refused(check: String, observed: [String: Any])
         }
 
-        func liveIndex(runtime: AXLogicProElements.Runtime) -> LiveIndex {
+        func liveIndex(runtime: AXLogicProElements.Runtime, matching census: [AXUIElement]? = nil) -> LiveIndex {
             func refused(_ check: String, _ observed: [String: Any] = [:]) -> LiveIndex { .refused(check: check, observed: observed) }
             guard !Task.isCancelled else { return refused("cancelled") }
             switch AXLogicProElements.arrangeWindowRead(runtime: runtime) {
@@ -63,6 +63,9 @@ enum AXMixerStripBinding {
             }
             guard let enumeration = AXLogicProElements.mixerChannelStripsIfCompletelyRead(in: mixer, runtime: runtime.ax) else {
                 return refused("mixer_census_incomplete")
+            }
+            if let census, !census.elementsEqual(enumeration.strips, by: { CFEqual($0, $1) }) {
+                return refused("mixer_census_changed")
             }
             let matching = enumeration.strips.indices.filter { CFEqual(enumeration.strips[$0], strip) }
             guard matching.count == 1 else {
@@ -143,6 +146,30 @@ enum AXMixerStripBinding {
 
     @TaskLocal static var current: Binding?
     @TaskLocal static var outputAssociation: AccessibilityChannel.HeldSelectionAssociation.Pair?
+
+    /// The names in strip order, "" for the unnamed Master; shorter than `strips` when one did not read.
+    static func stripLabels(_ strips: [AXUIElement], runtime: AXHelpers.Runtime) -> [String] {
+        strips.compactMap {
+            AXPluginInstanceIdentity.stripName($0, runtime: runtime)
+                ?? (AXLogicProElements.isMasterStrip($0, runtime: runtime) ? "" : nil)
+        }
+    }
+
+    /// Whether `live` is the held population drawn again by Logic: new elements, same strips.
+    /// The count and the whole sequence of names agree, and no surviving element stands at
+    /// another place. Only then does a position bind a strip, also one of two with the same name.
+    /// The caller proves window, document and Mixer. `renamed` is the place of an owned rename.
+    static func isRedraw(_ live: [AXUIElement], of held: [AXUIElement], labels: [String],
+                         renamed: Int? = nil, runtime: AXHelpers.Runtime) -> Bool {
+        guard live.count == held.count, labels.count == held.count,
+              held.indices.allSatisfy({ i in
+                  live.firstIndex(where: { CFEqual($0, held[i]) }).map { $0 == i } ?? true
+              }) else { return false }
+        let now = stripLabels(live, runtime: runtime)
+        return now.count == labels.count && now.indices.allSatisfy {
+            now[$0].utf8.elementsEqual(labels[$0].utf8) || renamed == $0
+        }
+    }
 
     /// The Mixer a held strip binding re-derives to prove its owner is current. A caller that
     /// builds a `Binding` uses this same lookup, so `currentIndex` compares like with like.
@@ -318,6 +345,11 @@ extension AXLogicProElements {
     /// The ordinal is a census identity, never a physical screen slot or label.
     static func assignedSendMenuControl(in strip: AXUIElement, ordinal: Int,
         runtime: AXHelpers.Runtime = .production) -> AssignedSendMenuControl? {
+        assignedSendCensus(in: strip, ordinal: ordinal, runtime: runtime)?.control
+    }
+
+    static func assignedSendCensus(in strip: AXUIElement, ordinal: Int, runtime: AXHelpers.Runtime)
+        -> (control: AssignedSendMenuControl, slots: [SendSlotObservation])? {
         guard ordinal >= 0 else { return nil }
         var controls: [AssignedSendMenuControl] = []
         guard let slots = sendSlotObservations(in: strip, runtime: runtime,
@@ -327,7 +359,7 @@ extension AXLogicProElements {
         let matches = controls.filter { $0.ordinal == ordinal }
         guard matches.count == 1, let selected = matches.first,
               controls.filter({ CFEqual($0.list, selected.list) }).count == 1 else { return nil }
-        return selected
+        return (selected, slots)
     }
     // MARK: - Mixer
 
@@ -1616,10 +1648,47 @@ extension AXLogicProElements {
             guard role == kAXButtonRole as String else { return false }
             return slots.kind(walk[previous].element, runtime: runtime).map { $0 == .send }
         }
+        let rowPairs: [Int: Int]
+        switch sendLayout(of: walk, slots: slots, runtime: runtime) {
+        case .listed: rowPairs = [:]
+        case .displaced(let pairs): rowPairs = pairs
+        case .unread: return nil
+        }
+        var displacedOrdinals: [Int] = [], displacedKnobs: [AXUIElement] = []
         for (index, visit) in walk.enumerated() {
             guard case let .success(role) = slotDecidingString(
                 visit.element, kAXRoleAttribute as String, runtime: runtime
             ) else { return nil }
+            if !rowPairs.isEmpty {
+                if let knob = rowPairs[index].map({ walk[$0].element }) {
+                    var bypassControl: AXUIElement?
+                    guard assignedSendGroupShape(visit.element, runtime: runtime, observingBypass: { bypassControl = $0 }) == true,
+                          let bypassControl, claim([visit.element, knob, bypassControl]) else { return nil }
+                    let originalParent: AXUIElement? = AXHelpers.getAttribute(visit.element, kAXParentAttribute as String, runtime: runtime)
+                    // One Send reports its level. Several keep the contract of the listed run: no level, knobs in order.
+                    let isOnly = rowPairs.count == 1
+                    var observation = isOnly ? occupiedSendSlot(ordinal: observations.count, knob: knob, runtime: runtime)
+                        : SendSlotObservation(ordinal: observations.count, state: .occupiedUnknownDestination)
+                    observation.bypassed = observedSendBypass(group: visit.element, control: bypassControl, runtime: runtime)
+                    observation.destinationDisplay = observedSendDisplay(group: visit.element, control: bypassControl, sourcePath: sourcePath(at: index), originalParent: originalParent, runtime: runtime)
+                    retainMenuControl(at: index, ordinal: observations.count, bypass: bypassControl, level: isOnly ? knob : nil)
+                    if !isOnly {
+                        displacedOrdinals.append(observations.count)
+                        displacedKnobs.append(knob)
+                    }
+                    observations.append(observation)
+                } else if role == (kAXButtonRole as String) {
+                    guard let kind = slots.kind(visit.element, runtime: runtime) else { return nil }
+                    guard kind == .send else { continue }
+                    guard claim([visit.element]) else { return nil }
+                    if observingEmptySlot != nil {
+                        guard let path = sourcePath(at: index) else { return nil }
+                        emptyControls.append(.init(control: visit.element, sourcePath: path))
+                    }
+                    observations.append(SendSlotObservation(ordinal: observations.count, state: .observedEmpty))
+                }
+                continue
+            }
             if role == (kAXGroupRole as String) {
                 if consumedGroups.contains(index) { continue }
                 guard let sibling = nextSibling(of: index, in: walk) else { continue }
@@ -1724,11 +1793,135 @@ extension AXLogicProElements {
             }
             observations.append(observation)
         }
+        if !displacedOrdinals.isEmpty { clusters.append((displacedOrdinals, displacedKnobs)) }
         // No partial walk may publish an ordinal/control selection to an acquisition caller.
         assignedControls.forEach { observingAssignedGroup?($0) }
         emptyControls.forEach { observingEmptySlot?($0) }
         clusters.forEach { observingClusteredKnobs?($0.ordinals, $0.knobs) }
         return observations
+    }
+
+    private enum SendLayout {
+        /// Every knob follows its own group, group run or button: the list order alone pairs them.
+        case listed
+        /// It does not. Walk index of each send group and of the knob drawn on its row.
+        case displaced([Int: Int])
+        case unread
+    }
+
+    /// Whether the strip's child list still says which knob belongs to which Send.
+    ///
+    /// Measured 2026-12-28 on Logic 13.0 (7801): Logic does not reorder the list when a Send is removed or
+    /// created again. An empty button can then stand between two groups, with the knobs together behind the last
+    /// one: `button, Bus 3, button, Bus 1, knob of Bus 3, knob of Bus 1`. A new knob can also become the strip's
+    /// first child. There the element after a group is another Send's knob, or none.
+    ///
+    /// On screen a knob always starts where its own group ends, inside the group's height, and rows do not overlap.
+    /// So a displaced list is paired by row. Every knob needs one group and every group one knob; an unread frame,
+    /// a moving row or a group without a knob leaves the strip unknown.
+    private static func sendLayout(
+        of walk: [(element: AXUIElement, depth: Int)], slots: StripSlots, runtime: AXHelpers.Runtime
+    ) -> SendLayout {
+        enum Kind { case group, button, knob, slider, other }
+        let rows = walk.indices.filter { walk[$0].depth == 1 }
+        var kinds: [Kind] = []
+        var hasUnreadSlider = false
+        for index in rows {
+            guard case let .success(role) = slotDecidingString(walk[index].element, kAXRoleAttribute as String, runtime: runtime)
+            else { return .unread }
+            switch role {
+            case kAXGroupRole as String: kinds.append(.group)
+            case kAXButtonRole as String:
+                guard let kind = slots.kind(walk[index].element, runtime: runtime) else { return .unread }
+                kinds.append(kind == .send ? .button : .other)
+            case kAXSliderRole as String:
+                // Reading a slider's help can move the focus (volume, pan). Only a slider in a place where the
+                // listed order expects a knob is asked here, as before; the others wait until the list is displaced.
+                let knobs = kinds.reversed().prefix { $0 == .knob }.count
+                let groups = kinds.dropLast(knobs).reversed().prefix { $0 == .group }.count
+                guard groups > knobs || kinds.last == .button else { kinds.append(.slider); continue }
+                let kind = slots.kind(walk[index].element, runtime: runtime)
+                if kind == nil { hasUnreadSlider = true }
+                kinds.append(kind == .sendLevel ? .knob : .other)
+            default: kinds.append(.other)
+            }
+        }
+        func run(_ kind: Kind, from start: Int) -> Int {
+            var end = start
+            while end < kinds.count, kinds[end] == kind { end += 1 }
+            return end - start
+        }
+        func isKnobPlace(_ knob: CGRect, of group: CGRect) -> Bool {
+            abs(knob.minX - group.maxX) <= 2 && knob.minY >= group.minY && knob.maxY <= group.maxY
+        }
+        func isSendGroup(_ row: Int) -> Bool? { assignedSendGroupShape(walk[rows[row]].element, runtime: runtime) }
+
+        var isListed = true
+        var row = 0
+        while row < kinds.count {
+            switch kinds[row] {
+            case .group:
+                let groups = run(.group, from: row), knobs = run(.knob, from: row + groups)
+                if knobs > 0 {
+                    if knobs != groups { isListed = false }
+                } else if row > 0, kinds[row - 1] == .button {
+                    guard let isSend = isSendGroup(row) else { return .unread }
+                    if isSend { isListed = false }
+                }
+                row += groups + knobs
+            case .knob:
+                let knobs = run(.knob, from: row)
+                if knobs != 1 || row == 0 || kinds[row - 1] != .button { isListed = false }
+                row += knobs
+            default: row += 1
+            }
+        }
+        if isListed { return .listed }
+        guard !hasUnreadSlider else { return .unread }
+
+        var groups: [(index: Int, frame: CGRect)] = []
+        var hasUnframedGroup = false
+        for row in kinds.indices where kinds[row] == .group {
+            guard let isSend = isSendGroup(row) else { return .unread }
+            guard isSend else { continue }
+            if let frame = frame(of: walk[rows[row]].element, runtime: runtime) { groups.append((rows[row], frame)) }
+            else { hasUnframedGroup = true }
+        }
+        var knobs: [(index: Int, frame: CGRect?)] = []
+        for row in kinds.indices where kinds[row] == .knob || kinds[row] == .slider {
+            let element = walk[rows[row]].element, knob = frame(of: element, runtime: runtime)
+            if kinds[row] == .slider {
+                // Away from every Send row it is the volume or the pan.
+                if let knob, !hasUnframedGroup, !groups.contains(where: { isKnobPlace(knob, of: $0.frame) }) { continue }
+                guard let kind = slots.kind(element, runtime: runtime) else { return .unread }
+                guard kind == .sendLevel else { continue }
+            }
+            knobs.append((rows[row], knob))
+        }
+        // Without a knob no neighbour's knob can be read. The list decides as before.
+        if knobs.isEmpty { return .listed }
+        guard !hasUnframedGroup else { return .unread }
+        var pairs: [Int: Int] = [:]
+        for knob in knobs {
+            guard let place = knob.frame else { return .unread }
+            let own = groups.filter { isKnobPlace(place, of: $0.frame) }
+            guard own.count == 1, pairs[own[0].index] == nil else { return .unread }
+            pairs[own[0].index] = knob.index
+        }
+        guard let column = groups.first(where: { pairs[$0.index] != nil })?.frame else { return .unread }
+        for group in groups {
+            // The automation row has the same children but is wider. A group in the Send column is a Send.
+            let isInColumn = abs(group.frame.minX - column.minX) <= 2 && abs(group.frame.maxX - column.maxX) <= 2
+            guard pairs[group.index] != nil || !isInColumn,
+                  frame(of: walk[group.index].element, runtime: runtime) == group.frame else { return .unread }
+        }
+        return .displaced(pairs)
+    }
+
+    private static func frame(of element: AXUIElement, runtime: AXHelpers.Runtime) -> CGRect? {
+        guard let origin = AXHelpers.getPosition(element, runtime: runtime),
+              let size = AXHelpers.getSize(element, runtime: runtime), size.width > 0, size.height > 0 else { return nil }
+        return CGRect(origin: origin, size: size)
     }
 
     /// A capability shape, not a destination discriminator. Automation may share this shape;

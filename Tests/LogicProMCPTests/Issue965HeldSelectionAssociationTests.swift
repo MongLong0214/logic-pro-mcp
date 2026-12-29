@@ -923,6 +923,7 @@ struct Issue965HeldSelectionAssociationTests {
         /// #1688: Logic re-creates a selected strip's AX element; the current element per index.
         var recreatedStrips: [Int: AXUIElement] = [:]
         var mixerSelectionWrites: [AXUIElement] = []
+        var frontPID: pid_t = 4242
         var mixerSelection: (@Sendable (AXUIElement) -> Bool)?
         var selectionCapabilityMutated = false
         var postCapabilityReferenceReads = 0
@@ -1024,7 +1025,8 @@ struct Issue965HeldSelectionAssociationTests {
         /// a large session (#1688) uses a separate range so no id collides with other controls.
         func nameFieldID(_ index: Int) -> Int { index < 4 ? 1_965_710 + index : 1_992_000 + index }
 
-        init(withViewport: Bool = false, fourTracks: Bool = false, trackCount: Int? = nil) throws {
+        init(withViewport: Bool = false, fourTracks: Bool = false, trackCount: Int? = nil,
+             extraMixerStrips: Int = 0) throws {
             let folder = try TestScratch.directory("965-selection-", suffix: ".logicx")
             scratch = folder
             bundle = folder.url
@@ -1036,6 +1038,9 @@ struct Issue965HeldSelectionAssociationTests {
             for index in 4..<max(4, trackCount ?? 0) {
                 extraHeaders.append(builder.element(1_990_000 + index))
                 extraStrips.append(builder.element(1_991_000 + index))
+            }
+            for index in 0..<extraMixerStrips {
+                extraStrips.append(builder.element(1_995_000 + index))
             }
             headers = [builder.element(1_965_704), builder.element(1_965_705)]
                 + (fourTracks || (trackCount ?? 0) > 2 ? [builder.element(1_965_760), builder.element(1_965_761)] : [])
@@ -1662,7 +1667,7 @@ struct Issue965HeldSelectionAssociationTests {
                         kCGWindowLayer as String: LogicOnScreenWindows.popupMenuLevel,
                         kCGWindowBounds as String: frame.dictionaryRepresentation]]
                 }, postPopupMenuEscape: { Issue.record("no Escape") },
-                focusedApplicationPID: { 4242 })
+                focusedApplicationPID: { [self] in frontPID })
             return logic
         }
 
@@ -2231,6 +2236,12 @@ struct Issue965HeldSelectionAssociationTests {
             return nil
         }
         f.routingRead = { element, attribute in
+            if fault == "output_end_late", probe.leafPresses == 1, !probe.injected,
+               CFEqual(element, f.strips[0]), attribute == kAXSizeAttribute as String {
+                // The first position read was still stale. The next census sees the redraw.
+                probe.injected = true
+                f.builder.setFrame(element, x: 0, y: 100, width: 100, height: 300)
+            }
             if CFEqual(element, view), attribute == kAXParentAttribute as String {
                 probe.viewParentReads += 1
                 if probe.viewParentReads == parentFault {
@@ -2278,6 +2289,13 @@ struct Issue965HeldSelectionAssociationTests {
             }
             if CFEqual(element, output) || CFEqual(element, audio), action == kAXPressAction as String {
                 probe.leafPresses += 1
+                if fault.hasPrefix("output_end") {
+                    for (index, strip) in f.strips.enumerated() {
+                        let late = fault == "output_end_late" && index == 0
+                        let shift: CGFloat = CFEqual(element, output) ? (late ? 400 : 0) : 800
+                        f.builder.setFrame(strip, x: CGFloat(index) * 100 + shift, y: 100, width: 100, height: 300)
+                    }
+                }
                 if probe.firstLeafChildrenRead == nil { probe.firstLeafChildrenRead = probe.viewChildrenReads }
                 if nativeViewport, CFEqual(element, audio) {
                     f.builder.setAttribute(horizontal, kAXValueAttribute as String, NSNumber(value: 0))
@@ -2324,6 +2342,11 @@ struct Issue965HeldSelectionAssociationTests {
                 }
             }
             return probe.referenceCurrent
+        }
+        if fault.hasPrefix("output_end") {
+            for (index, strip) in f.strips.enumerated() {
+                f.builder.setFrame(strip, x: CGFloat(index) * 100 + 400, y: 100, width: 100, height: 300)
+            }
         }
         let recovered: Bool
         if fault.contains("_initial_observation") {
@@ -2416,6 +2439,13 @@ struct Issue965HeldSelectionAssociationTests {
                 #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames)
             }
         }
+    }
+
+    @Test(arguments: ["output_end", "output_end_late"])
+    func outputEndRestorationDoesNotScrollBackToAudio(_ profile: String) async throws {
+        let probe = try await Self.runMixerViewportRecovery(profile)
+        if profile == "output_end_late" { #expect(probe.injected) }
+        #expect(probe.leafPresses == 1)
     }
 
     @Test("Scroll To actions renew native scope after deciding reads and clean up a failed opening",
@@ -2730,22 +2760,20 @@ struct Issue965HeldSelectionAssociationTests {
         try await assertCanonicalPhysicalOutput(mode: "mixed_input")
     }
 
-    @Test("Protected footprint rows retain full Help guards without repeating whole custody discovery for non-Help metadata")
+    @Test("A footprint sample lies between two complete proofs and repeats none of them at its Help reads")
     func coupledFootprintDoesNotRepeatWholeOwnershipAtEveryMetadataRow() async throws {
         let f = try Fixture()
         defer { f.removeBundle() }
         f.measuringFootprintReads = true
         try await assertCanonicalPhysicalOutput(mode: "coupled_menu_overlay", fixture: f)
         let footprints = f.footprintReads.filter {
-            $0.value.names.count == f.strips.count && $0.value.help > 0 && $0.value.record > 0
+            $0.value.names.count == f.strips.count && $0.value.help > 0
         }
         #expect(!footprints.isEmpty, "Reach actual post-name complete protected reads and physical Help reads")
+        // One complete proof per Help read took 141 s for 37 strips (#971). The witness reads the document.
         for (key, sample) in footprints {
-            let censuses = f.footprintTransportCensuses[key, default: 0]
-            #expect(censuses > 0 && censuses <= sample.help,
-                "Keep one fresh shared transport census per actual Help read, not additional complete censuses per non-Help row")
-            #expect(sample.record <= 2 * sample.help,
-                "Both fresh stopped-value bookends belong to that same single transport decision")
+            #expect(f.footprintTransportCensuses[key, default: 0] == 0 && sample.record == 0)
+            #expect(sample.firstDocument != nil)
         }
         #expect(f.routingNameWrites == ["Selected Canonical"] && f.routingDestinationPresses == 1)
     }

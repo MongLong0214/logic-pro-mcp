@@ -98,6 +98,7 @@ enum HonestContract {
         /// consent, so nothing was touched (setup_arm_key, #413).
         case consentRequired = "consent_required"
         case readbackUnavailable = "readback_unavailable"
+        case searchLimitReached = "search_limit_reached"
         case readbackMismatch = "readback_mismatch"
         /// `track.set_mute` / `set_solo` / `set_arm` on the MCU channel read the track's state
         /// before pressing, because the strip button toggles, and that read failed: nothing was
@@ -472,7 +473,7 @@ enum HonestContract {
     }
 
     /// 이미 직렬화된 HC envelope (raw JSON) 의 top-level 에 caller-side extras
-    /// 를 merge 한다. State C(`success == false`) 응답은 보존 — error payload
+    /// 를 merge 한다. State C 응답은 보존 — error payload
     /// 에 caller-side context 가 섞이면 진단성이 떨어지므로. 비-JSON / parse
     /// 실패 입력도 원본 그대로 반환 (defensive).
     static func addExtras(_ extras: [String: Any], into rawJSON: String) -> String {
@@ -480,7 +481,8 @@ enum HonestContract {
               var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             return rawJSON
         }
-        if (object["success"] as? Bool) == false {
+        if object["success"] as? Bool == false,
+           !(object["state"] as? String == "B" && extras.count == 1 && extras["trace_id"] is String) {
             return rawJSON
         }
         for (k, v) in extras { object[k] = v }
@@ -502,7 +504,7 @@ enum HonestContract {
               let obj = raw as? [String: Any] else {
             return nil
         }
-        // State A / B both carry `success:true`; only State C is `false`.
+        // An explicit State B can also carry success:false, without an error code.
         guard let success = obj["success"] as? Bool, success == false else {
             return nil
         }

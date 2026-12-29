@@ -108,12 +108,26 @@ enum ControlsViewParameterEnumerator {
         let valueDescription: String?
         let valueIsSettable: Bool?
         let classification: RowClassification
+        // Preserve both halves of compound rows for before/after comparison.
+        // The generic classifier still refuses ambiguous controls.
+        let controlValues: [ObservedRawValue?]
+        let cellCount: Int
     }
 
     struct Result: Equatable, Sendable {
         let manifest: PluginCapabilityManifest
         let rowObservations: [RowObservation]
         let identityEvidence: IdentityEvidence
+
+        // The generic manifest also hashes readability. A pinned layout
+        // must survive a transient loss of a neighbouring value.
+        var layoutFingerprint: String {
+            let rows = rowObservations.map {
+                RowSignature(label: $0.observedLabel, controlRoles: $0.controlRoles, refusalState: "")
+            }
+            return ControlsViewParameterEnumerator.fingerprint(identityEvidence)
+                + ControlsViewParameterEnumerator.fingerprint(UISignature(orderedRows: rows))
+        }
     }
 
     /// Enumerate the measured Controls-view table in an already-open plug-in
@@ -222,7 +236,9 @@ enum ControlsViewParameterEnumerator {
                 observedRawValue: controlForObservation?.observedRawValue,
                 valueDescription: controlForObservation?.valueDescription,
                 valueIsSettable: controlForObservation?.valueIsSettable,
-                classification: classification
+                classification: classification,
+                controlValues: rowRead.controls.map(\.observedRawValue),
+                cellCount: rowRead.cells.count
             ))
             rowSignatures.append(RowSignature(
                 label: label,
@@ -641,7 +657,7 @@ enum ControlsViewParameterEnumerator {
         if label.isEmpty || colonStrippedParameterName(label).isEmpty {
             return .refusedEmptyLabel
         }
-        if label == "-" {
+        if colonStrippedParameterName(label) == "-" {
             return .refusedPlaceholderLabel
         }
         return .parameter(
@@ -657,7 +673,7 @@ enum ControlsViewParameterEnumerator {
         if label.isEmpty || colonStrippedParameterName(label).isEmpty {
             return .refusedEmptyLabel
         }
-        if label == "-" {
+        if colonStrippedParameterName(label) == "-" {
             return .refusedPlaceholderLabel
         }
         if row.controls.isEmpty {

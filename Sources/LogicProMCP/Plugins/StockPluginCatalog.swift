@@ -1196,6 +1196,41 @@ enum StockPluginCatalog {
         )
     }
 
+    /// Controls-view continuous rows written through `ax_controls_view_slider_axvalue`:
+    /// AXValue is set on the bare slider and the display slider is re-read. The raw
+    /// value is an integer step inside the slider's own [AXMinValue, AXMaxValue]; the
+    /// engineering display (%, ms, s, Hz, dB...) is reported verbatim, never converted,
+    /// so `valueRange` stays nil and the bounds are read from the live slider.
+    /// Only `measured` rows (written live) become writable; any other slider row keeps its
+    /// read-only metadata until it is measured (fail closed).
+    private static func controlsViewSliderWritable(
+        _ rows: [StockPluginParameterMetadata], measured: Set<String>, plugin: String
+    ) -> [StockPluginParameterMetadata] {
+        rows.map { row in
+            guard row.controlsViewControlRole == "AXSlider",
+                  row.readbackMethod == "ax_controls_view_slider_display",
+                  measured.contains(row.id) else { return row }
+            return StockPluginParameterMetadata(
+                id: row.id, displayName: row.displayName, unit: row.unit, valueRange: nil,
+                writeMethod: "ax_controls_view_slider_axvalue", readbackMethod: row.readbackMethod,
+                readbackUnit: row.readbackUnit, tolerance: 0,
+                controlsViewRowLabel: row.controlsViewRowLabel, controlsViewControlRole: row.controlsViewControlRole,
+                availabilityState: .inferred,
+                provenance: StockPluginProvenance(
+                    source: "live_logic",
+                    method: "controls_view_bare_slider_axvalue_write",
+                    observedAt: "2026-12-28",
+                    logicVersion: "13.0 (7801)",
+                    locale: "fr-FR",
+                    sourcePath: nil,
+                    inferenceReason: "measured live 2026-12-28 fr-FR Logic 13.0 7801: \(plugin) \(row.id) written through set_param_verified on the bare slider, State A with the display slider read back",
+                    evidence: row.provenance.evidence.filter { !$0.hasPrefix("read-only metadata") } + [
+                        "docs/observations/2026-12-28-controls-view-two-sliders.json: AXValue on the bare slider lands exactly, on the display slider it moves one step"]
+                )
+            )
+        }
+    }
+
     private static let noiseGateParameters = [
         ("threshold", "Threshold", "dB", "Threshold:"),
         ("hysteresis", "Hysteresis", "dB", "Hysteresis:"),
@@ -1386,7 +1421,11 @@ enum StockPluginCatalog {
     // Delay Time uses the single-slider reader, as the Stereo Delay delay times do:
     // logic-canon://madsp/Tape%20Delay/-/23#name
     //   value: Delay Time
-    private static let tapeDelayParameters = controlsViewReads([
+    private static let tapeDelayParameters = controlsViewSliderWritable(
+        tapeDelayReads, measured: ["dry", "wet", "feedback", "low_cut", "high_cut", "flutter_rate", "flutter_intensity"],
+        plugin: "tape_delay")
+
+    private static let tapeDelayReads = controlsViewReads([
         ("note", AXLocalePolicy.pluginNoteTitle, "Note:", "AXPopUpButton"),
         ("feedback", "Feedback", "Feedback:", "AXSlider"),
         ("low_cut", "Low Cut", "Low Cut:", "AXSlider"),
@@ -1445,7 +1484,11 @@ enum StockPluginCatalog {
     //   value: Dry
     // logic-canon://madsp/ChromaVerb/-/2#name
     //   value: Wet
-    private static let chromaVerbParameters = controlsViewReads([
+    private static let chromaVerbParameters = controlsViewSliderWritable(
+        chromaVerbReads, measured: ["dry", "wet", "predelay", "decay_time", "size", "density", "distance"],
+        plugin: "chromaverb")
+
+    private static let chromaVerbReads = controlsViewReads([
         ("room_type", "Room Type", "Room Type:", "AXPopUpButton"),
         ("predelay", "Predelay", "Predelay:", "AXSlider"),
         ("decay_time", "Decay Time", "Decay Time:", "AXSlider"),
@@ -2057,7 +2100,7 @@ enum StockPluginCatalog {
         // Dynamics
         fx("adaptive_limiter", "Adaptive Limiter", "Dynamics"),
         fx("compressor", "Compressor", "Dynamics", write: .parameterWriteReadback, parameters: compressorParameters,
-           notes: ["Threshold is verified-writable via its AXSlider (normalized %). Limiter On and Auto Release are verified-writable via measured Controls-view AXCheckBox press/readback; Controls-view sliders and popups remain refused."]),
+           notes: ["Threshold is verified-writable via its AXSlider (normalized %). Limiter On and Auto Release are verified-writable via measured Controls-view AXCheckBox press/readback; its Controls-view sliders and popups remain refused."]),
         fx("deesser_2", "DeEsser 2", "Dynamics"),
         fx("enveloper", "Enveloper", "Dynamics"),
         fx("expander", "Expander", "Dynamics"),
@@ -2065,7 +2108,7 @@ enum StockPluginCatalog {
         fx("multipressor", "Multipressor", "Dynamics"),
         fx("noise_gate", "Noise Gate", "Dynamics", parameters: noiseGateParameters),
         // Reverb
-        fx("chromaverb", "ChromaVerb", "Reverb", parameters: chromaVerbParameters),
+        fx("chromaverb", "ChromaVerb", "Reverb", write: .parameterWriteReadback, parameters: chromaVerbParameters),
         fx("quantec_room_simulator", "Quantec Room Simulator", "Reverb", notes: ["introduced in Logic Pro 11.1; absent on older installs"]),
         fx("silververb", "SilverVerb", "Reverb", notes: ["legacy plugin; may sit in a Legacy submenu depending on Logic version"]),
         fx("space_designer", "Space Designer", "Reverb", parameters: spaceDesignerParameters),
@@ -2074,7 +2117,7 @@ enum StockPluginCatalog {
         fx("echo", "Echo", "Delay"),
         fx("sample_delay", "Sample Delay", "Delay", parameters: sampleDelayParameters),
         fx("stereo_delay", "Stereo Delay", "Delay", parameters: stereoDelayParameters),
-        fx("tape_delay", "Tape Delay", "Delay", parameters: tapeDelayParameters),
+        fx("tape_delay", "Tape Delay", "Delay", write: .parameterWriteReadback, parameters: tapeDelayParameters),
         // Modulation
         fx("chorus", "Chorus", "Modulation"),
         fx("ensemble", "Ensemble", "Modulation"),

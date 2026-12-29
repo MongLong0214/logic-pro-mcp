@@ -84,21 +84,23 @@ def _derivable_variants(repo: str) -> set:
     # shape: `Afficher Bibliothèque` is in no corpus and is what a French Logic's View menu says.
     # `check-policy-literals-against-canon.py` already decides this and commits the answer, so this
     # reads that decision rather than re-deriving it and drifting from it.
-    composed = set()
+    # The same guard verifies later-build translations against the changed
+    # resource key. They are derived readings, never AX observations.
+    classified = set()
     try:
         with open(os.path.join(repo, "docs", "canon", "POLICY-LITERALS.json"),
                   encoding="utf-8") as handle:
-            composed = {text for text, where in (json.load(handle).get("literals") or {}).items()
-                        if where == "composed_value"}
+            classified = {text for text, where in (json.load(handle).get("literals") or {}).items()
+                        if where in ("composed_value", "later_strings_value")}
     except (OSError, ValueError):
-        composed = set()
+        classified = set()
 
     out = set()
     for entry in labels.values():
         for variant in (entry.get("variants") or []):
             if variant in out:
                 continue
-            if variant in composed:
+            if variant in classified:
                 out.add(variant)
                 continue
             # Up to case, as `locale_labels.py` asks it for coverage (#981): one question read

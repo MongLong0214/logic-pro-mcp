@@ -7,10 +7,29 @@ import Testing
 @Suite("Outcome: one write per request")
 struct NativeOutcomeRoutingTests {
     /// Every row with a second route, driven through the real table.
-    static let multiRouteOperations = ChannelRouter.v2RoutingTable.filter { $0.value.count > 1 }.keys.sorted()
+    static let multiRouteOperations = ChannelRouter.v2RoutingTable.keys.filter { chain($0).count > 1 }.sorted()
+
+    /// An indexed level goes to the surface only when that channel binds the strip itself. A mock
+    /// cannot, so the router leaves it out and the request starts at the next route (#862).
+    private static func chain(_ operation: String) -> [ChannelID] {
+        let level = operation == "mixer.set_volume" || operation == "mixer.set_pan"
+        return (ChannelRouter.v2RoutingTable[operation] ?? []).filter { !level || $0 != .mcu }
+    }
+
+    @Test("a surface that cannot bind the strip gets no level, and the next route gets it once",
+          arguments: ["mixer.set_volume", "mixer.set_pan"])
+    func unboundSurfaceIsLeftOut(operation: String) async {
+        let router = ChannelRouter()
+        let surface = MockChannel(id: .mcu), control = MockChannel(id: .accessibility)
+        await router.register(surface)
+        await router.register(control)
+        #expect(await router.route(operation: operation).isSuccess)
+        #expect(await surface.executedOps.isEmpty)
+        #expect(await control.executedOps.count == 1)
+    }
 
     private func answers(_ operation: String, first: (ChannelID) -> MockChannel) async -> (ChannelResult, second: Int) {
-        let chain = ChannelRouter.v2RoutingTable[operation] ?? []
+        let chain = Self.chain(operation)
         let router = ChannelRouter()
         let second = MockChannel(id: chain[1])
         await router.register(first(chain[0]))

@@ -3,11 +3,6 @@
   "platform": "Logic Pro 13.0.1 (7801.111.1)",
   "entries": [
     {
-      "operation": "audio.analyze_file",
-      "reason": "readback_not_compared",
-      "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
-    },
-    {
       "operation": "audio.analyze_spectrum",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
@@ -111,6 +106,11 @@
       "operation": "midi.play_sequence",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; send-only MIDI (State B): only a wire-level CoreMIDI listener readback is possible, and a listener recipe does not exist (DESIGN 6a)"
+    },
+    {
+      "operation": "midi.read_region_events",
+      "reason": "semantic_validator_unavailable",
+      "detail": "The scoped Event List read is partial. Independent fixture verification of region ownership, timing and traversal is still required."
     },
     {
       "operation": "midi.read_selected_region_events",
@@ -453,6 +453,11 @@
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the fixture builder (DESIGN 3 F2) and a host filesystem readback"
     },
     {
+      "operation": "project.set_tempo_event",
+      "reason": "unknown_param_probe_only",
+      "detail": "The gate only probes unknown parameters. Editing an existing Tempo List event needs an independent map readback and a verified inverse."
+    },
+    {
       "operation": "system.clear_traces",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
@@ -556,6 +561,11 @@
       "operation": "tracks.set_automation",
       "reason": "unknown_param_probe_only",
       "detail": "only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a Mackie Control surface (owner decision, DESIGN 9)"
+    },
+    {
+      "operation": "tracks.set_color_verified",
+      "reason": "unknown_param_probe_only",
+      "detail": "needs a disposable project with a save"
     },
     {
       "operation": "tracks.set_instrument",

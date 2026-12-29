@@ -121,7 +121,8 @@ final class InputBusSagaAdapter: @unchecked Sendable {
             guard pair.strip.matches(original.strip),
                   let held = AccessibilityChannel.HeldSelectionAssociation(window: pair.track.window,
                     logic: runtime, expectedProject: nil, requiresProjectReference: false,
-                    allowsSelectedChildRailEntry: true) else { return false }
+                    allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true,
+                    retainedMixerSource: pair.strip) else { return false }
             proof = held
         }
         guard CFEqual(proof.window, pair.track.window), CFEqual(proof.window, pair.strip.window),
@@ -266,7 +267,7 @@ final class InputBusSagaAdapter: @unchecked Sendable {
                 if captured.strip.currentIndex(runtime: captured.track.runtime) == nil {
                     // A Track intent addresses this exact original header, not the retired mix_ ref.
                     let renewal = await AccessibilityChannel.renewSourceThroughOriginalHeader(captured,
-                        original: captured.strip, runtime: captured.track.runtime)
+                        original: captured.strip, runtime: captured.track.runtime, observingPeerHeaders: [])
                     guard let source = renewal.source, source.permits(runtime: captured.track.runtime) else {
                         Log.info("Input Saga source renewal unavailable: restoration=\(renewal.effects.restoration),reason=\(renewal.effects.reason ?? "none")", subsystem: "saga")
                         return nil

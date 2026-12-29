@@ -23,6 +23,9 @@ QuickHelp	de	GMV_008_ShowInspector	Title#cit	955d11fc1e03
 QuickHelp	de	INS_005_LeftArrangeCS	Title	482243d0e7e0
 QuickHelp	de	INS_005_LeftArrangeCS	Title#ci	380d4d07d216
 QuickHelp	de	INS_005_LeftArrangeCS	Title#cit	380d4d07d216
+QuickHelp	de	INS_007_SettingButton	Title	6861d83cbccd
+QuickHelp	de	INS_007_SettingButton	Title#ci	fc0374575b41
+QuickHelp	de	INS_007_SettingButton	Title#cit	fc0374575b41
 QuickHelp	de	INS_009_InsertSlot	Title	25f22da50624
 QuickHelp	de	INS_009_InsertSlot	Title#ci	cab0337bb730
 QuickHelp	de	INS_009_InsertSlot	Title#cit	cab0337bb730
@@ -98,6 +101,9 @@ QuickHelp	en	GMV_008_ShowInspector	Title#cit	0408497600a3
 QuickHelp	en	INS_005_LeftArrangeCS	Title	34f642c8096b
 QuickHelp	en	INS_005_LeftArrangeCS	Title#ci	c89ae361c1ff
 QuickHelp	en	INS_005_LeftArrangeCS	Title#cit	c89ae361c1ff
+QuickHelp	en	INS_007_SettingButton	Title	dc95a1ab8a27
+QuickHelp	en	INS_007_SettingButton	Title#ci	5928140e5f4d
+QuickHelp	en	INS_007_SettingButton	Title#cit	5928140e5f4d
 QuickHelp	en	INS_009_InsertSlot	Title	3fdcb3603734
 QuickHelp	en	INS_009_InsertSlot	Title#ci	ef6b3243ca97
 QuickHelp	en	INS_009_InsertSlot	Title#cit	ef6b3243ca97
@@ -176,6 +182,9 @@ QuickHelp	es	GMV_008_ShowInspector	Title#cit	539c6d11c488
 QuickHelp	es	INS_005_LeftArrangeCS	Title	344708509ec8
 QuickHelp	es	INS_005_LeftArrangeCS	Title#ci	c7a34374a5db
 QuickHelp	es	INS_005_LeftArrangeCS	Title#cit	c7a34374a5db
+QuickHelp	es	INS_007_SettingButton	Title	71465803c109
+QuickHelp	es	INS_007_SettingButton	Title#ci	0d769e09ae40
+QuickHelp	es	INS_007_SettingButton	Title#cit	0d769e09ae40
 QuickHelp	es	INS_009_InsertSlot	Title	423c2f7327c3
 QuickHelp	es	INS_009_InsertSlot	Title#ci	ab39bc81b77f
 QuickHelp	es	INS_009_InsertSlot	Title#cit	ab39bc81b77f
@@ -251,6 +260,9 @@ QuickHelp	fr	GMV_008_ShowInspector	Title#cit	d1ad2ff15fd6
 QuickHelp	fr	INS_005_LeftArrangeCS	Title	d503962fbfa8
 QuickHelp	fr	INS_005_LeftArrangeCS	Title#ci	8833c8be703b
 QuickHelp	fr	INS_005_LeftArrangeCS	Title#cit	6db5f8dab5bb
+QuickHelp	fr	INS_007_SettingButton	Title	7c4136d11f35
+QuickHelp	fr	INS_007_SettingButton	Title#ci	5e2256ee79c4
+QuickHelp	fr	INS_007_SettingButton	Title#cit	4eef47e8932e
 QuickHelp	fr	INS_009_InsertSlot	Title	3d9f6d429216
 QuickHelp	fr	INS_009_InsertSlot	Title#ci	51bc14ca134d
 QuickHelp	fr	INS_009_InsertSlot	Title#cit	cb3365ead14a
@@ -326,6 +338,9 @@ QuickHelp	it	GMV_008_ShowInspector	Title#cit	not_localized
 QuickHelp	it	INS_005_LeftArrangeCS	Title	not_localized
 QuickHelp	it	INS_005_LeftArrangeCS	Title#ci	not_localized
 QuickHelp	it	INS_005_LeftArrangeCS	Title#cit	not_localized
+QuickHelp	it	INS_007_SettingButton	Title	not_localized
+QuickHelp	it	INS_007_SettingButton	Title#ci	not_localized
+QuickHelp	it	INS_007_SettingButton	Title#cit	not_localized
 QuickHelp	it	INS_009_InsertSlot	Title	not_localized
 QuickHelp	it	INS_009_InsertSlot	Title#ci	not_localized
 QuickHelp	it	INS_009_InsertSlot	Title#cit	not_localized
@@ -401,6 +416,9 @@ QuickHelp	ja	GMV_008_ShowInspector	Title#cit	d99ff6533d6c
 QuickHelp	ja	INS_005_LeftArrangeCS	Title	457aa44f02b3
 QuickHelp	ja	INS_005_LeftArrangeCS	Title#ci	457aa44f02b3
 QuickHelp	ja	INS_005_LeftArrangeCS	Title#cit	457aa44f02b3
+QuickHelp	ja	INS_007_SettingButton	Title	a05ad9ffccf6
+QuickHelp	ja	INS_007_SettingButton	Title#ci	a05ad9ffccf6
+QuickHelp	ja	INS_007_SettingButton	Title#cit	a05ad9ffccf6
 QuickHelp	ja	INS_009_InsertSlot	Title	b5e69ebdac72
 QuickHelp	ja	INS_009_InsertSlot	Title#ci	b5e69ebdac72
 QuickHelp	ja	INS_009_InsertSlot	Title#cit	b5e69ebdac72
@@ -479,6 +497,9 @@ QuickHelp	ko	GMV_008_ShowInspector	Title#cit	8fd90304ec1c
 QuickHelp	ko	INS_005_LeftArrangeCS	Title	6d266203f0c0
 QuickHelp	ko	INS_005_LeftArrangeCS	Title#ci	6d266203f0c0
 QuickHelp	ko	INS_005_LeftArrangeCS	Title#cit	6d266203f0c0
+QuickHelp	ko	INS_007_SettingButton	Title	744ff90cf41f
+QuickHelp	ko	INS_007_SettingButton	Title#ci	744ff90cf41f
+QuickHelp	ko	INS_007_SettingButton	Title#cit	744ff90cf41f
 QuickHelp	ko	INS_009_InsertSlot	Title	e32eb7895829
 QuickHelp	ko	INS_009_InsertSlot	Title#ci	e32eb7895829
 QuickHelp	ko	INS_009_InsertSlot	Title#cit	e32eb7895829
@@ -554,6 +575,9 @@ QuickHelp	pt	GMV_008_ShowInspector	Title#cit	not_localized
 QuickHelp	pt	INS_005_LeftArrangeCS	Title	not_localized
 QuickHelp	pt	INS_005_LeftArrangeCS	Title#ci	not_localized
 QuickHelp	pt	INS_005_LeftArrangeCS	Title#cit	not_localized
+QuickHelp	pt	INS_007_SettingButton	Title	not_localized
+QuickHelp	pt	INS_007_SettingButton	Title#ci	not_localized
+QuickHelp	pt	INS_007_SettingButton	Title#cit	not_localized
 QuickHelp	pt	INS_009_InsertSlot	Title	not_localized
 QuickHelp	pt	INS_009_InsertSlot	Title#ci	not_localized
 QuickHelp	pt	INS_009_InsertSlot	Title#cit	not_localized
@@ -629,6 +653,9 @@ QuickHelp	zh_CN	GMV_008_ShowInspector	Title#cit	d6454575bbc9
 QuickHelp	zh_CN	INS_005_LeftArrangeCS	Title	8587179256f9
 QuickHelp	zh_CN	INS_005_LeftArrangeCS	Title#ci	8587179256f9
 QuickHelp	zh_CN	INS_005_LeftArrangeCS	Title#cit	8587179256f9
+QuickHelp	zh_CN	INS_007_SettingButton	Title	187d15f38d88
+QuickHelp	zh_CN	INS_007_SettingButton	Title#ci	187d15f38d88
+QuickHelp	zh_CN	INS_007_SettingButton	Title#cit	187d15f38d88
 QuickHelp	zh_CN	INS_009_InsertSlot	Title	3503c58cd841
 QuickHelp	zh_CN	INS_009_InsertSlot	Title#ci	3503c58cd841
 QuickHelp	zh_CN	INS_009_InsertSlot	Title#cit	3503c58cd841
@@ -704,6 +731,9 @@ QuickHelp	zh_TW	GMV_008_ShowInspector	Title#cit	not_localized
 QuickHelp	zh_TW	INS_005_LeftArrangeCS	Title	not_localized
 QuickHelp	zh_TW	INS_005_LeftArrangeCS	Title#ci	not_localized
 QuickHelp	zh_TW	INS_005_LeftArrangeCS	Title#cit	not_localized
+QuickHelp	zh_TW	INS_007_SettingButton	Title	not_localized
+QuickHelp	zh_TW	INS_007_SettingButton	Title#ci	not_localized
+QuickHelp	zh_TW	INS_007_SettingButton	Title#cit	not_localized
 QuickHelp	zh_TW	INS_009_InsertSlot	Title	not_localized
 QuickHelp	zh_TW	INS_009_InsertSlot	Title#ci	not_localized
 QuickHelp	zh_TW	INS_009_InsertSlot	Title#cit	not_localized

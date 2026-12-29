@@ -42,6 +42,24 @@ def sections(changelog):
     return found
 
 
+def unverified_problems(changelog):
+    """What the newest dated section lacks of the two lines the publication asks for (release.yml, #1678).
+
+    Asked on every pull request and before a candidate is built: 3.23.1 was built, qualified and
+    tagged before the publication found the second line missing."""
+    newest = sections(changelog)[:1]
+    if not newest:
+        return ["CHANGELOG.md has no dated section"]
+    version, _, body = newest[0]
+    return verification_problems(version, body)
+
+
+def verification_problems(version, body):
+    wanted = {"Verified on: Logic Pro <version>": r"^Verified on: Logic Pro [0-9]+", "Not verified: <versions>": r"^Not verified: "}
+    return [f"CHANGELOG.md [{version}] has no line '{line}'" for line, pattern in wanted.items()
+            if not any(re.match(pattern, text) for text in body)]
+
+
 def section(changelog, version):
     for number, date, body in sections(changelog):
         if number == version:

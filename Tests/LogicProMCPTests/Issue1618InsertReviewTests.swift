@@ -22,7 +22,7 @@ struct Issue1618InsertReviewTests {
         let mixer: AXUIElement
         let runtime: AXLogicProElements.Runtime
         private var nextID = 5000
-        private var lastSlot: AXUIElement?
+        private(set) var lastSlot: AXUIElement?
         private var rowElements: [AXUIElement] = []
         let siblingNameReads = MutableBox(0)
 
@@ -185,7 +185,8 @@ struct Issue1618InsertReviewTests {
             return element
         }
         var menu = b.element(8100)
-        b.setChildren(app, [b.element(901), menu])
+        let slotID = b.elementID(try #require(f.lastSlot))
+        b.setChildren(app, [b.element(901)])
         for (index, title) in path.enumerated() {
             let segment = item(8200 + index, title)
             b.setRole(menu, kAXMenuRole as String)
@@ -199,7 +200,11 @@ struct Issue1618InsertReviewTests {
         let base = b.makeLogicRuntime(appElement: app, attributeValueHandler: { element, key in
             if CFEqual(element, leaf), key == kAXTitleAttribute as String { f.input("Bus 2") }
             return nil
-        }, setAttributeHandler: nil, performActionHandler: nil)
+        }, setAttributeHandler: nil, performActionHandler: { element, action in
+            guard b.elementID(element) == slotID, action == (kAXPressAction as String) else { return false }
+            b.setChildren(b.element(900), [b.element(901), b.element(8100)])
+            return true
+        })
         let runtime = AXLogicProElements.Runtime(
             logicProPID: { 4242 }, ax: base.ax, onScreenWindowList: { [] },
             observeHost: f.runtime.observeHost)
@@ -209,7 +214,9 @@ struct Issue1618InsertReviewTests {
         let body = try #require(sharedJSONObject(result.message))
         #expect(body["state"] as? String == "C")
         #expect(body["menu_failure"] as? String == "receiver_unverified")
-        #expect(b.actionCalls.count == 1)
+        #expect(b.allActionCalls.count == 1)
+        #expect(b.allActionCalls.first?.elementID == slotID)
+        #expect(b.allActionCalls.first?.action == (kAXPressAction as String))
     }
 
     @Test(arguments: ["new", "reuse", "wrong", "duplicate", "missing", "unreadablePeer", "changed", "lost", "replacement",
@@ -448,6 +455,16 @@ struct Issue1618InsertReviewTests {
             }, readbackTimeoutMs: 20)
         let answer = try #require(sharedJSONObject(result.message))
         #expect(answer["state"] as? String == (peerChanged ? "B" : "A"), "\(answer)")
+    }
+
+    /// 13.0.1, 12-29: with three plug-ins left Logic shows three full rows and the clipped one below them.
+    @Test(arguments: [true, false])
+    func removingTheLastPluginEndsAtTheClippedRow(_ shown: Bool) async throws {
+        let f = Fixture(rows: three + [.occupied("Gain"), .trailing(11)], host: ("13.0.1", "7801.111.1"))
+        let r = await remove(f, slot: 3, expected: "Gain", pressing: three + (shown ? [.trailing(11)] : []))
+        #expect(r["state"] as? String == (shown ? "A" : "B"), "\(r)")
+        let unchanged = try #require(r["preexisting_slots_unchanged"] as? Bool)
+        if shown { #expect(unchanged) } else { #expect(!unchanged) }
     }
 
     @Test func removeEmptiesTheNamedSlotAndPublishesTheInsertAsItsInverse() async throws {

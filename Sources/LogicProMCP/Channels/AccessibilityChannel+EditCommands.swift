@@ -205,8 +205,13 @@ extension AccessibilityChannel {
     /// focus, and on the scroll area it leaves nothing to read when no region is selected. On the group above
     /// the scroll area it takes from anywhere, reads back at once, stays there over Cut, Delete, Paste and
     /// Undo, and every Edit command here acted with it.
-    static func focusTracksArea(_ runtime: AXLogicProElements.Runtime) -> AXUIElement? {
-        guard let group = tracksAreaGroup(runtime) else { return nil }
+    static func focusTracksArea(_ runtime: AXLogicProElements.Runtime, fromNoFocus: Bool = false) -> AXUIElement? {
+        guard let window = AXLogicProElements.mainWindow(runtime: runtime),
+              let group = tracksAreaGroup(runtime, in: window) else { return nil }
+        if fromNoFocus {
+            guard let app = AXLogicProElements.appRoot(runtime: runtime),
+                  case .absent = projectFocus(app, runtime: runtime, target: window) else { return nil }
+        }
         _ = AXHelpers.setAttribute(group, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
         for attempt in 0..<20 {
             if tracksAreaHasFocus(group, runtime) { return group }
@@ -215,8 +220,8 @@ extension AccessibilityChannel {
         return nil
     }
 
-    private static func tracksAreaGroup(_ runtime: AXLogicProElements.Runtime) -> AXUIElement? {
-        guard let window = AXLogicProElements.mainWindow(runtime: runtime),
+    private static func tracksAreaGroup(_ runtime: AXLogicProElements.Runtime, in held: AXUIElement? = nil) -> AXUIElement? {
+        guard let window = held ?? AXLogicProElements.mainWindow(runtime: runtime),
               case .success(let content) = trackContent(in: window, runtime: runtime) else { return nil }
         var above: AXUIElement? = AXHelpers.getAttribute(content, kAXParentAttribute as String, runtime: runtime.ax)
         for _ in 0..<6 {

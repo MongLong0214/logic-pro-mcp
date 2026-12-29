@@ -55,7 +55,7 @@ struct Issue291AssignedSendMenuTests {
         f.b.setAttribute(knob, kAXHelpAttribute as String, "Send Level knob. Set level.")
         f.b.setAttribute(knob, kAXValueAttribute as String, 0)
         f.b.setChildren(knob, [])
-        f.b.setChildren(f.strips[0], [anchor, group, knob])
+        f.b.setChildren(f.strips[0], [anchor, group, knob, f.b.routingMode(8291100)])
         let echo = f.b.element(291_910), parent = f.b.element(291_911)
         let menu = f.b.element(291_912), leaf = f.b.element(291_913), panner = f.b.element(291_914)
         for (e, title) in [(echo,"Bus 1 → Aux 1"),(parent,"Bus"),(leaf,"Bus 1 → Aux 1"),(panner,"Post Pan")] {
@@ -68,6 +68,54 @@ struct Issue291AssignedSendMenuTests {
             f.b.routingMenuLeaf(291_996, "Post Fader"), f.b.routingMenuLeaf(291_997, "Pre Fader")])
         return Prepared(f:f,anchor:anchor,group:group,bypass:bypass,knob:knob,checkedEcho:echo,checkedLeaf:leaf)
     }
+    @Test func singletonSendVerifiesEveryPaddedRow() {
+        var slots = (0..<3).map { SendSlotObservation(ordinal: $0, state: .observedEmpty) }
+        #expect(AccessibilityChannel.singletonSend(in: slots) == nil)
+        slots[2].state = .occupiedUnknownDestination
+        #expect(AccessibilityChannel.singletonSend(in: slots)?.ordinal == 2)
+        slots[0].state = .unreadable
+        #expect(AccessibilityChannel.singletonSend(in: slots) == nil)
+        slots[0].state = .occupiedUnknownDestination
+        #expect(AccessibilityChannel.singletonSend(in: slots) == nil)
+        slots[0].state = .observedEmpty
+        slots[0].ordinal = 2
+        #expect(AccessibilityChannel.singletonSend(in: slots) == nil)
+    }
+
+    @Test func creationBindsTheLastOfThreeEmptyRows() throws {
+        let p = try prepare(), f = p.f
+        let rows = (0..<3).map { index in
+            let button = f.b.element(8291300 + index)
+            f.b.setButton(button, description: "send button", help: "Send slot. Route signal.", x: 0, y: 0, width: 1, height: 1)
+            f.b.setChildren(button, [])
+            return button
+        }
+        f.b.setChildren(f.strips[0], rows)
+        let held = try #require(AccessibilityChannel.soleEmptySend(in: f.strips[0], ordinal: 2, runtime: f.logic.ax))
+        #expect(CFEqual(held.control, rows[2]))
+        #expect(AccessibilityChannel.soleEmptySend(in: f.strips[0], ordinal: 0, runtime: f.logic.ax) == nil)
+        f.b.setChildren(f.strips[0], [rows[0], rows[1], p.group, p.knob])
+        let current = try #require(AXLogicProElements.assignedSendMenuControl(in: f.strips[0], ordinal: 2, runtime: f.logic.ax))
+        #expect(CFEqual(current.group, p.group))
+    }
+
+    @Test(arguments: ["filter", "receiver", "source"])
+    func busSendReportsMissingCoverageAndDifferingFormats(_ fault: String) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
+        describeStrips(p.f)
+        if fault == "filter" { p.f.b.setAttribute(p.f.b.element(8291022), kAXValueAttribute as String, 0) }
+        else { p.f.b.setAttribute(p.f.b.element(fault == "receiver" ? 8291101 : 8291100), kAXValueAttribute as String, "Mono") }
+        let body = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        #expect(body["state"] as? String == "A")
+        #expect(probe.pressed == ["Bus 1 → Aux 1"])
+        if fault == "filter" {
+            #expect(body["dependency_check"] as? String == "unverified")
+        } else {
+            #expect(body["source_format"] as? String == (fault == "source" ? "mono" : "stereo"))
+            #expect(body["bus_receiver_formats"] as? [String] == [fault == "receiver" ? "mono" : "stereo"])
+        }
+    }
+
     private func read(_ p: Prepared, ordinal: Int = 1, document: String? = nil) async -> ChannelResult {
         let f = p.f
         let binding = AXMixerStripBinding.Binding(window:f.window,mixer:f.mixer,strip:f.strips[0],document:document ?? f.bundle.absoluteString)
@@ -129,6 +177,9 @@ struct Issue291AssignedSendMenuTests {
                         b.routingMenuLeaf(291_996, "Post Fader"), b.routingMenuLeaf(291_997, "Pre Fader")]
             b.setChildren(p.f.root, rows)
             if withBus {
+                let rail = b.element(2_910_003)
+                let others = b.makeAXRuntime().children(p.f.window).filter { !CFEqual($0, p.f.mixer) && !CFEqual($0, rail) }
+                b.setChildren(p.f.window, others + [b.routingHeaders(rail, window: p.f.window), b.routingPane(p.f.mixer)])
                 let busParent = b.element(291_981), busMenu = b.element(291_982)
                 b.setRole(busParent, kAXMenuItemRole as String); b.setAttribute(busParent, kAXTitleAttribute as String, "Bus")
                 b.setRole(busMenu, kAXMenuRole as String)
@@ -172,6 +223,9 @@ struct Issue291AssignedSendMenuTests {
             if action == kAXPressAction as String, open, CFEqual(node,pair) || CFEqual(node,stereo) || CFEqual(node,bus) {
                 let next = CFEqual(node,bus) ? "Bus 1 → Aux 1" : CFEqual(node,pair) ? "Output 3-4" : "Stereo Output"
                 pressed.append(next); knobReadsAtPress = knobReads
+                if fault == "receiver_after_press" {
+                    f.b.setAttribute(f.b.element(291_983), kAXDescriptionAttribute as String, "Bus 2")
+                }
                 if fault != "no_effect" { current = next }
                 if fault == "destination_label" {
                     f.b.setAttribute(f.outputs[0], kAXDescriptionAttribute as String, next)
@@ -323,7 +377,7 @@ struct Issue291AssignedSendMenuTests {
                 observeFrontmost:base.observeFrontmost)
         }
         func write(destination: String = "physical:3-4", expected: String = "stereo_output",
-                   replacement: Bool = true, ordinal: Int = 1, createAux: Bool = false,
+                   replacement: Bool = true, ordinal: Int = 1, createAux: Bool = false, inverseID: String? = nil,
                    timing: AccessibilityChannel.OutputAssignmentTiming = .immediate) async -> ChannelResult {
             let f = p.f, gate = LogicMutationGate()
             guard let claim = gate.tryAcquire(operation:"logic_mixer.set_send_output_verified") else { return .error("gate") }
@@ -335,7 +389,9 @@ struct Issue291AssignedSendMenuTests {
                     strip:f.strips[0],document:f.bundle.absoluteString)) {
                     await AccessibilityChannel.setAssignedSendOutputVerified(params:["destination":destination,
                         "expected_current":expected,"replace_existing":replacement ? "true" : "false",
-                        "send_ordinal":String(ordinal)].merging(createAux ? ["allow_create_aux": "true"] : [:]) { a, _ in a },
+                        "send_ordinal":String(ordinal)]
+                        .merging(inverseID.map { ["inverse_id": $0] } ?? [:]) { _, new in new }
+                        .merging(createAux ? ["allow_create_aux": "true"] : [:]) { a, _ in a },
                         runtime:runtime,timing:timing)
                 }
             }
@@ -444,6 +500,42 @@ struct Issue291AssignedSendMenuTests {
         #expect(result["after"] == nil)
     }
 
+    @Test(arguments: ["level", "bypass", "mode", "destination", "position"])
+    func sendInversePreservesExternalEdit(edit: String) async throws {
+        let p = try prepare(), probe = SendWriterProbe(p), f = p.f
+        let body = try #require(sharedJSONObject(await probe.write().message))
+        let inverse = try #require(body["inverse"] as? [String: Any])
+        let params = try #require(inverse["params"] as? [String: Any])
+        let token = try #require(params["inverse_id"] as? String)
+        switch edit {
+        case "level": f.b.setAttribute(p.knob, kAXValueAttribute as String, 1)
+        case "bypass": f.b.setAttribute(p.bypass, kAXValueAttribute as String, 1)
+        case "mode": f.b.setAttribute(probe.mode, kAXTitleAttribute as String, "Pre Fader")
+        case "destination": probe.current = "Stereo Output"
+        default: break
+        }
+        let result = try #require(sharedJSONObject(await probe.write(destination: "stereo_output",
+            expected: "physical:3-4", ordinal: edit == "position" ? 0 : 1, inverseID: token).message))
+        #expect(result["state"] as? String == "B")
+        #expect(result["hint"] != nil)
+        #expect(probe.pressed == ["Output 3-4"])
+    }
+
+    @Test func returnedSendInverseRejectsAnotherControl() async throws {
+        let probe = SendWriterProbe(try prepare())
+        let body = try #require(sharedJSONObject(await probe.write().message))
+        let inverse = try #require(body["inverse"] as? [String: Any])
+        let params = try #require(inverse["params"] as? [String: Any])
+        let token = try #require(params["inverse_id"] as? String)
+        let other = SendWriterProbe(try prepare())
+        let foreign = try #require(sharedJSONObject(await other.write().message))
+        #expect(foreign["state"] as? String == "A")
+        let result = try #require(sharedJSONObject(await other.write(destination: "stereo_output",
+            expected: "physical:3-4", inverseID: token).message))
+        #expect(result["state"] as? String == "C")
+        #expect(other.pressed == ["Output 3-4"])
+    }
+
     @Test("Occupied-send output replacement and explicit inverse retain level, bypass, mode and exact slot",
         arguments: ["fixed_label", "destination_label", "missing_identifiers"])
     func occupiedSendOutputRoundtrip(label: String) async throws {
@@ -528,7 +620,7 @@ struct Issue291AssignedSendMenuTests {
         let spec = try #require(OperationRegistry.spec(tool:"logic_mixer",command:command))
         #expect(spec.mutability == .mutating)
         #expect(spec.indexBinding == .refRequired)
-        #expect(spec.allowedParams == Set(["target_ref","project_ref","ordinal","destination","expected_current","replace_existing","allow_create_aux"]))
+        #expect(spec.allowedParams == Set(["target_ref","project_ref","ordinal","destination","expected_current","replace_existing","allow_create_aux","inverse_id"]))
         let handler = try #require(OperationHandlerRegistry.handler(tool:"logic_mixer",command:command))
         let p = try prepare(), probe = SendWriterProbe(p)
         let cache = StateCache(), registry = TargetRegistry(), router = ChannelRouter()
@@ -578,9 +670,22 @@ struct Issue291AssignedSendMenuTests {
         let forward = try #require(sharedJSONObject(sharedToolText(await call(params))))
         #expect(forward["state"] as? String == "A", "\(forward)")
         #expect(probe.pressed == ["Output 3-4"])
-        var inverse = params
-        inverse["destination"] = params["expected_current"]
-        inverse["expected_current"] = params["destination"]
+        // #291: “Prove same-target after-state and a bounded owned inverse.”
+        let receipt = try #require(forward["inverse"] as? [String: Any])
+        #expect(receipt["command"] as? String == command)
+        let returned = try #require(receipt["params"] as? [String: Any])
+        var inverse = try JSONDecoder().decode([String: Value].self, from: JSONSerialization.data(withJSONObject: returned))
+        let token = try #require(inverse["inverse_id"]?.stringValue)
+        #expect(!token.isEmpty)
+        inverse["target_ref"] = .string(reference)
+        #expect(inverse["destination"] == params["expected_current"])
+        #expect(inverse["expected_current"] == params["destination"])
+        #expect(inverse["ordinal"] == params["ordinal"])
+        var unissued = inverse
+        unissued["inverse_id"] = .string("unissued")
+        let refused = try #require(sharedJSONObject(sharedToolText(await call(unissued))))
+        #expect(refused["error"] as? String == "stale_snapshot")
+        #expect(probe.pressed == ["Output 3-4"])
         let restored = try #require(sharedJSONObject(sharedToolText(await call(inverse))))
         #expect(restored["state"] as? String == "A", "\(restored)")
         #expect(probe.pressed == ["Output 3-4","Stereo Output"])
@@ -649,6 +754,16 @@ struct Issue291AssignedSendMenuTests {
 
     // The routing proof is renewed after the last menu read: a receiver that changes during that read must not be
     // pressed through. The Send mode check mark is read last before the press.
+    @Test func sendLosingReceiverAfterPressIsUncertain() async throws {
+        let p = try prepare(), probe = SendWriterProbe(p, withBus: true)
+        describeStrips(p.f)
+        probe.fault = "receiver_after_press"
+        let result = try #require(sharedJSONObject(await probe.write(destination: "bus:1").message))
+        #expect(result["state"] as? String == "B")
+        #expect(probe.pressed == ["Bus 1 → Aux 1"])
+        #expect(result["inverse"] == nil)
+    }
+
     @Test("An unchanged Bus Send reaches its press", arguments: [0])
     func busSendPressesWhenNothingChanges(_: Int) async throws {
         let p = try prepare(), probe = SendWriterProbe(p, withBus: true), f = p.f
@@ -1201,6 +1316,7 @@ struct Issue291AssignedSendMenuTests {
             f.b.setChildren(echo, [])
             f.b.setAttribute(f.pair, kAXTitleAttribute as String, title)
             f.b.setAttribute(f.pair, "AXMenuItemMarkChar", "✓")
+            f.b.setChildren(f.b.element(2_910_203), [f.pair])
             f.b.setChildren(f.root, [echo, f.b.element(2_910_202)])
             if destination == "conflicting_checked" {
                 let competitor = f.b.element(291_991)
@@ -1282,7 +1398,7 @@ struct Issue291AssignedSendMenuTests {
     }
 
     @Test("Physical output endpoints require fresh unique native checked assignments",
-          arguments: ["physical", "stereo", "bus", "distinct_stereo_pair", "absent", "foreign_owner", "conflict",
+          arguments: ["physical", "stereo", "bus", "distinct_stereo_pair", "wrong_project", "duplicate_owner", "absent", "foreign_owner", "conflict",
                       "duplicate", "unstable", "cached", "decoded", "refs_stale", "moved", "invalid_ports", "invalid_bus", "no_output"])
     func checkedPhysicalOutputGraphRefusesUnsupportedEvidence(_ fault: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
@@ -1300,6 +1416,11 @@ struct Issue291AssignedSendMenuTests {
             var fresh = SessionPopulationObservation.FreshPopulation(project: base.project,
                 tracks: base.tracks, strips: states, fileTrackCount: nil,
                 beganAt: base.beganAt, endedAt: base.endedAt, stable: fault != "unstable")
+            if fault == "wrong_project" {
+                fresh = .init(project: nil, tracks: base.tracks, strips: states, fileTrackCount: nil,
+                    beganAt: base.beganAt, endedAt: base.endedAt, stable: true)
+            }
+            if fault == "duplicate_owner" { fresh.strips?.append(states[0]) }
             let assignment: OutputAssignment
             switch fault {
             case "stereo", "distinct_stereo_pair": assignment = .stereoOutput
@@ -1439,6 +1560,7 @@ struct Issue291AssignedSendMenuTests {
             defer { try? FileManager.default.removeItem(at: f.bundle) }
             var states = try #require(AccessibilityChannel.defaultGetMixerStates(
                 runtime: f.logic, stoppingWhen: { false }).states)
+            if fault == "held" { states[0].sendSlots?[1].levelDescription = "-∞" }
             if fault == "empty" { states[0].sendSlots?[1].state = .observedEmpty }
             if fault == "duplicate_ordinal", let slot = states[0].sendSlots?[1] { states[0].sendSlots?.append(slot) }
             if fault == "decoded_known" {
@@ -1462,7 +1584,8 @@ struct Issue291AssignedSendMenuTests {
                     assignment: fault == "stereo" ? .stereoOutput : (fault == "physical" ? .physical(3, 4)
                         : (fault == "invalid_physical" ? .physical(3, 3) : (fault == "invalid_bus" ? .bus(999)
                         : (fault == "no_output" ? .noOutput : .bus(1))))),
-                    sendOrdinal: fault == "negative_ordinal" ? -1 : 1)]
+                    sendOrdinal: fault == "negative_ordinal" ? -1 : 1,
+                    sendMode: .init(mode: .preFader, independentPan: false, otherChecks: []))]
                 if fault == "conflict" {
                     fresh.checkedOutputs.append(.init(source: owner, assignment: .bus(2), sendOrdinal: 1))
                 }
@@ -1501,6 +1624,15 @@ struct Issue291AssignedSendMenuTests {
                 if ["held", "stereo", "physical"].contains(fault) {
                     #expect(slot["state"] as? String == "occupied_known_destination")
                     let expected = fault == "stereo" ? "stereo_output" : (fault == "physical" ? "physical:3-4" : "bus:1")
+                    let routing = try #require(wire["routing"] as? [String: Any])
+                    let observations = try #require(routing["observations"] as? [String: [String: Any]])
+                    let observed = try #require(observations[source.rawValue]?["send_slots"] as? [[String: Any]])
+                    let send = try #require(observed.first { $0["ordinal"] as? Int == 1 })
+                    #expect(send["mode"] as? String == "pre_fader")
+                    let observedBypass = try #require(send["bypassed"] as? Bool)
+                    #expect(!observedBypass)
+                    #expect(send["checked_destination"] as? String == expected)
+                    if fault == "held" { #expect(send["level_db"] as? String == "-∞") }
                     #expect(slot["checked_destination"] as? String == expected)
                     #expect(slot["destination_source"] as? String == "ax_send_menu_checkmark")
                 } else {
@@ -1797,6 +1929,29 @@ struct Issue291AssignedSendMenuTests {
         #expect(!writeAttempted)
         #expect(f.mutations.count == 2)
     }
+    @Test(arguments: ["redraw", "shift", "endpoint"])
+    func sendListRedrawnAfterCancel(fault: String) async throws {
+        let p = try prepare(), f = p.f
+        defer { f.afterCancel = nil; f.removeBundle() }
+        f.afterCancel = {
+            let list = f.b.element(291_920)
+            f.b.setRole(list, kAXButtonRole as String)
+            f.b.setAttribute(list, kAXDescriptionAttribute as String, "list")
+            f.b.setChildren(list, [])
+            f.b.setChildren(p.group, [p.bypass, list])
+            if fault == "endpoint" { f.b.setAttribute(p.group, kAXDescriptionAttribute as String, "Bus 9") }
+            if fault == "shift" {
+                let added = f.b.element(291_921)
+                f.b.setButton(added, description: "send button", help: "Send slot. Route signal.",
+                    x: 0, y: 0, width: 1, height: 1)
+                f.b.setChildren(added, [])
+                f.b.setChildren(f.strips[0], [p.anchor, added, p.group, p.knob])
+            }
+        }
+        let body = try #require(sharedJSONObject(await read(p).message))
+        #expect(body["state"] as? String == (fault == "redraw" ? "A" : "C"))
+    }
+
     @Test("Retained assigned list reads checked destination, never display or bypass/level", arguments:[false,true])
     func assignedSendReadsOwnedCheckmarks(_ failedACK: Bool) async throws {
         let p = try prepare(), f = p.f

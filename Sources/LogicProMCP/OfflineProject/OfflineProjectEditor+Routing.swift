@@ -173,10 +173,10 @@ extension LogicProjectData {
         try stampRoute(c.owner, label: label, fromEnd: 32, uuid: d.own)
     }
 
-    /// A bus that feeds no aux strip is silent: Logic makes the aux when it routes to such a bus, this editor does not.
+    /// A bus that feeds no aux strip is silent: the caller must prove or create the return before stamping the route.
     private func requireAux(fedFrom bus: RoutedChannel, _ what: String) throws {
         guard routedChannels().contains(where: { $0.label.hasPrefix("Aux ") && $0.inUse && $0.input == bus.own }) else {
-            throw Failure.outOfRange("\(bus.label) feeds no aux strip; creating its aux is not supported offline, so the \(what) would go nowhere")
+            throw Failure.outOfRange("\(bus.label) feeds no aux strip; the \(what) would go nowhere")
         }
     }
 

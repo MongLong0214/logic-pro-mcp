@@ -207,6 +207,9 @@ extension AccessibilityChannel {
                 select: { current(runtime) && AXHelpers.setAttribute($0, kAXSelectedAttribute, kCFBooleanTrue, runtime: runtime.ax) },
                 settle: { usleep(350_000) })
             if result == .notRestored || result == .scopeIncomplete {
+                #if FAULT_TEST_SEAM
+                Log.info("inspection_region_restore result=\(result.rawValue) before_complete=\(before.scopeComplete) before_count=\(before.regions.count)", subsystem: "ax")
+                #endif
                 effects.restoration = "not_restored"
                 effects.reason = effects.reason ?? "region_selection_not_restored"
             }
@@ -286,6 +289,18 @@ extension ControlSelection {
         }
 
         var borrowed: Bool { lock.withLock { attempted } }
+
+        // A retained empty list cannot witness a newly selected region.
+        func selectionMatchesStrictRead() -> Bool {
+            let (source, saved) = lock.withLock { (runtime, snapshot) }
+            guard let source, let saved, saved.before.scopeComplete, saved.current(source),
+                  let now = AccessibilityChannel.regionSelectionReading(runtime: source, requireSelectionFlags: true),
+                  now.scopeComplete, saved.current(source) else { return false }
+            func keys(_ read: AccessibilityChannel.RegionSelectionReading<AXUIElement>) -> [AccessibilityChannel.RegionSelectionKey] {
+                read.regions.filter(\.selected).map { AccessibilityChannel.RegionSelectionKey($0.info) }.sorted()
+            }
+            return keys(saved.before) == keys(now)
+        }
 
         func finish() -> [String: Bool] {
             let (borrowed, source, before) = lock.withLock { (attempted, runtime, snapshot) }

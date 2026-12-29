@@ -11,6 +11,10 @@ extension Issue965HeldSelectionAssociationTests {
                                                    menuClock: LateMenuClock())
     }
 
+    @Test func standaloneOccupiedSendRenewsWithoutSelectingUnrelatedHeaders() async throws {
+        try await assertOccupiedSingleSendRenewal(extraHeaders: true)
+    }
+
     func assertOccupiedSingleSendRenewal(_ fault: String? = nil, existingBus: Bool = false,
                                                removing: Bool = false, restoring: Bool = false,
                                                inverseFault: String? = nil, survivingSource: Bool = false,
@@ -61,6 +65,7 @@ extension Issue965HeldSelectionAssociationTests {
                                                singleInverseWriterPopup: Bool = false,
                                                measureInverseAssociations: Bool = false,
                                                measureForwardAssociations: Bool = false,
+                                               extraHeaders: Bool = false,
                                                forwardNameMovesFocus: Bool = false,
                                                initialNameRailFocus: Bool = false,
                                                peerDisplayHydration: Bool = false,
@@ -81,7 +86,7 @@ extension Issue965HeldSelectionAssociationTests {
             #expect(try #require(body["human_dependent_transitions"] as? Int) == 0)
         }
         func run() async throws {
-            let f = try Fixture(fourTracks: measureInverseAssociations || measureForwardAssociations), b = f.builder
+            let f = try Fixture(fourTracks: extraHeaders || measureInverseAssociations || measureForwardAssociations), b = f.builder
             f.enableControlSelection()
             let hydrationPeer = peerDisplayHydration ? b.element(1_971_800) : nil
             let hydrationInput = b.element(1_971_801), hydrationOutput = b.element(1_971_802)
@@ -241,7 +246,7 @@ extension Issue965HeldSelectionAssociationTests {
             b.setChildren(f.strips[1], originalChildren + (freshEmpty == nil ? originalSend : [originalSend[0]]))
             if freshEmpty != nil { b.setActionNames(originalSend[0], [kAXPressAction as String]) }
             // #1618: a padded all-empty source; Logic fills the last empty row.
-            if freshEmpty == "padded_source" { b.setChildren(f.strips[1], originalChildren + [extraSend[0], originalSend[0]]) }
+            if freshEmpty == "padded_source" || freshEmpty == "wrong_empty_ordinal" { b.setChildren(f.strips[1], originalChildren + [extraSend[0], originalSend[0]]) }
             if freshEmpty == "occupied" { b.setChildren(f.strips[1], originalChildren + originalSend) }
             let peerChildren = b.makeAXRuntime().children(f.strips[0])
             if modePeerBoundary != nil || freshEmpty?.hasPrefix("peer_") == true || ["calibrate_late_target", "late_target"].contains(freshEmpty ?? "") {
@@ -1246,8 +1251,9 @@ extension Issue965HeldSelectionAssociationTests {
                     #expect(outputScans.allSatisfy { $0 == 0 },
                         "Main Output and Send reads retain that same actual scope: \(outputScans)")
                 } else {
-                    #expect(scans.contains { $0 > 0 }, "Whole-project capture keeps its existing discovery path")
-                    #expect(outputScans.contains { $0 > 0 }, "Whole-project Output capture keeps its existing discovery path")
+                    #expect(scans.contains { $0 > 0 }, "A paired input keeps the reader and renewal of its original header")
+                    #expect(outputScans.allSatisfy { $0 == 0 },
+                        "A whole-project capture follows its strips in the held Mixer, so outputs need no rediscovery: \(outputScans)")
                 }
                 f.routingInputOpenDiscoveryCounts.removeAll()
             }
@@ -2242,9 +2248,7 @@ extension Issue965HeldSelectionAssociationTests {
                     beforeForward: { boundary.insideNativeWriter = true },
                     observedResult: { _ in boundary.insideNativeWriter = false }))
             } else { await router.register(f.channel()) }
-            // An Aux witness takes the gate away from the request by letting a successor reclaim it (TTL 0).
             let gate = LogicMutationGate(staleHolderTTL: auxCreation ? 0 : 360)
-            f.routingGateLoss = { _ = gate.tryAcquire(operation: "successor") }
             let dependencies = HandlerDependencies(router: router, cache: cache, targetRegistry: registry,
                 poller: StatePoller(axChannel: f.channel(), cache: cache,
                     runtime: .init(hasVisibleWindow: { true }, projectFileReader: .unavailable, keyboardFocus: { .notTextEditing })),
@@ -2789,6 +2793,7 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     let body = try #require(sharedJSONObject(sharedToolText(result)))
                     if menuClock != nil {
+                        #expect(body["stopped_at"] as? String == "send_popup_acquired")
                         #expect(body["state"] as? String == "C")
                         #expect(body["popup_menu_state"] as? String == "closed")
                         #expect(f.routingModePresses == 0 && f.routingDestinationPresses == 0)
@@ -2849,6 +2854,7 @@ extension Issue965HeldSelectionAssociationTests {
                     var prepared: [String: Value] = ["target_ref": .string(reference.rawValue), "ordinal": .int(0),
                         "destination": .object(["kind": .string("stereo_output")]),
                         "expected_current": .object(["kind": .string("no_send")]), "replace_existing": .bool(false)]
+                    if freshEmpty == "padded_source" { prepared["ordinal"] = .int(1) }
                     if freshEmpty == "wrong_target" { prepared["target_ref"] = .string(try #require(capture.mixerReference(at: 0)).rawValue) }
                     if freshEmpty == "wrong_project" { prepared["project_ref"] = .string("prj_foreign") }
                     if freshEmpty == "expired_pair" { f.expireRetainedCapture = true }
@@ -2888,7 +2894,7 @@ extension Issue965HeldSelectionAssociationTests {
                     }
                     let params = prepared
                     let slots = try #require(AXLogicProElements.sendSlotObservations(in: f.strips[1], runtime: f.logic().ax))
-                    if freshEmpty != "padded_source" && freshEmpty != "occupied" { #expect(slots.count == 1 && slots[0].state == .observedEmpty) }
+                    if freshEmpty != "padded_source" && freshEmpty != "wrong_empty_ordinal" && freshEmpty != "occupied" { #expect(slots.count == 1 && slots[0].state == .observedEmpty) }
                     #expect(f.routingRemovedSend == nil && f.routingDestinationPresses == 0)
                     if let creationSaga {
                         try await assertFreshCreationSaga(creationSaga, fixture: f, cache: cache, registry: registry,
@@ -2919,6 +2925,24 @@ extension Issue965HeldSelectionAssociationTests {
                     #expect(body["state"] as? String == "A", "Actual registered fresh-empty creation: \(sharedToolText(result))")
                     #expect(f.routingDestinationPresses == 1)
                     #expect(f.routingRemovedSend == nil, "Fresh creation never forges a removed-send capsule")
+                    if freshEmpty == "observed" {
+                        let inverse = try #require(body["inverse"] as? [String: Any])
+                        let args = try #require(inverse["params"] as? [String: Any])
+                        let id = try #require(args["inverse_id"] as? String)
+                        let ordinal = try #require(args["ordinal"] as? Int)
+                        let doc = try #require(b.attributeValue(f.window, kAXDocumentAttribute as String) as? String)
+                        let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer, strip: replacement, document: doc)
+                        let ax = f.logic().ax
+                        var retained: SendRemovalSagaAdapter.RequiredBeforeState?
+                        let allowed = AccessibilityChannel.RoutingInverse.permits(
+                            ["inverse_id": id, "send_ordinal": String(ordinal), "expected_current": "stereo_output",
+                             "destination": "no_send"], command: "set_send_output_verified", owner: owner,
+                            runtime: ax, retain: { retained = $0 })
+                        #expect(allowed)
+                        let state = try #require(retained)
+                        #expect(!state.nonRoutingChecks.isEmpty)
+                        #expect(state.footprint == AXLogicProElements.sendSlotObservations(in: replacement, runtime: ax))
+                    }
                     return
                 }
                 try await runFreshEmptyPhase()
@@ -3127,6 +3151,25 @@ extension Issue965HeldSelectionAssociationTests {
             let result = await LogicProServer.runWithDeadline(tool: "logic_mixer", command: "set_send_output_verified",
                 commandParams: params, mutationGate: gate, deadlineClock: menuClock?.clock ?? .system) {
                 await FeatureFlags.withAdr002TargetRefForTests(true) {
+                    if auxCreation, fault == "walk_gate_lost", let parent = OperationTraceContext.current {
+                        // The server's menu claim is release-only. Keep it held and
+                        // inject a real epoch change on the writer's nested claim.
+                        let writerGate = LogicMutationGate(staleHolderTTL: 0)
+                        guard let claim = writerGate.tryAcquire(operation: "writer") else {
+                            Issue.record("Failed to acquire the writer claim")
+                            return toolStateCResult(.unsupportedState)
+                        }
+                        f.routingGateLoss = {
+                            let successor = writerGate.tryAcquire(operation: "successor")
+                            #expect(successor != nil)
+                            #expect(!writerGate.stillOwns(claim))
+                            if let successor { writerGate.release(successor) }
+                        }
+                        let child = OperationTraceContext(mutationGateAcquired: parent.mutationGateAcquired,
+                            ownsGate: { parent.ownsGate() && writerGate.stillOwns(claim) },
+                            deadline: parent.deadline, cancellationRequested: parent.cancellationRequested)
+                        return await OperationTraceContext.$current.withValue(child) { await handler(dependencies, params) }
+                    }
                     if restoring {
                         return await AXMixerStripBinding.$current.withValue(originalPair.strip) {
                             await AXMixerStripBinding.$outputAssociation.withValue(originalPair) {
@@ -3217,6 +3260,7 @@ extension Issue965HeldSelectionAssociationTests {
             }
             let body = try #require(sharedJSONObject(sharedToolText(result)))
             if menuClock != nil {
+                #expect(body["stopped_at"] as? String == "send_popup_acquired")
                 #expect(body["state"] as? String == "C")
                 #expect(body["popup_menu_state"] as? String == "closed")
                 #expect(f.routingModePresses == 0 && f.routingDestinationPresses == 0)
@@ -3345,6 +3389,9 @@ extension Issue965HeldSelectionAssociationTests {
                 #expect(!verified)
                 #expect(body["after"] == nil)
                 #expect(f.routingDestinationPresses == 1, "No guessed retry or inverse after a lost correspondence")
+                if fault == "deciding_level" {
+                    #expect(body["verification_checkpoint"] as? String == "deciding_footprint")
+                }
                 if fault.hasPrefix("deciding_") { #expect(f.routingLateScopeInjected, "The actual deciding control read must reach the fault") }
                 #expect(!gate.isHeldByEntitledHolder())
                 return

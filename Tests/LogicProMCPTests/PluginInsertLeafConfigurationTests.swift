@@ -1,3 +1,4 @@
+@preconcurrency import ApplicationServices
 import Foundation
 import Testing
 
@@ -287,4 +288,39 @@ struct PluginInsertLeafConfigurationTests {
         #expect(AccessibilityChannel.pluginInsertSpec(named: "Alchemy") == nil)
         #expect(AccessibilityChannel.pluginInsertSpec(named: "  ") == nil)
     }
+}
+
+/// 13.0.1, 2026-12-29: the root of the plug-in menu lists the effects used last beside the categories.
+@Test func aRecentEffectDoesNotHideTheCategoryOfTheSameName() {
+    let b = FakeAXRuntimeBuilder()
+    var next = 61_000
+    func menu(_ items: [(String, AXUIElement?)]) -> AXUIElement {
+        next += 1
+        let menu = b.element(next)
+        b.setRole(menu, kAXMenuRole as String)
+        b.setChildren(menu, items.map { title, submenu in
+            next += 1
+            let item = b.element(next)
+            b.setRole(item, kAXMenuItemRole as String)
+            b.setAttribute(item, kAXTitleAttribute as String, title)
+            b.setChildren(item, submenu.map { [$0] } ?? [])
+            return item
+        })
+        return menu
+    }
+    let formats = (0..<4).map { _ in menu([("Stereo", nil), ("Dual Mono", nil)]) }
+    let collection = menu([("Vintage Tube EQ", formats[3])])
+    let root = menu([("Distortion", formats[0]), ("Tuner", nil), ("Distortion", menu([("Overdrive", formats[1])])),
+                     ("EQ", menu([("Channel EQ", formats[2]), ("Vintage EQ Collection", collection)]))])
+    func find(_ path: [String]) -> (AXUIElement?, AccessibilityChannel.MenuPathOutcome) {
+        var failure = AccessibilityChannel.MenuPathOutcome.segmentMissing("")
+        let found = AccessibilityChannel.pluginFormatMenu(path[...], in: root, runtime: b.makeAXRuntime(), failure: &failure)
+        return (found, failure)
+    }
+    #expect(find(["Distortion", "Overdrive"]).0 == formats[1])
+    #expect(find(["EQ", "Channel EQ"]).0 == formats[2])
+    #expect(find(["EQ", "Vintage Tube EQ"]).0 == formats[3], "one menu deeper")
+    #expect(find(["EQ", "Vintage Mono EQ"]).1 == .segmentMissing("Vintage Mono EQ"))
+    #expect(find(["Filter", "AutoFilter"]).1 == .segmentMissing("Filter"))
+    #expect(find(["Tuner", "Tuner"]).1 == .submenuNeverAppeared("Tuner"))
 }

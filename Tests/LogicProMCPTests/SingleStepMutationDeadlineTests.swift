@@ -240,3 +240,39 @@ struct SingleStepMutationDeadlineTests {
         #expect(read.unreadableReason?.wireReason == "deadline_reached")
     }
 }
+
+extension SingleStepMutationDeadlineTests {
+    @Test(arguments: ["cancel", "preflight", "inverse"])
+    func tempoEventWorkerRespectsCallerAndPhysicalDeadline(mode: String) async throws {
+        let actions = Counter()
+        let (runtime, element) = Self.axRuntime(actions)
+        let gate = Gate()
+        let clock = VirtualClock()
+        let task = Task {
+            await LogicProServer.runWithDeadline(tool: "logic_project", command: "set_tempo_event",
+                deadlineOverride: 25, mutationGate: LogicMutationGate(), deadlineClock: clock.deadlineClock) {
+                if mode == "inverse" {
+                    _ = AXHelpers.performActionResult(element, kAXIncrementAction as String, runtime: runtime)
+                }
+                await gate.enterAndWait()
+                if !Task.isCancelled {
+                    _ = AXHelpers.performActionResult(element, kAXDecrementAction as String, runtime: runtime)
+                }
+                return toolTextResult(HonestContract.encodeStateC(error: .cancelled,
+                    extras: ["cancelled": Task.isCancelled, "write_attempted": actions.count > 0]))
+            }
+        }
+        #expect(await Self.poll { gate.hasEntered && clock.hasTimer })
+        if mode == "cancel" { task.cancel() } else { clock.advance(seconds: 26) }
+        gate.release()
+        let response = await task.value
+        let body = try #require(sharedJSONObject(sharedToolText(response)))
+        if mode == "cancel" {
+            let bodyCancelled = try #require(body["cancelled"] as? Bool)
+            #expect(bodyCancelled)
+        }
+        let bodyWriteAttempted = try #require(body["write_attempted"] as? Bool)
+        #expect((mode == "inverse") ? bodyWriteAttempted : !bodyWriteAttempted)
+        #expect(actions.count == (mode == "inverse" ? 1 : 0))
+    }
+}

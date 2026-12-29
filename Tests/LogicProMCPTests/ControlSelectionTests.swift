@@ -106,9 +106,9 @@ struct ControlSelectionTests {
         let body = try #require(decodedJSONObject(answer.message))
         if shape == .undo || shape == .both {
             #expect(f.events.first == "mixer_write:0")
-            #expect(f.events.dropFirst().first == "toggle_hidden")
+            #expect(f.events.dropFirst().first == "toggle_visible")
         } else {
-            #expect(f.events == ["toggle_hidden"])
+            #expect(f.events == ["toggle_visible"])
         }
         // Missing checkboxes matter only on peers exposed to this toggle.
         let expected = shape == .both || shape == .undo ? "B" : "A"
@@ -230,7 +230,7 @@ struct ControlSelectionTests {
             })
             let header = await direct.execute(operation: "track.set_mute", params: ["index": "0", "enabled": "true"])
             #expect(channelResultIsVerified(header))
-            #expect(f.events == ["toggle_hidden"])
+            #expect(f.events == ["toggle_visible"])
         }
     }
 
@@ -271,7 +271,7 @@ struct ControlSelectionTests {
             let body = try #require(decodedJSONObject(answer.message))
             #expect(body["selection_restored"] == nil)
         }
-        #expect(f.events == ["toggle_hidden", "toggle_hidden"])
+        #expect(f.events == ["toggle_visible", "toggle_visible"])
         #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [0, 1, 2, 3])
     }
 
@@ -304,12 +304,12 @@ struct ControlSelectionTests {
             #expect(body["error"] as? String == "track_selection_failed")
             #expect(body["armed_now"] as? [Int] == [3])
             #expect(body["armed_track_names"] as? [String] == [labels[3]])
-            #expect(f.events == ["mixer_write:2", "toggle_hidden"])
+            #expect(f.events == ["mixer_write:2", "toggle_visible"])
             #expect(f.mixerSelectedStrip == 4)
         } else {
             #expect(body["state"] as? String == "A")
             #expect(armed.value == Set([0]))
-            #expect(f.events == ["mixer_write:2", "toggle_hidden", "mixer_write:0", "toggle_hidden",
+            #expect(f.events == ["mixer_write:2", "toggle_visible", "mixer_write:0", "toggle_visible",
                                  "mixer_write:\(group[0])"])
             #expect(ControlSelection.Mixer.read(f.runtime)?.selected == group)
             let selected = AccessibilityChannel.ToggleSelection(runtime: f.runtime)?.selected
@@ -325,7 +325,7 @@ struct ControlSelectionTests {
         let transport = MockMCUTransport()
         let cache = StateCache()
         await cache.updateMCUConnection { $0.isConnected = true }
-        let mcu = MCUChannel(transport: transport, cache: cache,
+        let mcu = await singleBankMCU(transport: transport, cache: cache,
                              axReadback: .init(readSelectedTrack: { 0 }))
         await router.register(mcu)
         await router.register(AccessibilityChannel(runtime: f.toggleRuntime(plainSucceeds: true, guarded: true)))
@@ -345,7 +345,7 @@ struct ControlSelectionTests {
         let router = ChannelRouter(), cache = StateCache()
         let transport = MockMCUTransport()
         await cache.updateMCUConnection { $0.isConnected = true }
-        let mcu = MCUChannel(transport: transport, cache: cache, axReadback: .init(readSelectedTrack: {
+        let mcu = await singleBankMCU(transport: transport, cache: cache, axReadback: .init(readSelectedTrack: {
             let packets = await transport.sentBytes
             if packets.isEmpty { return group ? nil : 2 }
             let index = packets.count == 2 ? 3 : 2
@@ -623,6 +623,49 @@ struct ControlSelectionTests {
         #expect(peer(.insertState) == nil)
     }
 
+    @Test("969: Mixer redraw after a multi-selection retains the same physical rail")
+    func stackSelectionSurvivesStripRedraw() {
+        let f = fixture(.single)
+        f.onAttributeRead = { [weak f] _, _ in
+            guard let f, f.events.contains("mixer_write:1") else { return }
+            f.onAttributeRead = nil
+            f.redrawStrips()
+        }
+        #expect(AXTrackStackSurface(runtime: f.runtime).select(rows: [1, 3]))
+        #expect(f.events == ["mixer_write:1"])
+        #expect(ControlSelection.Mixer.read(f.runtime)?.selected == [1, 3])
+    }
+
+    @Test("1688: under the sheet the held rows and their selection are read, not the whole rail")
+    func heldRowsAreCheckedByElementAndSelection() throws {
+        let f = fixture(.single)
+        let surface = AXTrackStackSurface(runtime: f.runtime)
+        let rows = try #require(surface.rows())
+        #expect(surface.select(rows: [1, 3]))
+        #expect(surface.holds(rows, selected: [1, 3]))
+        #expect(!surface.holds(rows, selected: [1]))
+        #expect(!surface.holds(rows, selected: [0, 1, 3]))
+        #expect(!surface.holds(Array(rows.dropLast()), selected: [1, 3]))
+        var swapped = rows
+        swapped.swapAt(1, 3)
+        #expect(!surface.holds(swapped, selected: [1, 3]))
+        f.b.setAttribute(f.window, kAXDocumentAttribute, "file:///tmp/Other.logicx")
+        let bound = AXTrackStackSurface(runtime: f.runtime, project: (f.window, "file:///tmp/Fix1600.logicx"))
+        #expect(!bound.holds(rows, selected: [1, 3]))
+    }
+
+    @Test("969: same indices in a replacement project cannot certify selection")
+    func stackSelectionLosesProject() {
+        let f = fixture(.single)
+        f.onAttributeRead = { [weak f] _, _ in
+            guard let f, f.events.contains("mixer_write:1") else { return }
+            f.onAttributeRead = nil
+            f.b.setAttribute(f.window, kAXDocumentAttribute, "file:///tmp/Other.logicx")
+        }
+        #expect(!AXTrackStackSurface(runtime: f.runtime).select(rows: [1, 3]))
+        #expect(f.events == ["mixer_write:1"])
+    }
+
     @Test func stackSelectionDoesNotTrustAnExclusiveRailAfterUndo() {
         let f = fixture(.undo)
         let surface = AXTrackStackSurface(runtime: f.runtime)
@@ -858,14 +901,14 @@ extension ControlSelectionTests {
                 let presses = packets.filter { $0 == MCUProtocol.encodeButton(function, strip: row, on: true) }
                 return (disarmPeer && row == 1) != (presses.count % 2 == 1)
             }
-            await router.register(MCUChannel(transport: transport, cache: cache, axReadback: .init(
+            await router.register(await singleBankMCU(transport: transport, cache: cache, axReadback: .init(
                 readSelectedTrack: {
                     let packets = await transport.sentBytes
                     for row in [1, 2, 3] where packets.last == MCUProtocol.encodeButton(.select, strip: row, on: false) {
                         if f.selectedRow != row { f.pressSelect(row) }
                     }
                     return f.selectedRow
-                }, selectTrack: { _ in false }, readMuted: read, readSoloed: read, readArmed: read)))
+                }, selectTrack: { _ in .notSent("AX refused") }, readMuted: read, readSoloed: read, readArmed: read)))
         }
         let message: String
         if command == "arm_only" {

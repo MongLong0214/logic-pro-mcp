@@ -6,6 +6,39 @@ import Testing
 
 @Suite("#965 inspect_session reaches fresh population acquisition", .serialized)
 struct Issue965FreshPopulationAcquisitionTests {
+    @Test(arguments: ["tracks", "mixer", "project"])
+    func equalPollPreservesInspectionButRevertedChangeRetiresIt(section: String) async {
+        let cache = StateCache()
+        let project = ProjectInfo(name: "Session")
+        let tracks = [TrackState(id: 0, name: "Voice", type: .audio)]
+        var strip = ChannelStripState(trackIndex: 0)
+        strip.name = "Voice"
+        await cache.updateProject(project)
+        await cache.updateTracks(tracks)
+        await cache.updateChannelStrips([strip])
+        let capture = await SessionPopulationObservation.capture(cache: cache, targetRegistry: nil, fileReader: .unavailable)
+        await cache.updateProject(project)
+        await cache.updateTracks(tracks)
+        await cache.updateTrack(at: 0) { $0.name = "Voice" }
+        await cache.updateChannelStrips([strip])
+        #expect(await cache.inspectionIsCurrent(capture))
+        switch section {
+        case "tracks":
+            await cache.updateTrack(at: 0) { $0.name = "Edit" }
+            await cache.updateTracks(tracks)
+        case "mixer":
+            var edited = strip
+            edited.name = "Edit"
+            await cache.updateChannelStrips([edited])
+            await cache.updateChannelStrips([strip])
+        default:
+            await cache.updateProject(ProjectInfo(name: "Other"))
+            await cache.updateProject(project)
+        }
+        let current = await cache.inspectionIsCurrent(capture)
+        #expect(!current)
+    }
+
     private actor SuspendedRead {
         private var entered = false
         private var entryWaiter: CheckedContinuation<Void, Never>?
@@ -5722,11 +5755,56 @@ struct Issue965FreshPopulationAcquisitionTests {
             } else {
                 #expect(isError)
                 #expect(body["error"] as? String == "readback_unavailable")
+                if fault == "tracks" {
+                    #expect(body["reason"] as? String == "population_changed")
+                    #expect(body["changed_sections"] as? [String] == ["tracks"])
+                }
                 #expect(body["snapshot_id"] == nil, "requested or project-wide movement must not publish authority")
             }
             #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
             #expect(fixture.events.recorded.isEmpty)
         }
+    }
+
+    @Test(arguments: ["ownSelection", "equalPoll", "changedName", "renameBack", "unownedSelection", "lateEcho", "lateEchoOfAnother"])
+    func populationDistinguishesSelectionFeedbackFromTrackChanges(_ event: String) async {
+        let cache = StateCache()
+        let rows = [TrackState(id: 0, name: "Source", type: .audio), TrackState(id: 1, name: "Peer", type: .audio)]
+        await cache.updateDocumentState(true)
+        await cache.updateTracks(rows)
+        let request = SessionPopulationObservation.Request(allowUINavigation: true)
+        let version = await cache.currentVersion(for: .tracks)
+        let before = await cache.captureBoundary(watching: request.acquisitionSections)
+        let now = Date()
+        var population = SessionPopulationObservation.FreshPopulation(project: ProjectInfo(name: "Session"),
+            tracks: rows, strips: nil, fileTrackCount: 2, beganAt: now, endedAt: now, stable: true)
+        switch event {
+        case "ownSelection", "unownedSelection":
+            population.uiEffects = .init(navigationPerformed: event == "ownSelection", restoration: "restored",
+                                         attempted: ["mixer_selection"])
+            await cache.selectOnly(trackAt: 1)
+            await cache.updateTrack(at: 1) { $0.isSelected = false }
+            if event == "unownedSelection" { await cache.selectOnly(trackAt: 1) }
+        case "equalPoll": #expect(await cache.applyTrackObservation(rows, ifCurrent: version))
+        case "lateEcho", "lateEchoOfAnother":
+            // 13.0.1, 12-28: the command before had put the selection back; its lamps came during the reading.
+            var read = rows
+            read[1].isSelected = true
+            population = .init(project: ProjectInfo(name: "Session"), tracks: read, strips: nil,
+                fileTrackCount: 2, beganAt: now, endedAt: now, stable: true)
+            await cache.selectOnly(trackAt: 0)
+            await cache.updateTrack(at: 0) { $0.isSelected = false }
+            await cache.selectOnly(trackAt: event == "lateEcho" ? 1 : 0)
+        default:
+            var edited = rows
+            edited[1].name = "Changed"
+            #expect(await cache.applyTrackObservation(edited, ifCurrent: version))
+            if event == "renameBack" { await cache.updateTracks(rows) }
+        }
+        let accepted = await cache.acceptFreshPopulation(population, ifCurrent: before,
+            request: request, stoppingWhen: { false })
+        if ["ownSelection", "equalPoll", "lateEcho"].contains(event) { #expect(accepted != nil) }
+        else { #expect(accepted == nil) }
     }
 
     @Test func trackOnlyAcceptanceCannotOverwriteUnrequestedStripValues() async throws {
@@ -6039,6 +6117,35 @@ struct Issue965FreshPopulationAcquisitionTests {
         #expect(fixture.reads.count == 0,
                 "stop must close explicit request cycles even when no background loop was started")
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    }
+
+    @Test func viewportFailureRetainsObservedRowsWithoutWriteReferences() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let cache = StateCache()
+            let project = ProjectInfo(name: "Session", filePath: "/tmp/Session.logicx")
+            await cache.updateProject(project)
+            let boundary = await cache.captureBoundary(watching: SessionPopulationObservation.watchedSections)
+            var strip = ChannelStripState(trackIndex: 0)
+            strip.name = "Voice"
+            var population = SessionPopulationObservation.FreshPopulation(project: project,
+                tracks: [TrackState(id: 0, name: "Voice", type: .audio)], strips: [strip], fileTrackCount: 1,
+                beganAt: Date(), endedAt: Date(), stable: false)
+            population.uiEffects = .init(navigationPerformed: true, restoration: "not_restored",
+                reason: "association_mixer_viewport_restoration_unverified")
+            let accepted = try #require(await cache.acceptFreshPopulation(population,
+                ifCurrent: boundary, stoppingWhen: { false }))
+            let capture = await SessionPopulationObservation.capture(cache: cache, targetRegistry: TargetRegistry(),
+                fileReader: .unavailable, accepted: accepted)
+            let report = SessionPopulationObservation.build(request: .init(), capture: capture)
+            #expect(report.project.status == .observed)
+            #expect(report.project.projectRef == nil)
+            #expect(report.tracks.rows.first?.name == "Voice")
+            #expect(report.strips.rows.first?.name == "Voice")
+            #expect(report.tracks.reasons == [.viewportNotRestored])
+            #expect(report.strips.reasons == [.viewportNotRestored])
+            #expect(report.uiEffects.restoration == "not_restored")
+            #expect(!(await cache.inspectionIsCurrent(capture)))
+        }
     }
 
     @Test func unstableLivePopulationIsNotACurrentRepairBaseline() async throws {

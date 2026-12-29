@@ -59,6 +59,11 @@ extension AccessibilityChannel {
                 return refused(.readbackUnavailable, "Cannot verify the send strip.")
             }
             if proof.positions != nil {
+                if runtime.observeFrontmost != nil {
+                    guard let logic = runtime.logicProPID(), runtime.focusedApplicationPID() == logic else {
+                        return refused(.readbackUnavailable, "Cannot open a Send menu while Logic lacks keyboard focus.")
+                    }
+                }
                 let reading = await getOutputObservation(runtime: runtime, sendOrdinal: ordinal,
                     requiringOriginalSendControl: control)
                 guard reading.assignment != nil, reading.sendNonRoutingChecks != nil,
@@ -68,6 +73,7 @@ extension AccessibilityChannel {
                 }
             }
         }
+        var stop: String?
         let result = stepSlider(knob, runtime: runtime.ax,
             isCurrent: {
                 owned() && physical.currentIndex(runtime: runtime) != nil
@@ -75,7 +81,7 @@ extension AccessibilityChannel {
                         .map(control.matches) == true
             },
             expectedStart: .init(raw: raw, text: display), sendTarget: target,
-            willMove: { extras["write_attempted"] = true },
+            onStop: { stop = stop ?? $0 }, willMove: { extras["write_attempted"] = true },
             distance: { desired == current ? 0 : levelDistance(from: $0.text, to: target) })
         if desired == current {
             guard case .reached(let reading) = result, reading.raw == raw, reading.text == display,
@@ -107,13 +113,15 @@ extension AccessibilityChannel {
                 extras["neighbouring_levels"] = pair
                 return unverified(.readbackMismatch, "The send stepped between " + pair.joined(separator: " and ") + " dB.")
             }
+            extras["level_stop"] = stop ?? "level_readback"
             return unverified(.readbackMismatch, "The knob did not move on to the requested level.")
         }
         if let observer = sendLevelChangeObserver {
             guard let pair = AXMixerStripBinding.outputAssociation, pair.strip.matches(physical),
                   let snapshot = await readSendBypassSnapshot(ordinal: ordinal, runtime: runtime), snapshot.slots == after,
                   let observation = HeldSelectionAssociation(window: pair.strip.window, logic: runtime,
-                    expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true) else {
+                    expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+                    allowsMixerGroupEntry: true, retainedMixerSource: pair.strip) else {
                 return unverified(.readbackUnavailable, "The level is set, but the evidence for undoing it was not complete.")
             }
             let peers = snapshot.population.compactMap { AXLogicProElements.sendSlotObservations(in: $0, runtime: runtime.ax) }

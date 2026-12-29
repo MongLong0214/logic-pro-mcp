@@ -6,9 +6,115 @@ import Testing
 
 @Suite("#291 bounded input assignment", .serialized)
 struct Issue291InputAssignmentTests {
+    @Test("Selected input renewal challenges a visible peer and returns to the exact original header",
+          arguments: [false, true], [false, true])
+    func selectedInputRenewalAvoidsClippedMixerPeer(wrongHeader: Bool, report: Bool) async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(withViewport: true, fourTracks: true)
+        defer { f.removeBundle() }
+        let b = f.builder
+        b.setFrame(f.mixer, x: 0, y: 313, width: 240, height: 750)
+        for (i, strip) in f.strips.enumerated() {
+            b.setFrame(strip, x: CGFloat(i) * 73 - 73, y: 313, width: 73, height: 750)
+        }
+        b.setAttribute(f.headers[1], kAXTitleAttribute as String, "Peer")
+        b.setAttribute(b.element(f.nameFieldID(3)), kAXValueAttribute as String, "Peer")
+        f.fault = "no_op"
+        b.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        f.mixerSelection = { candidate in
+            let landed: Int
+            if CFEqual(candidate, f.strips[3]) { landed = wrongHeader ? 2 : 1 }
+            else if CFEqual(candidate, f.strips[1]) { landed = 0 }
+            else { return false }
+            for (i, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, i == landed)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+            return true
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "mixer.set_input_bus_verified"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let runtime = f.logic()
+            let source = AccessibilityChannel.HeldSelectionAssociation.Pair(
+                track: .init(window: f.window, header: f.headers[0], document: f.bundle.absoluteString, runtime: runtime),
+                strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[1], document: f.bundle.absoluteString))
+            let result = if report {
+                await AccessibilityChannel.renewSourceThroughOriginalHeader(source, original: source.strip,
+                    runtime: runtime, selectedHeaderRequired: false, sourceDisposition: .readObservation,
+                    observingPeerHeaders: [source.track])
+            } else {
+                await AccessibilityChannel.renewInputWriterSource(source, original: source.strip,
+                    runtime: runtime, sourceDisposition: .readObservation)
+            }
+            let first = try #require(f.mixerSelectionWrites.first)
+            #expect(CFEqual(first, f.strips[3]))
+            if wrongHeader {
+                #expect(result.source == nil)
+            } else {
+                let renewed = try #require(result.source)
+                #expect(renewed.pair.track.matches(source.track))
+                #expect(renewed.pair.strip.matches(source.strip))
+                #expect(result.effects.restoration == "restored")
+                #expect(f.mixerSelectionWrites.count == 2)
+            }
+        }
+    }
+
+    /// #971, Logic 13.0.1, 12-28: strip 1 belonged to track 29. A renewal that names no peers
+    /// walked on to a strip of another header and lost the source. It tries the strip with the
+    /// name of the header first now, so it finds the source either way; one that names it needs two selections.
+    @Test("A source renewal finds its strip in an unordered Mixer",
+          arguments: [false, true])
+    func sourceRenewalDoesNotWalkAnUnorderedMixer(everyHeader: Bool) async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture(withViewport: true, fourTracks: true)
+        defer { f.removeBundle() }
+        let b = f.builder
+        b.setFrame(f.mixer, x: 0, y: 313, width: 240, height: 750)
+        for (i, strip) in f.strips.enumerated() {
+            b.setFrame(strip, x: CGFloat(i) * 73 - 73, y: 313, width: 73, height: 750)
+        }
+        b.setAttribute(f.headers[1], kAXTitleAttribute as String, "Peer")
+        b.setAttribute(b.element(f.nameFieldID(3)), kAXValueAttribute as String, "Peer")
+        f.fault = "no_op"
+        b.setAttributeSettable(f.mixer, kAXSelectedChildrenAttribute as String, true)
+        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[1]])
+        f.mixerSelection = { candidate in
+            guard let slot = f.strips.firstIndex(where: { CFEqual($0, candidate) }),
+                  let landed = [0: 2, 1: 0, 2: 3, 3: 1][slot] else { return false }
+            for (i, header) in f.headers.enumerated() {
+                f.builder.setAttribute(header, kAXSelectedAttribute as String, i == landed)
+            }
+            f.builder.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [candidate])
+            f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, candidate)
+            return true
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "mixer.set_output_verified"))
+        defer { gate.release(claim) }
+        try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            let runtime = f.logic()
+            let source = AccessibilityChannel.HeldSelectionAssociation.Pair(
+                track: .init(window: f.window, header: f.headers[0], document: f.bundle.absoluteString, runtime: runtime),
+                strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[1], document: f.bundle.absoluteString))
+            let result = await AccessibilityChannel.renewSourceThroughOriginalHeader(source, original: source.strip,
+                runtime: runtime, sourceDisposition: .survivingOriginal,
+                observingPeerHeaders: everyHeader ? nil : [source.track])
+            let renewed = try #require(result.source, "\(result.effects)")
+            #expect(renewed.pair.strip.matches(source.strip))
+            if !everyHeader { #expect(f.mixerSelectionWrites.count == 2) }
+            #expect(result.effects.restoration == "restored")
+        }
+    }
+
     final class Fixture: @unchecked Sendable {
         let f: Issue291PhysicalStripReferenceTests.Fixture
-        let input: AXUIElement
+        var input: AXUIElement
+        var redraws = 0
         let inputRoot: AXUIElement
         let echo: AXUIElement
         let one: AXUIElement
@@ -20,11 +126,17 @@ struct Issue291InputAssignmentTests {
         var noEffect = false
         var conflictAfterWrite = false
         var failedWriterOpenAcknowledgement = false
+        var interruptClock: LateMenuClock?
+        var interruptOpen = 1
+        var lingeringWindow = false
+        var selectedRegion: AXUIElement?
         var inputOpens = 0
         var popupReads: [String] = []
         var writerFocusFault: String?
         var lateFault: String?
         var lateFaultObserved = false
+        /// How many reads of the Mixer's children fail while Logic draws the strips again after the choice.
+        var failedReadsAfterChoice = 0
         var koreanInputAlias = false
         var ordinaryEffectCurrent = false
         var unownedPhysicalEffectAccepted = false
@@ -83,6 +195,19 @@ struct Issue291InputAssignmentTests {
         }
         func action(_ node: AXUIElement, _ action: String) -> Bool {
             if action == kAXCancelAction as String, let open, CFEqual(node, open) {
+                lingeringWindow = interruptClock != nil && inputOpens == 2
+                if lateFault == "foreign_input", CFEqual(open, outputRoot), inputOpens == 1 { currentBus = 1 }
+                if redraws > 0 {
+                    let view = f.b.element(291_970 + redraws)
+                    f.b.setButton(view, description: "Bus \(currentBus)", help: "Input slot. Choose the channel strip input source.",
+                        x: 0, y: 130, width: 60, height: 20)
+                    f.b.setActionNames(view, [kAXPressAction as String])
+                    f.b.setChildren(view, [])
+                    let rows = f.b.makeAXRuntime().children(f.strips[0])
+                    f.b.setChildren(f.strips[0], rows.map { CFEqual($0, input) ? view : $0 })
+                    input = view
+                    redraws -= 1
+                }
                 self.open = nil; f.b.setChildren(f.mixer, f.strips)
                 f.b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.window); return true
             }
@@ -93,6 +218,10 @@ struct Issue291InputAssignmentTests {
                     refreshInputMarks(); f.b.setChildren(f.mixer, f.strips + [open!])
                     if CFEqual(node, input) {
                         inputOpens += 1
+                        if let selectedRegion {
+                            f.b.setAttribute(selectedRegion, kAXSelectedAttribute as String, false)
+                        }
+                        if inputOpens == interruptOpen { interruptClock?.expire() }
                         if inputOpens == 2, let writerFocusFault {
                             let search = f.b.element(291_992)
                             f.b.setRole(search, kAXTextFieldRole as String); f.b.setChildren(search, [])
@@ -126,6 +255,11 @@ struct Issue291InputAssignmentTests {
                        inputOpens == 2, open != nil, writerFocusFault == "owned_search_no_focused_window" {
                         return .failure(.init(raw: AXError.noValue.rawValue))
                     }
+                    if failedReadsAfterChoice > 0, !leafPresses.isEmpty, open == nil,
+                       attribute == kAXRoleAttribute as String, CFEqual(node, f.strips[0]) {
+                        failedReadsAfterChoice -= 1
+                        return .failure(.init(raw: AXError.cannotComplete.rawValue))
+                    }
                     return nil
                 },
                 actionNamesHandler: { [self] node in
@@ -137,6 +271,10 @@ struct Issue291InputAssignmentTests {
                     guard CFEqual(node, one), let lateFault else { return nil }
                     lateFaultObserved = true
                     switch lateFault {
+                    case "changed_mark": currentBus = 1; refreshInputMarks()
+                    case "disabled_leaf": f.b.setAttribute(one, kAXEnabledAttribute as String, false)
+                    case "unread_enabled": f.b.removeAttribute(one, kAXEnabledAttribute as String)
+                    case "missing_mark": f.b.setAttribute(last, "AXMenuItemMarkChar", "")
                     case "detached_leaf": f.b.setChildren(f.b.element(291_987), [last])
                     case "source_changed": f.b.setAttribute(input, kAXDescriptionAttribute as String, "Bus 1")
                     case "wrong_project": f.b.setAttribute(f.window, kAXDocumentAttribute as String, "file:///wrong.logicx")
@@ -145,7 +283,14 @@ struct Issue291InputAssignmentTests {
                     }
                     return [kAXPressAction as String]
                 },
-                setAttributeHandler: { _, _, _ in Issue.record("Parameter setter forbidden"); return false },
+                setAttributeHandler: { [self] node, key, value in
+                    if let selectedRegion, CFEqual(node, selectedRegion), key == kAXSelectedAttribute as String {
+                        f.b.setAttribute(node, key, value)
+                        return true
+                    }
+                    Issue.record("Parameter setter forbidden")
+                    return false
+                },
                 performActionHandler: { [self] in action($0, $1) },
                 performActionResultHandler: { [self] in action($0, $1) ? .success(()) : .failure(.init(raw: -25204)) })
             return .init(logicProPID: base.logicProPID, ax: ax,
@@ -153,13 +298,14 @@ struct Issue291InputAssignmentTests {
                 onScreenWindowList: { [self] in
                     var windows: [[String: Any]] = [[kCGWindowOwnerPID as String: f.pid,
                         kCGWindowNumber as String: 291_999, kCGWindowLayer as String: 0]]
-                    if open != nil { windows.append([kCGWindowOwnerPID as String: f.pid,
+                    defer { lingeringWindow = false }
+                    if open != nil || lingeringWindow { windows.append([kCGWindowOwnerPID as String: f.pid,
                         kCGWindowNumber as String: 291_998, kCGWindowLayer as String: LogicOnScreenWindows.popupMenuLevel]) }
                     return windows
                 }, postPopupMenuEscape: { Issue.record("Escape forbidden") },
                 focusedApplicationPID: base.focusedApplicationPID, observeFrontmost: base.observeFrontmost)
         }
-        func write(_ destination: Int, expected: Int = 256, replacement: Bool = true) async -> ChannelResult {
+        func write(_ destination: Int, expected: Int = 256, replacement: Bool = true, inverseID: String? = nil) async -> ChannelResult {
             let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
                 strip: f.strips[0], document: f.bundle.absoluteString)
             let gate = LogicMutationGate()
@@ -171,12 +317,67 @@ struct Issue291InputAssignmentTests {
             return await OperationTraceContext.$current.withValue(context) {
               await AXMixerStripBinding.$current.withValue(owner) {
                 await AccessibilityChannel.setInputBusVerified(params: ["destination": "bus:\(destination)",
-                    "expected_current": "bus:\(expected)", "replace_existing": replacement ? "true" : "false"],
+                    "expected_current": "bus:\(expected)", "replace_existing": replacement ? "true" : "false"]
+                    .merging(inverseID.map { ["inverse_id": $0] } ?? [:]) { _, new in new },
                     runtime: runtime, timing: .immediate)
               }
             }
         }
     }
+    @Test(arguments: [1, 2])
+    func interruptedInputReadClosesWithoutOpeningAnotherMenu(open: Int) async throws {
+        let fixture = try Fixture()
+        let clock = LateMenuClock()
+        fixture.interruptClock = clock
+        fixture.interruptOpen = open
+        let reply = await OperationTraceContext.$current.withValue(clock.context) {
+            await fixture.write(1)
+        }
+        let body = try #require(sharedJSONObject(reply.message))
+        #expect(body["error"] as? String == "operation_timeout")
+        #expect(fixture.popupReads == (open == 1 ? ["input"] : ["input", "output", "input"]))
+        if open == 2 { #expect(body["popup_menu_state"] as? String == "closed") }
+        #expect(fixture.leafPresses.isEmpty)
+        #expect(fixture.open == nil)
+    }
+
+    @Test(arguments: [true, false])
+    func verifiedInputFinishesRegionRestoration(restored: Bool) throws {
+        var restorationCalls = 0
+        let reply = AccessibilityChannel.finishVerifiedInput(["after": 6]) {
+            restorationCalls += 1
+            return restored
+        }
+        let body = try #require(sharedJSONObject(reply.message))
+        #expect(body["state"] as? String == (restored ? "A" : "B"))
+        let reported = try #require(body["region_selection_restored"] as? Bool)
+        if restored {
+            #expect(reported)
+        } else {
+            #expect(!reported)
+        }
+        #expect(body["after"] as? Int == 6)
+    }
+
+    @Test func noOpRechecksInputAfterOutputCancel() async throws {
+        let f = try Fixture()
+        f.lateFault = "foreign_input"
+        let body = try #require(sharedJSONObject(await f.write(256).message))
+        #expect(body["state"] as? String == "C")
+        #expect(f.popupReads == ["input", "output", "input"])
+        #expect(f.leafPresses.isEmpty)
+    }
+
+    @Test("The input redraws on its own Cancel and again on output Cancel")
+    func inputRedrawsAcrossBothMenus() async throws {
+        let f = try Fixture()
+        f.redraws = 2
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(f.redraws == 0)
+        #expect(body["state"] as? String == "A")
+        #expect(f.leafPresses == [1])
+    }
+
     @Test("Actual checked input changes and explicitly requested inverse", arguments: [1, 256])
     func writesOnlyTheExactOfferedInput(_ destination: Int) async throws {
         let f = try Fixture()
@@ -198,6 +399,31 @@ struct Issue291InputAssignmentTests {
         #expect(f.currentBus == before)
         #expect(f.open == nil)
     }
+    @Test func unreadInputFormatDoesNotBlockTheCheckedWrite() async throws {
+        let f = try Fixture()
+        f.f.b.removeAttribute(f.f.modes[0], kAXValueAttribute as String)
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["dependency_check"] as? String == "unverified")
+        #expect(f.leafPresses == [1])
+    }
+
+    @Test func returnedInputInverseIsBoundAndSingleUse() async throws {
+        let f = try Fixture()
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        let inverse = try #require(body["inverse"] as? [String: Any])
+        let params = try #require(inverse["params"] as? [String: Any])
+        let token = try #require(params["inverse_id"] as? String)
+        let restored = try #require(sharedJSONObject(await f.write(256, expected: 1, inverseID: token).message))
+        #expect(restored["state"] as? String == "A")
+        #expect(f.currentBus == 256)
+        let forward = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(forward["state"] as? String == "A")
+        let stale = try #require(sharedJSONObject(await f.write(256, expected: 1, inverseID: token).message))
+        #expect(stale["state"] as? String == "C")
+        #expect(f.leafPresses == [1, 256, 1])
+    }
+
     @Test func koreanInputAliasWriterUsesCheckedBeforeAndActualAfter() async throws {
         let f = try Fixture(); f.koreanInputAlias = true; f.refreshInputMarks()
         for (destination, before) in [(1, 256), (256, 1)] {
@@ -242,6 +468,50 @@ struct Issue291InputAssignmentTests {
         #expect(f.inputOpens == 0 && f.leafPresses.isEmpty)
     }
 
+    @Test func staleInputRestoresRegionClearedByCheckedRead() async throws {
+        let fixture = try Fixture()
+        let f = fixture.f, b = f.b
+        let content = b.element(291_996), region = b.element(291_997)
+        let children = AXHelpers.getChildren(f.window, runtime: f.logic.ax)
+        let rail = try #require(children.first)
+        b.setRole(rail, kAXGroupRole as String)
+        b.setAttribute(rail, kAXDescriptionAttribute as String, "Tracks header")
+        b.setAttribute(f.window, kAXPositionAttribute as String, axPoint(0, 0))
+        b.setAttribute(f.window, kAXSizeAttribute as String, axSize(1200, 400))
+        for (index, header) in f.headers.enumerated() {
+            b.setAttribute(header, kAXPositionAttribute as String, axPoint(0, CGFloat(100 + index * 60)))
+            b.setAttribute(header, kAXSizeAttribute as String, axSize(200, 40))
+        }
+        b.setChildren(f.window, children + [content])
+        b.setRole(content, kAXGroupRole as String)
+        b.setAttribute(content, kAXDescriptionAttribute as String, "Tracks contents")
+        b.setChildren(content, [region])
+        b.setRole(region, kAXLayoutItemRole as String)
+        b.setAttribute(region, kAXDescriptionAttribute as String, "Visible MIDI Region")
+        b.setAttribute(region, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, MIDI region.")
+        b.setAttribute(region, kAXPositionAttribute as String, axPoint(240, 108))
+        b.setAttribute(region, kAXSizeAttribute as String, axSize(320, 24))
+        b.setAttribute(region, kAXSelectedAttribute as String, true)
+        fixture.selectedRegion = region
+        let priorTracks = f.headers.map { AXValueExtractors.extractSelectedState($0, runtime: fixture.runtime.ax) }
+        let context = OperationTraceContext(menuRoute: "mixer.set_input_bus_verified")
+        let result = await OperationTraceContext.$current.withValue(context) {
+            await fixture.write(1, expected: 1)
+        }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(body["error"] as? String == "stale_snapshot")
+        #expect(fixture.inputOpens == 1)
+        #expect(fixture.leafPresses.isEmpty)
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        #expect(!attempted)
+        let finalTracks = f.headers.map { AXValueExtractors.extractSelectedState($0, runtime: fixture.runtime.ax) }
+        #expect(finalTracks == priorTracks)
+        let selected = try #require(AXValueExtractors.extractSelectedState(region, runtime: fixture.runtime.ax))
+        #expect(selected)
+        let restored = try #require(body["region_selection_restored"] as? Bool)
+        #expect(restored)
+    }
+
     @Test("Replacement and actual current input must agree before a write", arguments: [false, true])
     func refusesMissingReplacementOrStaleBefore(_ stale: Bool) async throws {
         let f = try Fixture()
@@ -267,6 +537,27 @@ struct Issue291InputAssignmentTests {
         #expect(f.open == nil)
         #expect(body["popup_menu_state"] as? String == "closed" || body["popup_menu_state"] as? String == "dismissed")
     }
+    /// 13.0.1, 12-29: the change was made and its menu was gone, but one read during the redraw failed and the answer was State B.
+    @Test(arguments: [1, 2, 3])
+    func aFailedReadAfterTheChoiceIsNoOpenMenu(_ failures: Int) async throws {
+        let f = try Fixture(); f.failedReadsAfterChoice = failures
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(f.failedReadsAfterChoice == 0)
+        #expect(f.leafPresses == [1])
+        #expect(body["state"] as? String == "A", "\(body)")
+        #expect(body["popup_menu_state"] as? String == "closed")
+    }
+    @Test(arguments: ["changed_mark", "disabled_leaf", "unread_enabled", "missing_mark"])
+    func finalInputChoiceStillRequiresExpectedMarkAndEnabledLeaf(_ fault: String) async throws {
+        let f = try Fixture()
+        f.lateFault = fault
+        let body = try #require(sharedJSONObject(await f.write(1).message))
+        #expect(f.lateFaultObserved)
+        #expect(body["state"] as? String == "C")
+        #expect(f.leafPresses.isEmpty)
+        #expect(f.open == nil)
+    }
+
     @Test("Late destination, source, project and foreground changes cannot press a leaf",
           arguments: ["detached_leaf", "source_changed", "wrong_project", "foreground_lost"])
     func rejectsLateCustodyChange(_ fault: String) async throws {

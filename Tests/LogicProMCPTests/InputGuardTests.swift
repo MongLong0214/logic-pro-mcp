@@ -347,7 +347,7 @@ struct InputGuardTests {
         #expect(importing.contains("open-panel"))
         #expect(importing.contains("OKButton"))
         let sources: [(String, Int)] = [
-            (importing, 3), (PanelKey.confirm.script(to: "Save"), 1), (PanelKey.goToFolder.script(to: "Save"), 1),
+            (importing, 3), (PanelKey.confirm.script(to: "Save"), 1),
             (AccessibilityChannel.gotoPositionViaDialogAppleScript(bar: 5), 5),
             (AccessibilityChannel.cycleRangeLocatorScript(startPos: "1.1.1.1", endPos: "2.1.1.1"), 4),
         ]

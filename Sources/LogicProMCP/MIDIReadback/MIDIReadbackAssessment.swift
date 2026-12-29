@@ -10,10 +10,6 @@ import Foundation
 // initializer is fileprivate to THIS file, and `assessReadback` is its ONLY mint
 // site. No other production file can construct completeness; Codable can never
 // rehydrate it (see `CompletenessVerdict`'s decoder in MIDINoteReadback.swift).
-// Because the live-only proofs (timing, header identity, harvest exhaustion,
-// observed region, count semantics) have no production-constructible "proven"
-// case, a release build cannot satisfy the predicate at all, so it emits no
-// complete snapshot, so no false-complete readback can ship.
 
 /// Closed set of reasons a readback is not complete — one per predicate, so each
 /// fail-closed branch is individually testable.
@@ -209,14 +205,15 @@ private func evaluate(_ e: EventListReadbackEvidence) -> AssessmentOutcome {
     guard let roles = e.columnBinding.headerRoles, let calibration = e.calibration else {
         return .incomplete(.columnUnresolved)
     }
-    // The calibration triple must be mutually distinct so each value can pin a
-    // different column; equal values would let one column satisfy two roles.
-    guard calibration.pitch != calibration.velocity,
+    // Pitch uses AXValue and velocity uses AXValueDescription. Equal numbers
+    // are safe only if each attribute uniquely identifies its own bound column.
+    let unique = columnsUniquelyResolve(roles: roles, calibration: calibration, rows: Array(e.harvest.passA.values))
+    guard calibration.pitch != calibration.velocity || unique,
           Int64(exactly: calibration.pitch) != calibration.startTickValue,
           Int64(exactly: calibration.velocity) != calibration.startTickValue else {
         return .incomplete(.calibrationNotDistinct)
     }
-    guard columnsUniquelyResolve(roles: roles, calibration: calibration, harvest: e.harvest) else {
+    guard unique else {
         return .incomplete(.columnUnresolved)
     }
 
@@ -314,7 +311,7 @@ private func fieldColumnsPresentAndDistinct(_ roles: [ColumnRole: AXColumnID]) -
 private func columnsUniquelyResolve(
     roles: [ColumnRole: AXColumnID],
     calibration: CalibrationTriple,
-    harvest: RowHarvest
+    rows: [RawEventRow]
 ) -> Bool {
     // Every note field must be bound to a DISTINCT column (no role may alias
     // another — e.g. length aliased to position would yield systematically wrong
@@ -326,7 +323,7 @@ private func columnsUniquelyResolve(
     // Each calibration value must resolve to exactly one column across the rows.
     func uniqueColumn(matching: (RawCell) -> Bool) -> AXColumnID? {
         var found: Set<AXColumnID> = []
-        for row in harvest.passA.values {
+        for row in rows {
             for (col, cell) in row where matching(cell) {
                 found.insert(col)
             }
@@ -415,7 +412,7 @@ private func exactIntInRange(_ raw: Double, _ range: ClosedRange<Int>) -> Int? {
     return range.contains(value) ? value : nil
 }
 
-private extension EventTimeConversion {
+extension EventTimeConversion {
     func ticks(_ cell: RawCell, position: Bool) -> Int64? {
         switch self {
         case let .fixedMeter(beats, divisions, ticks):
@@ -432,6 +429,7 @@ private extension EventTimeConversion {
                 total = sum
             }
             return total
+        case .emptyRegion: return nil
         case .tickContributions:
             return syntheticTicks(cell)
         }
@@ -483,5 +481,108 @@ private extension ColumnBinding {
     var headerRoles: [ColumnRole: AXColumnID]? {
         if case let .headerIdentity(proof) = self { return proof.roles }
         return nil
+    }
+}
+
+/// A saved placement supplies the origin, never the returned events. Validate
+/// the display grid against every occurrence, including identical overlaps.
+/// Restrict this conversion to a single, explicit 4/4 meter.
+struct SavedEventTiming: Sendable {
+    static let roles: [ColumnRole: AXColumnID] = [
+        .position: .init(id: AXLocalePolicy.eventListColumnPosition.canonical),
+        .length: .init(id: AXLocalePolicy.eventListColumnLengthInfo.canonical),
+        .pitch: .init(id: AXLocalePolicy.eventListColumnNumber.canonical),
+        .velocity: .init(id: AXLocalePolicy.eventListColumnValue.canonical),
+        .channel: .init(id: AXLocalePolicy.eventListColumnChannel.canonical)
+    ]
+    let divisions: Int64?
+    let calibration: CalibrationTriple?
+    var conversion: EventTimeConversion {
+        guard let divisions else { return .emptyRegion }
+        return .fixedMeter(beats: 4, divisions: divisions, ticks: Int64(LogicProjectData.Regions.ppq) / divisions)
+    }
+
+    static func eventCountMatches(_ text: String, total: Int, locale: String) -> Bool {
+        let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = value.prefix { ($0.isASCII && $0.isNumber) || $0 == "," }
+        guard !digits.isEmpty, parseCount(value) == total else { return false }
+        let unit = value.dropFirst(digits.count)
+        guard let suffix = AXLocalePolicy.eventCountSuffix(locale: locale, total: total) else { return false }
+        return unit == suffix
+    }
+
+    // L and M describe editing flags. Their absence is reported separately
+    // and must never stand for an unset flag or a missing note field.
+    static let flagColumns = [AXLocalePolicy.eventListColumnL.canonical, AXLocalePolicy.eventListColumnM.canonical]
+    private static let noteColumns = Set(roles.values.map(\.id)).union([AXLocalePolicy.eventListColumnStatus.canonical])
+
+    static func hasNoteColumns(_ keys: Set<String>) -> Bool {
+        keys.subtracting(flagColumns) == noteColumns
+    }
+
+    static func canCalibrate(_ rows: [RawEventRow], index: Int, after: MIDINoteEvent) -> Bool {
+        guard rows.indices.contains(index), let pitch = roles[.pitch], let velocity = roles[.velocity] else { return false }
+        var projected = rows
+        projected[index][pitch] = RawCell(sliderValue: Double(after.pitch))
+        projected[index][velocity] = RawCell(valueDescription: String(after.velocity))
+        guard let triple = calibrationForRows(projected) else { return false }
+        return columnsUniquelyResolve(roles: roles, calibration: triple, rows: projected)
+    }
+
+    private static func calibrationForRows(_ rows: [RawEventRow]) -> CalibrationTriple? {
+        let lengthBars = Set(rows.compactMap { $0[.init(id: AXLocalePolicy.eventListColumnLengthInfo.canonical)]?.displayedGroup?.first })
+        var calibration: CalibrationTriple?
+        for row in rows {
+            guard let bar = row[.init(id: AXLocalePolicy.eventListColumnPosition.canonical)]?.displayedGroup?.first,
+                  let pitch = row[.init(id: AXLocalePolicy.eventListColumnNumber.canonical)]?.sliderValue,
+                  let velocity = row[.init(id: AXLocalePolicy.eventListColumnValue.canonical)]?.valueDescription.flatMap(Double.init),
+                  pitch > 16, Int64(exactly: pitch) != bar,
+                  Int64(exactly: velocity) != bar, !lengthBars.contains(bar) else { continue }
+            calibration = .init(pitch: pitch, velocity: velocity, startTickValue: bar)
+            if pitch != velocity { break }
+        }
+        return calibration
+    }
+
+    static func resolve(_ rows: [RawEventRow], notes: [LogicProjectData.Note], origin: Int64,
+                        locale: String) -> Self? {
+        let ppq = LogicProjectData.Regions.ppq
+        guard origin >= 0,
+              let noteStatus = AXLocalePolicy.eventListNoteStatus(locale: locale),
+              rows.allSatisfy({ row in
+                  hasNoteColumns(Set(row.keys.map(\.id))) && row[.init(id: AXLocalePolicy.eventListColumnStatus.canonical)]?.valueDescription
+                      == noteStatus
+              }) else { return nil }
+        if rows.isEmpty {
+            return notes.isEmpty ? Self(divisions: nil, calibration: nil) : nil
+        }
+        let saved = notes.compactMap { note -> MIDINoteEvent? in
+            guard note.tick >= LogicProjectData.Regions.barOne, note.length >= 0,
+                  note.velocity == 0 || note.length > 0,
+                  (0...127).contains(note.pitch), (0...127).contains(note.velocity),
+                  (1...16).contains(note.channel) else { return nil }
+            return .init(pitch: UInt8(note.pitch), startTicks: Int64(note.tick - LogicProjectData.Regions.barOne),
+                         durationTicks: Int64(note.length), velocity: UInt8(note.velocity), channel: UInt8(note.channel))
+        }
+        guard saved.count == notes.count else { return nil }
+        let ordered = comparisonNotes(saved, ppq: ppq)
+        guard ordered.count == rows.count else { return nil }
+        let calibration = Self.calibrationForRows(rows)
+        guard let calibration else { return nil }
+        var match: Self?
+        for divisor in 1...ppq where ppq.isMultiple(of: divisor) {
+            guard !Task.isCancelled else { return nil }
+            let candidate = Self(divisions: Int64(divisor), calibration: calibration)
+            var parsed = [MIDINoteEvent]()
+            for row in rows {
+                guard let note = parseNote(row: row, roles: roles, regionStartTick: origin,
+                                           conversion: candidate.conversion) else { break }
+                parsed.append(note)
+            }
+            guard parsed.count == rows.count, comparisonNotes(parsed, ppq: ppq) == ordered else { continue }
+            guard match == nil else { return nil }
+            match = candidate
+        }
+        return match
     }
 }

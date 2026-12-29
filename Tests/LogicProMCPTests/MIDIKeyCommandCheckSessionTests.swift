@@ -9,7 +9,9 @@ import Testing
         var optionKPosts = 0
         var typed: [String] = []
         var postedUnits = 0
+        var failedTitles = 0
         var closePresses = 0
+        var learnPresses = 0
         var searchWrites = 0
         var ownsGate = true
         var frontmost = true
@@ -29,9 +31,11 @@ import Testing
         frontmost: Bool = true,
         loseFocusDuringTyping: Bool = false,
         armedLearn: Bool = false,
+        expireOnArm: Bool = false,
         closeSucceeds: Bool = true,
         loseOwnershipAfterTyping: Bool = false,
         titleReadFails: Bool = false,
+        unreadableAfterOpen: Int = 0,
         titleIsMalformed: Bool = false,
         windowAppearsDuringActivation: Bool = false,
         ambiguousWindowsAfterPost: Bool = false,
@@ -119,9 +123,10 @@ import Testing
             attributeValueResultHandler: { element, attribute in
                 if replaceAfterFirstReading, CFEqual(element, assignment),
                    attribute == (kAXValueAttribute as String) { replaceWindow() }
-                guard titleReadFails,
-                      CFEqual(element, window),
-                      attribute == (kAXTitleAttribute as String) else { return nil }
+                guard CFEqual(element, window), attribute == (kAXTitleAttribute as String),
+                      titleReadFails || (probe.optionKPosts > 0 && probe.failedTitles < unreadableAfterOpen)
+                else { return nil }
+                probe.failedTitles += 1
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             },
             setAttributeHandler: { element, attribute, value in
@@ -136,6 +141,12 @@ import Testing
                 return true
             },
             performActionHandler: { element, action in
+                if expireOnArm, CFEqual(element, builder.element(22)), action == (kAXPressAction as String) {
+                    probe.learnPresses += 1
+                    builder.setAttribute(element, kAXValueAttribute as String, probe.learnPresses == 1 ? 1 : 0)
+                    builder.setAttribute(builder.element(20), kAXSelectedRowsAttribute as String, [AXUIElement]())
+                    return true
+                }
                 guard CFEqual(element, close), action == (kAXPressAction as String) else { return true }
                 probe.closePresses += 1
                 if closeLeavesWindowWithDifferentTitle {
@@ -185,7 +196,7 @@ import Testing
                 probe.typed.append(text)
                 if echoQuery { builder.setAttribute(command, kAXValueAttribute as String, text + rowSuffix) }
                 builder.setAttribute(search, kAXValueAttribute as String, text)
-                if armedLearn {
+                if armedLearn || expireOnArm {
                     let outline = builder.element(20), row = builder.element(21), learn = builder.element(22)
                     let nameCell = builder.element(23), valueCell = builder.element(24), group = builder.element(25)
                     builder.setRole(outline, kAXOutlineRole as String)
@@ -198,7 +209,7 @@ import Testing
                     builder.setRole(learn, kAXCheckBoxRole as String)
                     builder.setAttribute(learn, kAXTitleAttribute as String, "Learn New Assignment")
                     builder.setAttribute(learn, kAXEnabledAttribute as String, true)
-                    builder.setAttribute(learn, kAXValueAttribute as String, 1)
+                    builder.setAttribute(learn, kAXValueAttribute as String, armedLearn ? 1 : 0)
                     builder.setAttribute(outline, kAXSelectedRowsAttribute as String, [row])
                     builder.setRole(nameCell, kAXCellRole as String)
                     builder.setRole(valueCell, kAXCellRole as String)
@@ -215,7 +226,7 @@ import Testing
                 return true
             },
             sleep: { _ in },
-            isCancelled: { false },
+            isCancelled: { expireOnArm && probe.learnPresses > 0 },
             ownsGate: { probe.ownsGate },
             uiLocale: { uiLocale },
             ax: ax,
@@ -312,6 +323,22 @@ import Testing
         #expect(fixture.probe.optionKPosts == 1)
         #expect(fixture.probe.typed == ["Toggle Metronome Click"])
         #expect(fixture.probe.closePresses == 1)
+    }
+
+    @Test(arguments: [1, 100])
+    func openingWaitsForReadableIdentityWithoutReposting(failures: Int) throws {
+        let fixture = fixture(unreadableAfterOpen: failures)
+        let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+        let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: fixture.runtime)
+        #expect(fixture.probe.optionKPosts == 1)
+        if failures == 1 {
+            #expect(outcome == .inspected([.matchingLabelUnverifiedSource]))
+            #expect(fixture.probe.closePresses == 1)
+        } else {
+            #expect(outcome == .failed(stage: "key_commands_window_unreadable_title", cleanupConfirmed: false))
+            #expect(fixture.probe.searchWrites == 0)
+            #expect(fixture.probe.closePresses == 0)
+        }
     }
 
     @Test func preExistingKeyCommandsWindowIsNeverFilteredOrClosed() throws {
@@ -438,6 +465,17 @@ import Testing
         let outcome = MIDIKeyCommandCheckSession.inspect(entries: [entry], runtime: f.runtime)
         #expect(outcome == .failed(stage: "search_type", cleanupConfirmed: true))
         #expect(f.probe.postedUnits == 1)
+    }
+
+    @Test func expiredLearnDisarmsAndClosesItsOwnWindowWithoutSending() async throws {
+        let f = fixture(expireOnArm: true, matchingAssignment: "")
+        let entry = try #require(MIDIKeyCommandBindingCatalog.entries.first)
+        let outcome = await MIDIKeyCommandCheckSession.learn(entry: entry, runtime: f.runtime) { _, _ in
+            Issue.record("Expired setup sent MIDI")
+        }
+        #expect(outcome == .failed(stage: "ownership_lost", cleanupConfirmed: true, writeAttempted: true))
+        #expect(f.probe.learnPresses == 2)
+        #expect(f.probe.closePresses == 1)
     }
 
     @Test func alreadyArmedLearnLeavesTheWindowOpen() async throws {

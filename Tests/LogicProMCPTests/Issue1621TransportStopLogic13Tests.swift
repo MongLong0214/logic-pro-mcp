@@ -258,7 +258,10 @@ struct Issue1621TransportStopLogic13Tests {
         var states: [TransportState]
         var executed: [String] = []
 
-        init(id: ChannelID, states: [TransportState] = []) {
+        let onRead: @Sendable (TransportState) async -> Void
+        init(id: ChannelID, states: [TransportState] = [],
+             onRead: @escaping @Sendable (TransportState) async -> Void = { _ in }) {
+            self.onRead = onRead
             self.id = id
             self.states = states
         }
@@ -271,6 +274,7 @@ struct Issue1621TransportStopLogic13Tests {
             switch operation {
             case "transport.get_state":
                 guard !states.isEmpty else { return .error("no more readings") }
+                await onRead(states[0])
                 let encoder = JSONEncoder()
                 encoder.dateEncodingStrategy = .iso8601
                 return .success(String(decoding: try! encoder.encode(states.removeFirst()), as: UTF8.self))
@@ -282,6 +286,52 @@ struct Issue1621TransportStopLogic13Tests {
         }
 
         func healthCheck() async -> ChannelHealth { .healthy(detail: "fake") }
+    }
+
+    @Test("A concurrent poll on every observation cannot suppress or repeat Stop")
+    func stopDuringResourcePolling() async throws {
+        let cache = StateCache(), router = ChannelRouter()
+        let playing = TransportState(isPlaying: true, position: "1.1.1.1", lastUpdated: Date())
+        let stopped = TransportState(isPlaying: false, position: "1.1.1.1", lastUpdated: Date())
+        let channel = Readings(id: .accessibility, states: [playing, playing, stopped, stopped],
+            onRead: { await cache.updateTransport($0) })
+        await router.register(channel)
+        let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router,
+            cache: cache, sleep: { _ in })
+        let calls = await channel.executed
+        #expect(calls.filter { $0 == "transport.stop" }.count == 1)
+        #expect(calls.filter { $0 == "transport.get_state" }.count == 4)
+        let envelope = try #require(issue1621Object(sharedToolText(result)))
+        #expect(envelope["state"] as? String == "A")
+    }
+
+    @Test("An unread Play or Record must not send a blind MCU Stop", arguments: [16_213, 16_214])
+    func unreadStopCannotFallThrough(_ checkbox: Int) async {
+        let bar = Logic13Bar(playing: false)
+        bar.builder.setAttribute(bar.builder.element(checkbox), "AXValue", NSNumber(value: 2))
+        let router = await bar.router()
+        let mcu = MockChannel(id: .mcu)
+        await router.register(mcu)
+        _ = await TransportDispatcher.handle(command: "stop", params: [:], router: router,
+            cache: StateCache(), sleep: { _ in })
+        #expect(bar.stopPresses == 0)
+        #expect(bar.goToBeginnings == 0)
+        #expect(await mcu.executedOps.isEmpty)
+    }
+
+    @Test("Stop distinguishes an unread pre-read from a changed project", arguments: [false, true])
+    func stopProjectBoundary(_ changed: Bool) async throws {
+        let cache = StateCache(), router = ChannelRouter()
+        let playing = TransportState(isPlaying: true, position: "1.1.1.1", lastUpdated: Date())
+        let channel = Readings(id: .accessibility, states: changed ? [playing] : [],
+            onRead: { _ in await cache.advanceProjectEpoch() })
+        await router.register(channel)
+        let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router,
+            cache: cache, sleep: { _ in })
+        let calls = await channel.executed
+        #expect(calls.filter { $0 == "transport.stop" }.count == (changed ? 0 : 1))
+        let envelope = try #require(issue1621Object(sharedToolText(result)))
+        if !changed { #expect(envelope["unread"] as? [String] == ["transport_pre_read_unavailable"]) }
     }
 
     @Test("Beats display with the tempo unreadable refuses pause with zero writes and names the display mode")

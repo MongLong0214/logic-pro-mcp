@@ -2529,11 +2529,19 @@ private final class Presses: @unchecked Sendable {
     var elements: [AXUIElement] { lock.withLock { all } }
 }
 
+/// Logic's text for a tempo; a French one has a decimal comma.
+private func tempoText(_ tempo: Double, french: Bool) -> String {
+    let text = String(format: "%.4f", tempo)
+    return french ? text.replacingOccurrences(of: ".", with: ",") : text
+}
+
 /// A control bar with a tempo slider, and the Tempo List with these events; none leaves the list out.
+/// A French list has a decimal comma and a nonbreaking space in the digit names, as read on Logic 13.0.
 private func makeTempoSliderFixture(
     builder: FakeAXRuntimeBuilder,
     tempoValue: Double,
-    events: [Double]? = nil
+    events: [Double]? = nil,
+    french: Bool = false
 ) -> (app: AXUIElement, slider: AXUIElement) {
     let app = builder.element(7100)
     let window = builder.element(7101)
@@ -2568,10 +2576,10 @@ private func makeTempoSliderFixture(
     }
     let group = kAXGroupRole as String, cell = kAXCellRole as String
     let rows = events.enumerated().map { index, tempo in
-        let digits = (0..<String(format: "%.4f", tempo).count - 1).map { made(kAXSliderRole as String, "Segment \($0)") }
+        let digits = (0..<String(format: "%.4f", tempo).count - 1).map { made(kAXSliderRole as String, "Segment\(french ? "\u{00A0}" : " ")\($0)") }
         let shown = builder.element(7_290 + index)
         builder.setRole(shown, group)
-        builder.setAttribute(shown, kAXDescriptionAttribute as String, String(format: "%.4f", tempo))
+        builder.setAttribute(shown, kAXDescriptionAttribute as String, tempoText(tempo, french: french))
         builder.setChildren(shown, digits)
         return made(kAXRowRole as String, nil, [
             made(cell, nil, [made(group, "\(index + 1) 1 1 1 ")]),
@@ -2583,6 +2591,9 @@ private func makeTempoSliderFixture(
     builder.setAttribute(table, kAXRowsAttribute as String, rows)
     let count = made(kAXStaticTextRole as String, "항목 수")
     builder.setAttribute(count, kAXValueAttribute as String, "\(events.count)개의 이벤트")
+    // Rebuilt digit sliders reuse 7_400 onward. Keep the persistent header in the table's allocation.
+    let header = made(group, nil, ["위치", "템포", "SMPTE 위치"].map { made(kAXButtonRole as String, $0) })
+    builder.setAttribute(table, kAXHeaderAttribute as String, header)
     builder.setChildren(window, [controlBar, table, count])
     return (app, tempoSlider)
 }
@@ -3421,6 +3432,32 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     }.count == confirmCount)
 }
 
+@Test func exclusiveHeaderWithoutMixerRequiresCompleteSelection() {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(600), window = builder.element(601), rail = builder.element(602)
+    let first = builder.element(603), second = builder.element(604)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    builder.setRole(window, kAXWindowRole as String)
+    builder.setAttribute(window, kAXTitleAttribute as String, "Session - Tracks")
+    builder.setChildren(window, [rail])
+    builder.setRole(rail, kAXListRole as String)
+    builder.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+    builder.setChildren(rail, [first, second])
+    for header in [first, second] {
+        builder.setRole(header, kAXLayoutItemRole as String)
+        builder.setChildren(header, [])
+    }
+    builder.setAttribute(first, kAXSelectedAttribute as String, true)
+    let runtime = builder.makeLogicRuntime(appElement: app)
+    #expect(!ControlSelection.mixerTargets(0, runtime: runtime, allowAbsent: true))
+    builder.setAttribute(second, kAXSelectedAttribute as String, true)
+    #expect(!ControlSelection.mixerTargets(0, runtime: runtime, allowAbsent: true))
+    builder.setAttribute(second, kAXSelectedAttribute as String, false)
+    #expect(ControlSelection.mixerTargets(0, runtime: runtime, allowAbsent: true))
+    #expect(!ControlSelection.mixerTargets(0, runtime: runtime))
+    #expect(!ControlSelection.mixerTargets(1, runtime: runtime, allowAbsent: true))
+}
+
 @Test func testAccessibilityChannelAXBackedTrackSelectVerifiesReadbackWhenSelectionMetadataExists() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(600)
@@ -3737,7 +3774,7 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     #expect(mouseRecorder.unicodeEvents.isEmpty)
 }
 
-@Test func testAccessibilityChannelAXBackedTrackSelectFailsWhenVerifiedSelectionSettlesElsewhere() async {
+@Test func testAccessibilityChannelAXBackedTrackSelectFailsWhenVerifiedSelectionSettlesElsewhere() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(610)
     let window = builder.element(611)
@@ -3762,19 +3799,14 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
 
     let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app)
     let selectResult = await channel.execute(operation: "track.select", params: ["index": "1"])
-    // v3.1.0 (Ralph-2 / P2-2) — Honest Contract: mismatch-after-retry is
-    // State B with `readback_mismatch`, not `retry_exhausted`. The envelope
-    // stays success:true so clients branch on `verified`; `readback_mismatch`
-    // tells the caller that a different index was observed (vs.
-    // `retry_exhausted` which would mean read-back metadata never appeared).
-    // `observed` carries the index Logic actually committed.
-    #expect(selectResult.isSuccess)
-    let obj = try! JSONSerialization.jsonObject(
-        with: Data(selectResult.message.utf8), options: []
-    ) as! [String: Any]
-    #expect((obj["success"] as? Bool)!)
-    #expect(!((obj["verified"] as? Bool)!))
-    #expect(obj["reason"] as? String == "readback_mismatch")
+    // A different exclusive selection proves failure. Missing readback would be retry_exhausted.
+    #expect(!selectResult.isSuccess)
+    let obj = decodeAccessibilityJSON(selectResult.message)
+    #expect(!(try #require(obj["success"] as? Bool)))
+    #expect(obj["state"] as? String == "C")
+    #expect(obj["error"] as? String == "readback_mismatch")
+    #expect(obj["verified"] == nil)
+    #expect(obj["selected"] == nil)
     #expect(obj["requested"] as? Int == 1)
     #expect(obj["observed"] as? Int == 0)
 }
@@ -4923,11 +4955,12 @@ func testSetTempoRefusesSeveralTempoEvents(tempo: String) async {
 }
 
 /// A tempo below 100 has fewer digits in the Tempo List; the tenths are counted from the right.
-@Test("tenths are found whatever the number of whole digits", arguments: [(120.0, 4), (97.0, 3), (8.0, 2)])
-func testSetTempoFindsTheTenths(start: Double, digit: Int) async {
+@Test("tenths are found whatever the number of whole digits", arguments: [(120.0, 4), (97.0, 3), (8.0, 2)], [false, true])
+func testSetTempoFindsTheTenths(tempo: (start: Double, digit: Int), french: Bool) async {
+    let (start, digit) = tempo
     let builder = FakeAXRuntimeBuilder()
     let presses = Presses()
-    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: start)
+    let fixture = makeTempoSliderFixture(builder: builder, tempoValue: start, french: french)
     let shown = builder.element(7_290)
     let tenths = builder.makeAXRuntime().children(shown)[digit]
     let channel = makeAXBackedAccessibilityChannel(
@@ -4938,7 +4971,7 @@ func testSetTempoFindsTheTenths(start: Double, digit: Int) async {
             guard element == tenths, action == kAXIncrementAction as String,
                   let now = builder.attributeValue(fixture.slider, kAXValueAttribute as String) as? Double else { return true }
             builder.setAttribute(fixture.slider, kAXValueAttribute as String, NSNumber(value: now + 0.1))
-            builder.setAttribute(shown, kAXDescriptionAttribute as String, String(format: "%.4f", now + 0.1))
+            builder.setAttribute(shown, kAXDescriptionAttribute as String, tempoText(now + 0.1, french: french))
             return true
         })
     )

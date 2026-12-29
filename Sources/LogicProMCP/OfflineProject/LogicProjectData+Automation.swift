@@ -13,7 +13,9 @@ import Foundation
 /// lane), 0x51 to 0x5F a parameter of insert 1 to 15 (value u32 at +8 over 2^31, parameter +12).
 extension LogicProjectData {
     enum AutomationFormat {
-        static let objectAfterName = 204, valueByteAt = 11, numberAt = 12, selectedAt = 15
+        static let objectAfterName = 204, numberAt = 12, kindAt = 15
+        static let node: UInt8 = 0xa1, generated: UInt8 = 0x40
+        static let faderUnit = Double(1 << 24)
         static let volume = 7, pan = 10, mute = 9, solo = 3
         static let flag = 0x4000
         static let valueUnit = Double(1 << 31), faderMax = 127.0
@@ -33,7 +35,51 @@ extension LogicProjectData {
     struct LanePoint: Equatable {
         let position: Int
         let value: Double
+        var kind: UInt8 = 0
         var tick: Int { position >> 16 }
+        var generated: Bool { kind == AutomationFormat.generated }
+        var node: Bool { kind == AutomationFormat.node }
+    }
+
+    // LB-193: the event word is fixed point, including the low 24 bits of a fader.
+    static func lineEvents(_ id: LaneID, _ a: LanePoint, _ b: LanePoint) throws -> [LanePoint] {
+        let stride = 15 * AutomationFormat.tickUnit
+        let length = b.position - a.position
+        guard length > 0 else { throw Failure.outOfRange("two points at tick \(a.tick); one position holds one point") }
+        guard length / stride <= 1_000_000 else { throw Failure.outOfRange("automation line exceeds one million events") }
+        let unit: Double
+        switch id {
+        case .fader: unit = AutomationFormat.faderUnit
+        case .parameter: unit = AutomationFormat.valueUnit
+        }
+        let start = min(Int((a.value * unit).rounded()), Int(Int32.max))
+        let end = min(Int((b.value * unit).rounded()), Int(Int32.max))
+        var result = [LanePoint(position: a.position, value: a.value, kind: AutomationFormat.node)]
+        for offset in Swift.stride(from: stride, to: length, by: stride) {
+            // Logic truncates the signed delta toward zero, not the resulting word.
+            let delta = length.dividingFullWidth((end - start).multipliedFullWidth(by: offset)).quotient
+            let value = Double(start + delta) / unit
+            result.append(.init(position: a.position + offset, value: value, kind: AutomationFormat.generated))
+        }
+        result.append(.init(position: b.position, value: b.value, kind: AutomationFormat.node))
+        return result
+    }
+
+    /// Only hide samples that can be reconstructed from the two advertised nodes.
+    static func verifiedLines(_ id: LaneID, _ points: [LanePoint]) -> Bool {
+        var left: Int?
+        for i in points.indices where !points[i].generated {
+            if let a = left {
+                if points[a].node && points[i].node {
+                    let length = points[i].position - points[a].position
+                    guard length > 0, (length - 1) / (15 * AutomationFormat.tickUnit) == i - a - 1,
+                          let line = try? lineEvents(id, points[a], points[i]),
+                          points[a...i].elementsEqual(line) else { return false }
+                } else if i != a + 1 { return false }
+            } else if i != 0 { return false }
+            left = i
+        }
+        return points.last?.generated != true
     }
 
     struct AutomationHome {
@@ -58,10 +104,10 @@ extension LogicProjectData {
     static func lanePoint(_ head: [UInt8], _ id: LaneID) -> LanePoint {
         let value: Double
         switch id {
-        case .fader: value = Double(head[AutomationFormat.valueByteAt])
+        case .fader: value = Double(u32(head, 8)) / AutomationFormat.faderUnit
         case .parameter: value = Double(u32(head, 8)) / AutomationFormat.valueUnit
         }
-        return LanePoint(position: u32(head, 4) << 16 | u16(head, 2), value: value)
+        return LanePoint(position: u32(head, 4) << 16 | u16(head, 2), value: value, kind: head[AutomationFormat.kindAt])
     }
 
     static func laneLine(_ id: LaneID, _ p: LanePoint) throws -> EventLines {
@@ -74,7 +120,7 @@ extension LogicProjectData {
         case let .fader(n, relative):
             (type, number) = (OfflinePlugins.faderPoint | (relative ? OfflinePlugins.relative : 0), n)
             guard (0...AutomationFormat.faderMax).contains(p.value) else { throw Failure.outOfRange("an automation value is 0 to 127 in Logic's own steps, not \(p.value)") }
-            head[AutomationFormat.valueByteAt] = UInt8(p.value.rounded())
+            put32(&head, 8, Int((p.value * AutomationFormat.faderUnit).rounded()))
         case let .parameter(slot, index):
             (type, number) = (OfflinePlugins.faderPoint + slot, index)
             guard (0...1).contains(p.value) else { throw Failure.outOfRange("a plug-in parameter point is 0 to 1, not \(p.value)") }
@@ -82,6 +128,7 @@ extension LogicProjectData {
         }
         head[0] = UInt8(type & 0xFF); head[1] = UInt8(type >> 8)
         head[AutomationFormat.numberAt] = UInt8(number)
+        head[AutomationFormat.kindAt] = p.kind
         return (head, [])
     }
 
@@ -118,6 +165,9 @@ extension LogicProjectData {
         for (a, b) in zip(sorted, sorted.dropFirst()) where a.position == b.position {
             throw Failure.outOfRange("two points at tick \(a.tick); one position holds one point")
         }
+        guard Self.verifiedLines(id, sorted) else {
+            throw Failure.outOfRange("automation samples do not match the line between nodes")
+        }
         let merged = evs.filter { Self.laneID($0.head) != id } + (try sorted.map { try Self.laneLine(id, $0) })
         let ordered = merged.enumerated().sorted { a, b in
             OfflinePlugins.laneOrderLess(a.element.head, b.element.head)
@@ -138,7 +188,14 @@ extension LogicProjectData {
     private func slotPayload(channel: String, position: Int) throws -> [UInt8]? {
         let owner = try self.channel(channel).owner, recs = OfflinePlugins.records(bytes)
         let first = OfflinePlugins.slotIndexBase(recs), base = try OfflinePlugins.propertyKeyBase(recs)
-        return OfflinePlugins.channelSlots(recs, owner, base: base, first: first).first { $0.key - first + 1 == position }?.payload
+        let matches = recs.filter { $0.tagged(OfflinePlugins.ucua) && $0.owner == owner && $0.key - first + 1 == position }
+        guard !matches.isEmpty else { return nil }
+        guard matches.count == 1, let record = matches.first,
+              OfflinePlugins.isPluginSlot(record, base: base, first: first),
+              OfflinePlugins.pluginIdentity(record.payload) != nil else {
+            throw Failure.outOfRange("cannot identify one plug-in in slot \(position) of \(channel)")
+        }
+        return record.payload
     }
 
     func laneTarget(channel: String?, _ id: LaneID) -> LaneTarget {
@@ -274,19 +331,28 @@ extension LogicProjectData {
                 "channel": label as Any? ?? NSNull(), "track": names[home.object] as Any? ?? NSNull(),
                 "target_ref": (home.isTrack ? label.flatMap { refs[$0] } : nil) as Any? ?? NSNull(),
                 "track_object": home.object, "source": home.isTrack ? "track" : "region",
-                "lanes": found.map { id, points -> [String: Any] in
+                "lanes": found.map { id, events -> [String: Any] in
+                    let verified = Self.verifiedLines(id, events)
+                    let points = verified ? events.filter { !$0.generated } : events
                     let t = laneTarget(channel: label, id)
                     var lane: [String: Any] = [
                         "parameter": t.name, "unit": t.scale.unit, "point_count": points.count,
-                        "points": points.map { p -> [String: Any] in
+                        "points": points.enumerated().map { i, p -> [String: Any] in
                             var o: [String: Any] = ["tick": p.tick, "raw": (p.value * 1e6).rounded() / 1e6,
                                                     "bar": (Self.bar(tick: Double(p.position) / Double(AutomationFormat.tickUnit), signatures) * 1e4).rounded() / 1e4]
+                            if verified && p.node && i + 1 < points.count && points[i + 1].node { o["interpolation"] = "line" }
                             if p.position & 0xFFFF != 0 { o["tick_fraction"] = p.position & 0xFFFF }
                             let shown = t.scale.shown(p.value)
                             o["value"] = shown == -.infinity ? "-inf" : (shown * 1e4).rounded() / 1e4
                             return o
                         },
                     ]
+                    if verified, points.count == 3, points[0].kind == 0, points[0].position == Regions.barOne << 16,
+                       points[1].node, points[2].node, var rows = lane["points"] as? [[String: Any]] {
+                        lane["start_point"] = rows.removeFirst()
+                        lane["points"] = rows
+                        lane["point_count"] = rows.count
+                    }
                     if case let .parameter(slot, index) = id { lane["slot"] = slot; lane["parameter_number"] = index }
                     if let plugin = t.plugin { lane["plugin"] = plugin }
                     return lane
@@ -473,9 +539,9 @@ extension OfflinePlugins {
         }
         return triples.compactMap { t in
             let q = recs[t.start].payload
-            guard q.count >= qesmNameAt else { return nil }
-            let n = u16(q, qesmNameAt - 2), at = qesmNameAt + n + (n & 1) + LogicProjectData.AutomationFormat.objectAfterName
-            guard at + 4 <= q.count, !named(q, rootName) else { return nil }
+            guard q.count >= qesmNameAt, !named(q, rootName),
+                  let at = LogicProjectData.sequenceObjectOffset(size: q.count, nameLength: u16(q, qesmNameAt - 2),
+                                                                indexEntry: false) else { return nil }
             let folder = folders.contains(t.slot) || named(q, folderName)
             guard folder || !referenced.contains(t.slot) else { return nil }
             return (t.end, u32(q, at), folder)

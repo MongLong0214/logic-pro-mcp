@@ -12,7 +12,8 @@ extension AudioAnalyzer {
         let integratedUnavailableReason: String?
         let loudnessRangeLu: Double?
         let loudnessRangeUnavailableReason: String?
-        let truePeakDbtp: Double
+        let truePeakDbtp: Double?
+        let truePeakUnavailableReason: String?
         let truePeakOversampling: Int
         let momentaryMaxLufs: Double?
         let shortTermMaxLufs: Double?
@@ -27,6 +28,7 @@ extension AudioAnalyzer {
             case loudnessRangeLu = "loudness_range_lu"
             case loudnessRangeUnavailableReason = "loudness_range_unavailable_reason"
             case truePeakDbtp = "true_peak_dbtp"
+            case truePeakUnavailableReason = "true_peak_unavailable_reason"
             case truePeakOversampling = "true_peak_oversampling"
             case momentaryMaxLufs = "momentary_max_lufs"
             case shortTermMaxLufs = "short_term_max_lufs"
@@ -45,6 +47,7 @@ extension AudioAnalyzer {
             try c.encode(loudnessRangeLu, forKey: .loudnessRangeLu)
             try c.encode(loudnessRangeUnavailableReason, forKey: .loudnessRangeUnavailableReason)
             try c.encode(truePeakDbtp, forKey: .truePeakDbtp)
+            try c.encode(truePeakUnavailableReason, forKey: .truePeakUnavailableReason)
             try c.encode(truePeakOversampling, forKey: .truePeakOversampling)
             try c.encode(momentaryMaxLufs, forKey: .momentaryMaxLufs)
             try c.encode(shortTermMaxLufs, forKey: .shortTermMaxLufs)
@@ -88,11 +91,19 @@ struct LoudnessMeter {
     private let highPass: Coefficients
     private let weights: [Double]
     private let channelCount: Int
-    let hopSize: Int
+    private let rate: Double
     /// Filter state per channel: [shelf z1, shelf z2, highpass z1, highpass z2].
     private var state: [Double]
     private var hopAccumulator = 0.0
-    private var hopFill = 0
+    // Keep only the last 3 s of per-frame prefix sums for the 10 ms maxima and
+    // the exact EOF window. The gates retain their original summation order.
+    private var recent: [Double]
+    private var totalEnergy = 0.0
+    private var framesSeen = 0
+    private var tick = 1
+    private var nextTick: Int
+    private var momentaryPower = 0.0
+    private var shortTermPower = 0.0
     private(set) var hopEnergies: [Double] = []
     /// Set when the loudness is refused or stopped (unsupported sample rate, too long); its fields
     /// are then null with this reason. The peak goes on.
@@ -104,7 +115,7 @@ struct LoudnessMeter {
     static let supportedSampleRates: ClosedRange<Double> = 8_000...768_000
 
     /// A NaN or Inf sample counts as 0, so a file that holds one is never `complete`.
-    private var sawNonFinite = false
+    private(set) var sawNonFinite = false
 
     // True peak
     let oversampling: Int
@@ -127,7 +138,9 @@ struct LoudnessMeter {
         let supported = sampleRate.isFinite && Self.supportedSampleRates.contains(sampleRate)
         let rate = supported ? sampleRate : 48_000
         if !supported { self.unavailableReason = "unsupported_sample_rate" }
-        self.hopSize = max(1, Int((rate * 0.1).rounded()))
+        self.rate = rate
+        self.nextTick = Int((rate / 100).rounded())
+        self.recent = [Double](repeating: 0, count: Int(ceil(rate * 3)) + 2)
         self.shelf = Self.shelfCoefficients(sampleRate: rate)
         self.highPass = Self.highPassCoefficients(sampleRate: rate)
         self.weights = Self.channelWeights(channelCount: channelCount, layout: channelLayout)
@@ -165,7 +178,7 @@ struct LoudnessMeter {
         )
     }
 
-    private static func highPassCoefficients(sampleRate fs: Double) -> Coefficients {
+    static func highPassCoefficients(sampleRate fs: Double) -> Coefficients {
         let f0 = 38.13547087602444
         let q = 0.5003270373238773
         let k = tan(Double.pi * f0 / fs)
@@ -180,17 +193,26 @@ struct LoudnessMeter {
     static func channelWeights(channelCount: Int, layout: AVAudioChannelLayout?) -> [Double] {
         let labels = layout.map(channelLabels) ?? []
         let unusable: Set<AudioChannelLabel> = [kAudioChannelLabel_Unknown, kAudioChannelLabel_Unused]
-        if labels.count == channelCount, unusable.isDisjoint(with: labels) {
+        if labels.contains(where: { !unusable.contains($0) }) {
             // A 5.1 WAV may label its only surround pair as rear: it is then the 110 degree pair.
             // Next to a side pair (7.1) the rear pair is behind 120 degrees and counts 1.0.
-            let hasSidePair = labels.contains(kAudioChannelLabel_LeftSurround)
-                || labels.contains(kAudioChannelLabel_LeftSurroundDirect)
-            return labels.map { label in
+            let hasDirectPair = labels.contains(kAudioChannelLabel_LeftSurroundDirect)
+                || labels.contains(kAudioChannelLabel_RightSurroundDirect)
+            let hasSidePair = hasDirectPair || labels.contains(kAudioChannelLabel_LeftSurround)
+                || labels.contains(kAudioChannelLabel_RightSurround)
+                || labels.contains(kAudioChannelLabel_LeftSideSurround)
+                || labels.contains(kAudioChannelLabel_RightSideSurround)
+            return (0..<channelCount).map { index in
+                guard index < labels.count else { return 1.0 }
+                let label = labels[index]
                 switch label {
-                case kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LFE2:
+                case kAudioChannelLabel_LFEScreen, kAudioChannelLabel_LFE2, kAudioChannelLabel_LFE3:
                     return 0.0
-                case kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround,
-                     kAudioChannelLabel_LeftSurroundDirect, kAudioChannelLabel_RightSurroundDirect:
+                case kAudioChannelLabel_LeftSurround, kAudioChannelLabel_RightSurround:
+                    // A WAVE 7.1 bitmap uses the direct pair for the sides.
+                    return hasDirectPair ? 1.0 : 1.41
+                case kAudioChannelLabel_LeftSurroundDirect, kAudioChannelLabel_RightSurroundDirect,
+                     kAudioChannelLabel_LeftSideSurround, kAudioChannelLabel_RightSideSurround:
                     return 1.41
                 case kAudioChannelLabel_RearSurroundLeft, kAudioChannelLabel_RearSurroundRight:
                     return hasSidePair ? 1.0 : 1.41
@@ -206,7 +228,7 @@ struct LoudnessMeter {
         }
     }
 
-    /// The layout's labels in channel order; a layout given only as a tag is expanded by Core Audio.
+    /// The layout's labels in channel order; a layout given as a tag or bitmap is expanded by Core Audio.
     private static func channelLabels(_ layout: AVAudioChannelLayout) -> [AudioChannelLabel] {
         func labels(_ pointer: UnsafePointer<AudioChannelLayout>) -> [AudioChannelLabel] {
             // mChannelDescriptions is a C trailing array: read it from the raw layout.
@@ -214,19 +236,22 @@ struct LoudnessMeter {
             let first = (UnsafeRawPointer(pointer) + offset).assumingMemoryBound(to: AudioChannelDescription.self)
             return (0..<Int(pointer.pointee.mNumberChannelDescriptions)).map { first[$0].mChannelLabel }
         }
-        var tag = layout.layoutTag
+        let tag = layout.layoutTag
         if tag == kAudioChannelLayoutTag_UseChannelDescriptions { return labels(layout.layout) }
-        let tagSize = UInt32(MemoryLayout.size(ofValue: tag))
+        let bitmap = tag == kAudioChannelLayoutTag_UseChannelBitmap
+        let property = bitmap ? kAudioFormatProperty_ChannelLayoutForBitmap : kAudioFormatProperty_ChannelLayoutForTag
+        var specifier = bitmap ? layout.layout.pointee.mChannelBitmap.rawValue : tag
+        let specifierSize = UInt32(MemoryLayout.size(ofValue: specifier))
         var size: UInt32 = 0
         guard AudioFormatGetPropertyInfo(
-            kAudioFormatProperty_ChannelLayoutForTag, tagSize, &tag, &size
+            property, specifierSize, &specifier, &size
         ) == noErr, size >= UInt32(MemoryLayout<AudioChannelLayout>.size) else { return [] }
         let raw = UnsafeMutableRawPointer.allocate(
             byteCount: Int(size), alignment: MemoryLayout<AudioChannelLayout>.alignment
         )
         defer { raw.deallocate() }
         guard AudioFormatGetProperty(
-            kAudioFormatProperty_ChannelLayoutForTag, tagSize, &tag, &size, raw
+            property, specifierSize, &specifier, &size, raw
         ) == noErr else { return [] }
         return labels(raw.assumingMemoryBound(to: AudioChannelLayout.self))
     }
@@ -270,10 +295,6 @@ struct LoudnessMeter {
         for channel in 0..<channelCount {
             trackPeaks(channel: channel, samples: channelData[channel], frames: frames)
         }
-        if unavailableReason == nil, hopEnergies.count >= maxHops {
-            unavailableReason = "too_long_for_loudness"
-            hopEnergies = []
-        }
         guard unavailableReason == nil else { return }
         let shelf = self.shelf
         let highPass = self.highPass
@@ -295,13 +316,39 @@ struct LoudnessMeter {
                 weighted += weight * y * y
             }
             hopAccumulator += weighted
-            hopFill += 1
-            if hopFill == hopSize {
-                hopEnergies.append(hopAccumulator)
-                hopAccumulator = 0
-                hopFill = 0
+            totalEnergy += weighted
+            framesSeen += 1
+            recent[framesSeen % recent.count] = totalEnergy
+            if framesSeen == nextTick {
+                if tick % 10 == 0 {
+                    guard hopEnergies.count < maxHops else {
+                        unavailableReason = "too_long_for_loudness"
+                        hopEnergies = []
+                        return
+                    }
+                    hopEnergies.append(hopAccumulator)
+                    hopAccumulator = 0
+                }
+                updateMaxima(endTick: tick)
+                tick += 1
+                nextTick = position(tick)
             }
         }
+    }
+
+    private func position(_ ticks: Int) -> Int {
+        Int((Double(ticks) * rate / 100).rounded())
+    }
+
+    private mutating func updateMaxima(endTick: Int?) {
+        func power(_ ticks: Int) -> Double {
+            let start = endTick.map { position($0 - ticks) } ?? (framesSeen - position(ticks))
+            guard start >= 0 else { return 0 }
+            let energy = totalEnergy - recent[start % recent.count]
+            return energy / Double(framesSeen - start)
+        }
+        momentaryPower = max(momentaryPower, power(40))
+        shortTermPower = max(shortTermPower, power(300))
     }
 
     private mutating func trackPeaks(channel: Int, samples: UnsafePointer<Float>, frames: Int) {
@@ -368,10 +415,10 @@ struct LoudnessMeter {
         for (i, e) in hops.enumerated() { prefix[i + 1] = prefix[i] + e }
         func windowEnergies(hopsPerWindow: Int) -> [Double] {
             guard hops.count >= hopsPerWindow else { return [] }
-            let samplesPerWindow = Double(hopsPerWindow * hopSize)
             var out: [Double] = []
             var end = hopsPerWindow
             while end <= hops.count {
+                let samplesPerWindow = Double(position(end * 10) - position((end - hopsPerWindow) * 10))
                 out.append(max(0, prefix[end] - prefix[end - hopsPerWindow]) / samplesPerWindow)
                 end += 1
             }
@@ -416,12 +463,11 @@ struct LoudnessMeter {
             }
         }
 
-        let momentaryMax = blocks.compactMap { Self.lufs($0) }.max()
-        let shortTermMax = shortTerm.compactMap { Self.lufs($0) }.max()
+        if unavailableReason == nil { updateMaxima(endTick: nil) }
+        let momentaryMax = unavailableReason == nil ? Self.lufs(momentaryPower) : nil
+        let shortTermMax = unavailableReason == nil ? Self.lufs(shortTermPower) : nil
         let overallPeak = max(samplePeak, interpolatedPeak)
-        let truePeak = overallPeak > 0
-            ? max(20.0 * log10(Double(overallPeak)), -120.0)
-            : -120.0
+        let truePeak = overallPeak > 0 ? 20.0 * log10(Double(overallPeak)) : nil
 
         func r(_ v: Double?) -> Double? {
             guard let v, v.isFinite else { return nil }
@@ -433,7 +479,8 @@ struct LoudnessMeter {
             integratedUnavailableReason: integratedReason,
             loudnessRangeLu: r(range),
             loudnessRangeUnavailableReason: rangeReason,
-            truePeakDbtp: r(truePeak) ?? -120.0,
+            truePeakDbtp: r(truePeak),
+            truePeakUnavailableReason: truePeak == nil ? "zero_amplitude" : nil,
             truePeakOversampling: oversampling,
             momentaryMaxLufs: r(momentaryMax),
             shortTermMaxLufs: r(shortTermMax),

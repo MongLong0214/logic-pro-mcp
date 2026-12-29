@@ -198,6 +198,31 @@ func testMCUMaterialChangesStillInvalidatePhysicalMixerCapture(kind: String) asy
     #expect(updated.registeredAsDevice)
 }
 
+/// Behind the last track the surface shows the outputs. Their lamps lengthened a polled track list, the
+/// next poll shortened it, and an inspection between the two was refused as a changed session.
+@Test(arguments: [true, false])
+func aLampBehindTheLastTrackAddsNoTrack(_ polled: Bool) async throws {
+    let cache = StateCache()
+    let parser = MCUFeedbackParser(cache: cache)
+    if polled {
+        var tracks = (0..<2).map { TrackState(id: $0, name: "Track \($0)", type: .audio, isSoloed: false) }
+        tracks[1].isSelected = true
+        await cache.updateTracks(tracks)
+    }
+    for note: UInt8 in [0x0C, 0x1C] {  // Solo and Select of strip 4
+        await parser.handle(.noteOn(channel: 0, note: note, velocity: 0x7F))
+        await parser.handle(.noteOff(channel: 0, note: note, velocity: 0))
+    }
+    let tracks = await cache.getTracks()
+    #expect(tracks.count == (polled ? 2 : 5))
+    if polled {
+        #expect(tracks[1].isSelected)
+        await parser.handle(.noteOn(channel: 0, note: 0x08, velocity: 0x7F))
+        let soloed = try #require(await cache.getTracks()[0].isSoloed)
+        #expect(soloed)
+    }
+}
+
 @Test func testFeedbackParserBankOffsetApplied() async throws {
     let cache = StateCache()
     let parser = MCUFeedbackParser(cache: cache)
