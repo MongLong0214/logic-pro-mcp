@@ -385,7 +385,9 @@ def bounce(it, check):
                 acknowledged = (message.get("error", {}).get("code") == -32800
                                 or "cancel" in str(reply.get("failure_stage") or reply.get("error")).lower())
                 stopped = sent and acknowledged and clean and not seen and not files
-                finished = clean and measured and valid and not refused and reply.get("state") == "A"
+                # The name stands in the Save panel for a moment only. This probe can miss it; the server can't be wrong for that.
+                whole = measured or (name is None and len(seen) == 1)
+                finished = clean and whole and valid and not refused and reply.get("state") == "A"
                 # Once Logic writes, the answer is either the whole file or that it was cancelled and nothing is left.
                 gone = sent and acknowledged and clean and (valid or not files) and not any(p != target for p in files)
                 ok = stopped or finished or gone

@@ -1001,7 +1001,7 @@ struct TargetRefResolutionTests {
     }
 
     @Test
-    func testRenameViaIndexDoesNotUpdateCache() async throws {
+    func testVerifiedRenameViaIndexUpdatesCache() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let (_, cache, _) = await boundTrack(index: 2, name: "Bass")
             let (router, _) = await makeRouter()
@@ -1014,7 +1014,8 @@ struct TargetRefResolutionTests {
             let v1 = try #require(result.isError)
             #expect(!v1)
             #expect(echoedTargetRef(result) == nil)
-            #expect((await cache.getTracks())[2].name == "Bass")
+            // A plan read right after the rename used to show the old name.
+            #expect((await cache.getTracks())[2].name == "Sub Bass")
         }
     }
 
