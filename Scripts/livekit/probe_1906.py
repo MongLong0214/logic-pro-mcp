@@ -887,8 +887,11 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
                     owned(self)
                     button, = [b for g in self.ax.children(first_strip(self)) if self.get(g, "AXDescription") == plugin
                                for b in self.ax.children(g) if self.L.matches(self.get(b, "AXDescription"), "pluginSlotOpenControl")]
-                    if not windows() or any(w not in before for w in windows()):
-                        raise ValueError("window changed before slot press")
+                    def unchanged():        # one reading can miss the windows while Logic redraws; only a lasting change counts
+                        now = windows()
+                        if not now or any(w not in before for w in now):
+                            raise ValueError("window changed before slot press: " + ", ".join(str(self.get(w, "AXTitle")) for w in now))
+                    self.settle_parameter(unchanged)
                     status = self.ax.perform(button, "AXPress")
                     end = time.monotonic() + 2
                     while time.monotonic() < end and not any(w not in before for w in windows()):
