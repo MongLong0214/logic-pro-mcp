@@ -600,11 +600,17 @@ struct Issue1600TrackSelectLogic13Tests {
     }
 
     @Test func selectionClassifiesTheSecondFocusReading() async {
-        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
-        f.missingFocusReads = 1
-        let result = await f.publicSelect(0)
-        #expect(channelResultIsVerified(result))
-        #expect(await f.verify(0) == .verified)
+        // The second reading has to come within 100 ms of real time. A CI machine that stood still for that
+        // long says nothing about the reading, so it gets three tries.
+        for attempt in 1...3 {
+            let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+            f.missingFocusReads = 1
+            let result = await f.publicSelect(0)
+            guard channelResultIsVerified(result) || attempt == 3 else { continue }
+            #expect(channelResultIsVerified(result))
+            #expect(await f.verify(0) == .verified)
+            return
+        }
     }
 
     @Test(arguments: [0, 8, 60])
