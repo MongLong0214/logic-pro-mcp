@@ -397,6 +397,30 @@ def mixer_phase(it, phase, passed, errors):
         raise failure_in_phase
 
 
+def contents(inventory):
+    """The saved objects without their numbers. A folder that is made and dissolved numbers later channels, sequences
+    and arrangement rows anew (measured 2026-12-29); names, routes, regions and plug-ins are what must stay."""
+    from collections import Counter
+    plain = Counter()
+    for key, count in inventory.items():
+        kind, body = key[0], key[1]
+        if kind == b"OCuA":
+            key = kind, key[3].split(b"\0")[0], key[4]
+        elif kind == b"qSvE":
+            key = kind,
+        elif isinstance(body, bytes):
+            # Bytes 8 and 9 are its number, 242 and 243 the row it stands in (-4 became -3 for a track that moved from row 3 to 2).
+            key = "sequence", body[:8] + b"\0\0" + body[10:242] + b"\0\0" + body[244:]
+        else:
+            key = "row", body
+        plain[key] += count
+    return plain
+
+
+def lost(before, after):
+    return list((contents(before) - contents(after)).elements())
+
+
 def named(it):
     from measure_969_moves import observe
     from probe_970 import project, stopped
@@ -434,8 +458,8 @@ def membership(it):
             require(current[0]["name"] == "Room" and current[0]["color"] == 45 and
                     decibels(strips[0]["volume"]) == -6 and it.get(it.mute_box(0), "AXValue") == 1, "header changed")
             require(current[1:] == [dict(rows[i], depth=int(j < count)) for j, i in enumerate(order)], current)
-            require(all(new_routes.get(k) == v for k, v in routes.items()) and not (inventory - seen),
-                    "lost routing or regions")
+            require(all(new_routes.get(k) == v for k, v in routes.items()) and not lost(inventory, seen),
+                    ("lost routing or regions", lost(inventory, seen)[:4]))
             return current[0]["row_uuid"]
 
         previous = check("ready", range(4), 2)
@@ -466,7 +490,8 @@ def anchor_move(it, size):
         after, live, current, seen, strips = observe(it, "after-move")
         order = [0, 1, size-1] + list(range(2, size-1))
         require(after == [rows[i] for i in order] and live == [names[i] for i in order], "move order")
-        require(all(current.get(k) == v for k, v in routes.items()) and not (inventory - seen), "routes or inventory lost")
+        require(all(current.get(k) == v for k, v in routes.items()) and not lost(inventory, seen),
+                ("routes or inventory lost", lost(inventory, seen)[:4]))
         require(not refused and reply.get("passes") and "leftover_strips" in reply, "missing pass receipt")
         require(all(k[0] == b"OCuA" or isinstance(k[0], int) for k in seen - inventory), "new region or send")
 

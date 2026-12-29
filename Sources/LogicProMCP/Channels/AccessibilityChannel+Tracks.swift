@@ -5551,7 +5551,11 @@ extension AccessibilityChannel {
             projectPath = path
         }
         // Retain all peers, including tracks outside the stack. A collapsed
-        // subtree would hide possible recipients of a multi-rename.
+        // subtree would hide possible recipients of a multi-rename. Not when this request
+        // has just made the target the only selected strip of the Mixer (LB-174): then no
+        // hidden member is selected, and the answer says that they were not compared.
+        let selectedAlone = ControlSelection.pressedTrack == index
+        var hiddenMembers = false
         var peers: [(AXUIElement, String)] = []
         if parent {
             guard case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) else {
@@ -5559,10 +5563,11 @@ extension AccessibilityChannel {
             }
             for row in rows {
                 let state = AXValueExtractors.extractTrackStackState(from: row, runtime: runtime.ax)
-                guard state.isStackHeader == false || state.collapsed == false,
+                guard state.isStackHeader == false || state.collapsed == false || (selectedAlone && state.collapsed == true),
                       case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: row, runtime: runtime.ax) else {
                     return refusal("Expand stacks so every member name can be verified")
                 }
+                hiddenMembers = hiddenMembers || state.collapsed == true
                 peers.append((row, name))
             }
         }
@@ -5616,8 +5621,9 @@ extension AccessibilityChannel {
                 for (offset, row) in headers.enumerated() {
                     guard CFEqual(row, peers[offset].0) else { return false }
                     let state = AXValueExtractors.extractTrackStackState(from: row, runtime: runtime.ax)
-                    guard offset == position ? state.collapsed == false :
-                        (state.isStackHeader == false || state.collapsed == false) else { return false }
+                    guard offset == position ? (state.collapsed == false || (selectedAlone && state.collapsed == true)) :
+                        (state.isStackHeader == false || state.collapsed == false || (selectedAlone && state.collapsed == true))
+                    else { return false }
                     if offset == position { continue }
                     guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: row, runtime: runtime.ax),
                           name.utf8.elementsEqual(peers[offset].1.utf8) else { return false }
@@ -5933,7 +5939,7 @@ extension AccessibilityChannel {
                     return .success(HonestContract.encodeStateA(extras: [
                         "before": before, "observed": finalName, "via": via, "write_attempted": true,
                         "track_index": physical?.currentIndex() ?? index,
-                    ]))
+                    ].merging(hiddenMembers ? ["hidden_members_compared": false] : [:]) { old, _ in old }))
                 }
                 // The setter can also leave a pending edit. Refuse before Return
                 // when the member names or selection changed under that preview.
