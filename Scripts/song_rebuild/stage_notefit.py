@@ -1,4 +1,4 @@
-"""Note fit: how long the notes of each part last, read from its stem on the SEARCH bars (notefit/ends.py), nothing chosen by score.
+"""Note fit: how long the notes of each part last, read from its stem on the SEARCH bars (notefit/ends.py), then kept only for a lower search error.
 A part gets one hold (time past the written note ends) and one release (the Sampler's); onsets, keys and velocities stay as written.
 What the search bars do not settle stays as written too. Writes the MIDI, release.json and notefit.json, then predicts D-v1.1 on the
 other bars with the exact Sampler (notefit/sampler.py).
@@ -126,23 +126,30 @@ def main():
                 else:spans.append((a,b))
             info['read']=q=ends.read(P.held,stem_a,P.clock,rows0,spans);hold=0. if r in KEEP else float(ends.HOLDS[-1]) if q['hold']=='held' else q['hold'] or 0.;rel=q['release'] or 0. if r in READ_RELEASE else 0.
         new=lengthen(rows0,hold,P.clock,VOICES)
-        try:P.play(new,rel)
-        except ValueError as e:   # what Logic drops beyond 16 voices is not measured: such a release cannot be predicted
-            info['releaseNotUsed']=[rel,str(e)];rel=0.
         mid=out/'MIDI'/(p['name']+'.mid')
         for used,cand_ in (('read',new),('original',list(rows0))):   # the MIDI must stay editable (norms/check_midi.py)
             write_mid(mid,cand_,p['line'],sj)
             chk=subprocess.run([sys.executable,'-I',str(CHECK),str(mid),'--family',FAMILY.get(r,'synth'),'--json'],capture_output=True,text=True)
             fails=[f for x in json.loads(chk.stdout) for f in x.get('fails',[])] if chk.returncode==1 else []
             if chk.returncode in (0,1) and not _voices(fails)[0]:new=cand_;break   # more voices than a human track: a warning, no reason to drop the read notes
+        original=[tuple(x) for x in p['line']['rows']]
+        nat=audio(native/(p['name']+'.wav'))
+        fitted=nat if 'skipped' in info or unchanged(original,new,rel) else P.play(new,rel)
+        info['choice']=common.search_choice(search,P.bars,ref,mx,nat,fitted)
+        if info['choice']['taken']=='first':
+            info.setdefault('skipped','no improvement on search bars')
+            new=original
+            hold=rel=0.
+            used='first'
+            write_mid(mid,new,p['line'],sj)
+        rows0=original
         long=[(n[1]-n[0])/(o[1]-o[0]) for o,n in zip(sorted(rows0),new)]
         info.update(hold=float(hold),release=float(rel),A=dict(rc=chk.returncode,used=used,out=chk.stdout[-3000:]+chk.stderr[-500:]),lengthened=sum(x>1 for x in long),medianLength=float(np.median(long)) if long else 1.)
         # offline held eval as in common.rows: level matched per render, no time shift
         trust=search or list(range(nb))
-        nat=audio(native/(p['name']+'.wav'))
         ev[r]=dict(held=held,native=bar_rows(P,nat,ref,mx,search,trust),
                    offline0=bar_rows(P,P.play(rows0),ref,mx,search,trust),
-                   offline1=bar_rows(P,P.play(new,rel),ref,mx,search,trust))
+                   offline1=bar_rows(P,fitted,ref,mx,search,trust))
         if unchanged(rows0,new,rel):ev[r]['offline1']=ev[r]['native'];info['unchanged']=True  # live = native render
         if PLAN:
             from common import shelf
