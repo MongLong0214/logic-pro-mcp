@@ -45,16 +45,17 @@ extension SetupDoctor {
                             runtime: context, manualStoreHealth: await store.health(), client: client)
         }
         if let result { return result }
-        return deadlineReport(reads.partial(client: client, intended: optionValue("--client", in: arguments)))
+        return reads.timeoutReport(client: client, intended: optionValue("--client", in: arguments))
     }
 
-    static func deadlineReport(_ partial: DoctorSnapshot) -> Report {
+    static func deadlineReport(_ partial: DoctorSnapshot, completed: [Check] = [],
+                               profile: DoctorProfile = .core, client: ClientProfile = .custom) -> Report {
         let screen = partial.screen
-        let checks = checksClosingRequiredGaps([], profile: .core, clientProfile: .custom)
+        let checks = checksClosingRequiredGaps(completed, profile: profile, clientProfile: client)
         return Report(schema: schema, status: .failed, version: ServerConfig.serverVersion, installSource: .unknown,
                       checks: checks, summary: calculateSummary(checks, totalDurationMs: 9000),
-                      headline: screen, fixPlan: [], doctorProfile: .core, doctorProfileBasis: "timeout",
-                      clientProfile: .custom, clientProfileBasis: "timeout", capabilities: capabilities(for: checks, profile: .core),
+                      headline: screen, fixPlan: [], doctorProfile: profile, doctorProfileBasis: "timeout",
+                      clientProfile: client, clientProfileBasis: "timeout", capabilities: capabilities(for: checks, profile: profile),
                       snapshot: partial)
     }
 }
@@ -97,12 +98,27 @@ final class DoctorReads: @unchecked Sendable {
 
     func save(_ snapshot: DoctorSnapshot) { lock.withLock { saved = snapshot } }
 
-    func partial(client: DoctorClient?, intended: String?, measured: [String: Reading]? = nil) -> DoctorSnapshot {
-        var snapshot = lock.withLock { saved } ?? DoctorSnapshot(client: client)
-        snapshot.apply(measured ?? lock.withLock { answers })
+    private var completed: [SetupDoctor.Check] = []
+    private var profile: SetupDoctor.DoctorProfile = .core
+    private var clientProfile: SetupDoctor.ClientProfile = .custom
+
+    func record(_ check: SetupDoctor.Check, profile: SetupDoctor.DoctorProfile, client: SetupDoctor.ClientProfile) {
+        lock.withLock {
+            completed.append(check)
+            self.profile = profile
+            clientProfile = client
+        }
+    }
+
+    func timeoutReport(client: DoctorClient?, intended: String?) -> SetupDoctor.Report {
+        let (saved, readings, checks, profile, selected) = lock.withLock {
+            (self.saved, answers, completed, self.profile, clientProfile)
+        }
+        var snapshot = saved ?? DoctorSnapshot(client: client)
+        snapshot.apply(readings)
         snapshot.observations["Completion"] = "deadline reached, partial report"
-        snapshot.diagnose([], intended: intended)
-        return snapshot
+        snapshot.diagnose(checks, intended: intended)
+        return SetupDoctor.deadlineReport(snapshot, completed: checks, profile: profile, client: selected)
     }
     static let surfaces = ["Application", "Windows", "Playback", "Track headers", "Mixer area", "Library or Browser"]
     enum Outcome: String, Sendable { case readable, absent, unknown, skipped, silent, timeout }

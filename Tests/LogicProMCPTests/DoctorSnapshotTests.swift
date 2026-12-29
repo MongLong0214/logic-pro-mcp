@@ -134,16 +134,20 @@ import Testing
     #expect(snapshot.screen.contains("MIDI"))
 }
 
-@Test func doctorPartialSurvivesSilence() {
-    let reads = DoctorReads()
+@Test func doctorPartialSurvivesSilence() throws {
     let client = DoctorClient(name: "Codex", version: "1.0")
     let peer = DoctorSnapshot.Copy(current: true, version: "3.23.2", installed: "3.23.2", missing: false,
                                    starter: "Codex", principal: "Codex", midiOwner: true)
-    reads.save(DoctorSnapshot(client: client, copies: [peer], permissions: ["Accessibility": "granted"]))
     var ms = 0
     let silent = DoctorReads.application(now: { ms }) { ms += 2500; return .cannotComplete }
-    let result = reads.partial(client: client, intended: nil, measured: ["Application": silent])
-    let report = SetupDoctor.deadlineReport(result)
+    let reads = DoctorReads(readings: ["Application": silent])
+    reads.save(DoctorSnapshot(client: client, copies: [peer], permissions: ["Accessibility": "granted"]))
+    let version = SetupDoctor.binaryVersionCheck()
+    reads.record(version, profile: .core, client: .codex)
+    let report = reads.timeoutReport(client: client, intended: nil)
+    let result = try #require(report.snapshot)
+    #expect(report.checks.contains(version))
+    #expect(report.clientProfile == .codex)
     #expect(SetupDoctor.renderHuman(report).contains("Logic did not answer"))
     #expect(report.snapshot?.cause == "silence")
     #expect(result.cause == "silence")

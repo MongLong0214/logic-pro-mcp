@@ -1429,11 +1429,22 @@ private func registrationFromTemporaryConfig(_ json: String) -> SetupDoctor.Clau
     }
 }
 
-@Test func doctorHealthyMacCapture() {
-    var snapshot = DoctorSnapshot(principal: "Terminal", observations: ["Claude Code": "executable 3.18.0 older than doctor"])
-    snapshot.diagnose([], intended: "claude-code")
-    #expect(snapshot.cause == "target")
-    snapshot.apply(["Windows": .init(outcome: .absent, ms: 41)])
-    snapshot.diagnose([], intended: nil)
-    #expect(snapshot.cause == "no-project")
+@Test func doctorHealthyMacCapture() throws {
+    let snapshot = DoctorSnapshot(principal: "Terminal", observations: ["Claude Code": "executable 3.18.0 older than doctor"])
+    func run(_ options: [String]) -> SetupDoctor.Report {
+        var runtime = doctorRuntime(visibleWindow: false)
+        runtime.progress = DoctorReads(prepared: snapshot, readings: [
+            "Application": .init(outcome: .readable, ms: 20), "Windows": .init(outcome: .absent, ms: 41)
+        ])
+        return SetupDoctor.generate(arguments: ["LogicProMCP", "doctor"] + options,
+                             permissionStatus: grantedPermissionStatus(), approvals: allApprovals(), runtime: runtime)
+    }
+    let selected = run(["--client", "claude-code"])
+    #expect(selected.snapshot?.cause == "target")
+    let plain = run([])
+    #expect(plain.snapshot?.cause == "no-project")
+    for id in ["logic.application_state", "logic.responsiveness"] {
+        let check = try #require(plain.checks.first { $0.id == id })
+        #expect(check.status == .skipped)
+    }
 }
