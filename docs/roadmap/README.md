@@ -19,7 +19,7 @@ Each kind of information has one home. If two places disagree, the one named her
 
 **Goal.** An assistant can tidy up a session as people really have them, with folders, Aux tracks and equal names, from one plan that the user approves. And every answer of the server can be believed: what was not read is not shown as a reading, and what was not proved is not called verified.
 
-**The aim: after this release, no issue that is open today stays open.** 42 items cover all 23 issues that v3.24.0 leaves open, and two pull requests. The [milestone](https://github.com/MongLong0214/logic-pro-mcp/milestone/17) shows the progress. The release is planned for 7 January 2027.
+**The aim: after this release, no issue that we can settle ourselves stays open.** 40 items cover all 19 of them, and two pull requests. Four issues that need the Macs of their reporters run [beside the releases](#beside-the-releases). The [milestone](https://github.com/MongLong0214/logic-pro-mcp/milestone/17) shows the progress. The release is planned for 7 January 2027.
 
 ### Defects
 
@@ -89,15 +89,6 @@ What was still open in the older issues.
 | 39 | Evidence for every route in the interface map | After an update of Logic it is clear which commands are touched. |  | [#1921](https://github.com/MongLong0214/logic-pro-mcp/issues/1921) |
 | 40 | Rebuild a song from its recording | Your recording becomes a Logic project that sounds like it. | 38 | [#1749](https://github.com/MongLong0214/logic-pro-mcp/issues/1749) |
 
-### With the help of others
-
-We have neither Creator Studio nor macOS 27. These two need the Macs of the people who reported them.
-
-| | Item | What it brings | Needs | Specification |
-| --- | --- | --- | --- | --- |
-| 41 | Creator Studio passes the test run | The same commands for people who have Logic by subscription. |  | [#2048](https://github.com/MongLong0214/logic-pro-mcp/issues/2048) |
-| 42 | Codex on macOS 27 gets no permissions | Codex can control Logic on macOS 27. | 30 | [#2051](https://github.com/MongLong0214/logic-pro-mcp/issues/2051) |
-
 ### Proof on a running Logic
 
 On the final build, after everything else.
@@ -113,7 +104,7 @@ Also agreed for this release:
 - [#2038](https://github.com/MongLong0214/logic-pro-mcp/pull/2038): list, read and set plug-ins on output and Aux strips by their `mix_` reference.
 - A shorter way up for a Send that starts at a low level, which takes about 11 seconds in v3.24.0 ([#2046](https://github.com/MongLong0214/logic-pro-mcp/issues/2046)).
 
-These issues have no item of their own and close with one above: [#1028](https://github.com/MongLong0214/logic-pro-mcp/issues/1028) with 33, [#1756](https://github.com/MongLong0214/logic-pro-mcp/issues/1756) with 40, [#1546](https://github.com/MongLong0214/logic-pro-mcp/issues/1546) and [#1967](https://github.com/MongLong0214/logic-pro-mcp/issues/1967) with 41.
+These issues have no item of their own and close with one above: [#1028](https://github.com/MongLong0214/logic-pro-mcp/issues/1028) with 33 and [#1756](https://github.com/MongLong0214/logic-pro-mcp/issues/1756) with 40.
 
 ### Schedule
 
@@ -128,9 +119,7 @@ These issues have no item of their own and close with one above: [#1028](https:/
 | 6 January | 33: every command in all ten languages |
 | 7 January | Release |
 
-41 and 42 run beside this from 31 December, because they depend on when their reporters have time.
-
-If a day is not enough, the release moves, not the item. The exceptions are 41 and 42: when their reporters have not answered by 6 January, the release goes out and the two stay open.
+If a day is not enough, the release moves, not the item.
 
 ### To be measured first
 
@@ -152,6 +141,17 @@ These items rest on something we have not seen Logic do yet. The measurement com
 ### What done means
 
 An item is done when it was checked on the final build, on a running Logic Pro where it touches Logic, by a reading that does not come from the command itself. A command that refuses safely does not count as done.
+
+## Beside the releases
+
+We have neither Creator Studio nor macOS 27. These issues need the people who reported them, so no release waits for them. Every report is answered, what it shows is repaired in the next release, and a preview is offered to try it.
+
+| Issue | What it is about | Next step |
+| --- | --- | --- |
+| [#2048](https://github.com/MongLong0214/logic-pro-mcp/issues/2048) | Creator Studio: what works, and a test run for people who have it | The Send menu that stays open, with the next preview |
+| [#1546](https://github.com/MongLong0214/logic-pro-mcp/issues/1546) | Creator Studio: offer of live tests | Waiting for the reporter |
+| [#1967](https://github.com/MongLong0214/logic-pro-mcp/issues/1967) | Creator Studio on macOS 27.3: `select` answers too early, keystrokes are blocked | The longer wait in v3.24.0 |
+| [#2051](https://github.com/MongLong0214/logic-pro-mcp/issues/2051) | Codex on macOS 27.3 gets no permissions | Waiting for the reporter |
 
 ## Not planned
 
