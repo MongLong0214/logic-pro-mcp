@@ -31,7 +31,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `quantize` | `grid`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T), `value`: string (1/1, 1/2, 1/4, 1/8, 1/16, 1/32, 1/64, 1/4T, 1/8T, 1/16T) | `value` or `grid` | closed | mutating | none | none | none | never_automatic | default_install |
 | `read_chords` | none | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `redo` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
-| `region_tempo` | `confirmed`: boolean, `flex`: boolean, `smart_tempo`: string | if `flex`: `confirmed`; if `smart_tempo`: `confirmed` | closed | mutating | none | none | readback_required | never_automatic | default_install |
+| `region_tempo` | `confirmed`: boolean, `delete_flex_markers`: boolean, `flex`: boolean, `smart_tempo`: string | if `delete_flex_markers`: `confirmed` and `smart_tempo`; if `flex`: `confirmed`; if `smart_tempo`: `confirmed` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `rename_region` | `current_name`: string, `name`: string, `replace_existing`: boolean, `start_bar`: integer, `track`: integer | `track`; `start_bar`; `current_name`; `name` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `select_all` | none | none | closed | mutating | none | none | none | never_automatic | default_install |
 | `split` | none | none | closed | mutating | none | none | none | never_automatic | default_install |

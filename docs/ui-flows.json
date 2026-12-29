@@ -64,7 +64,7 @@
     "Channels/AccessibilityChannel+RegionRename.swift": ["AXHelpers.performAction(editor, kAXCancelAction)", "AXHelpers.setAttribute(editor, kAXValueAttribute)", "AXHelpers.performAction(editor, kAXConfirmAction)"],
     "Channels/AccessibilityChannel+RegionRender.swift": ["AXHelpers.performAction(child, kAXCancelAction)", "AXHelpers.performAction(button, kAXPressAction)", "AXHelpers.performAction(target, kAXCancelAction)", "AXHelpers.performAction(menu, kAXCancelAction as String)"],
     "Channels/AccessibilityChannel+RegionSelectionRestore.swift": ["AXHelpers.setAttribute($0, kAXSelectedAttribute)", "AXHelpers.setAttribute(item, kAXSelectedAttribute)"],
-    "Channels/AccessibilityChannel+RegionTempo.swift": ["AXHelpers.performAction(state.button, kAXPressAction as String)", "AXHelpers.performAction(target.group, kAXPressAction as String)"],
+    "Channels/AccessibilityChannel+RegionTempo.swift": ["AXHelpers.performAction(state.button, kAXPressAction as String)", "AXHelpers.performAction(target.group, kAXPressAction as String)", "AXHelpers.performAction(button, kAXPressAction as String)"],
     "Channels/AccessibilityChannel+Regions.swift": ["AXHelpers.performAction(item, kAXPressAction)", "AXHelpers.setAttribute(element, kAXSelectedAttribute)"],
     "Channels/AccessibilityChannel+SelectionAssociation.swift": ["AXHelpers.setAttribute(actionBoundary.child, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(selected, kAXFocusedAttribute as String)", "AXHelpers.performAction(root, kAXCancelAction as String)", "AXHelpers.performAction(view, kAXPressAction as String)", "AXHelpers.performAction(leaf, kAXPressAction as String)", "AXHelpers.setAttribute(live.control, kAXValueAttribute as String)", "AXHelpers.performAction(headers[index], kAXPressAction as String)", "AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute as String)", "AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute as String)", "AXHelpers.setAttribute(control, kAXValueAttribute as String)", "AXHelpers.setAttribute(originalFocus, kAXFocusedAttribute as String)"],
     "Channels/AccessibilityChannel+SideChain.swift": ["AXHelpers.performAction(target, kAXPressAction as String)", "AXHelpers.performAction(close, kAXPressAction as String)", "AXHelpers.performAction(first.items[chosen[0]], kAXPressAction as String)", "AXHelpers.setAttribute(saved, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(had, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(fields[0], kAXFocusedAttribute as String)", "AXHelpers.setAttribute(editor, kAXValueAttribute as String)", "AXHelpers.performAction(editor, kAXConfirmAction as String)"],
@@ -247,7 +247,7 @@
       "edit.split": {"find": {"operation": "edit.split", "menu": ["편집", "분할", "리전을 재생헤드에서"], "steps": ["editMenuBar", "editSplitMenuItem", "editSplitAtPlayheadMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_cut_here"}, "readback": {"read": "regions", "expect": {"delta": 1}}},
       "edit.join": {"find": {"operation": "edit.join", "menu": ["편집", "바운스 또는 결합", "결합"], "steps": ["editMenuBar", "editBounceOrJoinMenuItem", "editJoinMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_halves"}, "readback": {"read": "regions", "expect": {"delta": -1}}},
       "edit.move_to_focused_track": {"find": {"operation": "edit.move_to_focused_track", "controls": ["toFocusedTrackMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "region on focused track with unchanged position and length"},
-      "edit.region_tempo": {"find": {"operation": "edit.region_tempo", "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "Flex and Smart Tempo read back on the same selected audio region"},
+      "edit.region_tempo": {"find": {"operation": "edit.region_tempo", "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed", "deleteManualFlexMarkers", "cancelButton", "okButton"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "Flex and Smart Tempo read back on the same selected audio region"},
       "edit.quantize": {"find": {"operation": "edit.quantize", "controls": ["quantizeModePopupValue"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "sequence"}, "readback": {"read": "notes2", "expect": {"adds": [[32.0, 60, 100, 0.8], [33.0, 64, 90, 0.8]]}}},
       "edit.bounce_in_place": {"find": {"operation": "edit.bounce_in_place", "menu": ["파일", "바운스", "리전 바운스 후 대치…"], "steps": ["fileMenuBar", "bounceMenuItem", "bounceRegionsInPlaceMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region"}, "readback": {"read": "tracks", "expect": {"delta": 1}}},
       "edit.normalize": {"find": {"operation": "edit.normalize", "controls": ["tracksFunctionsControl", "normalizeRegionGainMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_audio"}, "readback": {"read": "undo_title", "expect": {"differs": true}}},
@@ -492,7 +492,7 @@
       "edit.split": {"find": {"operation": "edit.split", "menu": ["Edit", "Split", "Regions at Playhead"], "steps": ["editMenuBar", "editSplitMenuItem", "editSplitAtPlayheadMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_cut_here"}, "readback": {"read": "regions", "expect": {"delta": 1}}},
       "edit.join": {"find": {"operation": "edit.join", "menu": ["Edit", "Bounce or Join", "Join"], "steps": ["editMenuBar", "editBounceOrJoinMenuItem", "editJoinMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_halves"}, "readback": {"read": "regions", "expect": {"delta": -1}}},
       "edit.move_to_focused_track": {"find": {"operation": "edit.move_to_focused_track", "controls": ["toFocusedTrackMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "region on focused track with unchanged position and length"},
-      "edit.region_tempo": {"find": {"operation": "edit.region_tempo", "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "Flex and Smart Tempo read back on the same selected audio region"},
+      "edit.region_tempo": {"find": {"operation": "edit.region_tempo", "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed", "deleteManualFlexMarkers", "cancelButton", "okButton"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "Flex and Smart Tempo read back on the same selected audio region"},
       "edit.quantize": {"find": {"operation": "edit.quantize", "controls": ["quantizeModePopupValue"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "sequence"}, "readback": {"read": "notes2", "expect": {"adds": [[32.0, 60, 100, 0.8], [33.0, 64, 90, 0.8]]}}},
       "edit.bounce_in_place": {"find": {"operation": "edit.bounce_in_place", "menu": ["File", "Bounce", "Regions in Place…"], "steps": ["fileMenuBar", "bounceMenuItem", "bounceRegionsInPlaceMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region"}, "readback": {"read": "tracks", "expect": {"delta": 1}}},
       "edit.normalize": {"find": {"operation": "edit.normalize", "controls": ["tracksFunctionsControl", "normalizeRegionGainMenuItem"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "region_audio"}, "readback": {"read": "undo_title", "expect": {"differs": true}}},
@@ -666,6 +666,7 @@
       "cycleRangeEnd": {"labels": ["종료", "끝"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "cycleRangeLabel": {"labels": ["사이클"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "contains", "coverage": "derived"},
       "cycleRangeStart": {"labels": ["시작"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
+      "deleteManualFlexMarkers": {"labels": ["수동 Flex 마커를 삭제하겠습니까?\n스마트 템포 모드를 ‘끔’으로 선택하려면 기존 수동 Flex 마커를 삭제해야 합니다. 계속하겠습니까?"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "deleteTrackMenuItem": {"labels": ["트랙 삭제"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "deleteTracksPrimaryButton": {"labels": ["삭제", "트랙 및 콘텐츠 삭제"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "displayModePopupLabel": {"labels": ["표시 모드"], "roles": ["AXPopUpButton"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
@@ -1102,6 +1103,7 @@
       "cycleRangeEnd": {"labels": ["End"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
       "cycleRangeLabel": {"labels": ["Cycle"], "roles": ["AXCheckBox"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "cycleRangeStart": {"labels": ["Start"], "roles": [], "reads": [], "match": "contains", "coverage": "derived"},
+      "deleteManualFlexMarkers": {"labels": ["Delete Manual Flex Markers?\nChoosing “Off” as the Smart Tempo mode requires existing manual flex markers to be deleted. Proceed?"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "deleteTrackMenuItem": {"labels": ["Delete Track"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "deleteTracksPrimaryButton": {"labels": ["Delete", "Delete Tracks and Content"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "displayModePopupLabel": {"labels": ["display mode"], "roles": ["AXPopUpButton"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
@@ -1871,7 +1873,8 @@
     },
     "Channels/AccessibilityChannel+RegionTempo.swift": {
       "AXHelpers.performAction(state.button, kAXPressAction as String)": ["edit.region_tempo"],
-      "AXHelpers.performAction(target.group, kAXPressAction as String)": ["edit.region_tempo"]
+      "AXHelpers.performAction(target.group, kAXPressAction as String)": ["edit.region_tempo"],
+      "AXHelpers.performAction(button, kAXPressAction as String)": ["edit.region_tempo"]
     },
     "Channels/AccessibilityChannel+Regions.swift": {
       "AXHelpers.performAction(item, kAXPressAction)": ["region.select_last"],
@@ -2165,7 +2168,7 @@
   "resources": {
     "locales": ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"],
     "keyCount": 10146,
-    "digest": "7ccf94f2d576562861ab3b98df500ac5f19ddded2759e1e2e5e201c2354e6f63"
+    "digest": "93e317f5f13b2ac1562288bda2a25f61c2ec9793ae6b94caa86cb1c00b57b30d"
   },
   "commands": [
     {"id": "globalMenuItemCall:Logic Pro/Settings/General…:1", "role": "AXMenuItem", "conditional": false, "ancestry": {"en-US": ["Logic Pro", "Settings"], "ko-KR": ["Logic Pro", "설정"], "ja-JP": ["Logic Pro", "設定"], "de-DE": ["Logic Pro", "Projekteinstellungen"], "es-ES": ["Logic Pro", "Ajustes"], "fr-FR": ["Logic Pro", "Réglages"], "it-IT": ["Logic Pro", "Impostazioni"], "pt-BR": ["Logic Pro", "Ajustes"], "zh-CN": ["Logic Pro", "设置"], "zh-TW": ["Logic Pro", "設定"]}, "keys": [["Localizable.strings", "General…"]], "labels": {"en-US": "General…", "ko-KR": "일반…", "ja-JP": "一般…", "de-DE": "Allgemein …", "es-ES": "General…", "fr-FR": "Générales…", "it-IT": "Generali…", "pt-BR": "Geral…", "zh-CN": "通用…", "zh-TW": "一般⋯"}},
@@ -3485,6 +3488,24 @@
       "labels": {"en-US": ["Start"], "ko-KR": ["시작"], "ja-JP": ["開始"], "de-DE": ["Start"], "es-ES": ["Inicio"], "fr-FR": ["Départ"], "it-IT": ["Inizio"], "pt-BR": ["Iniciar"], "zh-CN": ["开始"], "zh-TW": ["開始"]},
       "areas": [],
       "roles": ["AXTextField"],
+      "locations": {}
+    },
+    "deleteManualFlexMarkers": {
+      "keys": [
+        {
+          "ref": {
+            "source": "strings",
+            "unit": "Contents/Frameworks/Logic.framework/Versions/A/Resources/Localizable.strings",
+            "locale": "en",
+            "key": "Delete Manual Flex Markers?\nChoosing “Off” as the Smart Tempo mode requires existing manual flex markers to be deleted. Proceed?",
+            "field": "value"
+          },
+          "value": "Delete Manual Flex Markers?\nChoosing “Off” as the Smart Tempo mode requires existing manual flex markers to be deleted. Proceed?"
+        }
+      ],
+      "labels": {"en-US": ["Delete Manual Flex Markers?\nChoosing “Off” as the Smart Tempo mode requires existing manual flex markers to be deleted. Proceed?"], "ko-KR": ["수동 Flex 마커를 삭제하겠습니까?\n스마트 템포 모드를 ‘끔’으로 선택하려면 기존 수동 Flex 마커를 삭제해야 합니다. 계속하겠습니까?"], "ja-JP": ["手動のFlexマーカーを削除しますか?\nスマートテンポモードを“オフ”にすると、既存の手動のFlexマーカーが削除されます。続行しますか?"], "de-DE": ["Manuelle Flex-Marker löschen?\nFür den Smart Tempo-Modus „Aus“ müssen vorhandene manuelle Flex-Marker gelöscht werden. Fortfahren?"], "es-ES": ["¿Eliminar los marcadores Flex manuales?\nSe ha seleccionado Desactivado, porque el modo de tempo inteligente requiere que se eliminen los marcadores Flex manuales existentes. ¿Quieres continuar?"], "fr-FR": ["Supprimer les marqueurs Flex manuels ?\nPour désactiver le mode « Smart Tempo », vous devez supprimer des marqueurs Flex manuels existants. Voulez-vous continuer ?"], "it-IT": ["Vuoi eliminare i marcatori Flex manuali?\nPer scegliere No come modalità di “Ritmo smart”, è necessario eliminare i marcatori Flex manuali esistenti. Vuoi procedere?"], "pt-BR": ["Apagar marcadores flex manuais?\nSe você desativar o modo de andamento inteligente, todos os marcadores flex manuais serão apagados. Deseja prosseguir?"], "zh-CN": ["要删除手动 Flex 标记吗？\n将智能速度模式选为“关”需要删除现有手动 Flex 标记。要继续吗？"], "zh-TW": ["要刪除手動 Flex 標記嗎？\n選擇「關閉」作為「智慧拍速」模式，需要刪除現有的手動 Flex 標記。要繼續嗎？"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "deleteTrackMenuItem": {
@@ -9853,11 +9874,11 @@
       "lastMeasuredBuild": null
     },
     "edit.region_tempo": {
-      "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"],
+      "controls": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed", "deleteManualFlexMarkers", "cancelButton", "okButton"],
       "commands": [],
       "roles": ["AXButton", "AXCheckBox"],
       "owner": "owned project",
-      "area": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed"],
+      "area": ["regionGeneral", "regionMore", "regionFlex", "regionSmartTempo", "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed", "deleteManualFlexMarkers", "cancelButton", "okButton"],
       "foldedForms": [],
       "selection": null,
       "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true},

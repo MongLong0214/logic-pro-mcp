@@ -745,7 +745,7 @@ Project project.new fileItem newItem chooseButton
 Project project.open held button fields[0] goToFolder item
 Project project.save_as filenameField saveButton
 Quantize edit.quantize,edit.region_tempo menu control target.value item button
-RegionTempo edit.region_tempo state.button target.group
+RegionTempo edit.region_tempo state.button target.group button
 RegionCreate region.create held.element menu item
 RegionRename region.rename editor focused
 RegionRender edit.bounce_in_place child button target menu
@@ -1020,7 +1020,8 @@ def bind_controls(rows, atlas):
     bind(r"nav\..*zoom.*", "verticalZoomSlider", "horizontalZoomSlider")
     bind(r"edit\.move_to_focused_track", "toFocusedTrackMenuItem")
     bind(r"edit\.region_tempo", "regionGeneral", "regionMore", "regionFlex", "regionSmartTempo",
-         "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed")
+         "regionTempoOff", "regionTempoOn", "regionAlignBars", "regionAlignBeats", "regionExpanded", "regionCollapsed",
+         "deleteManualFlexMarkers", "cancelButton", "okButton")
     bind(r"edit\.quantize", "quantizeModePopupValue")
     bind(r"edit\.normalize", "tracksFunctionsControl", "normalizeRegionGainMenuItem")
     bind(r"edit\.toggle_step_input", "showStepInputKeyboardMenuItem")

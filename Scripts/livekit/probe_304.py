@@ -415,6 +415,18 @@ def midi_refusal(it):
             and it.get(midi, "AXSelected") and not it.popup_windows(), reply)
 
 
+def marker_question(it, sheet):
+    children = it.ax.children(sheet)
+    texts = [it.get(e, "AXValue") for e in children if it.get(e, "AXRole") == "AXStaticText"]
+    buttons = [(e, it.get(e, "AXTitle") or it.get(e, "AXDescription"))
+               for e in children if it.get(e, "AXRole") == "AXButton"]
+    require(len(children) == 4 and len(texts) == len(buttons) == 2
+            and "\n".join(texts) in it.L.label("deleteManualFlexMarkers")[1], (texts, buttons))
+    cancel, = [e for e, label in buttons if it.L.matches(label, "cancelButton")]
+    require(any(it.L.matches(label, "okButton") for _, label in buttons), buttons)
+    return cancel, texts, [label for _, label in buttons]
+
+
 def region_trials(it, points, passed, failures):
     from probe_305 import foreground_tracks
     it.tracks = it.window()
@@ -508,10 +520,26 @@ def region_trials(it, points, passed, failures):
             unfold("regionGeneral", True)
             unfold("regionMore", True)
 
+    def sheets():
+        children = it.get(it.tracks, "AXChildren")
+        require(children and owned(it, it.tracks), "unreadable Tracks window")
+        roles = [(e, it.get(e, "AXRole")) for e in children]
+        require(all(role for _, role in roles), "unreadable window child")
+        return [e for e, role in roles if role == "AXSheet"]
+
+    first_off = True
+
     def change(key, value):
+        nonlocal first_off
         before = read_settings()
-        reply, failed = it.call("edit.region_tempo", {key: value, "confirmed": True})
-        require(not it.popup_windows(), "popup still open")
+        params = {key: value, "confirmed": True}
+        if key == "smart_tempo":
+            params["delete_flex_markers"] = True
+        reply, failed = it.call("edit.region_tempo", params)
+        require(not it.popup_windows() and not sheets(), "popup or sheet still open")
+        if first_off and key == "smart_tempo" and it.L.matches(value, "regionTempoOff") and not failed:
+            first_off = False
+            require("cannot restore" in reply.get("inverse_warning", ""), reply)
         actual = read_settings()
         it.note(requested=value, before=before, observed=actual)
         require(not failed and reply.get("state") == "A" and actual[key] == value == reply.get(key)
@@ -543,6 +571,57 @@ def region_trials(it, points, passed, failures):
         require(len(set(entries)) == len(entries) > 1 and before["smart_tempo"] in entries, reply)
 
     check("smart-tempo-menu", discover)
+
+    def refusal():
+        off, = [e for e in entries if it.L.matches(e, "regionTempoOff")]
+        before = read_settings()
+        require(before["smart_tempo"] != off and not sheets(), before)
+        reply, failed = it.call("edit.region_tempo", dict(smart_tempo=off, confirmed=True))
+        require(failed and reply.get("state") == "C" and reply.get("reason") == "flex_markers_would_be_deleted"
+                and reply.get("write_attempted") is False and reply.get("changed") is False
+                and "delete_flex_markers" in reply.get("hint", "") and not sheets()
+                and not it.popup_windows() and read_settings() == before, reply)
+
+        # LB-241: choose Off ourselves. Only a region still holding manual markers asks again.
+        button = control("regionSmartTempo")
+        app = it.app()
+
+        def menus():
+            candidates = [e for parent in (button, app, it.tracks) for e in it.ax.children(parent)]
+            focus = it.get(app, "AXFocusedUIElement")
+            for _ in range(5):
+                if focus is None:
+                    break
+                candidates.append(focus)
+                focus = it.get(focus, "AXParent")
+            return [e for i, e in enumerate(candidates) if e not in candidates[:i] and it.get(e, "AXRole") == "AXMenu"]
+
+        require(not menus() and it.front() == it.L.LOGIC_BUNDLE, "cannot open Smart Tempo")
+        it.ax.perform(button, "AXPress")
+        menu, = wait_for(menus, bool, 3)
+        try:
+            item, = [e for e in it.ax.children(menu) if it.get(e, "AXRole") == "AXMenuItem"
+                     and it.get(e, "AXTitle") == off and it.get(e, "AXEnabled")]
+            require(owned(it, it.tracks) and menus() == [menu] and it.get(target, "AXSelected"), "lost menu")
+            it.ax.perform(item, "AXPress")
+        finally:
+            if wait_for(menus, lambda ms: not ms, 1) == [menu]:
+                it.ax.perform(menu, "AXCancel")
+        sheet, = wait_for(sheets, bool, 3)
+        cancel, texts, labels = marker_question(it, sheet)
+        try:
+            blocked, denied = it.call("edit.region_tempo", dict(smart_tempo=off, confirmed=True))
+            require(denied and blocked.get("dialog_title") == texts[0] and blocked.get("dialog_buttons") == labels
+                    and blocked.get("dialog_button_count") == 2 and sheets() == [sheet], blocked)
+        finally:
+            require(sheets() == [sheet] and marker_question(it, sheet)[0] == cancel, "sheet changed")
+            it.ax.perform(cancel, "AXPress")
+            require(not wait_for(sheets, lambda ss: not ss, 3), "probe sheet remained open")
+        it.note(marker_question=texts, buttons=labels, before=before, after=read_settings())
+        require(read_settings() == before and not it.popup_windows(), "settings changed after cancellation")
+        compare_peer()
+
+    check("manual-markers-refused", refusal)
 
     def trial(title):
         original = read_settings()
@@ -579,7 +658,7 @@ def main():
               "multiple", "multiple-inverse", "first", "first-inverse", "single-map", "multiple-map",
               "single-settle", "multiple-settle", "single-fractional-map", "multiple-fractional-map",
               "single-fractional-settle", "multiple-fractional-settle", "mode-keep", "mode-adapt", "mode-automatic",
-              "midi-refused", "region-read", "flex-off", "flex-on", "smart-tempo-menu", "second-audio", "cleanup"]
+              "midi-refused", "region-read", "flex-off", "flex-on", "smart-tempo-menu", "manual-markers-refused", "second-audio", "cleanup"]
     passed, errors, failures = set(), [], {}
 
     def stop(*_):

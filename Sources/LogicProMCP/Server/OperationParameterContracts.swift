@@ -348,10 +348,12 @@ extension OperationRegistry {
                 "scope": .enforced(.string, .string("selection"), allowed: AccessibilityChannel.DuplicateScope.allCases.map(\.rawValue)),
             ], required: []),
             "edit.region_tempo": .init(params: [
+                "delete_flex_markers": .enforced(.boolean, .bool(false)),
                 "flex": .enforced(.boolean, .bool(true)),
                 "smart_tempo": .enforced(.string, .string("On")),
                 "confirmed": .enforced(.boolean, .bool(true)),
-            ], required: [], dependentRequired: ["flex": ["confirmed"], "smart_tempo": ["confirmed"]]),
+            ], required: [], dependentRequired: ["delete_flex_markers": ["smart_tempo", "confirmed"],
+                                                 "flex": ["confirmed"], "smart_tempo": ["confirmed"]]),
             "edit.quantize": .init(params: [
                 "value": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
                 "grid": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
