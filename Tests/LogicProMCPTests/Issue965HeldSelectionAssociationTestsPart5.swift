@@ -2408,6 +2408,7 @@ extension Issue965HeldSelectionAssociationTests {
         b.setChildren(pane, [f.mixer])
         b.setChildren(f.window, [f.rail, pane, b.element(1_965_720)])
         b.setRole(dead, kAXLayoutItemRole as String)
+        b.setAttribute(dead, kAXDescriptionAttribute as String, "Duplicate")
         b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, dead)
         b.setAttributeSettable(f.strips[1], kAXFocusedAttribute as String, true)
         f.routingSetter = { element, key, _ in
@@ -2417,9 +2418,12 @@ extension Issue965HeldSelectionAssociationTests {
             return true
         }
         f.routingReadResult = { element, key in
+            if CFEqual(element, dead), key == kAXWindowAttribute as String {
+                return .failure(.init(raw: AXError.noValue.rawValue))
+            }
             guard CFEqual(element, pane), ["AXValue", "AXSelectedText", "AXNumberOfCharacters",
                 "AXInsertionPointLineNumber"].contains(key) else { return nil }
-            return .failure(.init(raw: AXError.attributeUnsupported.rawValue))
+            return .failure(.init(raw: AXError.noValue.rawValue))
         }
         let document = try #require(b.attributeValue(f.window, kAXDocumentAttribute as String) as? String)
         let gate = LogicMutationGate()
@@ -2448,6 +2452,9 @@ extension Issue965HeldSelectionAssociationTests {
         f.enableControlSelection()
         let focus = f.builder.element(1_965_995)
         f.builder.setRole(focus, profile == "editor" ? kAXTextFieldRole as String : kAXLayoutItemRole as String)
+        if profile != "editor" {
+            f.builder.setAttribute(focus, kAXDescriptionAttribute as String, "Duplicate")
+        }
         if profile == "foreign" {
             f.builder.setAttribute(focus, kAXWindowAttribute as String, f.builder.element(1_965_996))
         }
