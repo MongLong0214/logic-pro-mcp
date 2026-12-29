@@ -799,7 +799,7 @@ extension Issue965HeldSelectionAssociationTests {
                             }
                         }
                     }
-                    if inverseNameMenu, CFEqual(element, f.rail),
+                    if (inverseNameMenu && CFEqual(element, f.rail)) || (redraw == "group" && CFEqual(element, mixerOwner)),
                        [kAXValueAttribute, kAXSelectedTextAttribute, kAXNumberOfCharactersAttribute,
                         kAXInsertionPointLineNumberAttribute].map({ $0 as String }).contains(attribute) {
                         return .failure(.init(raw: AXError.noValue.rawValue))
