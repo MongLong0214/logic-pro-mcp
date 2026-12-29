@@ -1,7 +1,7 @@
 # Acceptance documents — `lpm-acceptance/1`
 
 An acceptance document holds the rows that decide whether one issue is done. They are written
-before the code and never by the implementer (ADR-027 D1). The fixed verifier in `Scripts/verify/`
+before the code and never by the implementer. The fixed verifier in `Scripts/verify/`
 reads one and is the only place a verdict is computed.
 
 - Shape: `Scripts/verify/acceptance_schema.json`.
@@ -118,7 +118,7 @@ The trust boundary, in plain words:
 requires the quote to appear in it byte for byte:
 
 - `"doc": "issue:<n>"` with `"sha": null` is read from GitHub with `gh issue view <n> --json body`.
-- `"doc": "docs/adr/ADR-<nnn>-....md"` or `"doc": "docs/prd/<name>.md"`, with `sha` naming the
+- `"doc": "docs/adr/ADR-<nnn>-....md"` or `"doc": "docs/prd/<name>.md"`, a design record from before 3.24.0 that is read from the history, with `sha` naming the
   40-hex commit it is quoted at, is read with `git show <sha>:<doc>`. The repository squash-merges,
   so pin a commit on `main`; a branch commit disappears when the branch is deleted.
 
@@ -286,7 +286,7 @@ own locale pins, checked by `check-spec` against the canon digest. Put `"quote":
 its own, which is what `check-canon-citations` reads as the citation's value. They are resolved offline against
 `docs/canon/index/`, and a row that is not pinned in that locale is UNREADABLE. A value citation
 (one with no key) is refused: it says Apple ships the string somewhere, not that this element
-shows it (ADR-027 D6). A document gives the pinned locale in the ref text (for example `en`) so
+shows it. A document gives the pinned locale in the ref text (for example `en`) so
 that `check-canon-citations` can resolve it.
 
 ### Independence and counterexamples

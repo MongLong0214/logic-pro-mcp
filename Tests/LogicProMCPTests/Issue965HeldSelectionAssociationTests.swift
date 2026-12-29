@@ -2370,7 +2370,7 @@ struct Issue965HeldSelectionAssociationTests {
                     }
                 }
             }
-            if probe.viewportWrites == 1, fault.hasSuffix("_estimate_foreign") {
+            if probe.viewportWrites == 1, fault.hasSuffix("_estimate_other_file") {
                 probe.injected = true
                 f.builder.setAttribute(f.window, kAXDocumentAttribute as String, "file:///tmp/Foreign.logicx")
             }
@@ -2474,7 +2474,7 @@ struct Issue965HeldSelectionAssociationTests {
             let blocked = fault.hasSuffix("_gone") || fault.hasSuffix("_project")
             let twice = fault.hasSuffix("_estimate_corrected") || fault.hasSuffix("_estimate_miss")
             #expect(probe.viewportWrites == (blocked ? 0 : twice ? 2 : 1))
-            if blocked || fault.hasSuffix("_estimate_fade") || fault.hasSuffix("_estimate_foreign") {
+            if blocked || fault.hasSuffix("_estimate_fade") || fault.hasSuffix("_estimate_other_file") {
                 #expect(probe.injected)
             }
             if recovered { #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames) }
@@ -2515,7 +2515,7 @@ struct Issue965HeldSelectionAssociationTests {
                       "native_hidden_horizontal_transient_early", "native_hidden_horizontal_transient_gone",
                       "native_hidden_horizontal_transient_estimate_exact", "native_hidden_horizontal_transient_estimate_corrected",
                       "native_hidden_horizontal_transient_estimate_miss", "native_hidden_horizontal_transient_estimate_fade",
-                      "native_hidden_horizontal_transient_estimate_foreign",
+                      "native_hidden_horizontal_transient_estimate_other_file",
                       "native_hidden_horizontal_transient_off_one", "native_hidden_horizontal_transient_late_reference_project",
                       "native_hidden_horizontal", "native_hidden_horizontal_vertical", "native_hidden_horizontal_foreign",
                       "native_hidden_horizontal_boolean", "native_hidden_horizontal_ack_only", "native_hidden_horizontal_late_document",
