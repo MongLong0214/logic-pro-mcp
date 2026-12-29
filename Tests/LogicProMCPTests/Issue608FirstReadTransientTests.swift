@@ -180,9 +180,13 @@ struct Issue608FirstReadTransientTests {
         #expect(silent.reads == 2)
         #expect(builder.allActionCalls.isEmpty)
         #expect(builder.setCalls.isEmpty)
-        let report = await AXHelpers.$readTiming.withValue(clock.timing) { await router.healthReport() }
+        let report = await AXHelpers.$readTiming.withValue(clock.timing) { await router.healthReport(askingLogic: true) }
         let accessibility = try #require(report[.accessibility])
         #expect(!accessibility.ready)
+        #expect(silent.reads == 3)
+        // The report that a repair reads before it starts asks Logic nothing: a missed read refused 118 checks (12-29).
+        let preflight = await AXHelpers.$readTiming.withValue(clock.timing) { await router.healthReport() }
+        #expect(try #require(preflight[.accessibility]).ready)
         #expect(silent.reads == 3)
     }
 
@@ -237,7 +241,7 @@ struct Issue608FirstReadTransientTests {
         await router.register(AccessibilityChannel(runtime: .axBacked(
             isTrusted: { true }, isLogicProRunning: { true }, hasVisibleWindow: { true },
             logicRuntime: runtime)))
-        let report = await AXHelpers.$readTiming.withValue(clock.timing) { await router.healthReport() }
+        let report = await AXHelpers.$readTiming.withValue(clock.timing) { await router.healthReport(askingLogic: true) }
         let accessibility = try #require(report[.accessibility])
         #expect(accessibility.ready)
         #expect(reader.reads == 2)
