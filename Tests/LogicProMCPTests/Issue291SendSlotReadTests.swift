@@ -386,10 +386,11 @@ struct Issue291SendSlotReadTests {
     func mixerReadbackCarriesSendSlots() throws {
         let builder = FakeAXRuntimeBuilder()
         let strip = makeLiveDumpStrip(builder, id: 31_700)
-        builder.setChildren(strip, AXHelpers.getChildren(strip, runtime: builder.makeAXRuntime()) + [
-            sendButton(builder, id: 31_790),
-            sendKnob(builder, id: 31_791, value: 0.25, valueDescription: "-12.0 dB"),
-        ])
+        let button = sendButton(builder, id: 31_790)
+        let knob = sendKnob(builder, id: 31_791, value: 0.25, valueDescription: "-12.0 dB")
+        builder.setFrame(button, x: 699, y: 609, width: 40, height: 18)
+        builder.setFrame(knob, x: 739, y: 609, width: 18, height: 18)
+        builder.setChildren(strip, AXHelpers.getChildren(strip, runtime: builder.makeAXRuntime()) + [button, knob])
         let fixture = make123MixerFixture(stripCount: 2, firstStrip: strip, builder: builder)
         let result = AccessibilityChannel.defaultGetMixerState(runtime: fixture.runtime)
         let strips = try #require(
@@ -1278,7 +1279,24 @@ struct Issue291AssignedSendAsDumpedTests {
         let failure = FailedRead()
         var children = fixture.children
         switch kind {
-        case "unequal": children.removeAll { CFEqual($0, fixture.knobs[1]) }
+        case "unequal":
+            // Force row pairing with both knobs present before leaving one Send without its knob.
+            let automation = try element(at: "9", role: kAXGroupRole as String,
+                                         in: assignedSendStripKo, builder: builder, stripID: 33_000)
+            builder.setFrame(automation, x: 100, y: 172, width: 58, height: 18)
+            for index in fixture.groups.indices {
+                let y = CGFloat(100 - 20 * index)
+                builder.setFrame(fixture.groups[index], x: 100, y: y, width: 40, height: 18)
+                builder.setFrame(fixture.knobs[index], x: 140, y: y, width: 18, height: 18)
+            }
+            children.removeAll { CFEqual($0, fixture.knobs[1]) }
+            let first = try #require(children.firstIndex { CFEqual($0, fixture.groups[0]) })
+            children.insert(fixture.knobs[1], at: first)
+            builder.setChildren(fixture.strip, children)
+            let complete = try #require(AXLogicProElements.sendSlotObservations(
+                in: fixture.strip, runtime: builder.makeAXRuntime()))
+            #expect(complete.map(\.state) == [.observedEmpty, .occupiedUnknownDestination, .occupiedUnknownDestination])
+            children.remove(at: first)
         case "no_knobs": children.removeAll { element in fixture.knobs.contains { CFEqual($0, element) } }
         case "wrong_parent":
             let wrapper = builder.element(33_200)
