@@ -75,7 +75,8 @@ extension DoctorSnapshot {
             return ("unknown", "I couldn’t confirm the cause.", report)
         }
         if !readable.isEmpty {
-            return ("read", notes.first ?? "Logic answered.", "No setup change indicated by these reads.")
+            let context = applicable.first { ["#1546", "#1585", "docs/SETUP.md"].contains($0.source) }
+            return ("read", notes.first ?? "Logic answered.", context?.effect ?? "No setup change indicated by these reads.")
         }
         return ("unknown", "I couldn’t verify which controls can be read.", report)
     }
@@ -97,6 +98,7 @@ extension DoctorSnapshot {
         for table in [permissions, observations] {
             for key in table.keys.sorted() { rows.append("- \(key) — \(table[key]!)") }
         }
+        rows += applicable.map { "- \($0.effect) (\($0.source))" }
         rows += notes.map { "- " + $0 }
         rows.append("No writes tested.")
         var form = URLComponents(string: "https://github.com/MongLong0214/logic-pro-mcp/issues/new")!
