@@ -182,13 +182,20 @@ def wide_all(it, check, info):
     route = dict(kind="bus", number=info["missing_bus"])
     intent = dict(track=track, via="output", bus=info["missing_bus"])
     preview = call(it, "mixer.ensure_aux_bus_verified", intent)
-    returned = origin() == home
+    # A place between the two ends cannot be brought back without a scroll bar. The answer says where the Mixer stands.
+    stands = origin()
+    returned = stands == home or (preview.get("mixer_scroll_restored") is False
+                                  and tuple(preview.get("mixer_origin_after") or ()) == tuple(stands))
+    seen = observe(it)
     made = call(it, "mixer.ensure_aux_bus_verified", dict(intent, confirmed=True, allow_create_aux=True,
          confirmed_plan_hash=preview["confirmed_plan_hash"], idempotency_key=preview["idempotency_key"]))
     after = observe_redraw(it)
     check("wide_all", clipped and returned and made.get("state") == "A" and after["strips"][source]["output"] == route
           and sum(s["input"] == route for s in after["strips"]) == 1
           and len(after["strips"]) == len(before["strips"]) + 1, [clipped, returned, after])
+    check("wide_preview_selection", (seen["selected"], seen["mixer"]) == (before["selected"], before["mixer"])
+          and preview.get("selection_restored") is True,
+          [before["selected"], before["mixer"], seen["selected"], seen["mixer"], preview.get("selection_restored")])
 
 
 def collision(it, check, info):
@@ -579,5 +586,5 @@ def run(points, body, variants=()):
 
 if __name__ == "__main__":
     raise SystemExit(run(LIFECYCLE[:-1] + ["reuse", "foreign_consumer", "unlink_only", "owned_inverse"], lifecycle,
-                         variants=[("wide", ["wide_all"], wide_all), ("collision", ["competing_allocation", "occupied_refusal", "occupied_retry",
+                         variants=[("wide", ["wide_all", "wide_preview_selection"], wide_all), ("collision", ["competing_allocation", "occupied_refusal", "occupied_retry",
                                                  "competitor_inverse"], collision)]))
