@@ -513,6 +513,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                                 "restoration": effects.restoration, "changed": effects.changed, "attempted": effects.attempted,
                                 "reason": effects.reason as Any? ?? NSNull()]]
             }
+            let editing = SessionPopulationObservation.EditingFocus()
             func acquisitionFailure(_ error: Error) -> CallTool.Result {
                 let navigationFailure = error as? SessionPopulationObservation.NavigationAcquisitionError
                 let cause = navigationFailure?.cause ?? error
@@ -542,7 +543,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     hint = "The registered population producer is stopped; no replacement report was published."
                 case SessionPopulationObservation.AcquisitionError.textEditing:
                     failure = .readbackUnavailable
-                    hint = "Fresh population acquisition was stopped by its keyboard-focus/observation guard; no replacement report was published."
+                    hint = editing.hint ?? "The keyboard-focus/observation guard stopped inspection. No report was published."
                 default:
                     failure = .readbackUnavailable
                     hint = "Fresh population acquisition could not verify its owned observation; no replacement report was published."
@@ -551,7 +552,9 @@ struct ProjectDispatcher: OperationTraceDispatching {
             }
             if let acquireSessionPopulation {
                 do {
-                    capture = try await acquireSessionPopulation(request)
+                    capture = try await SessionPopulationObservation.EditingFocus.$current.withValue(editing) {
+                        try await acquireSessionPopulation(request)
+                    }
                 } catch {
                     return acquisitionFailure(error)
                 }
