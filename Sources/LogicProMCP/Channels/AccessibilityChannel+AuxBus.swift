@@ -547,12 +547,12 @@ extension AccessibilityChannel {
             return restored == true
         }
         let restored = await visit()
-        extras["mixer_scroll_restored"] = restored
+        extras["mixer_scroll_restored"] = restored && extras["mixer_origin_before"] == nil
         // Scroll To reaches only the two ends of the Mixer, so a place between them cannot be brought back. That is
         // where the Mixer stands, not what the routes are: it is reported and does not make a read route doubtful.
         if moved && !restored {
             if !held() { peers.valid = false }
-            extras["mixer_origin_before"] = [Double(frame.minX), Double(frame.minY)]
+            extras["mixer_origin_before"] = extras["mixer_origin_before"] ?? [Double(frame.minX), Double(frame.minY)]
             if let end = AXLogicProElements.elementFrame(first, runtime: ax) {
                 extras["mixer_origin_after"] = [Double(end.minX), Double(end.minY)]
             }
@@ -573,10 +573,17 @@ extension AccessibilityChannel {
         scan.consumer == nil && !scan.uninspected && scan.unread.count == scan.stock
     }
 
+    static func scrollFields(_ effects: SessionPopulationObservation.UIEffects) -> [String: Any] {
+        guard effects.restoration == "partially_restored", let before = effects.mixerOriginBefore,
+              let after = effects.mixerOriginAfter else { return [:] }
+        return ["restoration": effects.restoration, "mixer_scroll_restored": false,
+                "mixer_origin_before": before, "mixer_origin_after": after]
+    }
+
     /// One round trip per census. Only the slots still waiting for paint are polled.
     static func readMixerRoutes(_ whole: WholeMixer, runtime: AXLogicProElements.Runtime, timing: MixerPopupTiming,
                                 project: String?, asked: Int? = nil, requireComplete: Bool,
-                                scrollRestored: (Bool) -> Void,
+                                scrollResult: (Bool, SessionPopulationObservation.UIEffects) -> Void,
                                 onFailure: (HonestContract.FailureError, String, [String: Any]) -> Void
     ) async -> (AuxBus.Drawing, AuxPeers)? {
         let ax = runtime.ax
@@ -616,7 +623,7 @@ extension AccessibilityChannel {
            let geometry = scope.observedMixerViewportGeometry(),
            geometry.frames.count == elements.count,
            missing.allSatisfy({ geometry.frames[$0].minX < view.minX || geometry.frames[$0].maxX > view.maxX }) {
-            let restored = await scope.recoverMixerReadability(restoring: geometry, drawingAll: true, readShown: {
+            let recovered = await scope.recoverMixerReadability(restoring: geometry, drawingAll: true, allowHorizontalMove: true, readShown: {
                 // Menu dismissal can precede the labels. Wait for paint without another scroll.
                 _ = await poll(timing.popup, every: timing.poll) { () -> Bool? in
                     guard drawn.valid, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
@@ -628,7 +635,7 @@ extension AccessibilityChannel {
                 }
             }, referenceIsCurrent: { OperationTraceContext.canPrepareMenu },
                stoppingWhen: { (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil })
-            scrollRestored(restored)
+            scrollResult(recovered, scope.effects)
             guard let live = whole.strips(runtime: ax), live.elementsEqual(elements, by: { CFEqual($0, $1) }) else {
                 return refuse(.staleSnapshot, "The Mixer population changed during the scroll.")
             }
@@ -640,7 +647,9 @@ extension AccessibilityChannel {
                 return refuse(.staleSnapshot, "The Mixer changed while reading offscreen strips.")
             }
             guard checkUnread(fresh) else { return nil }
-            guard restored else { return refuse(.readbackUnavailable, "The Mixer could not return to its original position.") }
+            guard recovered, scope.permitsRead(), OperationTraceContext.canPrepareMenu else {
+                return refuse(.readbackUnavailable, "The Mixer read could not be verified after scrolling.")
+            }
             return (.init(elements: live, routes: fresh), drawn)
         }
         guard !requireComplete || checkUnread(initial) else { return nil }
@@ -728,7 +737,11 @@ extension AccessibilityChannel {
             var failure: ChannelResult?
             guard let (original, drawn) = await readMixerRoutes(whole, runtime: runtime, timing: timing,
                 project: project, asked: asked, requireComplete: false,
-                scrollRestored: { extras["mixer_scroll_restored"] = $0 },
+                scrollResult: { recovered, effects in
+                    extras["mixer_scroll_restored"] = recovered
+                    extras.merge(scrollFields(effects)) { _, new in new }
+                    ApprovedSessionRepair.current?.recordMixerScroll(effects)
+                },
                 onFailure: { failure = refuse($0, $1, $2) }) else {
                 return failure ?? refuse(.readbackUnavailable, "The Mixer did not read.")
             }

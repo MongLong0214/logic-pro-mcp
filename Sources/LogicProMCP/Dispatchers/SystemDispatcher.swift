@@ -1700,10 +1700,11 @@ struct SystemDispatcher: OperationTraceDispatching {
                                     "write_attempted": false,
                                 ]
                         )
-                        let proposed = SagaWire.storedOutcome(
+                        let refusal = SagaWire.storedOutcome(
                             from: result,
                             finalDisposition: approvedSessionRepair == nil ? nil : .refusedBeforeWrite
                         )
+                        let proposed = approvedSessionRepair?.includingStop(refusal) ?? refusal
                         await sagaJournal.finishGateRefusal(
                             journalClaim,
                             cancellationOutcome: proposed
@@ -1792,6 +1793,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                 )
                 #endif
                 let verifiedPrefix = await sagaJournal.pausedNames(journalClaim)
+                approvedSessionRepair?.noteStep(verifiedPrefix?.journal.count ?? 0)
                 let nameBatch = approvedSessionRepair?.isNameBatch == true
                 let saga = MutationSaga(
                     targetRegistry: targetRegistry,
@@ -1928,7 +1930,13 @@ struct SystemDispatcher: OperationTraceDispatching {
                             let checkAvailabilityAtStep = approvedSessionRepair?.hasSingleStepAndGoal == true
                                 && !nameBatch && preflight.passed && verifiedPrefix == nil
                             let availability: [SagaBeforeStateAvailability]
-                            if checkAvailabilityAtStep {
+                            let mixerFailure: Int?
+                            if preflight.passed, verifiedPrefix == nil, let approval = approvedSessionRepair {
+                                mixerFailure = await approval.unreadMixerPrerequisite()
+                            } else { mixerFailure = nil }
+                            if let mixerFailure {
+                                availability = [.init(stepIndex: mixerFailure, state: nil)]
+                            } else if checkAvailabilityAtStep {
                                 availability = []
                             } else if nameBatch, let sampled = approvedSessionRepair?.orderedAvailability {
                                 availability = sampled
@@ -1937,7 +1945,8 @@ struct SystemDispatcher: OperationTraceDispatching {
                             }
                             func rejectIfUnavailable(_ availability: [SagaBeforeStateAvailability]) async -> Bool {
                                 let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan).map { issue in
-                                    approvedSessionRepair?.beforeStateIssue(issue) ?? issue
+                                    if mixerFailure != nil { return issue.merging(["reason": "receiver_census"]) { _, new in new } }
+                                    return approvedSessionRepair?.beforeStateIssue(issue) ?? issue
                                 }
                                 let expired = deadlineReached()
                                 guard expired || !preflight.issues.isEmpty || !availabilityIssues.isEmpty else { return false }
@@ -2039,6 +2048,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                                 }
                             }
                             let expired = deadlineReached()
+                            if nameGoalFailed { finalOutcome.stopReason = "goal_verification_failed" }
                             var proposed = SagaWire.storedOutcome(plan: plan, outcome: finalOutcome,
                                 deadlineExpired: expired)
                             if let finalNameEvidence, var body = decodedJSONObject(proposed.body) {
@@ -2075,7 +2085,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                         Task {
                             let (winner, didTerminalizeTimeout) = await sagaJournal.completeOnTimeout(
                                 journalClaim,
-                                outcome: timeoutBody
+                                outcome: approvedSessionRepair?.includingStop(timeoutBody) ?? timeoutBody
                             )
                             race.resume(
                                 continuation,

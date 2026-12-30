@@ -2381,10 +2381,15 @@ extension AccessibilityChannel {
 
             /// The one horizontal distance every strip moved by, 0 when nothing moved, nil for any other change.
             func horizontalMove(to now: Self) -> CGFloat? {
-                guard window == now.window, mixer == now.mixer, strips.count == now.strips.count,
-                      let first = strips.first, let moved = now.strips.first else { return nil }
+                guard window == now.window, mixer == now.mixer else { return nil }
+                return Self.horizontalMove(strips, now.strips)
+            }
+
+            static func horizontalMove(_ strips: [CGRect], _ current: [CGRect]) -> CGFloat? {
+                guard strips.count == current.count,
+                      let first = strips.first, let moved = current.first else { return nil }
                 let shift = moved.minX - first.minX
-                return zip(strips, now.strips).allSatisfy {
+                return zip(strips, current).allSatisfy {
                     $0.size == $1.size && $0.minY == $1.minY && $1.minX - $0.minX == shift
                 } ? shift : nil
             }
@@ -2454,17 +2459,19 @@ extension AccessibilityChannel {
 
         /// The installed Scroll To menu exposes existing physical rows without
         /// selecting a channel, synthesizing keys or changing a routing value.
-        /// Success still requires the exact original layout and native census.
+        /// Only route readers that independently verify every peer may accept horizontal drift.
         /// `drawingAll`: a strip that Logic made new has no insert names before it was once in
         /// view (LB-204). The Mixer then has to visit both ends before it returns.
         func recoverMixerReadability(
             restoring original: MixerViewportGeometry,
             onlyLeaf: String? = nil,
             drawingAll: Bool = false,
+            allowHorizontalMove: Bool = false,
             readShown: () async -> Void = {},
             referenceIsCurrent: @Sendable () async -> Bool,
             stoppingWhen stop: @Sendable () -> Bool
         ) async -> Bool {
+            let originalStrips = strips
             var recoveryStage = "original_geometry", recovered = false
             scrollLandedElsewhere = false
             // With one leaf no scroll bar was read before, and one can appear while the Mixer scrolls.
@@ -2581,7 +2588,6 @@ extension AccessibilityChannel {
             let clippedStart = original.frames.first.flatMap { first in
                 AXHelpers.getPosition(mixer, runtime: logic.ax).map { first.minX < $0.x }
             } == true
-            var outputPosition: CGFloat?
             var firstEnd: MixerViewportGeometry?
             let ends = Self.scrollEnds(drawingAll: drawingAll, clippedStart: clippedStart)
             for (name, labels) in ends.map({ ($0, $0 == "output" ? AXLocalePolicy.mixerScrollToOutputsMenuItem
@@ -2660,7 +2666,6 @@ extension AccessibilityChannel {
                             } ?? false
                             if !faded { firstEnd = observed }
                         }
-                        outputPosition = observed?.frames.first?.minX
                         if observed.map(landed) == true {
                             returned = true
                             break
@@ -2690,8 +2695,11 @@ extension AccessibilityChannel {
                       }) else { return nil }
                 guard let a = firstEnd.horizontal else {
                     // Outputs may stop short of 1. This span is only a first estimate.
-                    guard finish > start else { return nil }
-                    let estimate = b.value + Double((finish - x) / (finish - start))
+                    // When Audio was first and its bar faded, use the fraction of
+                    // the observed Outputs value. Verify the estimate on the row.
+                    let estimate = finish > start
+                        ? b.value + Double((finish - x) / (finish - start))
+                        : b.value * Double((start - x) / (start - finish))
                     guard (0...1).contains(estimate) else { return nil }
                     return b.with(value: estimate)
                 }
@@ -2737,9 +2745,14 @@ extension AccessibilityChannel {
                       zip(original.frames, final.frames).allSatisfy({ a, b in
                     a.size == b.size && b.minX - a.minX == deltaX && b.minY - a.minY == deltaY
                 }), await referenceIsCurrent(),
-                      let deciding = observedMixerViewportGeometry(), deciding.hasSameViewportPosition(as: final),
-                      // The bar that is written has to be read in this very moment; one that faded is not written.
-                      let live = horizontal ? deciding.horizontal : deciding.vertical,
+                      let deciding = observedMixerViewportGeometry(), deciding.hasSameViewportPosition(as: final)
+                else { return false }
+                // Never write a faded control. Route readers can still verify a stable row below.
+                if horizontal, allowHorizontalMove, deciding.horizontal == nil {
+                    final = deciding
+                    break
+                }
+                guard let live = horizontal ? deciding.horizontal : deciding.vertical,
                       MixerViewportGeometry.samePosition(live, after),
                       childMenus(view)?.isEmpty == true, scopeHeld(),
                       !stop(),
@@ -2748,9 +2761,15 @@ extension AccessibilityChannel {
                 effects.attempted.append(effect)
                 let accepted = AXHelpers.setAttribute(live.control, kAXValueAttribute as String,
                     NSNumber(value: before.value), runtime: logic.ax)
-                guard let restored = observedMixerViewportGeometry(),
-                      let position = horizontal ? restored.horizontal : restored.vertical,
-                      accepted, position.sameControlAndLayout(as: before),
+                guard let restored = observedMixerViewportGeometry(), accepted else { return false }
+                if horizontal, allowHorizontalMove, restored.horizontal == nil {
+                    guard !restored.conflictingHorizontalControl, scopeHeld(),
+                          childMenus(view)?.isEmpty == true else { return false }
+                    final = restored
+                    break
+                }
+                guard let position = horizontal ? restored.horizontal : restored.vertical,
+                      position.sameControlAndLayout(as: before),
                       // AX can store the interpolated Double as a Float. Strip coordinates remain exact.
                       (horizontal && original.horizontal == nil
                           ? Float(position.value) == Float(before.value) : position.value == before.value),
@@ -2763,12 +2782,12 @@ extension AccessibilityChannel {
                 guard zip(zip(original.frames, final.frames), restored.frames).allSatisfy({ prior, current in
                     let (baseline, previous) = prior
                     return current.size == previous.size && (horizontal
-                        ? current.minX - baseline.minX == (estimating ? residual : 0) && current.minY == previous.minY
+                        ? current.minX - baseline.minX == (estimating || allowHorizontalMove ? residual : 0) && current.minY == previous.minY
                         : current.minY == baseline.minY && current.minX == previous.minX)
                 }) else { return false }
                 if estimating, residual != 0 {
                     let travel = currentFirst.minX - moved.minX
-                    guard travel > 0, position.value > after.value else { return false }
+                    guard travel != 0, (travel > 0) == (position.value > after.value) else { return false }
                     let value = after.value + (position.value - after.value) * Double(deltaX / travel)
                     guard (0...1).contains(value), Float(value) != Float(position.value) else { return false }
                     correction = position.with(value: value)
@@ -2777,13 +2796,13 @@ extension AccessibilityChannel {
                 final = restored
             }
             recoveryStage = "final_strip_frames"
-            guard landed(final) else {
-                scrollLandedElsewhere = true
-                let changed = zip(original.frames, final.frames).enumerated().compactMap { index, pair in
-                    pair.0 == pair.1 ? nil : "\(index):\(pair.0)->\(pair.1)"
-                }.joined(separator: ";")
-                Log.info("Owned Mixer recovery layout differs: output_x=\(String(describing: outputPosition)) \(changed)", subsystem: "ax")
-                return false
+            let shifted = !landed(final)
+            if shifted {
+                guard !final.conflictingHorizontalControl,
+                      MixerViewportGeometry.agrees(original.vertical, final.vertical),
+                      let move = MixerLayout.horizontalMove(original.frames, final.frames), move != 0, move.isFinite,
+                      let settled = observedMixerViewportGeometry(), settled.hasSameViewportPosition(as: final),
+                      childMenus(view)?.isEmpty == true, scopeHeld() else { return false }
             }
             recoveryStage = "final_viewport_read"
             guard let current = currentViewport() else { return false }
@@ -2794,8 +2813,19 @@ extension AccessibilityChannel {
             recoveryStage = "final_reference"
             guard await referenceIsCurrent() else { return false }
             recoveryStage = "final_native_custody"
-            guard permitsRead() else { return false }
-            effects.restoration = "restored"
+            guard !stop(), permitsRead(), !stop() else { return false }
+            if shifted {
+                guard Self.same(originalStrips, strips), let old = original.frames.first,
+                      let new = final.frames.first else { return false }
+                scrollLandedElsewhere = true
+                guard allowHorizontalMove else { return false }
+                effects.changed.append("mixer_horizontal_viewport")
+                effects.mixerOriginBefore = [Double(old.minX), Double(old.minY)]
+                effects.mixerOriginAfter = [Double(new.minX), Double(new.minY)]
+                effects.restoration = "partially_restored"
+            } else {
+                effects.restoration = "restored"
+            }
             recovered = true
             return true
         }
