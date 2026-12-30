@@ -3,7 +3,7 @@ from types import SimpleNamespace
 import unittest
 
 import logic_live_ax
-from probe_304 import marker_question
+from probe_304 import inspector_menus, marker_question
 
 
 class MarkerQuestionTests(unittest.TestCase):
@@ -13,6 +13,11 @@ class MarkerQuestionTests(unittest.TestCase):
         self.nodes.extend(dict(AXRole="AXButton", AXDescription=name) for name in ("OK", "Cancel"))
         self.it = SimpleNamespace(L=logic_live_ax, ax=SimpleNamespace(children=lambda sheet: sheet),
                                   get=lambda node, key: node.get(key))
+
+    def test_menu_nested_beside_the_button(self):
+        menu = dict(AXRole="AXMenu")
+        self.it.ax.walk = lambda pane, depth: [(pane, 0), (dict(AXRole="AXButton"), 4), (menu, 5)]
+        self.assertEqual(inspector_menus(self.it, dict(AXRole="AXGroup")), [menu])
 
     def test_requires_both_lines_and_finds_cancel_by_label(self):
         cancel, texts, buttons = marker_question(self.it, self.nodes)

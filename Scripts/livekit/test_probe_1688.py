@@ -97,3 +97,14 @@ class StopTests(TestCase):
             probe.stale_run(it, writer, "folded", rows)
         self.assertEqual(disclose.call_args_list, [call(writer, 8, "Old Folder")]*2)
         it.call.assert_not_called()
+
+
+class TemplateSaveTests(TestCase):
+    def test_rechecks_document_and_retries_dirty_copy(self):
+        it = Mock(copy=Path("Instrument.logicx"))
+        it.overlays.return_value = []
+        with patch.object(probe, "document", side_effect=[True, True, True, False]), \
+                patch.object(probe, "wait_for", side_effect=[True, False]), \
+                patch.object(probe, "snapshot", return_value=(1, b"")), patch.object(probe.time, "sleep"):
+            probe.save_template(it)
+        self.assertEqual(it.osa.call_count, 2)

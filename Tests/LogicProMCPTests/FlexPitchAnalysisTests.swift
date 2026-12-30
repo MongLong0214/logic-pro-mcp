@@ -489,6 +489,19 @@ extension FlexPitchAnalysisTests {
         #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, other) }
     }
 
+    @Test func quantizedSilenceStillRequiresIdenticalOutsidePCM() throws {
+        let span = 2400..<12000
+        func audio(_ db: Double, first: Float) -> FlexNoteSound.Audio {
+            var samples = signal(span, gain: db).left.map { $0 == 0 ? Float(1.0 / 8388608) : $0 }
+            samples[0] = first
+            return .init(left: samples, right: samples, region: 0)
+        }
+        let plan = FlexNoteSound(before: span, after: span, change: .gain(-6))
+        let a = audio(0, first: 0)
+        #expect(try plan.compare(a, audio(-6, first: 0)) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, audio(-6, first: 1.0 / 8388608)) }
+    }
+
     @Test func soundExtendsFortyMillisecondsPastSavedMarkers() throws {
         let span = 4800..<16800
         func extended(_ range: Range<Int>, gain: Double = 0) -> FlexNoteSound.Audio {

@@ -523,6 +523,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             )
 
         case "duplicate":
+            let physical: AXTrackBinding.Binding?
             let index: Int
             let resolvedReference: TargetReference?
             let resolvedFingerprint: String?
@@ -540,6 +541,7 @@ struct TrackDispatcher: OperationTraceDispatching {
                 liveTrackNames: liveTrackNames
             ) {
             case .success(let resolved):
+                physical = resolved.binding?.physicalTrack
                 index = resolved.index
                 resolvedReference = resolved.reference
                 resolvedFingerprint = resolved.binding?.observedFingerprint
@@ -559,7 +561,7 @@ struct TrackDispatcher: OperationTraceDispatching {
             }
             let traceID = await startTraceIfEnabled(command: command)
             let selectResult = await selectBoundTrack(
-                index: index, boundName: boundName,
+                index: index, boundName: boundName, physical: physical,
                 router: router, liveTrackNames: liveTrackNames, traceID: traceID
             )
             guard selectResult.isSuccess else {
@@ -597,10 +599,12 @@ struct TrackDispatcher: OperationTraceDispatching {
                 ), traceID: traceID)
             }
             // The channel reads name and selection again right before the press and proves the result by them.
-            var result = await router.route(
-                operation: "track.duplicate",
-                params: ["index": String(index), "name": (boundName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)]
-            )
+            var result = await AXTrackBinding.$current.withValue(physical) {
+                await router.route(
+                    operation: "track.duplicate",
+                    params: ["index": String(index), "name": (boundName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)]
+                )
+            }
             if result.isSuccess, let selection = decodedJSONObject(selectResult.message)?["observed_region_selection"] {
                 result = result.with(message: HonestContract.addExtras(["observed_region_selection": selection], into: result.message))
             }
@@ -1844,6 +1848,7 @@ struct TrackDispatcher: OperationTraceDispatching {
     private static func selectBoundTrack(
         index: Int,
         boundName: String?,
+        physical: AXTrackBinding.Binding? = nil,
         router: ChannelRouter,
         liveTrackNames: (@Sendable () -> [Int: String]?)?,
         traceID: TraceID?
@@ -1862,7 +1867,8 @@ struct TrackDispatcher: OperationTraceDispatching {
             pair.expected.rows == [index] && pair.sample()?.0 == pair.expected
         } ?? (TrackRailSession.selection == nil)
         if let observed, observed.trimmingCharacters(in: .whitespacesAndNewlines) == expected, stillSelected,
-           TrackRailSession.selection == nil || snapshot?.values.filter({ $0 == boundName }).count == 1 { return result }
+           physical.map({ $0.currentIndex() == index }) ??
+            (TrackRailSession.selection == nil || snapshot?.values.filter({ $0 == boundName }).count == 1) { return result }
         var extras = honestContractExtras(from: result.message)
         if TrackRailSession.selection != nil {
             extras["success"] = false

@@ -136,7 +136,13 @@ def measure(binary, root, passed):
     passed.add('ducking')
 
 
-def main(measure, points):
+def workspace():
+    # The folder chooser verifies the full Users breadcrumb. Keep its depth
+    # independent of the coordinator's evidence path.
+    return tempfile.TemporaryDirectory(prefix="q", dir=Path.home())
+
+
+def main(measure, points, *, short_path=False):
     parser = argparse.ArgumentParser(description=sys.modules[measure.__module__].__doc__)
     parser.add_argument('--binary',required=True)
     parser.add_argument('--out',required=True,type=Path)
@@ -149,7 +155,8 @@ def main(measure, points):
     signal.alarm(570)
     try:
         out = private_dir(args.out.resolve())
-        with tempfile.TemporaryDirectory(dir=out) as tmp, contextlib.redirect_stdout(sys.stderr):
+        scratch = workspace() if short_path else tempfile.TemporaryDirectory(dir=out)
+        with scratch as tmp, contextlib.redirect_stdout(sys.stderr):
             measure(args.binary,Path(tmp),passed)
     except Exception as exc:
         reason = type(exc).__name__+' '+str(exc).splitlines()[0][:180] if str(exc) else type(exc).__name__
@@ -162,4 +169,4 @@ def main(measure, points):
 
 
 if __name__=='__main__':
-    sys.exit(main(measure,['stale_target','missing_marker','conflicting_edit','repeat','note','velocity','instrument','chorus','original','ducking']))
+    sys.exit(main(measure,['stale_target','missing_marker','conflicting_edit','repeat','note','velocity','instrument','chorus','original','ducking'], short_path=True))

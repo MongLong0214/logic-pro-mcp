@@ -279,6 +279,20 @@ def pcm(path):
         return wav.readframes(wav.getnframes())
 
 
+def split_point(region_tick, note_tick, lo, hi):
+    # The editor uses absolute project ticks. The saved spans start at the region.
+    tick = note_tick + round((hi-lo)/50)
+    boundary = (tick-region_tick)*25
+    require(note_tick < tick and lo < boundary < hi, "split outside saved note")
+    return tick, boundary
+
+
+def quiet_frame(raw, i):
+    # One quantization step in either 24-bit channel. Outside the measured
+    # islands we still compare every byte, including the low bit.
+    return all(abs(int.from_bytes(raw[j:j+3], "little", signed=True)) <= 1 for j in (i, i+3))
+
+
 def observe(raw, origin, span, others=()):
     """An independent period estimate from rising zero crossings on the made tones."""
     lo, hi = span
@@ -288,11 +302,11 @@ def observe(raw, origin, span, others=()):
         quiet = 0
         i = origin + (lo + hi)//2
         while 0 <= i < len(raw)//6:
-            quiet = quiet + 1 if raw[6*i:6*i+6] == bytes(6) else 0
+            quiet = quiet + 1 if quiet_frame(raw, 6*i) else 0
             if quiet == 48:  # one millisecond silent in both channels
                 return i - step*quiet - origin
             i += step
-        raise RuntimeError("unread: no bounding silence")
+        raise RuntimeError(f"unread: no bounding silence direction={step} origin={origin} span={span}")
 
     a, b = edge(-1), edge(1)+1
     require(not any(u < b and a < v for u, v in others), "unread: another note in island")
@@ -343,7 +357,7 @@ def check_sound(it, name, raw, changed, origin, spans, inverse, others=((), ()),
     require(same, "PCM outside note changed")
     if name in ("move", "start", "end"):
         for pcm_data, (lo, hi), (u, v) in ((changed, old, new), (raw, new, old)):
-            require(not any(pcm_data[lo:min(u, hi)]) and not any(pcm_data[max(lo, v):hi]),
+            require(all(quiet_frame(pcm_data, k) for k in range(lo, hi, 6) if not u <= k < v),
                     "occupied destination or sound left behind")
         direction = -1 if inverse else 1
         start, end = {"move": (1800, 1800), "start": (1800, 0), "end": (0, -1800)}[name]
@@ -848,26 +862,36 @@ def run(it, work, fixture, passed, errors):
             check_render(reply["flex_render"], base, measured)
             passed.add("live_reference")
 
-        def acquire(project, index):
+        def read_editor_note(project, index):
             expected, _, _ = note_bytes(project, index)
+            editor(it, project)
+            bound, = [r for r in call("project.offline_read", path=str(project))["project"]["regions"]
+                      if r.get("flex_analysis_status") == "editor_bound"]
+            item = bound["flex_notes"][index]
+            require(item["saved_note_ref"] == expected, "wrong live note")
+            return item
+
+        def acquire(project, index):
             open_copy(project)
             try:
-                editor(it, project)
-                bound, = [r for r in call("project.offline_read", path=str(project))["project"]["regions"]
-                          if r.get("flex_analysis_status") == "editor_bound"]
-                item = bound["flex_notes"][index]
-                require(item["saved_note_ref"] == expected, "wrong live note")
-                return item
+                return read_editor_note(project, index)
             finally:
                 call("project.close", path=str(project), saving="no", confirmed=True)
 
-        def independent_pcm(project, name):
+        # Acquire the inverse reference in the same opening as the independent
+        # bounce. A missing reference must not discard the forward recording.
+        inverse_refs = {}
+
+        def independent_pcm(project, name, inverse_index=None):
             before = audio_source(project)
             open_copy(project)
             try:
                 foreground_tracks(it, it.window())
                 call("project.bounce", path=str(project), range="project", output_dir=str(work),
                      filename=name, file_type="wav", bit_depth="24", sample_rate=48000)
+                if inverse_index is not None:
+                    with attempt(name + "_inverse_reference"):
+                        inverse_refs[project] = read_editor_note(project, inverse_index)["note_ref"]
             finally:
                 call("project.close", path=str(project), saving="no", confirmed=True)
             require(audio_source(project) == before, "analysis changed during bounce")
@@ -904,9 +928,7 @@ def run(it, work, fixture, passed, errors):
                     item = acquire(src, index)
                     ref = item["note_ref"]
                     _, lo, hi = note_bytes(src, index)
-                    tick = item["tick"] + round((hi-lo)/50)
-                    boundary = (tick-region["start_tick"])*25
-                    require(lo < boundary < hi, "split outside saved note")
+                    tick, boundary = split_point(region["start_tick"], item["tick"], lo, hi)
                     forward = dict(forward, tick=tick)
                     prior = independent_pcm(src, "corrected")
             if any(e.startswith(name + "_setup ") for e in errors):
@@ -917,7 +939,7 @@ def run(it, work, fixture, passed, errors):
                     if inverse:
                         src, current = current, restored
                         require(src.exists() and (name == "formant" or prior is not None), "forward copy or PCM missing")
-                        ref = acquire(src, index)["note_ref"]
+                        ref = inverse_refs.get(src) or acquire(src, index)["note_ref"]
                     edit_row = dict({"field": "flex_notes", "region": "#2", "note_ref": ref}, **spec)
                     old = audio_source(src)
                     reply, failed = it.call("project.offline_edit", dict(source=str(src), destination=str(current),
@@ -937,7 +959,8 @@ def run(it, work, fixture, passed, errors):
 
                         spans, others = zip(layout(src), layout(current))
                         before_pcm, prior = prior, None
-                        actual = independent_pcm(current, point)
+                        it.note(sound_pair=point, origin=origin, spans=spans, others=others, boundary=boundary)
+                        actual = independent_pcm(current, point, None if inverse else index)
                         prior = actual
                         if name == "gain" and not inverse:
                             with attempt("wrong_expectation"):
@@ -1021,6 +1044,12 @@ def main():
                         pass  # wait for confirmed exit before deleting any copies
                 it.server.wait(15)
                 require(it.osa("get count of documents") == "0", "document opened during shutdown")
+                if errors:
+                    # Keep independent renders for offline diagnosis after removing project copies.
+                    renders = out / "renders"
+                    renders.mkdir()
+                    for wav in work.glob("*.wav"):
+                        wav.rename(renders / wav.name)
                 shutil.rmtree(work)
                 require(not work.exists(), f"residual {work}")
                 passed.add("cleanup")
