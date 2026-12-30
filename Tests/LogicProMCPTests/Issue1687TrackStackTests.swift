@@ -883,12 +883,14 @@ import Testing
     @Test func replacementMutesBeforeReusingLeftoverStripName() async throws {
         let logic = FakeLogic(["A", "B", "C", "D"])
         let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1, 2, 3])
+        var selections: [Int] = []
         let named = try await TrackStackEngine.configureReplacement(made, on: logic, index: 0, name: "Room",
             level: "0.0", muted: true, solo: false, held: { _ in
                 let rows = try #require(logic.rows())
                 return try #require(rows.first)
-            }, write: { operation, params in
+            }, select: { selections.append($0); return true }, write: { operation, params in
                 #expect(operation == "track.set_mute")
+                #expect(selections == [0])
                 #expect(params["enabled"] == "true")
                 #expect(logic.visible[0].name == "Sub 1")
                 logic.visible[0].muted = true
@@ -910,6 +912,15 @@ import Testing
             Issue.record("Ambiguous strip accepted")
         } catch let failure as TrackStackEngine.RebuildFailure {
             #expect(failure.reason.contains("mixer_refusal=no_strip_selected_target"))
+        }
+        let inner = HonestContract.encodeStateC(error: .selectionNotExclusive, hint: "Several tracks are selected.")
+        let wrapped = ChannelResult.error(HonestContract.encodeStateC(error: .channelsExhausted, hint: "No channel",
+            extras: ["last_error": inner, "ax_refusal": ["error": "element_not_found"]]))
+        do {
+            try TrackStackEngine.RebuildFailure.setter("mixer.set_volume", 0, "-6.0", wrapped)
+            Issue.record("Exhausted channels accepted")
+        } catch let failure as TrackStackEngine.RebuildFailure {
+            #expect(failure.reason.contains("channels_exhausted last_error=selection_not_exclusive ax_error=element_not_found"))
         }
     }
 

@@ -777,6 +777,15 @@ enum TrackStackEngine {
                     state += " \(key)=\(check)"
                 }
             }
+            // The router wraps what each channel answered. Without those the observation says only that none could do it.
+            for (label, raw) in [("last", body?["last_error"]), ("other", body?["last_channel_error"]), ("ax", body?["ax_refusal"])] {
+                let answer = raw as? [String: Any] ?? (raw as? String).flatMap(decodedJSONObject)
+                for key in ["error", "reason", "mixer_refusal", "selection_check", "focus_guard"] {
+                    if let code = answer?[key] as? String, code.range(of: #"^[a-z0-9_]{1,64}$"#, options: .regularExpression) != nil {
+                        state += " \(label)_\(key)=\(code)"
+                    }
+                }
+            }
             if let restored = body?["selection_restored"] as? Bool { state += " selection_restored=\(restored)" }
             // A setter can fail after the control moved. A later sample is diagnostic only.
             if let row = readHeader() {
@@ -796,8 +805,10 @@ enum TrackStackEngine {
     // before reusing that name, while the new strip is still distinguishable.
     static func configureReplacement(_ made: ChannelResult, on surface: TrackStackSurface, index: Int, name: String,
                                      level: String, muted: Bool, solo: Bool, held: (String) throws -> TrackStackRow,
+                                     select: (Int) async -> Bool,
                                      write: (String, [String: String]) async -> ChannelResult,
                                      rename: (Int, String) async -> Bool) async throws -> ChannelResult {
+        var selected = false
         for (operation, field, value) in [("mixer.set_volume", "level_db", level),
                                           ("track.set_mute", "enabled", String(muted)),
                                           ("track.set_solo", "enabled", String(solo))] {
@@ -805,6 +816,11 @@ enum TrackStackEngine {
             if operation == "mixer.set_volume" && row.levelDB == level ||
                 operation == "track.set_mute" && row.muted == muted ||
                 operation == "track.set_solo" && row.soloed == solo { continue }
+            // Logic leaves all gathered tracks selected, and a control is written on one selected track only.
+            if !selected {
+                guard await select(index) else { throw RebuildFailure("control_selection_unverified", index) }
+                selected = true
+            }
             let result = await write(operation, ["index": String(index), field: value])
             try RebuildFailure.setter(operation, index, value, result) {
                 guard let live = surface.rows(), live.indices.contains(index),
@@ -973,15 +989,17 @@ enum TrackStackEngine {
                 return live[first]
             }
             var renameCheck = "rename_precondition"
+            func select(_ i: Int) async -> Bool {
+                await ControlSelection.$selectingForRename.withValue(true) {
+                    channelResultIsVerified(await router.route(operation: "track.select", params: ["index": String(i)]))
+                }
+            }
             let named = try await configureReplacement(made, on: surface, index: first, name: node.header,
-                level: level, muted: muted, solo: solo, held: held, write: { operation, params in
+                level: level, muted: muted, solo: solo, held: held, select: select, write: { operation, params in
                     await router.route(operation: operation, params: params)
                 }) { i, name in
-                let selection = await ControlSelection.$selectingForRename.withValue(true) {
-                    await router.route(operation: "track.select", params: ["index": String(i)])
-                }
                 renameCheck = "rename_selection_unverified"
-                guard channelResultIsVerified(selection) else { return false }
+                guard await select(i) else { return false }
                 let accepted = await ControlSelection.$pressedTrack.withValue(i) {
                     channelResultIsVerified(await router.route(operation: "track.rename", params: ["index": String(i), "name": name]))
                 }
