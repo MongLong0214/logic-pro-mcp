@@ -154,7 +154,7 @@ extension AccessibilityChannel {
             // that readback failure, never a toggle or a changed arrangement.
             var fresh: QuantizeInventory?
             _ = ReadbackPoll.until(bound: 1_000_000, step: 50_000, confirm: false) {
-                do { fresh = try quantizeInventory(runtime) }
+                do { fresh = try quantizeInventory(runtime, clearingForRestore: wanted == nil) }
                 catch let failure as QuantizeReadFailure where failure.stage == "selected_children" { return false }
                 catch { return true }
                 return true
@@ -563,7 +563,7 @@ extension AccessibilityChannel {
         }
     }
 
-    static func quantizeInventory(_ runtime: AXLogicProElements.Runtime) throws -> QuantizeInventory {
+    static func quantizeInventory(_ runtime: AXLogicProElements.Runtime, clearingForRestore: Bool = false) throws -> QuantizeInventory {
         let ax = runtime.ax
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else { throw quantizeFailure("app") }
         let windows = try quantizeElements(app, kAXWindowsAttribute as String, ax, stage: "windows")
@@ -616,7 +616,15 @@ extension AccessibilityChannel {
         // The viewport census alone cannot prove that offscreen selected regions are absent. Require
         // AX's independently readable aggregate and exact CF membership, never a count-only fallback.
         for owner in owners {
-            let aggregate = try quantizeElements(owner.area, kAXSelectedChildrenAttribute as String, ax, stage: "selected_children")
+            let aggregate: [AXUIElement]
+            do {
+                aggregate = try quantizeElements(owner.area, kAXSelectedChildrenAttribute as String, ax, stage: "selected_children")
+            } catch let failure as QuantizeReadFailure where clearingForRestore && selected.isEmpty
+                && (failure.status == "absent" || Int(failure.status) != nil) {
+                // Only between clearing and restoring the retained set. All flags are off,
+                // and both edit authorization and final verification still require the aggregate.
+                continue
+            }
             let selectedInArea = selected.filter { region in owner.nodes.contains { CFEqual($0, region) } }
             guard quantizeSameSet(aggregate, selectedInArea) else { throw quantizeFailure("selected_children") }
         }
@@ -854,8 +862,10 @@ extension AccessibilityChannel {
 
     private static func quantizeElements(_ element: AXUIElement, _ attribute: String, _ ax: AXHelpers.Runtime,
                                          stage: String) throws -> [AXUIElement] {
-        guard let raw = try quantizeRaw(element, attribute, ax, stage: stage),
-              CFGetTypeID(raw) == CFArrayGetTypeID() else { throw quantizeFailure(stage, status: "malformed_or_absent") }
+        guard let raw = try quantizeRaw(element, attribute, ax, stage: stage) else {
+            throw quantizeFailure(stage, status: stage == "selected_children" ? "absent" : "malformed_or_absent")
+        }
+        guard CFGetTypeID(raw) == CFArrayGetTypeID() else { throw quantizeFailure(stage, status: "malformed_or_absent") }
         let array = unsafeDowncast(raw, to: CFArray.self)
         var elements: [AXUIElement] = []
         for index in 0..<CFArrayGetCount(array) {

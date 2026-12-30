@@ -70,8 +70,27 @@ struct Issue1688OrganizePlanTests {
         let layout = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs,
             desired: ["trk_1", "trk_2", "trk_0"], summing: false)
         #expect(layout.order.first == "trk_0")
+        #expect(steps.first { $0["kind"] as? String == "move" }?["reason"] as? String == "move_first_track_fixed")
         let deferred = steps.filter { $0["kind"] as? String == "move" && $0["executable"] as? Bool != true }
         #expect(deferred.compactMap { $0["target_ref"] as? String } == ["trk_1", "trk_2"])
+    }
+
+    @Test func permanentFoldersSatisfyMovesAroundPreservedTracks() throws {
+        var member = input(7, "Inside")
+        member.inStack = true
+        let tracks = [input(0, "Vox 1"), input(1, "Snare 1"), input(2, "Skip"), input(3, "Take 907"),
+                      input(4, "Vox 2"), input(5, "Snare 2"), input(6, "Old", stack: true), member, input(8, "Return", .aux)]
+        let refs = tracks.compactMap(\.targetRef)
+        var steps: [[String: Any]] = [
+            ["kind": "move", "target_ref": refs[4], "executable": false],
+            ["kind": "stack", "members": [refs[0], refs[4]]],
+            ["kind": "stack", "members": [refs[1], refs[5]]]]
+        let layout = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: tracks,
+            desired: [0, 4, 3, 1, 5].map { refs[$0] }, summing: false,
+            excluded: [refs[2]], unclassified: [refs[3]])
+        #expect(layout.order == [0, 4, 1, 5, 2, 3, 6, 7, 8].map { refs[$0] })
+        #expect(steps.compactMap { $0["kind"] as? String } == ["stack", "stack"])
+        #expect(layout.actions.count == 2)
     }
 
     @Test func temporaryFolderPreview() {

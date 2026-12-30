@@ -11,6 +11,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var gridsByRegion: [String] = []
     var blockRestore = false
     var missEmptyAggregateOnce = false
+    var emptyAggregateUnavailable = false
     var showingMenu = false
     var popupNumber: Int? = 142035
     /// Window lists read after the press that do not show the menu yet.
@@ -140,7 +141,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
                 return nil
             },
             attributeValueResultHandler: { [self] element, attribute in
-                if missEmptyAggregateOnce, leafPresses == 3, CFEqual(element, area),
+                if missEmptyAggregateOnce || emptyAggregateUnavailable, leafPresses == 3, CFEqual(element, area),
                    attribute == kAXSelectedChildrenAttribute as String,
                    regions.allSatisfy({ b.attributeValue($0, "AXSelected") as? Bool == false }) {
                     missEmptyAggregateOnce = false
@@ -631,11 +632,20 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.popupPresses == 1)
     }
 
-    @Test func batchWaitsForEmptyAggregateBeforeRestoring() async throws {
+    @Test(arguments: [false, true]) func batchRestoresEvenWhenEmptyAggregateIsUnavailable(_ persistent: Bool) async throws {
         let f = QuantizeSafetyFixture.batch()
         f.missEmptyAggregateOnce = true
+        f.emptyAggregateUnavailable = persistent
+        let second = f.b.element(109_455)
+        f.b.setRole(second, "AXLayoutItem")
+        f.b.setAttribute(second, "AXDescription", "2 track named Second")
+        f.frame(second, x: 10, y: 150, width: 150, height: 50)
+        f.frame(f.regions[2], x: 440, y: 150, width: 100, height: 40)
+        f.b.setChildren(f.b.element(109_430), [f.header, second])
         let result = await f.run()
         let obj = try #require(sharedJSONObject(result.message))
+        let rows = try #require(obj["regions"] as? [[String: Any]])
+        #expect(rows.compactMap { $0["track"] as? Int } == [0, 0, 1])
         #expect(!f.missEmptyAggregateOnce)
         #expect(f.leafPresses == 3)
         #expect(obj["state"] as? String == "A")

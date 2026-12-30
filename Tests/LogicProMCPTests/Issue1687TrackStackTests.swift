@@ -462,11 +462,14 @@ import Testing
     @Test(arguments: [true, false])
     func ownedInverse(contiguous: Bool) throws {
         let logic = FakeLogic(["A", "B", "C"])
+        try #require(logic.select(rows: [2]))
+        logic.afterFlatten = { _ = $0.select(rows: [0, 1]) }
         let result = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, contiguous ? 1 : 2]))
         let id = try #require(UUID(uuidString: result["folder_receipt"] as? String ?? ""))
         #expect(!TrackStackEngine.flatten(logic, index: 0, compensating: UUID()).isSuccess)
         let restored = TrackStackEngine.flatten(logic, index: 0, compensating: id)
         #expect(channelResultIsVerified(restored))
+        #expect(logic.rows()?.map(\.selected) == [false, false, true])
         #expect(logic.visible.map(\.name) == ["A", "B", "C"])
     }
 
@@ -877,6 +880,39 @@ import Testing
         #expect(after.stacks.first?.members == [1, 2])
     }
 
+    @Test func replacementMutesBeforeReusingLeftoverStripName() async throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1, 2, 3])
+        let named = try await TrackStackEngine.configureReplacement(made, on: logic, index: 0, name: "Room",
+            level: "0.0", muted: true, solo: false, held: { _ in
+                let rows = try #require(logic.rows())
+                return try #require(rows.first)
+            }, write: { operation, params in
+                #expect(operation == "track.set_mute")
+                #expect(params["enabled"] == "true")
+                #expect(logic.visible[0].name == "Sub 1")
+                logic.visible[0].muted = true
+                return .success(HonestContract.encodeStateA(extras: [:]))
+            }) { i, name in
+                guard logic.visible[i].muted else { return false }
+                logic.visible[i].name = name
+                return true
+            }
+        #expect(channelResultIsVerified(named))
+        #expect(logic.visible.map(\.name) == ["Room"])
+    }
+
+    @Test func replacementReportsAmbiguousMuteStrip() throws {
+        let result = ChannelResult.error(HonestContract.encodeStateC(error: .selectionNotExclusive,
+            hint: "No strip", extras: ["mixer_refusal": "no_strip_selected_target", "selection_restored": true]))
+        do {
+            try TrackStackEngine.RebuildFailure.setter("track.set_mute", 0, "true", result)
+            Issue.record("Ambiguous strip accepted")
+        } catch let failure as TrackStackEngine.RebuildFailure {
+            #expect(failure.reason.contains("mixer_refusal=no_strip_selected_target"))
+        }
+    }
+
     @Test func rebuildSetterAndRecoveryReasons() throws {
         typealias Failure = TrackStackEngine.RebuildFailure
         let result = ChannelResult.success(HonestContract.encodeStateB(reason: .readbackMismatch,
@@ -1014,6 +1050,41 @@ import Testing
         try visit([0], [1, 2, 3, 4])
         #expect(TrackStackEngine.passes(from: [0, 1], to: [1, 0]) == nil)
         #expect(TrackStackEngine.moving(start, indices: [4, 2], after: 0) == [0, 2, 4, 1, 3])
+    }
+
+    @Test(arguments: [false, true])
+    func gatherWithOldFolderRequiresMovingRoutes(_ after: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C", "D", "E"])
+        try #require(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [3, 4])))
+        let rows = try #require(logic.rows())
+        logic.onRoutes = { live in live.missingOutput = !after || live.stackCounter > 1 }
+        let result = TrackStackEngine.create(logic, kind: .folder, indices: [0, 2], held: rows)
+        #expect(!channelResultIsVerified(result))
+        #expect(logic.stackCounter == (after ? 2 : 1))
+        #expect(Self.json(result)["reason"] as? String == (after ? "move_target_route_unconfirmed" : "move_target_route_unread"))
+    }
+
+    @Test func moveRestoresSelectionByNewPosition() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        try #require(logic.select(rows: [2]))
+        logic.afterFlatten = { _ = $0.select(rows: [0, 1]) }
+        let rows = try #require(logic.rows())
+        let result = TrackStackEngine.move(logic, from: rows, to: [0, 2, 1])
+        #expect(channelResultIsVerified(result))
+        #expect(logic.rows()?.map(\.selected) == [false, true, false])
+    }
+
+    @Test func failedSecondFolderNameReturnsSelection() async throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        try #require(logic.select(rows: [0]))
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [1, 2])
+        let result = await TrackStackEngine.nameCreated(made, on: logic, name: "Drums") { i, _ in
+            _ = logic.select(rows: [i])
+            return false
+        }
+        #expect(!channelResultIsVerified(result))
+        #expect(logic.rows()?.map(\.selected) == [true, false])
     }
 
     @Test func moveAndRestore() throws {

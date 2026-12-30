@@ -585,7 +585,8 @@ enum SessionOrganizePlanner {
     // A native name sort is admissible only when its entire expected
     // permutation equals the preview. Otherwise try temporary folder passes.
     static func nativeLayout(steps: inout [[String: Any]], inputs: [Input], desired: [String],
-                             summing: Bool, inverse: TrackSortCriterion? = nil, excluded: Set<String> = []) -> (order: [String], actions: [Value]) {
+                             summing: Bool, inverse: TrackSortCriterion? = nil, excluded: Set<String> = [],
+                             unclassified: Set<String> = []) -> (order: [String], actions: [Value]) {
         var order = inputs.compactMap(\.targetRef)
         var actions: [Value] = []
         guard inputs.count == order.count, Set(order).count == inputs.count else { return (order, []) }
@@ -625,9 +626,16 @@ enum SessionOrganizePlanner {
             }
             return true
         }
-        if desired != order, Set(names.values).count == names.count,
-           let passes = TrackStackEngine.passes(from: order, to: desired),
-           passes.allSatisfy({ protected.isDisjoint(with: $0) }), reversibleMoves(passes) {
+        let passes = TrackStackEngine.passes(from: order, to: desired)
+        let refusal: String?
+        if Set(names.values).count != names.count { refusal = "move_ambiguous_names" }
+        else if order.first != desired.first { refusal = "move_first_track_fixed" }
+        else if let passes {
+            if passes.contains(where: { !protected.isDisjoint(with: $0) }) { refusal = "move_requires_protected_track" }
+            else if !reversibleMoves(passes) { refusal = "move_inverse_unavailable" }
+            else { refusal = nil }
+        } else { refusal = "move_order_unavailable" }
+        if desired != order, let passes, refusal == nil {
             for (i, pass) in passes.enumerated() {
                 let before = order
                 order = TrackStackEngine.gathered(order, pass: pass)
@@ -642,11 +650,16 @@ enum SessionOrganizePlanner {
                 steps[i].removeValue(forKey: "reason")
             }
         }
+        var grouped = Set<String>()
         for i in steps.indices where steps[i]["kind"] as? String == "stack" {
             guard let members = steps[i]["members"] as? [String], members.count > 1,
                   protected.isDisjoint(with: members), order.filter(members.contains) == members else { continue }
             let gathered = TrackStackEngine.gathered(order, pass: members)
-            guard reversible(order, gathered) else { continue }
+            guard reversible(order, gathered) else {
+                steps[i]["reason"] = "stack_inverse_unavailable"
+                continue
+            }
+            grouped.formUnion(members)
             order = gathered
             unavailable.formUnion(members)
             steps[i]["executable"] = true
@@ -667,8 +680,19 @@ enum SessionOrganizePlanner {
             actions.append(.object(action))
         }
         // Gathering can itself satisfy the requested group order without a separate move.
-        if order == desired {
-            steps.removeAll { $0["kind"] as? String == "move" && $0["executable"] as? Bool != true }
+        // A permanent folder gathers at its first member. Excluded and
+        // unclassified rows can shift as a result, but must stay in their
+        // original relative order and never become move targets.
+        let fixed = protected.union(unclassified)
+        let pending = steps.indices.filter { steps[$0]["kind"] as? String == "move" && steps[$0]["executable"] as? Bool != true }
+        let covered = !grouped.isEmpty && grouped.isDisjoint(with: fixed)
+            && pending.allSatisfy { (steps[$0]["target_ref"] as? String).map(grouped.contains) == true }
+            && order.filter(fixed.contains) == desired.filter(fixed.contains)
+            && order.filter { !fixed.contains($0) } == desired.filter { !fixed.contains($0) }
+        if order == desired || covered {
+            for i in pending.reversed() { steps.remove(at: i) }
+        } else {
+            for i in pending { steps[i]["reason"] = refusal ?? "move_order_unavailable" }
         }
         return (order, actions)
     }

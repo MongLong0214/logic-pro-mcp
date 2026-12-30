@@ -936,7 +936,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 for i in steps.indices {
                     if steps[i]["kind"] as? String == "stack" { steps[i]["stack"] = plan["stack_type"] }
                     if steps[i]["kind"] as? String == "move" {
-                        steps[i]["reason"] = "deferred_969_arbitrary_position"
+                        steps[i]["reason"] = "move_layout_evidence_unavailable"
                         let ref = steps[i]["target_ref"] as? String
                         steps[i]["name"] = inputs.first { $0.targetRef == ref }?.name
                     }
@@ -966,12 +966,15 @@ struct ProjectDispatcher: OperationTraceDispatching {
                 plan["live_order"] = inputs.compactMap(\.targetRef)
                 if twins != nil, population?.savedArrangeDigest != nil, population?.selectionAssociations.count == inputs.count,
                    population?.selectionAssociations.allSatisfy({ $0.source == "held_unique_order_selected_child" }) == true {
+                    let other = (plan["tracks"] as? [[String: Any]] ?? []).compactMap { row in
+                        row["group"] as? String == "other" ? row["track_ref"] as? String : nil
+                    }
                     let native = SessionOrganizePlanner.nativeLayout(steps: &steps, inputs: inputs,
                         desired: plan["planned_order"] as? [String] ?? [], summing: options.summing,
                         inverse: population?.audioOrder == true && population?.presentationBinding?.transport != nil
                             && TrackSortCriterion.audioChannel.menuTitle(for: population?.presentationBinding?.uiLocale) != nil
                             && TrackSortCriterion.trackName.menuTitle(for: population?.presentationBinding?.uiLocale) != nil
-                            ? .audioChannel : nil, excluded: options.exclude)
+                            ? .audioChannel : nil, excluded: options.exclude, unclassified: Set(other))
                     layout = native.actions
                     plan["live_order"] = native.order
                 }

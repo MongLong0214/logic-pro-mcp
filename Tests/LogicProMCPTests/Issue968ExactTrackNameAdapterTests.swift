@@ -91,6 +91,8 @@ private final class ExactNameFixture: @unchecked Sendable {
     var additionalPassiveMixerStrips: [AXUIElement] = []
     var unreadPassiveMixerMetadata = false
     var passiveMixerHasValue = false
+    var delayedEditorReads = 0
+    var menuOpenedForDelay = false
     var menuEditorValueWrites: [String] = []
     var menuEditorSetterAcknowledgesOnly = false
     var onMenuEditorValueSet: (@Sendable () -> Void)?
@@ -143,6 +145,11 @@ private final class ExactNameFixture: @unchecked Sendable {
             ax: builder.makeAXRuntime(
                 appElement: app,
                 attributeValueHandler: { [self] element, attribute in
+                    if menuOpenedForDelay, delayedEditorReads > 0, CFEqual(element, app),
+                       attribute == kAXFocusedUIElementAttribute as String {
+                        delayedEditorReads -= 1
+                        return .some(rail)
+                    }
                     if countingRename { measuredReads.attributes += 1 }
                     if CFEqual(element, window), attribute == kAXDocumentAttribute as String {
                         physicalOwnerDocumentReads += 1
@@ -289,6 +296,7 @@ private final class ExactNameFixture: @unchecked Sendable {
                             return true // Acknowledgement is not acquisition of the held window's editor.
                         }
                         if let menuFocusedEditor {
+                            menuOpenedForDelay = true
                             builder.setAttribute(app, kAXFocusedUIElementAttribute as String, menuFocusedEditor)
                         } else {
                             builder.setChildren(header, [field])
@@ -1142,10 +1150,11 @@ struct Issue968ExactTrackNameAdapterTests {
         return (f, editor)
     }
 
-    @Test(arguments: ["noFocusCommit", "appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn",
+    @Test(arguments: ["delayed", "noFocusCommit", "appOnly", "acquired", "multiple", "memberDrift", "foreignWindow", "selectionDrift", "afterReturn",
                       "preexisting", "foreignRail", "lostRail", "previewOnly", "cancelFailed"])
     func stackParentRename(_ fault: String) throws {
         let (f, editor) = applicationEditorFixture()
+        if fault == "delayed" { f.delayedEditorReads = 3 }
         f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, fault == "preexisting" ? editor : f.rail)
         if fault == "noFocusCommit" {
             f.reportsMissingFocus = true
@@ -1192,7 +1201,7 @@ struct Issue968ExactTrackNameAdapterTests {
             #expect(f.typedCodeUnits.isEmpty)
             return
         }
-        let success = fault == "appOnly" || fault == "acquired"
+        let success = ["appOnly", "acquired", "delayed"].contains(fault)
         let pending = ["memberDrift", "selectionDrift", "cancelFailed"].contains(fault)
         let uncertain = pending || ["previewOnly", "afterReturn", "lostRail"].contains(fault)
         if success || fault == "afterReturn" || fault == "previewOnly" {
