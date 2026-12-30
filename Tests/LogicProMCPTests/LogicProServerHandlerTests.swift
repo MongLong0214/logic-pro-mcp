@@ -253,6 +253,9 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
             await recorder.record("startChannels")
             return .init(started: [], failures: [.mcu: "missing"], degraded: [:])
         },
+        // This test has no stdio peer to close stdin. Returning from serve
+        // lets the runtime plan await bring-up and run its bounded shutdown.
+        serve: {},
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") }
     )

@@ -328,11 +328,13 @@ func testDisplayModeRestoreActsOnlyWhileTheLeaseHolds(_ mode: String) throws {
 @Test func testDisplayModeSwitchAndRestoreWaitForTheLaggingPopupValue() throws {
     let fixture = DisplayModeFixture()
     let runtime = fixture.runtime(lagReads: 3)
-    let lease = try fixture.lease(runtime)
-    #expect(lease.original == "Beats & Project")
-    #expect(ControlBarDisplayMode.restore(lease, window: fixture.window, popup: fixture.popup, runtime: runtime)
-        == .restored)
-    #expect(fixture.value == "Beats & Project")
+    try ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+        let lease = try fixture.lease(runtime)
+        #expect(lease.original == "Beats & Project")
+        #expect(ControlBarDisplayMode.restore(lease, window: fixture.window, popup: fixture.popup, runtime: runtime)
+            == .restored)
+        #expect(fixture.value == "Beats & Project")
+    }
 }
 
 // The popup's AXValue can lag behind the menu. A write lease is based on the menu's unique

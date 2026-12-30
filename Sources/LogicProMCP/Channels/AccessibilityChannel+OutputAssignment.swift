@@ -17,6 +17,7 @@ extension AccessibilityChannel {
         var popupCloseTimeoutMs = 1_000
         var readbackTimeoutMs = 2_000
         var pollIntervalMs = 80
+        var closeNow: @Sendable () -> Date = { Date() }
 
         static let live = OutputAssignmentTiming()
         static let immediate = OutputAssignmentTiming(

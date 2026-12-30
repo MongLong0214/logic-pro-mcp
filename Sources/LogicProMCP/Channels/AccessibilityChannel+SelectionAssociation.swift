@@ -6,6 +6,7 @@ extension AccessibilityChannel {
     /// A held passive focus plus this Mixer's actual selected-child relationship
     /// can also start an explicitly owned, exposed-header observation.
     final class HeldSelectionAssociation: @unchecked Sendable {
+        var waitForMixerSelection: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
         private static let selectionSettlementDelays: [Duration] = [
             .milliseconds(30), .milliseconds(30), .milliseconds(30),
             .milliseconds(120), .milliseconds(240), .milliseconds(480),
@@ -3312,13 +3313,13 @@ extension AccessibilityChannel {
                     // On 7801 the header can follow the child by 46 ms.
                     if selectedIndex == expectedIndex, selectedIndex != index,
                        attempt < Self.selectionSettlementDelays.count {
-                        do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
+                        do { try await waitForMixerSelection(Self.selectionSettlementDelays[attempt]) } catch { return false }
                         continue
                     }
                     guard focusLanded, let focus = observedFocus,
                           let afterViewport = observedCurrentViewport() else {
                         if (focusLanded || pendingFocus), attempt < Self.selectionSettlementDelays.count {
-                            do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
+                            do { try await waitForMixerSelection(Self.selectionSettlementDelays[attempt]) } catch { return false }
                             continue
                         }
                         return false
@@ -3374,7 +3375,7 @@ extension AccessibilityChannel {
                 let nominated = selectedIndex.map { owners?.contains($0) ?? ($0 == index) } ?? false
                 let inFlight = selectedIndex == nil || (nominated && selectedChild.map({ CFEqual($0, precedingChild) }) != false)
                 if inFlight, attempt < Self.selectionSettlementDelays.count {
-                    do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
+                    do { try await waitForMixerSelection(Self.selectionSettlementDelays[attempt]) } catch { return false }
                     continue
                 }
                 // A successful no-op or a transition to a different exact
@@ -3383,7 +3384,7 @@ extension AccessibilityChannel {
                     return false
                 }
                 if attempt < Self.selectionSettlementDelays.count {
-                    do { try await Task.sleep(for: Self.selectionSettlementDelays[attempt]) } catch { return false }
+                    do { try await waitForMixerSelection(Self.selectionSettlementDelays[attempt]) } catch { return false }
                 }
             }
             return false

@@ -2790,9 +2790,9 @@ extension AccessibilityChannel {
                         && checkedOutputPopupMenus(in: physical.mixer, runtime: runtime.ax)?.isEmpty == true
                         && runtime.onScreenWindowList().map { LogicOnScreenWindows.popupMenuCount($0, logicPID: pid) == 0 } == true
                     if closed { break }
-                    let deadline = closeDeadline ?? Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
+                    let deadline = closeDeadline ?? timing.closeNow().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
                     closeDeadline = deadline
-                    if Date() >= deadline { break }
+                    if timing.closeNow() >= deadline { break }
                     if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
                 }
                 extras["popup_menu_state"] = closed ? "closed" : "not_restored"
@@ -3367,9 +3367,9 @@ extension AccessibilityChannel {
                     }
                     break
                 }
-                let deadline = closeDeadline ?? Date().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
+                let deadline = closeDeadline ?? timing.closeNow().addingTimeInterval(Double(timing.popupCloseTimeoutMs) / 1_000)
                 closeDeadline = deadline
-                if Date() >= deadline { break }
+                if timing.closeNow() >= deadline { break }
                 if timing.pollIntervalMs > 0 { try? await Task.sleep(for: .milliseconds(timing.pollIntervalMs)) }
             }
         }

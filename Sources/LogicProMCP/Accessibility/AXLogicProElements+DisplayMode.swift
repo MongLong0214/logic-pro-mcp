@@ -429,13 +429,13 @@ enum ControlBarDisplayMode {
     private static func waitForMode(
         of popup: AXUIElement, runtime: AXHelpers.Runtime, until done: (String) -> Bool
     ) -> String? {
-        let deadline = Date().addingTimeInterval(modeConfirmationTimeout)
+        let deadline = ReadbackPoll.timing.now() + modeConfirmationTimeout
         repeat {
             if let reading = title(of: popup, runtime: runtime), done(reading) { return reading }
-            let remaining = deadline.timeIntervalSinceNow
+            let remaining = deadline - ReadbackPoll.timing.now()
             guard remaining > 0 else { break }
-            Thread.sleep(forTimeInterval: min(modeConfirmationPollInterval, remaining))
-        } while Date() < deadline
+            ReadbackPoll.timing.pause(seconds: min(modeConfirmationPollInterval, remaining))
+        } while ReadbackPoll.timing.now() < deadline
         return title(of: popup, runtime: runtime)
     }
 
