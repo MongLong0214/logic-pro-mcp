@@ -18,28 +18,29 @@ enum AXLocalePolicy {
         "Mostrar/Ocultar Pistas Globais", "隐藏/显示全局轨道", "顯示/隱藏通用音軌",
     ]
 
-    /// The Korean filter and row use the same noun. English rows are singular.
-    static func eventListNoteStatus(locale: String) -> String? {
-        switch locale {
-        case "en-US": return "Note"
-        case "ko-KR": return AXLocaleValues.eventListFilterNotes[locale]
-        default: return nil
-        }
-    }
+    /// The Status of a note row, read on Logic 13.0.1 in every language (2026-12-29 and 2026-12-30). The filter's
+    /// button is a plural in most of them ("Notes", "Noten").
+    private static let eventListNoteRow: [String: String] = [
+        "en-US": "Note", "ko-KR": "노트", "ja-JP": "ノート", "de-DE": "Note", "es-ES": "Nota", "fr-FR": "Note",
+        "it-IT": "Nota", "pt-BR": "Nota", "zh-CN": "音符", "zh-TW": "音符",
+    ]
 
-    /// Logic.framework Localizable.stringsdict, %ld Event(s)#Dict/Events.
+    static func eventListNoteStatus(locale: String) -> String? { eventListNoteRow[locale] }
+
+    /// Logic.framework Localizable.stringsdict, %ld Event(s)#Dict/Events: `one` and `other` behind the digits.
+    private static let eventCountUnits: [String: (one: String, other: String)] = [
+        "en-US": (" Event", " Events"), "de-DE": (" Event", " Events"), "es-ES": (" evento", " eventos"),
+        "fr-FR": (" évènement", " évènements"), "it-IT": (" evento", " eventi"), "pt-BR": (" evento", " eventos"),
+        "ko-KR": ("개의 이벤트", "개의 이벤트"), "ja-JP": ("個のイベント", "個のイベント"),
+        "zh-CN": (" 个事件", " 个事件"), "zh-TW": (" 個事件", " 個事件"),
+    ]
+
     /// The count reader already consumed the digits, including any grouping commas.
     static func eventCountSuffix(locale: String, total: Int) -> String? {
-        switch locale {
-        case "en-US": return total == 1 ? " Event" : " Events"
-        case "ko-KR":
-            // %ld개의 이벤트 shares the Korean counter in %@개의 비트.
-            guard let beats = AXLocaleValues.positionBeats[locale], beats.hasPrefix("%@"),
-                  let separator = beats.firstIndex(of: " "),
-                  let event = AXLocaleValues.eventListTab[locale] else { return nil }
-            return String(beats[...separator].dropFirst(2)) + event
-        default: return nil
-        }
+        guard let unit = eventCountUnits[locale] else { return nil }
+        // The plural rule of French and Brazilian Portuguese counts nought as one.
+        let one = total == 1 || (total == 0 && ["fr-FR", "pt-BR"].contains(locale))
+        return one ? unit.one : unit.other
     }
 
     /// Flex evidence is limited to the two observed whole-bar help formats.

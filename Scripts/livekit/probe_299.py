@@ -55,7 +55,7 @@ def connect_index(row):
             or len(quoted) != 2 or not names.intersection(quoted)):
         return None
     labels = [s.replace("’", "'") for s in row["buttons"]]
-    for yes, no in (("Connect", "Don't connect"), ("연결", "연결하지 않음")):
+    for yes, no in (("Connect", "Don't connect"), ("연결", "연결하지 않음"), ("接続", "接続しない")):
         if sorted(labels) == sorted([yes, no]):
             return labels.index(yes)
     return None

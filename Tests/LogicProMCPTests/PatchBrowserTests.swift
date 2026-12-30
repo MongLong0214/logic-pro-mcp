@@ -32,6 +32,8 @@ struct PatchBrowserTests {
         var secondChip = false
         var editorClearsAt: ContinuousClock.Instant?
         var transientCounts: [Int] = []
+        /// A redraw that ends by the clock, however slowly the machine samples it.
+        var redraw: (count: Int, until: ContinuousClock.Instant)?
         var rejectConfirm = false
         var onSearch: ((Logic) -> Void)?
         /// 13.0.1 keeps the replace switch per category: a press on one of these shows its own value.
@@ -120,6 +122,9 @@ struct PatchBrowserTests {
                     rowReads += 1
                     if confirmations > 0 { countSamples.append(.now) }
                     onResultsRead?(self)
+                    if confirmations > 0, let redraw, ContinuousClock.now < redraw.until {
+                        return (0..<redraw.count).map { b.element(200 + 3 * $0) } as NSArray
+                    }
                     if confirmations > 0, !transientCounts.isEmpty {
                         let count = transientCounts.removeFirst()
                         return (0..<count).map { b.element(200 + 3 * $0) } as NSArray
@@ -618,7 +623,7 @@ struct PatchBrowserTests {
     }
 
     @Test func restoredRowsHaveTimeForTheDuplicateCheckAfterTwoRedraws() async {
-        // Real time decides here. A CI machine that sampled too slowly for one of the redraws gets three tries.
+        // Real time decides here. A CI machine that stood still during one of the redraws gets three tries.
         for attempt in 1...3 {
             let logic = Logic()
             logic.shown = true
@@ -627,16 +632,16 @@ struct PatchBrowserTests {
             let original = (0..<120).map { $0 == 9 ? "Studio Grand" : "Other \($0)" }
             logic.patches = original
             logic.draw(filter: nil)
-            // At 100 ms between samples, both redraws individually settle
-            // within 1.5 s, but together exhaust the old shared 2.5 s limit.
+            // Each redraw ends within its own limit (1.5 s, then 3 s), but together
+            // they exhaust the old shared 2.5 s limit.
             logic.onSearch = { model in
                 model.patches = Array(original.suffix(101))
                 model.draw(filter: "Studio Grand")
-                model.transientCounts = Array(repeating: original.count, count: 12)
+                model.redraw = (original.count, .now + .milliseconds(900))
             }
             logic.onRemove = { model in
                 model.patches = original
-                model.transientCounts = Array(repeating: 101, count: 12)
+                model.redraw = (101, .now + .milliseconds(1700))
             }
             let path = "Acoustic Piano/Studio Grand"
             let result = await logic.load(path, disk: [path])

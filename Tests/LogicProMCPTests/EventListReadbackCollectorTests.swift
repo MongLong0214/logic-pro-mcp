@@ -1890,6 +1890,26 @@ import Testing
         try await expectStale(cache)
     }
 
+    /// LB-245, Logic 13.0.1, 2026-12-30: for some moments after a zoom the arrangement does not answer whole.
+    @Test func aReferenceIsReadOnceTheArrangementHasSettled() async throws {
+        let fixture = try Self.arrangeFixture()
+        let builder = fixture.builder
+        let runtime = builder.makeLogicRuntime(appElement: fixture.app)
+        let cache = StateCache()
+        await cache.updateProject(ProjectInfo(name: "Fixture", filePath: "/Fixture.logicx"))
+        let read = try await SelectedMIDIRegion.readCurrent(cache: cache, runtime: runtime)
+        let token = try #require(read.binding?.boundRegion.targetRef.rawValue)
+        let lane = builder.element(5003), item = builder.element(5004)
+        builder.setAttribute(lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        async let settled: Void = {
+            try? await Task.sleep(for: .milliseconds(250))
+            builder.setAttribute(lane, kAXSelectedChildrenAttribute as String, [item])
+        }()
+        let late = try await SelectedMIDIRegion.readCurrent(cache: cache, reference: token, runtime: runtime)
+        await settled
+        #expect(late.binding == read.binding)
+    }
+
     @Test func productionReaderIssuesOnlyObservationScopedReferences() throws {
         let fixture = try Self.arrangeFixture()
         let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)

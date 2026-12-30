@@ -619,6 +619,19 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.currentValue == (kind == "separator" ? "1/16 Note" : "Off"))
     }
 
+    /// Read on Logic 13.0.1 (7801.111.1), ko-KR and ja-JP, 2026-12-30: the command after the grids is translated and its
+    /// identifier is not.
+    @Test(arguments: ["Make Groove Template", "1/32 Note", "marked"])
+    func aTranslatedCommandAfterTheGridsIsNoGrid(_ kind: String) async throws {
+        let f = QuantizeSafetyFixture(titles: ["Off", "1/8 Note", "1/16 Note", "그루브 템플릿 만들기"])
+        f.b.setAttribute(f.items[3], "AXIdentifier", kind == "marked" ? "Make Groove Template" : kind)
+        if kind == "marked" { f.b.setAttribute(f.items[3], "AXMenuItemMarkChar", "✓") }
+        let result = await f.run(), plain = kind == "Make Groove Template"
+        if plain { #expect(result.isSuccess, "\(result.message)") } else { #expect(!result.isSuccess, "\(result.message)") }
+        #expect(f.leafPresses == (plain ? 1 : 0))
+        #expect(f.currentValue == (plain ? "1/16 Note" : "Off"))
+    }
+
     @Test(arguments: ["missing", "identifier", "mark"])
     func detachedMenuRequiresWindowAndConsistentItems(_ fault: String) async throws {
         let f = QuantizeSafetyFixture()

@@ -752,8 +752,10 @@ struct OfflineOrganizeTests {
             #expect(Set(full.keys).union(after.keys).filter { full[$0] != after[$0] && !want.touched.contains($0) }.isEmpty)
             #expect(try OfflineOrganize.plan(edited, options: .init(summing: summing)).steps.isEmpty)
             let stacks = LogicProjectData.trackStacks(edited.arrangeRows(try edited.arrangeRun()))
-            #expect(stacks.count == 8 && stacks.allSatisfy { $0.summing == summing })
-            print("SESSION \(count) summing \(summing): \(plan.steps.count) steps, plan \(planned - start), check \(clock.now - planned)")
+            // A folder for every group of at least two tracks, as many as the plan names.
+            let folders = plan.steps.filter { $0.kind == .stack }.count
+            #expect(stacks.count == folders && folders >= 5 && stacks.allSatisfy { $0.summing == summing })
+            print("SESSION \(count) summing \(summing): \(stacks.count) folders, \(have) tracks before, \(plan.steps.count) steps, plan \(planned - start), check \(clock.now - planned)")
         }
     }
 

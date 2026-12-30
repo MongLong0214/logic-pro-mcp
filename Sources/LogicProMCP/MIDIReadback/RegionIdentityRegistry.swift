@@ -223,7 +223,8 @@ struct SelectedMIDIRegion {
             else { throw ReferenceFailure.sequence }
             expected = .recorded(BoundIntent(intent, bound))
         }
-        let attempt = try acquire(runtime: runtime, project: before, previous: previous, restoringViewport: restoringViewport)
+        let attempt = try await acquireSettled(runtime: runtime, project: before, previous: previous,
+                                               restoringViewport: restoringViewport)
         let after = await cache.currentProjectIdentity()
         guard !projectChanged(before, after),
               reference == nil || (before != nil && after != nil && attempt.binding != nil) else {
@@ -280,6 +281,32 @@ struct SelectedMIDIRegion {
             result.comparison = verifyRegion(observed: snapshot, expected: expected)
         }
         return result
+    }
+
+    /// After a zoom or an export Logic lays the arrangement out again, and for some moments its scroll areas or the
+    /// Event List do not answer whole (LB-245). Such a reading touched nothing: look again before refusing.
+    static let settleTime = Duration.seconds(1)
+
+    private static func acquireSettled(runtime: AXLogicProElements.Runtime, project: StateCache.ProjectIdentity?,
+                                       previous: References.Entry?, restoringViewport: Bool) async throws
+        -> (read: Reader.PartialRead, binding: RegistryResolvedIdentityProof?,
+            assemble: ((UInt64) -> EventListReadbackEvidence)?, saved: SavedObservation?, target: Self?) {
+        let deadline = ContinuousClock.now.advanced(by: settleTime)
+        while true {
+            do {
+                return try acquire(runtime: runtime, project: project, previous: previous, restoringViewport: restoringViewport)
+            } catch {
+                let failure = error as? Reader.ReadAttemptFailure
+                let unsettled: Bool
+                switch failure?.refusal ?? (error as? Reader.Refusal) {
+                case .selectionScopeIncomplete, .eventListContextChanged: unsettled = true
+                case .staleReference: unsettled = previous != nil
+                default: unsettled = false
+                }
+                guard unsettled, failure?.rowSelectionWriteAttempted != true, ContinuousClock.now < deadline,
+                      (try? await Task.sleep(for: .milliseconds(100))) != nil else { throw error }
+            }
+        }
     }
 
     private static func acquire(runtime: AXLogicProElements.Runtime, project: StateCache.ProjectIdentity?,
