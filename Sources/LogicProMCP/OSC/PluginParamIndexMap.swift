@@ -71,7 +71,7 @@ struct PluginParamIndexMap: Equatable, Sendable {
     /// How many new parameters a clamped last page adds; nil: it repeats nothing of the page before. The page
     /// ends with the plug-in's last parameter, so its last slot is named; a slot in between can be blank
     /// (Channel EQ, parameter 39 of 42), and a blank one has to be blank on both pages.
-    private func overlapShift(_ page: Int) -> Int? {
+    func overlapShift(_ page: Int) -> Int? {
         guard let current = pages[page], let before = pages[page - 1], current[OSCChannel.parameterSlotCount] != nil else { return nil }
         return (1..<OSCChannel.parameterSlotCount).first { shift in
             let shared = 1...(OSCChannel.parameterSlotCount - shift)
