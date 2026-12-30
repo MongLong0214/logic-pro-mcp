@@ -1019,13 +1019,22 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         return !CFEqual(old.strip, new.strip)
     }
 
-    /// Draw or re-expose the peers through the given read scope and return to the saved layout.
+    private var mixerScroll: SessionPopulationObservation.UIEffects?
+
+    func recordMixerScroll(_ effects: SessionPopulationObservation.UIEffects?) {
+        guard let effects, effects.restoration == "partially_restored" else { return }
+        let before = mixerScroll?.mixerOriginBefore
+        mixerScroll = effects
+        mixerScroll?.mixerOriginBefore = before ?? effects.mixerOriginBefore
+    }
+
+    /// Re-expose the peers. The caller verifies the entire footprint again.
     private func exposeUnreadPeers(_ proof: AccessibilityChannel.HeldSelectionAssociation?,
         restoring geometry: AccessibilityChannel.HeldSelectionAssociation.MixerViewportGeometry?,
         reference: TargetReference, track: AXTrackBinding.Binding) async -> Bool {
         guard outputPeerReadbackUnavailable, changedNameGoals.isEmpty || peersUndrawn,
               let proof, let geometry else { return false }
-        return await proof.recoverMixerReadability(restoring: geometry, drawingAll: peersUndrawn,
+        let recovered = await proof.recoverMixerReadability(restoring: geometry, drawingAll: peersUndrawn, allowHorizontalMove: true,
             referenceIsCurrent: { [self] in
                 guard await projectIsCurrent(allowPendingCancellation: true),
                       let target = await registry.resolve(reference), target.kind == .track,
@@ -1034,6 +1043,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             }, stoppingWhen: {
                 (try? SessionPopulationObservation.requireOwnedAcquisition()) == nil
             })
+        recordMixerScroll(proof.effects)
+        return recovered
     }
     private var outputEffect: AccessibilityChannel.ChangedOutputObservation?
     private var outputRestoredEffect: AccessibilityChannel.ChangedOutputObservation?
@@ -2762,6 +2773,54 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         targets.insert(projectRef)
         return targets
     }
+    // The deadline can win while a synchronous native read is still in progress.
+    private let stepLock = NSLock()
+    private var currentStep = 0
+
+    func noteStep(_ index: Int) {
+        stepLock.withLock { currentStep = index }
+    }
+
+    func includingStop(_ result: SagaJournal.StoredOutcome) -> SagaJournal.StoredOutcome {
+        guard var body = decodedJSONObject(result.body), body["run"] as? String == "stopped",
+              body["stop_reason"] == nil else { return result }
+        let issue = (body["issues"] as? [[String: Any]])?.first
+        let index = issue?["step_index"] as? Int ?? stepLock.withLock { currentStep }
+        let reason = issue?["reason"] as? String ?? issue?["code"] as? String
+            ?? body["goal_verification_failure"] as? String ?? body["error"] as? String ?? "preflight_failed"
+        SagaWire.describeStop(&body, plan: plan, index: index, reason: reason)
+        return .init(body: HonestContract.jsonString(body), isError: result.isError, auxReceipt: result.auxReceipt)
+    }
+
+    // The first step already reads its own prerequisites before writing. A later
+    // summing stack or Aux must be able to read All before any earlier edit.
+    static func mixerPrerequisite(_ steps: [SagaStep], creatingAux: Bool) -> Int? {
+        steps.indices.dropFirst().first { index in
+            let step = steps[index]
+            return (step.operationID == .tracksStack && step.params["kind"] == .string("summing"))
+                || (creatingAux && step.operationID == .mixerSetOutputVerified)
+        }
+    }
+
+    func unreadMixerPrerequisite() async -> Int? {
+        guard let index = Self.mixerPrerequisite(plan.steps, creatingAux: outputTask?.creationBus != nil)
+        else { return nil }
+        noteStep(index)
+        defer { noteStep(0) }
+        let stack = plan.steps[index].operationID == .tracksStack
+        let binding = stack ? renameCapture?.tracks.first?.physicalBinding : outputTask?.pair.track
+        guard let binding, await projectIsCurrent(),
+              AccessibilityChannel.document(of: binding.window, runtime: binding.runtime) == document else { return index }
+        var restoration = AccessibilityChannel.StackRestoration()
+        defer { recordMixerScroll(restoration.scrollEffects) }
+        guard let drawing = await AccessibilityChannel.stackDrawing(binding.runtime, owner: binding.window,
+                  restoration: &restoration, stackRead: stack),
+              restoration.restored, drawing.routes.allSatisfy({ $0.complete }), await projectIsCurrent(),
+              AccessibilityChannel.document(of: binding.window, runtime: binding.runtime) == document else { return index }
+        // Names, order and routes may change in this plan. The step reads again.
+        return nil
+    }
+
     private var verifiedMixer: AuxBus.Drawing?
     private var createdStacks = Set<String>()
     private var originalStacks: [SavedTrackRail.Row]?
@@ -2953,6 +3012,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 }
             },
                 approvedRows: entries.filter { $0.visibleIndex != nil }.map(\.row), priorMixer: previous,
+                reportScroll: recordMixerScroll,
                 verifiedMixer: { [self] drawing in self.verifiedMixer = drawing })
             if kind == "summing", verifiedMixer == nil {
                 if decodedJSONObject(result.message)?["write_attempted"] as? Bool == false {
@@ -5262,6 +5322,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             else { return unproved("order=\(live.order == order) stacks=\(live.groups.count)/\(createdStacks.count)") }
             if let verifiedMixer {
                 var restoration = AccessibilityChannel.StackRestoration()
+                defer { recordMixerScroll(restoration.scrollEffects) }
                 guard let first = capture.tracks.first?.physicalBinding,
                       let fresh = await AccessibilityChannel.stackDrawing(first.runtime, owner: first.window,
                           restoration: &restoration), restoration.restored,
@@ -5976,10 +6037,12 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     }
 
     /// A final observation only. Never select, navigate or renew a binding here.
-    func includingView(_ result: SagaJournal.StoredOutcome) -> SagaJournal.StoredOutcome {
+    func includingView(_ proposed: SagaJournal.StoredOutcome) -> SagaJournal.StoredOutcome {
+        let result = includingStop(proposed)
         guard var body = decodedJSONObject(result.body) else { return result }
         // A name may be typed by now, and reading AXHelp ends that (#1079).
         body["view"] = AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { false })) { observedView() }
+        if let mixerScroll { body.merge(AccessibilityChannel.scrollFields(mixerScroll)) { _, new in new } }
         if savedDuringUndo { body["saved_during_undo"] = true }
         return .init(body: HonestContract.jsonString(body), isError: result.isError, auxReceipt: result.auxReceipt)
     }

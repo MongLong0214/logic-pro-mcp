@@ -585,6 +585,7 @@ struct MutationSagaTests {
         )
 
         #expect(outcome.state == .fullyCompensated)
+        #expect(outcome.stopReason == "cancelled")
         #expect(!outcome.complete)
         #expect(outcome.journal.first?.verificationEvidence?.disposition == .applied)
         #expect(outcome.journal.first?.compensationEvidence?.disposition == .verified)

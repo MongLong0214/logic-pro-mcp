@@ -448,6 +448,52 @@ struct Issue1688RecreatedStripIdentityTests {
         #expect(agrees, "\(change)")
     }
 
+    private func step(_ operation: OperationID, kind: String = "") -> SagaStep {
+        .init(operationID: operation, targetRef: nil, params: ["kind": .string(kind)],
+              expectedInverse: .init(operationID: operation, valueParameter: "name"))
+    }
+
+    @Test func laterMixerReadsAreRequiredBeforeEditing() {
+        let edits = [step(.tracksSetColorVerified)] + Array(repeating: step(.tracksRename), count: 60)
+            + [step(.tracksSortVerified)]
+        let stacks = edits + [step(.tracksStack, kind: "summing"), step(.tracksStack, kind: "summing")]
+        #expect(ApprovedSessionRepair.mixerPrerequisite(stacks, creatingAux: false) == 62)
+        #expect(ApprovedSessionRepair.mixerPrerequisite(edits + [step(.tracksStack, kind: "folder")], creatingAux: false) == nil)
+        let allocation = [step(.mixerSetSendOutputVerified), step(.mixerSetOutputVerified)]
+        #expect(ApprovedSessionRepair.mixerPrerequisite(allocation, creatingAux: true) == 1)
+        #expect(ApprovedSessionRepair.mixerPrerequisite(allocation, creatingAux: false) == nil)
+    }
+
+    @Test(arguments: ["cancelled", "receiver_census", "before_state_unavailable", "operation_timeout"])
+    func stoppedPlanRetainsForwardStepAfterUndo(reason: String) throws {
+        let plan = SagaPlan(steps: [step(.tracksSetColorVerified), step(.tracksRename), step(.tracksStack, kind: "summing")],
+            idempotencyKey: "test", canonicalPlanID: "plan", canonicalDigest: "digest",
+            canonicalStepIDs: ["colors", "name", "stack"])
+        var journal = (0..<2).map { index in
+            CompensationJournalRecord(stepIndex: index, beforeState: nil, writeBoundaryCrossed: true,
+                verificationEvidence: .init(disposition: .applied, readback: nil),
+                compensationEvidence: .init(disposition: .verified, executionResult: nil, readback: nil))
+        }
+        if reason == "receiver_census" || reason == "before_state_unavailable" {
+            journal.append(.init(stepIndex: 2, beforeState: nil,
+                executionResult: reason == "receiver_census"
+                    ? .init(state: .stateC, writeBoundaryCrossed: false, detail: reason) : nil,
+                verificationEvidence: .init(disposition: .notApplied, readback: nil)))
+        }
+        let outcome = SagaOutcome(idempotencyKey: "test", state: .fullyCompensated, complete: false,
+            journal: journal, stateHistory: [.running, .fullyCompensated], preflightIssues: [],
+            stopReason: reason == "cancelled" ? reason : nil)
+        let stored = SagaWire.storedOutcome(plan: plan, outcome: outcome,
+            deadlineExpired: reason == "operation_timeout")
+        let body = try #require(SagaWire.jsonObject(stored.body) as? [String: Any])
+        #expect(body["stopped_step"] as? String == "stack")
+        #expect(body["stopped_step_index"] as? Int == 2)
+        #expect(body["stop_reason"] as? String == reason)
+        let rows = try #require(body["step_status"] as? [[String: String]])
+        #expect(rows[0]["status"] == "recovered")
+        if reason == "cancelled" { #expect(rows[2]["status"] == "not_run") }
+    }
+
     /// The Mixer stood at Outputs: going there again draws nothing.
     @Test func drawingVisitsTheOtherEndFirstAndReturns() {
         typealias Held = AccessibilityChannel.HeldSelectionAssociation

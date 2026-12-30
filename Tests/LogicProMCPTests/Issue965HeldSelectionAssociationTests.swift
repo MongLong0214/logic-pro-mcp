@@ -2454,8 +2454,12 @@ struct Issue965HeldSelectionAssociationTests {
             }
             recovered = held.effects.restoration == "restored"
         } else {
+            let routeRead = fault.contains("_route_")
             recovered = await held.recoverMixerReadability(restoring: geometry,
-                referenceIsCurrent: referenceIsCurrent, stoppingWhen: { false })
+                drawingAll: routeRead, allowHorizontalMove: routeRead,
+                referenceIsCurrent: referenceIsCurrent, stoppingWhen: {
+                    fault.hasSuffix("_route_transient_stop") && probe.leafPresses == 2
+                })
         }
         if parentFault != nil || childrenFault != nil {
             #expect(probe.injected, "Reach the actual last deciding native path/menu read")
@@ -2472,6 +2476,27 @@ struct Issue965HeldSelectionAssociationTests {
         } else if publicationReferenceFault != nil || publicationStopFault != nil || fault.hasSuffix("_mixed_late_peer") {
             #expect(!recovered)
             #expect(probe.foreignActions == 0)
+        } else if fault.contains("_route_") {
+            #expect(geometry.horizontal == nil)
+            #expect(probe.leafPresses == 2)
+            if fault.hasSuffix("_gone") {
+                #expect(recovered && probe.viewportWrites == 0)
+                #expect(held.effects.restoration == "partially_restored")
+                #expect(held.effects.mixerOriginBefore == [-55, 350])
+                #expect(held.effects.mixerOriginAfter == [-144, 350])
+                var restoration = AccessibilityChannel.StackRestoration()
+                restoration.recordScroll(recovered, held.effects)
+                let fields = AccessibilityChannel.scrollFields(held.effects)
+                #expect(fields["restoration"] as? String == "partially_restored")
+                let exact = try #require(fields["mixer_scroll_restored"] as? Bool)
+                #expect(!exact && restoration.restored)
+            } else if fault.hasSuffix("_off_one") || fault.hasSuffix("_stop") || fault.hasSuffix("_project") {
+                #expect(!recovered)
+                #expect(held.effects.restoration != "partially_restored")
+            } else {
+                #expect(recovered && probe.viewportWrites == 1)
+                #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames)
+            }
         } else if fault.contains("_transient") {
             #expect(geometry.horizontal == nil)
             #expect(probe.leafPresses == 2 && probe.foreignActions == 0)
@@ -2520,6 +2545,12 @@ struct Issue965HeldSelectionAssociationTests {
           arguments: ["late_open", "late_leaf", "failed_open", "delayed_root", "native_container_parent",
                       "foreign_container_parent", "wrong_depth_parent", "missing_parent", "unread_parent", "late_competing_root",
                       "native_english_outputs", "native_korean_outputs", "native_japanese_outputs", "singular_filter_output",
+                      "native_hidden_horizontal_route_transient_gone",
+                      "native_hidden_horizontal_route_transient_estimate_reverse",
+                      "native_hidden_horizontal_route_transient_estimate_fade",
+                      "native_hidden_horizontal_route_transient_off_one",
+                      "native_hidden_horizontal_route_transient_stop",
+                      "native_hidden_horizontal_route_transient_late_reference_project",
                       "native_hidden_horizontal_transient", "native_hidden_horizontal_transient_short",
                       "native_hidden_horizontal_transient_early", "native_hidden_horizontal_transient_gone",
                       "native_hidden_horizontal_transient_estimate_exact", "native_hidden_horizontal_transient_estimate_corrected",

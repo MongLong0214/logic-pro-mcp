@@ -2024,7 +2024,14 @@ extension AccessibilityChannel {
 
         var scrollFailed: Bool { fields["mixer_scroll_restored"] == false }
 
-        mutating func recordScroll(_ restored: Bool) {
+        private(set) var scrollEffects: SessionPopulationObservation.UIEffects?
+
+        mutating func recordScroll(_ restored: Bool, _ effects: SessionPopulationObservation.UIEffects) {
+            if effects.restoration == "partially_restored" {
+                let before = scrollEffects?.mixerOriginBefore
+                scrollEffects = effects
+                scrollEffects?.mixerOriginBefore = before ?? effects.mixerOriginBefore
+            }
             fields["mixer_scroll_restored"] = (fields["mixer_scroll_restored"] ?? true) && restored
         }
 
@@ -2040,6 +2047,7 @@ extension AccessibilityChannel {
 
         func reporting(_ result: ChannelResult) -> ChannelResult {
             var extras: [String: Any] = fields
+            if let scrollEffects { extras.merge(AccessibilityChannel.scrollFields(scrollEffects)) { _, new in new } }
             if !unreadStrips.isEmpty { extras["strips"] = unreadStrips }
             return extras.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(extras, into: result)
         }
@@ -2048,17 +2056,18 @@ extension AccessibilityChannel {
     /// The Tracks presentation omits Mixer-only receivers. Borrow #967's
     /// complete presentation on each side of the one host Create action.
     static func stackDrawing(_ runtime: AXLogicProElements.Runtime, owner: AXUIElement,
-                             restoration: inout StackRestoration, timing: MixerPopupTiming = .live) async -> AuxBus.Drawing? {
+                             restoration: inout StackRestoration, stackRead: Bool = true,
+                             timing: MixerPopupTiming = .live) async -> AuxBus.Drawing? {
         var drawing: AuxBus.Drawing?
         restoration.drawnPeers = AuxPeers()
         restoration.unreadStrips = []
-        let result = await WholeMixer.withView(runtime: runtime, timing: timing, stackRead: true,
+        let result = await WholeMixer.withView(runtime: runtime, timing: timing, stackRead: stackRead,
             refusing: { _, restored in .error(restored ? #"{"mixer_view_restored":true}"# : "{}") },
             body: { whole in
                 guard CFEqual(owner, whole.window) else { return .error("{}") }
                 let read = await readMixerRoutes(whole, runtime: runtime, timing: timing,
                     project: document(of: owner, runtime: runtime), requireComplete: true,
-                    scrollRestored: { restoration.recordScroll($0) },
+                    scrollResult: { restoration.recordScroll($0, $1) },
                     onFailure: { _, _, details in
                         restoration.unreadStrips = details["strips"] as? [[String: Any]] ?? []
                     })
@@ -2127,6 +2136,7 @@ extension AccessibilityChannel {
                            rename: ((Int, String) async -> Bool)? = nil,
                            approvedRows: [TrackStackRow]? = nil,
                            priorMixer: AuxBus.Drawing? = nil,
+                           reportScroll: ((SessionPopulationObservation.UIEffects?) -> Void)? = nil,
                            verifiedMixer: (@Sendable (AuxBus.Drawing) -> Void)? = nil) async -> ChannelResult {
         var surface = AXTrackStackSurface(runtime: runtime)
         let action = params["action"] ?? ""
@@ -2166,6 +2176,7 @@ extension AccessibilityChannel {
                     hint: "The project window must be readable and free of sheets.", action: action, written: false)
             }
             var restoration = StackRestoration()
+            defer { reportScroll?(restoration.scrollEffects) }
             let held: [TrackStackRow]?
             let before: AuxBus.Drawing?
             if kind == .summing {

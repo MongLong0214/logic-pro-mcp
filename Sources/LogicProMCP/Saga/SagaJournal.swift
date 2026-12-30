@@ -840,6 +840,7 @@ enum SagaWire {
         prior.state = .partiallyApplied
         prior.complete = false
         prior.stateHistory.append(.partiallyApplied)
+        prior.stopReason = "approved_prefix_unverified"
         return storedOutcome(plan: plan, outcome: prior)
     }
 
@@ -852,6 +853,19 @@ enum SagaWire {
         body["safe_to_retry"] = resumable
         body["next_action"] = resumable ? "repeat_same_key" : (finished ? "none" : "inspect_and_plan_again")
         body["view"] = ["selection": "unread", "mixer_visible": "unread"]
+    }
+
+    static func describeStop(_ body: inout [String: Any], plan: SagaPlan, index: Int, reason: String) {
+        guard body["run"] as? String == "stopped", body["stop_reason"] == nil else { return }
+        body["stop_reason"] = reason
+        guard plan.steps.indices.contains(index) else {
+            body["stopped_step"] = "goal_verification"
+            return
+        }
+        body["stopped_step_index"] = index
+        let operation = plan.steps[index].operationID.rawValue
+        body["stopped_operation"] = operation
+        body["stopped_step"] = plan.canonicalStepIDs.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? operation
     }
 
     static func storedOutcome(
@@ -927,6 +941,22 @@ enum SagaWire {
         if let disposition = finalDisposition(plan: plan, outcome: outcome) {
             extras["final_disposition"] = disposition.rawValue
             describeRun(&extras, finished: disposition == .completedVerified)
+            // Compensation changes the status of a written step to recovered.
+            // Keep the forward stop separate, including cancellation between steps.
+            let failed = outcome.journal.first { $0.verificationEvidence?.disposition != .applied }
+            let issue = outcome.preflightIssues.first.map(preflightIssue)
+            let index = failed?.stepIndex ?? (issue?["step_index"] as? Int)
+                ?? min(outcome.journal.count, max(0, plan.steps.count - 1))
+            let reason: String
+            if deadlineExpired { reason = "operation_timeout" }
+            else if let stopReason = outcome.stopReason { reason = stopReason }
+            else if let code = issue?["code"] as? String { reason = code }
+            else if outcome.state == .cancelled { reason = "cancelled" }
+            else if let result = failed?.executionResult, result.state != .stateA, !result.detail.isEmpty {
+                reason = result.detail
+            } else if failed?.beforeState == nil { reason = "before_state_unavailable" }
+            else { reason = "verification_failed" }
+            describeStop(&extras, plan: plan, index: index, reason: reason)
         }
         if deadlineExpired && outcome.state != .completed {
             extras["compensation"] = compensationObject(outcome)
