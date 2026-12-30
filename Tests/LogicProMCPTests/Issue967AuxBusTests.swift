@@ -19,7 +19,9 @@ private final class FakeMixer: @unchecked Sendable {
     let play: AXUIElement
     var strips: [Strip] { didSet { if !quiet { draw() } } }
     private var quiet = false
-    var mode = "모두" { didSet { drawView() } }
+    var mode = "모두" { didSet { if mode == "트랙" { tracksViews += 1 }; drawView() } }
+    /// How often the Tracks view was reached, and how many readings of the selection come back empty after its return.
+    var tracksViews = 0, lateSelectionReads = 0
     var offFilters: Set<String> = [] { didSet { drawView() } }
     /// Beside an open Browser Logic puts the view and the types into one nameless menu button.
     var narrow = false { didSet { drawView() } }
@@ -638,6 +640,10 @@ private final class FakeMixer: @unchecked Sendable {
         b.makeLogicRuntime(appElement: app, attributeValueResultHandler: { [self] element, key in
             if unreadableSelection, CFEqual(element, area), key == kAXSelectedChildrenAttribute as String {
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
+            }
+            if lateSelectionReads > 0, tracksViews > 1, CFEqual(element, area), key == kAXSelectedChildrenAttribute as String {
+                lateSelectionReads -= 1
+                return .success([AXUIElement]() as CFArray)
             }
             // Logic's Mixer pane has none of the attributes of a text field, and says so.
             if redrawProfile == "stack", CFEqual(element, pane),
@@ -2159,6 +2165,20 @@ struct Issue967AuxBusTests {
         let r = try await ensure(f, kept, ["name": "Reverb"])
         #expect(r["state"] as? String == "B")
         #expect(r["not_done"] as? [String] == ["name", "not_read_back"])
+    }
+
+    /// Measured on 12-31 with 32 tracks: the selection stood, but the first reading after the view's return did not name it yet.
+    @Test func previewWaitsForTheSelectionAfterTheViewReturns() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.mode = "트랙"
+        f.select([0])
+        f.lateSelectionReads = 2
+        let preview = try await request(f, journal, ["track": .string("0")])
+        #expect(preview["outcome"] as? String == "preview", "\(preview)")
+        #expect(f.lateSelectionReads == 0 && f.mode == "트랙")
+        let restored = try #require(preview["mixer_selection_restored"] as? Bool)
+        #expect(restored)
+        #expect(f.selectionWrites.isEmpty)
     }
 
     @Test(arguments: ["output", "send"])

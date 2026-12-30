@@ -578,7 +578,8 @@ extension AccessibilityChannel {
                     }
                     return true
                 }
-                guard allowWrite else { return false }
+                // After a scroll or a change of the view Logic names the selected strips a moment later.
+                guard allowWrite else { return nil }
                 if !attempted {
                     attempted = true
                     acknowledged = AXHelpers.setAttribute(current.mixer, kAXSelectedChildrenAttribute as String, wanted as CFArray, runtime: ax)
