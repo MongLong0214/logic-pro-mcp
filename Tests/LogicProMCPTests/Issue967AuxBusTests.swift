@@ -637,7 +637,12 @@ private final class FakeMixer: @unchecked Sendable {
     }
 
     private var plainRuntime: AXLogicProElements.Runtime {
-        b.makeLogicRuntime(appElement: app, attributeValueResultHandler: { [self] element, key in
+        b.makeLogicRuntime(appElement: app, attributeValueHandler: { [self] element, key in
+            guard lateSelectionReads > 0, tracksViews > 1, CFEqual(element, area),
+                  key == kAXSelectedChildrenAttribute as String else { return nil }
+            lateSelectionReads -= 1
+            return .some([AXUIElement]() as NSArray)
+        }, attributeValueResultHandler: { [self] element, key in
             if unreadableSelection, CFEqual(element, area), key == kAXSelectedChildrenAttribute as String {
                 return .failure(.init(raw: AXError.cannotComplete.rawValue))
             }

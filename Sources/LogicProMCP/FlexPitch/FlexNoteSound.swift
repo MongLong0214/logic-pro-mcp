@@ -153,12 +153,18 @@ struct FlexNoteSound {
                 guard audio.left[i] != 0, audio.right[i] != 0 else { throw mismatch }
             }
         }
+        // The last samples of a tone are as small as silence, and they change with its level. Only there, within the
+        // 10 ms that its edges may differ anyway, two quiet mono frames need not be equal.
+        func fringe(_ frame: Int, _ i: Int) -> Bool {
+            [x.edges, y.edges].contains { ($0.lowerBound - 480..<$0.upperBound + 480).contains(frame) }
+                && [a, b].allSatisfy { $0.left[i] == $0.right[i] && Self.quietFrame($0.left[i], $0.right[i]) }
+        }
         for i in a.left.indices {
             let frame = i - a.region
             let old = x.edges.contains(frame), new = y.edges.contains(frame)
             if !old && !new {
-                guard a.left[i].bitPattern == b.left[i].bitPattern,
-                      a.right[i].bitPattern == b.right[i].bitPattern else { throw mismatch }
+                guard (a.left[i].bitPattern == b.left[i].bitPattern && a.right[i].bitPattern == b.right[i].bitPattern)
+                        || fringe(frame, i) else { throw mismatch }
             } else if case .timing = change, old != new {
                 let silent = old ? b : a
                 guard Self.quietFrame(silent.left[i], silent.right[i]) else { throw mismatch }

@@ -712,7 +712,7 @@ def instruments(it, results, folder):
                 failures.append((name, row["name"], "missing track or ambiguous slot", codes))
                 continue
             component = track.get("instrument_component") or {}
-            said = [e["group"] for e in track["evidence"] if e["signal"] == "instrument"]
+            said = [e["group"] for e in track.get("evidence") or [] if e["signal"] == "instrument"]
             code = tuple(v for v in (component.get("manufacturer"), component.get("code"), component.get("variant")) if v is not None)
             it.note(project=source.name, row=row["name"], saved=codes[0], component=component, said=said)
             if code != tuple(str(v) if codes[0][0] == "EMAG" else v for v in codes[0]) or said != [CLEAR[codes[0]]]:
