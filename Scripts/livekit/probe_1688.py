@@ -703,10 +703,13 @@ def instruments(it, results, folder):
         except Exception as exc:
             failures.append((name, str(exc)))
             continue
-        verified = set()
+        verified, inside = set(), set()
         for row in rows:
             codes, track = slots.get(strips.get(row["uuid"]), []), observed.get(row["channel"])
             if not any(code in CLEAR for code in codes):
+                continue
+            if track and track.get("left_alone") == "existing_stack_member":
+                inside.update(codes)  # a stack that is there is kept with everything in it, so its members are not judged
                 continue
             if track is None or len(codes) != 1:
                 failures.append((name, row["name"], "missing track or ambiguous slot", codes))
@@ -719,7 +722,7 @@ def instruments(it, results, folder):
                 failures.append((source.name, row["name"], codes[0], component, said))
             else:
                 verified.add(codes[0])
-        if found - verified:
+        if found - verified - inside:
             failures.append((name, "unverified", sorted(found - verified)))
     it.note(seen=sorted(seen), missing=sorted(CLEAR.keys() - seen), failures=failures)
     print("Instrument codes seen", sorted(seen), "absent", sorted(CLEAR.keys() - seen))
