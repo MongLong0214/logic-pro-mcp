@@ -3140,7 +3140,7 @@ struct SystemDispatcher: OperationTraceDispatching {
                   health            -> {} — Channel status + cache info
                   permissions       -> { request?: Bool } — true asks for Automation access if never requested
                   refresh_cache     -> {} — Force AX re-poll
-                  doctor -> { report?: Bool } (read-only diagnosis in this client); permissions -> { request?: Bool } (true asks macOS for unrequested Automation access); export_support_bundle -> { dir?: String } — Write privacy-safe local diagnostics; never upload
+                  doctor -> { report?: Bool } (read-only diagnosis in this client); export_support_bundle -> { dir?: String } — Write privacy-safe local diagnostics; never upload
                   list_recent_traces -> { limit?: Int } — List recent in-process operation traces
                   get_trace         -> { trace_id: String } — Read one in-process operation trace
                   clear_traces      -> { confirmed: Bool } — Clear diagnostic evidence; requires confirmed:true

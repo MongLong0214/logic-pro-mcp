@@ -189,10 +189,11 @@ import Testing
     #expect(snapshot.markdown.contains("subject=Codex, authValue=0, authReason=6"))
 }
 
-@Test func doctorClientConsentReplay() {
+@Test func doctorClientConsentReplay() async {
     var before = PermissionChecker.PermissionStatus(accessibility: true, automationLogicPro: false)
     let refused = PermissionChecker.requesting(before, logic: "logic") { _ in Issue.record("Unexpected prompt"); return nil }
     #expect(!refused.automationLogicPro)
+    before.logicProIsRunning = true
     before.logicNeedsConsent = true
     before.eventsNeedConsent = true
     let pending = PermissionChecker.requesting(before, logic: "logic") { target in
@@ -200,6 +201,10 @@ import Testing
         return nil
     }
     #expect(pending.summary.contains("Answer the macOS question"))
+    let response = await SystemDispatcher.handle(command: "permissions", params: ["request": .bool(true)],
+                                                 router: ChannelRouter(), cache: StateCache(),
+                                                 requestAutomation: { pending })
+    #expect(sharedToolText(response) == pending.summary)
     let allowed = PermissionChecker.requesting(before, logic: "logic") { _ in 0 }
     #expect(allowed.automationLogicPro && allowed.automationSystemEvents)
     var snapshot = DoctorSnapshot(client: .init(name: "Codex"), permissions: ["Automation Logic": "not_asked"])

@@ -769,6 +769,7 @@ enum SemanticOracleTable {
             "NOT GRANTED",
             "NOT VERIFIABLE",
             "NOT VERIFIABLE (Logic Pro not running)",
+            "NOT VERIFIABLE (Logic Pro is running, macOS gave no answer)",
         ]
         let lines = text.split(separator: "\n").map(String.init)
         return requiredPrefixes.allSatisfy { prefix in
