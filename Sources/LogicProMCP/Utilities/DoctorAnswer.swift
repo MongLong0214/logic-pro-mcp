@@ -158,7 +158,7 @@ extension DoctorSnapshot {
         var rows = [summary]
         if cause == "read", !readable.isEmpty { rows.append("- " + readableSummary) }
         for copy in copies {
-            rows.append("- \(copy.current ? "This server" : "Peer") \(copy.version), on disk \(copy.installed), missing \(copy.missing), changed since launch \(copy.replaced), older \(copy.older), launcher \(copy.starter), responsible app \(copy.principal), MIDI lease \(copy.midiOwner)")
+            rows.append("- \(copy.current ? "This server" : "Peer") \(copy.version), on disk \(copy.installed), missing \(copy.missing), changed since launch \(copy.replaced), older \(copy.older), launcher \(copy.starter), responsible app \(copy.principal), MIDI lease \(copy.midiOwner)\(copy.idle ? ", idle" : "")")
         }
         for table in [permissions, observations] {
             for key in table.keys.sorted() { rows.append("- \(key) — \(table[key]!)") }

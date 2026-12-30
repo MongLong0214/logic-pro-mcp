@@ -16,6 +16,22 @@ import Testing
     #expect(sharedToolText(detail) == snapshot.markdown)
 }
 
+@Test func doctorIdleServerReplay() {
+    let fd = "f4\0n/lock\0\n"
+    let output = "p1\0\n" + fd + "p2\0\nf3\0lR\0n/lock\0\np3\0\n" + fd + fd + "p4\0\nf5\0n/other\0\n"
+    let idle = DoctorSnapshot.idleServers([1, 2, 3, 4], path: "/lock", output: output)
+    #expect(idle == [1])
+    var snapshot = DoctorSnapshot(principal: "Terminal", copies: [
+        .init(current: false, version: "unknown", installed: "unknown", missing: true,
+              starter: "Codex", principal: "Codex", midiOwner: false, idle: idle.contains(1))
+    ], readable: ["Playback"])
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause == "read")
+    snapshot.copies[0].idle = false
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause == "stale")
+}
+
 @Test func doctorClientIdentity() {
     let session = DoctorClient.Session()
     session.record(.init(name: "codex-mcp-client", version: "1.2.3"))

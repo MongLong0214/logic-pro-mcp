@@ -102,7 +102,8 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
             return !current && comparable != "unknown" && SetupDoctor.compareVersions(comparable, ServerConfig.serverVersion) < 0
         }
 
-        var stale: Bool { missing || replaced || older }
+        var idle = false
+        var stale: Bool { !idle && (missing || replaced || older) }
     }
 
     var client: DoctorClient?
@@ -138,6 +139,34 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         return "unknown"
     }
 
+    // Same proof as exclusive.py: one unlocked numeric descriptor. A second
+    // reference marks active descendants even on hosts that omit lock flags.
+    static func idleServers(_ pids: Set<pid_t>, path: String, output: String) -> Set<pid_t> {
+        guard output.hasSuffix("\0\n") else { return [] }
+        var pid: pid_t?
+        var idle = Set<pid_t>(), active = Set<pid_t>()
+        for record in output.components(separatedBy: "\0\n") {
+            let fields = record.split(separator: "\0")
+            if let process = fields.first(where: { $0.first == "p" }) {
+                pid = pid_t(process.dropFirst())
+                continue
+            }
+            guard let pid, pids.contains(pid), fields.contains(where: { $0 == "n" + path }),
+                  fields.contains(where: { $0.first == "f" && UInt32($0.dropFirst()) != nil }) else { continue }
+            if !idle.insert(pid).inserted || fields.contains(where: {
+                $0.first == "l" && !$0.dropFirst().trimmingCharacters(in: .whitespaces).isEmpty
+            }) { active.insert(pid) }
+        }
+        return idle.subtracting(active)
+    }
+
+    private static func idleServers(_ pids: Set<pid_t>) -> Set<pid_t> {
+        guard !pids.isEmpty, case .completed(let out) = BoundedProcessRunner.run(
+            executable: "/usr/sbin/lsof", arguments: ["-nP", "-F0pfln", "-p", pids.map { String($0) }.joined(separator: ",")],
+            timeout: 1), out.exitCode == 0, out.stderr.isEmpty, !out.stdoutTruncated, !out.stderrTruncated else { return [] }
+        return idleServers(pids, path: LogicUseLock.path, output: out.stdout)
+    }
+
     static func capture(client: DoctorClient?, status: PermissionChecker.PermissionStatus,
                         executable: String?, progress: DoctorReads?, version: (String) -> SetupDoctor.StaticVersionResult) -> Self {
         let owner = DoctorOwner.read()
@@ -166,10 +195,11 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         result.variant = LogicProTarget.current.variantLabel
         progress?.save(result)
         let entries = ProcessUtils.inProcessProcessList().split(separator: "\n")
-        for entry in entries where entry.hasSuffix("/LogicProMCP") {
-            guard let pid = pid_t(entry.prefix(while: { $0 != " " })), pid > 0,
-                  pid != getpid() || client != nil,
-                  let path = TCCResponsibility.executablePath(of: pid), path.hasSuffix("/LogicProMCP") else { continue }
+        let peers = Set(entries.filter { $0.hasSuffix("/LogicProMCP") }
+            .compactMap { pid_t($0.prefix(while: { $0 != " " })) }.filter { $0 > 0 && $0 != getpid() })
+        let idle = idleServers(peers)
+        for pid in (client == nil ? [] : [getpid()]) + peers.sorted() {
+            guard let path = TCCResponsibility.executablePath(of: pid), path.hasSuffix("/LogicProMCP") else { continue }
             let current = pid == getpid()
             let owns = owner?.pid == pid
             let running = current ? ServerConfig.serverVersion : (owns ? owner?.version : nil)
@@ -186,7 +216,7 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
                             installed: "unknown", missing: missing, starter: launcher(pid),
                             principal: responsible, midiOwner: owns,
                             replaced: Copy.changedAfterStart(startMicros: start, changeMicros: changed),
-                            cellar: path.contains("/Cellar/"))
+                            cellar: path.contains("/Cellar/"), idle: idle.contains(pid))
             result.copies.append(copy)
             progress?.save(result)
             if case let .version(value) = version(target) {
