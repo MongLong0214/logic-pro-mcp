@@ -225,22 +225,25 @@ enum ExactTrackNameAdapter {
 
     // Carry the original writer's authority across a topology generation.
     // A new observation alone can never create an inverse.
+    typealias Rebinding = @Sendable (TargetReference, TargetReference, TargetReference) -> OwnedInverse
+
     static func rebinding(_ proof: OwnedInverse, from old: OrderedBatch, to batch: OrderedBatch,
                           index: Int, rows: [TrackState], origin: AXTrackBinding.Binding,
-                          project: TargetReference, target: TargetReference, strip: TargetReference,
-                          snapshot: TargetRegistrySnapshot) -> OwnedInverse? {
+                          snapshot: TargetRegistrySnapshot) -> Rebinding? {
         guard old.captureID == batch.captureID, old.pairs.indices.contains(index),
               batch.pairs.indices.contains(index), rows.count == batch.pairs.count,
               let effect = recordedNameEffect(proof), effect.matches(old.pairs[index]),
               effect.trackName.utf8.elementsEqual(rows[index].name.utf8),
               batch.strips[index].name?.utf8.elementsEqual(effect.stripName.utf8) == true else { return nil }
-        let mirror = CoupledMirror(pair: batch.pairs[index], reference: strip, snapshot: snapshot,
-            preservedTracks: rows.enumerated().compactMap { $0.offset == index ? nil : $0.element },
-            preservedStrips: batch.strips.enumerated().compactMap { $0.offset == index ? nil : $0.element },
-            retainedStripName: effect.stripName)
-        return OwnedInverse(project: project, target: target, before: proof.before, written: proof.written,
-            registry: proof.registry, cache: proof.cache, mirror: mirror, selectionOrigin: origin,
-            stripBefore: proof.stripBefore, restoresMixerFocus: proof.restoresMixerFocus)
+        return { project, target, strip in
+            let mirror = CoupledMirror(pair: batch.pairs[index], reference: strip, snapshot: snapshot,
+                preservedTracks: rows.enumerated().compactMap { $0.offset == index ? nil : $0.element },
+                preservedStrips: batch.strips.enumerated().compactMap { $0.offset == index ? nil : $0.element },
+                retainedStripName: effect.stripName)
+            return OwnedInverse(project: project, target: target, before: proof.before, written: proof.written,
+                registry: proof.registry, cache: proof.cache, mirror: mirror, selectionOrigin: origin,
+                stripBefore: proof.stripBefore, restoresMixerFocus: proof.restoresMixerFocus)
+        }
     }
 
     struct Receipt: Sendable {
@@ -580,11 +583,25 @@ enum ExactTrackNameAdapter {
             return CFEqual(mixer, first.strip.mixer)
         }
 
+        // Disclosure can replace a peer even if the selected pair survived.
+        func redrawCheck() -> String? {
+            guard let first = pairs.first, heldHeaders(for: first.track) != nil else { return "header_order" }
+            guard let live = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
+                in: first.strip.mixer, runtime: first.track.runtime.ax), live.strips.count == strips.count
+            else { return "strip_census" }
+            for (i, strip) in live.strips.enumerated() {
+                guard let old = strips[i].physicalBinding, CFEqual(old.strip, strip) else { return "strip_position" }
+            }
+            return nil
+        }
+
         // LB-172, LB-227. Colors retain the headers. Only the verified return
         // of the entire layout can supply replacement headers in capture order.
         func renewed(_ capture: SessionPopulationObservation.Capture, restoredHeaders: [AXUIElement]? = nil,
-                     written: [Int: (track: String, strip: String)] = [:]) -> Self? {
+                     written: [Int: (track: String, strip: String)] = [:],
+                     onRefusal: (String) -> Void = { _ in }) -> Self? {
             func refuse(_ check: String) -> Self? {
+                onRefusal(check)
                 Log.info("Name batch renewal refused: \(check)", subsystem: "ax")
                 return nil
             }

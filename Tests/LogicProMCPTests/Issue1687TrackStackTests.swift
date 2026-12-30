@@ -40,6 +40,7 @@ import Testing
         var sheet: TrackStackKind?? = nil   // .some(nil) open, nothing chosen
         var stackCounter = 0
         var createdName: String?
+        var redrawOnRestore = false
         var toggles = 0
         var failToggleOnRestore = false
         var createButtonWorks = true
@@ -135,6 +136,7 @@ import Testing
             if v[row].name == noEffectOnce { noEffectOnce = nil; return true }
             if cancelAfterOpen, !restoring, v[row].collapsed { withUnsafeCurrentTask { $0?.cancel() } }
             if failToggleOnRestore, toggles % 2 == 0 { return true }   // acknowledged, no effect
+            if restoring && redrawOnRestore { ids = ids.mapValues { $0 + 100 } }
             v[row].collapsed.toggle(); return true
         }
         func select(rows: [Int]) -> Bool {
@@ -1063,16 +1065,36 @@ import Testing
         #expect(TrackStackEngine.moving(start, indices: [4, 2], after: 0) == [0, 2, 4, 1, 3])
     }
 
+    @Test func compensationUsesHeadersAfterDisclosureRestoration() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        try #require(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [1, 2])))
+        let before = try #require(logic.rows())
+        logic.redrawOnRestore = true
+        let structure = try TrackStackEngine.readStructure(logic, refreshingHeaders: true).get()
+        let live = try #require(logic.rows())
+        #expect(!before[0].stillBound(to: live[0]))
+        #expect(structure.entries[0].row.stillBound(to: live[0]))
+    }
+
     @Test(arguments: [false, true])
-    func gatherWithOldFolderRequiresMovingRoutes(_ after: Bool) throws {
+    func gatherWithOldFolderReportsUnreadRoutes(_ after: Bool) throws {
         let logic = FakeLogic(["A", "B", "C", "D", "E"])
         try #require(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [3, 4])))
         let rows = try #require(logic.rows())
-        logic.onRoutes = { live in live.missingOutput = !after || live.stackCounter > 1 }
+        logic.onRoutes = { live in live.missingOutput = (live.stackCounter > 1) == after }
         let result = TrackStackEngine.create(logic, kind: .folder, indices: [0, 2], held: rows)
-        #expect(!channelResultIsVerified(result))
-        #expect(logic.stackCounter == (after ? 2 : 1))
-        #expect(Self.json(result)["reason"] as? String == (after ? "move_target_route_unconfirmed" : "move_target_route_unread"))
+        #expect(channelResultIsVerified(result))
+        #expect(logic.stackCounter == 2)
+        #expect(Self.json(result)["unverified_strips"] as? [String] == ["A"])
+    }
+
+    @Test func gatherWithOldFolderRejectsChangedRoute() throws {
+        let logic = FakeLogic(["A", "B", "C", "D", "E"])
+        try #require(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [3, 4])))
+        let rows = try #require(logic.rows())
+        logic.onRoutes = { live in live.differentOutput = live.stackCounter > 1 }
+        let result = TrackStackEngine.create(logic, kind: .folder, indices: [0, 2], held: rows)
+        #expect(Self.json(result)["reason"] as? String == "created_stack_mismatch")
     }
 
     @Test func moveRestoresSelectionByNewPosition() throws {
