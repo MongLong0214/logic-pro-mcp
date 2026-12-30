@@ -288,8 +288,7 @@ def split_point(region_tick, note_tick, lo, hi):
 
 
 def quiet_frame(raw, i):
-    # One quantization step in either 24-bit channel. Outside the measured
-    # islands we still compare every byte, including the low bit.
+    # One quantization step in either 24-bit channel.
     return all(abs(int.from_bytes(raw[j:j+3], "little", signed=True)) <= 1 for j in (i, i+3))
 
 
@@ -305,8 +304,7 @@ def click_off(it):
     require(now in (0, "0", False), "the metronome stays on")
 
 
-def observe(raw, origin, span, others=()):
-    """An independent period estimate from rising zero crossings on the made tones."""
+def audible_edges(raw, origin, span):
     lo, hi = span
     require(0 <= origin + lo < origin + hi <= len(raw)//6, "unread: missing note")
 
@@ -320,7 +318,13 @@ def observe(raw, origin, span, others=()):
             i += step
         raise RuntimeError(f"unread: no bounding silence direction={step} origin={origin} span={span}")
 
-    a, b = edge(-1), edge(1)+1
+    return edge(-1), edge(1)+1
+
+
+def observe(raw, origin, span, others=()):
+    """An independent period estimate from rising zero crossings on the made tones."""
+    lo, hi = span
+    a, b = audible_edges(raw, origin, span)
     require(not any(u < b and a < v for u, v in others), "unread: another note in island")
     require(7680 <= hi-lo <= 480000 and a <= lo+960 and hi-960 <= b, "unread: incomplete tone")
     start, stop = (origin+a)*6, (origin+b)*6
@@ -361,16 +365,46 @@ def check_sound(it, name, raw, changed, origin, spans, inverse, others=((), ()),
     x = observe(raw, origin, a, others[0])
     y = observe(changed, origin, b, others[1])
     old, new = [tuple((origin+i)*6 for i in r["edges"]) for r in (x, y)]
-    first, second = sorted((old, new))
-    same = (raw[:first[0]] == changed[:first[0]] and
-            raw[first[1]:second[0]] == changed[first[1]:second[0]] and
-            raw[max(old[1], new[1]):] == changed[max(old[1], new[1]):])
-    it.note(edit=name, inverse=inverse, before=x, after=y, expected_frames=spans, outside_equal=same)
-    require(same, "PCM outside note changed")
-    if name in ("move", "start", "end"):
-        for pcm_data, (lo, hi), (u, v) in ((changed, old, new), (raw, new, old)):
-            require(all(quiet_frame(pcm_data, k) for k in range(lo, hi, 6) if not u <= k < v),
+    require(len(raw) == len(changed) and len(others[0]) == len(others[1]), "bounce or note count changed")
+    it.note(edit=name, inverse=inverse, before=x, after=y, expected_frames=spans)
+    pairs = [(old, new)]
+    for index, (u, v) in enumerate(zip(*others), 1):
+        number = index + (u[0] > a[0]) * (1 + int(name == "split" and inverse))
+        left, right = audible_edges(raw, origin, u), audible_edges(changed, origin, v)
+        for label, l, r in (("audible", left, right), ("saved", u, v)):
+            for edge, start, end in zip(("start", "end"), l, r):
+                require(abs(end-start) <= 480, f"note {number} {label} {edge} changed by {end-start} frames")
+        # Use the original time grid even if a saved marker also moved.
+        prior, current = observe(raw, origin, u), observe(changed, origin, u)
+        db = current["db"] - prior["db"]
+        delta = max((abs(p-q) for p, q in zip(prior["pitch"], current["pitch"])))
+        require(abs(db) <= .5, f"note {number} changed by {db} dB")
+        require(delta <= .15, f"note {number} pitch changed by {delta} semitones")
+        pairs.append(tuple(tuple((origin+i)*6 for i in edges) for edges in (left, right)))
+
+    prefix = min(old[0], new[0])
+    if name in ("gain", "vibrato"):
+        require(raw[:prefix] == changed[:prefix], "PCM outside note changed before attack")
+    for side in zip(*pairs):
+        ordered = sorted(side)
+        require(all(l[1] <= r[0] for l, r in zip(ordered, ordered[1:])), "unread: shared island")
+    for old_range, new_range in pairs:
+        for data, (lo, hi), (u, v) in ((changed, old_range, new_range), (raw, new_range, old_range)):
+            require(all(quiet_frame(data, k) for k in range(lo, hi, 6) if not u <= k < v),
                     "occupied destination or sound left behind")
+
+    # Walk the complement of the union. Allow one-bit mono differences
+    # only within ten milliseconds of a measured edge.
+    stop = 0
+    for lo, hi in sorted(r for pair in pairs for r in pair) + [(len(raw), len(raw))]:
+        if stop < lo and raw[stop:lo] != changed[stop:lo]:
+            for k in range(stop, lo, 6):
+                if raw[k:k+6] != changed[k:k+6]:
+                    near = (stop > 0 and k-stop < 480*6) or (lo < len(raw) and lo-k <= 480*6)
+                    require(near and all(quiet_frame(data, k) and data[k:k+3] == data[k+3:k+6]
+                                         for data in (raw, changed)), f"PCM outside note changed at {k//6}")
+        stop = max(stop, hi)
+    if name in ("move", "start", "end"):
         direction = -1 if inverse else 1
         start, end = {"move": (1800, 1800), "start": (1800, 0), "end": (0, -1800)}[name]
         require(abs(y["edges"][0]-x["edges"][0]-direction*start) <= 480 and
@@ -387,7 +421,8 @@ def check_sound(it, name, raw, changed, origin, spans, inverse, others=((), ()),
         check_gain(base, effect, -6)
     elif name == "vibrato":
         center = sum(p)/len(p)
-        require(max(p)-min(p) > .3 and all(abs(v-center) <= .15 for v in q), "vibrato not flattened")
+        deviation = max(abs(v-center) for v in q)
+        require(max(p)-min(p) > .3 and deviation <= .15, f"vibrato deviation {deviation} semitones")
     elif name.startswith("drift"):
         delta = [v-u for u, v in zip(p, q)]
         if name == "drift_out":
@@ -420,6 +455,30 @@ def foreground_tracks(it, arrange):
     time.sleep(.5)
     require(it.front() == it.L.LOGIC_BUNDLE and it.window() == arrange
             and it.get(it.app(), "AXMainWindow") == arrange, "Tracks window not main")
+
+
+def prepare_bounce(it, acquire=None):
+    # The click switch and the bounce can dirty both windows. Bind while
+    # clean, then restore Tracks for the independent bounce.
+    arrange = it.window()
+    foreground_tracks(it, arrange)
+    if acquire is not None:
+        acquire()
+        foreground_tracks(it, arrange)
+    click_off(it)
+
+
+def editor_legend(it, window, label, headers):
+    # The editor numbers its own lanes from 1 even for Tracks row 4.
+    def name(text):
+        match = re.search(r'[“"](.+)[”"]\s*$', text or "")
+        return match.group(1) if match else None
+
+    selected = name(label)
+    names = [name(it.get(e, "AXDescription")) for e in headers]
+    return selected and names.count(selected) == 1 and sum(
+        it.get(e, "AXRole") == "AXStaticText" and it.get(e, "AXDescription") == selected
+        for e, _ in it.ax.walk(window, 16)) == 1
 
 
 def editor(it, project):
@@ -506,7 +565,7 @@ def editor(it, project):
         lanes = [it.get(it.get(e, "AXParent"), "AXDescription") for e, _ in it.ax.walk(prior, 16)
                  if it.get(e, "AXRole") == "AXLayoutItem" and it.get(e, "AXDescription") == "v030-tone2"]
         it.note(restored_editor_lanes=lanes, selected_header=it.get(header, "AXDescription"))
-        if lanes != [it.get(header, "AXDescription")]:
+        if len(lanes) != 1 or not editor_legend(it, prior, it.get(header, "AXDescription"), it.headers(arrange)):
             close = it.get(prior, "AXCloseButton")
             require(close and it.get(close, "AXEdited") == 0 and it.window() == arrange
                     and it.get(it.app(), "AXMainWindow") == arrange and editors() == [prior],
@@ -568,12 +627,8 @@ def editor(it, project):
         # (measured: header "Track 4 “Audio 3”"), so the lane label binds nothing there. The editor's
         # track legend carries the track's own name: it must be the selected header's, and that name
         # must belong to one header only. Other region, other document and two regions fail above.
-        quoted = re.search(r"[“\"](.+)[”\"]\s*$", label)
-        names = [m.group(1) for m in (re.search(r"[“\"](.+)[”\"]\s*$", it.get(e, "AXDescription") or "") for e in headers) if m]
-        legends = [e for e, _ in it.ax.walk(window, 16) if it.get(e, "AXRole") == "AXStaticText"
-                   and quoted and it.get(e, "AXDescription") == quoted.group(1)]
-        require(quoted and names.count(quoted.group(1)) == 1 and len(legends) == 1,
-                f"editor track legend does not name the selected track {label} legends={len(legends)}")
+        require(editor_legend(it, window, label, headers),
+                f"editor track legend does not name the selected track {label}")
         popup, = [e for e, _ in it.ax.walk(window, 12) if it.get(e, "AXRole") == "AXPopUpButton"
                   and it.get(e, "AXValue") == "Flex Pitch"]
         show, = [e for e, _ in it.ax.walk(window, 12) if it.get(e, "AXRole") == "AXCheckBox"
@@ -851,7 +906,17 @@ def run(it, work, fixture, passed, errors):
     live = work / "Editor.logicx"
     with attempt("editor_mode_selection"):
         shutil.copytree(fixture, live)
+        # Product bounces reopen the saved copy without the probe's UI
+        # overrides. Give them the same click-free recording as before.wav.
+        open_copy(live)
+        try:
+            prepare_bounce(it)
+            call("project.save", path=str(live))
+        finally:
+            call("project.close", path=str(live), saving="no", confirmed=True)
         observed = inspect(live)
+        require(observed["identity"] == original["identity"] and observed["shift"] == original["shift"],
+                "saving click-off changed the fixture analysis")
         open_copy(live)
         editor(it, live)
         region, = [r for r in call("project.offline_read", path=str(live))["project"]["regions"]
@@ -899,13 +964,13 @@ def run(it, work, fixture, passed, errors):
             before = audio_source(project)
             open_copy(project)
             try:
-                foreground_tracks(it, it.window())
-                click_off(it)
-                call("project.bounce", path=str(project), range="project", output_dir=str(work),
-                     filename=name, file_type="wav", bit_depth="24", sample_rate=48000)
-                if inverse_index is not None:
+                def acquire_inverse():
                     with attempt(name + "_inverse_reference"):
                         inverse_refs[project] = read_editor_note(project, inverse_index)["note_ref"]
+
+                prepare_bounce(it, acquire_inverse if inverse_index is not None else None)
+                call("project.bounce", path=str(project), range="project", output_dir=str(work),
+                     filename=name, file_type="wav", bit_depth="24", sample_rate=48000)
             finally:
                 call("project.close", path=str(project), saving="no", confirmed=True)
             require(audio_source(project) == before, "analysis changed during bounce")

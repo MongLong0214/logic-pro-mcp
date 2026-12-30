@@ -843,13 +843,13 @@ struct Issue884OfflineTimelineTests {
         let field: String, note: Int, key: String, value: Int, marks: [Mark]
     }
 
-    /// What Logic wrote for each edit. A drag lands between two ticks, ours on whole ones, so the
-    /// distance is rounded; the last note's move is Logic's own number.
+    // Same distances as the editor drags, with independent 04 ends to protect both neighbours.
+    static let firstEnd = Mark(26460, 1152, 0, 0, 4)
     static let timings: [Timing] = [
-        Timing(field: "flex_move", note: 2, key: "by_ticks", value: -107, marks: [one, Mark(31024, 1243, 0xB46B, 24101), Mark(59734, 2493, 0xA9F8, 26261), end]),
-        Timing(field: "flex_move", note: 3, key: "by_ticks", value: 95, marks: [one, two, Mark(59734, 2695, 0xA9F8, 26261), Mark(85995, 3839, 0, 0, 4), end]),
-        Timing(field: "flex_resize", note: 2, key: "start_by_ticks", value: 134, marks: [one, Mark(31024, 1484, 0xB46B, 24101), three, end]),
-        Timing(field: "flex_resize", note: 2, key: "end_by_ticks", value: -162, marks: [one, two, Mark(59734, 2438, 0xA9F8, 26261), end]),
+        Timing(field: "flex_move", note: 2, key: "by_ticks", value: -107, marks: [one, firstEnd, Mark(31024, 1243, 0xB46B, 24101), Mark(55125, 2293, 0, 0, 4), three, end]),
+        Timing(field: "flex_move", note: 3, key: "by_ticks", value: 95, marks: [one, two, Mark(55125, 2400, 0, 0, 4), Mark(59734, 2695, 0xA9F8, 26261), Mark(85995, 3839, 0, 0, 4), end]),
+        Timing(field: "flex_resize", note: 2, key: "start_by_ticks", value: 134, marks: [one, firstEnd, Mark(31024, 1484, 0xB46B, 24101), Mark(55125, 2400, 0, 0, 4), three, end]),
+        Timing(field: "flex_resize", note: 2, key: "end_by_ticks", value: -162, marks: [one, two, Mark(55125, 2238, 0, 0, 4), three, end]),
         Timing(field: "flex_resize", note: 3, key: "end_by_ticks", value: -160, marks: [one, two, three, Mark(88200, 3680, 0, 0, 0)]),
     ]
 
@@ -857,12 +857,32 @@ struct Issue884OfflineTimelineTests {
         ["field": field, "region": "#1", "note": note].merging(more) { _, b in b }
     }
 
-    @Test("a Flex note is moved, resized, split and merged into the marks Logic wrote for the same edit", arguments: 0..<5)
+    @Test("moving and resizing keep adjacent starts and interpolated ends fixed", arguments: 0..<5)
     func flexTiming(index: Int) throws {
         let t = Self.timings[index]
         var d = try Self.timed()
         try Self.apply(Self.timing(t.field, t.note, [t.key: t.value]), to: &d)
         #expect(try Self.marks(d) == t.marks)
+    }
+
+    @Test func isolatedFirstNoteTiming() throws {
+        for field in ["flex_move", "start_by_ticks", "end_by_ticks"] {
+            var d = try Self.timed()
+            let original = try Self.flex(d)
+            let tail = Array(d.bytes[original[1].at..<(original[2].at + 160)])
+            for direction in [1, -1] {
+                let delta = direction * (field == "end_by_ticks" ? -72 : 72)
+                let move = field == "flex_move"
+                try Self.apply(Self.timing(move ? field : "flex_resize", 1, [move ? "by_ticks" : field: delta]), to: &d)
+                let notes = try Self.flex(d)
+                #expect(Array(d.bytes[notes[1].at..<(notes[2].at + 160)]) == tail)
+                let offset = direction == 1 ? delta : 0
+                let start = field == "end_by_ticks" ? 0 : offset
+                let end = field == "start_by_ticks" ? 0 : offset
+                #expect(try Self.marks(d) == [Mark(2304, 100 + start, 0x4F69, 24156),
+                                              Mark(26460, 1152 + end, 0, 0, 4), Self.two, Self.three, Self.end])
+            }
+        }
     }
 
     @Test("a split copies gain and shift alone, a merge keeps the first note's edits, and merging undoes a split's marks")
@@ -901,7 +921,7 @@ struct Issue884OfflineTimelineTests {
         // Moved, moved again and moved back is where it was; the mark behind the last note stays.
         d = try Self.timed()
         for by in [40, 40, -80] { try Self.apply(Self.timing("flex_move", 3, ["by_ticks": by]), to: &d) }
-        #expect(try Self.marks(d) == [Self.one, Self.two, Self.three, Mark(85995, 3744, 0, 0, 4), Self.end])
+        #expect(try Self.marks(d) == [Self.one, Self.two, Mark(55125, 2400, 0, 0, 4), Self.three, Mark(85995, 3744, 0, 0, 4), Self.end])
     }
 
     @Test("the pitch of a stretch of audio is measured: steady, with vibrato, on both sides of a slide, not in noise")
@@ -1130,6 +1150,12 @@ struct Issue884OfflineTimelineTests {
     @Test("what a Flex timing edit refuses")
     func flexTimingRefusals() throws {
         let d = try Self.timed()
+        Self.refuses(Self.timing("flex_move", 1, ["by_ticks": 199]), d, "would reach")
+        Self.refuses(Self.timing("flex_move", 2, ["by_ticks": -199]), d, "on or before")
+        var split = d
+        try split.changeFlexTiming("#1", note: 1, .split(.tick(38400 + 500), project: nil)) { _, _, near in near }
+        Self.refuses(Self.timing("flex_resize", 1, ["end_by_ticks": -10]), split, "shares its end")
+        Self.refuses(Self.timing("flex_resize", 2, ["start_by_ticks": 10]), split, "shares its start")
         Self.refuses(Self.timing("flex_move", 1, ["by_ticks": -101]), d, "before the region")
         Self.refuses(Self.timing("flex_move", 2, ["by_ticks": -1251]), d, "on or before the marker before it")
         Self.refuses(Self.timing("flex_move", 2, ["by_ticks": 1239]), d, "would reach the next note or the region's end")

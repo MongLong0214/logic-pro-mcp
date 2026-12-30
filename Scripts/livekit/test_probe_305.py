@@ -74,3 +74,90 @@ class RenderTests(unittest.TestCase):
             pair[6*i:6*i+6] = value.to_bytes(3, "little", signed=True)*2
         for inverse, before, after in ((False, single, pair), (True, pair, single)):
             check_sound(Mock(), "split", before, after, 0, [self.span]*2, inverse, boundary=cut)
+
+    def test_fringe_and_strict_prefix(self):
+        a, b = self.tone(0), self.tone(-6)
+
+        def check():
+            check_sound(Mock(), "gain", a, b, 0, [self.span]*2, False)
+
+        bit = bytes([1, 0, 0])*2
+        i = (self.span[1]+300)*6
+        b[i:i+6] = bit
+        check()
+        for frame, value in ((self.span[0]-1, bit), (self.span[1]+480, bit),
+                             (self.span[1]+300, bytes([2, 0, 0])*2)):
+            k = frame*6
+            b[k:k+6] = value
+            with self.assertRaisesRegex(RuntimeError, "outside|edge"):
+                check()
+            b[k:k+6] = bytes(6)
+
+    def test_neighbour_course_level_attack_and_tail(self):
+        other = (26400, 40800)
+
+        def pair(db, shift=0, gain=0, hz=440):
+            raw = self.tone(db) + bytearray(24000*6)
+            for i in range(other[0]+shift, other[1]):
+                value = int(2000000 * 10**(gain/20) * math.sin(2*math.pi*hz*(i-shift)/48000))
+                raw[6*i:6*i+6] = value.to_bytes(3, "little", signed=True)*2
+            return raw
+
+        a = pair(0)
+
+        def check(b):
+            check_sound(Mock(), "gain", a, b, 0, [self.span]*2, False, ([other], [other]))
+
+        check(pair(-6, 54))
+        for b, reason in ((pair(-6, 1920), "note 2 audible start changed by 1920"),
+                          (pair(-6, gain=.6), "note 2 .*dB"),
+                          (pair(-6, hz=445), "note 2 pitch")):
+            with self.assertRaisesRegex(RuntimeError, reason):
+                check(b)
+        b = pair(-6, 54)
+        b[-6:] = bytes([85, 0, 0])*2
+        with self.assertRaisesRegex(RuntimeError, "outside"):
+            check(b)
+
+    def test_reference_precedes_dirtying_click_switch(self):
+        from unittest.mock import patch
+        from probe_305 import prepare_bounce
+        events = []
+        with patch("probe_305.foreground_tracks", side_effect=lambda *_: events.append("tracks")), \
+             patch("probe_305.click_off", side_effect=lambda _: events.append("click")):
+            prepare_bounce(Mock(), lambda: events.append("bind"))
+        self.assertEqual(events, ["tracks", "bind", "tracks", "click"])
+
+    def test_restored_editor_uses_unique_legend(self):
+        from probe_305 import editor_legend
+        it = Mock()
+        it.get.side_effect = lambda e, key: e.get(key)
+        label = "Track 4 “Audio 3”"
+        header = dict(AXDescription=label)
+        lane = dict(AXDescription="Track 1 “Audio 1”", AXRole="AXLayoutArea")
+        legend = dict(AXDescription="Audio 3", AXRole="AXStaticText")
+        it.ax.walk.return_value = [(lane, 1), (legend, 2)]
+        self.assertTrue(editor_legend(it, "editor", label, [lane, header]))
+        self.assertFalse(editor_legend(it, "editor", label, [header, header]))
+        legend["AXDescription"] = "Audio 1"
+        self.assertFalse(editor_legend(it, "editor", label, [lane, header]))
+
+    def test_vibrato_residual_and_prefix(self):
+        def tone(depth):
+            raw = bytearray(24000*6)
+            phase = 0
+            for i in range(*self.span):
+                t = (i-self.span[0])/48000
+                phase += 2*math.pi*440*2**(depth*math.sin(2*math.pi*5*t)/12)/48000
+                raw[6*i:6*i+6] = int(2000000*math.sin(phase)).to_bytes(3, "little", signed=True)*2
+            return raw
+
+        source = tone(.55)
+        flat = tone(0)
+        check_sound(Mock(), "vibrato", source, flat, 0, [self.span]*2, False)
+        with self.assertRaisesRegex(RuntimeError, "vibrato deviation"):
+            check_sound(Mock(), "vibrato", source, tone(.20), 0, [self.span]*2, False)
+        k = (self.span[0]-30)*6
+        flat[k:k+6] = bytes([1, 0, 0])*2
+        with self.assertRaisesRegex(RuntimeError, "before attack"):
+            check_sound(Mock(), "vibrato", source, flat, 0, [self.span]*2, False)

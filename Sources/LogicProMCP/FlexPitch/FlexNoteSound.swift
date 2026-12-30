@@ -95,15 +95,14 @@ struct FlexNoteSound {
         let pitch: [Double]
     }
 
-    // One 24-bit quantization step. This only locates silence. The comparison
-    // outside both islands below still includes the least significant bit.
+    // One 24-bit quantization step per channel.
     private static func quietFrame(_ left: Float, _ right: Float) -> Bool {
         max(abs(left), abs(right)) <= 1.0 / 8388608
     }
 
     // One millisecond of stereo silence separates islands. A zero crossing
     // alone cannot end a tone, and the end of the bounce proves nothing.
-    static func measure(_ samples: [Float], near span: Range<Int>, right: [Float]? = nil) -> Reading? {
+    private static func island(_ samples: [Float], near span: Range<Int>, right: [Float]? = nil) -> Range<Int>? {
         let other = right ?? samples
         guard samples.count == other.count, span.lowerBound >= 0, span.upperBound <= samples.count,
               (7680...480000).contains(span.count) else { return nil }
@@ -117,15 +116,19 @@ struct FlexNoteSound {
             }
             return nil
         }
-        guard let first = edge(-1), let last = edge(1), last - first >= 6720 else { return nil }
-        let edges = first..<(last + 1)
+        guard let first = edge(-1), let last = edge(1), last >= first else { return nil }
+        return first..<(last + 1)
+    }
+
+    static func measure(_ samples: [Float], near span: Range<Int>, right: [Float]? = nil) -> Reading? {
+        guard let edges = island(samples, near: span, right: right), edges.count > 6720 else { return nil }
         guard samples[edges].allSatisfy({ $0.isFinite && abs($0) < 1 }) else { return nil }
         let power = samples[edges].reduce(0.0) { $0 + Double($1) * Double($1) }
         var course = [Double]()
         // 30 ms windows at a 5 ms hop. Anchor both courses to the same
         // saved time grid so a different attack cannot shift a vibrato cycle.
         for center in stride(from: span.lowerBound + 1680, through: span.upperBound - 1680, by: 240) {
-            guard !Task.isCancelled, center - 720 >= first, center + 720 <= last + 1,
+            guard !Task.isCancelled, center - 720 >= edges.lowerBound, center + 720 <= edges.upperBound,
                   let tone = FlexPitchTone.window(samples[(center-720)..<(center+720)].map(Double.init), rate: 48000)
             else { return nil }
             course.append(69 + 12 * log2(tone.hz / 440))
@@ -146,47 +149,96 @@ struct FlexNoteSound {
         }
         guard a.region >= 0, a.region + max(before.upperBound, after.upperBound) <= a.left.count,
               let x = reading(a, before, othersBefore), let y = reading(b, after, othersAfter) else { return nil }
-        // A sample in only one channel cannot extend a mono note, even by one frame.
-        for (audio, edges) in [(a, x.edges), (b, y.edges)] {
-            for edge in [edges.lowerBound, edges.upperBound - 1] {
-                let i = audio.region + edge
-                guard audio.left[i] != 0, audio.right[i] != 0 else { throw mismatch }
+        guard othersBefore.count == othersAfter.count else { throw mismatch }
+        let targetNumber = 1 + othersBefore.filter { $0.lowerBound < before.lowerBound }.count
+        func check(_ number: Int, _ delta: Double, _ limit: Double, _ unit: String) throws {
+            if abs(delta) > limit {
+                throw LogicProjectData.Failure.outOfRange("Flex note \(number) differs by \(delta) \(unit)")
             }
         }
-        // The last samples of a tone are as small as silence, and they change with its level. Only there, within the
-        // 10 ms that its edges may differ anyway, two quiet mono frames need not be equal.
-        func fringe(_ frame: Int, _ i: Int) -> Bool {
-            [x.edges, y.edges].contains { ($0.lowerBound - 480..<$0.upperBound + 480).contains(frame) }
-                && [a, b].allSatisfy { $0.left[i] == $0.right[i] && Self.quietFrame($0.left[i], $0.right[i]) }
+        func bounds(_ audio: Audio, _ r: Range<Int>) -> Range<Int>? {
+            let grid = (audio.region + r.lowerBound)..<(audio.region + r.upperBound)
+            return Self.island(audio.left, near: grid, right: audio.right)
+        }
+        var islands = [(x.edges, y.edges)]
+        let prefix = min(x.edges.lowerBound, y.edges.lowerBound)
+        let exactPrefix: Bool
+        switch change {
+        case .gain, .vibrato: exactPrefix = true
+        default: exactPrefix = false
+        }
+        // Compare absolute attacks before sampling pitch. A late attack can
+        // otherwise miss the first pitch window and be reported as unread.
+        for (index, span) in othersBefore.enumerated() {
+            let later = othersAfter[index]
+            var number = index + 1
+            if span.lowerBound > before.lowerBound {
+                number += 1
+                if case .boundary(false, _) = change { number += 1 }
+            }
+            guard let u = bounds(a, span), let v = bounds(b, later) else { return nil }
+            try check(number, Double(v.lowerBound - u.lowerBound), 480, "frames at start")
+            try check(number, Double(v.upperBound - u.upperBound), 480, "frames at end")
+            try check(number, Double(later.lowerBound - span.lowerBound), 480, "saved frames at start")
+            try check(number, Double(later.upperBound - span.upperBound), 480, "saved frames at end")
+            guard let old = reading(a, span, [before]), let new = reading(b, span, [after]),
+                  old.pitch.count == new.pitch.count else { return nil }
+            try check(number, new.level - old.level, 0.5, "dB")
+            for (p, q) in zip(old.pitch, new.pitch) { try check(number, q - p, 0.15, "semitones") }
+            islands.append((old.edges, new.edges))
+        }
+        // Mark each bounce separately so a disappearing attack must become
+        // silence. No extra sound is allowed in a gap or beyond the last note.
+        var mask = [UInt8](repeating: 0, count: a.left.count)
+        for (old, new) in islands {
+            for (audio, range, bit) in [(a, old, UInt8(1)), (b, new, UInt8(2))] {
+                let lo = audio.region + range.lowerBound, hi = audio.region + range.upperBound
+                // A single-channel sample cannot extend a mono note.
+                for i in [lo, hi - 1] {
+                    guard audio.left[i] != 0, audio.right[i] != 0 else { throw mismatch }
+                }
+                for i in lo..<hi {
+                    guard mask[i] & bit == 0, abs(audio.left[i] - audio.right[i]) < 0.0001 else { return nil }
+                    mask[i] |= bit
+                }
+                for i in max(0, lo - 480)..<lo { mask[i] |= 4 }
+                for i in hi..<min(mask.count, hi + 480) { mask[i] |= 4 }
+            }
         }
         for i in a.left.indices {
-            let frame = i - a.region
-            let old = x.edges.contains(frame), new = y.edges.contains(frame)
-            if !old && !new {
-                guard (a.left[i].bitPattern == b.left[i].bitPattern && a.right[i].bitPattern == b.right[i].bitPattern)
-                        || fringe(frame, i) else { throw mismatch }
-            } else if case .timing = change, old != new {
-                let silent = old ? b : a
-                guard Self.quietFrame(silent.left[i], silent.right[i]) else { throw mismatch }
+            let same = a.left[i].bitPattern == b.left[i].bitPattern && a.right[i].bitPattern == b.right[i].bitPattern
+            if same && mask[i] & 3 == 0 { continue }
+            if !same && exactPrefix && i < a.region + prefix {
+                throw LogicProjectData.Failure.outOfRange("Flex PCM changed before the note at frame \(i)")
             }
-            if old && !(abs(a.left[i] - a.right[i]) < 0.0001) { return nil }
-            if new && !(abs(b.left[i] - b.right[i]) < 0.0001) { return nil }
+            switch mask[i] & 3 {
+            case 1: guard Self.quietFrame(b.left[i], b.right[i]) else { throw mismatch }
+            case 2: guard Self.quietFrame(a.left[i], a.right[i]) else { throw mismatch }
+            case 0:
+                guard mask[i] & 4 != 0, a.left[i] == a.right[i], b.left[i] == b.right[i],
+                      Self.quietFrame(a.left[i], a.right[i]), Self.quietFrame(b.left[i], b.right[i]) else {
+                    throw LogicProjectData.Failure.outOfRange("Flex PCM changed outside notes at frame \(i)")
+                }
+            default: break
+            }
         }
-        guard abs((y.edges.lowerBound - x.edges.lowerBound) - (after.lowerBound - before.lowerBound)) <= 480,
-              abs((y.edges.upperBound - x.edges.upperBound) - (after.upperBound - before.upperBound)) <= 480 else { throw mismatch }
+        let startDelta = Double(y.edges.lowerBound - x.edges.lowerBound)
+        let endDelta = Double(y.edges.upperBound - x.edges.upperBound)
+        try check(targetNumber, startDelta - Double(after.lowerBound - before.lowerBound), 480, "frames at start")
+        try check(targetNumber, endDelta - Double(after.upperBound - before.upperBound), 480, "frames at end")
         var result: [String: Any] = ["before_frames": [x.edges.lowerBound, x.edges.upperBound],
                                      "after_frames": [y.edges.lowerBound, y.edges.upperBound], "sample_rate": 48000]
         switch change {
         case .gain(let db):
             guard abs(db) > 0.5 else { return nil }
-            guard abs(y.level - x.level - db) <= 0.5 else { throw mismatch }
+            try check(targetNumber, y.level - x.level - db, 0.5, "dB from requested gain")
             result["before_dbfs"] = x.level
             result["after_dbfs"] = y.level
             result["delta_db"] = y.level - x.level
         case .timing:
             if let movement {
-                guard abs(Double(y.edges.lowerBound - x.edges.lowerBound) - movement.start) <= 480,
-                      abs(Double(y.edges.upperBound - x.edges.upperBound) - movement.end) <= 480 else { throw mismatch }
+                try check(targetNumber, startDelta - movement.start, 480, "frames from requested start")
+                try check(targetNumber, endDelta - movement.end, 480, "frames from requested end")
             }
             guard max(abs(before.lowerBound - after.lowerBound), abs(before.upperBound - after.upperBound)) > 480
             else { return nil }
@@ -199,9 +251,9 @@ struct FlexNoteSound {
                   high - low <= 0.15, abs(single[0] - left) <= 0.15,
                   let index = pair.firstIndex(where: { abs($0 - right) < abs($0 - left) }) else { return nil }
             let cut = (split ? after : before).lowerBound + 1680 + 240 * index
-            guard abs(cut - at) <= 480 else { throw mismatch }
+            try check(targetNumber, Double(cut - at), 480, "frames at boundary")
             for (i, pitch) in pair.enumerated() where abs(i-index) > 3 {
-                guard abs(pitch - (i < index ? left : right)) <= 0.15 else { throw mismatch }
+                try check(targetNumber, pitch - (i < index ? left : right), 0.15, "semitones at boundary")
             }
             result["boundary_frame"] = cut
         case .vibrato, .drift:
@@ -213,18 +265,18 @@ struct FlexNoteSound {
                 let ratio = min(from, to) / max(from, to)
                 let mean = source.reduce(0, +) / Double(source.count)
                 guard source.contains(where: { abs(($0 - mean) * (1 - ratio)) > 0.15 }) else { return nil }
-                for (p, q) in zip(source, target) {
-                    guard abs(q - mean - (p - mean) * ratio) <= 0.15 else { throw mismatch }
-                }
+                let errors = zip(source, target).map { p, q in abs(q - mean - (p - mean) * ratio) }
+                try check(targetNumber, errors.max() ?? 0, 0.15, "semitones from requested vibrato")
             } else if case let .drift(start, by) = change {
                 // Test the signed excursion at the requested end and its
                 // return to the unaffected end without fitting a curve.
                 guard abs(by) > 0.15 else { return nil }
                 let course = start ? delta : Array(delta.reversed())
-                guard abs(course[0] - by) <= 0.15, abs(course[course.count - 1]) <= 0.15 else { throw mismatch }
+                try check(targetNumber, course[0] - by, 0.15, "semitones from requested drift")
+                try check(targetNumber, course[course.count - 1], 0.15, "semitones at opposite edge")
                 var closest = abs(by)
                 for d in course {
-                    guard (by > 0 ? d : -d) >= -0.15, abs(d) <= closest + 0.15 else { throw mismatch }
+                    try check(targetNumber, max(0, by > 0 ? -d : d, abs(d) - closest), 0.15, "semitones off drift course")
                     closest = min(closest, abs(d))
                 }
             }
