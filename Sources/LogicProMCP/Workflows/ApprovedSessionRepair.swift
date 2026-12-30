@@ -852,8 +852,13 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         // Display-name collisions do not retarget these exact physical pairs.
         // Earlier peer changes still require the adapter's own per-target receipts.
         if changed.count > 1 { guard selectionOrigin != nil else { return nil } }
-        // One name beside a route change keeps its own way: that task holds the strip and the selection itself.
-        if changed.isEmpty || (changed.count == 1 && (output != nil || send != nil || input != nil)) { selectionOrigin = nil }
+        // One name needs it only when its track is not the selected one. Beside a route change that task holds the
+        // strip and the selection itself.
+        if let only = changed.first, changed.count == 1,
+           output != nil || send != nil || input != nil || selectionOrigin.map({ only.binding.matches($0) }) == true {
+            selectionOrigin = nil
+        }
+        if changed.isEmpty { selectionOrigin = nil }
         for goal in changed {
             guard FeatureFlags.adr004MutationSaga, policy.mixerVisible == nil,
                   request.domains.contains(.strips) || (request.nameAssociationsOnly && source.freshPopulation?.savedArrangeTypes != nil),

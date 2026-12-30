@@ -1653,6 +1653,7 @@ struct Issue968ExactTrackNameAdapterTests {
                 let approval = try #require(await ApprovedSessionRepair.retained(id: plan.id, digest: plan.digest,
                     key: "only-name", cache: f.cache, registry: f.registry, journal: journal))
                 #expect(approval.plan.steps.map(\.targetRef) == [second])
+                f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
                 f.onConfirm = {
                     f.builder.setAttribute(mirror, kAXValueAttribute as String,
                         f.builder.attributeValue(f.field, kAXDescriptionAttribute as String))
