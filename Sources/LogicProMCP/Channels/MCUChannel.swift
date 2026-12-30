@@ -2141,7 +2141,8 @@ actor MCUChannel: Channel {
             attempted = true
             fields["write_attempted"] = true
             var landed: Double?
-            for _ in 0..<10 {
+            // The strip of a folder made a moment ago answers later than 100 ms (12-31). A value that is there ends the wait.
+            for _ in 0..<40 {
                 await sleep(.milliseconds(10))
                 guard let motor = motors[strip], motor.raw == next, pan || motor.at > mark,
                       let value = await read(since: since), !pan || value != current else { continue }
