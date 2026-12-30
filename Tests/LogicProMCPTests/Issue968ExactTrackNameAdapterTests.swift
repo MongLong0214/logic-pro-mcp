@@ -1654,6 +1654,7 @@ struct Issue968ExactTrackNameAdapterTests {
                     key: "only-name", cache: f.cache, registry: f.registry, journal: journal))
                 #expect(approval.plan.steps.map(\.targetRef) == [second])
                 f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, f.rail)
+                f.permitsSelection = true
                 f.onConfirm = {
                     f.builder.setAttribute(mirror, kAXValueAttribute as String,
                         f.builder.attributeValue(f.field, kAXDescriptionAttribute as String))
