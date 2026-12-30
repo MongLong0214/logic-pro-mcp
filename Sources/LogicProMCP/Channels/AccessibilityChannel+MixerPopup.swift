@@ -556,7 +556,9 @@ extension AccessibilityChannel {
                     if let deletedBus, busNumber(feeding: old.input) == deletedBus { continue }
                     let matches = live.filter { strip in
                         guard let fresh = SelectedStrip(strip, runtime: ax) else { return false }
-                        return fresh.name == old.name && fresh.identifier == old.identifier && fresh.input == old.input
+                        // A strip that was never in view shows no input slot until the Mixer has scrolled to it (LB-204).
+                        return fresh.name == old.name && fresh.identifier == old.identifier
+                            && (old.input == .noSlot || fresh.input == old.input)
                     }
                     guard matches.count == 1, !wanted.contains(where: { CFEqual($0, matches[0]) }) else { return nil }
                     wanted.append(matches[0])

@@ -19,7 +19,12 @@ private final class FakeMixer: @unchecked Sendable {
     let play: AXUIElement
     var strips: [Strip] { didSet { if !quiet { draw() } } }
     private var quiet = false
-    var mode = "모두" { didSet { if mode == "트랙" { tracksViews += 1 }; drawView() } }
+    var mode = "모두" { didSet {
+        if mode == "트랙" { tracksViews += 1 } else if let late = inputDrawnLate { inputDrawnLate = nil; strips[0].input = late }
+        drawView()
+    } }
+    /// A strip out of view names its input only after the Mixer has shown all strips once.
+    var inputDrawnLate: String?
     /// How often the Tracks view was reached, and how many readings of the selection come back empty after its return.
     var tracksViews = 0, lateSelectionReads = 0
     var offFilters: Set<String> = [] { didSet { drawView() } }
@@ -2184,6 +2189,19 @@ struct Issue967AuxBusTests {
         let restored = try #require(preview["mixer_selection_restored"] as? Bool)
         #expect(restored)
         #expect(f.selectionWrites.isEmpty)
+    }
+
+    @Test func previewKnowsTheSelectedStripAlsoWhenItsInputWasDrawnLate() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.strips[0].input = nil
+        f.mode = "트랙"
+        f.select([0])
+        f.inputDrawnLate = "입력 1"
+        let preview = try await request(f, journal, ["track": .string("0")])
+        #expect(preview["outcome"] as? String == "preview", "\(preview)")
+        #expect(f.inputDrawnLate == nil)
+        let restored = try #require(preview["mixer_selection_restored"] as? Bool, "\(preview)")
+        #expect(restored)
     }
 
     @Test(arguments: ["output", "send"])
