@@ -266,6 +266,17 @@ struct QualificationLiveGateVerdictTests {
         #expect(list.entries.first { $0.operation == id.rawValue }?.reason == "semantic_validator_unavailable")
     }
 
+    /// Native of 3.24.0, 2026-12-30: a plan for the open project answered `no_live_changes` and the
+    /// gate, which knew only `dry_run_only`, called the operation failed.
+    @Test(arguments: ["dry_run_only", "no_live_changes", "apply_session_repair", "applied"])
+    func organizePlanMayNameEachWayItCanBeApplied(mode: String) {
+        let response = Data("""
+            {"schema":"logic_pro_mcp_organize_plan.v1","execution_mode":"\(mode)","write_attempted":false,"steps":[]}
+            """.utf8)
+        let status = Self.read(.projectOrganizePlan, response: response).status
+        #expect(status == (mode == "applied" ? .notQualified : .protocolSmoke))
+    }
+
     @Test func protocolSmokeAndValidatorUnavailableNeverCountAsExercised() throws {
         // Every read whose oracle declares an independent-readback deferral can reach protocolSmoke
         // at best. None of them may be EXERCISED, whatever the response says.

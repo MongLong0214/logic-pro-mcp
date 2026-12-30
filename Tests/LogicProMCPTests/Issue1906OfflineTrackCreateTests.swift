@@ -793,6 +793,20 @@ struct Issue1906OfflineTrackCreateTests {
     }
 
     /// Runs `script` under the oracle Python with `args`; the written project's bytes.
+    /// logicxkit finds the sequence of an index-table entry by its slot alone and takes the first. Logic numbers slots per
+    /// record group, and three of the saves use slot 12 in two groups: the table's own group comes first here.
+    static let sameGroup = """
+    import sys, logicxkit.logic.services.stream.sequence as S
+    import logicxkit.logic.services.arrange.stack_create, logicxkit.logic.services.arrange.stack_summing, logicxkit.logic.services.arrange.addtrack_pattern
+    found = S.sequences
+    def sequences(records):
+        group = records[S.index_table(records)].raw[6:10]
+        return sorted(found(records), key=lambda t: records[t.start].raw[6:10] != group)
+    for module in list(sys.modules.values()):
+        if getattr(module, 'sequences', None) is found: module.sequences = sequences
+
+    """
+
     static func logicxkit(_ script: String, _ input: [UInt8], _ args: [String]) throws -> [UInt8] {
         let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
         defer { scratch.remove() }
@@ -800,7 +814,7 @@ struct Issue1906OfflineTrackCreateTests {
         try Data(input).write(to: inURL)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: try #require(Edit.oracleSource))
-        p.arguments = ["-I", "-c", script, inURL.path, outURL.path] + args
+        p.arguments = ["-I", "-c", sameGroup + script, inURL.path, outURL.path] + args
         try p.run()
         p.waitUntilExit()
         try #require(p.terminationStatus == 0)
@@ -815,7 +829,16 @@ struct Issue1906OfflineTrackCreateTests {
     /// `default_inst_records` writes before the slot's closing word, or at the archive's end). Every
     /// other byte must match, and the files must be the same length.
     static func sameButMinted(_ ours: LogicProjectData, _ theirs: [UInt8], newObject id: Int, newOwner: Int? = nil, minted extra: [[UInt8]] = []) -> Bool {
-        guard ours.bytes.count == theirs.count else { return false }
+        guard ours.bytes.count == theirs.count else {
+            let other = (try? LogicProjectData(bytes: theirs).records) ?? []
+            let sizes = { (records: [LogicProjectData.Record]) in Dictionary(grouping: records) { "\($0.tag) owner \($0.owner)" }.mapValues { $0.map(\.payloadSize) } }
+            let a = sizes(ours.records), b = sizes(other)
+            for key in Set(a.keys).union(b.keys).sorted() where a[key] != b[key] {
+                let x = a[key] ?? [], y = b[key] ?? [], at = zip(x, y).enumerated().first { $0.element.0 != $0.element.1 }?.offset ?? min(x.count, y.count)
+                print("differs at \(key): ours \(x.count) records, theirs \(y.count), from \(at): \(x.dropFirst(at).prefix(4)) and \(y.dropFirst(at).prefix(4))")
+            }
+            return false
+        }
         var minted = extra
         for o in ours.trackObjects() where o.objectID == id { minted.append(o.uuid) }
         for r in ours.records where r.tag == "karT" && r.payloadSize >= 40 && ours.rowObject(r) == id {
@@ -833,7 +856,23 @@ struct Issue1906OfflineTrackCreateTests {
         for r in ours.records where r.tag == "UCuA" && r.owner == newOwner && r.payloadSize >= 20 {
             for k in (r.end - 20)..<r.end { masked[k] = true }
         }
-        return ours.bytes.indices.allSatisfy { ours.bytes[$0] == theirs[$0] || masked[$0] }
+        // logicxkit takes a sequence's object, place, kind and fresh word at fixed offsets. Logic puts the four after
+        // the padded title (`sequenceObjectOffset`), so with a longer title its writes land beside them.
+        typealias A = LogicProjectData.TrackAdd
+        let fields = [(A.seqObjectAt, 2), (A.seqIndexAt, 2), (A.seqKindAt, 1), (A.seqFreshAt, 4)]
+        for r in ours.records where r.tag == "qeSM" {
+            guard let shift = try? ours.sequenceShift(r), shift != 0 else { continue }
+            for (at, size) in fields {
+                for base in [r.payload + at, r.payload + at + shift] { for k in base..<(base + size) where k < r.end { masked[k] = true } }
+            }
+        }
+        let open = ours.bytes.indices.filter { ours.bytes[$0] != theirs[$0] && !masked[$0] }
+        // Name the places: the whole files in a failure message say nothing.
+        for at in open.prefix(24) {
+            guard let r = ours.records.last(where: { $0.start <= at }) else { continue }
+            print("differs at \(r.tag) owner \(r.owner) size \(r.payloadSize) payload+\(at - r.payload): ours \(ours.bytes[at]) theirs \(theirs[at])")
+        }
+        return open.isEmpty
     }
 
     static let metaArgument = """
@@ -913,6 +952,15 @@ struct Issue1906OfflineTrackCreateTests {
                         && chans.filter { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == a.input }.count == 1
                 }
                 guard let aux = fed.first else { return }
+                // Ours gives the Aux the stack's name; logicxkit leaves the name it had.
+                try original.renameTrack(aux.label, to: "Sum")
+                // A bus that Sends also feed keeps its Aux, and our stack gets a new one; logicxkit takes it. Without them:
+                let bus = original.routing(of: aux).input
+                let gone = Set(original.sendsByOwner().values.joined().filter { "Bus \($0.bus)" == bus }.map(\.record.start))
+                var bytes = Array(original.bytes[0..<LogicProjectData.bodyStart])
+                for r in original.records where !gone.contains(r.start) { bytes += original.bytes[r.start..<r.end] }
+                LogicProjectData.put32(&bytes, 16, bytes.count - LogicProjectData.bodyStart)
+                original = try LogicProjectData(bytes: OfflinePlugins.syncKeyFlags(bytes))
                 for l in labels { try original.setOutput(l, to: original.routing(of: aux).input) }
             }
             var ours = original

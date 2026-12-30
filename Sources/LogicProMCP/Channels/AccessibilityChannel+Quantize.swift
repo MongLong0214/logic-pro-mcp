@@ -973,6 +973,12 @@ extension AccessibilityChannel {
             if role == "AXMenuItem", name == "", (id ?? "").isEmpty,
                try !quantizeBool(item, kAXEnabledAttribute as String, ax, stage: "item_separator") { continue }
             // French Logic draws Swing titles with a normal space but uses NBSP in the identifier.
+            // The commands after the grids ("Make Groove Template") are translated and keep their English
+            // identifier (13.0.1 ko, ja). They are no grid: no number, not marked, and not the one that is wanted.
+            if tempoTitle == nil, role == "AXMenuItem", let title = name, !title.isEmpty, let identifier = id, !identifier.isEmpty,
+               !identifier.contains(where: \.isNumber), !title.contains(where: \.isNumber),
+               AXLocalePolicy.plain(identifier) != AXLocalePolicy.plain(title), !label.matches(title, mode: .exact),
+               try quantizeString(item, "AXMenuItemMarkChar", ax, stage: "item_mark") ?? "" == "" { continue }
             guard role == "AXMenuItem", let title = name,
                   tempoTitle != nil || id.map({ AXLocalePolicy.plain($0) == AXLocalePolicy.plain(title) }) == true else {
                 throw quantizeFailure("grid_item_identity", status:

@@ -18,28 +18,33 @@ enum AXLocalePolicy {
         "Mostrar/Ocultar Pistas Globais", "隐藏/显示全局轨道", "顯示/隱藏通用音軌",
     ]
 
-    /// The Korean filter and row use the same noun. English rows are singular.
-    static func eventListNoteStatus(locale: String) -> String? {
-        switch locale {
-        case "en-US": return "Note"
-        case "ko-KR": return AXLocaleValues.eventListFilterNotes[locale]
-        default: return nil
-        }
-    }
+    /// The Status of a note row. English, Korean and Japanese were read on Logic 13.0.1 (2026-12-30), the others on 13.0
+    /// (2026-12-25 and 26). The filter's button is a plural in most of them ("Notes", "Noten").
+    private static let eventListNoteRow: [String: String] = [
+        "en-US": "Note", "ko-KR": "노트", "ja-JP": "ノート", "de-DE": "Note", "es-ES": "Nota", "fr-FR": "Note",
+        "it-IT": "Nota", "pt-BR": "Nota", "zh-CN": "音符", "zh-TW": "音符",
+    ]
 
-    /// Logic.framework Localizable.stringsdict, %ld Event(s)#Dict/Events.
-    /// The count reader already consumed the digits, including any grouping commas.
-    static func eventCountSuffix(locale: String, total: Int) -> String? {
-        switch locale {
-        case "en-US": return total == 1 ? " Event" : " Events"
-        case "ko-KR":
-            // %ld개의 이벤트 shares the Korean counter in %@개의 비트.
-            guard let beats = AXLocaleValues.positionBeats[locale], beats.hasPrefix("%@"),
-                  let separator = beats.firstIndex(of: " "),
-                  let event = AXLocaleValues.eventListTab[locale] else { return nil }
-            return String(beats[...separator].dropFirst(2)) + event
-        default: return nil
+    static func eventListNoteStatus(locale: String) -> String? { eventListNoteRow[locale] }
+
+    /// Logic.framework Localizable.stringsdict, %ld Event(s)#Dict/Events: `one` and `other` behind the digits.
+    private static let eventCountUnits: [String: (one: String, other: String)] = [
+        "en-US": (" Event", " Events"), "de-DE": (" Event", " Events"), "es-ES": (" evento", " eventos"),
+        "fr-FR": (" évènement", " évènements"), "it-IT": (" evento", " eventi"), "pt-BR": (" evento", " eventos"),
+    ]
+
+    /// Whether `unit`, the text behind the digits, counts events. The reader already consumed the digits and any commas.
+    static func countsEvents(_ unit: Substring, locale: String, total: Int) -> Bool {
+        if let words = eventCountUnits[locale] {
+            // The plural rule of French and Brazilian Portuguese counts nought as one.
+            let one = total == 1 || (total == 0 && ["fr-FR", "pt-BR"].contains(locale))
+            return unit == (one ? words.one : words.other)
         }
+        // Korean, Japanese and Chinese: a counter of one or two characters, then the name of the Event tab.
+        guard ["ko-KR", "ja-JP", "zh-CN", "zh-TW"].contains(locale),
+              let event = AXLocaleValues.eventListTab[locale], unit.hasSuffix(event) else { return false }
+        let counter = unit.dropLast(event.count).filter { !$0.isWhitespace }
+        return (1...2).contains(counter.count) && counter.allSatisfy { $0.isLetter }
     }
 
     /// Flex evidence is limited to the two observed whole-bar help formats.

@@ -80,6 +80,20 @@ import Testing
     @Test func countRequiresRegionEventUnit() {
         #expect(SavedEventTiming.eventCountMatches("1,000 Events", total: 1000, locale: "en-US"))
         #expect(SavedEventTiming.eventCountMatches("1,000개의 이벤트", total: 1000, locale: "ko-KR"))
+        // Read with a region of three events: en, ko and ja on Logic 13.0.1 (2026-12-30), the others on 13.0 (2026-12-25 and 26).
+        let three = ["en-US": "3 Events", "ko-KR": "3개의 이벤트", "ja-JP": "3個のイベント", "de-DE": "3 Events", "es-ES": "3 eventos",
+                     "fr-FR": "3 évènements", "it-IT": "3 eventi", "pt-BR": "3 eventos", "zh-CN": "3 个事件", "zh-TW": "3 個事件"]
+        for (locale, text) in three {
+            #expect(SavedEventTiming.eventCountMatches(text, total: 3, locale: locale), "\(locale)")
+            #expect(!SavedEventTiming.eventCountMatches(text, total: 2, locale: locale), "\(locale)")
+            #expect(AXLocalePolicy.eventListNoteStatus(locale: locale) != nil, "\(locale)")
+        }
+        for (locale, text) in [("ja-JP", "3個のイベントを選択"), ("ja-JP", "3個のリージョン"), ("ko-KR", "3개의 이벤트 선택됨"), ("ko-KR", "3이벤트"),
+                               ("zh-CN", "3 个已选定的事件"), ("zh-TW", "3 個區段"), ("nl-NL", "3 Events")] {
+            #expect(!SavedEventTiming.eventCountMatches(text, total: 3, locale: locale), "\(locale) \(text)")
+        }
+        #expect(SavedEventTiming.eventCountMatches("0 évènement", total: 0, locale: "fr-FR"))
+        #expect(SavedEventTiming.eventCountMatches("0 Events", total: 0, locale: "de-DE"))
         for text in ["1000 Regions", "1000 Events selected", "10,00 Events", "999 Events", "1000"] {
             #expect(!SavedEventTiming.eventCountMatches(text, total: 1000, locale: "en-US"))
         }

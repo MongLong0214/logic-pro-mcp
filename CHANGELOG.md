@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.24.0 source candidate.
+
+---
+
+## [3.24.0] — 2026-12-30
+
 Verified on: Logic Pro 13.0.1 (7801.111.1), macOS 26.3 (25D125), release qualification of the tagged build on one Mac.
 Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27.
 
@@ -42,6 +48,8 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 - A Send change on the selected track no longer answers State B, with the hint that the retired source did not renew, after the change was made. Logic had drawn the strip again and keyboard focus stood on the old one. Reported by @Adopo (#2046).
 - After a click on a strip that Logic then draws again, `inspect_session` and Mixer commands find the strips again. Before, no track had a strip until another track was selected. The one focus move is reported in `ui_effects` (#2046).
 - A Send in the bottom slot, below empty ones, is read at its own slot, so its level and mode can be changed. Reported by @Adopo (#2046).
+- Known limit: `ensure_aux_bus_verified` refuses a new Aux with `routing_dependency_unknown`, before it writes, when the session has more strips than the Mixer window shows at once. Logic does not give the routes of strips it has not drawn. Seen with 30 and with 38 tracks; it is worked on for 3.25.0. Reported by @Adopo (#2046).
+- Known limit: the first Send change right after a project was opened can be right and still be answered State B. Seen in 2 of 33 changes on Logic Pro 13.0; `logic://mixer` shows the Send as it is now. Reported by @Adopo (#2046).
 - Send, input and output changes with many tracks no longer answer that the Mixer could not be put back when macOS shows scroll bars only while scrolling. Reported by @Adopo (#2043).
 - `insert_plugin` accepts every stock effect under the short name its slot shows, such as `Loudness` for Loudness Meter. 26 of them were inserted and taken out again as a mismatch (#2040). It finds the vintage equalizers inside their collection, and the distortion effects also right after the effect named Distortion was used.
 - `remove_plugin` confirms the removal of the last plug-in on a strip that shows no empty slot below it.
@@ -76,6 +84,9 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 - Read the notes of one selected MIDI region from the Event List with `logic_midi read_selected_region_events` in a saved, clean 4/4 project. Notes carry pitch, channel, velocity and region-relative ticks. `notes` can be used only when `canonical_notes_complete` is true. Otherwise you get the raw rows and `canonical_notes_unavailable` (#302).
 - `record_sequence` and other commands that open a menu look for its entry again for up to a second when Logic does not show it at once, before anything is pressed (#302).
 - Undo of a note edit works on Logic Pro 13.0.1 and leaves the note selection as it was (#303).
+- `quantize` works in Korean and Japanese. The commands under the grids of its menu are translated there but keep an English identifier, and the whole menu was refused.
+- `read_selected_region_events`, `read_region_events` and `transform_region` recognise the notes of the Event List in all ten languages of Logic. They knew only the English and Korean words for a note and for the event count, and stopped at a partial observation in the others.
+- These three commands look again for up to a second when Logic is still laying the window out, for example right after a zoom. They answered `selection_scope_incomplete` or `stale_region_ref` although the region was there.
 - `logic_edit quantize` works while the Event List is open, and a menu that opens late is closed again instead of staying open in front of Logic.
 - `logic_midi read_region_events` compares a region with a `record_sequence` result (`sequence_ref`) and returns `sequence_comparison`. A moved or replaced region gives `stale_region_ref`, and a different recording `wrong_sequence_region`. References last up to 15 minutes (#302).
 - Chord replacement stops when Logic’s position units cannot be read. Compact major slash chords in a group are recognized (#1588).
