@@ -85,6 +85,7 @@ final class AutomationPermissionQueryCoordinator: @unchecked Sendable {
 
 /// Checks macOS permissions required for the server to operate.
 enum PermissionChecker {
+    private static let prompts = AutomationPermissionQueryCoordinator()
     private static let automationPermissionQueries = AutomationPermissionQueryCoordinator()
     private static let automationPermissionTimeout: TimeInterval = 1.0
 
@@ -194,6 +195,8 @@ enum PermissionChecker {
         /// disclaims responsibility, as some MCP clients do for stdio servers, makes
         /// this binary its own principal, so grants on the launcher app do not apply.
         var principal: TCCResponsibility.Principal?
+        var requestedAutomation = false
+        var questionPending = false
         var logicNeedsConsent = false
         var eventsNeedConsent = false
         var logicProIsRunning = false
@@ -281,7 +284,9 @@ enum PermissionChecker {
             if let principal {
                 lines.append(principal.summaryLine)
             }
-            if !allGranted {
+            if questionPending {
+                lines.append("Answer the macOS question, then ask again.")
+            } else if !allGranted && !requestedAutomation {
                 lines.append(
                     "Outcome: terminal; unavailable permissions were reported without requesting "
                         + "a prompt, grant, application launch, or retry."
@@ -359,6 +364,38 @@ enum PermissionChecker {
         result.logicProIsRunning = running
         result.logicNeedsConsent = logic == Int32(errAEEventWouldRequireUserConsent)
         result.eventsNeedConsent = eventCode == Int32(errAEEventWouldRequireUserConsent)
+        return result
+    }
+
+    // Prompt work never shares a pending query with a passive probe.
+    static func requestAutomation() async -> PermissionStatus {
+        let before = await doctorStatus()
+        let logic = LogicProTarget.current.bundleID
+        return await withCheckedContinuation { continuation in
+            DispatchQueue.global(qos: .utility).async {
+                continuation.resume(returning: requesting(before, logic: logic) { bundle in
+                    prompts.query(bundleID: bundle, timeout: 4) { target, _ in
+                        determineAutomationPermission(bundleID: target, askUserIfNeeded: true)
+                    }
+                })
+            }
+        }
+    }
+
+    static func requesting(_ before: PermissionStatus, logic: String, ask: (String) -> Int32?) -> PermissionStatus {
+        var pending = false
+        func answer(_ bundle: String) -> CheckState {
+            guard let code = ask(bundle) else { pending = true; return .notVerifiable }
+            return automationState(for: code)
+        }
+        let logicState = before.logicNeedsConsent ? answer(logic) : before.automationState
+        let events = before.eventsNeedConsent && !pending ? answer("com.apple.systemevents") : before.systemEventsAutomationState
+        var result = PermissionStatus(accessibilityState: before.accessibilityState, automationState: logicState,
+                                      systemEventsAutomationState: events, postEventAccessState: before.postEventAccessState)
+        result.principal = before.principal
+        result.logicProIsRunning = before.logicProIsRunning
+        result.requestedAutomation = before.logicNeedsConsent || before.eventsNeedConsent
+        result.questionPending = pending
         return result
     }
 

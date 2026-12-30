@@ -648,7 +648,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             list_recent_traces -> { limit?: Int }; \
             get_trace -> { trace_id: String }; \
             clear_traces -> { confirmed: Bool }; \
-            doctor -> { report?: Bool } (read-only diagnosis in this client); export_support_bundle -> { dir?: String } (local files only; never uploaded); \
+            doctor -> { report?: Bool } (read-only diagnosis in this client); permissions -> { request?: Bool } (true asks macOS for unrequested Automation access); export_support_bundle -> { dir?: String } (local files only; never uploaded); \
             saga_preflight/saga_execute -> { steps: [step], idempotency_key: String }; \
             Selected Compressor Saga: exactly threshold and limiter_on on one occupied ins_ref; \
             step params are {param,unit,value,expected_before}, inverse value_parameter is value. \
@@ -714,6 +714,7 @@ struct SystemDispatcher: OperationTraceDispatching {
         cache: StateCache,
         poller: StatePoller? = nil,
         supportBundleExporter: SupportBundleExporter? = nil,
+        requestAutomation: @Sendable () async -> PermissionChecker.PermissionStatus = { await PermissionChecker.requestAutomation() },
         doctor: @Sendable () async -> SetupDoctor.Report = {
             await SetupDoctor.runDoctor(
                 arguments: [CommandLine.arguments.first ?? "LogicProMCP", "doctor"],
@@ -952,6 +953,12 @@ struct SystemDispatcher: OperationTraceDispatching {
             ]))
 
         case "permissions":
+            if let value = params["request"] {
+                guard case .bool(let request) = value else {
+                    return toolInvalidParamsResult("permissions 'request' must be a boolean.")
+                }
+                if request { return Self.permissionsResult(await requestAutomation()) }
+            }
             // The human-readable summary is what an operator wants to read, but a caller needs the
             // states themselves — `health` has always returned them and this command had not, which
             // left it violating its own declared outputSchema (#544).
@@ -3131,9 +3138,9 @@ struct SystemDispatcher: OperationTraceDispatching {
             return """
                 logic_system commands:
                   health            -> {} — Channel status + cache info
-                  permissions       -> {} — macOS permission status
+                  permissions       -> { request?: Bool } — true asks for Automation access if never requested
                   refresh_cache     -> {} — Force AX re-poll
-                  doctor -> { report?: Bool } (read-only diagnosis in this client); export_support_bundle -> { dir?: String } — Write privacy-safe local diagnostics; never upload
+                  doctor -> { report?: Bool } (read-only diagnosis in this client); permissions -> { request?: Bool } (true asks macOS for unrequested Automation access); export_support_bundle -> { dir?: String } — Write privacy-safe local diagnostics; never upload
                   list_recent_traces -> { limit?: Int } — List recent in-process operation traces
                   get_trace         -> { trace_id: String } — Read one in-process operation trace
                   clear_traces      -> { confirmed: Bool } — Clear diagnostic evidence; requires confirmed:true

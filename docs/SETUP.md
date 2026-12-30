@@ -89,6 +89,8 @@ LogicProMCP --check-permissions
 LogicProMCP doctor
 ```
 
+In the affected client, ask the assistant to run `logic_system permissions {request: true}`. This asks macOS for Automation access to Logic Pro and System Events only where it has never asked. If a question stays open, answer it and run `logic_system permissions` again. The doctor and the plain permissions command never ask.
+
 `LogicProMCP --request-permissions` shows the prompts instead of only reading the state. It asks as `LogicProMCP` itself (the Claude Desktop case); for a client that lends its own grants, grant that client instead.
 
 ### Forcing a Logic Pro variant

@@ -69,6 +69,11 @@ extension DoctorSnapshot {
                             "Ask the affected assistant to run logic_system doctor.")
                 }
             }
+            if client != nil && permissions[key] == "not_asked" {
+                let service = key == "Automation Logic" ? "Logic" : "System Events"
+                return (key, "macOS hasn’t asked for permission to control \(service).",
+                        "Ask this assistant to run logic_system permissions {request: true}.")
+            }
             guard principal != "unknown" else {
                 return ("principal", "Launcher — \(starter). I can’t tell which app needs permission.", report)
             }

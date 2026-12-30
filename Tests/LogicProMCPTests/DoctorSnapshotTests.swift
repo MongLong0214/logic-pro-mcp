@@ -172,6 +172,24 @@ import Testing
     #expect(result.markdown.contains("5000 ms"))
 }
 
+@Test func doctorClientConsentReplay() {
+    var before = PermissionChecker.PermissionStatus(accessibility: true, automationLogicPro: false)
+    let refused = PermissionChecker.requesting(before, logic: "logic") { _ in Issue.record("Unexpected prompt"); return nil }
+    #expect(!refused.automationLogicPro)
+    before.logicNeedsConsent = true
+    before.eventsNeedConsent = true
+    let pending = PermissionChecker.requesting(before, logic: "logic") { target in
+        #expect(target == "logic")
+        return nil
+    }
+    #expect(pending.summary.contains("Answer the macOS question"))
+    let allowed = PermissionChecker.requesting(before, logic: "logic") { _ in 0 }
+    #expect(allowed.automationLogicPro && allowed.automationSystemEvents)
+    var snapshot = DoctorSnapshot(client: .init(name: "Codex"), permissions: ["Automation Logic": "not_asked"])
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.screen.contains("logic_system permissions {request: true}"))
+}
+
 @Test func doctorAutomationAndTerminalScope() {
     var snapshot = DoctorSnapshot(principal: "Terminal", permissions: ["Automation Logic": "not_asked"],
                                   observations: ["Claude Desktop": "executable"])

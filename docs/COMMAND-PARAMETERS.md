@@ -163,7 +163,7 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `health` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `help` | `category` | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `list_recent_traces` | `limit`: integer | none | closed | read_only | none | none | none | never_automatic | default_install |
-| `permissions` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
+| `permissions` | `request`: boolean | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `refresh_cache` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `saga_cancel` | `idempotency_key`: string | `idempotency_key` | open | mutating | none | none | readback_required | never_automatic | default_install |
 | `saga_execute` | `confirmed_plan_hash`: string, `idempotency_key`: string, `steps`: array | `idempotency_key`; `steps` | open | mutating | none | none | readback_required | never_automatic | default_install |
