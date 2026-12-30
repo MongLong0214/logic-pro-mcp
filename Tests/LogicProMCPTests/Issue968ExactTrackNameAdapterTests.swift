@@ -1623,6 +1623,61 @@ struct Issue968ExactTrackNameAdapterTests {
         }
     }
 
+    /// 13.0.1, 12-31 (measure_firstname, q1688ret): the only name of a plan was on a track that was not selected. The plan
+    /// kept no place to come back to, the writer selected nothing, and the name was refused.
+    @Test func theOnlyNameOfAPlanSelectsItsTrackAndGivesTheSelectionBack() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                let f = ExactNameFixture()
+                let (other, otherName) = f.appendTrack(name: "B", selected: false)
+                let (capture, project, _, _, mirror) = try await f.coupledCapture(peerStripName: "B", includePeerAssociation: true)
+                let second = try #require(capture.issued?.byRow[1]), otherMirror = try #require(f.coupledPeerNameField)
+                let request = SessionPopulationObservation.Request(domains: [.tracks, .strips, .associations])
+                let report = SessionPopulationObservation.build(request: request, capture: capture)
+                let retained = await f.cache.retainSessionReport(id: capture.captureID,
+                    json: String(decoding: try JSONEncoder().encode(report), as: UTF8.self),
+                    capturedEpoch: capture.projectEpoch, capturedPath: capture.project.filePath,
+                    capture: capture, request: request)
+                #expect(retained)
+                let raw: [String: Value] = ["schema": .string(ProjectSessionAudit.intentPolicySchema),
+                    "project_ref": .string(project.rawValue), "targets": .array([
+                        .object(["handle": .string("only"), "track_ref": .string(second.rawValue)])])]
+                guard case .accepted(let policy) = ProjectSessionAudit.parseIntentPolicy(raw) else {
+                    Issue.record("the policy of one name must parse"); return
+                }
+                let plan = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: policy, policyValue: .object(raw),
+                    names: [.init(target: "only", name: "D")], capture: capture, request: request, snapshotCurrent: true)
+                let stored = await f.cache.retainRepairPlan(plan, snapshotID: capture.captureID)
+                #expect(stored)
+                let journal = SagaJournal()
+                let approval = try #require(await ApprovedSessionRepair.retained(id: plan.id, digest: plan.digest,
+                    key: "only-name", cache: f.cache, registry: f.registry, journal: journal))
+                #expect(approval.plan.steps.map(\.targetRef) == [second])
+                f.onConfirm = {
+                    f.builder.setAttribute(mirror, kAXValueAttribute as String,
+                        f.builder.attributeValue(f.field, kAXDescriptionAttribute as String))
+                    f.builder.setAttribute(otherMirror, kAXValueAttribute as String,
+                        f.builder.attributeValue(otherName, kAXDescriptionAttribute as String))
+                }
+                let runtime = f.runtime
+                let result = await SystemDispatcher.handle(command: "saga_execute", params: [:], router: f.router,
+                    cache: f.cache, targetRegistry: f.registry, dialogPresent: { false },
+                    sagaJournal: journal, mutationGate: LogicMutationGate(), sagaRefreshAfterWrite: {},
+                    liveTrackName: { AXLogicProElements.trackName(at: $0, runtime: runtime) },
+                    liveTrackNames: { AXLogicProElements.trackNames(runtime: runtime) },
+                    sagaLiveReadback: .unavailable, approvedSessionRepair: approval)
+                let body = try #require(sharedJSONObject(sharedToolText(result)))
+                #expect(body["saga_state"] as? String == "completed", "\(body)")
+                #expect(f.writes == ["D"])
+                #expect(f.selectionWrites.count == 2)
+                let first = try #require(AXValueExtractors.extractSelectedState(f.header, runtime: runtime.ax))
+                let last = try #require(AXValueExtractors.extractSelectedState(other, runtime: runtime.ax))
+                #expect(first)
+                #expect(!last)
+            }
+        }
+    }
+
     @Test(arguments: ["healthy", "mirror_edit_after_write"])
     func aMatchingMixerOriginRemainsVerifiedAlongsideAChangedTrackGoal(_ change: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {

@@ -841,16 +841,19 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         let changed = goals.filter { !$0.before.utf8.elementsEqual($0.name.utf8) }
         guard changed.count <= ProjectSessionAudit.maximumApprovedNames else { return nil }
+        // Where the selection is, so that the writer can select its track and come back. Without it the writer
+        // selects nothing, and a plan of one name on any other track was refused (12-31: 0 of 6 on 13.0.1).
         var selectionOrigin: AXTrackBinding.Binding?
-        if changed.count > 1 {
-            // Display-name collisions do not retarget these exact physical pairs.
-            // Earlier peer changes still require the adapter's own per-target receipts.
-            guard source.tracks.allSatisfy({ $0.selectionReadback != nil }),
-                  source.tracks.filter({ $0.selectionReadback == true }).count == 1,
-                  let original = source.tracks.first(where: { $0.selectionReadback == true })?.physicalBinding,
-                  source.channelStrips.allSatisfy({ $0.name != nil }) else { return nil }
-            selectionOrigin = original
+        if source.tracks.allSatisfy({ $0.selectionReadback != nil }),
+           source.tracks.filter({ $0.selectionReadback == true }).count == 1,
+           source.channelStrips.allSatisfy({ $0.name != nil }) {
+            selectionOrigin = source.tracks.first(where: { $0.selectionReadback == true })?.physicalBinding
         }
+        // Display-name collisions do not retarget these exact physical pairs.
+        // Earlier peer changes still require the adapter's own per-target receipts.
+        if changed.count > 1 { guard selectionOrigin != nil else { return nil } }
+        // One name beside a route change keeps its own way: that task holds the strip and the selection itself.
+        if changed.isEmpty || (changed.count == 1 && (output != nil || send != nil || input != nil)) { selectionOrigin = nil }
         for goal in changed {
             guard FeatureFlags.adr004MutationSaga, policy.mixerVisible == nil,
                   request.domains.contains(.strips) || (request.nameAssociationsOnly && source.freshPopulation?.savedArrangeTypes != nil),
@@ -2453,6 +2456,17 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         guard let index = ExactTrackNameAdapter.nameIndex(origin),
               AccessibilityChannel.selectionIsExclusive(index: index, runtime: origin.runtime) else { return false }
         return ExactTrackNameAdapter.nameIndex(origin) == index
+    }
+
+    /// The same, for a check that comes right after a name was written: Logic redraws the row it gives the selection
+    /// back to. One look at the wrong moment undid 61 finished steps of 64 (12-31, 60 tracks). Reads only.
+    private func originalSelectionSettles() async -> Bool {
+        for _ in 0..<12 {
+            if originalSelectionHeld() { return true }
+            guard ExactTrackNameAdapter.operationPermitted(),
+                  (try? await Task.sleep(for: .milliseconds(50))) != nil else { return false }
+        }
+        return originalSelectionHeld()
     }
 
     private func nameAction(_ goal: NameGoal) -> ExactTrackNameAdapter.Action {
@@ -5052,7 +5066,7 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
         guard let batch = orderedBatch ?? ExactTrackNameAdapter.OrderedBatch(capture), let first = batch.pairs.first else { return refused("tracks and strips") }
         guard let snapshot = capture.targetSnapshot, await registry.currentSnapshot == snapshot else { return refused("a newer snapshot") }
-        guard originalSelectionHeld() else { return refused("selection") }
+        guard await originalSelectionSettles() else { return refused("selection") }
         guard AXTrackBinding.Binding.currentIndices(of: batch.pairs.map(\.track)) == batch.pairs.indices.map({ Optional($0) })
         else { return refused("track order") }
         guard case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: first.track.window, runtime: first.track.runtime),
