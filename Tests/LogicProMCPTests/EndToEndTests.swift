@@ -1146,7 +1146,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { await rec.record("startChannels"); return .init(started: [.accessibility, .coreMIDI, .mcu], failures: [:], degraded: [:]) },
         startPoller: { await rec.record("startPoller") },
         registerHandlers: { await rec.record("registerHandlers") },
-        serve: { await rec.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await rec.record("serve") },
         stopPoller: { await rec.record("stopPoller") },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
@@ -1166,7 +1166,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { return .init(started: [.coreMIDI], failures: [:], degraded: [.accessibility: "Not trusted"]) },
         startPoller: { await rec.record("startPoller") },
         registerHandlers: { await rec.record("registerHandlers") },
-        serve: { await rec.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await rec.record("serve") },
         stopPoller: { await rec.record("stopPoller") },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
@@ -1181,6 +1181,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startPorts: { await rec.record("startPorts") },
         registerChannels: { await rec.record("registerChannels") },
         startChannels: { return .init(started: [], failures: [.mcu: "MIDI unavailable"], degraded: [:]) },
+        serve: { _ = await $0.wait(timeout: 5) },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
     ))
@@ -1213,7 +1214,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { .init(started: [.appleScript], failures: [:], degraded: [.accessibility: "Not trusted", .mcu: "Port busy", .coreMIDI: "No client"]) },
         startPoller: {},
         registerHandlers: {},
-        serve: {},
+        serve: { ready in _ = await ready.wait(timeout: 5) },
         stopPoller: {},
         stopChannels: {},
         stopPorts: {}
@@ -1230,7 +1231,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { .init(started: [.coreMIDI], failures: [:], degraded: [:]) },
         startPoller: { await rec.record("startPoller") },
         registerHandlers: {},
-        serve: { throw ServeError() },
+        serve: { ready in _ = await ready.wait(timeout: 5); throw ServeError() },
         stopPoller: { await rec.record("stopPoller") },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }

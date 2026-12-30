@@ -392,6 +392,7 @@ actor MCUChannel: Channel {
 
         // Handshake: send Device Query
         let query = MCUProtocol.encodeDeviceQuery()
+        initialDisplayDeadline = .now.advanced(by: .milliseconds(Self.firstFeedbackTimeoutMs))
         await transport.send(query)
 
         let census = await transport.endpointCensus()
@@ -468,6 +469,25 @@ actor MCUChannel: Channel {
         default:
             return .notSent("Unknown MCU operation: \(operation)")
         }
+    }
+
+    private var initialDisplayDeadline: ContinuousClock.Instant?
+
+    /// A fader or handshake can precede the first LCD row. Give the
+    /// original query time to populate both the strip and bank readers.
+    /// No second query or strip press. Existing target checks still decide.
+    func awaitInitialDisplay(for operation: String) async -> Bool {
+        guard operation.hasPrefix("track.") || operation == "mixer.bank"
+            || operation == "mixer.set_volume" || operation == "mixer.set_pan"
+            || operation == "plugin.set_param_verified",
+              let end = initialDisplayDeadline else { return false }
+        var waited = false
+        while ContinuousClock.now < end, feedbackIngress != nil, ChannelRouter.mcuUsePermitted {
+            if stripLCD.text(0..<56) != nil, await cache.mcuUpperRowSnapshot().sequence > 0 { break }
+            waited = true
+            try? await Task.sleep(for: .milliseconds(Self.bankWindowPollMilliseconds))
+        }
+        return waited
     }
 
     /// #1692: the first MCU use starts the channel and sends the Device Query in the same call, so

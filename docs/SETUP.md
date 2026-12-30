@@ -66,6 +66,8 @@ Do not point Claude Desktop at a binary downloaded with a web browser: it is qua
 
 ### Multiple server launches
 
+A new session stays idle through initialization, pings, listings and prompts. The first valid tool call, resource read or subscription starts the poller, Accessibility channels and any enabled OSC surface. MIDI endpoints still open when a command needs them. The first request can take longer while Logic connects. If another program has reserved Logic for exclusive use, the server waits up to 15 seconds, then reports that nothing was sent. Retry in the same session after the reservation ends.
+
 Claude Desktop can launch the same configured MCP server separately for chat and Code/Cowork. Only one process reserves the virtual MIDI port group (CoreMIDI, MCU, Key Commands and Scripter); other processes keep MIDI channels degraded instead of taking a subset of the ports. Check `logic_system health` for ownership failures. After the owner exits, the next MIDI command tries to acquire the ports again. Refused commands are never queued or replayed. Checking health does not start any ports. Normal CoreMIDI startup/census failures can still degrade the owner. No additional Logic control surface or permission change is needed to resolve a duplicate launch. See [Troubleshooting](TROUBLESHOOTING.md#duplicate-server-launches-and-midi-ownership).
 
 ## macOS Permissions

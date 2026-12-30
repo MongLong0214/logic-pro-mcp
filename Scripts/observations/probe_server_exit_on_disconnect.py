@@ -9,7 +9,7 @@ Each mode spawns the server, sends initialize, waits for its result, then:
   sighup       sends SIGHUP;
   stdoutclose  closes the read end of the server's stdout and sends tools/list.
 It polls every 20 ms for up to 10 s and prints whether and when the process ended.
-No tool call is made. The server starts its normal background poller, so an open Logic is read.
+No tool call is made. The session stays idle through disconnect.
 """
 import json, os, subprocess, sys, time, signal, select
 binary, mode = sys.argv[1], sys.argv[2]

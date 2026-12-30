@@ -682,9 +682,14 @@ actor ChannelRouter {
                 }
             }
 
-            var health = channelID == .mcu && mcuDeferred
-                ? ChannelHealth.unavailable("MCU is deferred until an MCU write or consented setup")
-                : await channel.healthCheck()
+            var health: ChannelHealth
+            if channelID == .mcu && mcuDeferred {
+                health = .unavailable("MCU is deferred until an MCU write or consented setup")
+            } else if let osc = channel as? OSCChannel {
+                health = await osc.connectionHealthForRequest()
+            } else {
+                health = await channel.healthCheck()
+            }
             // #1692: a just-started MCU has had no time to hear from Logic. Wait (bounded) for its
             // first feedback before refusing, so the first MCU call of a session is not lost.
             // Passive reads stay observational: they never wait or ask Logic again.
@@ -692,6 +697,10 @@ actor ChannelRouter {
                let mcu = channel as? MCUChannel,
                await mcu.awaitFirstFeedback() != nil {
                 health = await channel.healthCheck()
+            }
+            if health.available, let mcu = channel as? MCUChannel,
+               await mcu.awaitInitialDisplay(for: operation) {
+                health = await mcu.healthCheck()
             }
             guard health.available else {
                 if operationReadyChannels.contains(channelID) {

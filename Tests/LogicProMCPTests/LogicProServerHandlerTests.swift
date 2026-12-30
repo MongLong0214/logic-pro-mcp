@@ -159,7 +159,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         },
         startPoller: { await recorder.record("startPoller") },
         registerHandlers: { await recorder.record("registerHandlers") },
-        serve: { await recorder.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") },
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") }
@@ -230,7 +230,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
         startChannels: { .init(started: [], failures: [:], degraded: [:]) },
         startPoller: {},
         registerHandlers: {},
-        serve: {},
+        serve: { ready in _ = await ready.wait(timeout: 5) },
         stopPoller: {},
         stopChannels: {},
         stopPorts: {}
@@ -253,6 +253,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
             await recorder.record("startChannels")
             return .init(started: [], failures: [.mcu: "missing"], degraded: [:])
         },
+        serve: { _ = await $0.wait(timeout: 5) },
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") }
     )
@@ -287,7 +288,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
             return .init(started: [.mcu, .coreMIDI], failures: [:], degraded: [:])
         },
         startPoller: { await recorder.record("startPoller") },
-        serve: { await recorder.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") },
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") }
@@ -320,7 +321,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
             return .init(started: [.mcu], failures: [:], degraded: [:])
         },
         startPoller: { await recorder.record("startPoller") },
-        serve: { await recorder.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") }
     )
     let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
@@ -354,7 +355,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
             return .init(started: [.mcu, .coreMIDI], failures: [:], degraded: [:])
         },
         startPoller: { await recorder.record("startPoller") },
-        serve: { await recorder.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") }
     )
     let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
@@ -405,7 +406,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
 // and virtual MIDI ports on every supervisor restart. The fix adds a public
 // `LogicProServer.stop()` that the signal handler now invokes; this test
 // guards the behaviour by exercising stop() directly.
-@Test func testLogicProServerStopInvokesPollerChannelsPortsTeardown() async {
+@Test func testIdleServerStopsNothing() async {
     let recorder = ServerStartRecorder()
     let overrides = LogicProServerRuntimeOverrides(
         stopPoller: { await recorder.record("stopPoller") },
@@ -415,12 +416,7 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
     let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
     await server.stop()
-
-    #expect(await recorder.snapshot() == [
-        "stopPoller",
-        "stopChannels",
-        "stopPorts",
-    ])
+    #expect(await recorder.snapshot().isEmpty)
 }
 
 @Test func testLogicProServerStopDoesNotHangOnRepeatInvocation() async {
@@ -441,6 +437,8 @@ func testLogicProServerHandlersReadResourcesWithoutRegisteredTransport() async t
     )
     let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
 
+    server.startupReadiness.arm { server.startupReadiness.markReady() }
+    _ = await server.startupReadiness.wait(timeout: 1)
     await server.stop()
     await server.stop()
 

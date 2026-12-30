@@ -161,7 +161,7 @@ extension SetupDoctor {
             id: "channels.runtime_endpoint_ownership",
             domain: "channels",
             status: .skipped,
-            summary: "Runtime MIDI endpoint ownership is verified only by the running MCP server.",
+            summary: "The server checks MIDI endpoint ownership on first MIDI use. A connected client can still have no ports.",
             evidence: [
                 "runtime_server_started": "false",
                 "live_verification": "logic://system/health",

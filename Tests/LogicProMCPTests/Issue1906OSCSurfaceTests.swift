@@ -66,7 +66,13 @@ private actor FakeLogicSurface: OSCSurfaceLink {
 
     func start() async throws {}
     func stop() async {}
-    func isConnected() async -> Bool { true }
+    private var offlineChecks = 0
+    func delayConnection(_ checks: Int) { offlineChecks = checks }
+    func isConnected() async -> Bool {
+        guard offlineChecks > 0 else { return true }
+        offlineChecks -= 1
+        return false
+    }
     func sequence() async -> UInt64 { seq }
     func latest(_ address: String) async -> OSCEcho? { cache[address] }
     func pause(milliseconds: Int) async { await Task.yield() }
@@ -91,7 +97,7 @@ private actor FakeLogicSurface: OSCSurfaceLink {
 
 private let projectPath = "/tmp/issue1906-osc.logicx"
 
-private func makeChannel(_ fake: FakeLogicSurface, strip: (name: String, inserts: [Int: String])? = nil) -> OSCChannel {
+private func makeChannel(_ fake: FakeLogicSurface, readyMs: Int = 0, strip: (name: String, inserts: [Int: String])? = nil) -> OSCChannel {
     OSCChannel(link: fake, host: OSCChannel.Host(
         enabled: { true },
         trackNames: { await fake.headerNames() },
@@ -100,7 +106,7 @@ private func makeChannel(_ fake: FakeLogicSurface, strip: (name: String, inserts
         frontDocumentPath: { projectPath },
         enable: {},
         pageSettleMs: 0,
-        echoTimeoutMs: 40
+        echoTimeoutMs: 40, surfaceReadyMs: readyMs
     ))
 }
 
@@ -310,4 +316,14 @@ func issue1906TestProcessIgnoresSurfaceMarker() {
     #expect(!OSCChannel.Host.productionEnabled(isTestProcess: false, environment: [:], markerExists: { false }))
     #expect(MachineLockDirectory.testFrameworkIsLoaded())
     #expect(!OSCChannel.Host.production.enabled())
+}
+
+@Test func firstOSCRequestWaitsForDiscoveryWithoutSending() async throws {
+    let link = FakeLogicSurface(tracks: ["One"], selected: 0, inserts: [[]])
+    await link.delayConnection(3)
+    let channel = makeChannel(link, readyMs: 8000)
+    try await channel.start()
+    #expect(!(await channel.healthCheck()).available)
+    #expect((await channel.connectionHealthForRequest()).available)
+    #expect(await link.sent.isEmpty)
 }

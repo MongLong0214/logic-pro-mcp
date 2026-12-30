@@ -10,7 +10,7 @@ Two things make a live run's readings belong to that run, and this module is bot
    A lock is STALE once its pid and any delegated pane group are gone on this host. A lock with no
    pid (`touch LIVE.lock`, which is how scratchpad/live291.sh takes it) cannot be proven stale and
    is treated as held.
-2. No other LogicProMCP server and no `.xctest` bundle may be running. Either one opens virtual MCU
+2. No other active LogicProMCP server and no `.xctest` bundle may be running. Either one opens virtual MCU
    ports of the same name and drives the real Logic (reference_suite_spawns_server_that_steals_
    mcu_ports: the release qualification suite drove Logic for ~350 s and left the marker list open).
    The process test is the one scratchpad/live291.sh:12 used, extended to the names binary.py gives
@@ -29,6 +29,7 @@ from pathlib import Path
 import re
 import socket
 import time
+import tempfile
 
 from . import obs
 
@@ -291,7 +292,7 @@ def parse_process_table(comm_text, args_text=""):
 TEST_RUNNERS = ("xctest", "swiftpm-testing-helper")
 
 
-def competing(rows, own_pids=()):
+def _candidates(rows, own_pids=()):
     """Servers and test bundles in a parsed process table, minus the pids this run started.
 
     Both are matched on the EXECUTABLE, never on substrings of the command line: a harness whose argv
@@ -313,6 +314,74 @@ def competing(rows, own_pids=()):
                 and any(OUR_BUNDLE_ARG.search(a) for a in (row.get("args") or "").split()[1:])):
             out.append({**row, "kind": "test bundle"})
     return out
+
+
+def logic_path():
+    """Same per-user temporary directory as VirtualMIDIEndpointIdentity."""
+    directory = os.path.realpath(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    return os.path.join(directory, "logic-pro-mcp-logic-in-use.lock")
+
+
+@contextlib.contextmanager
+def reserve_logic(*, pipeline_pid=None):
+    """Never unlink the inode. Idle servers already have it open."""
+    fd = os.open(logic_path(), os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            # The isolated test may already be inside the pipeline's
+            # reservation. Its ancestry was checked by _pipeline_ancestor.
+            if pipeline_pid is None or os.read(fd, 32) != str(pipeline_pid).encode("ascii"):
+                raise
+            yield
+            return
+        os.ftruncate(fd, 0)
+        owner = str(os.getpid()).encode("ascii")
+        if os.write(fd, owner) != len(owner):
+            raise OSError("short Logic reservation write")
+        try:
+            yield
+        finally:
+            os.ftruncate(fd, 0)
+    finally:
+        os.close(fd)
+
+
+def idle_servers(pids):
+    """lsof emits one NUL-delimited field set per process or file, ending in newline.
+    Only a readable numeric descriptor on this exact path can establish idleness.
+    """
+    if not pids:
+        return set()
+    try:
+        result = obs.run(["/usr/sbin/lsof", "-nP", "-F0pfln", "-p", ",".join(map(str, pids))], 5)
+    except UnicodeError:
+        return set()
+    if result["returncode"] != 0 or result.get("stderr") or not result["stdout"].endswith("\0\n"):
+        return set()
+    path = logic_path()
+    pid = None
+    idle, locked = set(), set()
+    for record in result["stdout"].split("\0\n"):
+        fields = {f[0]: f[1:] for f in record.split("\0") if f}
+        if "p" in fields:
+            pid = int(fields["p"]) if fields["p"].isdigit() else None
+        elif (pid in pids and fields.get("f", "").isdigit()
+              and fields.get("n") == path):
+            # Active descendants have no flock of their own. A second
+            # reference also covers lsof builds that omit advisory locks.
+            if pid in idle or fields.get("l", "").strip():
+                locked.add(pid)
+            else:
+                idle.add(pid)
+    return idle - locked
+
+
+def competing(rows, own_pids=()):
+    candidates = _candidates(rows, own_pids)
+    idle = idle_servers([r["pid"] for r in candidates if r["kind"] == "LogicProMCP server"])
+    return [r for r in candidates if r["pid"] not in idle]
 
 
 def competing_now(own_pids=()):
@@ -497,7 +566,16 @@ def claim(purpose, timeout_s, record, interval_s=5.0, path=None, break_stale=Tru
             record["refused"] = "pipeline lock changed"
             yield False
             return
-        yield True
+        # Take this after the census. A server which became active in
+        # between holds LOCK_SH, so the check and the run cannot race.
+        with contextlib.ExitStack() as stack:
+            try:
+                stack.enter_context(reserve_logic(pipeline_pid=found["pid"] if borrowed else None))
+            except OSError as exc:
+                record["refused"] = f"could not reserve Logic: {exc}"
+                yield False
+                return
+            yield True
     finally:
         if borrowed:
             found = read_lock(path)
