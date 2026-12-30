@@ -849,47 +849,94 @@ struct TempoMapAXTests {
         #expect(fixture.staleDescriptionReads == 0)
     }
 
-    /// Every case of the enum is accepted by the guard that names it.
-    ///
-    /// This is the case that binds the two together. The guard compared against `enUS.rawValue`
-    /// and `koKR.rawValue` spelled out by hand, so adding a case to `MeasuredLocale` would have
-    /// changed what the type says and not what the product does. Driving each case through the
-    /// real entry point is what makes that a failure rather than a silent no-op: a new case with
-    /// no matching arm in the guard turns this red.
-    ///
-    /// Only `unmeasuredLocale` is the subject. Any OTHER refusal is this fixture's business, not
-    /// this case's, so it is allowed through.
-    @Test("every MeasuredLocale case is accepted by the guard that names it")
-    func everyMeasuredCaseIsAccepted() {
-        #expect(!MeasuredLocale.allCases.isEmpty, "an empty enum would make this assert nothing")
-        for locale in MeasuredLocale.allCases {
-            let fixture = TempoListFixture(tempo: 120)
-            do {
-                _ = try TempoMapAX.read(
-                    in: fixture.window,
-                    localeIdentifier: locale.rawValue,
-                    runtime: fixture.runtime()
-                )
-            } catch TempoMapAX.ReadRefusal.unmeasuredLocale(let refused) {
-                #expect(Bool(false),
-                        "\(refused) is a MeasuredLocale case and the guard refused it anyway")
-            } catch {
-                // a different refusal, which this case is not about
-            }
+    // Fixtures from Logic 13.0.1 Localizable.strings (Logic and MAToolKit), not live readings.
+    struct Language: Sendable {
+        let locale: String
+        let menu: [String]
+        let columns: [String]
+        let count: String
+        let value: String
+        let segment: String
+    }
+
+    @Test(arguments: [
+        Language(locale: "en-US", menu: ["Edit", "Tempo", "Show Tempo List"],
+                 columns: ["Position", "Tempo", "SMPTE Position"], count: "Number of Items",
+                 value: "1 Event", segment: "Segment %ld"),
+        Language(locale: "ko-KR", menu: ["편집", "템포", "템포 목록 보기"],
+                 columns: ["위치", "템포", "SMPTE 위치"], count: "항목 수",
+                 value: "1개의 이벤트", segment: "Segment %ld"),
+        Language(locale: "ja-JP", menu: ["編集", "テンポ", "テンポリストを表示"],
+                 columns: ["ポジション", "テンポ", "SMPTE位置"], count: "項目数",
+                 value: "1個のイベント", segment: "セグメント%ld"),
+        Language(locale: "de-DE", menu: ["Bearbeiten", "Tempo", "Tempoliste einblenden"],
+                 columns: ["Position", "Tempo", "SMPTE-Position"], count: "Anzahl der Objekte",
+                 value: "1 Event", segment: "Segment %ld"),
+        Language(locale: "es-ES", menu: ["Edición", "Tempo", "Mostrar lista de tempo"],
+                 columns: ["Posición", "Tempo", "Posición SMPTE"], count: "Número de ítems",
+                 value: "1 evento", segment: "Segmento %ld"),
+        Language(locale: "fr-FR", menu: ["Édition", "Tempo", "Afficher la liste du tempo"],
+                 columns: ["Position", "Tempo", "Position SMPTE"], count: "Nombre d’éléments",
+                 value: "1 évènement", segment: "Segment %ld"),
+        Language(locale: "it-IT", menu: ["Modifica", "Ritmo", "Mostra “Elenco ritmo”"],
+                 columns: ["Posizione", "Ritmo", "Posizione SMPTE"], count: "Numero di elementi",
+                 value: "1 evento", segment: "Segmento %ld"),
+        Language(locale: "pt-BR", menu: ["Editar", "Andamento", "Mostrar Lista de Andamentos"],
+                 columns: ["Posição", "Andamento", "Posição no SMPTE"], count: "Número de Itens",
+                 value: "1 evento", segment: "Segmento %ld"),
+        Language(locale: "zh-CN", menu: ["编辑", "速度", "显示速度列表"],
+                 columns: ["位置", "速度", "SMPTE 位置"], count: "项目数",
+                 value: "1 个事件", segment: "片段 %ld"),
+        Language(locale: "zh-TW", menu: ["編輯", "拍速", "顯示拍速列表"],
+                 columns: ["位置", "拍速", "SMPTE 位置"], count: "項目數量",
+                 value: "1 個事件", segment: "段落 %ld"),
+    ])
+    func localizedMapEditAndInverse(language: Language) throws {
+        for (label, title) in zip(AXLocalePolicy.showTempoListMenuPath, language.menu) {
+            #expect(label.matches(title))
+        }
+        let fixture = TempoListFixture(tempo: 120, reportedCountText: language.value, digitMode: true,
+                                       columns: language.columns, countLabel: language.count, segmentFormat: language.segment)
+        fixture.showTempo(as: "120,0000")
+        let map = try TempoMapAX.readOpenTempoList(runtime: fixture.runtime(), localeIdentifier: language.locale)
+        #expect(map.reportedEventCount == 1)
+        let row = try #require(map.events.first)
+        #expect(row.position == "1 1 1 1 ")
+        #expect(row.smpte == "01:00:00:00.00")
+        #expect(row.tempo == 120)
+        let edit = TempoMapAX.Edit(path: "/tmp/Tempo.logicx", generation: "test", position: row.position,
+                                   events: map.events, bpm: 120.1, confirmed: true)
+        func apply(_ request: TempoMapAX.Edit) throws -> ChannelResult {
+            try TempoMapAX.apply(request, in: fixture.window, runtime: fixture.runtime(),
+                                 localeIdentifier: language.locale, clock: fixture.clock(), clean: { true })
+        }
+        let result = try apply(edit)
+        #expect(result.isSuccess)
+        #expect(fixture.currentTempo == 120.1)
+        struct Receipt: Decodable { let inverse: TempoMapAX.Edit }
+        let receipt = try JSONDecoder().decode(Receipt.self, from: Data(result.message.utf8))
+        let restored = try apply(receipt.inverse)
+        #expect(restored.isSuccess)
+        #expect(fixture.currentTempo == 120)
+    }
+
+    @Test(arguments: ["unknown", "ja", "zh", "nl-NL"])
+    func unmeasuredLocaleRefuses(locale: String) {
+        let fixture = TempoListFixture(tempo: 120)
+        #expect(throws: TempoMapAX.ReadRefusal.unmeasuredLocale(locale)) {
+            _ = try TempoMapAX.read(in: fixture.window, localeIdentifier: locale, runtime: fixture.runtime())
         }
     }
 
-    @Test("a locale outside the measured English/Korean pair refuses by its identifier")
-    func unmeasuredLocaleRefuses() {
+    @Test("a digit label from another language cannot authorize a write")
+    func mismatchedSegmentRefuses() throws {
         let fixture = TempoListFixture(tempo: 120)
-
-        #expect(throws: TempoMapAX.ReadRefusal.unmeasuredLocale("ja-JP")) {
-            _ = try TempoMapAX.read(
-                in: fixture.window,
-                localeIdentifier: "ja-JP",
-                runtime: fixture.runtime()
-            )
-        }
+        let outcome = TempoMapAX.setExistingTempo(at: 0, to: 121, in: fixture.window,
+                                                  localeIdentifier: "ja-JP", clock: fixture.clock(), runtime: fixture.runtime())
+        let refused = try #require(refusal(from: outcome))
+        #expect(refused.failure == .tempoControlUnavailable)
+        #expect(refused.forward.attempts == 0)
+        #expect(fixture.unitActions.isEmpty)
     }
 
     @Test("a partial forward walk restores through the same fresh convergence loop")
@@ -1476,6 +1523,7 @@ private final class TempoListFixture: @unchecked Sendable {
     private let segments: [Int]
     private var unitsSlider: AXUIElement?
     private var digits: [AXUIElement] = []
+    private let segmentFormat: String
     private let digitMode: Bool
     private(set) var unitActions: [String] = []
     private var activeTempoGroup: AXUIElement?
@@ -1549,8 +1597,12 @@ private final class TempoListFixture: @unchecked Sendable {
         targetDriftPhase: TargetDriftPhase? = nil,
         cancelAfterAcceptedWriteCount: Int? = nil,
         segments: [Int] = Array(0...6),
-        digitMode: Bool = false
+        digitMode: Bool = false,
+        columns: [String] = ["위치", "템포", "SMPTE 위치"],
+        countLabel: String = "항목 수",
+        segmentFormat: String = "Segment %ld"
     ) {
+        self.segmentFormat = segmentFormat
         self.digitMode = digitMode
         self.segments = segments
         self.currentTempo = tempo
@@ -1596,12 +1648,12 @@ private final class TempoListFixture: @unchecked Sendable {
             }
         }
         builder.setRole(table, kAXTableRole as String)
-        builder.setTempoTestHeader(table, base: 90_010, titles: ["위치", "템포", "SMPTE 위치"])
+        builder.setTempoTestHeader(table, base: 90_010, titles: columns)
         builder.setRole(countText, kAXStaticTextRole as String)
         if let competingCountWitness = self.unreadableCompetingCountWitness {
             builder.setRole(competingCountWitness, kAXStaticTextRole as String)
         }
-        builder.setAttribute(countText, kAXDescriptionAttribute as String, "항목 수")
+        builder.setAttribute(countText, kAXDescriptionAttribute as String, countLabel)
         builder.setAttribute(countText, kAXValueAttribute as String, reportedCountText)
         var windowChildren = [table, countText]
         if let competingTable = self.unreadableCompetingTable { windowChildren.append(competingTable) }
@@ -1826,7 +1878,7 @@ private final class TempoListFixture: @unchecked Sendable {
         let controls = available.enumerated().map { offset, segment in
             let slider = builder.element(901_000 + generation * 10 + offset)
             builder.setRole(slider, kAXSliderRole as String)
-            builder.setAttribute(slider, kAXDescriptionAttribute as String, "Segment \(segment)")
+            builder.setAttribute(slider, kAXDescriptionAttribute as String, segmentFormat.replacingOccurrences(of: "%ld", with: String(segment)))
             return slider
         }
         digits = controls

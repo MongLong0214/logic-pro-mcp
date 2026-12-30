@@ -243,6 +243,29 @@ enum AXLocaleValues {
         "pt": "A região começa em %@ e termina em %@",
     ]
 
+    /// Tempo List digit controls require the indexed description for the detected UI language.
+    /// Apple's row: logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Segment%20%25ld#value
+    static let tempoListSegment: [String: String] = [
+        "en-US": "Segment %ld",
+        "ko-KR": "Segment %ld",
+        "ja-JP": "セグメント%ld",
+        "de-DE": "Segment %ld",
+        "es-ES": "Segmento %ld",
+        "fr-FR": "Segment %ld",
+        "it-IT": "Segmento %ld",
+        "pt-BR": "Segmento %ld",
+        "zh-CN": "片段 %ld",
+        "zh-TW": "段落 %ld",
+        "de": "Segment %ld",
+        "en": "Segment %ld",
+        "es": "Segmento %ld",
+        "fr": "Segment %ld",
+        "it": "Segmento %ld",
+        "ja": "セグメント%ld",
+        "ko": "Segment %ld",
+        "pt": "Segmento %ld",
+    ]
+
     /// Exact dialog rows measured in the Key Commands outline.
     static let midiCommandBounceInPlaceRow: [String: String] = [
         "en-US": "Bounce Regions/Cells in Place…",
