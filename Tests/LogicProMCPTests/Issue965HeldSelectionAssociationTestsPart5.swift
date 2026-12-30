@@ -2446,13 +2446,15 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
-    @Test(arguments: ["dead", "passive", "editor", "foreign", "stuck", "unreadable"])
+    @Test(arguments: ["dead", "window", "passive", "passive window", "editor", "foreign", "stuck", "stuck window", "unreadable"])
     func retiredMixerFocusBeforeInspection(_ profile: String) async throws {
         let f = try Fixture()
         f.enableControlSelection()
-        let focus = f.builder.element(1_965_995)
-        f.builder.setRole(focus, profile == "editor" ? kAXTextFieldRole as String : kAXLayoutItemRole as String)
-        if profile != "editor" {
+        // LB-244: with no element in focus Logic names the window.
+        let window = profile.hasSuffix("window")
+        let focus = window ? f.window : f.builder.element(1_965_995)
+        if !window { f.builder.setRole(focus, profile == "editor" ? kAXTextFieldRole as String : kAXLayoutItemRole as String) }
+        if profile != "editor", !window {
             f.builder.setAttribute(focus, kAXDescriptionAttribute as String, "Duplicate")
         }
         if profile == "foreign" {
@@ -2460,16 +2462,17 @@ extension Issue965HeldSelectionAssociationTests {
         }
         f.builder.setAttribute(f.app, kAXFocusedUIElementAttribute as String, focus)
         f.builder.setAttributeSettable(f.strips[1], kAXFocusedAttribute as String, true)
-        f.focusRestorationAckOnly = profile == "stuck"
+        f.focusRestorationAckOnly = profile.hasPrefix("stuck")
         if profile == "unreadable" { f.fault = "selected_child_unreadable" }
 
-        let body = try await inspect(f, navigation: profile != "passive")
+        let passive = profile.hasPrefix("passive"), lands = profile == "dead" || profile == "window"
+        let body = try await inspect(f, navigation: !passive)
         let rows = (body["associations"] as? [String: Any])?["rows"] as? [[String: Any]] ?? []
-        if profile == "passive" {
+        if passive {
             let gaps = try #require((body["associations"] as? [String: Any])?["unresolved"] as? [[String: Any]])
             #expect(gaps.first?["reason"] as? String == "select_a_track_or_allow_ui_navigation")
         }
-        let attempted = profile == "dead" || profile == "stuck"
+        let attempted = lands || profile.hasPrefix("stuck")
         #expect(f.focusRestorationWrites.count == (attempted ? 1 : 0))
         #expect(f.mixerSelectionWrites.isEmpty)
         if attempted {
@@ -2479,9 +2482,9 @@ extension Issue965HeldSelectionAssociationTests {
             let attempts = try #require(effects["attempted"] as? [String])
             let changes = try #require(effects["changed"] as? [String])
             #expect(attempts.filter { $0 == "mixer_focus_reacquisition" }.count == 1)
-            #expect(changes.filter { $0 == "keyboard_focus_replacement" }.count == (profile == "dead" ? 1 : 0))
+            #expect(changes.filter { $0 == "keyboard_focus_replacement" }.count == (lands ? 1 : 0))
         }
-        if profile == "dead" {
+        if lands {
             #expect(rows.count == 2)
             #expect(f.selections == [1, 0])
         } else {
