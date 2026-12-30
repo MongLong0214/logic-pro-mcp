@@ -219,7 +219,8 @@ struct Issue1906OfflineTrackCreateTests {
         for op in plan.operations { try op.apply(to: &d) }
         d = try LogicProjectData(bytes: d.bytes)
         let rows = d.arrangeRows(try d.arrangeRun())
-        try #require(rows.compactMap(\.label) == labels)
+        // The last row is the output's.
+        try #require(rows.dropLast().compactMap(\.label) == labels)
         let target = try d.routedChannel("Audio 26")
         let counts = try #require(d.records.first(where: d.isChannelCountRecord))
         var missing = d
