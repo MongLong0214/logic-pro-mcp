@@ -109,12 +109,12 @@
     "index/pluginsettings.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/quickhelp.tsv": "b4cdcc5ac793f8c379412ec5d19e6be16dc2fe0d2dff4b532066dda84007e7e9",
     "index/quickhelp.values.tsv": "45943193a34f7e45674cfee168c4d7f51b4cde5d5cc43ac11b86cdfe1408edb7",
-    "index/strings.tsv": "402e23a524d344debd037ec7d082cb922b8b2c58340a45f53523c5352fd6d29b",
+    "index/strings.tsv": "7001a0a85967aa7f5e5317aff9fbff007a37f61270f2af4edb55bceb0b45fef2",
     "index/strings.values.tsv": "fb1479b115b4a84b309fb0915d96ef5737a1f4a5ae62bb4d0fb14dc2d4c7f4b0",
     "index/stringsdict.tsv": "7051da4b0c87e861f9b75e0c2fea034c86d3902443679ecb0f10a6322a4f4300",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
-    "ledger/casefold.tsv": "a4f5abec4589064b177cc8e8f23e215348217dd2e8891be7484366d79ff96fe0",
-    "ledger/presence.tsv": "f408aec8aa803e5e1a7aeecdf4ab176371ad45cac02579209baaef07fc153f0a"
+    "ledger/casefold.tsv": "27a9f8b24fbfff3fea711f2425c373470c8fc3e203361042dc51438cb82d6133",
+    "ledger/presence.tsv": "f3f270779f2a0a9660fcb62d3be1aa0d7c317bcf057ab0e3fc3bbc066be5ae9f"
   },
   "extractor_version": 3,
   "ledger_casefold_entries": {
@@ -151,16 +151,16 @@
     },
     "strings": {
       "-": 2,
-      "de": 362,
-      "en": 348,
-      "es": 362,
-      "fr": 351,
-      "it": 351,
-      "ja": 350,
-      "ko": 345,
-      "pt": 364,
-      "zh_CN": 342,
-      "zh_TW": 329
+      "de": 363,
+      "en": 349,
+      "es": 363,
+      "fr": 352,
+      "it": 352,
+      "ja": 351,
+      "ko": 346,
+      "pt": 365,
+      "zh_CN": 343,
+      "zh_TW": 330
     }
   },
   "ledger_presence_entries": {
@@ -203,16 +203,16 @@
     },
     "strings": {
       "-": 3,
-      "de": 958,
-      "en": 930,
-      "es": 934,
-      "fr": 929,
-      "it": 932,
-      "ja": 929,
-      "ko": 944,
-      "pt": 954,
-      "zh_CN": 905,
-      "zh_TW": 916
+      "de": 959,
+      "en": 931,
+      "es": 935,
+      "fr": 930,
+      "it": 933,
+      "ja": 930,
+      "ko": 945,
+      "pt": 955,
+      "zh_CN": 906,
+      "zh_TW": 917
     }
   },
   "logic": {
@@ -848,7 +848,7 @@
         "zh_CN": 1.2324424e-05,
         "zh_TW": 1.1652941e-05
       },
-      "cited_rows": 12108,
+      "cited_rows": 12138,
       "cited_values": 5030,
       "corpus_digest": "c7d156b32e4d02d04828605857d41e0a13f866ff303d29eab8e30d935d4bcb86",
       "english_equal_rows_in_translated_units": {

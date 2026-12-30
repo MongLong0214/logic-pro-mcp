@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 207, "unmeasured": 1, "retired": 1, "not_measured_on_current": 394},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 1, "retired": 1, "not_measured_on_current": 394},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 395},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 221, "unmeasured": 2, "retired": 1, "not_measured_on_current": 394},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 221, "unmeasured": 2, "retired": 1, "not_measured_on_current": 395},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 3, "retired": 1, "not_measured_on_current": 395},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 221, "unmeasured": 11, "retired": 1, "not_measured_on_current": 395},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 244, "unmeasured": 10, "retired": 1, "not_measured_on_current": 395},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 2, "retired": 1, "not_measured_on_current": 395},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 13, "retired": 1, "not_measured_on_current": 395}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 1, "retired": 1, "not_measured_on_current": 395},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 211, "unmeasured": 1, "retired": 1, "not_measured_on_current": 395},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 2, "retired": 1, "not_measured_on_current": 396},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 222, "unmeasured": 2, "retired": 1, "not_measured_on_current": 395},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 222, "unmeasured": 2, "retired": 1, "not_measured_on_current": 396},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 3, "retired": 1, "not_measured_on_current": 396},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 222, "unmeasured": 11, "retired": 1, "not_measured_on_current": 396},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 245, "unmeasured": 10, "retired": 1, "not_measured_on_current": 396},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 2, "retired": 1, "not_measured_on_current": 396},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 13, "retired": 1, "not_measured_on_current": 396}
  },
  "labels": {
   "adaptProjectTempo": {
@@ -4643,7 +4643,7 @@
    "rationale": "Region inspector General section and Smart Tempo choices (#304).",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Off", "ko-KR": "quickhelp:ko:ships_up_to_case:Off", "ja-JP": "quickhelp:ja:ships_up_to_case:Off", "de-DE": "quickhelp:de:ships_up_to_case:Aus", "es-ES": "quickhelp:es:ships_up_to_case:Desactivado", "fr-FR": "strings:fr:ships_up_to_case:Off", "it-IT": "strings:it:ships_up_to_case:Off", "pt-BR": "strings:pt:ships_up_to_case:Off", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:关", "zh-TW": "strings:zh_TW:ships_up_to_case:關閉"}
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Off", "ko-KR": "quickhelp:ko:ships_up_to_case:Off", "ja-JP": "quickhelp:ja:ships_up_to_case:Off", "de-DE": "quickhelp:de:ships_up_to_case:Aus", "es-ES": "quickhelp:es:ships_up_to_case:Desactivado", "fr-FR": "strings:fr:ships_up_to_case:Off", "it-IT": "strings:it:ships_up_to_case:Off", "pt-BR": "strings:pt:ships_up_to_case:Off", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:关", "zh-TW": "strings:zh_TW:ships_up_to_case:關閉（忽略檔案拍速）"}
   },
   "regionTempoOn": {
    "canonical": "On",
@@ -5529,6 +5529,14 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "70738e3f3809f40151177f6d54431c3e0f617dacbf0d90165830293ef1702679"},
    "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
+  },
+  "tempoListSegment": {
+   "canonical": "Segment %ld",
+   "variants": ["セグメント%ld", "Segmento %ld", "Segment %ld", "片段 %ld", "段落 %ld"],
+   "rationale": "Tempo List digit slider AXDescription template from MAToolKit, also shipped by MAToolKitHighLevel. Derived on Logic 13.0.1 (7801.111.1).",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Segment %ld", "ko-KR": "strings:ko:ships_up_to_case:Segment %ld", "ja-JP": "strings:ja:ships_up_to_case:セグメント%ld", "de-DE": "strings:de:ships_up_to_case:Segment %ld", "es-ES": "strings:es:ships_up_to_case:Segmento %ld", "fr-FR": "strings:fr:ships_up_to_case:Segment %ld", "it-IT": "strings:it:ships_up_to_case:Segmento %ld", "pt-BR": "strings:pt:ships_up_to_case:Segmento %ld", "zh-CN": "strings:zh_CN:ships_up_to_case:片段 %ld", "zh-TW": "strings:zh_TW:ships_up_to_case:段落 %ld"}
   },
   "tempoMenuItem": {
    "canonical": "Tempo",

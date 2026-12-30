@@ -1165,8 +1165,6 @@ enum AXLocalePolicy {
     /// #304: Edit > Tempo > Show Tempo List. These are the only Tempo-menu labels this surface
     /// may actuate. They were read from a live Korean Logic Pro 12.3 on 2026-09-02, where the
     /// complete path was `편집 > 템포 > 템포 목록 보기` and opened a fully-classified AXTable.
-    /// English is the canonical identity; any locale other than the measured English/Korean pair
-    /// is refused by `TempoMapAX` before it tries this path.
     static let tempoMenuItem = LabelSet(
         canonical: "Tempo",
         variants: ["템포", "テンポ", "Ritmo", "Andamento", "速度", "拍速"],
@@ -1194,6 +1192,13 @@ enum AXLocalePolicy {
         variants: ["SMPTE 위치", "SMPTE位置", "SMPTE-Position", "Posición SMPTE", "Position SMPTE", "Posizione SMPTE", "Posição no SMPTE", "SMPTE 位置"],
         rationale: "Tempo List third column, measured on Logic 13.0 (7801), LB-191.",
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/SMPTE%20Position#value"
+    )
+
+    static let tempoListSegment = LabelSet(
+        canonical: "Segment %ld",
+        variants: ["セグメント%ld", "Segmento %ld", "Segment %ld", "片段 %ld", "段落 %ld"],
+        rationale: "Tempo List digit slider AXDescription template from MAToolKit, also shipped by MAToolKitHighLevel. Derived on Logic 13.0.1 (7801.111.1).",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Segment%20%25ld#value"
     )
 
     static let tempoListColumns = [eventListColumnPosition, tempoListColumnTempo, tempoListColumnSMPTEPosition]
@@ -5057,6 +5062,7 @@ enum AXLocalePolicy {
         undoPluginInsertMenuItem,
         tempoMenuItem,
         showTempoListMenuItem,
+        tempoListSegment,
         tempoListColumnTempo,
         tempoListColumnSMPTEPosition,
         tempoListNumberOfItemsLabel,

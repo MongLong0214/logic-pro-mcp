@@ -67,7 +67,7 @@ enum TempoMapAX {
         var description: String {
             switch self {
             case let .unmeasuredLocale(locale):
-                return "Tempo List is unmeasured for Logic UI locale '\(locale)'; only en-US and ko-KR are allowed."
+                return "Tempo List does not support Logic UI locale '\(locale)'."
             case .tempoListWindowUnavailable:
                 return "Tempo List window is unavailable."
             case let .windowDiscoveryFailed(candidates, census):
@@ -272,7 +272,7 @@ enum TempoMapAX {
         runtime: AXLogicProElements.Runtime = .production,
         localeIdentifier: String? = nil
     ) throws -> AXUIElement {
-        try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
+        try requireSegmentFormat(runtime: runtime, localeIdentifier: localeIdentifier)
         guard let menuItem = AXLogicProElements.menuItem(
             labelPath: AXLocalePolicy.showTempoListMenuPath,
             runtime: runtime
@@ -299,14 +299,14 @@ enum TempoMapAX {
         localeIdentifier: String? = nil,
         runtime: AXLogicProElements.Runtime = .production
     ) throws -> Snapshot {
-        try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
+        try requireSegmentFormat(runtime: runtime, localeIdentifier: localeIdentifier)
         return try stableSnapshot(in: window, runtime: runtime.ax)
     }
 
     /// One reading, for the write path: its settle loop has the deadline and the retries.
     private static func readOnce(in window: AXUIElement, localeIdentifier: String?,
                                  runtime: AXLogicProElements.Runtime) throws -> Snapshot {
-        try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
+        try requireSegmentFormat(runtime: runtime, localeIdentifier: localeIdentifier)
         return try inventory(in: window, runtime: runtime.ax).snapshot
     }
 
@@ -318,7 +318,7 @@ enum TempoMapAX {
         localeIdentifier: String? = nil,
         permittingWindow: (AXUIElement) -> Bool = { _ in true }
     ) throws -> Snapshot {
-        try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
+        try requireSegmentFormat(runtime: runtime, localeIdentifier: localeIdentifier)
         guard let window = try findTempoListWindow(runtime: runtime, reportCensus: true) else {
             throw ReadRefusal.tempoListWindowUnavailable
         }
@@ -416,8 +416,9 @@ enum TempoMapAX {
         clock: Clock = .system,
         runtime: AXLogicProElements.Runtime = .production
     ) -> WriteOutcome {
+        let segmentFormat: String
         do {
-            try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
+            segmentFormat = try requireSegmentFormat(runtime: runtime, localeIdentifier: localeIdentifier)
         } catch let refusal as ReadRefusal {
             return .refused(
                 failure: .readFailed(refusal),
@@ -521,6 +522,7 @@ enum TempoMapAX {
             expectedUnrelatedEvents: unrelatedEvents,
             in: window,
             localeIdentifier: localeIdentifier,
+            segmentFormat: segmentFormat,
             runtime: runtime,
             deadline: clock.now().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
@@ -554,6 +556,7 @@ enum TempoMapAX {
                     expectedUnrelatedEvents: unrelatedEvents,
                     in: window,
                     localeIdentifier: localeIdentifier,
+                    segmentFormat: segmentFormat,
                     runtime: runtime,
                     convergenceDeadlineOverride: convergenceDeadlineOverride,
                     clock: clock,
@@ -952,22 +955,25 @@ enum TempoMapAX {
     // The last four sliders move units through thousandths. The preceding slider
     // moves ten BPM (2026-12-12-tempo-list-control-readback, LB-132).
     private static func tempoControl(_ group: AXUIElement, step: Int, tempo: Double,
-                                     digitWalk: Bool, runtime: AXHelpers.Runtime) -> AXUIElement? {
-        guard let segments = tempoSegments(group, runtime: runtime),
+                                     digitWalk: Bool, segmentFormat: String, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        guard let segments = tempoSegments(group, format: segmentFormat, runtime: runtime),
               segments.count == (digitWalk ? String(Int(tempo)).count + 4 : 7),
               let offset = [1, 10, 100, 1000, 10000].firstIndex(of: abs(step)) else { return nil }
         return segments[segments.count - 1 - offset]
     }
 
-    static func tempoSegments(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement]? {
-        guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime) else { return nil }
-        // One to three whole digits and four decimals.
-        guard (5...7).contains(children.count) else { return nil }
+    static func tempoSegments(_ group: AXUIElement, format: String? = nil,
+                              runtime: AXHelpers.Runtime) -> [AXUIElement]? {
+        guard case .success(let children) = AXHelpers.childrenResult(group, runtime: runtime),
+              (5...7).contains(children.count) else { return nil }
+        // The control-bar fallback has no locale argument. Still require one format for every digit.
+        var formats = (format.map { [$0] } ?? AXLocalePolicy.tempoListSegment.labels).map(AXLocalePolicy.plain)
         for (index, child) in children.enumerated() {
-            // French Logic puts a nonbreaking space before the number.
             guard AXHelpers.getRole(child, runtime: runtime) == kAXSliderRole as String,
-                  AXHelpers.getDescription(child, runtime: runtime).map(AXLocalePolicy.plain) == "Segment \(index)"
+                  let label = AXHelpers.getDescription(child, runtime: runtime).map(AXLocalePolicy.plain)
             else { return nil }
+            formats.removeAll { $0.replacingOccurrences(of: "%ld", with: String(index)) != label }
+            guard !formats.isEmpty else { return nil }
         }
         return children
     }
@@ -979,6 +985,7 @@ enum TempoMapAX {
         expectedUnrelatedEvents: [UnrelatedEventWitness],
         in window: AXUIElement,
         localeIdentifier: String?,
+        segmentFormat: String,
         runtime: AXLogicProElements.Runtime,
         deadline: Date,
         postWriteSettleInterval: TimeInterval,
@@ -1108,7 +1115,7 @@ enum TempoMapAX {
                 ? AccessibilityChannel.tempoStep(from: ticks(current.tempo) / 10, to: ticks(target) / 10)
                 : (target > current.tempo ? 1000 : -1000)
             guard let step, let control = tempoControl(fresh.tempoGroups[index], step: step,
-                    tempo: current.tempo, digitWalk: digitWalk, runtime: runtime.ax) else {
+                    tempo: current.tempo, digitWalk: digitWalk, segmentFormat: segmentFormat, runtime: runtime.ax) else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
             }
             let expected = Double(ticks(current.tempo) + 10 * step) / 10_000
@@ -1120,7 +1127,7 @@ enum TempoMapAX {
                 guard let final = try? inventory(in: window, runtime: runtime.ax),
                       final.snapshot == fresh.snapshot,
                       let slider = tempoControl(final.tempoGroups[index], step: step, tempo: current.tempo,
-                                                digitWalk: true, runtime: runtime.ax),
+                                                digitWalk: true, segmentFormat: segmentFormat, runtime: runtime.ax),
                       CFEqual(slider, control) else {
                     return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
                 }
@@ -1360,6 +1367,7 @@ enum TempoMapAX {
         expectedUnrelatedEvents: [UnrelatedEventWitness],
         in window: AXUIElement,
         localeIdentifier: String?,
+        segmentFormat: String,
         runtime: AXLogicProElements.Runtime,
         convergenceDeadlineOverride: TimeInterval?,
         clock: Clock,
@@ -1449,6 +1457,7 @@ enum TempoMapAX {
             expectedUnrelatedEvents: expectedUnrelatedEvents,
             in: window,
             localeIdentifier: localeIdentifier,
+            segmentFormat: segmentFormat,
             runtime: runtime,
             deadline: clock.now().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
@@ -1521,14 +1530,18 @@ enum TempoMapAX {
 
     // MARK: - Locale and window resolution
 
-    private static func requireMeasuredLocale(
+    @discardableResult
+    private static func requireSegmentFormat(
         runtime: AXLogicProElements.Runtime,
         localeIdentifier: String?
-    ) throws {
+    ) throws -> String {
         let observed = localeIdentifier ?? AXLogicProElements.logicUILocaleIdentifier(runtime: runtime) ?? "unknown"
-        guard MeasuredLocale.isMeasured(observed) else {
+        // Generated tables also carry bare language aliases. Only accept a full menu identity.
+        guard AXLocalePolicy.topLevelMenuTitlesByLocale.contains(where: { $0.locale == observed }),
+              let format = AXLocaleValues.tempoListSegment[observed] else {
             throw ReadRefusal.unmeasuredLocale(observed)
         }
+        return format
     }
 
     private static func menuItemIsEnabled(_ item: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
@@ -1626,7 +1639,7 @@ extension TempoMapAX {
 
     static func apply(_ edit: Edit, runtime: AXLogicProElements.Runtime,
                       holding: (AXUIElement) -> Bool) throws -> ChannelResult {
-        try requireMeasuredLocale(runtime: runtime, localeIdentifier: nil)
+        try requireSegmentFormat(runtime: runtime, localeIdentifier: nil)
         guard let window = try findTempoListWindow(runtime: runtime), holding(window) else {
             throw ReadRefusal.tempoListWindowUnavailable
         }

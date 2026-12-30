@@ -53,11 +53,13 @@ def read(it, window, digit=None):
                 tempo_group = group
             values.append(str(value))
         position, tempo, smpte = values
-        events.append(dict(position=position, tempo=float(tempo), smpte=smpte))
+        events.append(dict(position=position, tempo=float(tempo.replace(",", ".")), smpte=smpte))
     if digit is not None:
         sliders = it.ax.children(tempo_group)
-        require(len(sliders) == 7 and all(it.get(e, "AXRole") == "AXSlider"
-                and it.get(e, "AXDescription") == f"Segment {i}" for i, e in enumerate(sliders)),
+        labels = [it.get(e, "AXDescription") for e in sliders]
+        require(len(sliders) == 7 and all(it.get(e, "AXRole") == "AXSlider" for e in sliders)
+                and any(labels == [pattern.replace("%ld", str(i)) for i in range(7)]
+                        for pattern in it.L.label("tempoListSegment")[1]),
                 "unmeasured digit control")
         return events, sliders[digit]
     return events
