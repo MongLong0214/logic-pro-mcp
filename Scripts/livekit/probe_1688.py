@@ -633,6 +633,21 @@ TEMPLATES = {
 }
 
 
+def save_template(it):
+    # Instruments may finish loading and dirty the upgraded copy after Save.
+    for attempt in range(3):
+        dirty = document(it)  # Recheck the sole document's path before each save.
+        it.osa(f"save (first document whose path is {json.dumps(str(it.copy))})")
+        if wait_for(lambda: document(it), lambda value: not value, 10) is False:
+            identity, _ = snapshot(it.copy)
+            time.sleep(.5)
+            if not document(it) and snapshot(it.copy)[0] == identity:
+                return
+        it.note(template=it.copy.name, save_attempt=attempt+1, dirty_before=dirty,
+                dirty_after=document(it), overlays=[it.overlay_text(e) for e in it.overlays()])
+    raise RuntimeError("save did not settle after three attempts")
+
+
 def saved_template(it, source):
     require(it.read_document_count() == 0, "close other documents first")
     it.copy = it.work / ("Instrument-" + source.name)
@@ -642,9 +657,7 @@ def saved_template(it, source):
         subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=25)
         it.bring(it.L.LOGIC_BUNDLE)
         it.ready()
-        document(it)  # Confirms the single document's path even when already clean.
-        it.osa(f"save (first document whose path is {json.dumps(str(it.copy))})")
-        require(wait_for(lambda: document(it), lambda dirty: not dirty, 10) is False, "save did not settle")
+        save_template(it)
     finally:
         if it.read_document_count():
             it.close_own()

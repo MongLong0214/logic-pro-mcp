@@ -2,7 +2,7 @@ import math
 import unittest
 from unittest.mock import Mock
 
-from probe_305 import check_gain, check_sound, observe
+from probe_305 import check_gain, check_sound, observe, split_point
 
 
 class RenderTests(unittest.TestCase):
@@ -30,6 +30,17 @@ class RenderTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "outside"):
             check_sound(Mock(), "gain", a, b, 0, [self.span]*2, False)
 
+    def test_quantized_silence_is_still_compared(self):
+        a, b = self.tone(0), self.tone(-6)
+        for raw in (a, b):
+            for i in range(0, len(raw), 6):
+                if not any(raw[i:i+6]):
+                    raw[i:i+6] = bytes([1, 0, 0, 255, 255, 255])
+        check_sound(Mock(), "gain", a, b, 0, [self.span]*2, False)
+        b[0] = 0
+        with self.assertRaisesRegex(RuntimeError, "outside"):
+            check_sound(Mock(), "gain", a, b, 0, [self.span]*2, False)
+
     def test_extended_islands(self):
         def extended(span, db=0):
             return self.tone(db, (span[0]-1920, span[1]+1920))
@@ -48,6 +59,11 @@ class RenderTests(unittest.TestCase):
         b[18720*6+3] = 1
         with self.assertRaisesRegex(RuntimeError, "outside"):
             check_sound(Mock(), "gain", a, b, 0, [self.span]*2, False)
+
+    def test_split_uses_the_absolute_second_note(self):
+        self.assertEqual(split_point(42240, 43590, 33768, 60000), (44115, 46875))
+        with self.assertRaisesRegex(RuntimeError, "outside"):
+            split_point(42240, 39750, 33768, 60000)
 
     def test_split_then_join(self):
         cut = 9600

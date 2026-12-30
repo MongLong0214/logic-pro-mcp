@@ -95,6 +95,12 @@ struct FlexNoteSound {
         let pitch: [Double]
     }
 
+    // One 24-bit quantization step. This only locates silence. The comparison
+    // outside both islands below still includes the least significant bit.
+    private static func quietFrame(_ left: Float, _ right: Float) -> Bool {
+        max(abs(left), abs(right)) <= 1.0 / 8388608
+    }
+
     // One millisecond of stereo silence separates islands. A zero crossing
     // alone cannot end a tone, and the end of the bounce proves nothing.
     static func measure(_ samples: [Float], near span: Range<Int>, right: [Float]? = nil) -> Reading? {
@@ -105,7 +111,7 @@ struct FlexNoteSound {
         func edge(_ step: Int) -> Int? {
             var quiet = 0, i = center
             while samples.indices.contains(i) {
-                quiet = samples[i] == 0 && other[i] == 0 ? quiet + 1 : 0
+                quiet = quietFrame(samples[i], other[i]) ? quiet + 1 : 0
                 if quiet == 48 { return i - step * quiet }
                 i += step
             }
@@ -155,7 +161,7 @@ struct FlexNoteSound {
                       a.right[i].bitPattern == b.right[i].bitPattern else { throw mismatch }
             } else if case .timing = change, old != new {
                 let silent = old ? b : a
-                guard silent.left[i] == 0, silent.right[i] == 0 else { throw mismatch }
+                guard Self.quietFrame(silent.left[i], silent.right[i]) else { throw mismatch }
             }
             if old && !(abs(a.left[i] - a.right[i]) < 0.0001) { return nil }
             if new && !(abs(b.left[i] - b.right[i]) < 0.0001) { return nil }

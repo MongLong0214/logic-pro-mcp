@@ -122,6 +122,10 @@ extension AccessibilityChannel {
             return refuse(.readbackUnavailable, "the track names and the selection could not be read")
         }
         if let (error, hint) = before.refusal(for: name, at: index) { return refuse(error, hint) }
+        if let source = AXTrackBinding.current,
+           !CFEqual(source.header, before.headers[index]) || source.currentIndex() != index {
+            return refuse(.targetIdentityMismatch, "the referenced source header changed")
+        }
         guard OperationTraceContext.claimDeadlineEffect("track_duplicate", rejectTaskCancellationWithoutContext: true) else {
             return refuse(.cancelled, "the request ended before the menu item was pressed")
         }

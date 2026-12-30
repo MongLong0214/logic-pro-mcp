@@ -415,6 +415,11 @@ def midi_refusal(it):
             and it.get(midi, "AXSelected") and not it.popup_windows(), reply)
 
 
+def inspector_menus(it, pane):
+    # Logic can attach the menu inside the inspector, beside the button.
+    return [e for e, _ in it.ax.walk(pane, 15) if it.get(e, "AXRole") == "AXMenu"]
+
+
 def marker_question(it, sheet):
     children = it.ax.children(sheet)
     texts = [it.get(e, "AXValue") for e in children if it.get(e, "AXRole") == "AXStaticText"]
@@ -585,9 +590,11 @@ def region_trials(it, points, passed, failures):
         # LB-241: choose Off ourselves. Only a region still holding manual markers asks again.
         button = control("regionSmartTempo")
         app = it.app()
+        pane = it.inside(9, "AXGroup", "mixerInspectorContext")
 
         def menus():
             candidates = [e for parent in (button, app, it.tracks) for e in it.ax.children(parent)]
+            candidates.extend(inspector_menus(it, pane))
             focus = it.get(app, "AXFocusedUIElement")
             for _ in range(5):
                 if focus is None:
@@ -596,17 +603,28 @@ def region_trials(it, points, passed, failures):
                 focus = it.get(focus, "AXParent")
             return [e for i, e in enumerate(candidates) if e not in candidates[:i] and it.get(e, "AXRole") == "AXMenu"]
 
-        require(not menus() and it.front() == it.L.LOGIC_BUNDLE, "cannot open Smart Tempo")
+        require(pane and not menus() and not it.popup_windows() and it.front() == it.L.LOGIC_BUNDLE,
+                "cannot open Smart Tempo")
         it.ax.perform(button, "AXPress")
-        menu, = wait_for(menus, bool, 3)
+        popup = wait_for(it.popup_windows, bool, 1)
+        menu = None
         try:
+            found = wait_for(menus, bool, 3)
+            it.note(smart_tempo_popup=popup, menus=len(found))
+            menu, = found
             item, = [e for e in it.ax.children(menu) if it.get(e, "AXRole") == "AXMenuItem"
                      and it.get(e, "AXTitle") == off and it.get(e, "AXEnabled")]
             require(owned(it, it.tracks) and menus() == [menu] and it.get(target, "AXSelected"), "lost menu")
             it.ax.perform(item, "AXPress")
         finally:
-            if wait_for(menus, lambda ms: not ms, 1) == [menu]:
+            if menu and wait_for(menus, lambda ms: not ms, 1) == [menu]:
                 it.ax.perform(menu, "AXCancel")
+            if (len(popup) == 1 and it.popup_windows() == popup and not sheets()
+                    and it.get(target, "AXSelected") and it.popup_escape_allowed(popup[0][1])):
+                import Quartz
+                for down in (True, False):
+                    Quartz.CGEventPostToPid(popup[0][1], Quartz.CGEventCreateKeyboardEvent(None, 53, down))
+                require(not wait_for(it.popup_windows, lambda ps: not ps, 2), "Smart Tempo popup remained open")
         sheet, = wait_for(sheets, bool, 3)
         cancel, texts, labels = marker_question(it, sheet)
         try:

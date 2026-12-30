@@ -13,6 +13,41 @@ from Scripts.livekit import probe_1921 as probe
 
 
 class UiFlowsTests(unittest.TestCase):
+    def test_patch_deltas_are_exact_and_version_scoped(self):
+        icon = "globalMenuItemCall:Track/Assign Track Icon…:1"
+        keys = [["Localizable.strings", key] for key in ("Assign Track Icon…", "Assign Track Icon…#DMD")]
+        changes = {icon: dict(expected=keys, observed=keys[1:]),
+                   "pluginWindowControlsViewMenuItem": dict(expected={"zh-TW": ["控制"]}, observed={"zh-TW": ["控制項目"]})}
+        self.assertEqual(probe.unexpected_changes(probe.PATCH_HOST, changes), {})
+        self.assertEqual(probe.unexpected_changes(ui_flows.LOGIC, changes), changes)
+        changes[icon]["observed"] = []
+        self.assertIn(icon, probe.unexpected_changes(probe.PATCH_HOST, changes))
+
+    def test_version_command_is_scoped_to_its_parent(self):
+        from unittest.mock import patch
+        labels = {"Legacy Algorithms": "Legacy", "Version 5": "V5"}
+        with patch.object(ui_flows, "_strings", return_value=labels):
+            expected = probe.predict(ui_flows.registry()["commands"], "en-US", probe.PATCH_HOST)
+        self.assertEqual(expected[183][1][-1], "Legacy")
+        self.assertEqual(expected[183][2], "V5")
+        probe.check_commands(expected, expected)
+        with self.assertRaises(RuntimeError):
+            probe.check_commands(expected, expected[:183] + [(*expected[183][:2], "V6")] + expected[184:])
+
+    def test_osc_trial_starts_a_connected_surface_under_restriction(self):
+        import os
+        from unittest.mock import Mock, patch
+        it = Mock(server=None)
+        surface = Mock()
+        def check(host):
+            self.assertIs(host, it)
+            self.assertEqual(os.environ["LOGIC_MCP_OSC_SURFACE"], "1")
+            self.assertEqual(os.environ["LOGIC_MCP_DEBUG_ONLY_CHANNEL"], "OSC")
+        surface.start_surface.side_effect = check
+        with patch.dict(sys.modules, probe_299=surface), patch.object(ui_flows, "swift_tables", return_value=({},)):
+            probe.restrict_channel(it, "OSC")
+        surface.start_surface.assert_called_once_with(it)
+
     def test_generated_citation_requires_its_value(self):
         import subprocess
         from tempfile import TemporaryDirectory
@@ -341,6 +376,25 @@ class UiFlowsTests(unittest.TestCase):
         params = {"bar": 3, "root": "C", "quality": "major"}
         self.assertFalse(probe.target_matches("chords", params, [("C major", 4)]))
         self.assertTrue(probe.target_matches("chords", params, [("C major", 3)]))
+
+    def test_recovered_click_records_the_unchanged_press(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        driver, it = Mock(), Mock()
+        it.get.return_value = 0
+        driver.drive_toggle.side_effect = lambda name, window, resolve, desired, check: driver.click(window, resolve)
+        driver.click.side_effect = lambda *_: setattr(it.get, "return_value", 1 - it.get.return_value)
+        with TemporaryDirectory() as out, patch.dict(sys.modules, objc=Mock()), patch.object(probe, "owned"), \
+                patch.object(probe, "describe"), patch.object(probe.time, "sleep"), \
+                patch.object(probe, "capabilities", return_value=dict(actions=["AXPress"], settable=False)):
+            it.out = Path(out)
+            with self.assertRaisesRegex(RuntimeError, "press swallowed"):
+                probe.toggle_trial(it, driver, {}, "track_mute", "AXPress", Mock(),
+                                   lambda: {"mute": it.get.return_value}, {"mute": 1})
+            evidence = json.loads((it.out / "evidence.jsonl").read_text())
+            self.assertFalse(evidence["verified"])
+            self.assertEqual(evidence["observed"], {"mute": 0})
+            self.assertEqual(evidence["restored"], {"mute": 0})
 
     def test_toggle_order_and_uncertainty(self):
         from unittest.mock import Mock, patch

@@ -480,9 +480,17 @@ def toggle_trial(it, driver, stamp, name, path, resolve, observe, target):
         elif path == "AXPress":
             require(path in caps["actions"], "AXPress unavailable")
             if name in ("track_focus", "track_mute"):
-                with patch.object(driver, "click", wraps=driver.click) as click:
+                def recover(window, resolve):
+                    # Record the failed press before the guarded click changes the row.
+                    unpressed = observe()
+                    require(read_value() == 1 - desired and unpressed == (before if desired != original else target),
+                            "row changed before recovery")
+                    recovered.append(unpressed)
+                    return driver_click(window, resolve)
+
+                driver_click = driver.click
+                with patch.object(driver, "click", side_effect=recover):
                     driver.drive_toggle(name, driver.own, element, desired, check)
-                    recovered.append(bool(click.call_count))
             else:
                 driver.press(element, driver.own)
         else:
@@ -502,9 +510,13 @@ def toggle_trial(it, driver, stamp, name, path, resolve, observe, target):
     else:
         dispatch(original)
     require(observe() == before and read_value() == original, "restoration failed")
-    if any(recovered):
+    if recovered:
         it.note(**stamp, control=name, path=path, swallowed=True, recovered=True,
                 before=before, expected=target, observed=seen, restored=observe())
+        with (it.out / "evidence.jsonl").open("a") as log:
+            print(json.dumps(dict(stamp, control=name, path=path, verified=False, swallowed=True,
+                                  before=recovered[0], observed=recovered[0], recovered_by="coordinate_click",
+                                  restored=before, reason="AXPress had no effect"), ensure_ascii=False), file=log)
         raise RuntimeError("press swallowed, pipeline click recovered and restored the exact rows")
     record(it, stamp, name, path, before, target, seen, capabilities=caps)
 
@@ -556,7 +568,12 @@ def restrict_channel(it, path):
     allowed = [name for name, channels in ui.swift_tables()[0].items() if path not in channels]
     with patch.dict(os.environ, LOGIC_MCP_DEBUG_ONLY_CHANNEL=path,
                     LOGIC_MCP_DEBUG_ONLY_CHANNEL_PASS=",".join(allowed)):
-        it.start()
+        if path == "OSC":
+            from probe_299 import start_surface
+            with patch.dict(os.environ, LOGIC_MCP_OSC_SURFACE="1"):
+                start_surface(it)
+        else:
+            it.start()
 
 
 def witnessed(it, offset, control, path):
@@ -1151,9 +1168,36 @@ def sampler_fixture(it, stamp, trial):
     trial("sampler_release", "AXValue", lambda: slider_trial(it, stamp, "sampler_release", spec))
 
 
-def predict(commands, locale):
-    return [(c["id"].split(":")[0] + ":", tuple(c["ancestry"][locale]), c["labels"][locale], c["conditional"])
-            for c in commands]
+PATCH_HOST = dict(app="Logic Pro", version="13.0.1", build="7801.111.1")
+
+
+def unexpected_changes(logic, changes):
+    # Keep the raw comparison in records.jsonl. Only these exact transitions
+    # are accounted for by the installed patch's tables.
+    remaining = dict(changes)
+    if logic == PATCH_HOST:
+        icon = "globalMenuItemCall:Track/Assign Track Icon…:1"
+        keys = [["Localizable.strings", key] for key in ("Assign Track Icon…", "Assign Track Icon…#DMD")]
+        if remaining.get(icon) == dict(expected=keys, observed=keys[1:]):
+            del remaining[icon]
+        control = "pluginWindowControlsViewMenuItem"
+        delta = remaining.get(control, {})
+        previous = delta.get("expected", {})
+        if previous.get("zh-TW") == ["控制"] and delta.get("observed") == {**previous, "zh-TW": ["控制項目"]}:
+            del remaining[control]
+    return remaining
+
+
+def predict(commands, locale, logic=None):
+    result = []
+    for c in commands:
+        parent = tuple(c["ancestry"][locale])
+        action = c["id"].split(":")[0] + ":"
+        result.append((action, parent, c["labels"][locale], c["conditional"]))
+        if logic == PATCH_HOST and c["id"] == "localMenuItemAction:Edit/Time Stretch/Time Stretching Algorithm/Percussive:1":
+            labels = ui._strings(locale)
+            result.append((action, parent + (labels["Legacy Algorithms"],), labels["Version 5"], True))
+    return result
 
 
 def menu_sequence(tree):
@@ -1252,9 +1296,9 @@ def measure(it, previous, report, deadline, part):
         def compare():
             observed = ui.compare_bundle(str(url.path()), ui.registry())
             it.note(resource_comparison=observed)
-            changed = sorted(observed["changes"])
+            changed = sorted(unexpected_changes(logic, observed["changes"]))
             report("resource-comparison", not changed and observed["keyCount"] == ui.registry()["resources"]["keyCount"],
-                   f"{observed['keyCount']} keys, {len(changed)} differences {changed[:10]}")
+                   f"{observed['keyCount']} keys, {len(observed['changes'])} differences, {len(changed)} unexpected {changed[:10]}")
         isolate(it, "resource-comparison", compare, report)
     inspect_fixture(it, previous, report, deadline, part, locale, logic)
 
@@ -1273,11 +1317,12 @@ def inspect_fixture(it, previous, report, deadline, part, locale, logic):
     reference = previous
     if previous and previous.get("logic") != logic:
         previous = None  # never transfer a successful path across builds
-    prediction = predict(registry["commands"], locale)
+    prediction = predict(registry["commands"], locale, logic)
     it.note(prediction=prediction)
     wide, folds = {}, {}
     if isolate(it, "layout", lambda: wide.update(layout(it, locale)), report):
         actual = menu_sequence(wide)
+        it.note(observed_commands=actual)
         if isolate(it, "dispatcher", lambda: check_commands(prediction, actual), report):
             report("dispatcher", True, f"{len(actual)} commands in predicted order")
         if qualified and isolate(it, "width", lambda: folds.update(widths(it, locale, wide)), report):
