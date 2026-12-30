@@ -28,7 +28,13 @@ extension DoctorSnapshot {
         observations["Input source"] = Self.layout(source?.id)
         observations["ASCII layout"] = Self.layout(CGEventChannel.readASCIICapableLayoutID())
         observations["Typing"] = source.map { $0.isASCIICapable ? "ASCII capable" : "non-ASCII input" } ?? "unknown"
-        observations["Record arm"] = "assignment unknown"
+        switch ArmKeyAssignment.production() {
+        case .unassigned: observations["Record arm"] = "no key assigned"
+        case .unreadable: observations["Record arm"] = "assignment unknown"
+        case .chord(let key, let flags):
+            observations["Record arm"] = ArmKeyAssignment.chord(key, flags) == .shipped
+                ? "Control-R" : "key code \(key), modifiers \(flags.rawValue)"
+        }
         let bundle = LogicProTarget.current.bundleID
         let preferred = CFPreferencesCopyAppValue("AppleLanguages" as CFString, bundle as CFString) as? [String]
         observations["Logic language preference"] = Self.language(preferred?.first ?? Locale.preferredLanguages.first)

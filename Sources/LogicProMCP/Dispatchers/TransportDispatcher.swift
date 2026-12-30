@@ -71,7 +71,7 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     static let tool = Tool(
         name: "logic_transport",
-        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, set_cycle_range, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-990.0); goto_position -> { bar: Int (1..43201) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\"), sent through Logic's Go To Position dialog, which brings Logic to the front, or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"), sent over the control surface (MCU) and refused without it; set_cycle_range -> { start: Int, end: Int } (UNSUPPORTED/best-effort: Logic 12.x exposes no numeric cycle-locator fields, so this fails closed with State C not_implemented and CANNOT verify a write); rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}.",
+        description: "Control Logic Pro transport. Commands: play, stop, record, pause, rewind, fast_forward, rewind_continuous, fast_forward_continuous, toggle_cycle, toggle_metronome, set_tempo, goto_position, toggle_count_in, toggle_autopunch. Params: set_tempo -> { tempo: Float } (5.0-990.0); goto_position -> { bar: Int (1..43201) } or { position: String } where String is bar.beat.sub.tick (e.g. \"9.1.1.1\"), sent through Logic's Go To Position dialog, which brings Logic to the front, or HH:MM:SS:FF SMPTE (e.g. \"00:00:08:12\"), sent over the control surface (MCU) and refused without it; rewind/fast_forward move the playhead one bar and stop; rewind_continuous/fast_forward_continuous start winding (MCU Rewind/Forward buttons) that keeps going until stop; others -> {}. Legacy set_cycle_range is unsupported on Logic 13 and returns State C not_implemented without writing.",
         inputSchema: commandParamsToolSchema(commandDescription: "Transport command to execute")
     )
 
@@ -365,13 +365,34 @@ struct TransportDispatcher: OperationTraceDispatching {
         // so a pending wind stops through the MCU Stop alone instead of answering "already
         // stopped". Play or Record freshly observed ON takes the ordinary Stop route even with a
         // wind pending (a stale flag must not block a normal playback stop).
+        let initial = await cache.currentVersion(for: .transport)
         let winding = await windState.isActive()
-        let beforeState = await readTransportState(router: router)
-        guard beforeState != nil || winding else { return stateUnreadBeforeWrite("transport.stop") }
+        var reading = await router.route(operation: "transport.get_state")
+        var beforeWrite = await cache.currentVersion(for: .transport)
+        // A resource poll advances the revision even for identical observations.
+        // Refresh once, but never wait for a quiet cache before sending Stop.
+        if !isUnanswered(reading), beforeWrite.projectEpoch == initial.projectEpoch,
+           beforeWrite.sectionRevision != initial.sectionRevision {
+            reading = await router.route(operation: "transport.get_state")
+            beforeWrite = await cache.currentVersion(for: .transport)
+        }
+        guard beforeWrite.projectEpoch == initial.projectEpoch else {
+            return toolTextResult(HonestContract.encodeStateC(
+                error: .staleSnapshot, hint: "Transport changed before Stop.",
+                extras: ["write_attempted": false]), isError: true)
+        }
+        if isUnanswered(reading) {
+            return toolStateCResult(.axUnresponsive, hint: DialogGate.unansweredHint(), extras: [
+                "operation": "transport.stop", "failure_stage": "transport.get_state",
+                "write_attempted": false, "safe_to_retry": true
+            ])
+        }
+        let beforeState = decodeTransportReading(reading)
         let playbackObserved = beforeState.map { $0.isPlaying || $0.isRecording } ?? false
         if winding && !playbackObserved {
-            return await verifiedWindStopResult(router: router, cache: cache, sleep: sleep,
-                                                traceID: traceID, windState: windState, now: now)
+            return await verifiedWindStopResult(
+                epoch: initial.projectEpoch, preReadUnavailable: beforeState == nil,
+                router: router, cache: cache, sleep: sleep, traceID: traceID, windState: windState, now: now)
         }
         if !winding, let beforeState, !playbackObserved {
             // verify_source distinguishes the two verified-stop paths for
@@ -391,8 +412,10 @@ struct TransportDispatcher: OperationTraceDispatching {
             )))
         }
 
+        // AX reads Play and Record immediately before pressing. MCU Stop can rewind a stopped project.
+        let needsPlaybackRead = beforeState == nil
         let writeResult = await withWriteBoundaryArmed(traceID) {
-            await router.route(operation: "transport.stop")
+            await router.route(operation: "transport.stop", stopRequiresPlaybackRead: needsPlaybackRead)
         }
         // The control bar waits 0.6 s for its press; the end of a recording can take longer.
         guard writeResult.isSuccess || failedAfterWrite(writeResult) else {
@@ -400,11 +423,18 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
         let writePayload = jsonValue(from: writeResult.message)
 
+        var retriedObservation = false
         var attempts = 0
         var afterState: TransportState?
         var refreshError: String?
         for attempt in 1...12 {
             attempts = attempt
+            let version = await cache.currentVersion(for: .transport)
+            guard version.projectEpoch == initial.projectEpoch else {
+                return toolTextResult(HonestContract.encodeStateC(
+                    error: .staleSnapshot, hint: "Project changed during Stop.",
+                    extras: ["write_attempted": true, "safe_to_retry": false]), isError: true)
+            }
             let liveRefresh = await ResourceHandlers.readLiveTransportState(router: router)
             guard let liveState = liveRefresh.state else {
                 refreshError = liveRefresh.errorCode
@@ -412,13 +442,24 @@ struct TransportDispatcher: OperationTraceDispatching {
                 continue
             }
 
+            if !(await cache.updateTransport(liveState, ifCurrent: version)) {
+                guard await cache.currentVersion(for: .transport).projectEpoch == initial.projectEpoch else {
+                    return toolTextResult(HonestContract.encodeStateC(
+                        error: .staleSnapshot, hint: "Project changed during stop verification.",
+                        extras: ["write_attempted": true, "safe_to_retry": false]), isError: true)
+                }
+                if !retriedObservation, attempt < 12 {
+                    retriedObservation = true
+                    continue
+                }
+            }
             afterState = liveState
-            await cache.updateTransport(liveState)
             var observedExtras = stopObservedExtras(
                 for: liveState,
                 pollAttempts: attempts,
                 writePayload: writePayload
             )
+            if beforeState == nil { observedExtras["unread"] = ["transport_pre_read_unavailable"] }
             if beforeState?.isRecording == true { observedExtras["recording_note"] = recordingLeftBehind }
 
             if liveState.isPlaying == false, liveState.isRecording == false {
@@ -437,6 +478,7 @@ struct TransportDispatcher: OperationTraceDispatching {
                 cachedState: cachedState,
                 refreshError: refreshError ?? "live_transport_read_failed"
             )
+            if beforeState == nil { extras["unread"] = ["transport_pre_read_unavailable"] }
             extras["poll_attempts"] = attempts
             extras["write_result"] = writePayload
             extras["write_attempted"] = true
@@ -458,6 +500,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             pollAttempts: attempts,
             writePayload: writePayload
         )
+        if beforeState == nil { observedExtras["unread"] = ["transport_pre_read_unavailable"] }
         observedExtras["safe_to_retry"] = true
         observedExtras["automatic_read_attempts_exhausted"] = true
         observedExtras["human_intervention_required"] = false
@@ -478,6 +521,8 @@ struct TransportDispatcher: OperationTraceDispatching {
     /// prove stillness give State A and clear the wind; anything else is State B with the wind kept
     /// pending and nothing more pressed. The receipt lists exactly the presses that went out.
     private static func verifiedWindStopResult(
+        epoch: UInt64,
+        preReadUnavailable: Bool,
         router: ChannelRouter,
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void,
@@ -502,6 +547,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             "mcu_release_sent": releaseSent,
             "ordinary_stop_sent": false,
         ]
+        if preReadUnavailable { extras["unread"] = ["transport_pre_read_unavailable"] }
         // A refused MCU Stop press sent nothing: no write was attempted, and the wind may still run.
         guard pressSent else {
             extras["safe_to_retry"] = true
@@ -512,7 +558,7 @@ struct TransportDispatcher: OperationTraceDispatching {
             ), isError: true)
         }
         await sleep(windStopSettleNanoseconds)
-        let motion = await sampleWindMotion(router: router, cache: cache, sleep: sleep, now: now, extras: &extras)
+        let motion = await sampleWindMotion(epoch: epoch, router: router, cache: cache, sleep: sleep, now: now, extras: &extras)
         guard motion == .still else {
             extras["stillness"] = motion == .moving ? "moving" : "unproven"
             return toolTextResult(HonestContract.encodeStateB(
@@ -552,12 +598,14 @@ struct TransportDispatcher: OperationTraceDispatching {
     /// the wind stays pending. Moving needs the same components on both reads with different
     /// values, or Play on.
     private static func sampleWindMotion(
+        epoch: UInt64,
         router: ChannelRouter,
         cache: StateCache,
         sleep: @escaping (UInt64) async -> Void,
         now: () -> ContinuousClock.Instant,
         extras: inout [String: Any]
     ) async -> WindMotion {
+        guard await cache.currentVersion(for: .transport).projectEpoch == epoch else { return .unproven }
         let first = await ResourceHandlers.readLiveTransportState(router: router).state
         // The tempo is the one read on its own (`observedTempo`), never the state's `tempo`, which
         // keeps a 120 default when its read fails: at 20 BPM a beat lasts 3 s, and a gap sized
@@ -571,8 +619,10 @@ struct TransportDispatcher: OperationTraceDispatching {
         // What counts is the time that actually passed: a cancelled sleep returns at once.
         let elapsed = now() - slept
         let beatResolves = beatNanoseconds.map { elapsed > .nanoseconds(Int64($0)) } ?? false
+        let version = await cache.currentVersion(for: .transport)
+        guard version.projectEpoch == epoch else { return .unproven }
         let second = await ResourceHandlers.readLiveTransportState(router: router).state
-        if let second { await cache.updateTransport(second) }
+        if let second, !(await cache.updateTransport(second, ifCurrent: version)) { return .unproven }
         extras["observed_before"] = first.map(transportStateSummary)
         extras["observed_after"] = second.map(transportStateSummary)
         extras["position_held"] = second?.positionReadback?.value
@@ -719,7 +769,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         }
         extras["observed_after"] = [transportStateSummary(settled), transportStateSummary(confirming)]
         extras["observed_isPlaying"] = confirming.isPlaying
-        extras["observed_position"] = confirming.position
+        extras["observed_position"] = confirming.positionReadback?.value
         if settled.isPlaying, confirming.isPlaying, stillAfter {
             return toolTextResult(.success(HonestContract.encodeStateA(extras: extras)))
         }
@@ -953,7 +1003,7 @@ struct TransportDispatcher: OperationTraceDispatching {
         pollAttempts: Int,
         writePayload: Any
     ) -> [String: Any] {
-        [
+        var extras: [String: Any] = [
             "operation": "transport.stop",
             "requested_state": "stopped",
             "verify_source": "ax_transport_state",
@@ -961,10 +1011,11 @@ struct TransportDispatcher: OperationTraceDispatching {
             "poll_attempts": pollAttempts,
             "observed_isPlaying": state.isPlaying,
             "observed_isRecording": state.isRecording,
-            "observed_position": state.position,
-            "observed_time_position": state.timePosition,
             "write_result": writePayload,
         ]
+        extras["observed_position"] = state.positionReadback?.value
+        extras["observed_time_position"] = state.timePosition
+        return extras
     }
 
     private static func cacheAgeExtra(for state: TransportState) -> Any {
@@ -1016,25 +1067,38 @@ struct TransportDispatcher: OperationTraceDispatching {
     ///   lands on the request.
     ///
     /// A post-write match alone is never enough: it can predate this request.
-    private static func handleGotoPosition(
+    static func handleGotoPosition(
         requestedPosition: String,
         router: ChannelRouter,
         cache: StateCache,
-        traceID: TraceID?
+        traceID: TraceID?,
+        markerSource: PositionSource? = nil
     ) async -> CallTool.Result {
-        let beforeTransport = await liveTransportState(router: router, cache: cache)
+        guard let beforeTransport = await liveTransportState(router: router, cache: cache, retrySeekBaseline: true) else {
+            return toolStateCResult(
+                .readbackUnavailable,
+                hint: "Could not read the live transport before moving the playhead. No seek was sent.",
+                extras: [
+                    "operation": "transport.goto_position", "requested": requestedPosition,
+                    "pre_write_readback": "transport_unavailable", "verification_source": "transport_state",
+                    "write_attempted": false, "safe_to_retry": true,
+                ]
+            )
+        }
         if let unchanged = gotoPositionUnchangedResult(
             requestedPosition: requestedPosition,
             beforeTransport: beforeTransport
         ) { return unchanged }
 
-        // A failed or partial pre-read is not evidence of absence. It only removes the option to
-        // certify a later matching read as this call's effect; the requested operation still runs.
-        let result = await withWriteBoundaryArmed(traceID) {
+        var result = await withWriteBoundaryArmed(traceID) {
             await router.route(
                 operation: "transport.goto_position",
                 params: ["position": requestedPosition]
             )
+        }
+        if let markerSource, !markerSource.isCanonical {
+            let merged = NavigateDispatcher.mergeMarkerUncertainty(into: result.message, source: markerSource)
+            result = result.isSuccess ? .success(merged) : .error(merged)
         }
         return await finalizeGotoPositionResult(
             result,
@@ -1272,6 +1336,8 @@ struct TransportDispatcher: OperationTraceDispatching {
         if let beforePositionReadback = beforeTransport?.positionReadback {
             extras["observed_before"] = beforePositionReadback.value
             extras["observed_before_position_components"] = beforePositionReadback.observedComponents.map(\.rawValue)
+        } else {
+            extras["pre_write_readback"] = beforeTransport == nil ? "transport_unavailable" : "position_unavailable"
         }
 
         // A matching playhead cannot independently verify this request when the dialog channel
@@ -1417,14 +1483,22 @@ struct TransportDispatcher: OperationTraceDispatching {
 
     static func liveTransportState(
         router: ChannelRouter,
-        cache: StateCache
+        cache: StateCache,
+        retrySeekBaseline: Bool = false
     ) async -> TransportState? {
+        // A seek gets one more live sample if the first failed, was superseded,
+        // or lacked a position. Never retry the write or substitute cached state.
+        if retrySeekBaseline {
+            let first = await liveTransportState(router: router, cache: cache)
+            if first?.positionReadback != nil || Task.isCancelled { return first }
+        }
+        let version = await cache.currentVersion(for: .transport)
         let readback = await router.route(operation: "transport.get_state")
         guard readback.isSuccess,
-              let transport = decodeJSONValue(TransportState.self, from: readback.message) else {
+              let transport = decodeJSONValue(TransportState.self, from: readback.message),
+              await cache.updateTransport(transport, ifCurrent: version) else {
             return nil
         }
-        await cache.updateTransport(transport)
         return transport
     }
 
@@ -1623,7 +1697,14 @@ struct TransportDispatcher: OperationTraceDispatching {
     }
 
     private static func readTransportState(router: ChannelRouter) async -> TransportState? {
-        let result = await router.route(operation: "transport.get_state")
+        decodeTransportReading(await router.route(operation: "transport.get_state"))
+    }
+
+    private static func isUnanswered(_ result: ChannelResult) -> Bool {
+        !result.isSuccess && HonestContract.stateCErrorCode(result.message) == HonestContract.FailureError.axUnresponsive.rawValue
+    }
+
+    private static func decodeTransportReading(_ result: ChannelResult) -> TransportState? {
         guard result.isSuccess,
               let dict = jsonValue(from: result.message) as? [String: Any] else {
             return nil
@@ -1633,24 +1714,24 @@ struct TransportDispatcher: OperationTraceDispatching {
         if let isRecording = dict["isRecording"] as? Bool { state.isRecording = isRecording }
         if let isCycleEnabled = dict["isCycleEnabled"] as? Bool { state.isCycleEnabled = isCycleEnabled }
         if let isMetronomeEnabled = dict["isMetronomeEnabled"] as? Bool { state.isMetronomeEnabled = isMetronomeEnabled }
-        if let tempo = dict["tempo"] as? Double { state.tempo = tempo }
+        if let raw = dict["tempo"], let tempo = JSONInspector.number(of: raw) {
+            state.tempo = tempo
+            state.observedTempo = tempo
+        }
         if let position = dict["position"] as? String { state.position = position }
         if let readback = dict["positionReadback"] as? [String: Any],
            let data = try? JSONSerialization.data(withJSONObject: readback) {
             state.positionReadback = try? JSONDecoder().decode(TransportPositionReadback.self, from: data)
         }
         if let timePosition = dict["timePosition"] as? String { state.timePosition = timePosition }
-        if let sampleRate = dict["sampleRate"] as? Int { state.sampleRate = sampleRate }
         return state
     }
 
     private static func transportStateSummary(_ state: TransportState) -> [String: Any] {
-        [
-            "isPlaying": state.isPlaying,
-            "isRecording": state.isRecording,
-            "position": state.position,
-            "tempo": state.tempo
-        ]
+        var summary: [String: Any] = ["isPlaying": state.isPlaying, "isRecording": state.isRecording]
+        summary["position"] = state.positionReadback?.value
+        summary["tempo"] = state.observedTempo
+        return summary
     }
 
     private static func jsonValue(from text: String) -> Any {

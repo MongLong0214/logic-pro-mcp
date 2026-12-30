@@ -16,6 +16,52 @@ def where(score, line, row):
     bar = score.clock.bar_at(row[0]); return dict(region=line.region, bar=bar + 1, beat=(row[0] - score.clock.bars[bar]) / PPQ + 1, pitch=row[2])
 
 
+def playback(project, expected):
+    """Read the actual direct package, exporting before any solo pass."""
+    from Scripts.score_rebuild import locales, midi, proof, unattended
+    from Scripts.score_rebuild.storage import require
+    def work(s, folder, kind, original, path, hashes):
+        s.root, s.package, s.created, s.score = path.parent, project, False, expected
+        s.titles = {l.region:l.name for l in expected.lines}
+        clock = expected.clock
+        s.meta = dict(lanes=s.titles,clock=dict(tempi=clock.tempi,bars=len(clock.tempi),endtick=clock.end,end=clock.starts[-1]))
+        before = proof.package(project,original,hashes)
+        base = unattended.project_mutes(expected,kind)
+        with unattended.detached(folder):
+            try:
+                s.settings()
+                s.reopen(project)
+                require(s.doc(s.project())==project and s.mute_state()==base,'unexpected_project')
+                locales.verify_headers(s)
+                unattended.complete_export(s,'reopened',base)
+                s.bounce('Mix')
+                for lane,name in s.titles.items():
+                    s.set_mutes({r:r!=lane for r in s.titles})
+                    s.bounce(name)
+                s.set_mutes(dict.fromkeys(s.titles,True))
+                s.bounce('Silence')
+                s.set_mutes(base)
+                s.restore_output()
+                s.close()
+            finally:
+                if s.own and s.path==project and s.in_project() and s.doc(s.own)==project:
+                    s.restore_output()
+                    s.close()
+                if not s.own and not s.windows():s.revert_policy()
+        after = proof.package(project,original,hashes)
+        require(all(after[k]==before[k] for k in ('mediaDigest','projectData')),'project_changed')
+    return work
+
+
+def reopen(build,project,expected):
+    from Scripts.score_rebuild import midi
+    from Scripts.score_rebuild.storage import require
+    run = L.session(build,playback(project,expected))
+    midi.verify(expected,(run/'reopened.mid').read_bytes(),markers_required=True)
+    require(not np.any(sf.read(run/'Silence.wav')[0]),'hidden_playback')
+    return run
+
+
 def twins(build):
     """Two parts that play the same keys on instruments that sound different: each can take the other's, and Logic has a recording for every note."""
     score = edits.unattended.read_score(build); lines = [l for l in score.lines if l.channel != 9]; keys = {l.name: {r[2] for r in l.rows} for l in lines}
@@ -48,6 +94,11 @@ def judge(build, edited, second, runs, out):
     """runs: folders with the bounces of build, edited (built anew), notes, force, instrument."""
     r, failures = {}, []; score = edits.unattended.read_score(build); names = [l.name for l in score.lines if not l.muted]; to, source = twins(build); wave = lambda k, n:sf.read(str(runs[k] / (n + '.wav')), always_2d=True)[0]
     for name, a, b, x, y, swapped in (('notes', build, edited, 'build', 'notes', ()), ('force', edited, second, 'notes', 'force', ()), ('instrument', build, build, 'build', 'instrument', (to,))):
+        edits.verify_constraints(b,edits.unattended.read_score(b))
+        for part in ('Mix', *names):
+            old, new = (sf.info(runs[k]/(part+'.wav')) for k in (x,y))
+            if (old.frames,old.channels,old.samplerate)!=(new.frames,new.channels,new.samplerate):
+                failures.append(name+':changed_tail:'+part)
         r[name], wrong = L.heard(a, b, runs[x], runs[y], swapped); failures += [name + ':' + w for w in wrong]
     r['notAsBuiltAnew'] = [n for n in ('Mix', *names) if not np.array_equal(wave('notes', n), wave('edited', n))]; failures += ['not_as_built_anew:' + n for n in r['notAsBuiltAnew']]
     swapped, _ = edits.make(build, dict(edits=[dict(region=next(l.region for l in score.lines if l.name == to), set=dict(instrument=source))]), out / 'Revisions'); r['againstSampler'] = {}
@@ -56,7 +107,7 @@ def judge(build, edited, second, runs, out):
         for l in s.lines:
             x, y = wave(name, l.name), renders.part(b, s, l)[0]; m = min(len(x), len(y)); r['againstSampler'][name + ' ' + l.name] = v = round(10 * float(np.log10(max(np.mean((x[:m] - y[:m]) ** 2), 1e-24))), 1)
             if v > -130:failures.append('not_as_the_sampler:%s %s' % (name, l.name))
-    return dict(r, failures=failures + ['not_silent:' + k for k in runs if np.abs(wave(k, 'Silence')).max() > 0])
+    return dict(r, edited=True, publish=False, failures=failures + ['not_silent:' + k for k in runs if np.abs(wave(k, 'Silence')).max() > 0])
 
 
 if __name__ == '__main__':

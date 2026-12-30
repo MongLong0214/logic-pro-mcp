@@ -261,6 +261,7 @@ SERVER_CONFIG = "Sources/LogicProMCP/Server/ServerConfig.swift"
 
 # Whole lines, ignoring surrounding whitespace. README has published and candidate
 # forms, so capture the published wording and keep it verbatim.
+LISTING = "Sources/LogicProMCPListing/Listing.swift"
 DECLARATIONS = {
     "README.md": (
         r"\| Server version \| {v} \(`ServerConfig\.serverVersion`\)(?:, not yet published)? \|",
@@ -282,7 +283,7 @@ DECLARATIONS = {
         'curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v{v}/Scripts/install.sh -o install.sh',
         '# inspect install.sh, then copy the archive pin from the v{v} release:',
     ),
-    "Sources/LogicProMCPListing/Listing.swift": (
+    LISTING: (
         '"version": "{v}"',
         '"lastModified": "{date}T00:00:00Z",',
     ),
@@ -360,6 +361,12 @@ def changelog_cut(text, version, date):
     entries = "\n".join(line for line in body.strip().splitlines() if not PLACEHOLDER.match(line)).strip()
     if not any(re.match(r"^[-*] ", line) for line in entries.splitlines()):
         raise Stop("failed", "unreleased-empty: nothing under ## [Unreleased] to release")
+    lines = entries.splitlines()
+    lacking = release_notes.verification_problems("Unreleased", lines)
+    if lacking:
+        raise Stop("failed", "; ".join(lacking))
+    headers = [line for line in lines if line.startswith(("Verified on: ", "Not verified: "))]
+    entries = "\n".join(headers) + "\n\n" + "\n".join(line for line in lines if line not in headers).strip()
     if not rest.startswith("---"):
         rest = "---\n\n" + rest
     placeholder = f"- No caller-facing changes have landed after the v{version} source candidate."
@@ -383,7 +390,15 @@ def apply_cut(root, ctx, old, old_date):
         if path == "CHANGELOG.md":
             new = changelog_cut(text, ctx.ver, ctx.date)
         else:
-            new = update_declarations(path, text, before, after)
+            source = before
+            # The generated listing can lag one release. Require its version and
+            # every resource stamp to agree with that same dated section.
+            if path == LISTING and f'"version": "{old}"' not in text:
+                releases = release_notes.sections((root / "CHANGELOG.md").read_text())
+                if len(releases) >= 2 and releases[0][0] == old:
+                    number, date, _ = releases[1]
+                    source = dict(v=number, date=date)
+            new = update_declarations(path, text, source, after)
         if new != text:
             edits[path] = new
     for path, text in edits.items():
@@ -906,12 +921,16 @@ def native_state(detail, head, exemption):
         return "required" if job.get("status") == "in_progress" else None
     if exemption and result in (None, "skipped"):
         return "exempt" if detail["status"] == "completed" else None
+    if result == "failure" and detail["status"] == "completed" and [
+            j.get("conclusion") for j in detail["jobs"] if j["name"] == "release-build"] == ["cancelled"]:
+        # ci.yml exits before polling native status when release-build was cancelled.
+        return "upstream"
     if result != "success":
         raise Stop("failed", f"native for {head}: native-logic-e2e {result or 'missing'}")
     if any(step["name"].startswith("Require successful exact-artifact") and step.get("conclusion") == "skipped"
            for step in job.get("steps", [])):
         raise Stop("failed", f"native for {head}: qualification step skipped")
-    return "verify"
+    return "verify" if detail["status"] == "completed" else None
 
 
 def run_bound(found, pr):
@@ -1154,6 +1173,9 @@ def stage_candidate(ctx):
         if ctx.dry:
             return "skipped", f"dry-run: main is at {at}; once the cut lands would dispatch release.yml for main's head"
         raise Stop("failed", f"origin/main carries {at}, not {ctx.ver}")
+    lacking = release_notes.unverified_problems(main_file(ctx, "CHANGELOG.md"))
+    if lacking and not ctx.dry:
+        raise Stop("failed", "; ".join(lacking))
     done = candidate_run(ctx, sha)
     if done:
         return "skipped", f"run {done['id']} success for {sha[:8]} with a usable artifact"
@@ -1171,7 +1193,35 @@ def stage_candidate(ctx):
 
 
 def release_sh(ctx, run_id, env):
-    return run(["bash", "Scripts/release.sh", ctx.version, str(run_id)], cwd=str(ctx.root), check=False, env=env)
+    done = run(["bash", "Scripts/release.sh", ctx.version, str(run_id)], cwd=str(ctx.root), check=False, env=env)
+    # The stage reports one line. The rest names the test or check that failed, so all of it is kept.
+    ctx.work.mkdir(parents=True, exist_ok=True)
+    (ctx.work / "release.sh.log").write_text(f"{done.stdout or ''}\n--- stderr ---\n{done.stderr or ''}", encoding="utf-8")
+    return done
+
+
+def restart_logic(locale):
+    # Never quit with a foreign (or unclosed fixture) document. A launch argument
+    # lasts for this process only and leaves the user's AppleLanguages untouched.
+    run(["osascript", "-e", 'tell application "Logic Pro"', "-e",
+         'if (count of documents) is not 0 then error "Logic still has documents open"',
+         "-e", "quit", "-e", "end tell"])
+    poll("Logic quit", lambda: run(["osascript", "-e", 'application "Logic Pro" is running']).stdout.strip()
+         == "false" or None, interval=1, limit=60)
+    run(["open", "-a", "Logic Pro", "--args", "-AppleLanguages", f"({locale[:2]})"])
+    poll("Logic launch", lambda: run(["osascript", "-e", 'application "Logic Pro" is running']).stdout.strip()
+         == "true" or None, interval=1, limit=60)
+
+
+def qualify_peer(locale, binary):
+    close_fixture()
+    try:
+        restart_logic(locale)
+        prepare_logic()
+        return subprocess.run(["bash", "Scripts/release-qualify.sh", binary]).returncode
+    finally:
+        close_fixture()
+        restart_logic("en-US" if locale == "ko-KR" else "ko-KR")
 
 
 def stage_qualify_and_tag(ctx):
@@ -1201,7 +1251,7 @@ def stage_qualify_and_tag(ctx):
         reason = next((l for l in reversed(result.stderr.splitlines()) if l.startswith("HELD:")), "HELD: (no reason printed)")
         raise Stop("held", f"qualified; tag withheld: {reason[6:]}"[:160])
     if result.returncode != 0:
-        raise Stop("failed", f"release.sh: {failure_cause(result)}")
+        raise Stop("failed", f"release.sh ({ctx.work / 'release.sh.log'}): {failure_cause(result)}")
     fetch(ctx)
     pushed = remote_tag(ctx)
     note = git(["for-each-ref", "--format=%(contents)", f"refs/tags/{ctx.version}"], str(ctx.root)).stdout
@@ -1278,7 +1328,7 @@ def stage_publish_verify(ctx):
 def attach_qualification_summary(ctx, tag=None):
     """Never overwrite an existing receipt. Public verification checks it on retries too."""
     summary = ctx.root / ".build" / "qualification-summary" / f"{ctx.version}.json"
-    if not summary.is_file():
+    if not summary.is_file() and not tag:
         raise Stop("failed", "no qualification summary from release.sh for this version")
     verifier = script_module("release-verify-candidate.py")
     tag = tag or remote_tag(ctx)
@@ -1287,7 +1337,8 @@ def attach_qualification_summary(ctx, tag=None):
         message = git(["--no-replace-objects", "cat-file", "tag", tag[0]], ctx.root).stdout.partition("\n\n")[2]
         try:
             binding = verifier.parse_tag(message, ctx.version, tag[1])
-            data = verifier.snapshot(summary, verifier.MEMBER_LIMIT)
+            pinned = summary.with_name(binding["summary_sha256"] + ".json")
+            data = verifier.snapshot(pinned if pinned.is_file() else summary, verifier.MEMBER_LIMIT)
             verifier.verify_summary(data, binding, sha256_file(Path(tmp) / "LogicProMCP"))
         except verifier.VerificationError as error:
             raise Stop("failed", str(error)) from error
@@ -1569,34 +1620,32 @@ def stage_site(ctx):
     if site_shows(ctx.ver):
         return "skipped", f"{SITE_URL} shows {ctx.ver}"
     ctx.work.mkdir(parents=True, exist_ok=True)
-    out = ctx.work / f"site-facts-{ctx.version}.json"
-    try:
-        facts = release_notes.facts(main_file(ctx, "CHANGELOG.md"), ctx.ver)
-        facts["distribution"] = {"githubRelease": "published", "homebrew": ctx.ver, "registry": ctx.ver}
-        out.write_text(json.dumps(facts, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-    except ValueError as error:
-        if not ctx.dry:
-            raise Stop("failed", str(error))
-        out = f"not written: {error}"
     clone = ctx.work / "site"
     if not clone.exists():
         gh(["repo", "clone", SITE_REPO, str(clone), "--", "--depth", "1", "--quiet"])
     else:
         git(["pull", "--quiet", "--ff-only"], str(clone), check=False)
-    if "release-facts" not in (clone / "app/content/product-facts.ts").read_text(encoding="utf-8"):
-        # The site hard-codes its version in product-facts.ts, in claim-ledger sourceRefs, in per-tag
-        # evidence files and in prose, and its verify scripts pin them: reading one facts file needs a
-        # change to the site itself (CONTRIBUTING.md, Releasing, says which).
-        detail = f"site-needs-manual-structure (facts: {out})"
+    content = clone / "app/content"
+    try:
+        notes = json.loads((content / "release-facts.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        notes = None
+    if not isinstance(notes, dict) or notes.get("version") != ctx.ver:
         if ctx.dry:
-            return "skipped", f"dry-run: would fail {detail}"
-        raise Stop("failed", detail)
+            return "skipped", "dry-run: site-needs-release-notes"
+        raise Stop("failed", "site-needs-release-notes")
     if ctx.dry:
-        return "skipped", f"dry-run: would write app/content/release-facts.json, push, vercel deploy --prod ({out})"
-    shutil.copy(out, clone / "app/content/release-facts.json")
-    git(["add", "-A"], str(clone))
-    if git(["status", "--porcelain"], str(clone)).stdout.strip():
-        git(["commit", "--quiet", "-m", f"site: {ctx.version} facts"], str(clone))
+        return "skipped", "dry-run: would write app/content/surface-facts.json, push and deploy"
+    with worktree(ctx, "site-tag", ctx.version) as root:
+        try:
+            facts = dict(version=ctx.ver, **release_notes.surface_counts(root))
+        except (OSError, ValueError) as error:
+            raise Stop("failed", f"Cannot read surface counts at {ctx.version}: {error}") from error
+    path = "app/content/surface-facts.json"
+    (clone / path).write_text(json.dumps(facts, indent=2) + "\n", encoding="utf-8")
+    git(["add", "--", path], str(clone))
+    if git(["status", "--porcelain", "--", path], str(clone)).stdout.strip():
+        git(["commit", "--quiet", "-m", f"site: {ctx.version} facts", "--", path], str(clone))
     git(["push", "--quiet", "origin", "HEAD"], str(clone))  # a no-op when an earlier run already pushed it
     run(["vercel", "deploy", "--prod", "--yes"], cwd=str(clone))
     if not poll("the site to show the version", lambda: True if site_shows(ctx.ver) else None, interval=15, limit=300):

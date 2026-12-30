@@ -368,7 +368,7 @@ private func setAutomation(
 ) async -> Run {
     let surface = WriteWarningSurface(warning: warning, modeReadable: modeReadable)
     let runtime = makeLogicAX(warning, arrangeModalUnreadable: arrangeModalUnreadable)
-    let channel = MCUChannel(
+    let channel = await singleBankMCU(
         transport: surface,
         cache: StateCache(),
         axReadback: MCUChannel.AXReadback(

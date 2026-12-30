@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np, soundfile as sf
 from Scripts.score_rebuild import exchange, locales, logic, proof, unattended as u
 from Scripts.score_rebuild.storage import Refuse, private_dir, read_json, require
-import edits, renders
+import edits, owner_away, renders
 
 
 PORTS = ('testMIDIPortManagerProductionRuntimeSmoke', 'testMIDIEngineProductionRuntimeStartStopSmoke', 'testCGEventProductionRuntimeSmoke')
@@ -28,6 +28,7 @@ def unit_tests_may_run():
 
 def session(build, work=None):
     """One attempt in the build's Host folder; work(session, ...) replaces the building of the project."""
+    owner_away.apply()
     folder = private_dir(private_dir(private_dir(build / 'Host') / 'arrangement') / str(time.time_ns())); before = u._work
     try:
         if work:u._work = work
@@ -36,7 +37,9 @@ def session(build, work=None):
             try:u.one_session(build, 'arrangement', folder.name); break
             except Refuse as e:
                 if str(e) != 'live_lane_busy' or time.monotonic() > end:raise
-                print('live lane busy, once more', flush=True); time.sleep(4)
+                from Scripts.verify.live import exclusive
+                print('live lane busy, once more:', [str(x.get('args'))[:160] for x in exclusive.competing_now().get('value') or []][:3], flush=True)
+                time.sleep(4)
     finally:u._work = before
     return folder
 
@@ -70,21 +73,98 @@ end tell'''
 def restart():
     """Quit Logic, which has no document open, and start it again."""
     from AppKit import NSRunningApplication
-    running = lambda: list(NSRunningApplication.runningApplicationsWithBundleIdentifier_('com.apple.logic10')); old = running()[0].processIdentifier()
+    from Foundation import NSDate, NSRunLoop
+
+    def running():
+        NSRunLoop.currentRunLoop().runUntilDate_(NSDate.dateWithTimeIntervalSinceNow_(.1))
+        return list(NSRunningApplication.runningApplicationsWithBundleIdentifier_('com.apple.logic10'))
+
+    def answered(end, why):
+        # The launch services can have no answer about a running Logic for a moment (LB-230), so an empty list proves nothing.
+        while not (found := running()):require(time.monotonic() < end, why); time.sleep(.5)
+        return found[0]
+
+    def alive(pid):
+        try:os.kill(pid, 0)
+        except ProcessLookupError:return False
+        return True
+
+    old = answered(time.monotonic() + 20, 'logic_not_running').processIdentifier()
     subprocess.run(['osascript', '-e', 'tell application "Logic Pro" to quit'], timeout=30, check=True); end = time.monotonic() + 60
-    while running():require(time.monotonic() < end, 'logic_did_not_quit'); time.sleep(1)
+    while alive(old):require(time.monotonic() < end, 'logic_did_not_quit'); time.sleep(1)
     time.sleep(3); subprocess.run(['open', '-a', 'Logic Pro'], timeout=30, check=True); end = time.monotonic() + 90
-    while not (running() and running()[0].isFinishedLaunching()):require(time.monotonic() < end, 'logic_did_not_start'); time.sleep(1)
-    require(running()[0].processIdentifier() != old, 'same_logic'); end = time.monotonic() + 60; clear = 0
+    while not answered(end, 'logic_did_not_start').isFinishedLaunching():require(time.monotonic() < end, 'logic_did_not_start'); time.sleep(1)
+    pid = answered(end, 'logic_did_not_start').processIdentifier(); require(pid != old, 'same_logic'); end = time.monotonic() + 60; clear = 0
     while clear < 4:      # a fresh Logic opens its project chooser after a while: close that window, by its own button, and no other
         require(time.monotonic() < end, 'start_window_stays'); time.sleep(3)
         left = subprocess.run(['osascript', '-e', CHOOSER], capture_output=True, text=True, timeout=30, check=True).stdout.strip(); clear = clear + 1 if left == '0' else 0
+    return answered(time.monotonic() + 20, 'logic_did_not_start')
+
+
+def matrix(build, existing=None):
+    """Capture the control on a separate, closed copy of the exact package that was heard."""
+    from Scripts.score_project import populated
+    from Scripts.score_bounces.revision import score_pair
+    from project_edits import Server, saved_mix
+    normal = again(existing) if existing else u._work
+
+    def work(s, folder, kind, score, path, hashes):
+        s.verify_bounce_mutes = True
+        normal(s, folder, kind, score, path, hashes)
+        package = existing or path
+        root = path.parent
+        primary = (package.parent/'reopened.mid').read_bytes()
+        original = proof.package(package, score, hashes)
+        require(original == read_json(package.parent/'host.json')['final'], 'changed_project')
+        empty = root/'No Notes.logicx'
+        require(not s.own and not s.windows() and not os.path.lexists(empty), 'unsafe_destination')
+        changes = populated.delete_notes(primary)
+        server = Server(os.environ['LPM_SERVER'])
+        try:
+            mix = saved_mix(server, package)
+            result = server('offline_edit', source=str(package), destination=str(empty),
+                            confirmed=True, edits=changes)
+            require(result.get('success') is True, 'note_deletion_failed')
+            populated.check_empty_state(mix, saved_mix(server, empty))
+        finally:
+            server.close()
+        silent = proof.package(empty, score, hashes)
+        require(silent['mediaDigest'] == original['mediaDigest'], 'samples_changed')
+        base = u.project_mutes(score, kind)
+        with u.detached(folder):
+            try:
+                s.activate()
+                populated.reopen(s, empty)
+                require(s.mute_state() == base, 'unexpected_mutes')
+                populated.check_strips(s, read_json(package.parent/'host.json')['savedLevels'])
+                s.set_mutes(dict.fromkeys(s.titles, False))
+                cleared = populated.export(s, 'empty')
+                score_pair(primary, cleared, {l.name: dict(tracks=[l.region]) for l in score.lines})
+                spec = dict(tracks=[dict(id=k, mute=v) for k,v in base.items()],
+                            range=[0, round(score.clock.starts[-1]*44100)])
+                populated.bounce_set(s, root, {'No Notes': spec})
+                require(cleared == populated.export(s, 'empty-after'), 'changed_score')
+                s.set_mutes(base)
+                s.close()
+            finally:
+                if not getattr(s, 'lost_front', False):
+                    if s.own and s.in_project() and s.doc(s.own) == empty:
+                        s.restore_output()
+                        s.close()
+                    if not s.own and not s.windows():
+                        s.revert_policy()
+        require(proof.package(package, score, hashes) == original and
+                proof.package(empty, score, hashes) == silent, 'changed_project')
+    return session(build, work)
 
 
 def against(root, record):
     """How far Logic's files are from the exact Sampler's, in dBFS: rms and largest sample of the difference."""
     out = {}
     for n in renders.every(record['names']):
+        if not (root/(n+'.wav')).is_file():
+            out[n] = 'missing'
+            continue
         x, y = (sf.read(str(p / (n + '.wav')), always_2d=True)[0] for p in (root, record['root'])); m = min(len(x), len(y)); d = x[:m] - y[:m]
         out[n] = [round(20 * float(np.log10(max(v, 1e-12))), 1) for v in (np.sqrt(np.mean(d ** 2)), np.abs(d).max())]
     return out
@@ -110,6 +190,7 @@ def judge(build, edited, out, runs):
     for name, b in (('build', build), ('edited', edited)):
         root = renders.make(b, out / 'Sets'); r = renders.bounced(read_json(root / 'record.json')); r['root'] = root; sets[name] = r
         slack = max(7, 2 * len(r['metre'])); result['failures'] += [name + ':' + f for f in renders.judge(runs[name], r, slack=slack)]; result[name] = against(runs[name], r)
+    result['failures'] += ['again:' + f for f in renders.judge(runs['again'], sets['build'])]
     result['reopened'] = renders.same(runs['build'], runs['again'], sets['build']); result['failures'] += ['reopened:' + n for n in result['reopened']]
     result['edit'], wrong = heard(build, edited, runs['build'], runs['edited']); result['failures'] += wrong; return result
 
@@ -123,13 +204,13 @@ if __name__ == '__main__':
     state = out / 'runs.json'; runs = {k: Path(v) for k, v in read_json(state).items()} if state.exists() else {}
     def keep(k, folder):runs[k] = folder; state.write_text(json.dumps({k: str(v) for k, v in runs.items()})); print(k, 'done', folder, flush=True)
     package = lambda b, r: r / (read_json(b / 'request.json')['project'] + '.logicx')
-    if 'build' not in runs:keep('build', session(build))
-    if 'again' not in runs:restart(); keep('again', session(build, again(package(build, runs['build']))))
-    if 'edited' not in runs:keep('edited', session(edited))
+    if 'build' not in runs:keep('build', matrix(build))
+    if 'again' not in runs:restart(); keep('again', matrix(build, package(build, runs['build'])))
+    if 'edited' not in runs:keep('edited', matrix(edited))
     r = judge(build, edited, out, runs); (out / 'result.json').write_text(json.dumps(r, indent=1)); print(json.dumps(r), flush=True)
     for b in (Path(x).resolve() for x in sys.argv[4:]):
         (b / 'render-set').touch(); root = renders.make(b, out / 'Sets'); q = renders.bounced(read_json(root / 'record.json')); q['root'] = root
-        if b.name not in runs:keep(b.name, session(b))
+        if b.name not in runs:keep(b.name, matrix(b))
         r[b.name] = against(runs[b.name], q); r['failures'] += [b.name + ':' + f for f in renders.judge(runs[b.name], q, slack=max(7, 2 * len(q['metre'])))]
         (out / 'result.json').write_text(json.dumps(r, indent=1)); print(b.name, json.dumps(r[b.name]), flush=True)
     raise SystemExit(bool(r['failures']))

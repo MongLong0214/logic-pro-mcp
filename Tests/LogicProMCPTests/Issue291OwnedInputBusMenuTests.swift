@@ -34,6 +34,41 @@ struct Issue291OwnedInputBusMenuTests {
         f.b.setChildren(f.root,[echo,noInput,input,bus])
         return Prepared(f:f,echo:echo,leaf:leaf,inputLeaf:inputLeaf)
     }
+    @Test(arguments: ["input", "output"], ["once", "twice", "changed", "duplicate", "strip"])
+    func routingViewRedrawnAfterCancel(kind: String, fault: String) async throws {
+        let f = try kind == "input" ? prepare(256).f : Issue291PhysicalStripReferenceTests.Fixture()
+        defer { f.afterCancel = nil; f.removeBundle() }
+        let input = kind == "input"
+        let label = input ? "Bus 256" : "Stereo Output"
+        let help = input ? "Input slot. Choose the channel strip input source." : "Output slot. Choose the channel strip output."
+        let children = f.logic.ax.children(f.strips[0])
+        f.afterCancel = {
+            for n in 0..<(fault == "twice" ? 2 : 1) {
+                let view = f.b.element(291_960 + n)
+                f.b.setButton(view, description: fault == "changed" ? "Bus 9" : label, help: help,
+                    x: 0, y: 150, width: 60, height: 20)
+                f.b.setChildren(view, [])
+                let rows = children.map { CFEqual($0, f.outputs[0]) ? view : $0 }
+                f.b.setChildren(f.strips[0], rows + (fault == "duplicate" ? [f.outputs[0]] : []))
+                if fault == "strip" {
+                    let other = f.b.element(291_967)
+                    f.b.setRole(other, kAXLayoutItemRole as String)
+                    f.b.setChildren(other, rows)
+                    f.b.setChildren(f.mixer, [other, f.strips[1]])
+                }
+            }
+        }
+        let owner = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
+            strip: f.strips[0], document: f.bundle.absoluteString)
+        let result = await AXMixerStripBinding.$current.withValue(owner) {
+            if input { return await AccessibilityChannel.getInputBusObservation(runtime: f.logic, timing: .immediate).result }
+            return await AccessibilityChannel.getOutputVerified(params: [:], runtime: f.logic, timing: .immediate)
+        }
+        let body = try #require(sharedJSONObject(result.message))
+        #expect(f.mutations.contains { $0.1 == kAXCancelAction as String })
+        #expect(body["state"] as? String == (["once", "twice"].contains(fault) ? "A" : "C"))
+    }
+
     private func read(_ p: Prepared, document: String? = nil) async -> ChannelResult {
         let f=p.f
         let binding=AXMixerStripBinding.Binding(window:f.window,mixer:f.mixer,strip:f.strips[0],document:document ?? f.bundle.absoluteString)
@@ -239,7 +274,7 @@ struct Issue291OwnedInputBusMenuTests {
             f.b.setAttribute(knob, kAXHelpAttribute as String, "Send Level knob. Set level.")
             f.b.setAttribute(knob, kAXValueAttribute as String, 0)
             f.b.setChildren(knob, [])
-            f.b.setChildren(f.strips[0], [anchor, group, knob])
+            f.b.setChildren(f.strips[0], [anchor, group, knob, f.b.routingMode(8291100)])
             f.b.setRole(mode, kAXMenuItemRole as String)
             f.b.setAttribute(mode, kAXTitleAttribute as String, "Post Fader")
             f.b.setAttribute(mode, "AXMenuItemMarkChar", "✓")
@@ -696,12 +731,12 @@ struct Issue291OwnedInputBusMenuTests {
         #expect(f.mutations.map(\.1) == [kAXPressAction as String, kAXCancelAction as String])
     }
 
-    @Test("Input fresh fallback settles transient absence of the identical original physical source")
-    func inputFreshFallbackRetriesTransientOriginalSourceAbsence() async throws {
+    @Test("Input fresh fallback settles transient absence of the identical original physical source", arguments: [false, true])
+    func inputFreshFallbackRetriesTransientOriginalSourceAbsence(delayed: Bool) async throws {
         final class Probe: @unchecked Sendable {
             var sourceRetired = false
             var sourceRestored = false
-            var mixerReadsAfterHeldTransport = 0
+            var transportObserved = false
         }
         let p = try prepare(1), f = p.f, probe = Probe()
         defer { try? FileManager.default.removeItem(at: f.bundle) }
@@ -716,22 +751,17 @@ struct Issue291OwnedInputBusMenuTests {
             attributeIsSettable: base.ax.attributeIsSettable, setAttributeValue: base.ax.setAttributeValue,
             children: base.ax.children, performAction: base.ax.performAction, childCount: base.ax.childCount,
             actionNames: base.ax.actionNames, actionNamesResult: base.ax.actionNamesResult,
-            childrenResult: { node in
-                if probe.sourceRestored, CFEqual(node, f.mixer) {
-                    probe.mixerReadsAfterHeldTransport += 1
-                    if probe.mixerReadsAfterHeldTransport == 5 {
-                        return .success([f.strips[1]])
-                    }
-                }
-                return base.ax.childrenResult?(node) ?? .success(base.ax.children(node))
-            },
+            childrenResult: base.ax.childrenResult,
             attributeValueResult: base.ax.attributeValueResult,
             performActionResult: base.ax.performActionResult, elementAtPosition: base.ax.elementAtPosition,
             attributeValuesResult: { node, attributes in
                 if probe.sourceRetired, !probe.sourceRestored,
                    f.mutations.contains(where: { $0.1 == kAXCancelAction as String }) {
-                    probe.sourceRestored = true
-                    f.b.setChildren(f.mixer, f.strips)
+                    probe.transportObserved = true
+                    if !delayed {
+                        probe.sourceRestored = true
+                        f.b.setChildren(f.mixer, f.strips)
+                    }
                 }
                 return .success(attributes.map { attribute in
                     if attribute == kAXChildrenAttribute as String { return base.ax.children(node) as NSArray }
@@ -739,7 +769,14 @@ struct Issue291OwnedInputBusMenuTests {
                 })
             })
         let runtime = AXLogicProElements.Runtime(logicProPID: base.logicProPID, ax: ax,
-            onScreenWindowList: base.onScreenWindowList, focusedApplicationPID: base.focusedApplicationPID)
+            onScreenWindowList: {
+                // Hold the source out through the first census until the retry's popup absence check.
+                if delayed, probe.transportObserved, !probe.sourceRestored {
+                    probe.sourceRestored = true
+                    f.b.setChildren(f.mixer, f.strips)
+                }
+                return base.onScreenWindowList()
+            }, focusedApplicationPID: base.focusedApplicationPID)
         let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
             strip: f.strips[0], document: f.bundle.absoluteString)
         let timing = AccessibilityChannel.OutputAssignmentTiming(
@@ -753,17 +790,17 @@ struct Issue291OwnedInputBusMenuTests {
         let body = try #require(sharedJSONObject(result.message))
         let receipt = try #require(body["input_transport_fallback"] as? [String: Any])
         #expect(probe.sourceRetired && probe.sourceRestored)
-        #expect(probe.mixerReadsAfterHeldTransport >= 5)
+        #expect(probe.transportObserved)
         let heldTransportMatched = try #require(receipt["held_transport_matched"] as? Bool)
         let fallbackAttempted = try #require(receipt["fallback_attempted"] as? Bool)
         let sourcePresent = try #require(receipt["source_present"] as? Bool)
         #expect(heldTransportMatched)
         #expect(fallbackAttempted)
-        #expect(receipt["first_failed_checkpoint"] as? String == "source_present", "\(receipt)")
+        #expect(receipt["first_failed_checkpoint"] as? String == (delayed ? "source_present" : "none"), "\(receipt)")
         #expect(sourcePresent)
         #expect(receipt["fresh_transport"] as? String == "stopped")
         #expect(receipt["exit_reason"] as? String == "accepted")
-        #expect(receipt["attempt_count"] as? Int == 2)
+        #expect(receipt["attempt_count"] as? Int == (delayed ? 2 : 1))
         #expect(body["state"] as? String == "A", "\(body)")
         #expect((body["current_input"] as? [String: Any])?["number"] as? Int == 1)
         #expect(f.mutations.map(\.1) == [kAXPressAction as String, kAXCancelAction as String])
@@ -1130,6 +1167,29 @@ struct Issue291OwnedInputBusMenuTests {
         #expect(!write)
     }
 
+    @Test func inspectRetainsRedrawnInputSlot() async throws {
+        let f = try prepare(256).f
+        defer { f.afterCancel = nil; f.removeBundle() }
+        let view = f.b.element(291_960)
+        f.b.setButton(view, description: "Bus 256", help: "Input slot. Choose the channel strip input source.",
+            x: 0, y: 150, width: 60, height: 20)
+        f.b.setChildren(view, [])
+        let rows = f.logic.ax.children(f.strips[0]).map { CFEqual($0, f.outputs[0]) ? view : $0 }
+        f.afterCancel = { f.b.setChildren(f.strips[0], rows) }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
+        defer { gate.release(claim) }
+        let fresh = try await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true,
+            ownsGate: { gate.stillOwns(claim) })) {
+            try await f.channel().readFreshSessionPopulation(request: .init(domains: [.routing],
+                allowUINavigation: true), fileReader: .unavailable, stoppingWhen: { false })
+        }
+        #expect(fresh.stable)
+        #expect(fresh.checkedInputs.count == 1)
+        let slot = try #require(fresh.strips?.first?.inputSlotBinding)
+        #expect(CFEqual(slot.control, view))
+    }
+
     @Test("Routing inspection publishes only its owned checked bus input", arguments: [1, 256], [false, true])
     func inspectionPublishesCheckedInput(number: Int, navigation: Bool) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
@@ -1307,6 +1367,40 @@ struct Issue291OwnedInputBusMenuTests {
                 expectedProjectEpoch: graph.projectEpoch), against: graph)
             #expect(!write.allowed && !write.writeAttempted)
             #expect(f.mutations.isEmpty)
+        }
+    }
+
+    @Test func checkedFanoutPreservesDistinctReceiversAndFormat() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let f = try prepare().f
+            defer { try? FileManager.default.removeItem(at: f.bundle) }
+            f.b.setAttribute(f.outputs[1], kAXDescriptionAttribute as String, "Bus 256")
+            f.b.setAttribute(f.outputs[1], kAXHelpAttribute as String, "Input slot. Choose the channel strip input source.")
+            let button = f.modes[0]
+            f.b.setAttribute(button, kAXValueAttribute as String, "Mono")
+            let states = try #require(AccessibilityChannel.defaultGetMixerStates(runtime: f.logic, stoppingWhen: { false }).states)
+            let cache = StateCache(), registry = TargetRegistry()
+            await cache.updateProject(.init(name: "Session", filePath: f.bundle.path, source: "fixture"))
+            await cache.updateDocumentState(true)
+            await cache.updateChannelStrips(states)
+            let base = await SessionPopulationObservation.capture(cache: cache, targetRegistry: registry, fileReader: .unavailable)
+            var fresh = SessionPopulationObservation.FreshPopulation(project: base.project, tracks: base.tracks,
+                strips: states, fileTrackCount: nil, beganAt: base.beganAt, endedAt: base.endedAt, stable: true)
+            for state in states {
+                fresh.checkedInputs.append(.init(receiver: try #require(state.physicalBinding), busNumber: 7))
+            }
+            let format = try #require(AccessibilityChannel.RoutingFormat(fresh.checkedInputs[0].receiver, runtime: f.logic.ax))
+            fresh.routingFormats = [format]
+            let capture = inputCapture(base, fresh: fresh)
+            let section = SessionPopulationObservation.routingSection(capture: capture, moved: false)
+            let receivers = section.edges.filter { $0.source == "bus_7" && $0.kind == .inputAssignment }
+            #expect(Set(receivers.map(\.destination)).count == 2)
+            let id = try #require(base.mixerReference(at: 0)).rawValue
+            #expect(section.observations?[id]?.channelFormat == "Mono")
+            #expect(section.graph.busToAuxInput.state == .partial)
+            f.b.setAttribute(button, kAXValueAttribute as String, "Stereo")
+            #expect(!format.stillMatches(runtime: f.logic.ax))
+            #expect(SessionPopulationObservation.routingSection(capture: capture, moved: true).observations == nil)
         }
     }
 

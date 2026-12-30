@@ -141,7 +141,7 @@ final class DoctorReads: @unchecked Sendable {
             let end = now()
             if error == .success { return Reading(outcome: .readable, ms: end - start) }
             guard error == .cannotComplete else { return Reading(outcome: .unknown, ms: end - start) }
-            if end - before >= 1000 { misses += 1 }
+            if Duration.milliseconds(end - before) >= AXHelpers.ReadFailures.slow { misses += 1 }
         }
         return Reading(outcome: misses == 2 ? .silent : .unknown, ms: now() - start)
     }

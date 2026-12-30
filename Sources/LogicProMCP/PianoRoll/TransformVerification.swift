@@ -19,7 +19,21 @@ func verifyTransform(
         return .stateBUnverified(reason: "Post-write region does not match the transform plan")
     }
     let (expectedEpoch, overflow) = plan.boundProjectEpoch.addingReportingOverflow(1)
-    guard !overflow, observedAfter.projectEpoch == expectedEpoch else {
+    // Saving a scalar edit keeps the open document epoch. Only the live
+    // submitter holds a pre-write commitment for this exact operation.
+    let committed: Bool
+    if case let .transform(proof) = expected {
+        guard proof.edit.plan.beforeFingerprint == plan.beforeFingerprint,
+              proof.edit.plan.transform == plan.transform,
+              proof.edit.plan.selectedOccurrenceIndices == plan.selectedOccurrenceIndices,
+              proof.edit.expected == plan.predictedAfter,
+              observedAfter.ppq == plan.beforeSnapshot.ppq,
+              observedAfter.projectEpoch == plan.boundProjectEpoch else {
+            return .stateBUnverified(reason: "Transform commitment or document changed")
+        }
+        committed = true
+    } else { committed = false }
+    guard committed || (!overflow && observedAfter.projectEpoch == expectedEpoch) else {
         return .stateBUnverified(reason: "Post-write project epoch transition is not verified")
     }
     guard let independent = expected.independentPayload else {
@@ -56,6 +70,7 @@ func verifyTransform(
     }
     let wanted = comparisonNotes(normalized, ppq: observedAfter.ppq)
     guard actual != wanted else {
+        if committed { return .stateA }
         return .stateBUnverified(
             reason: "R1 grants no positive match; independent positive verification is R2 live-ingestion"
         )

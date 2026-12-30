@@ -13,9 +13,35 @@ struct PatchBrowserTests {
         let app: AXUIElement, window: AXUIElement, rail: AXUIElement, menuItem: AXUIElement, panel: AXUIElement
         let toggle: AXUIElement, field: AXUIElement, table: AXUIElement, chip: AXUIElement
         var shown = false, menuPresses = 0, selections = 0, replaces = true
+        var previews: [String] = []
+        var switchDuringPreview = false
         var patches = ["Soft Cinematic", "Sub Bass", "Easy"]
         var tracks = ["Drums", "Bass"], selected = 1
+        var onStripRead: ((Logic) -> Void)?
+        var rowReads = 0, confirmations = 0
+        var nameReads = 0
+        var countSamples: [ContinuousClock.Instant] = []
+        var sortMenuAppears: ContinuousClock.Instant?
+        var settingReads = 0
+        var settingReady: ContinuousClock.Instant?
+        var sortedMode: String?
+        var scrollReads = 0
+        var chipRedrawPending = false
+        var sortWrites: [String] = []
+        var priorChip = false
+        var secondChip = false
+        var editorClearsAt: ContinuousClock.Instant?
+        var transientCounts: [Int] = []
+        /// A redraw that ends by the clock, however slowly the machine samples it.
+        var redraw: (count: Int, until: ContinuousClock.Instant)?
+        var rejectConfirm = false
         var onSearch: ((Logic) -> Void)?
+        /// 13.0.1 keeps the replace switch per category: a press on one of these shows its own value.
+        var categories: [(box: AXUIElement, replaces: Bool)] = []
+        /// It also builds the More button anew; the one before answers nothing.
+        var more: (live: AXUIElement, spare: AXUIElement)?
+        var onResultsRead: ((Logic) -> Void)?
+        var onRemove: ((Logic) -> Void)?
         var loads = true, userNamed = false, menuWasOpened = false, strip = ["Studio Grand", "EQ"]
 
         init() {
@@ -40,7 +66,28 @@ struct PatchBrowserTests {
             b.setAttribute(toggle, kAXValueAttribute, NSNumber(value: replaces ? 1 : 0))
             if menuWasOpened { b.setAttribute(menuItem, kAXTitleAttribute, (shown ? AXLocalePolicy.hideBrowserMenuItem : AXLocalePolicy.showBrowserMenuItem).canonical) }
             b.setChildren(window, shown ? [rail, panel] : [rail])
-            b.setChildren(panel, [toggle, field] + (filter == nil ? [] : [chip]) + [table])
+            let userChip = b.element(13), clear = b.element(14)
+            b.setAttribute(userChip, kAXRoleAttribute, kAXButtonRole)
+            b.setAttribute(userChip, kAXDescriptionAttribute, "Vintage")
+            b.setAttribute(clear, kAXRoleAttribute, kAXButtonRole)
+            b.setAttribute(clear, kAXIdentifierAttribute, PatchBrowser.clearFiltersIdentifier)
+            let prior = priorChip ? [userChip, clear] : []
+            b.setChildren(panel, [toggle, field] + prior + (filter == nil ? [] : [chip]) + [table])
+            if sortedMode == "chipRedraw" || sortedMode == "concurrentSearch" || sortedMode == "twoChips" {
+                let cancel = b.element(15)
+                b.setAttribute(cancel, kAXRoleAttribute, kAXButtonRole)
+                b.setAttribute(cancel, kAXDescriptionAttribute, AXLocalePolicy.patchBrowserCancel.canonical)
+                var filters = priorChip ? prior + [cancel] : []
+                if secondChip {
+                    let second = b.element(16), remove = b.element(17)
+                    b.setAttribute(second, kAXRoleAttribute, kAXButtonRole)
+                    b.setAttribute(second, kAXDescriptionAttribute, "Keys")
+                    b.setAttribute(remove, kAXRoleAttribute, kAXButtonRole)
+                    b.setAttribute(remove, kAXDescriptionAttribute, AXLocalePolicy.patchBrowserCancel.canonical)
+                    filters += [second, remove]
+                }
+                b.setChildren(panel, [toggle, field, b.element(30), b.element(31)] + filters + [table])
+            }
             if let filter { b.setAttribute(chip, kAXDescriptionAttribute, filter) }
             b.setAttribute(table, kAXRowsAttribute, patches.enumerated().map { i, name in
                 let row = b.element(200 + i * 3), cell = b.element(201 + i * 3), text = b.element(202 + i * 3)
@@ -61,24 +108,108 @@ struct PatchBrowserTests {
         var filtered: Bool { AXHelpers.getChildren(panel, runtime: runtime.ax).contains { CFEqual($0, chip) } }
         var fieldText: String? { AXHelpers.getAttribute(field, kAXValueAttribute, runtime: runtime.ax) }
         var runtime: AXLogicProElements.Runtime {
-            b.makeLogicRuntime(appElement: app, setAttributeHandler: { [self] element, attribute, value in
+            b.makeLogicRuntime(appElement: app, attributeValueHandler: { [self] element, key in
+                if key == kAXValueAttribute as String, CFEqual(element, field),
+                   let editorClearsAt, ContinuousClock.now >= editorClearsAt {
+                    self.editorClearsAt = nil
+                    b.setAttribute(field, kAXValueAttribute, "")
+                }
+                if key == kAXRoleAttribute as String, CFEqual(element, b.element(32)),
+                   let sortMenuAppears, ContinuousClock.now < sortMenuAppears { return .some(nil) }
+                if confirmations > 0, key == kAXValueAttribute as String, !CFEqual(element, field),
+                   !CFEqual(element, toggle) { nameReads += 1 }
+                if CFEqual(element, table), key == kAXRowsAttribute as String {
+                    rowReads += 1
+                    if confirmations > 0 { countSamples.append(.now) }
+                    onResultsRead?(self)
+                    if confirmations > 0, let redraw, ContinuousClock.now < redraw.until {
+                        return (0..<redraw.count).map { b.element(200 + 3 * $0) } as NSArray
+                    }
+                    if confirmations > 0, !transientCounts.isEmpty {
+                        let count = transientCounts.removeFirst()
+                        return (0..<count).map { b.element(200 + 3 * $0) } as NSArray
+                    }
+                }
+                return nil
+            }, setAttributeHandler: { [self] element, attribute, value in
                 if attribute == kAXSelectedAttribute as String, let i = patches.indices.first(where: { CFEqual(element, b.element(200 + $0 * 3)) }) {
+                    if !replaces {
+                        previews.append(patches[i])
+                        if switchDuringPreview { selected = 0; drawTracks() }
+                        for j in patches.indices {
+                            b.setAttribute(b.element(200 + j * 3), kAXSelectedAttribute, i == j)
+                        }
+                        return true
+                    }
                     selections += 1
+                    if sortedMode == "slow" { settingReady = ContinuousClock.now + .seconds(2) }
                     if loads { strip[0] = patches[i]; if !userNamed { tracks[selected] = patches[i] }; drawTracks() }
                     return true
                 }
                 b.setAttribute(element, attribute, value); return true
             }, performActionHandler: { [self] element, action in
+                if let pressed = categories.first(where: { CFEqual($0.box, element) }), action == "AXPress" {
+                    for category in categories { b.setAttribute(category.box, kAXValueAttribute, CFEqual(category.box, element) ? 1 : 0) }
+                    replaces = pressed.replaces
+                    b.setAttribute(toggle, kAXValueAttribute, NSNumber(value: replaces ? 1 : 0))
+                    if let pair = more {
+                        more = (pair.spare, pair.live)
+                        b.setChildren(panel, b.makeAXRuntime().children(panel).map { CFEqual($0, pair.live) ? pair.spare : $0 })
+                    }
+                    return true
+                }
+                if let more, CFEqual(element, more.spare) { return false }
+                if CFEqual(element, toggle), action == "AXPress" {
+                    replaces.toggle()
+                    b.setAttribute(toggle, kAXValueAttribute, NSNumber(value: replaces ? 1 : 0))
+                    return true
+                }
+                if sortedMode == "lateMenu", CFEqual(element, b.element(30)), sortMenuAppears == nil {
+                    sortMenuAppears = ContinuousClock.now + .milliseconds(600)
+                }
+                if sortedMode != nil && (CFEqual(element, b.element(35)) || CFEqual(element, b.element(36))) {
+                    for i in [35, 36] {
+                        b.setAttribute(b.element(i), "AXMenuItemMarkChar", CFEqual(element, b.element(i)) ? "✓" : "")
+                    }
+                    if sortedMode == "changedTrack" && sortWrites.isEmpty {
+                        tracks[1] = "Ba\u{301}ss"
+                        drawTracks()
+                    }
+                    if sortedMode == "concurrentSearch" && !sortWrites.isEmpty {
+                        b.setAttribute(field, kAXValueAttribute, "User edit")
+                    }
+                    sortWrites.append(CFEqual(element, b.element(35)) ? "Relevance" : "Name")
+                }
                 if CFEqual(element, menuItem) { menuPresses += 1; shown.toggle(); draw(filter: nil) }
-                if CFEqual(element, field), action == "AXConfirm" { let text = fieldText; b.setAttribute(field, kAXValueAttribute, ""); draw(filter: text); onSearch?(self) }
-                if CFEqual(element, chip) { draw(filter: nil) }
+                if CFEqual(element, field), action == "AXConfirm", rejectConfirm { return false }
+                if CFEqual(element, field), action == "AXConfirm" { confirmations += 1; rowReads = 0; let text = fieldText; b.setAttribute(field, kAXValueAttribute, ""); draw(filter: text); onSearch?(self) }
+                if CFEqual(element, chip) { onRemove?(self); draw(filter: nil) }
+                if CFEqual(element, b.element(16)) { secondChip = false; draw(filter: nil) }
+                if CFEqual(element, b.element(13)) { priorChip = false; draw(filter: nil) }
                 return true
             })
         }
         func load(_ path: String = "Bass/Sub Bass", index: Int = 1, name: String = "Bass", disk: [String] = ["Bass/Sub Bass"], instrument: Bool? = true) async -> [String: Any] {
             let result = await AccessibilityChannel.setTrackInstrument(
                 params: ["index": String(index), "path": path, "name": name], library: { PatchBrowserTests.library(disk) },
-                runtime: runtime, instrument: { _ in instrument }, stripButtons: { [self] in $0 == tracks[selected] ? strip : nil }, seconds: 0.1)
+                runtime: runtime, instrument: { _ in instrument }, ranges: PatchBrowser.Rows(count: { _ in
+                    // AXConfirm exposes the chip before its results clear the editor.
+                    if self.chipRedrawPending {
+                        self.chipRedrawPending = false
+                        self.b.setAttribute(self.field, kAXValueAttribute, "")
+                    }
+                    return self.patches.count
+                }, row: { _, i in self.b.element(200 + i * 3) }),
+                readSetting: { name in
+                    if self.selections == 0 { self.onStripRead?(self) }
+                    guard name == self.tracks[self.selected] else { return nil }
+                    self.settingReads += 1
+                    if self.sortedMode == "changedSetting", self.settingReads > 1 { return "Other" }
+                    if self.sortedMode == "noSetting" || self.sortedMode == "mixerOnly" { return nil }
+                    if self.sortedMode == "wrongSetting" { return "Studio Grand" }
+                    if let ready = self.settingReady, ContinuousClock.now < ready { return "Studio Grand" }
+                    return self.strip.first
+                }, readMixerSetting: { _ in self.sortedMode == "mixerOnly" ? self.strip.first : nil }, seconds: sortedMode == "slow" ? 3 : 0.1, rebuild: 0.1)
             return sharedJSONObject(result.message) ?? [:]
         }
     }
@@ -246,6 +377,350 @@ struct PatchBrowserTests {
         #expect(inBrowser.selections == 0 && !inBrowser.shown)
     }
 
+    @Test(arguments: ["unfiltered", "chip and text", "just removed"])
+    func loadThroughTransientBrowserResults(_ state: String) async throws {
+        let logic = Logic()
+        logic.shown = true
+        logic.userNamed = true
+        logic.patches = ["Other", "Vintage Upright"]
+        if state != "chip and text" {
+            logic.patches += (0..<1_000).map { "Other \($0)" }
+        }
+        logic.priorChip = state != "unfiltered"
+        logic.draw(filter: nil)
+        if state == "just removed" {
+            #expect(AXHelpers.performAction(logic.b.element(13), kAXPressAction as String, runtime: logic.runtime.ax))
+        }
+        let typed = state == "chip and text" ? "warm pad" : ""
+        logic.b.setAttribute(logic.field, kAXValueAttribute, typed)
+        // A short intermediate list can persist across several polls.
+        logic.transientCounts = state == "unfiltered" ? [] : [0, 1, 1, 1, 1, 0]
+        let path = "Acoustic Piano/Vintage Upright"
+        let result = await logic.load(path, disk: [path])
+        #expect(result["state"] as? String == "A")
+        #expect(logic.confirmations == 1 && logic.selections == 1)
+        #expect(result["verify_source"] as? String == "channel_strip_setting")
+        #expect(logic.strip.first == "Vintage Upright" && logic.tracks == ["Drums", "Bass"])
+        let browser = try #require(PatchBrowser(in: logic.window, runtime: logic.runtime.ax))
+        #expect(browser.filterButtons("Vintage").count == (state == "chip and text" ? 1 : 0))
+        #expect(browser.searchText == typed && !logic.filtered)
+    }
+
+    @Test(arguments: [true, false], [3, 4])
+    func originalHitDisappearsWhenTheFilterTakesEffect(_ reappears: Bool, redraw: Int) async {
+        let logic = Logic()
+        logic.shown = true
+        logic.userNamed = true
+        logic.strip[0] = "Vintage Upright"
+        let original = (0..<120).map { $0 == 9 ? "Studio Grand" : "Other \($0)" }
+        logic.patches = original
+        logic.draw(filter: nil)
+        logic.onResultsRead = { model in
+            if model.confirmations == 1 && model.rowReads == redraw {
+                model.onResultsRead = nil
+                model.patches = Array(original.prefix(101))
+                model.patches[9] = "Rim 1 - Doing Science"
+                model.draw(filter: "Studio Grand")
+            }
+        }
+        logic.onRemove = { model in
+            model.patches = original
+            if !reappears { model.patches[9] = "Other" }
+        }
+        let path = "Acoustic Piano/Studio Grand"
+        let answer = await logic.load(path, disk: [path])
+        #expect(answer["state"] as? String == (reappears ? "A" : "C"))
+        #expect(logic.selections == (reappears ? 1 : 0))
+        #expect(logic.strip.first == (reappears ? "Studio Grand" : "Vintage Upright"))
+        #expect(logic.confirmations == 1 && !logic.filtered)
+    }
+
+    @Test func unavailableSortFallsBackToExactSearchOnTheSameTrack() async throws {
+        let logic = Logic()
+        logic.shown = true
+        logic.userNamed = true
+        logic.patches = ["Other", "Punchy Bottom"]
+        logic.draw(filter: nil)
+        let b = logic.b
+        let more = b.element(30), instruments = b.element(31)
+        b.setAttribute(more, kAXRoleAttribute, "AXButton")
+        b.setAttribute(more, kAXDescriptionAttribute, AXLocalePolicy.patchBrowserMore.canonical)
+        b.setAttribute(instruments, kAXRoleAttribute, "AXCheckBox")
+        b.setAttribute(instruments, kAXDescriptionAttribute, AXLocalePolicy.patchBrowserInstruments.canonical)
+        b.setAttribute(instruments, kAXValueAttribute, 1)
+        b.setChildren(logic.panel, [logic.toggle, logic.field, more, instruments, logic.table])
+        b.setAttribute(logic.field, kAXValueAttribute, "pending")
+        let path = "Bass/Punchy Bottom"
+        let answer = await logic.load(path, disk: [path])
+        #expect(answer["state"] as? String == "A")
+        #expect(answer["lookup_method"] as? String == "browser_search")
+        let unavailable = try #require(answer["sort_unavailable"] as? Bool)
+        #expect(unavailable)
+        #expect(logic.confirmations == 1 && logic.selections == 1)
+        #expect(logic.strip.first == "Punchy Bottom")
+        #expect(logic.fieldText == "pending" && !logic.filtered && logic.shown)
+    }
+
+    @Test(arguments: ["ordinary", "allCategory", "instrumentsOff", "unreadScroll", "twoChips", "chipRedraw", "concurrentSearch", "retained", "mixerOnly", "noSetting", "wrongSetting", "slow", "duplicate", "descending", "windowMenu", "lateMenu", "duplicateMenu", "changedTrack", "changedSetting"])
+    func sortedBrowserUsesRangesAndAccountsForEveryLoad(_ mode: String) async throws {
+        let logic = Logic()
+        logic.shown = true
+        logic.userNamed = !["noSetting", "wrongSetting", "mixerOnly"].contains(mode)
+        logic.patches = ["", "7th Player", "8-Bit Grit", "Studio Grand", "Sub Bass", "Warm Pad", ""]
+        if mode == "changedTrack" { logic.tracks[1] = "Báss" }
+        if mode == "descending" { logic.patches.reverse() }
+        if mode == "duplicate" { logic.patches[5] = "Sub Bass" }
+        logic.draw(filter: nil)
+        let b = logic.b
+        func e(_ n: Int) -> AXUIElement { b.element(n) }
+        b.setAttribute(e(mode == "descending" ? 206 : 212), kAXSelectedAttribute, mode == "retained")
+        b.setAttribute(logic.field, kAXValueAttribute, "pending")
+        b.setAttribute(e(30), kAXRoleAttribute, "AXButton")
+        b.setAttribute(e(30), kAXDescriptionAttribute, "More")
+        b.setAttribute(e(31), kAXRoleAttribute, "AXCheckBox")
+        b.setAttribute(e(31), kAXDescriptionAttribute, "Instruments")
+        b.setAttribute(e(31), kAXValueAttribute, 1)
+        b.setChildren(logic.panel, [logic.toggle, logic.field, e(30), e(31), logic.table])
+        if mode == "windowMenu" || mode == "lateMenu" {
+            b.setChildren(logic.window, b.makeAXRuntime().children(logic.window) + [e(32)])
+            if mode == "windowMenu" {
+                b.setAttribute(e(30), kAXDescriptionAttribute, "추가")
+                b.setAttribute(e(31), kAXDescriptionAttribute, "악기")
+            }
+        } else {
+            b.setChildren(logic.app, [e(32)])
+        }
+        b.setAttribute(e(32), kAXRoleAttribute, "AXMenu")
+        b.setAttribute(e(34), kAXRoleAttribute, "AXMenu")
+        for id in [33, 35, 36, 39, 40] {
+            b.setAttribute(e(id), kAXRoleAttribute, "AXMenuItem")
+            b.setAttribute(e(id), kAXEnabledAttribute, true)
+        }
+        b.setChildren(e(32), [e(33)])
+        let korean = mode == "windowMenu" || mode == "ascendingKO"
+        b.setAttribute(e(33), kAXTitleAttribute, korean ? "정렬 기준" : "Sort By")
+        b.setChildren(e(33), [e(34)])
+        b.setChildren(e(34), [e(35), e(36)])
+        b.setAttribute(e(35), kAXTitleAttribute, korean ? "관련도" : "Relevance")
+        b.setAttribute(e(36), kAXTitleAttribute, korean ? "이름" : "Name")
+        if mode == "descending" || mode == "ascendingKO" {
+            b.setChildren(e(34), [e(35), e(36), e(39)])
+            b.setAttribute(e(39), kAXTitleAttribute, mode == "ascendingKO" ? "오름차순" : "Descending")
+            b.setAttribute(e(39), "AXMenuItemMarkChar", "✓")
+            b.setAttribute(e(36), "AXMenuItemMarkChar", "✓")
+        } else {
+            b.setAttribute(e(35), "AXMenuItemMarkChar", "✓")
+        }
+        if mode == "duplicateMenu" {
+            b.setAttribute(e(40), kAXTitleAttribute, AXLocalePolicy.patchBrowserName.canonical)
+            b.setChildren(e(34), [e(35), e(36), e(40)])
+        }
+        b.setAttribute(logic.table, kAXParentAttribute, e(37))
+        b.setAttribute(e(37), "AXVerticalScrollBar", e(38))
+        if mode != "unreadScroll" { b.setAttribute(e(38), kAXValueAttribute, 0.3) }
+        logic.sortedMode = mode
+        if mode == "allCategory" || mode == "instrumentsOff" {
+            b.setAttribute(e(31), kAXValueAttribute, 0)
+            b.setAttribute(e(45), kAXRoleAttribute, "AXCheckBox")
+            b.setAttribute(e(45), kAXDescriptionAttribute, "All")
+            b.setAttribute(e(45), kAXValueAttribute, 1)
+            b.setChildren(logic.panel, [logic.toggle, logic.field, e(30), e(45), e(31), logic.table])
+            logic.categories = [(e(45), mode == "instrumentsOff"), (e(31), mode == "allCategory")]
+            b.setAttribute(e(46), kAXRoleAttribute, "AXButton")
+            b.setAttribute(e(46), kAXDescriptionAttribute, "More")
+            logic.more = (e(30), e(46))
+            logic.replaces = mode == "instrumentsOff"
+            b.setAttribute(logic.toggle, kAXValueAttribute, NSNumber(value: logic.replaces ? 1 : 0))
+        }
+        if mode == "twoChips" {
+            logic.priorChip = true
+            logic.secondChip = true
+            logic.draw(filter: nil)
+            logic.onSearch = { model in
+                let label = model.b.attributeValue(model.chip, kAXDescriptionAttribute as String) as? String
+                if label == "Vintage" {
+                    model.priorChip = true
+                    model.b.setAttribute(model.field, kAXValueAttribute, "Vintage")
+                    model.editorClearsAt = .now + .milliseconds(80)
+                } else if label == "Keys" { model.secondChip = true }
+                model.draw(filter: nil)
+            }
+        }
+        if mode == "chipRedraw" || mode == "concurrentSearch" {
+            logic.priorChip = true
+            logic.draw(filter: nil)
+            logic.onSearch = { model in
+                model.priorChip = model.b.attributeValue(model.chip, kAXDescriptionAttribute as String) as? String == "Vintage"
+                model.draw(filter: nil)
+                model.chipRedrawPending = true
+            }
+        }
+        let path = "Bass/Sub Bass"
+        let answer = await logic.load(path, name: logic.tracks[1], disk: [path, "Piano/Studio Grand"])
+        if mode == "concurrentSearch" {
+            #expect(logic.fieldText == "User edit" && logic.confirmations == 0)
+            let restored = try #require(answer["browser_restored"] as? Bool)
+            #expect(!restored)
+            let failed = try #require(answer["browser_unrestored"] as? [String])
+            #expect(failed.contains("text") && failed.contains("chips"))
+            #expect(answer["state"] as? String == "A" && logic.strip.first == "Sub Bass")
+            return
+        }
+        if mode == "twoChips" {
+            #expect(logic.confirmations == 2 && logic.priorChip && logic.secondChip)
+        } else if mode == "chipRedraw" {
+            #expect(logic.confirmations == 1 && logic.priorChip)
+            #expect(!logic.chipRedrawPending)
+        } else {
+            #expect(logic.confirmations == 0)
+        }
+        #expect(logic.rowReads == 0)
+        #expect(answer["lookup_method"] as? String == "sorted_name")
+        #expect(logic.fieldText == "pending")
+        if mode == "duplicateMenu" {
+            #expect(answer["state"] as? String == "C")
+            #expect(logic.sortWrites.isEmpty && logic.selections == 0)
+            return
+        }
+        let restored = try #require(answer["browser_restored"] as? Bool)
+        if mode == "unreadScroll" {
+            let unread = try #require(answer["scroll_unreadable"] as? Bool)
+            #expect(unread && !restored)
+            #expect(answer["browser_unrestored"] as? [String] == ["scroll_unreadable"])
+        } else {
+            #expect(restored, "\(answer["browser_unrestored"] ?? "")")
+            if mode == "chipRedraw" { #expect(answer["scroll_unreadable"] == nil) }
+        }
+        #expect(logic.sortWrites == (mode == "descending" ? [] : ["Name", "Relevance"]))
+        if !logic.categories.isEmpty {
+            #expect(b.attributeValue(e(45), kAXValueAttribute as String) as? Int == 1)
+            #expect(mode == "instrumentsOff" ? logic.replaces : !logic.replaces)
+        }
+        switch mode {
+        case "instrumentsOff":
+            #expect(answer["error"] as? String == "unsupported_state")
+            #expect(logic.selections == 0)
+        case "noSetting", "wrongSetting":
+            #expect(logic.tracks[1] == "Sub Bass")
+            #expect(answer["state"] as? String == "B")
+            #expect(answer["verify_source"] == nil)
+            if mode == "noSetting" { _ = try #require(answer["setting_unread"] as? String) }
+        case "duplicate", "changedTrack", "changedSetting":
+            #expect(answer["state"] as? String == "C")
+            #expect(logic.selections == 0)
+        case "retained":
+            #expect(answer["state"] as? String == "A")
+            let retained = try #require(answer["row_already_selected"] as? Bool)
+            #expect(retained && logic.replaces && logic.previews == ["Studio Grand"])
+            #expect(logic.selections == 1 && logic.strip[0] == "Sub Bass")
+            #expect(answer["verify_source"] as? String == "channel_strip_setting")
+        default:
+            #expect(answer["state"] as? String == "A")
+            #expect(logic.selections == 1)
+            #expect(logic.strip[0] == "Sub Bass")
+            #expect(answer["verify_source"] as? String == "channel_strip_setting")
+        }
+    }
+
+    @Test func restoredRowsHaveTimeForTheDuplicateCheckAfterTwoRedraws() async {
+        // Real time decides here. A CI machine that stood still during one of the redraws gets three tries.
+        for attempt in 1...3 {
+            let logic = Logic()
+            logic.shown = true
+            logic.userNamed = true
+            logic.strip[0] = "Vintage Upright"
+            let original = (0..<120).map { $0 == 9 ? "Studio Grand" : "Other \($0)" }
+            logic.patches = original
+            logic.draw(filter: nil)
+            // Each redraw ends within its own limit (1.5 s, then 3 s), but together
+            // they exhaust the old shared 2.5 s limit.
+            logic.onSearch = { model in
+                model.patches = Array(original.suffix(101))
+                model.draw(filter: "Studio Grand")
+                model.redraw = (original.count, .now + .milliseconds(900))
+            }
+            logic.onRemove = { model in
+                model.patches = original
+                model.redraw = (101, .now + .milliseconds(1700))
+            }
+            let path = "Acoustic Piano/Studio Grand"
+            let result = await logic.load(path, disk: [path])
+            guard result["state"] as? String == "A" || attempt == 3 else { continue }
+            #expect(result["state"] as? String == "A")
+            #expect(logic.strip.first == "Studio Grand")
+            #expect(logic.confirmations == 1 && logic.selections == 1 && !logic.filtered)
+            return
+        }
+    }
+
+    @Test func waitsForNewCountAndBisectsTheNameColumn() async {
+        let logic = Logic()
+        let column = logic.b.element(16)
+        logic.b.setAttribute(logic.table, kAXColumnsAttribute, [column])
+        logic.b.setAttribute(column, kAXTitleAttribute, "Name")
+        logic.b.setAttribute(column, kAXSortDirectionAttribute, kAXAscendingSortDirectionValue)
+        logic.onResultsRead = { model in
+            if model.confirmations == 1 && model.rowReads == 3 {
+                #expect(model.nameReads == 0)
+                model.patches = (0..<1001).map { "Other \($0)" } + ["Sub Bass"]
+                model.draw(filter: "Sub Bass")
+            }
+        }
+        let result = await logic.load()
+        #expect(result["state"] as? String == "A")
+        #expect(logic.selections == 1 && logic.nameReads < 25)
+        if logic.countSamples.count >= 4 {
+            #expect(logic.countSamples[2].duration(to: logic.countSamples[3]) >= .milliseconds(100))
+        } else { Issue.record("Missing changed-count confirmation") }
+    }
+
+    @Test func localSearchLimitReportsTheTableAndWorkDone() async {
+        let logic = Logic()
+        logic.onSearch = { $0.patches = []; $0.draw(filter: "Sub Bass") }
+        let result = await logic.load()
+        #expect(result["error"] as? String == "search_limit_reached")
+        #expect(result["rows"] as? Int == 0 && result["scanned"] as? Int == 0)
+        #expect(logic.selections == 0 && !logic.filtered)
+    }
+
+    @Test func stableFilteredTableMayHaveMoreThanAThousandRows() async {
+        let logic = Logic()
+        logic.patches += (0..<999).map { "Other \($0)" }
+        let result = await logic.load()
+        #expect(result["state"] as? String == "A")
+        #expect(logic.selections == 1 && logic.strip.first == "Sub Bass")
+        #expect(logic.confirmations == 1 && !logic.filtered && !logic.shown)
+    }
+
+    @Test(arguments: [1, 2])
+    func rebuiltListIsSearchedAgainOnlyOnceBeforeSelection(_ rebuilds: Int) async {
+        let logic = Logic()
+        logic.onStripRead = { model in
+            #expect(model.rowReads >= 2)
+            if model.patches.count == 3 || rebuilds == 2 {
+                model.patches.insert("New", at: 0)
+                model.draw(filter: "Sub Bass")
+            }
+        }
+        let result = await logic.load()
+        #expect(logic.confirmations == 1)
+        #expect(logic.selections == (rebuilds == 1 ? 1 : 0))
+        #expect(result["state"] as? String == (rebuilds == 1 ? "A" : "C"))
+        #expect(!logic.filtered && !logic.shown)
+    }
+
+    @Test func sameCountWithAReusedRowNeedsAFreshName() async {
+        let logic = Logic()
+        logic.onStripRead = { model in
+            model.onStripRead = nil
+            model.patches.swapAt(0, 1)
+            model.draw(filter: "Sub Bass")
+        }
+        let result = await logic.load()
+        #expect(result["state"] as? String == "A")
+        #expect(logic.selections == 1 && logic.strip.first == "Sub Bass")
+    }
+
     /// Measured: 'Kick - Neo Soul' stood at row 471 of its own search.
     @Test func anExactNameFarDownTheHitsIsFound() async {
         let logic = Logic(); logic.patches = (0..<150).map { "Other \($0)" } + ["Sub Bass"]
@@ -279,6 +754,25 @@ struct PatchBrowserTests {
         #expect(logic.selections == 0 && logic.tracks == ["Drums", "Bass"] && !logic.shown)
     }
 
+    @Test func targetSwitchDuringSettingReadStopsFallback() async {
+        let logic = Logic()
+        logic.onStripRead = { model in model.selected = 0; model.drawTracks() }
+        let result = await logic.load()
+        #expect(result["state"] as? String == "C")
+        #expect(logic.selections == 0 && logic.strip.first == "Studio Grand")
+    }
+
+    @Test func failedConfirmRestoresPendingSearch() async {
+        let logic = Logic()
+        logic.shown = true
+        logic.draw(filter: nil)
+        logic.b.setAttribute(logic.field, kAXValueAttribute, "pending")
+        logic.rejectConfirm = true
+        let result = await logic.load()
+        #expect(result["state"] as? String == "C")
+        #expect(logic.fieldText == "pending" && logic.selections == 0)
+    }
+
     @Test func anotherTrackSelectedOrRenamedIsRefusedBeforeTheBrowserOpens() async {
         let logic = Logic(); logic.selected = 0; logic.drawTracks()
         #expect(await logic.load()["error"] as? String == "selection_not_exclusive")
@@ -287,13 +781,31 @@ struct PatchBrowserTests {
         #expect(logic.menuPresses == 0 && renamed.menuPresses == 0)
     }
 
+    @Test func targetChangeDuringPreviewRestoresReplaceWithoutLoading() async {
+        let logic = Logic()
+        logic.patches[0] = "Studio Grand"
+        logic.switchDuringPreview = true
+        logic.b.setAttribute(logic.b.element(203), kAXSelectedAttribute, true)
+        let result = await logic.load()
+        #expect(result["state"] as? String == "C")
+        #expect(logic.previews == ["Studio Grand"] && logic.replaces)
+        #expect(logic.selected == 0 && logic.selections == 0 && logic.strip.first == "Studio Grand")
+    }
+
     @Test(arguments: [true, false])
     func retainedBrowserRowDoesNotProveATrackLoad(_ samePatch: Bool) async {
         let logic = Logic()
+        logic.patches[0] = "Studio Grand"
         if samePatch { logic.strip[0] = "Sub Bass" }
         logic.b.setAttribute(logic.b.element(203), kAXSelectedAttribute, true)
         let before = logic.strip
         let answer = await logic.load()
+        if !samePatch {
+            #expect(answer["state"] as? String == "A")
+            #expect(logic.replaces && logic.previews == ["Studio Grand"])
+            #expect(logic.selections == 1 && logic.strip.first == "Sub Bass")
+            return
+        }
         #expect(answer["state"] as? String == "C")
         do {
             let held = answer["row_already_selected"] as? Bool == true
@@ -343,6 +855,15 @@ struct PatchBrowserTests {
         let answer = await logic.load(name: name)
         #expect(answer["state"] as? String == "A" && answer["verify_source"] as? String == "channel_strip_setting")
         #expect(answer["observed_track_name"] as? String == name && answer["observed_patch_name"] as? String == "Sub Bass")
+    }
+
+    @Test(arguments: ["noSetting", "wrongSetting"])
+    func searchCannotCertifyByTrackNameAlone(_ mode: String) async {
+        let logic = Logic()
+        logic.sortedMode = mode
+        let answer = await logic.load()
+        #expect(logic.tracks[1] == "Sub Bass")
+        #expect(answer["state"] as? String == "B")
     }
 
     /// Nothing on the track changes when the patch was there before, so nothing proves a load.

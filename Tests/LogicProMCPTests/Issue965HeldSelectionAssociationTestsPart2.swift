@@ -5,6 +5,62 @@ import Testing
 @testable import LogicProMCP
 
 extension Issue965HeldSelectionAssociationTests {
+    @Test("Bus repair reads peer children once per deciding strip extraction")
+    func busRepairBatchesPeerReadsAtBothPresses() async throws {
+        final class Counts: @unchecked Sendable {
+            var batches = [0, 0]
+            var menusBeforePress = 0
+            var repeated = 0
+        }
+        let f = try Fixture(fourTracks: true)
+        defer { f.removeBundle() }
+        let counts = Counts()
+        f.useBulkReads = true
+        f.routingChildrenRead = { [weak f] element in
+            guard let f, ApprovedSessionRepair.outputLeafPermission != nil,
+                  CFEqual(element, f.strips[0]), f.routingDestinationPresses < 2 else { return }
+            // The scalar census visits the strip first. All later classifiers
+            // within the same extraction must use that same children result.
+            if f.activeBulkAttributes?.contains(kAXValueAttribute as String) == true {
+                counts.batches[f.routingDestinationPresses] += 1
+                if f.routingDestinationPresses == 0 { counts.menusBeforePress = f.inputMenuPresses }
+            } else if AXHelpers.StripHelpSamples.current != nil {
+                counts.repeated += 1
+            }
+        }
+        try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_arrival_physical_cancel", fixture: f)
+        #expect(f.routingDestinationPresses == 2)
+        // Two inspection menus, source and receiver Inputs, checked Output, writer.
+        #expect(counts.menusBeforePress == 6)
+        #expect(counts.batches == [1, 1])
+        #expect(counts.repeated == 0)
+    }
+
+    @Test("A peer value changed in the destination popup invalidates the earlier batched sample")
+    func busRepairResamplesChangedPeerBeforePress() async throws {
+        final class Samples: @unchecked Sendable {
+            var beforePopup = false
+            var afterChange = false
+        }
+        let f = try Fixture()
+        defer { f.removeBundle() }
+        let samples = Samples()
+        f.useBulkReads = true
+        f.routingChildrenRead = { [weak f] element in
+            guard let f, CFEqual(element, f.strips[0]), f.inputMenuPresses > 1,
+                  f.activeBulkAttributes?.contains(kAXValueAttribute as String) == true else { return }
+            if !f.routingLateScopeInjected { samples.beforePopup = true }
+            if f.routingLateScopeInjected, ApprovedSessionRepair.outputLeafPermission != nil {
+                samples.afterChange = true
+            }
+        }
+        try await assertCanonicalPhysicalOutput(mode: "bus_departure_execute_arrival_late_peer", fixture: f)
+        #expect(samples.beforePopup)
+        #expect(f.routingLateScopeInjected)
+        #expect(samples.afterChange)
+        #expect(f.routingDestinationPresses == 0)
+    }
+
     @Test("A later restored document cannot authenticate already-sampled foreign or unknown Track footprint rows",
           arguments: ["foreign", "missing", "malformed"])
     func sampledTrackFootprintOwnershipCannotDisappearIntoJSON(fault: String) async throws {
@@ -12,7 +68,7 @@ extension Issue965HeldSelectionAssociationTests {
         calibration.measuringFootprintReads = true
         try await assertCanonicalPhysicalOutput(mode: "coupled_menu_overlay", fixture: calibration)
         let firstDocument = try #require(calibration.footprintReads.values.filter {
-            $0.names.count == calibration.strips.count && $0.help > 0 && $0.record > 0
+            $0.names.count == calibration.strips.count && $0.help > 0
         }.compactMap(\.firstDocument).min())
         let f = try Fixture()
         f.measuringFootprintReads = true
@@ -184,6 +240,10 @@ extension Issue965HeldSelectionAssociationTests {
         }
     }
 
+    @Test func approvedAuxAllocationIsOneConditionalOutputAndRejectsOccupiedBus() async throws {
+        try await assertCanonicalPhysicalOutput(mode: "bus_departure_arrival_aux")
+    }
+
     func assertCanonicalPhysicalOutput(mode requestedMode: String, fixture: Fixture? = nil,
                                                foreignFocusAfterNameEditorOpen: Int? = nil,
                                                refusingSampledTrackOwnership: Bool = false,
@@ -209,7 +269,8 @@ extension Issue965HeldSelectionAssociationTests {
                                             lateCheckedOutputChange: Bool,
                                             lateUnreadablePeerRouting: Bool) async throws {
         let terminalCustodyDiagnostic = requestedMode == "terminal_late_project"
-        let normalizedMode = terminalCustodyDiagnostic ? "forward" : requestedMode
+        let allocation = requestedMode == "bus_departure_arrival_aux"
+        let normalizedMode = allocation ? "bus_departure_arrival" : terminalCustodyDiagnostic ? "forward" : requestedMode
         let survivingSource = normalizedMode.hasPrefix("surviving_")
         let profile = survivingSource ? String(normalizedMode.dropFirst("surviving_".count)) : normalizedMode
         let busDeparture = profile.hasPrefix("bus_departure_")
@@ -1176,6 +1237,7 @@ extension Issue965HeldSelectionAssociationTests {
                        CFEqual(element, physical) || CFEqual(element, stereo) || (executingBusDeparture && CFEqual(element, busTwo))
                         || (busReplacement && CFEqual(element, f.builder.element(1_973_318))),
                        let index = f.routingOpenedOutputIndex {
+                        if f.routingDestinationPresses == 0 { f.routingMenusAtFirstWrite = f.inputMenuPresses }
                         f.routingDestinationPresses += 1
                         if mode != "ack_only" {
                             f.builder.setAttribute(outputs[index], kAXDescriptionAttribute as String,
@@ -1243,7 +1305,7 @@ extension Issue965HeldSelectionAssociationTests {
                     let volume = try #require(AXLogicProElements.findVolumeFader(in: f.strips[index], runtime: f.logic().ax, requireUnique: true))
                     #expect(row.levelDB == AXValueExtractors.levelDB(of: volume, runtime: f.logic().ax))
                     if mode == "absent_pan", index == 0 {
-                        #expect(row.pan == 0)
+                        #expect(row.pan == nil)
                     } else {
                         let pan = try #require(AXLogicProElements.findPanControl(in: f.strips[index], runtime: f.logic().ax, requireUnique: true))
                         #expect(row.pan == AXValueExtractors.panValue(of: pan, runtime: f.logic().ax))
@@ -1270,6 +1332,74 @@ extension Issue965HeldSelectionAssociationTests {
                             : busDeparture == "no_output" || mode == "preview_no_output" || (noOutput && !noOutputReturn) ? .string("no_output")
                             : busDeparture == "stereo" || noOutputReturn || mode == "stereo" || mode == "no_op" ? .object(["kind": .string("stereo_output")])
                             : .object(["kind": .string("physical"), "ports": .array([.int(3), .int(4)])])])])]
+                if allocation {
+                    var population = try #require(capture.freshPopulation)
+                    var presentation = SessionPopulationObservation.MixerPresentation(mode: "all")
+                    presentation.typeFilters = presentation.typeFilters.mapValues { _ in true }
+                    population.mixerPresentation = presentation
+                    population.hiddenTracksShown = true
+                    population.ownedMixerSelectedPopulation = capture.channelStrips.compactMap { $0.physicalBinding }
+                    var request = retained.request
+                    request.scope = .wholeProject
+                    let all = SessionPopulationObservation.Capture(before: capture.before, after: capture.after,
+                        projectEpoch: capture.projectEpoch, project: capture.project, tracks: capture.tracks,
+                        tracksFetchedAt: capture.tracksFetchedAt, channelStrips: capture.channelStrips,
+                        mixerFetchedAt: capture.mixerFetchedAt, fileTrackCount: capture.fileTrackCount,
+                        projectFileNotBound: capture.projectFileNotBound, requestedProjectMatches: capture.requestedProjectMatches,
+                        referencesEnabled: capture.referencesEnabled, targetSnapshot: capture.targetSnapshot,
+                        issued: capture.issued, projectIssuance: capture.projectIssuance, beganAt: capture.beganAt,
+                        endedAt: capture.endedAt, freshPopulation: population, mixerReferences: capture.mixerReferences)
+                    #expect(await cache.retainSessionReport(id: all.captureID, json: "{}", capturedEpoch: all.projectEpoch,
+                        capturedPath: all.project.filePath, capture: all, request: request))
+                    for (bus, allowed) in [(3, true), (2, true), (3, false), (7, true)] {
+                        raw["outputs"] = .array([.object(["target": .string("source"), "bus": .int(bus)])])
+                        raw["receivers"] = .array([.object(["bus": .int(bus), "aux": .string("new")])])
+                        guard case .accepted(let intent) = ProjectSessionAudit.parseIntentPolicy(raw) else {
+                            Issue.record("New receiver policy rejected"); return
+                        }
+                        let partial = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: intent, policyValue: .object(raw),
+                            names: [], capture: capture, request: retained.request, snapshotCurrent: true,
+                            options: .init(allowCreateAux: allowed))
+                        let blocked = try #require(sharedJSONObject(partial.json))
+                        let blockedExecutable = try #require(blocked["executable"] as? Bool)
+                        #expect(!blockedExecutable)
+                        let plan = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: intent, policyValue: .object(raw),
+                            names: [], capture: all, request: request, snapshotCurrent: true,
+                            options: .init(allowCreateAux: allowed))
+                        let preview = try #require(sharedJSONObject(plan.json))
+                        let eligible = allowed && bus == 3
+                        let previewExecutable = try #require(preview["executable"] as? Bool)
+                        #expect(eligible ? previewExecutable : !previewExecutable)
+                        #expect(await cache.retainRepairPlan(plan, snapshotID: all.captureID))
+                        let approval = await ApprovedSessionRepair.retained(id: plan.id, digest: plan.digest,
+                            key: "repair-allocation", cache: cache, registry: registry, journal: SagaJournal())
+                        #expect(eligible ? (approval != nil) : !(approval != nil))
+                        if eligible {
+                            let steps = try #require(preview["steps"] as? [[String: Any]])
+                            #expect(steps.compactMap { $0["kind"] as? String } == ["create_aux_by_output"])
+                            #expect((preview["new_object_inventory"] as? [[String: Any]])?.count == 1)
+                            let sourceName = try #require(capture.tracks.first?.name)
+                            for goal in [sourceName, sourceName + " changed"] {
+                                let combined = try ProjectSessionAudit.buildCanonicalRepairPlan(policy: intent,
+                                    policyValue: .object(raw), names: [.init(target: "source", name: goal)],
+                                    capture: all, request: request, snapshotCurrent: true,
+                                    options: .init(allowCreateAux: true))
+                                let report = try #require(sharedJSONObject(combined.json))
+                                let reportExecutable = try #require(report["executable"] as? Bool)
+                                #expect(reportExecutable)
+                                if goal != sourceName {
+                                    let combinedSteps = try #require(report["steps"] as? [[String: Any]])
+                                    #expect(combinedSteps.compactMap { $0["kind"] as? String } == ["name", "create_aux_by_output"])
+                                    #expect(combinedSteps.last?["dependencies"] as? [String] == ["name_source"])
+                                } else {
+                                    #expect(report["unchanged_tasks"] as? [String] == ["name_source"])
+                                    #expect((report["steps"] as? [[String: Any]])?.count == 1)
+                                }
+                            }
+                        }
+                    }
+                    return
+                }
                 if busArrival {
                     raw["outputs"] = .array([.object(["target": .string("source"), "bus": .int(2)])])
                 }
@@ -1394,7 +1524,7 @@ extension Issue965HeldSelectionAssociationTests {
                     return
                 }
                 if ["unread_scalar", "unread_range", "boolean_scalar", "unread_plugin", "unread_plugin_bypass"].contains(mode) {
-                    if mode == "unread_scalar" || mode == "boolean_scalar" { #expect(capture.channelStrips[0].pan == 0, "The legacy fallback is not an observed protected baseline") }
+                    if mode == "unread_scalar" || mode == "boolean_scalar" { #expect(capture.channelStrips[0].pan == nil) }
                     #expect(!executable)
                     #expect(f.routingDestinationPresses == 0)
                     return
@@ -1648,7 +1778,7 @@ extension Issue965HeldSelectionAssociationTests {
                         "Lost scope cannot add an inverse to the already verified forward write")
                     return
                 }
-                if delayedReceiverCensus, delayedReceiverGeometryFault != nil {
+                if let fault = delayedReceiverGeometryFault, !fault.hasPrefix("missing_") {
                     #expect(f.routingDelayedReceiverRedrawInjected,
                         "Reach both exact all-strip redraws before refusing the handoff")
                     #expect(result["saga_state"] as? String != "completed")
@@ -2205,6 +2335,14 @@ extension Issue965HeldSelectionAssociationTests {
             let found = try #require(await cache.retainedMixerAssociation(
                 reference: ref, source: source, snapshot: await registry.currentSnapshot))
             #expect(found.track.matches(pair.track) && found.strip.matches(source))
+            // #291, 2026-12-28: a look at the tracks alone, before or after, does not take the pair away.
+            let look = try await inspect(f, cache: cache, registry: registry, domains: ["tracks"])
+            let lookID = try #require(look["snapshot_id"] as? String)
+            let looked = try #require(await cache.retainedInspection(id: lookID))
+            #expect(looked.capture.freshPopulation?.selectionAssociations.count == 0)
+            let kept = try #require(await cache.retainedMixerAssociation(reference: ref, source: source,
+                snapshot: await registry.currentSnapshot))
+            #expect(kept.track.matches(pair.track))
             #expect(await cache.retainedMixerAssociation(reference: .init(rawValue: "mix_unissued"),
                 source: source, snapshot: await registry.currentSnapshot) == nil)
             let other = AXMixerStripBinding.Binding(window: source.window, mixer: source.mixer,

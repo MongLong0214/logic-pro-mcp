@@ -138,6 +138,21 @@ struct RoutingEdge: Codable, Equatable, Sendable {
     let provenance: RoutingProvenance
     /// Read-only source census identity. This does not establish SendEdge.physicalSlot.
     var observedSendOrdinal: Int? = nil
+
+    // AX identity lives only within the observing process. Decoded graphs have
+    // no custody and cannot silently correlate parallel sends by row number.
+    struct SendWitness: Equatable, Sendable {
+        let control: AXLogicProElements.AssignedSendMenuControl
+        static func == (lhs: Self, rhs: Self) -> Bool {
+            let held = rhs.control
+            return lhs.control.matches(.init(ordinal: lhs.control.ordinal, group: held.group, list: held.list,
+                bypass: held.bypass, sourcePath: held.sourcePath, parentProxy: held.parentProxy, level: held.level))
+        }
+    }
+    var sendWitness: SendWitness? = nil
+    private enum CodingKeys: String, CodingKey {
+        case kind, source, destination, send, provenance, observedSendOrdinal
+    }
 }
 
 enum RoutingCoverageState: String, Codable, Sendable {

@@ -75,7 +75,7 @@ struct LogicProServerRuntimeOverrides: @unchecked Sendable {
     var startChannels: (@Sendable () async -> ChannelRouter.StartReport)?
     var startPoller: (@Sendable () async -> Void)?
     var registerHandlers: (@Sendable () async -> Void)?
-    var serve: (@Sendable () async throws -> Void)?
+    var serve: (@Sendable (StartupReadiness) async throws -> Void)?
     var stopPoller: (@Sendable () async -> Void)?
     var stopChannels: (@Sendable () async -> Void)?
     var stopPorts: (@Sendable () async -> Void)?
@@ -91,6 +91,7 @@ struct LogicProServerRuntimeOverrides: @unchecked Sendable {
 final class StartupReadiness: @unchecked Sendable {
     enum State: Equatable, Sendable {
         case pending
+        case reserved
         case ready
         case failed(String)
     }
@@ -100,7 +101,39 @@ final class StartupReadiness: @unchecked Sendable {
     private var closed = false
     private var waiters: [UUID: CheckedContinuation<State, Never>] = [:]
 
-    init() {}
+    private var usage: LogicUseLock?
+    private var activeReference: FileHandle?
+    private var launch: (@Sendable () async -> Void)?
+    private var task: Task<Void, Never>?
+
+    func arm(usage: LogicUseLock? = nil, _ work: @escaping @Sendable () async -> Void) {
+        lock.withLock {
+            if !closed && state == .pending {
+                self.usage = usage
+                launch = work
+            }
+        }
+    }
+
+    /// Serialize the first request with teardown. Disarming an idle plan breaks
+    /// the reference back to the plan without ever starting a task.
+    func disarm() -> Task<Void, Never>? {
+        lock.withLock {
+            launch = nil
+            return task
+        }
+    }
+
+    private func startIfNeeded() -> Bool {
+        lock.withLock {
+            guard !closed, task == nil, let work = launch else { return true }
+            guard usage?.canStart() != false else { return false }
+            activeReference = usage?.activeReference()
+            launch = nil
+            task = Task { await BringUpExecutor.run(work) }
+            return true
+        }
+    }
 
     var current: State {
         lock.lock(); defer { lock.unlock() }
@@ -123,7 +156,7 @@ final class StartupReadiness: @unchecked Sendable {
 
     private func resolve(_ outcome: State, closing: Bool = false) {
         lock.lock()
-        if closing { closed = true }
+        if closing { closed = true; launch = nil }
         guard state == .pending else { lock.unlock(); return }
         state = outcome
         let pending = waiters
@@ -132,17 +165,20 @@ final class StartupReadiness: @unchecked Sendable {
         for continuation in pending.values { continuation.resume(returning: outcome) }
     }
 
-    /// The bring-up outcome, or `.pending` when `seconds` pass first.
+    /// Reservation time counts against the same budget as bring-up. A
+    /// reservation timeout belongs to this waiter only and leaves launch armed.
     func wait(timeout seconds: Double) async -> State {
-        let id = UUID()
-        let timer = Task {
-            try? await Task.sleep(nanoseconds: UInt64(max(0, seconds) * 1_000_000_000))
-            self.expire(id)
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        while !startIfNeeded() {
+            guard !Task.isCancelled, ContinuousClock.now < deadline else { return .reserved }
+            try? await Task.sleep(until: min(deadline, ContinuousClock.now.advanced(by: .milliseconds(100))),
+                                  clock: .continuous)
+            guard ContinuousClock.now < deadline else { return .reserved }
         }
-        defer { timer.cancel() }
+        let id = UUID()
         return await withCheckedContinuation { continuation in
             lock.lock()
-            if state != .pending {
+            guard state == .pending else {
                 let outcome = state
                 lock.unlock()
                 continuation.resume(returning: outcome)
@@ -150,6 +186,10 @@ final class StartupReadiness: @unchecked Sendable {
             }
             waiters[id] = continuation
             lock.unlock()
+            // Install the waiter before scheduling even a zero-length timeout.
+            DispatchQueue.global().asyncAfter(deadline: .now() + LogicProServer.secondsFromNow(until: deadline)) { [weak self] in
+                self?.expire(id)
+            }
         }
     }
 
@@ -194,33 +234,33 @@ enum BringUpExecutor {
 /// Internal lifecycle plan run by the server startup path.
 ///
 /// #1911: the protocol is served first. MIDI ports, channels and the poller come up in the
-/// background and report through `readiness`; `initialize` and `tools/list` never wait on them.
-/// The stored closures may capture actor references, so we keep the plan local
-/// and run it immediately rather than sharing it across concurrent contexts.
+/// background on first use and report through `readiness`; `initialize` and `tools/list` never wait on them.
+/// The plan is retained until demand or shutdown, whichever comes first.
 struct ServerRuntimePlan: @unchecked Sendable {
     let startPorts: () async throws -> Void
     let registerChannels: () async -> Void
     let startChannels: () async -> ChannelRouter.StartReport
     let startPoller: () async -> Void
     let registerHandlers: () async -> Void
-    let serve: () async throws -> Void
+    let serve: (StartupReadiness) async throws -> Void
     let stopPoller: () async -> Void
     let stopChannels: () async -> Void
     let stopPorts: () async -> Void
     let startupError: ([ChannelID: String]) -> Error
     var readiness = StartupReadiness()
+    var usage: LogicUseLock? = nil
 
     func run() async throws {
         await registerHandlers()
         let plan = self
-        let bringUp = Task { await BringUpExecutor.run { await plan.bringUp() } }
+        readiness.arm(usage: usage) { await plan.bringUp() }
         do {
-            try await serve()
+            try await serve(readiness)
         } catch {
-            await shutDown(bringUp)
+            await shutDown()
             throw error
         }
-        await shutDown(bringUp)
+        await shutDown()
     }
 
     /// Ports, then channels, then the poller. A failure is reported to tool calls through
@@ -266,7 +306,8 @@ struct ServerRuntimePlan: @unchecked Sendable {
     /// Production stdio parks in serve and DisconnectShutdown bounds stop() independently.
     static let shutdownGrace: Double = 2
 
-    private func shutDown(_ bringUp: Task<Void, Never>) async {
+    private func shutDown() async {
+        guard let bringUp = readiness.disarm() else { readiness.close(); return }
         if readiness.current == .pending { _ = await readiness.wait(timeout: Self.shutdownGrace) }
         readiness.close()
         bringUp.cancel()
@@ -494,12 +535,31 @@ final class LogicMutationGate: @unchecked Sendable {
         defer { lock.unlock() }
         return epoch == claim.epoch && activeOperation != nil
     }
+
+    /// A successor may reclaim stale preparation. Once the choice wins, keep
+    /// the same epoch through readback, with no gap between checking and pinning.
+    func retainForMenuChoice(_ claim: Claim) -> Bool {
+        lock.withLock {
+            guard epoch == claim.epoch, activeOperation != nil, timedOutAt == nil else { return false }
+            activeReclaimPolicy = .releaseOnly
+            return true
+        }
+    }
 }
 
 /// Main MCP server for Logic Pro integration.
-/// Exposes 10 dispatcher tools + 18 resources + 12 templates, routing through
+/// Exposes 10 dispatcher tools + 19 resources + 12 templates, routing through
 /// the ChannelRouter to the appropriate macOS communication channel.
 actor LogicProServer {
+    // Only the explicit reply that won the deadline race may retarget save/close.
+    static func sessionPath(from result: ReadResource.Result) -> String? {
+        guard let text = result.contents.first?.text, let envelope = decodedJSONObject(text),
+              envelope["success"] as? Bool != false,
+              let data = envelope["data"] as? [String: Any],
+              let path = data["filePath"] as? String, !path.isEmpty else { return nil }
+        return path
+    }
+
     private let server: Server
     private let router: ChannelRouter
     private let cache: StateCache
@@ -603,8 +663,7 @@ actor LogicProServer {
             selectTrack: { [axChannel] track in
                 // An MCU probe can need restoration while the Mixer is hidden.
                 // Use the AX channel directly, without routing back through MCU.
-                let result = await axChannel.execute(operation: "track.select", params: ["index": String(track)])
-                return channelResultIsVerified(result)
+                await axChannel.execute(operation: "track.select", params: ["index": String(track)])
             },
             // #1020: the same track-header button the Accessibility channel reads for its own
             // mute / solo / arm. `extractButtonState` answers nil for a failed read and for a mixed
@@ -623,6 +682,17 @@ actor LogicProServer {
                 return AXValueExtractors.extractButtonState(button)
             },
             reconcileModal: AccessibilityChannel.automationModalReconciler(),
+            mixerReading: { [oscChannel] track, pan, since in
+                if let header = AXLogicProElements.findTrackHeader(at: track) {
+                    if pan, let value = AXValueExtractors.trackHeaderPanIfReadable(from: header, runtime: .production) {
+                        return value
+                    }
+                    if !pan, let value = AXValueExtractors.trackHeaderLevelDB(from: header, runtime: .production) {
+                        return AccessibilityChannel.level(value)
+                    }
+                }
+                return await oscChannel.selectedMixerReading(track: track, pan: pan, since: since)
+            },
             // #1906 WP1: the header name the MCU LCD cell of the strip is compared with.
             readTrackName: { track in AXLogicProElements.trackName(at: track) }
         )
@@ -630,6 +700,10 @@ actor LogicProServer {
         // for MMC; the MCU port is its control-surface input.
         self.mcuChannel = MCUChannel(
             transport: mcuTransport, cache: cache, axReadback: mcuAXReadback,
+            stripNames: { AXLogicProElements.trackNames() },
+            selectBinding: MCUChannel.SelectBinding.live,
+            drawMixer: { await MCUChannel.PluginTarget.draw(path: $0) },
+            mixerOrigin: { MCUChannel.PluginTarget.mixerOrigin() },
             mmcSend: { bytes in
                 do { try await midiEngine.sendSysEx(bytes); return true } catch { return false }
             }
@@ -686,7 +760,8 @@ actor LogicProServer {
                             cache: cache,
                             router: router,
                             targetRegistry: targetRegistry,
-                            fileReader: projectFileReader
+                            fileReader: projectFileReader,
+                            countsAsAccess: false
                         )
                     },
                     stopBeforeEachRead: stopBeforeNextRead
@@ -732,8 +807,11 @@ actor LogicProServer {
         dialogPresent: @escaping @Sendable () -> Bool = { false },
         supportBundleExporter: SystemDispatcher.SupportBundleExporter? = nil,
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
-        sagaLiveReadback: SagaLiveReadback = .production
+        sagaLiveReadback: SagaLiveReadback = .production,
+        waitForStartup: Bool = false
     ) -> LogicProServerHandlers {
+        let readiness = startupReadiness
+        let readinessTimeout = startupReadinessTimeout
         let router = self.router
         let cache = self.cache
         let poller = self.poller
@@ -781,6 +859,10 @@ actor LogicProServer {
                    let refusal = SystemDispatcher.setupMIDIKeyCommandsConsentRequiredResult(
                     rawCmdParams?.objectValue ?? [:]
                    ) {
+                    return refusal
+                }
+                if name == ToolID.logicSystem.rawValue, command == "setup_control_surface",
+                   let refusal = SystemDispatcher.setupControlSurfaceConsentRequiredResult(rawCmdParams?.objectValue ?? [:]) {
                     return refusal
                 }
                 // #413: an optional operator override of setup_arm_key's deadline
@@ -867,6 +949,16 @@ actor LogicProServer {
                     )
                 }
 
+                // Retired commands have a dispatcher only to explain their refusal.
+                if waitForStartup, readiness.current == .pending, let fallback, let tool = ToolID(rawValue: name),
+                   OperationHandlerRegistry.notExposedCommands(for: tool).contains(command) {
+                    return await fallback(handlerDependencies, cmdParams)
+                }
+                if waitForStartup, let refusal = await Self.startupNotReadyResult(
+                    tool: name, readiness: readiness, timeout: readinessTimeout
+                ) {
+                    return refusal
+                }
                 if let projectFailure = await TargetRefResolver.validateProjectReference(
                     cmdParams,
                     targetRegistry: targetRegistry,
@@ -943,7 +1035,7 @@ actor LogicProServer {
             },
             listResources: { _ in
                 // #215: always advertise the full static catalog so discovery
-                // matches the documented "18 static resources" and the URIs
+                // matches the documented "19 static resources" and the URIs
                 // that are directly readable. `logic://mcu/state` stays listed
                 // even when the MCU surface is offline — a direct read returns
                 // a meaningful `{ connected: false, … }` payload, so hiding it
@@ -958,7 +1050,7 @@ actor LogicProServer {
                 // as tool calls. A live-route-backed read on a wedged Logic
                 // session must return a typed operation_timeout body, never leave
                 // the client with no JSON-RPC response.
-                try await Self.runResourceReadWithDeadline(
+                let result = try await Self.runResourceReadWithDeadline(
                     uri: params.uri, livenessProbe: LogicLivenessProbe.liveWindowOnly,
                     cpuObserver: LogicCPUObserver.shared
                 ) {
@@ -972,9 +1064,16 @@ actor LogicProServer {
                             // #1565: wake the guarded background loop and wait for its track
                             // commit; never an unguarded cycle, never one left queued.
                             _ = await poller.awaitPassiveTracksRefresh(timeoutNs: 8_000_000_000)
+                        },
+                        populateColdMixer: { [poller] in
+                            _ = await poller.awaitPassiveTracksRefresh(section: .mixer, timeoutNs: 8_000_000_000)
                         }
                     )
                 }
+                if params.uri == "logic://project/info", let path = Self.sessionPath(from: result) {
+                    await cache.setSessionProject(path)
+                }
+                return result
             },
             listResourceTemplates: { _ in
                 ListResourceTemplates.Result(
@@ -996,7 +1095,7 @@ actor LogicProServer {
         "\(ToolID.logicSystem.rawValue).saga_execute",
         "\(ToolID.logicSystem.rawValue).saga_cancel",
         "\(ToolID.logicSystem.rawValue).export_support_bundle",
-        // Its consent check lives in the dispatcher and must answer before any refusal here (#1667 review).
+        // Consent is checked before startup and again at dispatch (#1667 review).
         "\(ToolID.logicSystem.rawValue).setup_control_surface",
         // #1696: answering the open dialog is the point; it checks that dialog itself.
         "\(ToolID.logicSystem.rawValue).dialog_respond",
@@ -1036,7 +1135,7 @@ actor LogicProServer {
     /// Mutations that make one bounded change and read it back. Their deadline admits effects
     /// rather than abandoning them: recording and saga lifecycles keep their own semantics.
     static let singleStepMutations: Set<OperationID> = [
-        .transportSetTempo, .mixerSetVolume, .mixerSetPan,
+        .transportSetTempo, .projectSetTempoEvent, .mixerSetVolume, .mixerSetPan,
         .tracksMute, .tracksSolo, .tracksArm, .tracksRename,
     ]
 
@@ -1105,7 +1204,9 @@ actor LogicProServer {
             // (their `mutating_operation_in_progress` refusal is `safe_to_retry`).
             extras["safe_to_retry"] = false
             extras["underlying_operation_stopped"] = false
-            if mutationGateReclaimableAfterGrace {
+            if deadlineEffect?.menuReadbackTimedOut == true {
+                extras["mutation_gate"] = "held_until_worker_finishes"
+            } else if mutationGateReclaimableAfterGrace {
                 extras["mutation_gate"] = "reclaimable_after_grace"
                 extras["gate_reclaim_after_sec"] = Self.mutationGateReclaimGraceSeconds
             } else {
@@ -1161,6 +1262,14 @@ actor LogicProServer {
         extras.merge(liveness.fields) { _, new in new }
         // Even a cancelled request has a finite bound if cleanup wedges.
         // No completed worker means no evidence of dismissal or readback.
+        if deadlineEffect?.menuReadbackTimedOut == true {
+            timeoutHint = "The menu choice was attempted but readback did not finish within the deadline."
+            extras["safe_to_retry"] = false
+            if deadlineEffect?.menuCancelled == true { extras["cancel_received"] = "after_change" }
+        } else if deadlineEffect?.menuCancelled == true, deadlineEffect?.writeAttempted == false {
+            extras["cleanup_pending"] = true
+            return toolStateCResult(.cancelled, hint: "Stopped before the menu choice.", extras: extras)
+        }
         if deadlineEffect?.automationCancelled == true {
             if deadlineEffect?.writeAttempted == false {
                 extras["menu_closed"] = NSNull()
@@ -1174,11 +1283,14 @@ actor LogicProServer {
             // failure). It is State B with the outcome unknown; the caller re-verifies with a read.
             // `success` stays false and the result stays an error: the call did not complete.
             extras["effect_unknown"] = true
+            extras["safe_to_retry"] = false
             extras["success"] = false
             extras["verified"] = false
             extras["error"] = HonestContract.FailureError.operationTimeout.rawValue
             extras["hint"] = timeoutHint
-            extras["recovery_hint"] = "The write may or may not have landed. Re-read the affected state before doing anything else; do not retry blindly."
+            extras["recovery_hint"] = deadlineEffect?.menuReadbackTimedOut == true
+                ? "Read back before retrying. The menu choice may already have taken effect."
+                : "The write may or may not have landed. Re-read the affected state before doing anything else; do not retry blindly."
             let body = HonestContract.encodeStateB(reason: .effectUnknownAfterTimeout, extras: extras)
             return toolTextResult(body, isError: true)
         }
@@ -1293,10 +1405,48 @@ actor LogicProServer {
         deadlineClock: DeadlineClock = .system,
         work: @escaping @Sendable () async -> CallTool.Result
     ) async -> CallTool.Result {
-        let deadline = deadlineOverride ?? commandDeadlineSeconds(tool: tool, command: command)
         let singleStep = isSingleStepMutation(tool: tool, command: command)
-        let automation = OperationRegistry.spec(tool: tool, command: command)?.id == .tracksSetAutomation
+        let operationID = OperationRegistry.spec(tool: tool, command: command)?.id
+        let automation = operationID == .tracksSetAutomation
+        // Only this exact operation on the concrete AX implementation is
+        // known to reserve its first write at admitMenuChoice().
+        let menuRoute: String?
+        switch operationID {
+        case .projectTempoMode, .editRegionTempo, .editQuantize, .projectNew, .mixerSetOutputVerified, .mixerSetInputBusVerified,
+             .mixerSetSendOutputVerified, .mixerSetSendModeVerified, .mixerEnsureAuxBusVerified,
+             .mixerRemoveAuxBusVerified:
+            menuRoute = operationID?.rawValue
+        case .editCreateRegion: menuRoute = "region.create"
+        case .editWriteChord: menuRoute = "chord.write"
+        case .navigateDeleteMarker: menuRoute = "nav.delete_marker"
+        case .mixerInsertPlugin: menuRoute = "plugin.insert"
+        case .mixerRemovePlugin: menuRoute = "plugin.remove"
+        case .tracksListLibrary: menuRoute = "library.list"
+        case .pluginsGetInventory:
+            menuRoute = commandParams["reveal_mixer"]?.boolValue == true ? "plugin.get_inventory" : nil
+        case .navigateToggleView where commandParams["view"]?.stringValue == "mixer":
+            menuRoute = commandParams["visible"] == nil ? "view.toggle_mixer" : "view.set_mixer_visibility"
+        default: menuRoute = nil
+        }
+        let menu = menuRoute != nil
+        let normalDeadline = commandDeadlineSeconds(tool: tool, command: command)
+        #if FAULT_TEST_SEAM
+        // Only the private serial probe child opts in for one exact command.
+        // Exercise the real admission timer without spending minutes per case.
+        let probe = ProcessInfo.processInfo.environment
+        let shortened = menu && probe["LOGIC_MCP_MENU_PROBE"] == "1"
+            && probe["LOGIC_MCP_MENU_PROBE_DEADLINE"] == "\(tool).\(command)"
+        // Checked routing and Aux preparation can exceed eight seconds.
+        let probeSeconds: Double = tool == "logic_mixer" && command.hasSuffix("_verified") ? 22 : 8
+        let deadline = deadlineOverride ?? (shortened ? min(probeSeconds, normalDeadline) : normalDeadline)
+        #else
+        let deadline = deadlineOverride ?? normalDeadline
+        #endif
+        let admissionOnly = singleStep || automation || menu
         let requestStart = deadlineClock.now()
+        #if FAULT_TEST_SEAM
+        if menu && shortened { OperationTraceContext.traceMenuProbe("start") }
+        #endif
         let operationDeadline = outerAbsoluteDeadline ?? requestStart.advanced(by: .seconds(deadline))
         let operation = operationName(tool: tool, command: command)
         let heldMutationGate: LogicMutationGate?
@@ -1305,10 +1455,10 @@ actor LogicProServer {
         // MCP mutations even when navigation is disabled; this is exclusive
         // Logic access, not permission to change project or audio state.
         // Retained snapshot lookup never reads Logic or generates a replacement.
-        let freshPopulationRead = tool == "logic_project" && command == "inspect_session"
-            && commandParams["snapshot_id"] == nil
+        let freshPopulationRead = tool == "logic_project" && commandParams["snapshot_id"] == nil
+            && (command == "inspect_session" || (command == "organize_plan" && commandParams["capture_current"] == .bool(true)))
         let selectedRegionEventRead = tool == "logic_midi"
-            && command == "read_selected_region_events"
+            && (command == "read_selected_region_events" || command == "read_region_events")
         let mutatingCommand = isMutatingCommand(tool: tool, command: command)
         // #1688: organize resolves live track bindings, which an inspection's temporary
         // exposure would retire, so it waits for Logic the same way.
@@ -1330,15 +1480,18 @@ actor LogicProServer {
         let seek = OperationRegistry.spec(tool: tool, command: command).map {
             [OperationID.transportGotoPosition, .navigateGotoBar, .navigateGotoMarker, .midiMMCLocate].contains($0.id)
         } ?? false
-        let forwardsCallerCancellation = seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
-            || (tool == "logic_midi" && ["send_note", "send_chord"].contains(command))
+        let organize = tool == "logic_project" && command == "offline_edit" && commandParams["organize_plan"] != nil
+        let forwardsCallerCancellation = organize || operationID == .projectSetTempoEvent || operationID == .projectBounce
+            || seek || ownedObservationRead || sagaExecutionOwnsLifecycle(tool: tool, command: command)
+            // OSC stops between rows and shields the inverse of an interrupted apply.
+            || operationID == .pluginsApplyParametersVerified || operationID == .pluginsUndoParametersVerified
+            || (tool == "logic_midi" && ["send_note", "send_chord", "play_sequence", "transform_region"].contains(command))
         if ownedObservationRead && Task.isCancelled {
             return toolStateCResult(.cancelled,
                 extras: ["write_attempted": false, "navigation_performed": false])
         }
         if (mutatingCommand || ownedObservationRead), let mutationGate {
-            // A single-step mutation that has started a physical effect drains under its own
-            // claim: no TTL or grace reclaim may hand Logic to a successor meanwhile.
+            // Menu preparation remains reclaimable until the choice is admitted.
             switch mutationGate.acquire(operation: operation,
                                         reclaimPolicy: singleStep || automation ? .releaseOnly : .automatic) {
             case .contended(let contention):
@@ -1360,11 +1513,16 @@ actor LogicProServer {
             guard let heldMutationGate, let heldClaim else { return true }
             return heldMutationGate.stillOwns(heldClaim)
         }
-        let race = DeadlineRace(singleStep: singleStep, automation: automation, ownsGate: ownsGate,
-                                admissionDeadline: singleStep || automation ? operationDeadline : nil,
+        let retainMenuGate: @Sendable () -> Bool = { [heldMutationGate, heldClaim] in
+            guard let heldMutationGate, let heldClaim else { return true }
+            return heldMutationGate.retainForMenuChoice(heldClaim)
+        }
+        let race = DeadlineRace(singleStep: singleStep, automation: automation, menu: menu, ownsGate: ownsGate,
+                                retainMenuGate: retainMenuGate,
+                                admissionDeadline: admissionOnly ? operationDeadline : nil,
                                 now: deadlineClock.now)
-        let disconnect = automation ? ClientDisconnect.observeAutomation { race.cancelAutomation() } : nil
-        defer { if let disconnect { ClientDisconnect.removeAutomation(disconnect) } }
+        let disconnect = automation || menu ? ClientDisconnect.observeChoices { race.cancelChoice() } : nil
+        defer { if let disconnect { ClientDisconnect.removeChoiceObserver(disconnect) } }
         let callerCancellation = PopulationCancellationHandle()
         return await withTaskCancellationHandler { () async -> CallTool.Result in
             await withCheckedContinuation { (continuation: CheckedContinuation<CallTool.Result, Never>) -> Void in
@@ -1375,9 +1533,12 @@ actor LogicProServer {
                 }
                 let automationStop: (@Sendable () -> OperationTraceContext.AutomationStop?)?
                 if automation { automationStop = { race.automationStop() } } else { automationStop = nil }
+                let menuReadbackDeadline: OperationTraceContext.MenuReadbackDeadline?
+                if menu { menuReadbackDeadline = { race.readbackDeadline(dismissing: $0) } }
+                else { menuReadbackDeadline = nil }
                 let deadlineEffectClaim: (@Sendable (String) -> Bool)?
                 let deadlineRoutePermission: (@Sendable () -> Bool)?
-                if mutatingCommand {
+                if mutatingCommand || menu {
                     deadlineEffectClaim = { stage in race.claimEffect(stage) }
                     deadlineRoutePermission = { race.allowsRouteAfterEffect() }
                 } else {
@@ -1402,7 +1563,19 @@ actor LogicProServer {
                     automationStop: automationStop,
                     claimDeadlineEffect: deadlineEffectClaim,
                     allowRouteAfterDeadlineEffect: deadlineRoutePermission,
-                    admitMenuChoice: { race.admitMenuChoice(before: $0 ?? operationDeadline) },
+                    menuChoiceRefusal: { deadline, committing in
+                        race.choiceRefusal(before: deadline ?? operationDeadline, committing: committing)
+                    },
+                    menuRoute: menuRoute,
+                    reserveMenuCleanup: {
+                        switch operationID {
+                        case .mixerSetInputBusVerified, .mixerEnsureAuxBusVerified, .mixerRemoveAuxBusVerified,
+                             .tracksListLibrary, .pluginsGetInventory:
+                            race.reserveMenuCleanup(seconds: 20)
+                        default: race.reserveMenuCleanup(seconds: 8)
+                        }
+                    },
+                    menuReadbackDeadline: menuReadbackDeadline,
                     admitPhysicalEffect: physicalEffectAdmission
                 )
                 // #1565: observed before the work touches Logic, completed when the work returns,
@@ -1420,10 +1593,13 @@ actor LogicProServer {
                     let input = InputCutOff()
                     var result = await InputCutOff.$current.withValue(input) {
                         await OperationTraceContext.$current.withValue(traceContext) {
+                            if menu && !OperationTraceContext.canPrepareMenu {
+                                return toolStateCResult(OperationTraceContext.menuChoiceError, extras: ["write_attempted": false])
+                            }
                             #if DEBUG
-                            await FeatureFlags.$adr004MutationSagaOverride.withValue(sagaOverride) { await work() }
+                            return await FeatureFlags.$adr004MutationSagaOverride.withValue(sagaOverride) { await work() }
                             #else
-                            await work()
+                            return await work()
                             #endif
                         }
                     }
@@ -1431,13 +1607,21 @@ actor LogicProServer {
                        let answer = InputCutOff.answer(text, for: input.seen) {
                         result = toolTextResult(answer.text, isError: answer.isError)
                     }
+                    if let reason = traceContext.dialogPreflightUnread {
+                        var metadata = result._meta ?? .init()
+                        metadata.fields["dialog_preflight_unread"] = .string(reason)
+                        result._meta = metadata
+                    }
                     callerCancellation.clear()
                     // Invalidate before the gate opens, so no reader or successor sees an
                     // observation taken before this write as current.
-                    if singleStep, race.physicalEffectStarted {
+                    if (singleStep || operationID == .projectTempoMode), race.physicalEffectStarted {
                         await observationCache?.invalidateMutatedObservations()
                     }
                     if let heldClaim { heldMutationGate?.release(heldClaim) }
+                    #if FAULT_TEST_SEAM
+                    if menu { OperationTraceContext.traceMenuProbe("released") }
+                    #endif
                     let didWin = race.resume(continuation, returning: result)
                     if didWin {
                         timeoutHandle.cancel()
@@ -1448,12 +1632,18 @@ actor LogicProServer {
                 // timer then re-arms for the extended instant instead of firing at the original.
                 @Sendable func scheduleTimeout(at instant: ContinuousClock.Instant) {
                     let timeoutTask = DispatchWorkItem {
-                        if let current = traceContext.deadline, current > instant {
+                        if !menu, let current = traceContext.deadline, current > instant {
                             scheduleTimeout(at: current)
                             return
                         }
-                        let timeout = race.claimTimeout()
-                        guard timeout.didWin else { return }
+                        let effect: DeadlineEffectSnapshot
+                        switch race.claimTimeout(at: instant) {
+                        case .ignore: return
+                        case .readback(let end):
+                            scheduleTimeout(at: end)
+                            return
+                        case .reply(let snapshot): effect = snapshot
+                        }
                         let result = Self.deadlineTimeoutResult(
                             tool: tool,
                             command: command,
@@ -1465,13 +1655,16 @@ actor LogicProServer {
                             mutationGateReclaimableAfterGrace: !externallyManagedMutation,
                             readOnlyPopulationRead: freshPopulationRead
                                 && commandParams["allow_ui_navigation"]?.boolValue != true,
-                            deadlineEffect: mutatingCommand ? timeout.effect : nil,
+                            deadlineEffect: mutatingCommand || menu ? effect : nil,
                             liveness: livenessProbe?().atDeadline(arrival: cpuArrival, observer: cpuObserver)
                                 ?? .unavailable,
                             singleStep: singleStep
                         )
                         continuation.resume(returning: result)
-                        if !automation { workTask.cancel() }
+                        // A started menu choice still owns cleanup and its release-only
+                        // claim. Sending State B never starts gate reclamation.
+                        if effect.menuReadbackTimedOut { return }
+                        if !automation && !menu { workTask.cancel() }
                         // #201: the deadline has abandoned this op. Start the gate's
                         // bounded reclaim grace so a successor mutation recovers
                         // without waiting for the (possibly wedged) work to return or
@@ -1481,7 +1674,7 @@ actor LogicProServer {
                             // A single-step timeout wins only before any physical effect, and
                             // every later effect is refused, so the abandoned worker can no
                             // longer write; its claim may be reclaimed after the grace.
-                            heldMutationGate.markTimedOut(heldClaim, force: singleStep || automation)
+                            heldMutationGate.markTimedOut(heldClaim, force: admissionOnly)
                         }
                     }
                     timeoutHandle.set(timeoutTask)
@@ -1491,7 +1684,7 @@ actor LogicProServer {
             }
         } onCancel: {
             // Other commands retain their existing mutation/deadline semantics.
-            if automation { race.cancelAutomation() }
+            if automation || menu { race.cancelChoice() }
             if forwardsCallerCancellation { callerCancellation.cancel() }
         }
     }
@@ -1634,6 +1827,8 @@ actor LogicProServer {
         var importStarted = false
         var lastStage: String?
         var automationCancelled = false
+        var menuCancelled = false
+        var menuReadbackTimedOut = false
     }
 
     private final class DeadlineRace: @unchecked Sendable {
@@ -1649,19 +1844,30 @@ actor LogicProServer {
         private let now: @Sendable () -> ContinuousClock.Instant
 
         private let automation: Bool
+        private let menu: Bool
+        private var menuReadbackEnd: ContinuousClock.Instant?
+        private var cleanupReserved = false
+        private var menuChoiceStarted = false
+        private var menuExpired = false
         private let ownsGate: @Sendable () -> Bool
+        private let retainMenuGate: @Sendable () -> Bool
 
-        init(singleStep: Bool = false, automation: Bool = false, ownsGate: @escaping @Sendable () -> Bool = { true },
+        init(singleStep: Bool = false, automation: Bool = false, menu: Bool = false, ownsGate: @escaping @Sendable () -> Bool = { true },
+             retainMenuGate: @escaping @Sendable () -> Bool,
              admissionDeadline: ContinuousClock.Instant? = nil,
              now: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
             self.singleStep = singleStep
             self.automation = automation
+            self.menu = menu
             self.ownsGate = ownsGate
+            self.retainMenuGate = retainMenuGate
             self.admissionDeadline = admissionDeadline
+            self.menuReadbackEnd = menu
+                ? admissionDeadline?.advanced(by: .seconds(OperationTraceContext.menuReadbackSeconds)) : nil
             self.now = now
         }
 
-        var physicalEffectStarted: Bool { lock.withLock { physicalStarted } }
+        var physicalEffectStarted: Bool { lock.withLock { physicalStarted || menuChoiceStarted } }
 
         /// Called immediately before every physical effect of a single-step mutation.
         func admitPhysicalEffect() -> Bool {
@@ -1676,16 +1882,56 @@ actor LogicProServer {
             return true
         }
 
-        // The reservation competes with claimTimeout, without moving the routed
-        // write boundary or holding a lock across a potentially blocking AX call.
-        func admitMenuChoice(before deadline: ContinuousClock.Instant) -> Bool {
-            lock.withLock { !resumed && ownsGate() && now() < deadline }
+        // Moving the playhead and probing input routing borrow UI before the
+        // choice. Their inverses can outlast the ordinary menu readback window.
+        // Bound them once from admission. No forward action gets extra time.
+        func reserveMenuCleanup(seconds: Int) {
+            lock.withLock {
+                guard menu, !resumed, !cleanupReserved, let admissionDeadline,
+                      now() < admissionDeadline else { return }
+                cleanupReserved = true
+                menuReadbackEnd = admissionDeadline.advanced(by: .seconds(seconds))
+            }
         }
 
-        func cancelAutomation() {
+        func readbackDeadline(dismissing: Bool) -> ContinuousClock.Instant? {
+            lock.withLock { (menuChoiceStarted || dismissing) ? menuReadbackEnd : nil }
+        }
+
+        // The caller, EOF, timer and final AX decision all serialize here.
+        // Never cancel the worker: it owns dismissal, restoration and readback.
+        func choiceRefusal(before deadline: ContinuousClock.Instant, committing: Bool) -> HonestContract.FailureError? {
+            lock.withLock {
+                if effect.menuCancelled { return .cancelled }
+                // Nested traces may have copied the longer readback deadline.
+                let limit = min(deadline, admissionDeadline ?? deadline)
+                guard !resumed, !menuExpired, now() < limit else {
+                    if menu { menuExpired = true }
+                    return .operationTimeout
+                }
+                guard menu && committing ? retainMenuGate() : ownsGate() else { return .staleSnapshot }
+                if menu && committing {
+                    menuChoiceStarted = true
+                    #if FAULT_TEST_SEAM
+                    OperationTraceContext.traceMenuProbe("choice")
+                    #endif
+                    effect.writeAttempted = true
+                    effect.lastStage = "menu_choice"
+                }
+                return nil
+            }
+        }
+
+        func cancelChoice() {
             lock.withLock {
                 guard !resumed, effect.writeAttempted || admissionDeadline.map({ now() < $0 }) != false else { return }
-                effect.automationCancelled = true
+                if automation { effect.automationCancelled = true }
+                if menu && !effect.menuCancelled {
+                    effect.menuCancelled = true
+                    #if FAULT_TEST_SEAM
+                    OperationTraceContext.traceMenuProbe("cancel")
+                    #endif
+                }
             }
         }
 
@@ -1705,6 +1951,15 @@ actor LogicProServer {
             defer { lock.unlock() }
             guard !resumed else { return false }
             if singleStep { return true }
+            // An unguarded channel can write at dispatch without an AX choice.
+            if menu {
+                guard !effect.menuCancelled else { return false }
+                if let admissionDeadline, now() >= admissionDeadline {
+                    menuExpired = true
+                    return false
+                }
+                guard retainMenuGate() else { return false }
+            }
             if automation {
                 // Channel routing and opening the list are preparation. Only
                 // the mode press competes with cancellation for the change.
@@ -1726,15 +1981,32 @@ actor LogicProServer {
         func allowsRouteAfterEffect() -> Bool {
             lock.lock()
             defer { lock.unlock() }
+            if menu { return !resumed }
             return automation ? !resumed && !effect.writeAttempted : !(resumed && effect.writeAttempted)
         }
 
-        func claimTimeout() -> (didWin: Bool, effect: DeadlineEffectSnapshot) {
+        enum Timeout {
+            case ignore
+            case readback(ContinuousClock.Instant)
+            case reply(DeadlineEffectSnapshot)
+        }
+
+        func claimTimeout(at instant: ContinuousClock.Instant) -> Timeout {
             lock.lock()
             defer { lock.unlock() }
-            guard !resumed, !physicalStarted else { return (false, effect) }
+            guard !resumed, !physicalStarted else { return .ignore }
+            // Decide under the same lock as the press. Repeated choices cannot
+            // move this end, even if the original timer was delivered late.
+            #if FAULT_TEST_SEAM
+            if menu { OperationTraceContext.traceMenuProbe("deadline") }
+            #endif
+            if let end = menuReadbackEnd, menuChoiceStarted || cleanupReserved {
+                menuExpired = true
+                if instant < end, now() < end { return .readback(end) }
+                effect.menuReadbackTimedOut = menuChoiceStarted
+            }
             resumed = true
-            return (true, effect)
+            return .reply(effect)
         }
 
         @discardableResult
@@ -1748,9 +2020,29 @@ actor LogicProServer {
                 return false
             }
             resumed = true
-            let cancelled = effect.automationCancelled
+            #if FAULT_TEST_SEAM
+            if menu, let admissionDeadline, now() >= admissionDeadline {
+                OperationTraceContext.traceMenuProbe("deadline")
+            }
+            #endif
+            let menuCancelled = effect.menuCancelled
+            let cancelled = effect.automationCancelled || (menuCancelled && menuChoiceStarted)
             let changed = effect.writeAttempted
+            let stopped = menuCancelled || menuExpired
             lock.unlock()
+            if stopped && !changed {
+                var fields: [String: Any] = [:]
+                if case .text(let text, _, _)? = result.content.first {
+                    fields = decodedJSONObject(text) ?? [:]
+                }
+                for key in ["state", "success", "error", "hint", "reason", "verified", "recovery_hint"] {
+                    fields.removeValue(forKey: key)
+                }
+                fields["write_attempted"] = false
+                continuation.resume(returning: toolStateCResult(menuCancelled ? .cancelled : .operationTimeout,
+                    hint: "Stopped before the menu choice.", extras: fields))
+                return true
+            }
             if cancelled, case .text(let text, _, _)? = result.content.first,
                var fields = decodedJSONObject(text) {
                 if changed {
@@ -1934,9 +2226,7 @@ actor LogicProServer {
     private func registerTools(
         dialogPresent: @escaping @Sendable () -> Bool = { AXLogicProElements.dialogPresent() }
     ) async {
-        let handlers = makeHandlers(dialogPresent: dialogPresent)
-        let readiness = startupReadiness
-        let readinessTimeout = startupReadinessTimeout
+        let handlers = makeHandlers(dialogPresent: dialogPresent, waitForStartup: true)
         await server.withMethodHandler(ListTools.self) { params in
             if let error = Self.invalidCursorError(params.cursor, method: "tools/list") { throw error }
             return await handlers.listTools(params)
@@ -1946,11 +2236,6 @@ actor LogicProServer {
             // missing/empty required command) with a JSON-RPC error before dispatch.
             if let error = Self.toolCallProtocolError(name: params.name, arguments: params.arguments) {
                 throw error
-            }
-            if let refusal = await Self.startupNotReadyResult(
-                tool: params.name, readiness: readiness, timeout: readinessTimeout
-            ) {
-                return refusal
             }
             return await handlers.callTool(params)
         }
@@ -1979,6 +2264,16 @@ actor LogicProServer {
         switch outcome {
         case .ready:
             return nil
+        case .reserved:
+            return HonestContract.encodeStateC(
+                error: .channelsExhausted,
+                hint: "Another program has reserved Logic. Nothing was dispatched. Retry after it releases Logic.",
+                extras: subject.merging([
+                    "startup_readiness": "reserved",
+                    "write_attempted": false,
+                    "safe_to_retry": true,
+                ]) { current, _ in current }
+            )
         case .pending:
             return HonestContract.encodeStateC(
                 error: .channelsExhausted,
@@ -2003,11 +2298,12 @@ actor LogicProServer {
         }
     }
 
-    // MARK: - Resource Registration (18 resources + 12 templates)
+    // MARK: - Resource Registration (19 resources + 12 templates)
 
     private func registerResources() async {
         let handlers = makeHandlers()
         let subscriptions = self.resourceSubscriptions
+        let cache = self.cache, router = self.router
         await server.withMethodHandler(ListResources.self) { params in
             if let error = Self.invalidCursorError(params.cursor, method: "resources/list") { throw error }
             return await handlers.listResources(params)
@@ -2016,11 +2312,19 @@ actor LogicProServer {
         let readiness = startupReadiness
         let readinessTimeout = startupReadinessTimeout
         await server.withMethodHandler(ReadResource.self) { params in
+            let catalog = readiness.current == .pending ? try ResourceHandlers.catalogRead(uri: params.uri) : nil
+            guard catalog != nil || readiness.current != .pending || ResourceHandlers.hasReadRoute(params.uri) else {
+                throw MCPError.invalidParams("Unknown resource URI: \(params.uri)")
+            }
             // #1911: live state is not readable before bring-up; say so instead of an empty answer.
             if let body = await Self.startupNotReadyBody(
                 subject: ["uri": params.uri], readiness: readiness, timeout: readinessTimeout
             ) {
                 return .init(contents: [.text(body, uri: params.uri, mimeType: "application/json")])
+            }
+            if let catalog {
+                await cache.recordToolAccess()
+                return catalog
             }
             return try await handlers.readResource(params)
         }
@@ -2030,8 +2334,23 @@ actor LogicProServer {
             return await handlers.listResourceTemplates(params)
         }
 
+        let registry = self.targetRegistry, reader = self.projectFileReader
         await server.withMethodHandler(ResourceSubscribe.self) { params in
-            try await subscriptions.subscribe(uri: params.uri)
+            let uri = params.uri
+            guard ResourceSubscriptionCatalog.isSubscribable(uri) else {
+                throw MCPError.invalidParams("No publisher for \(uri). Use resources/read instead.")
+            }
+            if let body = await Self.startupNotReadyBody(
+                subject: ["uri": uri], readiness: readiness, timeout: readinessTimeout
+            ) {
+                throw MCPError.internalError(body)
+            }
+            try await subscriptions.subscribe(uri: uri) {
+                try await Self.runResourceReadWithDeadline(uri: uri) {
+                    try await ResourceHandlers.read(uri: uri, cache: cache, router: router,
+                        targetRegistry: registry, fileReader: reader, countsAsAccess: false)
+                }
+            }
             return Empty()
         }
 
@@ -2150,13 +2469,18 @@ actor LogicProServer {
     }
 
     func start() async throws {
+        #if FAULT_TEST_SEAM
+        OperationTraceContext.traceMenuProbe("ready")
+        #endif
         await sagaJournal.clear()
         OperationHandlerRegistry.validate()
-        if let cleanupStartupArtifacts = runtimeOverrides?.cleanupStartupArtifacts {
-            Self.performStartupMaintenance(
-                cleanupOrphans: cleanupStartupArtifacts,
-                recoverModifier: { StuckModifierRecovery.recoverIfNeeded() }
-            )
+        let plan = runtimePlan()
+        try await plan.run()
+    }
+
+    private nonisolated static func maintain(_ overrides: LogicProServerRuntimeOverrides?) {
+        if let overrides {
+            overrides.cleanupStartupArtifacts?()
         } else {
             Self.performStartupMaintenance(
                 cleanupOrphans: {
@@ -2165,8 +2489,6 @@ actor LogicProServer {
                 recoverModifier: { StuckModifierRecovery.recoverIfNeeded() }
             )
         }
-        let plan = runtimePlan()
-        try await plan.run()
     }
 
     /// Tear down the server in the same order that `ServerRuntimePlan.run`
@@ -2177,6 +2499,7 @@ actor LogicProServer {
     /// leaking them on `exit(0)`.
     func stop() async {
         startupReadiness.close()
+        guard startupReadiness.disarm() != nil else { return }
         await sagaJournal.clear()
         if let stopPoller = runtimeOverrides?.stopPoller {
             await stopPoller()
@@ -2194,7 +2517,6 @@ actor LogicProServer {
             await portManager.stop()
         }
         await resourceSubscriptions.clear()
-        await resourceNotifier.reset()
     }
 
     /// The mutating operation still under way, if any (#1565 disconnect drain).
@@ -2213,14 +2535,13 @@ actor LogicProServer {
         await registerTools(dialogPresent: dialogPresent)
         await registerResources()
         await registerPrompts()
-        try await server.start(transport: transport)
+        try await server.start(transport: HandshakeTransport(transport))
     }
 
     func stopProtocolProbe() async {
         await sagaJournal.clear()
         await server.stop()
         await resourceSubscriptions.clear()
-        await resourceNotifier.reset()
     }
 
     /// #1077: the channel the server builds is the one that reads the modal set after a press.
@@ -2245,7 +2566,8 @@ actor LogicProServer {
                     cache: cache,
                     router: router,
                     targetRegistry: targetRegistry,
-                    fileReader: projectFileReader
+                    fileReader: projectFileReader,
+                    countsAsAccess: false
                 )
             }
         ) { uri in
@@ -2264,6 +2586,7 @@ actor LogicProServer {
 
         return ServerRuntimePlan(
             startPorts: {
+                Self.maintain(self.runtimeOverrides)
                 if let startPorts = self.runtimeOverrides?.startPorts {
                     try await startPorts()
                 } else {
@@ -2305,9 +2628,9 @@ actor LogicProServer {
                     await self.registerPrompts()
                 }
             },
-            serve: {
+            serve: { readiness in
                 if let serve = self.runtimeOverrides?.serve {
-                    try await serve()
+                    try await serve(readiness)
                 } else {
                     Log.info(snapshot.startupBanner, subsystem: "server")
                     // #220: serialize stdout frame writes so concurrent large
@@ -2319,7 +2642,7 @@ actor LogicProServer {
                     let transport: any Transport = self.runtimeOverrides?.makeTransport?()
                         ?? SerializedStdioTransport(onPeerGone: { ClientDisconnect.report($0) },
                                                     responseLedger: ClientDisconnect.responses)
-                    try await server.start(transport: transport)
+                    try await server.start(transport: HandshakeTransport(transport))
                     await server.waitUntilCompleted()
                     // The end of the input is not the end of the work: replies may still be owed
                     // and a mutation may hold the gate. When the entry point owns teardown, the
@@ -2336,7 +2659,6 @@ actor LogicProServer {
                     await poller.stopImmediately()
                 }
                 await self.resourceSubscriptions.clear()
-                await self.resourceNotifier.reset()
             },
             stopChannels: {
                 if let stopChannels = self.runtimeOverrides?.stopChannels {
@@ -2355,7 +2677,8 @@ actor LogicProServer {
             startupError: {
                 StartupError.channelStartupFailed($0)
             },
-            readiness: startupReadiness
+            readiness: startupReadiness,
+            usage: runtimeOverrides == nil ? LogicUseLock() : nil
         )
     }
 

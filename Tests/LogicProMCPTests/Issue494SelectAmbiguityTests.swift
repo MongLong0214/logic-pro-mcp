@@ -38,7 +38,7 @@ func issue494SelectByAmbiguousNameFailsClosed() async throws {
         params: ["name": .string("Studio Grand")],
         router: router,
         cache: cache,
-        liveTrackNames: sharedLiveTrackNames([1: "Studio Grand", 4: "Studio Grand"])
+        liveTrackNames: sharedLiveTrackNames([1: "Studio Grand", 4: "Studio Grand", 5: "Studio Grand DI"])
     )
 
     let isError = try #require(result.isError as Bool?)
@@ -97,4 +97,23 @@ func issue494SelectByUniqueNameKeepsStateA() async throws {
     let operation = try #require(operations.first)
     #expect(operation.0 == "track.select")
     #expect(operation.1 == ["index": "7"])
+}
+
+@Test(arguments: ["Bass", "Bass ", "bass di", "bass"])
+func issue2056ExactNameFirst(query: String) async throws {
+    let router = ChannelRouter()
+    let channel = Issue494StateASelectChannel()
+    await router.register(channel)
+    let result = await TrackDispatcher.handle(
+        command: "select", params: ["name": .string(query)], router: router, cache: StateCache(),
+        liveTrackNames: sharedLiveTrackNames([1: "Bass", 2: "Bass DI"])
+    )
+    let ops = await channel.executedOps
+    if query == "bass" {
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(body["ambiguous_track_indices"] as? [Int] == [1, 2])
+        #expect(ops.isEmpty)
+    } else {
+        #expect(ops.map { $0.1["index"] } == [query == "bass di" ? "2" : "1"])
+    }
 }

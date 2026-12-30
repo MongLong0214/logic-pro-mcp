@@ -50,18 +50,23 @@ extension LogicProjectData {
     /// The channel's insert slots in key order, read back from the records.
     func insertSlots(_ channel: String) throws -> [InsertSlot] {
         let owner = try self.channel(channel).owner
-        return try insertSlotsByOwner()[owner] ?? []
+        return try insertSlotsByOwner(includingIdentity: false)[owner] ?? []
     }
 
     /// The occupied insert slots of every channel, by owner, in slot order: one pass over the file.
-    func insertSlotsByOwner() throws -> [Int: [InsertSlot]] {
+    func insertSlotsByOwner(includingIdentity: Bool = true) throws -> [Int: [InsertSlot]] {
         let recs = OfflinePlugins.records(bytes)
         let first = OfflinePlugins.slotIndexBase(recs), base = try OfflinePlugins.propertyKeyBase(recs)
         let slots = Dictionary(grouping: recs.filter { OfflinePlugins.isPluginSlot($0, base: base, first: first) }, by: \.owner)
         return slots.mapValues { $0.sorted { $0.key < $1.key }.map { r in
             let p = r.payload
             let head = OfflinePlugins.slotHeader(p)
-            return InsertSlot(position: r.key - first + 1, key: r.key, name: OfflinePlugins.displayName(p),
+            // Save comparisons must distinguish components with the same display name.
+            var name = OfflinePlugins.displayName(p)
+            if includingIdentity, let identity = OfflinePlugins.pluginIdentity(p) {
+                name += " [\(identity)]"
+            }
+            return InsertSlot(position: r.key - first + 1, key: r.key, name: name,
                               shortName: head?.name ?? "", maker: head?.maker ?? "",
                               instrument: OfflinePlugins.isInstrumentPlugin(p), bypassed: p.count > OfflinePlugins.bypassAt && p[OfflinePlugins.bypassAt] == 1)
         } }
@@ -423,6 +428,11 @@ enum OfflinePlugins {
 
     static let pluginVariants: Set<Int> = [147, 273]
     static let nativeInstruments: Set<Int> = [158]
+    /// The type numbers of Logic's older instruments with one clear use: the number in the slot of saved projects
+    /// (Logic's own, 13.0.1) is the one in the instrument's setting files. Synthesizers with many uses are left out.
+    static let nativeInstrumentNames: [Int: String] = [
+        213: "Vintage Electric Piano", 216: "Vintage B3 Organ", 223: "Vintage Clav", 238: "Ultrabeat", 281: "Drum Synth",
+    ]
     static let codedNames: [String: String] = [
         "ANML0": "Drum Kit Designer", "SAM10": "Sampler", "PRRT0": "Quick Sampler", "ExI20": "External Instrument",
         "InWr1": "Vintage Mellotron", "InWr2": "Studio Horns", "InWr3": "Studio Strings", "InWr4": "Studio Piano",
@@ -751,7 +761,7 @@ enum OfflinePlugins {
         for (r, moves) in zip(recs, moving) { shiftedDown.append(try moves ? withKey(r.raw, r.key - by) : r.raw) }
         let moved = reassemble(data, shiftedDown)
         let lowered = Set(zip(recs, moving).filter { $0.1 }.map { $0.0.owner })
-        return trimKeyFlags(syncKeyFlags(showSlots(moved, needed, lower: true)), by: by, owners: lowered)
+        return trimKeyFlags(try syncKeyFlags(showSlots(moved, needed, lower: true)), by: by, owners: lowered)
     }
 
     // MARK: keyflags.py
@@ -765,16 +775,23 @@ enum OfflinePlugins {
         return r.plen == base + 4 * r.p16(keyCountAt)
     }
 
-    static func syncKeyFlags(_ data: [UInt8]) -> [UInt8] {
+    /// The unkeyed UCuA sentinel has no flag. The count itself is a UInt16.
+    static func keyFlagCount(_ keys: Set<Int>) throws -> Int {
+        guard let last = keys.lazy.filter({ $0 != noKey }).max() else { return 0 }
+        guard last < Int(UInt16.max) else { throw fail("mixer key flag count exceeds UInt16") }
+        return last + 1
+    }
+
+    static func syncKeyFlags(_ data: [UInt8]) throws -> [UInt8] {
         let recs = records(data)
         var keys: [Int: Set<Int>] = [:]
         for r in recs where r.tagged(ucua) { keys[r.owner, default: []].insert(r.key) }
-        return reassemble(data, recs.map { r in
+        return reassemble(data, try recs.map { r in
             guard isFlagChannel(r), wellSized(r) else { return r.raw }
             var p = r.payload
             let want = keys[r.owner] ?? []
             var n = u16(p, keyCountAt)
-            let need = (want.max() ?? -1) + 1
+            let need = try keyFlagCount(want)
             if need > n {
                 p.insert(contentsOf: [UInt8](repeating: 0, count: 4 * (need - n)), at: flagsAt + 4 * n)
                 n = need
@@ -1058,7 +1075,7 @@ enum OfflinePlugins {
             }
         }
         let start = old.min()!
-        var out = syncKeyFlags(reassemble(data, Array(kept[..<start]) + run.map { $0.1 } + Array(kept[start...])))
+        var out = try syncKeyFlags(reassemble(data, Array(kept[..<start]) + run.map { $0.1 } + Array(kept[start...])))
         if !moved.isEmpty {
             out = try moveLanes(out, object: laneObject,
                                 moves: Dictionary(uniqueKeysWithValues: moved.map { ($0.0 - first + 1, Optional($0.1 - first + 1)) })).out
@@ -1104,7 +1121,7 @@ enum OfflinePlugins {
             result = showSlots(result, min(needed, mostShown))
             if shownSlots(records(result)) > mostShown { result = showSlots(result, mostShown, lower: true) }
         }
-        return syncKeyFlags(result)
+        return try syncKeyFlags(result)
     }
 
     // MARK: remove_plugin.py
@@ -1137,7 +1154,7 @@ enum OfflinePlugins {
             kept.append(raw)
         }
         let start = old.min()!
-        var out = syncKeyFlags(reassemble(data, Array(kept[..<start]) + run + Array(kept[start...])))
+        var out = try syncKeyFlags(reassemble(data, Array(kept[..<start]) + run + Array(kept[start...])))
         var moves: [Int: Int?] = [at: nil]
         for (k, new) in moved { moves[k - first + 1] = new - first + 1 }
         out = try moveLanes(out, object: laneObject, moves: moves).out

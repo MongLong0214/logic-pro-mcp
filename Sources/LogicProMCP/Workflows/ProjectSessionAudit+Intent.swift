@@ -824,7 +824,7 @@ extension ProjectSessionAudit {
                   request.domains.contains(.associations), capture.referencesEnabled, !capture.referencesStale,
                   capture.before == capture.after, !capture.before.axOccluded,
                   capture.requestedProjectMatches != false,
-                  let fresh = capture.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",
+                  let fresh = capture.freshPopulation, fresh.stable, fresh.uiEffects.projectStateRestored,
                   case .issued(let project)? = capture.projectIssuance, policy.projectRef == project,
                   let issued = capture.issued, let path = capture.project.filePath,
                   let desired = names.first(where: { $0.target == original.handle }) else { continue }

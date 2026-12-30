@@ -131,6 +131,19 @@ Sampler (`docs/logic-sampler-laws.md`) plays the notes, before any effect.
 - `live_revisions.py BUILD EDITED OUT` checks a build and its revision in Logic, with a restart of Logic between.
   `live_project_edits.py` does the same for edits of an existing project.
 
+## The parts
+
+| Part | Guide |
+| --- | --- |
+| Reading the reference WAVs | [score-inputs.md](score-inputs.md) |
+| Aligning the exported MIDI with them | [editable-score.md](editable-score.md) |
+| Estimating a score from audio | [score-rebuild.md](score-rebuild.md) |
+| Sampler voices | [score-voices.md](score-voices.md) |
+| Checking a copy of a Logic project | [score-project.md](score-project.md) |
+| Bounces | [score-bounces.md](score-bounces.md) |
+| Comparing a render with the reference | [score-measure.md](score-measure.md) |
+| The live check | [score-live.md](score-live.md) |
+
 ## Live lane
 
 Live stages run through `$LPM_COORD_DIR/logic-run.sh <lane> <priority> -- <command…>`, a local wrapper that holds

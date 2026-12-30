@@ -1241,7 +1241,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let body = decodeAccessibilityJSON(result.message)
     let markers = surface.markers(runtime: runtime)
 
-    #expect(body["state"] as? String == "A")
+    #expect(body["state"] as? String == "A", "\(result.message)")
     #expect(body["observed_name"] as? String == "Zulu Target")
     #expect(body["target_position"] == nil)
     #expect(body["observed_position"] == nil)
@@ -1808,10 +1808,12 @@ func midiImportKeepsBothAXRegionsBeyondWindowWithoutScrolling(vertical: Bool) as
     let decoder = JSONDecoder()
     decoder.dateDecodingStrategy = .iso8601
     let state = try decoder.decode(TransportState.self, from: Data(result.message.utf8))
-    #expect(state.isCycleEnabled)
+    // Two controls of the bar answer to Cycle and disagree, so its state is not a reading (#2053).
+    #expect(state.observedCycleEnabled == nil)
+    #expect(!result.message.contains("isCycleEnabled"))
     let metronomeEnabled = try #require(state.isMetronomeEnabled)
     #expect(metronomeEnabled)
-    #expect(state.tempo == 127.0)
+    #expect(state.observedTempo == 127.0)
 }
 
 @Test func issue1058MetronomeReadDistinguishesAbsentUnreadableAndObservedValues() async throws {
@@ -2591,6 +2593,9 @@ private func makeTempoSliderFixture(
     builder.setAttribute(table, kAXRowsAttribute as String, rows)
     let count = made(kAXStaticTextRole as String, "항목 수")
     builder.setAttribute(count, kAXValueAttribute as String, "\(events.count)개의 이벤트")
+    // Rebuilt digit sliders reuse 7_400 onward. Keep the persistent header in the table's allocation.
+    let header = made(group, nil, ["위치", "템포", "SMPTE 위치"].map { made(kAXButtonRole as String, $0) })
+    builder.setAttribute(table, kAXHeaderAttribute as String, header)
     builder.setChildren(window, [controlBar, table, count])
     return (app, tempoSlider)
 }
@@ -3429,6 +3434,32 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     }.count == confirmCount)
 }
 
+@Test func exclusiveHeaderWithoutMixerRequiresCompleteSelection() {
+    let builder = FakeAXRuntimeBuilder()
+    let app = builder.element(600), window = builder.element(601), rail = builder.element(602)
+    let first = builder.element(603), second = builder.element(604)
+    builder.setAttribute(app, kAXMainWindowAttribute as String, window)
+    builder.setRole(window, kAXWindowRole as String)
+    builder.setAttribute(window, kAXTitleAttribute as String, "Session - Tracks")
+    builder.setChildren(window, [rail])
+    builder.setRole(rail, kAXListRole as String)
+    builder.setAttribute(rail, kAXIdentifierAttribute as String, "Track Headers")
+    builder.setChildren(rail, [first, second])
+    for header in [first, second] {
+        builder.setRole(header, kAXLayoutItemRole as String)
+        builder.setChildren(header, [])
+    }
+    builder.setAttribute(first, kAXSelectedAttribute as String, true)
+    let runtime = builder.makeLogicRuntime(appElement: app)
+    #expect(!ControlSelection.mixerTargets(0, runtime: runtime, allowAbsent: true))
+    builder.setAttribute(second, kAXSelectedAttribute as String, true)
+    #expect(!ControlSelection.mixerTargets(0, runtime: runtime, allowAbsent: true))
+    builder.setAttribute(second, kAXSelectedAttribute as String, false)
+    #expect(ControlSelection.mixerTargets(0, runtime: runtime, allowAbsent: true))
+    #expect(!ControlSelection.mixerTargets(0, runtime: runtime))
+    #expect(!ControlSelection.mixerTargets(1, runtime: runtime, allowAbsent: true))
+}
+
 @Test func testAccessibilityChannelAXBackedTrackSelectVerifiesReadbackWhenSelectionMetadataExists() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(600)
@@ -3745,7 +3776,7 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
     #expect(mouseRecorder.unicodeEvents.isEmpty)
 }
 
-@Test func testAccessibilityChannelAXBackedTrackSelectFailsWhenVerifiedSelectionSettlesElsewhere() async {
+@Test func testAccessibilityChannelAXBackedTrackSelectFailsWhenVerifiedSelectionSettlesElsewhere() async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(610)
     let window = builder.element(611)
@@ -3770,19 +3801,14 @@ func testAccessibilityChannelCreateInstrumentFailsWhenTrackCountDoesNotIncrease(
 
     let channel = makeAXBackedAccessibilityChannel(builder: builder, app: app)
     let selectResult = await channel.execute(operation: "track.select", params: ["index": "1"])
-    // v3.1.0 (Ralph-2 / P2-2) — Honest Contract: mismatch-after-retry is
-    // State B with `readback_mismatch`, not `retry_exhausted`. The envelope
-    // stays success:true so clients branch on `verified`; `readback_mismatch`
-    // tells the caller that a different index was observed (vs.
-    // `retry_exhausted` which would mean read-back metadata never appeared).
-    // `observed` carries the index Logic actually committed.
-    #expect(selectResult.isSuccess)
-    let obj = try! JSONSerialization.jsonObject(
-        with: Data(selectResult.message.utf8), options: []
-    ) as! [String: Any]
-    #expect((obj["success"] as? Bool)!)
-    #expect(!((obj["verified"] as? Bool)!))
-    #expect(obj["reason"] as? String == "readback_mismatch")
+    // A different exclusive selection proves failure. Missing readback would be retry_exhausted.
+    #expect(!selectResult.isSuccess)
+    let obj = decodeAccessibilityJSON(selectResult.message)
+    #expect(!(try #require(obj["success"] as? Bool)))
+    #expect(obj["state"] as? String == "C")
+    #expect(obj["error"] as? String == "readback_mismatch")
+    #expect(obj["verified"] == nil)
+    #expect(obj["selected"] == nil)
     #expect(obj["requested"] as? Int == 1)
     #expect(obj["observed"] as? Int == 0)
 }
@@ -5118,8 +5144,12 @@ func testSetTempoWaitsForTheRowBeforeTheFirstDecimal(comesBack: Bool) async {
         )
     )
 
-    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130.1"])
+    let clock = TestReadbackClock()
+    let result = await ReadbackPoll.$timing.withValue(clock.timing) {
+        await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130.1"])
+    }
 
+    #expect(clock.now > 0)
     let obj = decodeAccessibilityJSON(result.message)
     guard comesBack else {
         #expect(obj["state"] as? String == "B", "\(result.message)")

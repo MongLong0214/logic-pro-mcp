@@ -42,6 +42,24 @@ def sections(changelog):
     return found
 
 
+def unverified_problems(changelog):
+    """What the newest dated section lacks of the two lines the publication asks for (release.yml, #1678).
+
+    Asked on every pull request and before a candidate is built: 3.23.1 was built, qualified and
+    tagged before the publication found the second line missing."""
+    newest = sections(changelog)[:1]
+    if not newest:
+        return ["CHANGELOG.md has no dated section"]
+    version, _, body = newest[0]
+    return verification_problems(version, body)
+
+
+def verification_problems(version, body):
+    wanted = {"Verified on: Logic Pro <version>": r"^Verified on: Logic Pro [0-9]+", "Not verified: <versions>": r"^Not verified: "}
+    return [f"CHANGELOG.md [{version}] has no line '{line}'" for line, pattern in wanted.items()
+            if not any(re.match(pattern, text) for text in body)]
+
+
 def section(changelog, version):
     for number, date, body in sections(changelog):
         if number == version:
@@ -148,6 +166,33 @@ def problems(readme, changelog):
         return [f"README.md 'What changed in {version}' differs from the CHANGELOG "
                 "section it is generated from; run: python3 Scripts/release_notes.py write"]
     return []
+
+
+REGISTRY_COUNTS = ("tools", "resources", "resourceTemplates")
+
+
+def surface_counts(root):
+    source = _read("Sources/LogicProMCPListing/Listing.swift", root)
+    match = re.search(r'let listingJSON = #"""(.*?)"""#', source, re.S)
+    if not match:
+        raise ValueError("Missing listingJSON")
+    listing = json.loads(match.group(1))
+    counts = {}
+    for key in (*REGISTRY_COUNTS, "prompts"):
+        if not isinstance(listing, dict) or not isinstance(listing.get(key), list) or not listing[key]:
+            raise ValueError(f"Invalid listing: {key}")
+        counts[key] = len(listing[key])
+    commands = _read("docs/COMMAND-PARAMETERS.md", root)
+    operations = re.findall(r"^\| `\w+` \|", commands, re.M)
+    report = json.loads(_read("docs/qualification/not-qualified-logic13.json", root))
+    # Several reasons can be recorded for one operation.
+    try:
+        excluded = {row["operation"] for row in report["entries"]}
+    except (KeyError, TypeError) as error:
+        raise ValueError("Invalid qualification list") from error
+    if not operations or len(excluded) > len(operations):
+        raise ValueError("Invalid operation count")
+    return dict(counts, operations=len(operations), qualifiedOperations=len(operations) - len(excluded))
 
 
 def facts(changelog, version, root=ROOT):

@@ -363,6 +363,13 @@ enum MIDIPortError: Error, CustomStringConvertible {
     case uniqueIDCollision(name: String, kind: VirtualMIDIEndpointKind, uniqueID: Int32)
     case uniqueIDAssignmentFailed(name: String, kind: VirtualMIDIEndpointKind, status: OSStatus)
 
+    var heldElsewhere: Bool {
+        switch self {
+        case .ownershipLockHeld, .foreignEndpointConflict: true
+        default: false
+        }
+    }
+
     var description: String {
         switch self {
         case .clientCreationFailed(let status):

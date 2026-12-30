@@ -32,6 +32,7 @@ enum AppleScriptMenuResolution {
     /// end repeat
     /// if <variableName> is missing value then error "<notFoundError>"
     /// ```
+    /// With a `notFoundError` the search is repeated for up to a second before it is raised.
     ///
     /// `existsSuffix` is the AppleScript text that completes the `exists` specifier right after
     /// the bare `candidate` token — for example `" of menu bar 1"` for a top-level menu-bar
@@ -64,17 +65,24 @@ enum AppleScriptMenuResolution {
         let literals = labelSet.labels
             .map { "\"\(AppleScriptSafety.escapeForScript($0))\"" }
             .joined(separator: ", ")
-        let refusal = notFoundError.map {
-            "\nif \(variableName) is missing value then error \"\($0)\""
-        } ?? ""
-        return """
-        set \(variableName) to missing value
+        let search = """
         repeat with candidate in {\(literals)}
             if exists \(elementKeyword) candidate\(existsSuffix) then
                 set \(variableName) to candidate as text
                 exit repeat
             end if
-        end repeat\(refusal)
+        end repeat
+        """
+        guard let notFoundError else { return "set \(variableName) to missing value\n\(search)" }
+        // Logic 13.0.1 once had no File > Import for a moment (#302). Nothing is pressed yet, so look again for a second.
+        return """
+        set \(variableName) to missing value
+        repeat 10 times
+        \(search)
+            if \(variableName) is not missing value then exit repeat
+            delay 0.1
+        end repeat
+        if \(variableName) is missing value then error "\(notFoundError)"
         """
     }
 

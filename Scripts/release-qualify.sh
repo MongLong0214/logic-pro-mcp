@@ -65,6 +65,8 @@ python3 "$HELPER" list-ids --not-run "$NOT_RUN" --class live > /dev/null
 # different ones. Default parallelism: the split #965 tests peak near 12 GB on this 48 GB Mac (measured
 # 2026-12-09), and the train starts native only with >= 50% memory free. -j 1 per-file builds were 11x slower.
 export LPM_SWIFT_TEST_BUILD_FLAGS=""
+# Built first: on a tree without a build, `swift test list` would print the compiler's output into the inventory.
+swift build --build-tests $LPM_SWIFT_TEST_BUILD_FLAGS >&2
 test_inventory="$(swift test list $LPM_SWIFT_TEST_BUILD_FLAGS)"
 # Each listed ID must name exactly one listed test before any live test executes.
 printf '%s\n' "$test_inventory" | python3 "$HELPER" verify-inventory --inventory /dev/stdin --not-run "$NOT_RUN"
@@ -113,9 +115,11 @@ run_live_lane() {
     if [ -z "$ids" ]; then
         return 0
     fi
+    # Always here: the score driver runs only under a parent test whose results are in this directory
+    # (Scripts/verify/live/exclusive.py). The evidence directory gets a copy of each judged result.
     local parent=.build/live-tests
-    if [ -n "${LPM_NATIVE_RESULTS:-}" ]; then parent="$LPM_NATIVE_RESULTS/$lane"; fi
     mkdir -p "$parent"
+    if [ -n "${LPM_NATIVE_RESULTS:-}" ]; then mkdir -p "$LPM_NATIVE_RESULTS/$lane"; fi
     while IFS= read -r id; do
         results="$(mktemp -d "$parent/$lane.XXXXXX")"
         filter="$(python3 "$HELPER" host-filter --not-run "$NOT_RUN" --class live --lane "$lane" --id "$id")"
@@ -128,6 +132,7 @@ run_live_lane() {
             echo "Error: the live test $id exited $live_status." >&2
             exit "$live_status"
         fi
+        if [ -n "${LPM_NATIVE_RESULTS:-}" ]; then cp -R "$results" "$LPM_NATIVE_RESULTS/$lane/"; fi
         verify_candidate_bytes
     done <<< "$ids"
 }

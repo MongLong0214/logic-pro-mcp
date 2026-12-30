@@ -36,6 +36,7 @@ private actor ClosedMarkerListChannel: Channel {
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         executedOps.append((operation, params))
         switch operation {
+        case "transport.get_state": return .success(seekBaselineJSON())
         case "nav.get_markers":
             guard isOpen else {
                 return .error(HonestContract.encodeStateC(
@@ -211,7 +212,10 @@ struct CachedStateProofTests {
         _ name: String, among markers: [MarkerState]
     ) async -> (body: [String: Any], positions: [String]) {
         let router = ChannelRouter()
-        let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON(markers)])
+        let ax = MockChannel(id: .accessibility, successByOperation: [
+            "transport.get_state": seekBaselineJSON("2.1"),
+            "nav.get_markers": sharedMarkersJSON(markers),
+        ])
         await router.register(ax)
         let result = await NavigateDispatcher.handle(
             command: "goto_marker", params: ["name": .string(name)], router: router, cache: StateCache()

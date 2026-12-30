@@ -158,6 +158,39 @@ struct TrackCommandTests {
     }
 
     /// Before: Command-D and State B.
+    @Test func refusedDuplicateDidNotVerifyAType() async throws {
+        let result = await TrackDispatcher.handle(
+            command: "duplicate", params: [:], router: ChannelRouter(), cache: StateCache()
+        )
+        let verified = try #require(sharedJSONObject(sharedToolText(result))?["type_verified"] as? Bool)
+        #expect(!verified)
+    }
+
+    @Test(arguments: [true, false])
+    func duplicateReadsOnlyTheStrip(audio: Bool) async throws {
+        let rail = Rail(three, selected: [1], duplicate: true)
+        rail.effect = { row in
+            row.show(["Drums", "Bass", "Copy", "Lead"], selected: [2])
+            let b = row.b
+            let strip = b.element(401), slot = b.element(402)
+            b.setChildren(b.element(2), [b.element(3), strip])
+            b.setAttribute(strip, kAXRoleAttribute, kAXLayoutItemRole)
+            b.setAttribute(strip, kAXHelpAttribute, "Left inspector channel strip")
+            b.setAttribute(strip, kAXDescriptionAttribute, "Copy")
+            b.setChildren(strip, [slot])
+            b.setAttribute(slot, kAXRoleAttribute, kAXButtonRole)
+            let kind = audio ? AXLocalePolicy.inputSlotHelpKeyword : AXLocalePolicy.midiEffectSlotHelpKeyword
+            b.setAttribute(slot, kAXHelpAttribute, kind.canonical + ".")
+        }
+        let reply = await rail.duplicate(1, "Bass")
+        let verified = try #require(reply["type_verified"] as? Bool)
+        do {
+            let held = verified == audio
+            #expect(held)
+        }
+        #expect(reply["observed_track_type"] as? String == (audio ? "audio" : "unknown"))
+    }
+
     @Test func aDuplicateStandsDirectlyBelowItsSource() async {
         let rail = Rail(three, selected: [1], duplicate: true); rail.effect = { $0.show(["Drums", "Bass", "Bass 2", "Lead"], selected: [2]) }
         let reply = await rail.duplicate(1, "Bass")

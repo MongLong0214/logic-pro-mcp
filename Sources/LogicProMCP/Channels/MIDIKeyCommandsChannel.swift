@@ -59,6 +59,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         "track.create_stack":           25,
 
         // Editing (CC 30-37)
+        "edit.split":                   35,
         "edit.bounce_in_place":         37,
 
         // Piano roll / MIDI editing (CC 43-44). CC 40 cannot carry a quantize grid.
@@ -122,8 +123,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         stillArmed: @Sendable () -> Bool,
         authorized: @Sendable () async -> Bool
     ) async throws {
-        guard entry.operation == "transport.toggle_metronome",
-              MIDIKeyCommandBindingCatalog.entries.contains(entry),
+        guard MIDIKeyCommandBindingCatalog.learnable.contains(entry),
               Self.mappingTable[entry.operation] == entry.cc,
               bytes == [0xB0 | Self.midiChannel, entry.cc, 127],
               !stopping, !Task.isCancelled else { throw CancellationError() }
@@ -134,6 +134,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     }
 
     func stop() async {
+        invalidateBinding(operation: MIDIKeyCommandBindingCatalog.split.operation)
         stopping = true
         verifiedOperations.removeAll()
         recordedIdentity = nil
@@ -147,7 +148,65 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     }
 
     func invalidateBinding(operation: String) {
+        if operation == MIDIKeyCommandBindingCatalog.split.operation {
+            splitLearn = nil
+            pendingSplit = nil
+        }
         verifiedOperations.remove(operation)
+    }
+
+    // Only a fresh Learn through this instance can authorize the first requested edit.
+    // Never promote a label or a saved history entry to an executable binding.
+    private typealias SplitBinding = (pid: pid_t, identity: MIDIKeyCommandBindingHistory.Identity)
+    private var splitLearn: SplitBinding?
+    private var pendingSplit: SplitBinding?
+
+    func bindingIdentity() -> MIDIKeyCommandBindingHistory.Identity? { history?.identity() }
+
+    func rememberSplit(_ proof: MIDIKeyCommandLearnSession.Proof, pid: pid_t?,
+                       identity: MIDIKeyCommandBindingHistory.Identity) -> Bool {
+        invalidateBinding(operation: MIDIKeyCommandBindingCatalog.split.operation)
+        guard proof.entry == MIDIKeyCommandBindingCatalog.split, !stopping, !Task.isCancelled,
+              let pid, bindingPID() == pid, bindingIdentity() == identity else { return false }
+        splitLearn = (pid, identity)
+        return true
+    }
+
+    func sendSplit(pid: pid_t, authorized: @Sendable () async -> Bool) async -> ChannelResult? {
+        let operation = MIDIKeyCommandBindingCatalog.split.operation
+        verifiedExecutionsInFlight += 1
+        defer { finishVerifiedExecution() }
+        guard !stopping, let learned = splitLearn else { return nil }
+        func stillCurrent() -> Bool {
+            guard let current = splitLearn, current == learned, bindingPID() == pid,
+                  learned.pid == pid, learned.identity == bindingIdentity() else {
+                invalidateBinding(operation: operation)
+                return false
+            }
+            return true
+        }
+        guard stillCurrent(), await transport.readiness().available, await authorized(),
+              !stopping, !Task.isCancelled, stillCurrent(),
+              OperationTraceContext.routePermittedAfterDeadlineEffect(),
+              await OperationTraceWriteBoundaryArm.commitIfArmed(route: (operation, self)),
+              !stopping, !Task.isCancelled, stillCurrent() else { return nil }
+        invalidateBinding(operation: operation)
+        pendingSplit = learned
+        let sent = await execute(operation: operation, params: [:], verified: true)
+        if !sent.isSuccess { pendingSplit = nil }
+        return sent
+    }
+
+    func confirmSplit(pid: pid_t, authorized: @Sendable () -> Bool) -> Bool {
+        let operation = MIDIKeyCommandBindingCatalog.split.operation
+        guard let pending = pendingSplit, pending.pid == pid,
+              recordVerifiedBinding(operation: operation, pid: pid, authorized: authorized) else {
+            invalidateBinding(operation: operation)
+            return false
+        }
+        pendingSplit = nil
+        splitLearn = pending
+        return true
     }
 
     /// Keep both verification presses on the instance and Logic process that learned the CC.
@@ -169,13 +228,18 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
                                authorized: @Sendable () -> Bool = { true }) -> Bool {
         guard !stopping, !Task.isCancelled, authorized(),
               logicPID == nil || (pid != nil && bindingPID() == pid),
-              MIDIKeyCommandBindingCatalog.entries.contains(where: { $0.operation == operation }) else {
+              MIDIKeyCommandBindingCatalog.learnable.contains(where: { $0.operation == operation }) else {
             return false
         }
+        let current = history?.identity()
+        if operation == MIDIKeyCommandBindingCatalog.split.operation {
+            guard let pending = pendingSplit, pending.pid == pid, current == pending.identity else { return false }
+        }
+        if verifiedPID != pid || recordedIdentity != current { verifiedOperations.removeAll() }
         verifiedPID = pid
         verifiedOperations.insert(operation)
         // Losing diagnostic history must not turn a completed verification into a retry.
-        guard let history, let current = history.identity() else {
+        guard let history, let current else {
             recordedIdentity = nil
             recordedOperations.removeAll()
             return true
@@ -184,6 +248,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
             recordedOperations.removeAll()
             recordedIdentity = current
         }
+        recordedOperations.formUnion(history.operations(for: current))
         recordedOperations.insert(operation)
         do {
             try history.save(recordedOperations, for: current)
@@ -207,7 +272,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         params: [String: String],
         beforeExecution: @escaping @Sendable () async -> Bool
     ) async -> OperationReadyExecution {
-        guard params["state_known"] != "false", isReady(operation: operation) else {
+        guard operation != MIDIKeyCommandBindingCatalog.split.operation, params["state_known"] != "false", isReady(operation: operation) else {
             return .notReady
         }
         verifiedExecutionsInFlight += 1
@@ -280,7 +345,11 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     }
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
-        await execute(
+        guard operation != MIDIKeyCommandBindingCatalog.split.operation else {
+            return Self.mappedTerminalFailure(.unsupportedState, operation: operation,
+                                              hint: "Split needs a verified Tracks target.", writeAttempted: false)
+        }
+        return await execute(
             operation: operation,
             params: params,
             verified: !stopping && verifiedOperations.contains(operation)
@@ -456,6 +525,11 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
                 extras: ["operation": "midi.send_cc.keycmd"]
             ))
         }
+        let split = MIDIKeyCommandBindingCatalog.split
+        if channel == Self.midiChannel, controller == split.cc, value == split.value {
+            return Self.mappedTerminalFailure(.unsupportedState, operation: "midi.send_cc.keycmd",
+                                              hint: "Use edit.split with a verified Tracks target.", writeAttempted: false)
+        }
         let bytes = buildCCBytes(channel: channel, controller: controller, value: value)
         if let failure = await runValidated(operation: "midi.send_cc.keycmd", { try await transport.send(bytes) }) {
             return failure
@@ -606,7 +680,7 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         }
         if Task.isCancelled {
             return .error(HonestContract.encodeStateC(
-                error: .axWriteFailed,
+                error: .cancelled,
                 hint: "send_chord.keycmd cancelled after \(startedNotes.count) of \(notes.count) note-ons; each sent note-on got its note-off",
                 extras: ["operation": "midi.send_chord.keycmd", "cancelled": true,
                          "note_on_count": startedNotes.count, "note_off_count": startedNotes.count]
@@ -749,12 +823,13 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
             if targetNs > nowNs {
                 try? await Task.sleep(nanoseconds: targetNs - nowNs)
             }
+            if Task.isCancelled { break }
             let onBytes = buildNoteOnBytes(channel: event.channel, note: event.pitch, velocity: event.velocity)
             do {
                 try await transport.send(onBytes)
                 startedEvents.append(event)
             } catch {
-                let settledFailure = await waitForKeyCmdNoteOffTasks(noteOffTasks)
+                let settledFailure = await settleSequenceNoteOffs(noteOffTasks)
                 let cleanup = await attemptKeyCmdNoteCleanup(
                     startedEvents.map(\.pitch),
                     channels: startedEvents.map(\.channel)
@@ -791,7 +866,22 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
                 try? await Task.sleep(nanoseconds: endTargetNs - nowNs)
             }
         }
-        if let failure = await waitForKeyCmdNoteOffTasks(noteOffTasks) {
+        let failure = await settleSequenceNoteOffs(noteOffTasks)
+        if Task.isCancelled {
+            let pending = failure?.indices.map { startedEvents[$0] } ?? []
+            let cleanup = await attemptKeyCmdNoteCleanup(pending.map(\.pitch), channels: pending.map(\.channel))
+            var extras = terminalPartialSendExtras([
+                "operation": "midi.play_sequence.keycmd", "cancelled": true,
+                "note_on_count_requested": events.count,
+                "note_on_count": startedEvents.count,
+                "note_off_count": startedEvents.count - cleanup.failureCount,
+            ], noteOnCountSent: startedEvents.count, cleanup: cleanup, priorCleanupSendFailures: failure?.sendFailures ?? 0)
+            extras["write_attempted"] = !startedEvents.isEmpty
+            return .error(HonestContract.encodeStateC(
+                error: .cancelled, hint: "Sequence cancelled", extras: extras
+            ))
+        }
+        if let failure {
             let cleanup = await attemptKeyCmdNoteCleanup(
                 events.map(\.pitch),
                 channels: events.map(\.channel)
@@ -832,8 +922,8 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
     /// enumerates the same op set as `expectedKeycmdOnlyOps` — the runtime
     /// health string and the docs SETUP.md §4.1 matrix must agree.
     static let manualValidationDetailSuffix =
-        "Mapped Logic key-command unattended execution unavailable: only Metronome can qualify in-session. Other bindings have no programmatic setup or outcome readback. " +
-        "No MCP command needs a binding: every one has an AX/MCU/AppleScript/CGEvent path. " +
+        "Mapped Logic key-command unattended execution unavailable: Metronome and project-scoped Split can qualify in-session. Other bindings have no programmatic setup or outcome readback. " +
+        "No MCP command needs a binding by default. Every command has an AX/MCU/AppleScript/CGEvent path. " +
         "Orphans (in mappingTable + routingTable but no MCP tool exposes a call path): " +
         "nav.goto_marker, transport.capture_recording, " +
         "automation.set_mode, note.up_semitone, note.up_octave, note.down_semitone, note.down_octave, " +
@@ -919,23 +1009,5 @@ actor MIDIKeyCommandsChannel: KeyCmdCCChannel, OperationReadinessProviding {
         return KeyCmdNoteOffFailure(count: failureCount, firstError: firstError)
     }
 
-    private func waitForKeyCmdNoteOffTasks(
-        _ tasks: [Task<Void, Error>]
-    ) async -> KeyCmdNoteOffFailure? {
-        var failureCount = 0
-        var firstError: (any Error)?
-        for task in tasks {
-            do {
-                try await task.value
-            } catch {
-                failureCount += 1
-                if firstError == nil {
-                    firstError = error
-                }
-            }
-        }
-        guard let firstError else { return nil }
-        return KeyCmdNoteOffFailure(count: failureCount, firstError: firstError)
-    }
 
 }

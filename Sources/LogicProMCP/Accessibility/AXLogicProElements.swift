@@ -26,7 +26,8 @@ enum AXLogicProElements {
         /// the window reading to answer alone. Unlike the two seams above, the default does not
         /// read the live system: a test runtime that does not set it must not depend on whichever
         /// application the machine running the test has focused. `.production` sets it.
-        let focusedApplicationPID: @Sendable () -> pid_t?
+        let focusedPIDReader: (@Sendable () -> pid_t?)?
+        var focusedApplicationPID: @Sendable () -> pid_t? { focusedPIDReader ?? { nil } }
         /// #1084: nil in ordinary fake runtimes; production explicitly supplies its live probe.
         let observeFrontmost: (@Sendable () -> ProcessUtils.KeyboardOwnershipObservation)?
         /// Capture metadata for the exact observed PID; fake runtimes remain unknown by default.
@@ -46,7 +47,7 @@ enum AXLogicProElements {
             executeAppleScriptWithTimeout: (@Sendable (String, TimeInterval) async -> ChannelResult)? = nil,
             onScreenWindowList: @escaping @Sendable () -> [[String: Any]]? = Runtime.liveOnScreenWindowList,
             postPopupMenuEscape: @escaping @Sendable () -> Void = Runtime.livePostPopupMenuEscape,
-            focusedApplicationPID: @escaping @Sendable () -> pid_t? = { nil },
+            focusedApplicationPID: (@Sendable () -> pid_t?)? = nil,
             observeFrontmost: (@Sendable () -> ProcessUtils.KeyboardOwnershipObservation)? = nil,
             observeHost: @escaping @Sendable (pid_t) -> ProcessUtils.LogicHostObservation? = { _ in nil },
             rungMemory: TrackRungMemory = TrackRungMemory()
@@ -59,7 +60,7 @@ enum AXLogicProElements {
             }
             self.onScreenWindowList = onScreenWindowList
             self.postPopupMenuEscape = postPopupMenuEscape
-            self.focusedApplicationPID = focusedApplicationPID
+            self.focusedPIDReader = focusedApplicationPID
             self.observeFrontmost = observeFrontmost
             self.observeHost = observeHost
             self.rungMemory = rungMemory
@@ -71,13 +72,17 @@ enum AXLogicProElements {
         /// #1917: the same runtime with every AX request refused once `stop` answers true.
         func stopping(when stop: @escaping @Sendable () -> Bool) -> Runtime { withAX(ax.stopping(when: stop)) }
 
+        func stoppingOnSilence(_ failures: AXHelpers.ReadFailures) -> Runtime {
+            withAX(ax.stopping(failures: failures, when: { failures.unanswered || Task.isCancelled }))
+        }
+
         private func withAX(_ ax: AXHelpers.Runtime) -> Runtime {
             var copy = Runtime(
                 logicProPID: logicProPID, ax: ax,
                 executeAppleScript: executeAppleScript,
                 executeAppleScriptWithTimeout: executeAppleScriptWithTimeout,
                 onScreenWindowList: onScreenWindowList, postPopupMenuEscape: postPopupMenuEscape,
-                focusedApplicationPID: focusedApplicationPID, observeFrontmost: observeFrontmost,
+                focusedApplicationPID: focusedPIDReader, observeFrontmost: observeFrontmost,
                 observeHost: observeHost, rungMemory: rungMemory)
             copy.modifiersDown = modifiersDown
             return copy
@@ -397,6 +402,7 @@ enum AXLogicProElements {
         let windowsReadError: Int32?
         let knownAlert: String?
         let info: BlockingDialogInfo?
+        var unanswered = false
     }
 
     static func dialogCensus(runtime: Runtime = .production) -> DialogCensus {
@@ -413,9 +419,10 @@ enum AXLogicProElements {
 
     /// Identity of one modal element -- dialog window or sheet -- read once.
     static func modalInfo(_ modal: AXUIElement, runtime: Runtime) -> BlockingDialogInfo? {
-        guard case .buttons(let buttons) = titledButtonsRead(of: modal, runtime: runtime.ax) else { return nil }
-        let title = (AXHelpers.getAttribute(modal, kAXTitleAttribute, runtime: runtime.ax) ?? "")
+        guard case .buttons(let buttons) = labeledButtonsRead(of: modal, runtime: runtime.ax) else { return nil }
+        let rawTitle = (AXHelpers.getAttribute(modal, kAXTitleAttribute, runtime: runtime.ax) ?? "")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = rawTitle.isEmpty ? dialogStaticTexts(of: modal, runtime: runtime.ax).first ?? "" : rawTitle
         let subrole: String? = AXHelpers.getAttribute(modal, kAXSubroleAttribute, runtime: runtime.ax)
         let role = subrole ?? AXHelpers.getRole(modal, runtime: runtime.ax) ?? (kAXDialogSubrole as String)
         let owningWindow = (mainWindow(runtime: runtime).flatMap {
@@ -434,6 +441,7 @@ enum AXLogicProElements {
     /// the census it decided on to the refusal instead of the refusal taking a second one.
     final class CensusRecorder: @unchecked Sendable {
         var census: DialogCensus?
+        let failures = AXHelpers.ReadFailures()
         @TaskLocal static var current: CensusRecorder?
     }
 
@@ -464,7 +472,7 @@ enum AXLogicProElements {
             func rereadWindows(failureReason: DialogPresenceReason,
                                previousWindowsError: Int32? = nil,
                                requiring heldWindow: AXUIElement? = nil) -> (DialogPresenceReason, Int32?) {
-                usleep(200_000)
+                AXHelpers.readTiming.pauseBeforeReread()
                 switch AXHelpers.getAXUIElementArrayRead(app, kAXWindowsAttribute as String, runtime: runtime.ax) {
                 case .success(.elements(let windows)):
                     if let heldWindow,
@@ -490,7 +498,8 @@ enum AXLogicProElements {
                 // A seen modal or any other failure keeps its original refusal.
                 // Start from fresh AXWindows so a newly appeared modal is not
                 // hidden behind the original window's successful second read.
-                if findings.contains(where: { $0.finding.isRetryableReadFailure }),
+                if CensusRecorder.current?.failures.unanswered != true,
+                   findings.contains(where: { $0.finding.isRetryableReadFailure }),
                    findings.allSatisfy({ !$0.finding.isBlocking || $0.finding.isRetryableReadFailure }) {
                     (reason, axError) = rereadWindows(failureReason: .windowsReadFailed)
                 } else if let heldMainWindow,
@@ -551,9 +560,10 @@ enum AXLogicProElements {
 
     static func dialogPresent(runtime: Runtime = .production) -> Bool {
         if let recorder = CensusRecorder.current {
-            let census = dialogCensus(runtime: runtime)
+            var census = dialogCensus(runtime: runtime.stoppingOnSilence(recorder.failures))
+            census.unanswered = recorder.failures.unanswered && !census.reason.namesAnActualDialog
             recorder.census = census
-            return census.reason.isBlocked
+            return census.unanswered || census.reason.isBlocked
         }
         return dialogPresenceReason(runtime: runtime).isBlocked
     }
@@ -597,11 +607,40 @@ enum AXLogicProElements {
         summarise(windows.map { blockingModalFinding($0, runtime: runtime) })
     }
 
+    private static func isModalGoToPosition(_ window: AXUIElement, runtime: AXHelpers.Runtime) -> Bool {
+        guard let role = AXHelpers.getRole(window, runtime: runtime),
+              let title = AXHelpers.getTitle(window, runtime: runtime) else {
+            OperationTraceContext.current?.dialogPreflightUnread = "Floating window: AXRole or AXTitle unavailable"
+            return false
+        }
+        guard role == (kAXWindowRole as String),
+              AXLocalePolicy.goToPositionDialogTitle.matches(title, mode: .exactStrict) else { return false }
+        let modal: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+            window, kAXModalAttribute as String, runtime: runtime)
+        guard case .success(.some(let value)) = modal, CFGetTypeID(value) == CFBooleanGetTypeID(),
+              let flag = value as? Bool else {
+            OperationTraceContext.current?.dialogPreflightUnread = "Go To Position: AXModal missing or not Boolean"
+            return false
+        }
+        return flag
+    }
+
     private static func blockingModalFinding(
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> BlockingModalFinding {
-        if isBlockingDialogWindow(window, runtime: runtime) { return .sawModal(window) }
+        // Go To Position is a floating window on Logic 13. Only a positive
+        // modal bit and the exact localized title distinguish it from a palette.
+        let subrole: String? = AXHelpers.getAttribute(window, kAXSubroleAttribute, runtime: runtime)
+        if CensusRecorder.current != nil {
+            if subrole == nil {
+                OperationTraceContext.current?.dialogPreflightUnread = "Floating window identification: AXSubrole unavailable"
+            } else if subrole == (kAXFloatingWindowSubrole as String),
+                      isModalGoToPosition(window, runtime: runtime) {
+                return .sawModal(window)
+            }
+        }
+        if isBlockingDialogWindow(window, observedSubrole: subrole, runtime: runtime) { return .sawModal(window) }
         switch AXHelpers.childrenResult(window, runtime: runtime) {
         case .failure(let error)
             where error.raw == AXError.attributeUnsupported.rawValue
@@ -809,6 +848,12 @@ enum AXLogicProElements {
         collectTitledButtons(of: dialog, runtime: runtime, descendIntoGroups: true)
     }
 
+    /// Some alerts expose button labels only as AXDescription. Keep the title-only
+    /// contract for existing callers that use titles to authorize actions.
+    static func labeledButtonsRead(of dialog: AXUIElement, runtime: AXHelpers.Runtime) -> TitledButtonsRead {
+        collectTitledButtons(of: dialog, runtime: runtime, descendIntoGroups: true, useDescriptions: true)
+    }
+
     /// The dialog's actionable buttons when the whole candidate set was
     /// readable. An unreadable sibling collapses to an empty list so leftover
     /// callers cannot act on a partial set.
@@ -827,7 +872,7 @@ enum AXLogicProElements {
     private static func collectTitledButtons(
         of element: AXUIElement,
         runtime: AXHelpers.Runtime,
-        descendIntoGroups: Bool
+        descendIntoGroups: Bool, useDescriptions: Bool = false
     ) -> TitledButtonsRead {
         let children: [AXUIElement]
         switch AXHelpers.childrenResult(element, runtime: runtime) {
@@ -854,6 +899,7 @@ enum AXLogicProElements {
             case .success(.none):
                 continue
             case .success(.some(let role)) where role == (kAXButtonRole as String):
+                var title = ""
                 switch AXHelpers.getAttributeResult(
                     child, kAXTitleAttribute as String, runtime: runtime
                 ) as Result<String?, AXHelpers.AXStatusError> {
@@ -862,14 +908,18 @@ enum AXLogicProElements {
                         && error.raw != AXError.noValue.rawValue:
                     return .unreadable
                 case .failure, .success(.none):
-                    continue
+                    break
                 case .success(.some(let rawTitle)):
-                    let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !title.isEmpty else { continue }
-                    buttons.append((element: child, title: title))
+                    title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
                 }
+                if title.isEmpty && useDescriptions {
+                    title = AXHelpers.getDescription(child, runtime: runtime)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                }
+                if !title.isEmpty { buttons.append((element: child, title: title)) }
             case .success(.some(let role)) where role == (kAXGroupRole as String) && descendIntoGroups:
-                switch collectTitledButtons(of: child, runtime: runtime, descendIntoGroups: false) {
+                switch collectTitledButtons(of: child, runtime: runtime, descendIntoGroups: false,
+                                            useDescriptions: useDescriptions) {
                 case .unreadable:
                     return .unreadable
                 case .buttons(let nested):
@@ -940,7 +990,10 @@ enum AXLogicProElements {
     }
 
     static func blockingDialogInfo(runtime: Runtime = .production) -> BlockingDialogInfo? {
+        // Logic 13 shows Go To Position as a modal floating window. The writes are refused for it, so it is named here too.
+        // Only a census with a recorder looks for that window.
         blockingDialogTarget(runtime: runtime)?.info
+            ?? CensusRecorder.$current.withValue(CensusRecorder()) { dialogCensus(runtime: runtime).info }
     }
 
     /// A non-mutating terminal diagnostic for a blocking dialog. The dialog's
@@ -975,6 +1028,12 @@ enum AXLogicProElements {
         runtime: AXHelpers.Runtime
     ) -> Bool {
         let subrole: String? = AXHelpers.getAttribute(window, kAXSubroleAttribute, runtime: runtime)
+        return isBlockingDialogWindow(window, observedSubrole: subrole, runtime: runtime)
+    }
+
+    private static func isBlockingDialogWindow(
+        _ window: AXUIElement, observedSubrole subrole: String?, runtime: AXHelpers.Runtime
+    ) -> Bool {
         guard subrole == (kAXDialogSubrole as String)
                 || subrole == (kAXSystemDialogSubrole as String)
         else { return false }
@@ -1185,7 +1244,7 @@ enum AXLogicProElements {
     /// a non-empty project name prevents a bare view label from becoming an
     /// ownership witness, while using the shared locale policy keeps this
     /// independent of the machine's current UI language.
-    private static func hasLocalizedArrangeWindowTitle(
+    static func hasLocalizedArrangeWindowTitle(
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {
@@ -1202,7 +1261,7 @@ enum AXLogicProElements {
     /// True when `window` contains Logic's track-header rail. Used by
     /// `mainWindow()` to disambiguate the arrange window from auxiliary
     /// non-dialog windows (Library, Mixer detached pane, plugin windows).
-    private static func hasTrackHeadersGroup(
+    static func hasTrackHeadersGroup(
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {

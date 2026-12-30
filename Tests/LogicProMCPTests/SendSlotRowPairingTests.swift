@@ -10,7 +10,8 @@ import Testing
         let strip: AXUIElement
         private(set) var parts: [String: AXUIElement] = [:]
 
-        init(_ layout: [String], framed: Bool = true) {
+        /// Logic draws the knob of a pre-fader Send before its group, on the same row.
+        init(_ layout: [String], framed: Bool = true, pre: Set<String> = []) {
             strip = builder.element(1)
             builder.setRole(strip, kAXLayoutItemRole as String)
             var children: [AXUIElement] = []
@@ -34,7 +35,7 @@ import Testing
                     builder.setChildren(element, [box, list])
                     builder.setAttribute(element, kAXParentAttribute as String, strip)
                     let row = order.firstIndex(of: token).map { 617 - 21 * CGFloat($0) } ?? 706
-                    if framed { place(element, CGRect(x: 497, y: row, width: token == "a" ? 66 : 48, height: 22)) }
+                    if framed { place(element, CGRect(x: pre.contains(token) ? 515 : 497, y: row, width: token == "a" ? 66 : 48, height: 22)) }
                 default:
                     let bus = String(token.dropFirst())
                     builder.setRole(element, kAXSliderRole as String)
@@ -42,7 +43,7 @@ import Testing
                     builder.setAttribute(element, kAXValueAttribute as String, Double(bus)! * 100)
                     builder.setAttribute(element, kAXValueDescriptionAttribute as String, "-\(bus).0")
                     if framed, let row = order.firstIndex(of: bus) {
-                        place(element, CGRect(x: 545, y: 619 - 21 * CGFloat(row), width: 18, height: 18))
+                        place(element, CGRect(x: pre.contains(bus) ? 497 : 545, y: 619 - 21 * CGFloat(row), width: 18, height: 18))
                     }
                 }
             }
@@ -91,6 +92,37 @@ import Testing
         #expect(strip.builder.setCalls.isEmpty && strip.builder.actionCalls.isEmpty)
     }
 
+    @Test(arguments: [1, 2, 7], [false, true])
+    func bottomSends(empty: Int, preFader: Bool) throws {
+        let gap = Array(repeating: "e", count: empty)
+        for above in [[String](), ["e", "3", "k3"]] {
+            for bottom in [["1", "k1"], ["k1", "1"], ["2", "1", "k2", "k1"], ["2", "k2", "1", "k1"],
+                           ["k1", "2", "1", "k2"], ["k2", "k1", "2", "1"], ["k2", "2", "k1", "1"]] {
+                let layout = ["a"] + above + gap + bottom
+                let strip = Strip(layout, pre: preFader ? ["1", "2"] : [])
+                let slots = layout.filter { $0 == "e" || Int($0) != nil }
+                let reading = try #require(strip.read())
+                #expect(reading.buses == slots.map { $0 == "e" ? nil : "Bus \($0)" })
+                #expect(reading.controls.map(\.ordinal) == slots.indices.filter { slots[$0] != "e" })
+                let census = try #require(AXLogicProElements.sendLevelCensus(in: strip.strip, runtime: strip.builder.makeAXRuntime()))
+                #expect(census.slots.map(\.levelRaw) == slots.map { Double($0).map { $0 * 100 } })
+                for (ordinal, bus) in slots.enumerated() where bus != "e" {
+                    #expect(CFEqual(try #require(census.knobs[ordinal]), try #require(strip.parts["k" + bus])))
+                }
+            }
+        }
+    }
+
+    @Test func buttonKnobNeedsNoOrphanGroup() throws {
+        #expect(Strip(["e", "e", "k1", "1"], framed: false).read() == nil)
+        #expect(Strip(["a", "e", "k1", "1", "2"]).read() == nil)
+        let legacy = try #require(Strip(["e", "k1", "e"], framed: false).read())
+        #expect(legacy.levels == [100, nil])
+        #expect(Strip(["a", "1", "e", "e", "k1"], framed: false).read() == nil)
+        let displaced = try #require(Strip(["a", "1", "e", "e", "k1"]).read())
+        #expect(displaced.buses == ["Bus 1", nil, nil])
+    }
+
     /// Before this, the second layout gave Bus 1 the knob of Bus 3.
     @Test("several Sends are all listed, and each knob stays with its own row", arguments: [
         ["a", "e", "3", "2", "1", "k3", "k2", "k1"],
@@ -112,6 +144,80 @@ import Testing
         #expect(cluster.0 == slots.indices.filter { slots[$0] != "e" })
         let own = try slots.filter { $0 != "e" }.map { try #require(strip.parts["k" + $0]) }
         #expect(cluster.1.count == own.count && zip(cluster.1, own).allSatisfy { CFEqual($0, $1) })
+    }
+
+    /// Logic 13.0 (7801), 2026-12-29, 38 tracks: `e, Bus 1, e, k1`, group x807-855 and knob x789-807.
+    @Test("a pre-fader Send is read with the knob before it on its row", arguments: [Set(["1"]), ["1", "3"], ["3"]])
+    func preFaderSends(pre: Set<String>) throws {
+        let one = try #require(Strip(["a", "e", "1", "e", "k1"], pre: pre).read())
+        #expect(one.buses == [nil, "Bus 1", nil] && one.levels == [nil, 100, nil])
+
+        let strip = Strip(["a", "e", "3", "e", "1", "k3", "k1"], pre: pre), two = try #require(strip.read())
+        #expect(two.buses == [nil, "Bus 3", nil, "Bus 1"])
+        let own = [try #require(strip.parts["k3"]), try #require(strip.parts["k1"])]
+        let knobs = try #require(two.clusters.first).1
+        #expect(knobs.count == 2 && zip(knobs, own).allSatisfy { CFEqual($0, $1) })
+
+        // Bus 1 has no knob: the strip is unknown, on whichever side the knobs stand.
+        #expect(Strip(["a", "e", "3", "e", "1", "k3"], pre: pre).read() == nil)
+    }
+
+    /// 13.0.1, 2026-12-29: with several Sends on a strip `set_send_level_verified` refused every one of them.
+    @Test("the level census gives every Send the level on its own row", arguments: [
+        ["a", "e", "3", "2", "1", "k3", "k2", "k1"],
+        ["a", "e", "3", "2", "1", "k1", "k2", "k3"],
+        ["a", "e", "3", "e", "1", "k3", "k1"],
+        ["k2", "k1", "a", "e", "2", "1"],
+        ["a", "e", "1", "k1"],
+    ])
+    func levelsByRow(layout: [String]) throws {
+        for pre in [Set<String>(), ["1"], ["2", "3"]] {
+            let strip = Strip(layout, pre: pre)
+            let read = try #require(AXLogicProElements.sendLevelCensus(in: strip.strip, runtime: strip.builder.makeAXRuntime()))
+            let slots = layout.filter { $0 == "e" || Int($0) != nil }
+            #expect(read.slots.map(\.levelRaw) == slots.map { Double($0).map { $0 * 100 } })
+            #expect(read.slots.map(\.levelDescription) == slots.map { $0 == "e" ? nil : "-\($0).0" })
+            #expect(read.knobs.count == slots.filter { $0 != "e" }.count)
+            for (ordinal, bus) in slots.enumerated() where bus != "e" {
+                #expect(CFEqual(try #require(read.knobs[ordinal]), try #require(strip.parts["k" + bus])))
+            }
+            #expect(strip.builder.setCalls.isEmpty && strip.builder.actionCalls.isEmpty)
+        }
+    }
+
+    @Test("a knob on no row, or two on one, leave the listed Sends without levels", arguments: [
+        "group_unframed", "knob_unframed", "between_rows", "same_row", "row_moves",
+    ])
+    func listedLevelsStayUnknown(fault: String) throws {
+        let strip = Strip(["a", "e", "3", "1", "k3", "k1"])
+        nonisolated(unsafe) let group = try #require(strip.parts["3"]), knob = try #require(strip.parts["k3"])
+        var runtime = strip.builder.makeAXRuntime()
+        switch fault {
+        case "group_unframed": strip.builder.setAttribute(group, kAXSizeAttribute as String, "unread")
+        case "knob_unframed": strip.builder.setAttribute(knob, kAXPositionAttribute as String, "unread")
+        case "between_rows": strip.place(knob, CGRect(x: 545, y: 608, width: 18, height: 18))
+        case "same_row": strip.place(knob, CGRect(x: 545, y: 598, width: 18, height: 18))
+        default:
+            let moves = Counter()
+            runtime = strip.builder.makeAXRuntime(attributeValueHandler: { element, attribute in
+                guard CFEqual(element, group), attribute == kAXPositionAttribute as String, moves.next() > 1 else { return nil }
+                var point = CGPoint(x: 497, y: 596)
+                return .some(AXValueCreate(.cgPoint, &point)!)
+            }, setAttributeHandler: nil, performActionHandler: nil)
+        }
+        let read = try #require(AXLogicProElements.sendLevelCensus(in: strip.strip, runtime: runtime))
+        #expect(read.slots.count == 3 && read.slots.allSatisfy { $0.levelRaw == nil && $0.levelDescription == nil })
+        #expect(read.knobs.isEmpty)
+    }
+
+    @Test("a strip publishes the row levels, and its own slots stay as they are compared")
+    func publishedLevels() throws {
+        var strip = ChannelStripState(trackIndex: 0)
+        strip.sendSlots = [.init(ordinal: 0, state: .observedEmpty), .init(ordinal: 1, state: .occupiedUnknownDestination)]
+        strip.sendRowLevels = [1: .init(ordinal: 1, state: .occupiedUnknownDestination, levelRaw: 5, levelDescription: "-12.0")]
+        #expect(strip.withRowLevels.sendSlots?.map(\.levelDB) == [nil, "-12.0"])
+        let slots = try #require(strip.sendSlots)
+        #expect(slots.allSatisfy { $0.levelRaw == nil })
     }
 
     @Test("a displaced list that the rows do not settle is unknown, never a neighbour's knob", arguments: [

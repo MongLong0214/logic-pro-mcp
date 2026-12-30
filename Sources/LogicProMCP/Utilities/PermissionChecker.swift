@@ -196,6 +196,7 @@ enum PermissionChecker {
         var principal: TCCResponsibility.Principal?
         var logicNeedsConsent = false
         var eventsNeedConsent = false
+        var logicProIsRunning = false
 
         init(
             accessibility: Bool,
@@ -272,7 +273,8 @@ enum PermissionChecker {
             case .granted, .notGranted:
                 lines.append("Automation (Logic Pro): \(automationState.summaryLabel)")
             case .notVerifiable:
-                lines.append("Automation (Logic Pro): NOT VERIFIABLE (Logic Pro not running)")
+                lines.append("Automation (Logic Pro): NOT VERIFIABLE "
+                    + (logicProIsRunning ? "(Logic Pro is running, macOS gave no answer)" : "(Logic Pro not running)"))
             }
             lines.append("Automation (System Events): \(systemEventsAutomationState.summaryLabel)")
             lines.append("PostEvent (CGEvent): \(postEventAccessState.summaryLabel)")
@@ -345,7 +347,8 @@ enum PermissionChecker {
                                                determinePermission: determineAutomationPermission)
         }
         async let events = consent("com.apple.systemevents")
-        let logic = ProcessUtils.isLogicProRunning ? consent(LogicProTarget.current.bundleID) : nil
+        let running = ProcessUtils.isLogicProRunning
+        let logic = running ? consent(LogicProTarget.current.bundleID) : nil
         let eventCode = await events
         var result = PermissionStatus(
             accessibilityState: checkAccessibilityState(), automationState: logic.map(automationState(for:)) ?? .notVerifiable,
@@ -353,6 +356,7 @@ enum PermissionChecker {
             postEventAccessState: Runtime.production.postEventPreflight() ? .granted : .notGranted
         )
         result.principal = TCCResponsibility.currentPrincipal()
+        result.logicProIsRunning = running
         result.logicNeedsConsent = logic == Int32(errAEEventWouldRequireUserConsent)
         result.eventsNeedConsent = eventCode == Int32(errAEEventWouldRequireUserConsent)
         return result
@@ -371,6 +375,7 @@ enum PermissionChecker {
             postEventAccessState: runtime.postEventPreflight() ? .granted : .notGranted
         )
         status.principal = runtime.responsiblePrincipal()
+        status.logicProIsRunning = runtime.isLogicProRunning()
         return status
     }
 

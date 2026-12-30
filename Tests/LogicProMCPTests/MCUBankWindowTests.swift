@@ -12,6 +12,23 @@ import Testing
 
 // MARK: - Fakes
 
+func indexedLCDNames(_ windows: [String]) -> [Int: String] {
+    Dictionary(uniqueKeysWithValues: windows.flatMap(MCUChannel.bankWindowStrips).enumerated().map { ($0.offset, $0.element) })
+}
+
+// Even button-only fixtures must supply both sides of the strip binding.
+func singleBankMCU(
+    transport: any MCUTransportProtocol, cache: StateCache, axReadback: MCUChannel.AXReadback? = nil,
+    sleep: @escaping @Sendable (Duration) async -> Void = { try? await Task.sleep(for: $0) }
+) async -> MCUChannel {
+    let names = (0..<8).map { "Row\($0)" }
+    let window = LCDBankSurface.stripsRow(names, from: 0)
+    let channel = MCUChannel(transport: transport, cache: cache, axReadback: axReadback,
+                             stripNames: { indexedLCDNames([window]) }, sleep: sleep)
+    await channel.handleFeedback(.sysEx(LCDBankSurface.lcdFrame(window, offset: 0)))
+    return channel
+}
+
 /// A transport that behaves like Logic's MCU LCD for bank presses. On each bank press it answers
 /// according to `Response`, delivering the redraw REENTRANTLY from inside `send` via
 /// `MCUChannel.handleFeedback(.sysEx)`: the channel is suspended on `await transport.send`, so
@@ -57,7 +74,7 @@ actor LCDBankSurface: MCUTransportProtocol {
     private(set) var stripOffset = 0
     /// Every non-bank button press (the release is not a press), with the track it landed on.
     private(set) var buttonPresses: [ButtonPress] = []
-    /// For `.strips`: the next bank-left press moves the window as usual but redraws this row
+    /// For `.strips`: the next bank-left press returning to a nonzero bank moves the window as usual but redraws this row
     /// instead of the names it lands on — a row that is not the one the window came from.
     private var nextLeftRowOverride: String?
 
@@ -86,6 +103,10 @@ actor LCDBankSurface: MCUTransportProtocol {
     func seedUpperRow(_ row: String) async {
         currentRow = row
         await deliverUpperRow(row)
+    }
+
+    func selectFeedback() async {
+        await channel?.handleFeedback(.noteOn(channel: 0, note: 0x1E, velocity: 127))
     }
 
     func send(_ bytes: [UInt8]) async {
@@ -118,7 +139,7 @@ actor LCDBankSurface: MCUTransportProtocol {
                 stripOffset = stripOffset % 8 == 0 ? max(0, stripOffset - 8) : stripOffset - stripOffset % 8
             }
             currentRow = Self.stripsRow(names, from: stripOffset)
-            if button.function == .bankLeft, let drift = nextLeftRowOverride {
+            if button.function == .bankLeft, stripOffset > 0, let drift = nextLeftRowOverride {
                 nextLeftRowOverride = nil
                 currentRow = drift
             }
@@ -685,6 +706,7 @@ struct MCUBankWindowTests {
             axReadback: MCUChannel.AXReadback(
                 readMuted: { _ in await surface.sentBytes.contains(muteStrip2Press) }
             ),
+            stripNames: { indexedLCDNames(fourWindows) },
             sleep: sleeper.closure
         )
         await surface.attach(channel: channel)
@@ -735,5 +757,371 @@ struct MCUBankWindowTests {
         #expect(MCUChannel.bankWindowStrips(String(repeating: " ", count: 56)) == Array(repeating: "", count: 8))
         // A short row is padded to 56 before splitting, so cells keep their positions.
         #expect(MCUChannel.bankWindowStrips("Kick   Snare") == ["Kick", "Snare", "", "", "", "", "", ""])
+    }
+}
+
+@Suite("MCU strip identity after connection")
+struct MCUStripIdentityTests {
+    @Test(arguments: [false, true], [false, true])
+    func connectedAtBankThree(duplicate: Bool, initialLCD: Bool) async throws {
+        let names = (0..<32).map { String(format: "T%02d", duplicate && $0 == 27 ? 11 : $0) }
+        let windows = (0..<4).map { LCDBankSurface.stripsRow(names, from: $0 * 8) }
+        let surface = LCDBankSurface(response: .windows(windows, start: 3))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readSelectedTrack: { await surface.buttonPresses.last?.track ?? 1 }),
+            stripNames: { indexedLCDNames(windows) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        if initialLCD { await surface.seedUpperRow(windows[3]) }
+        let target = duplicate ? 11 : 3
+        let result = await channel.execute(operation: "track.select", params: ["index": String(target)])
+        #expect(channelResultIsVerified(result))
+        #expect(await surface.buttonPresses == [.init(function: .select, track: target)])
+        let presses = await surface.sentBytes.compactMap(MCUProtocol.decodeButton).filter { $0.on }.map(\.function)
+        let left = Array(repeating: MCUProtocol.ButtonFunction.bankLeft, count: 4)
+        #expect(presses == left + (duplicate ? [.bankRight, .select, .bankLeft] : [.select]))
+    }
+
+    @Test(arguments: ["track.select", "track.set_mute", "track.set_solo", "track.set_arm", "track.set_automation"])
+    func noLCDCannotAuthorizeAStrip(_ operation: String) async throws {
+        let cache = StateCache()
+        let surface = LCDBankSurface(response: .ignore)
+        let channel = MCUChannel(transport: surface, cache: cache,
+            axReadback: .init(readSelectedTrack: { 1 }, readMuted: { _ in false },
+                              readSoloed: { _ in false }, readArmed: { _ in false }),
+            stripNames: { indexedLCDNames(fourWindows) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row)
+        await channel.stop() // the cache still contains a previously matching LCD
+        let answer = await channel.execute(operation: operation, params: ["index": "3", "enabled": "true", "mode": "write"])
+        #expect(answer.isNotSent)
+        #expect(HonestContract.stateCErrorCode(answer.message) == "bank_walk_unverified")
+        #expect(await surface.buttonPresses.isEmpty)
+        #expect(await surface.sentBytes == [MCUProtocol.encodeButton(.bankLeft, on: true),
+                                            MCUProtocol.encodeButton(.bankLeft, on: false)])
+    }
+
+    @Test func unreadPreviousSelectionDoesNotHideAnIdentifiedDestination() async throws {
+        let surface = LCDBankSurface(response: .windows(fourWindows))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readSelectedTrack: { await surface.buttonPresses.last?.track }),
+            stripNames: { indexedLCDNames(fourWindows) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row)
+        let result = await channel.execute(operation: "track.select", params: ["index": "2"])
+        #expect(channelResultIsVerified(result))
+        #expect(await surface.buttonPresses == [.init(function: .select, track: 2)])
+        let fields = try #require(decodedJSONObject(result.message))
+        #expect(fields["selection_before_unread"] as? String != nil)
+    }
+
+    @Test(arguments: [3, 11, 19], ["success", "anchor", "destination"])
+    func duplicateNameReturnsToVerifiedBank(target: Int, scenario: String) async throws {
+        let names = (0..<24).map { $0 % 8 == 3 ? "Bass" : String(format: "T%02d", $0) }
+        let windows = (0..<3).map { LCDBankSurface.stripsRow(names, from: $0 * 8) }
+        let surface = LCDBankSurface(response: .strips(names))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readSelectedTrack: { await surface.buttonPresses.last?.track ?? 9 }),
+            stripNames: { indexedLCDNames(windows) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(windows[0])
+        let moved = await channel.execute(operation: "mixer.bank", params: ["direction": "right"])
+        try #require(channelResultIsVerified(moved))
+        if scenario == "anchor" {
+            await surface.setResponse(.windows([bank3Row, windows[1]], start: 1))
+        } else if scenario == "destination" {
+            await surface.setResponse(.windows([windows[0], windows[1], bank3Row], start: 1))
+        }
+        let result = await channel.execute(operation: "track.select", params: ["index": String(target)])
+        let fields = try #require(decodedJSONObject(result.message))
+        let restored = try #require(fields["bank_restored"] as? Bool)
+        #expect(restored)
+        #expect(fields["bank_bookkeeping_after"] as? Int == 1)
+        #expect(await channel.currentBank == 1)
+        let steps = try #require(fields["step_windows"] as? [String])
+        #expect(steps.last == windows[1])
+        if scenario == "anchor" || (scenario == "destination" && target == 19) {
+            #expect(result.isNotSent)
+            #expect(await surface.buttonPresses.isEmpty)
+        } else {
+            #expect(channelResultIsVerified(result))
+            #expect(await surface.buttonPresses == [.init(function: .select, track: target)])
+            if scenario == "success" { #expect(await surface.stripOffset == 8) }
+        }
+    }
+
+    @Test func identicalRedrawAfterRenameCannotConfirmBankRestoration() async throws {
+        let surface = LCDBankSurface(response: .strips(bank0Names + bank1Names))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readSelectedTrack: { 9 }),
+            stripNames: { indexedLCDNames([bank1Row, bank1Row]) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row)
+        let moved = await channel.execute(operation: "mixer.bank", params: ["direction": "right"])
+        try #require(channelResultIsVerified(moved))
+        #expect(await surface.stripOffset == 8)
+
+        // Renaming the first bank leaves the displayed second bank unchanged.
+        await surface.setResponse(.strips(bank1Names + bank1Names))
+        let result = await channel.execute(operation: "track.select", params: ["index": "3"])
+        #expect(result.isNotSent)
+        #expect(await surface.stripOffset == 0)
+        #expect(await surface.buttonPresses.isEmpty)
+        let fields = try #require(decodedJSONObject(result.message))
+        let restored = try #require(fields["bank_restored"] as? Bool)
+        #expect(!restored)
+        #expect(await channel.bankPositionUntrusted)
+    }
+
+    @Test func identicalBanksDoNotProveTheLeftEdge() async {
+        let windows = Array(repeating: bank0Row, count: 4)
+        let surface = LCDBankSurface(response: .windows(windows, start: 3))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readSelectedTrack: { 1 }),
+            stripNames: { indexedLCDNames(windows) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row)
+        let answer = await channel.execute(operation: "track.select", params: ["index": "3"])
+        #expect(answer.isNotSent)
+        #expect(await surface.buttonPresses.isEmpty)
+    }
+
+    @Test func aFullShiftToTheWrongWindowDoesNotPermitAToggle() async {
+        let surface = LCDBankSurface(response: .windows([bank0Row, bank2Row]))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readMuted: { _ in false }),
+            stripNames: { indexedLCDNames(fourWindows) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row)
+        let answer = await channel.execute(operation: "track.set_mute", params: ["index": "11", "enabled": "true"])
+        #expect(answer.isNotSent)
+        #expect(await surface.buttonPresses.isEmpty)
+        #expect(await surface.sentBytes.count == 4)
+    }
+
+    @Test func wrongLandingRestoresByCountWhenAXRefuses() async throws {
+        let surface = LCDBankSurface(response: .windows(fourWindows, start: 3))
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readSelectedTrack: { await surface.buttonPresses.last?.track ?? 1 },
+                              selectTrack: { _ in .notSent("AX selection refused") }),
+            stripNames: { indexedLCDNames(fourWindows) }, sleep: { _ in })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row) // stale but apparently unique
+        let answer = await channel.execute(operation: "track.select", params: ["index": "4"])
+        let body = try #require(decodedJSONObject(answer.message))
+        #expect(body["state"] as? String == "C")
+        #expect(body["ax_refusal"] as? String == "AX selection refused")
+        #expect(body["observed_selected_track"] as? Int == 28)
+        #expect(body["selection_before"] as? Int == 1)
+        let selectionRestored = try #require(body["selection_restored"] as? Bool)
+        #expect(selectionRestored)
+        #expect(await surface.buttonPresses.map(\.track) == [28, 1])
+    }
+
+    @Test func compensatedSelectKeepsItsReceiptWhenAXDeclines() async throws {
+        let router = ChannelRouter()
+        let probe = HonestContract.encodeStateC(error: .bankWalkUnverified, hint: "wrong landing", extras: [
+            "operation": "track.select", "selection_probe_attempted": true,
+            "selection_before": 1, "selection_restored": true, "write_attempted": true,
+        ])
+        await router.register(MockChannel(id: .mcu, failWith: probe))
+        await router.register(MockChannel(id: .accessibility, notSent: "AX refused"))
+        let result = await router.route(operation: "track.select", params: ["index": "3"])
+        let body = try #require(decodedJSONObject(result.message))
+        #expect(body["ax_refusal"] as? String == "AX refused")
+        #expect(body["selection_before"] as? Int == 1)
+        #expect(try #require(body["selection_restored"] as? Bool))
+        #expect(try #require(body["write_attempted"] as? Bool))
+    }
+
+    @Test(arguments: [false, true])
+    func fallbackReportsAXRefusal(missed: Bool) async throws {
+        let router = ChannelRouter()
+        let refusal = HonestContract.encodeStateC(error: .trackStateUnreadable, hint: "rail missing")
+        await router.register(MockChannel(id: .accessibility, notSent: refusal))
+        await router.register(MockChannel(id: .mcu, failWith: missed ? HonestContract.encodeStateC(
+            error: .bankWalkUnverified, hint: "silent") : nil, successEnvelope: HonestContract.encodeStateA()))
+        let answer = await router.route(operation: "track.set_automation", params: ["index": "3", "mode": "write"])
+        let body = try #require(decodedJSONObject(answer.message))
+        #expect(body["state"] as? String == (missed ? "C" : "A"))
+        let ax = try #require(body["ax_refusal"] as? [String: Any])
+        #expect(ax["hint"] as? String == "rail missing")
+        #expect(ax["error"] as? String == "track_state_unreadable")
+    }
+}
+
+private final class MixerLanding: @unchecked Sendable {
+    typealias Rows = MCUChannel.Membership
+    let original = Rows(headers: [5], strips: [5])
+    private let lock = NSLock()
+    private var landed: Rows?
+    private var user: Rows?
+    private var restores = 0
+    var restoreCount: Int { lock.withLock { restores } }
+
+    func land(_ rows: Rows, then selection: Rows?) {
+        lock.withLock {
+            if landed == nil { landed = rows; user = selection }
+        }
+    }
+
+    func binding(names: [Int: String], restoreWorks: Bool, shift: Bool = false) -> MCUChannel.SelectBinding {
+        .init(position: 6, names: names, before: original, read: {
+            self.lock.withLock {
+                let observed = self.landed ?? self.original
+                if let user = self.user { self.landed = user; self.user = nil }
+                return observed
+            }
+        }, restore: { expected in
+            self.lock.withLock {
+                self.restores += 1
+                if self.landed == expected && restoreWorks { self.landed = self.original }
+            }
+        }, modifiersReleased: { !shift })
+    }
+}
+
+extension MCUStripIdentityTests {
+    @Test func sharedAndHiddenHeadersUseTheAssociatedMixerPosition() {
+        let headers = ["A", "Bus", "Shared", "C", "D"]
+        let strips = ["A", "Bus", "C", "Hidden1", "Hidden2", "D"]
+        let before = MCUChannel.Membership(headers: [1], strips: [1])
+        #expect(MCUChannel.SelectBinding.address(2, headers: headers, strips: strips, before: before) == nil)
+        #expect(MCUChannel.SelectBinding.address(3, headers: headers, strips: strips, before: before) == 2)
+        #expect(MCUChannel.SelectBinding.address(4, headers: headers, strips: strips, before: before) == 5)
+    }
+
+    @Test(arguments: ["correct", "stale", "several", "none", "failed", "user", "shared", "ignored", "shift"])
+    func selectMissRestoresOnlyItsOwnLanding(_ scenario: String) async throws {
+        let model = MixerLanding()
+        let surface = LCDBankSurface(response: .windows(fourWindows, start: scenario == "stale" ? 3 : 0))
+        let window = bank0Row
+        let names = indexedLCDNames(fourWindows)
+        let rows: [Int]
+        switch scenario {
+        case "several": rows = [2, 3]
+        case "none": rows = []
+        case "correct": rows = [7]
+        case "stale": rows = [30]
+        default: rows = [4]
+        }
+        let landing = MCUChannel.Membership(headers: rows, strips: scenario == "correct" ? [6] : rows)
+        let user = MCUChannel.Membership(headers: [1], strips: [1])
+        let channel = MCUChannel(transport: surface, cache: StateCache(), selectBinding: { _ in
+            scenario == "shared" ? nil : model.binding(names: names, restoreWorks: scenario != "failed", shift: scenario == "shift")
+        }, sleep: { _ in
+            if scenario != "ignored" { await surface.selectFeedback() }
+            model.land(landing, then: scenario == "user" ? user : nil)
+        })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(window)
+        let answer = await channel.execute(operation: "track.select", params: ["index": "7"])
+        let body = try #require(decodedJSONObject(answer.message))
+        if scenario == "shared" {
+            #expect(answer.isNotSent)
+            #expect(await surface.sentBytes.isEmpty)
+            return
+        }
+        let sent = await surface.buttonPresses.map(\.track)
+        #expect(sent == [scenario == "stale" ? 30 : 6])
+        if scenario == "correct" {
+            #expect(channelResultIsVerified(answer))
+        } else if ["failed", "user", "ignored", "shift"].contains(scenario) {
+            #expect(body["state"] as? String == "B")
+            #expect(body["reason"] as? String == "selection_changed")
+            #expect(body["observed_selected_track"] as? Int == (scenario == "user" ? 1 : 4))
+            #expect(model.restoreCount == (scenario == "failed" ? 1 : 0))
+        } else {
+            #expect(body["state"] as? String == "C")
+            let restored = try #require(body["selection_restored"] as? Bool)
+            #expect(restored)
+            #expect(model.restoreCount == 1)
+        }
+    }
+
+    @Test(arguments: ["track.set_mute", "track.set_automation"])
+    func missedControlProbeCannotSendTheControl(_ operation: String) async throws {
+        let model = MixerLanding()
+        let surface = LCDBankSurface(response: .windows(fourWindows, start: 3))
+        let names = indexedLCDNames(fourWindows)
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readMuted: { _ in false }),
+            selectBinding: { _ in model.binding(names: names, restoreWorks: true) },
+            sleep: { _ in
+                await surface.selectFeedback()
+                model.land(.init(headers: [30], strips: [30]), then: nil)
+            })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row)
+        let result = await channel.execute(operation: operation, params: ["index": "7", "enabled": "true", "mode": "write"])
+        #expect(result.isNotSent)
+        #expect(await surface.buttonPresses == [.init(function: .select, track: 30)])
+        #expect(model.restoreCount == 1)
+    }
+
+    @Test func restoringSelectionCanChangeTheBank() async throws {
+        let model = MixerLanding()
+        let surface = LCDBankSurface(response: .windows(fourWindows, start: 0))
+        let names = indexedLCDNames(fourWindows)
+        let channel = MCUChannel(transport: surface, cache: StateCache(),
+            axReadback: .init(readMuted: { _ in await surface.buttonPresses.count == 2 }),
+            selectBinding: { _ in model.binding(names: names, restoreWorks: true) },
+            sleep: { _ in
+                model.land(.init(headers: [7], strips: [6]), then: nil)
+                if model.restoreCount > 0 { await surface.seedUpperRow(bank1Row) }
+            })
+        await surface.attach(channel: channel)
+        await surface.seedUpperRow(bank0Row)
+        let result = await channel.execute(operation: "track.set_mute", params: ["index": "7", "enabled": "true"])
+        let body = try #require(decodedJSONObject(result.message))
+        let selectionRestored = try #require(body["selection_restored"] as? Bool)
+        let bankRestored = try #require(body["bank_restored"] as? Bool)
+        #expect(selectionRestored)
+        #expect(!bankRestored)
+        #expect(await channel.bankPositionUntrusted)
+    }
+
+    @Test func addressedStacksDoNotInheritTheSelection() {
+        #expect(!ChannelRouter.inheritsSelection("track.stack", ["action": "read"]))
+        #expect(!ChannelRouter.inheritsSelection("track.stack", ["action": "create", "indices": "1,2"]))
+        #expect(!ChannelRouter.inheritsSelection("track.stack", ["action": "move", "indices": "2", "after_index": "0"]))
+        #expect(!ChannelRouter.inheritsSelection("track.stack", ["action": "flatten", "stack_index": "3"]))
+        #expect(ChannelRouter.inheritsSelection("track.stack", ["action": "flatten", "indices": "3"]))
+    }
+
+    @Test func restoredGroupCanContinueToAX() async throws {
+        let router = ChannelRouter()
+        let probe = HonestContract.encodeStateC(error: .bankWalkUnverified, hint: "wrong landing", extras: [
+            "operation": "track.select", "selection_probe_attempted": true,
+            "selection_before_tracks": [2, 5], "selection_restored": true, "write_attempted": true,
+        ])
+        await router.register(MockChannel(id: .mcu, failWith: probe))
+        await router.register(MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA()))
+        let answer = await router.route(operation: "track.select", params: ["index": "7"])
+        #expect(channelResultIsVerified(answer))
+        let receipt = try #require(decodedJSONObject(answer.message)?["mcu_select_probe"] as? [String: Any])
+        #expect(receipt["selection_before_tracks"] as? [Int] == [2, 5])
+    }
+
+    @Test func failedRestoreBlocksImplicitEditUntilVerifiedSelection() async throws {
+        let router = ChannelRouter()
+        let uncertain = HonestContract.encodeStateB(reason: .selectionChanged, extras: ["selection_restored": false])
+        await router.register(MockChannel(id: .mcu, successEnvelope: uncertain))
+        let ax = MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA())
+        await router.register(ax)
+        _ = await router.route(operation: "track.select", params: ["index": "6"])
+        let denied = await router.route(operation: "track.delete")
+        #expect(decodedJSONObject(denied.message)?["reason"] as? String == "selection_changed")
+        let paste = await router.route(operation: "edit.paste")
+        #expect(decodedJSONObject(paste.message)?["reason"] as? String == "selection_changed")
+        #expect(await ax.executedOps.isEmpty)
+        let explicit = await router.route(operation: "track.rename", params: ["index": "2", "name": "Bass"])
+        #expect(channelResultIsVerified(explicit))
+        let stillDenied = await router.route(operation: "edit.paste")
+        #expect(!stillDenied.isSuccess)
+        await router.register(MockChannel(id: .mcu, successEnvelope: HonestContract.encodeStateA()))
+        let selected = await router.route(operation: "track.select", params: ["index": "5"])
+        #expect(channelResultIsVerified(selected))
+        let edit = await router.route(operation: "track.delete")
+        #expect(channelResultIsVerified(edit))
     }
 }

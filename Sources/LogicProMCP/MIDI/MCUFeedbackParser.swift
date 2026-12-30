@@ -80,6 +80,7 @@ actor MCUFeedbackParser {
             // `isMuted: true` from this LED. The poller's header read is the only writer.
             break
         case .solo:
+            guard await cache.surfaceMayWriteTrack(at: trackIndex) else { return }
             await cache.updateTrack(at: trackIndex) { $0.isSoloed = button.on }
         case .recArm:
             // Not written. Logic BLINKS the Rec LED of an armed track: measured 2026-09-27 on 12.3 with
@@ -93,11 +94,13 @@ actor MCUFeedbackParser {
             // "on" implicitly deselects every other strip; we model that
             // by clearing all flags before setting this one. Strip going
             // "off" just clears that one strip.
+            guard await cache.surfaceMayWriteTrack(at: trackIndex) else { return }
             if button.on {
                 await cache.selectOnly(trackAt: trackIndex)
             } else {
                 await cache.updateTrack(at: trackIndex) {
                     $0.isSelected = false
+                    $0.selectionUnread = false
                     $0.selectionReadback = nil
                 }
             }

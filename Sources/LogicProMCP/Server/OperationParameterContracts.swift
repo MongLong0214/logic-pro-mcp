@@ -239,6 +239,7 @@ extension OperationRegistry {
                 "channel_configuration": .unconstrained("read as text and checked by the channel against the strip's menu"),
             ], required: [["track", "track_index", "index", "target_ref"], ["plugin_name", "plugin", "name"]]),
             "mixer.set_output_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "destination": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
                 "expected_current": .enforced(.object, .object(["kind": "bus", "number": .int(2)])),
@@ -250,6 +251,7 @@ extension OperationRegistry {
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
             ], required: [["target_ref"]]),
             "mixer.set_input_bus_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
                 "destination": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
                 "expected_current": .enforced(.object, .object(["kind": "bus", "number": .int(256)])),
@@ -279,6 +281,7 @@ extension OperationRegistry {
                 "expected_current": .enforced(.string, .string("post_fader")),
             ], required: [["target_ref"], ["ordinal"], ["mode"], ["expected_current"]]),
             "mixer.set_send_output_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "target_ref": .enforced(.string, .string("mix_lpm_contract_291")), "project_ref": projectRef,
                 "ordinal": .enforced(.integer, .int(1)),
                 "destination": .enforced(.object, .object(["kind": "physical", "ports": .array([.int(3), .int(4)])])),
@@ -309,6 +312,7 @@ extension OperationRegistry {
                 "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
             ], required: [["track", "target_ref"], ["slot"], ["plugin_name"]]),
             "mixer.set_side_chain_verified": .init(params: [
+                "inverse_id": .enforced(.string, .string("receipt")),
                 "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "slot": index(), "plugin_name": .enforced(.string, .string("Compressor")),
                 "source": .enforced(.object, .object(["kind": "bus", "number": .int(1)])),
@@ -343,6 +347,13 @@ extension OperationRegistry {
             "edit.duplicate": .init(params: [
                 "scope": .enforced(.string, .string("selection"), allowed: AccessibilityChannel.DuplicateScope.allCases.map(\.rawValue)),
             ], required: []),
+            "edit.region_tempo": .init(params: [
+                "delete_flex_markers": .enforced(.boolean, .bool(false)),
+                "flex": .enforced(.boolean, .bool(true)),
+                "smart_tempo": .enforced(.string, .string("On")),
+                "confirmed": .enforced(.boolean, .bool(true)),
+            ], required: [], dependentRequired: ["delete_flex_markers": ["smart_tempo", "confirmed"],
+                                                 "flex": ["confirmed"], "smart_tempo": ["confirmed"]]),
             "edit.quantize": .init(params: [
                 "value": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
                 "grid": .enforced(.string, .string("1/16"), allowed: EditDispatcher.validQuantizeGrids),
@@ -410,6 +421,20 @@ extension OperationRegistry {
                 "path": .enforced(.string, .string("/tmp/lpm-track.mid")),
                 "allow_temporary_track_rename": .enforced(.boolean, .bool(false)),
             ], required: [["project_ref"], ["target_ref"], ["path"]]),
+            "midi.transform_region": .init(params: [
+                "action": .enforced(.string, .string("preview")),
+                "region_ref": .enforced(.string, .string("rgn_00000000-0000-0000-0000-000000000001")),
+                "plan_ref": .enforced(.string, .string("plan_00000000-0000-0000-0000-000000000001")),
+                "velocity": .enforced(.integer, .int(91)),
+                "semitones": .enforced(.integer, .int(2)),
+                "scale_percent": .enforced(.integer, .int(120)),
+                "pivot": .enforced(.integer, .int(64)),
+                "save_project": .enforced(.boolean, .bool(true)),
+            ], required: [["action"], ["region_ref", "plan_ref"]]),
+            "midi.read_region_events": .init(params: [
+                "region_ref": .enforced(.string, .string("rgn_00000000-0000-0000-0000-000000000001")),
+                "sequence_ref": .enforced(.string, .string("seq_00000000-0000-0000-0000-000000000002")),
+            ], required: [["region_ref"]]),
             "midi.read_track_notes": .init(params: [
                 "project_ref": .enforced(.string, .string("prj_00000000-0000-0000-0000-000000000001")),
                 "target_ref": .enforced(.string, .string("trk_00000000-0000-0000-0000-000000000002")),
@@ -419,6 +444,12 @@ extension OperationRegistry {
                                               required: []),
 
             // logic_tracks
+            "tracks.set_color_verified": .init(params: [
+                "target_ref": .enforced(.string, .string("trk_00000000-0000-0000-0000-000000000002")),
+                "colors": .enforced(.array, .array([.object(["target_ref": .string("trk_1"), "color": .int(73), "expected_before": .int(81)])])),
+                "project_ref": projectRef, "color": index(73), "expected_before": index(81),
+                "confirmed": .enforced(.boolean, .bool(true)), "save": .enforced(.boolean, .bool(true)),
+            ], required: [["target_ref+color+expected_before", "colors"], ["confirmed"], ["save"]]),
             "tracks.select": .init(params: [
                 "index": index(), "track": index(), "target_ref": targetRef, "project_ref": projectRef,
                 "name": .unconstrained("read as text, and not read at all when an index is given", sample: .string("Track 1")),
@@ -479,10 +510,12 @@ extension OperationRegistry {
                 "confirmed": .unconstrained("read only after expected_order resolves to live tracks"),
             ], required: [["criterion"], ["expected_order"]]),
             "tracks.stack": .init(params: [
-                "action": .enforced(.string, .string("read"), allowed: ["read", "create", "flatten"]),
+                "action": .enforced(.string, .string("read"), allowed: ["read", "create", "flatten", "move", "add", "remove"]),
+                "name": .enforced(.string, .string("Vocals")),
+                "after_index": index(0), "confirmed": .enforced(.boolean, .bool(true)),
                 "kind": .enforced(.string, .string("folder"), allowed: ["folder", "summing"]),
                 "indices": .enforced(.array, .array([.int(0), .int(1)])),
-                "stack_index": index(0),
+                "stack_index": index(0), "save": .enforced(.boolean, .bool(true)),
             ], required: [["action"]]),
 
             // logic_system
@@ -671,19 +704,36 @@ extension OperationRegistry {
                 "names": .unconstrained("an array of strings or comma-separated text; checked against the plan step"),
             ], required: [["step_id", "stepId"], ["confirmed"]]),
             "project.organize_plan": .init(params: [
+                "detail": .enforced(.string, .string("changes"), allowed: ["changes"]),
+                "capture_current": .enforced(.boolean, .bool(true)),
                 "snapshot_id": .enforced(.string, .string("snap_probe")),
                 "path": .unconstrained("an absolute .logicx path of a closed project; instead of snapshot_id", sample: .string("/tmp/lpm-1688.logicx")),
                 "overrides": .unconstrained("checked by SessionOrganizePlanner.parseOverrides, with path by OfflineOrganize.parseOptions"),
+                "group_colors": .unconstrained("group names to palette names or indices 1-96"),
+                "group_order": .unconstrained("unique groups except other, in order"),
+                "exclude": .unconstrained("up to 256 unique track references or, with path, channel labels"),
                 "order": .unconstrained("with path: channel labels in the wanted order"),
-                "steps": .unconstrained("with path: any of name, color, order, stack; all when left out"),
-                "stack_type": .unconstrained("with path: folder (default) or summing"),
-            ], required: [["snapshot_id", "path"]]),
+                "steps": .unconstrained("any of name, color, order, stack; all when left out"),
+                "stack_type": .unconstrained("folder (default) or summing"),
+            ], required: [["snapshot_id", "path", "capture_current"]]),
             // #1906 phase 3: OfflineProjectEditor.parse checks every edit and refuses before any write.
             "project.offline_read": .init(params: [
                 "path": .unconstrained("an existing absolute .logicx path", sample: .string("/tmp/lpm-1906.logicx")),
                 "midi_region": .unconstrained("a unique MIDI region name to export; needs midi_destination", sample: .string("Beat A")),
                 "midi_destination": .unconstrained("a new absolute .mid path; needs midi_region", sample: .string("/tmp/lpm-1906.mid")),
             ], required: [["path"]], dependentRequired: ["midi_region": ["midi_destination"], "midi_destination": ["midi_region"]]),
+            "project.tempo_mode": .init(params: [
+                "mode": .enforced(.string, .string("adapt"), allowed: ProjectTempoMode.allCases.map(\.parameter)),
+                "confirmed": .enforced(.boolean, .bool(true)),
+            ], required: [], dependentRequired: ["mode": ["confirmed"], "confirmed": ["mode"]]),
+            "project.set_tempo_event": .init(params: [
+                "generation": .enforced(.string, .string("tempo_probe")),
+                "path": .enforced(.string, .string("/tmp/Tempo.logicx")),
+                "position": .enforced(.string, .string("1 1 1 1 ")),
+                "events": .enforced(.array, .array([.object(["position": .string("1 1 1 1 "), "tempo": .int(120), "smpte": .string("01:00:00:00.00")])])),
+                "bpm": .enforced(.number, .double(140.1)),
+                "confirmed": .enforced(.boolean, .bool(true)),
+            ], required: [["generation"], ["path"], ["position"], ["events"], ["bpm"], ["confirmed"]]),
             "project.offline_edit": .init(params: [
                 "confirmed": .enforced(.boolean, .bool(true)),
                 "source": .unconstrained("an existing absolute .logicx path saved by the current Logic; for mode new, the template (a path or a name in the Project Templates folder)", sample: .string("/tmp/lpm-1906.logicx")),

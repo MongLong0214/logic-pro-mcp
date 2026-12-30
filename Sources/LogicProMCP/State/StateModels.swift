@@ -44,6 +44,7 @@ struct TransportState: Sendable, Codable {
     /// A customization visibility option is not an Autopunch mode observation.
     var isAutopunchEnabled: Bool? = nil
     var tempo: Double = 120.0
+    var observedTempo: Double?
     /// The control bar's raw key-signature display value (#1117), not a parsed musical key.
     /// Nil means absent, ambiguous or unreadable; historical payloads decode without this field.
     var keySignature: String? = nil
@@ -54,9 +55,57 @@ struct TransportState: Sendable, Codable {
     /// historical state payloads, whose `position` string had no observation provenance.
     var positionReadback: TransportPositionReadback? = nil
     /// A display value only. It has no independent readback provenance in the transport model.
-    var timePosition: String = "00:00:00.000"
-    var sampleRate: Int = 44100
+    var timePosition: String?
     var lastUpdated: Date = .distantPast
+}
+
+extension TransportState {
+    private enum CodingKeys: String, CodingKey {
+        case isPlaying, isRecording, isCycleEnabled, observedCycleEnabled
+        case isMetronomeEnabled, isCountInEnabled, isAutopunchEnabled
+        case tempo, keySignature, position, positionReadback, timePosition, lastUpdated
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        if lastUpdated > .distantPast {
+            try c.encode(isPlaying, forKey: .isPlaying)
+            try c.encode(isRecording, forKey: .isRecording)
+        }
+        try c.encodeIfPresent(observedCycleEnabled, forKey: .isCycleEnabled)
+        try c.encodeIfPresent(observedCycleEnabled, forKey: .observedCycleEnabled)
+        try c.encodeIfPresent(isMetronomeEnabled, forKey: .isMetronomeEnabled)
+        try c.encodeIfPresent(isCountInEnabled, forKey: .isCountInEnabled)
+        try c.encodeIfPresent(isAutopunchEnabled, forKey: .isAutopunchEnabled)
+        try c.encodeIfPresent(observedTempo, forKey: .tempo)
+        try c.encodeIfPresent(keySignature, forKey: .keySignature)
+        try c.encodeIfPresent(positionReadback?.value, forKey: .position)
+        try c.encodeIfPresent(positionReadback, forKey: .positionReadback)
+        try c.encodeIfPresent(timePosition, forKey: .timePosition)
+        try c.encode(lastUpdated, forKey: .lastUpdated)
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let playing = try c.decodeIfPresent(Bool.self, forKey: .isPlaying)
+        let recording = try c.decodeIfPresent(Bool.self, forKey: .isRecording)
+        isPlaying = playing ?? false
+        isRecording = recording ?? false
+        isCycleEnabled = try c.decodeIfPresent(Bool.self, forKey: .isCycleEnabled) ?? false
+        observedCycleEnabled = try c.decodeIfPresent(Bool.self, forKey: .observedCycleEnabled)
+        isMetronomeEnabled = try c.decodeIfPresent(Bool.self, forKey: .isMetronomeEnabled)
+        isCountInEnabled = try c.decodeIfPresent(Bool.self, forKey: .isCountInEnabled)
+        isAutopunchEnabled = try c.decodeIfPresent(Bool.self, forKey: .isAutopunchEnabled)
+        observedTempo = try c.decodeIfPresent(Double.self, forKey: .tempo)
+        tempo = observedTempo ?? 120
+        keySignature = try c.decodeIfPresent(String.self, forKey: .keySignature)
+        position = try c.decodeIfPresent(String.self, forKey: .position) ?? "1.1.1.1"
+        positionReadback = try c.decodeIfPresent(TransportPositionReadback.self, forKey: .positionReadback)
+        timePosition = try c.decodeIfPresent(String.self, forKey: .timePosition)
+        // A partial payload must never verify Stop with the cold Boolean defaults.
+        let stamp = try c.decodeIfPresent(Date.self, forKey: .lastUpdated)
+        lastUpdated = playing != nil && recording != nil ? stamp ?? .distantPast : .distantPast
+    }
 }
 
 /// Track types in Logic Pro.
@@ -107,10 +156,12 @@ struct TrackState: Sendable, Codable, Identifiable {
     var selectionReadback: Bool? = nil
     /// Fresh-request direct Hide checkbox read only; never imported from Codable/MCU.
     var hideButtonReadback: Bool? = nil
+    var selectionUnread = false
     /// What Logic writes on the fader, without `dB`: `-6.0`, `0.7`, `-∞`. Nil when it was not read.
     var levelDB: String? = nil
     var pan: Double = 0.0      // -1.0 (L) to 1.0 (R)
-    var automationMode: AutomationMode = .off
+    var panObserved: Bool? = nil
+    var automationMode: AutomationMode?
     /// Never populated. Logic exposes no colour observable to read it from: measured 2026-09-09
     /// over 1406 elements to depth 16, including the palette opened via View > Colors, there is no
     /// attribute of colour type and no value naming a colour
@@ -147,13 +198,33 @@ struct TrackState: Sendable, Codable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, name, type, isMuted, isSoloed, isArmed, isInputMonitoring, isSelected
         case levelDB = "level_db"
-        case pan, automationMode, color, placeholder
+        case pan, panObserved, automationMode, color, placeholder
         case isStackHeader = "is_stack_header"
         case stackCollapsed = "stack_collapsed"
     }
 }
 
 extension TrackState {
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(id, forKey: .id)
+        try c.encode(name, forKey: .name)
+        try c.encode(type, forKey: .type)
+        try c.encodeIfPresent(isMuted, forKey: .isMuted)
+        try c.encodeIfPresent(isSoloed, forKey: .isSoloed)
+        try c.encodeIfPresent(isArmed, forKey: .isArmed)
+        try c.encodeIfPresent(isInputMonitoring, forKey: .isInputMonitoring)
+        if !selectionUnread { try c.encode(isSelected, forKey: .isSelected) }
+        try c.encodeIfPresent(levelDB, forKey: .levelDB)
+        if panObserved == true { try c.encode(pan, forKey: .pan) }
+        try c.encodeIfPresent(panObserved, forKey: .panObserved)
+        try c.encodeIfPresent(automationMode, forKey: .automationMode)
+        try c.encodeIfPresent(color, forKey: .color)
+        try c.encodeIfPresent(placeholder, forKey: .placeholder)
+        try c.encodeIfPresent(isStackHeader, forKey: .isStackHeader)
+        try c.encodeIfPresent(stackCollapsed, forKey: .stackCollapsed)
+    }
+
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
         id = try container.decode(Int.self, forKey: .id)
@@ -164,10 +235,13 @@ extension TrackState {
         isSoloed = try container.decodeIfPresent(Bool.self, forKey: .isSoloed)
         isArmed = try container.decodeIfPresent(Bool.self, forKey: .isArmed)
         isInputMonitoring = try container.decodeIfPresent(Bool.self, forKey: .isInputMonitoring)
-        isSelected = try container.decode(Bool.self, forKey: .isSelected)
+        let selected = try container.decodeIfPresent(Bool.self, forKey: .isSelected)
+        selectionUnread = selected == nil
+        isSelected = selected ?? false
         levelDB = try container.decodeIfPresent(String.self, forKey: .levelDB)
-        pan = try container.decode(Double.self, forKey: .pan)
-        automationMode = try container.decode(AutomationMode.self, forKey: .automationMode)
+        pan = try container.decodeIfPresent(Double.self, forKey: .pan) ?? 0
+        panObserved = try container.decodeIfPresent(Bool.self, forKey: .panObserved)
+        automationMode = try container.decodeIfPresent(AutomationMode.self, forKey: .automationMode)
         color = try container.decodeIfPresent(String.self, forKey: .color)
         isStackHeader = try container.decodeIfPresent(Bool.self, forKey: .isStackHeader)
         stackCollapsed = try container.decodeIfPresent(Bool.self, forKey: .stackCollapsed)
@@ -197,7 +271,7 @@ struct ChannelStripState: Sendable, Codable {
     var nameReadError: String?
     /// As `TrackState.levelDB`.
     var levelDB: String? = nil
-    var pan: Double = 0.0
+    var pan: Double?
     /// Typed extraction results, never the legacy zero fallback. Retained only in process;
     /// decoded or unread scalar values cannot protect an approved routing footprint.
     var volumeReadback: ScalarReadback? = nil
@@ -227,6 +301,12 @@ struct ChannelStripState: Sendable, Codable {
     /// the destination, but that was read for one bus in two languages and is not read here, so
     /// this is occupancy and not a send list, and `sends` above stays absent.
     var sendSlots: [SendSlotObservation]?
+    // Request-only physical evidence, never inferred from decoded send slots.
+    var assignedSendControls: [AXLogicProElements.AssignedSendMenuControl] = []
+    var sendEvidence: AccessibilityChannel.SendEvidence? = nil
+    /// Levels of a strip with several Sends, by ordinal, each read from the knob on that Send's row. Published with
+    /// `send_slots`; the slots themselves stay without them, because strips are compared by those.
+    var sendRowLevels: [Int: SendSlotObservation] = [:]
     var input: String?
     /// The existing input-slot reader's result. Nil means not read (including legacy/MCU data),
     /// not absence. A source is the slot's display bytes, never a bus/port/aux identity.
@@ -235,7 +315,6 @@ struct ChannelStripState: Sendable, Codable {
     /// The existing output-slot reader's result. Nil means not read (including legacy/MCU data),
     /// not absence. A destination is the slot's display bytes, never endpoint identity.
     var outputObservation: OutputSlotObservation?
-    var eqEnabled: Bool = false
     var plugins: [PluginSlotState] = []
     /// Provenance for `plugins`. `"ax"` means the insert chain was inspected
     /// and an empty array is an honest empty chain. `nil` means older payload
@@ -249,7 +328,7 @@ struct ChannelStripState: Sendable, Codable {
     var pluginsFullyObserved: Bool? = nil
 
     enum CodingKeys: String, CodingKey {
-        case trackIndex, name, pan, sends, input, output, eqEnabled, plugins
+        case trackIndex, name, pan, sends, input, output, plugins
         case levelDB = "level_db"
         case nameReadError = "name_read_error"
         case sendSlots = "send_slots"
@@ -263,6 +342,22 @@ struct ChannelStripState: Sendable, Codable {
 }
 
 /// Optional own-strip fixed label, not a bus number, track identity or namespace census.
+extension ChannelStripState {
+    func addingRowLevel(to slot: SendSlotObservation) -> SendSlotObservation {
+        guard slot.levelRaw == nil, slot.levelDescription == nil, let level = sendRowLevels[slot.ordinal] else { return slot }
+        var slot = slot
+        slot.levelRaw = level.levelRaw
+        slot.levelDescription = level.levelDescription
+        return slot
+    }
+
+    var withRowLevels: Self {
+        var strip = self
+        strip.sendSlots = sendSlots?.map(addingRowLevel)
+        return strip
+    }
+}
+
 struct StripTypeLabelObservation: Sendable, Codable, Equatable {
     let label: String
     let source: String
@@ -654,10 +749,10 @@ struct ProjectInfo: Sendable, Codable {
     var name: String = ""
     /// nil = unknown. Only the saved project metadata measures it; no default is reported.
     var sampleRate: Int? = nil
-    var bitDepth: Int = 24
-    var tempo: Double = 120.0
-    var timeSignature: String = "4/4"
-    var trackCount: Int = 0
+    var tempo: Double?
+    var timeSignature: String?
+    var trackCount: Int?
+    var unsavedChanges: Bool?
     var filePath: String?
     var lastUpdated: Date = .distantPast
     /// v3.1.8 (Issue #7) — provenance of the read. One of: "ax_live",
@@ -726,7 +821,7 @@ struct RegionInventoryPayload: Codable, Sendable {
     /// cache exhaustively read. Two callers feed this straight into `cache.updateRegions(complete:)`.
     ///
     /// Fail closed instead. Silence is not coverage.
-    var isComplete: Bool { complete ?? false }
+    var isComplete: Bool { complete == true && regions.allSatisfy { $0.trackIndex >= 0 } }
 
     enum CodingKeys: String, CodingKey {
         case regions

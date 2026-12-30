@@ -15,6 +15,7 @@ struct MenuBarCancelTests {
         let app: AXUIElement, view: AXUIElement, menu: AXUIElement, item: AXUIElement
         let session = MutableBox(false), opens = MutableBox(0), keys = MutableBox(0)
         var menuTakesCancel = true
+        var revealOnFailedPress = false
         var menuClock: LateMenuClock?
         var cancelSleep = false
         /// Logic answers an error to the press on the title and opens the menu; or another window comes to the front.
@@ -50,6 +51,19 @@ struct MenuBarCancelTests {
                     if windowGoesAway { b.setAttribute(app, kAXWindowsAttribute as String, [AXUIElement]()) }
                     return !titleAnswersError
                 }
+                if revealOnFailedPress, CFEqual(element, item), action == kAXPressAction as String {
+                    let mixer = b.element(7)
+                    b.setRole(mixer, kAXGroupRole as String)
+                    b.setAttribute(mixer, kAXIdentifierAttribute as String, "Mixer")
+                    let strips = [b.element(8), b.element(9)]
+                    for strip in strips { b.setRole(strip, kAXLayoutItemRole as String) }
+                    b.setChildren(mixer, strips)
+                    b.setChildren(b.element(2), [mixer])
+                    b.setAttribute(view, kAXSelectedAttribute as String, false)
+                    b.setAttribute(menu, kAXSizeAttribute as String, axSize(0, 0))
+                    session.value = false
+                    return false
+                }
                 if CFEqual(element, view), action == kAXCancelAction as String {
                     b.setAttribute(view, kAXSelectedAttribute as String, false)
                     return true
@@ -74,6 +88,18 @@ struct MenuBarCancelTests {
                 }, raiseMixerWindow: { true })
             return await AccessibilityChannel.ensureMixerAreaVisibleForInventory(runtime: runtime, actuators: actuators).result
         }
+    }
+
+    @Test func interruptedFailedPressReadsRevealedMixerWithoutAnotherKey() async {
+        let f = Fixture(.pressFails)
+        f.revealOnFailedPress = true
+        let trace = OperationTraceContext(menuChoiceRefusal: { _, _ in
+            f.b.allActionCalls.contains(where: { $0.elementID == f.b.elementID(f.item) }) ? .operationTimeout : nil
+        }, menuReadbackDeadline: { _ in nil })
+        let result = await OperationTraceContext.$current.withValue(trace) { await f.reveal() }
+        #expect(result.mixerVisible)
+        #expect(f.keys.value == 0)
+        #expect(f.opens.value == 1)
     }
 
     @Test(arguments: ["mixer", "library", "project", "cancelled_sleep"])

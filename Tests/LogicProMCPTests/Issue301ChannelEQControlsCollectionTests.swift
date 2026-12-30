@@ -312,4 +312,55 @@ struct Issue301ChannelEQControlsCollectionTests {
         let complete: Bool = try #require(result["complete"] as? Bool)
         #expect(complete)
     }
+
+    /// The Editor view of 13.0.1: sliders and check boxes that carry the band's name; the slope is Order's display text.
+    private func editorWindow(leavingOut missing: String? = nil) -> (window: AXUIElement, runtime: AXHelpers.Runtime) {
+        let b = FakeAXRuntimeBuilder(), window = b.element(9_100), bypass = b.element(9_101)
+        b.setRole(window, kAXWindowRole as String)
+        b.setRole(bypass, kAXCheckBoxRole as String)
+        b.setAttribute(bypass, kAXDescriptionAttribute as String, "bypass")
+        b.setAttribute(bypass, kAXValueAttribute as String, 1)
+        var children = [bypass]
+        for (index, name) in names.enumerated() {
+            let cut = index == 0 || index == 7
+            let rows: [(String, Any, String?)] = [
+                (name, index != 0, nil), ("\(name) Frequency", 250, "100 Hz"),
+                ("\(name) \(cut ? "Order" : "Gain")", cut ? 3 : 240, cut ? "24 dB/Oct" : "0.0 dB"), ("\(name) Q", 33, "0.60 "),
+            ]
+            for (field, row) in rows.enumerated() where row.0 != missing {
+                let control = b.element(9_200 + index * 10 + field)
+                b.setRole(control, (row.2 == nil ? kAXCheckBoxRole : kAXSliderRole) as String)
+                b.setAttribute(control, kAXDescriptionAttribute as String, row.0)
+                b.setAttribute(control, kAXValueAttribute as String, row.1)
+                if let display = row.2 { b.setAttribute(control, kAXValueDescriptionAttribute as String, display) }
+                children.append(control)
+            }
+        }
+        b.setChildren(window, children)
+        return (window, b.makeAXRuntime())
+    }
+
+    @Test("1906: behind another application the state is read in the Editor view, which needs no menu")
+    func editorViewGivesTheSameFields() throws {
+        let f = editorWindow()
+        let state = ChannelEQControlsStateReader.collect(in: f.window, view: .editor, runtime: f.runtime, contextIsCurrent: { true })
+        let complete = try #require(state["complete"] as? Bool)
+        #expect(complete, "\(state["partial_reasons"] ?? "")")
+        let bands = try #require(state["bands"] as? [[String: Any]])
+        let lowCut = try #require(bands[0]["slope"] as? [String: Any]), peak = try #require(bands[2]["q"] as? [String: Any])
+        #expect(lowCut["observed_raw"] as? String == "24 dB/Oct")
+        #expect(peak["observed_raw"] as? Double == 33)
+        #expect(peak["observed_display"] as? String == "0.60")
+        let enabled = try #require((bands[0]["enabled"] as? [String: Any])?["observed_raw"] as? Bool)
+        #expect(!enabled)
+    }
+
+    @Test("1906: a value the Editor view does not show is named, never guessed")
+    func editorViewNamesWhatIsMissing() throws {
+        let f = editorWindow(leavingOut: "Peak 3 Gain")
+        let state = ChannelEQControlsStateReader.collect(in: f.window, view: .editor, runtime: f.runtime, contextIsCurrent: { true })
+        let complete = try #require(state["complete"] as? Bool)
+        #expect(!complete)
+        #expect(state["partial_reasons"] as? [String] == ["Peak 3.gain:absent"])
+    }
 }

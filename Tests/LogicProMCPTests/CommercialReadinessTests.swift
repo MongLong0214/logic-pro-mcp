@@ -7,8 +7,8 @@ private let toolText = sharedToolText
 
 @Test func testTransportDispatcherGotoPositionBarFormatsBarPosition() async {
     let router = ChannelRouter()
-    let mcu = MockChannel(id: .mcu)
-    await router.register(mcu)
+    let ax = MockChannel(id: .accessibility, successByOperation: ["transport.get_state": seekBaselineJSON()])
+    await router.register(ax)
 
     let result = await TransportDispatcher.handle(
         command: "goto_position",
@@ -18,7 +18,7 @@ private let toolText = sharedToolText
     )
 
     #expect(!(result.isError!))
-    let ops = await mcu.executedOps
+    let ops = await ax.executedOps.filter { $0.0 == "transport.goto_position" }
     #expect(ops.first?.0 == "transport.goto_position")
     #expect(ops.first?.1["position"] == "9.1.1.1")
 }
@@ -61,9 +61,12 @@ private let toolText = sharedToolText
     // "go to next marker" hotkey — making name-based goto a silent
     // no-op relative to the named marker.
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([
-        MarkerState(id: 7, name: "Verse", position: "7.1.1.1"),
-    ])])
+    let ax = MockChannel(id: .accessibility, successByOperation: [
+        "transport.get_state": seekBaselineJSON("2.1"),
+        "nav.get_markers": sharedMarkersJSON([
+            MarkerState(id: 7, name: "Verse", position: "7.1.1.1"),
+        ]),
+    ])
     await router.register(ax)
     let cache = StateCache()
 
@@ -90,11 +93,14 @@ private let toolText = sharedToolText
     // v3.1.10: index-based goto also resolves from the list
     // and routes via position when the marker is present.
     let router = ChannelRouter()
-    let ax = MockChannel(id: .accessibility, successByOperation: ["nav.get_markers": sharedMarkersJSON([
-        MarkerState(id: 0, name: "Intro", position: "1.1.1.1"),
-        MarkerState(id: 1, name: "Verse", position: "5.1.1.1"),
-        MarkerState(id: 2, name: "Chorus", position: "9.1.1.1"),
-    ])])
+    let ax = MockChannel(id: .accessibility, successByOperation: [
+        "transport.get_state": seekBaselineJSON("2.1"),
+        "nav.get_markers": sharedMarkersJSON([
+            MarkerState(id: 0, name: "Intro", position: "1.1.1.1"),
+            MarkerState(id: 1, name: "Verse", position: "5.1.1.1"),
+            MarkerState(id: 2, name: "Chorus", position: "9.1.1.1"),
+        ]),
+    ])
     await router.register(ax)
     let cache = StateCache()
 

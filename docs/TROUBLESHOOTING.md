@@ -27,6 +27,10 @@ brew reinstall logic-pro-mcp
 
 ## Server Startup
 
+### A client sends `initialize` again
+
+The server answers repeated `initialize` requests without resetting the session. Callers on one process share target references, subscriptions and notifications, the Saga journal and write gate, traces, MIDI port ownership, and request IDs for cancellation. Give a second person or client a separate server process.
+
 ### MCP client registers but does not respond
 
 Run:
@@ -61,6 +65,8 @@ The server produces every response, complete and well-formed, under concurrent l
 One rule covers Accessibility, PostEvent, Automation to Logic Pro and Automation to System Events: grant the process that `logic_system permissions`, called from the affected client, or `LogicProMCP --check-permissions` run the way that client runs it, names as the **TCC principal**. Do not guess it from the launcher. macOS checks these permissions against the server's *responsible process*, and the launcher decides which process that is. Some clients start MCP servers with responsibility disclaimed, so the principal is the LogicProMCP binary itself and a grant on the client app does not apply. Other clients leave it inherited, so the principal is the client app.
 
 The principal is reported as a public label only: `LogicProMCP` with an install kind (`homebrew`, `source build`, `app bundle` or `other install`), a bundle identifier from a short list of known clients such as Terminal, or `another executable` / `another application`. It is never a directory or a copied name. You see it as the `TCC principal:` line, as `tcc_principal` and `tcc_principal_is_self` in `logic_system permissions`, and in the evidence of `permissions.launch_context` in `doctor`.
+
+Codex lends the grants of the app it runs in: a server started by the Codex CLI answers for that terminal, one started by the desktop app for that app, installed as `ChatGPT.app` and shown as `com.openai.codex`. *Codex Computer Use* is a separate app, and a grant there does not count. Reported on macOS 27.3.1, not reproduced by the maintainers (#2051).
 
 Procedure:
 
@@ -129,6 +135,10 @@ If `install.share_dir=warn`, packaged helper assets are missing from the resolve
 
 ## Logic Pro State
 
+### `ax_unresponsive`
+
+Two Accessibility requests each took at least one second and returned `cannotComplete` without an intervening answer. Wait for Logic to finish loading or bouncing and check for a modal dialog. Retry when `safe_to_retry` is true. If this persists while Logic is idle, check the app named in the hint under System Settings → Privacy & Security → Accessibility (System & App Protection Override on macOS 27.3 and later).
+
 ### Health says Logic is not ready
 
 Doctor reports a stopped application, missing visible project window, or measured blocking dialog
@@ -186,7 +196,7 @@ A verified `set_volume`, `set_pan` or `set_master_volume` was read off the contr
 
 Claude Desktop may launch two copies of one MCP configuration: one for chat and another for Code/Cowork. Separate clients can also start competing copies. The server reserves its virtual MIDI port group for one process before creating individual endpoints, so updated instances do not split CoreMIDI, MCU, Key Commands and Scripter ports between them. The other process reports that it did not acquire the virtual MIDI port group; its MIDI operations remain unavailable/degraded, while unrelated channels retain their own readiness checks.
 
-Use `logic_system health` and the client logs to identify ownership failures. Stop competing launches through their clients, then restart the intended server. A losing process keeps its refused claim until it exits: the owner's exit alone does not silently enable MIDI in the loser. OS creation failures, unreadable endpoint censuses and existing foreign/stale endpoints still refuse; a group reservation does not certify that all endpoints were created. Do not add duplicate Logic control surfaces, change permissions, delete lock files or kill CoreMIDI to work around a second launcher. An older already-running server does not participate in the new group claim, so stop old copies before evaluating ownership after an update.
+Use `logic_system health` and the client logs to identify ownership failures. After the owner exits, the next MIDI command tries to acquire the ports again. Refused commands are never queued or replayed. Checking health does not start any ports. OS creation failures, unreadable endpoint censuses and existing foreign/stale endpoints still refuse; a group reservation does not certify that all endpoints were created. Do not add duplicate Logic control surfaces, change permissions, delete lock files or kill CoreMIDI to work around a second launcher. An older already-running server does not participate in the new group claim, so stop old copies before evaluating ownership after an update.
 
 ### Virtual MIDI ports are not visible
 

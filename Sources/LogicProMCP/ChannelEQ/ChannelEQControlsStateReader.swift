@@ -19,13 +19,15 @@ enum ChannelEQControlsStateReader {
 
     static func collect(
         in window: AXUIElement,
+        view: ControlsViewBooleanParameterWriter.PluginWindowView = .controls,
         runtime: AXHelpers.Runtime,
         contextIsCurrent: () -> Bool
     ) -> [String: Any] {
+        let snapshot = view == .editor ? editorSnapshot : controlsSnapshot
         // Two full collections detect observed changes across fields. Stable
         // bookends are not an atomic host snapshot or a lock on external UI.
-        let before = snapshot(in: window, runtime: runtime, contextIsCurrent: contextIsCurrent)
-        let after = snapshot(in: window, runtime: runtime, contextIsCurrent: contextIsCurrent)
+        let before = snapshot(window, runtime, contextIsCurrent)
+        let after = snapshot(window, runtime, contextIsCurrent)
         let current = contextIsCurrent() && !Task.isCancelled
         var reasons: [String] = current ? [] : ["context_ended"]
         func reconciled(_ label: String) -> [String: Any] {
@@ -174,8 +176,65 @@ enum ChannelEQControlsStateReader {
                               "observed_display": display ?? NSNull(), "display_read_status": displayStatus], controls: held)
     }
 
-    private static func snapshot(
-        in window: AXUIElement, runtime: AXHelpers.Runtime, contextIsCurrent: () -> Bool
+    /// The same fields where the Editor view shows them (13.0.1): every value is a slider or a check box with the
+    /// name of its band, the slope of a cut band is the display text of its Order slider.
+    private static func editorSnapshot(
+        _ window: AXUIElement, _ runtime: AXHelpers.Runtime, _ contextIsCurrent: () -> Bool
+    ) -> [String: Sample] {
+        func refused(_ status: String) -> Sample { Sample(field: unavailable(status), controls: []) }
+        var controls: [String: [AXUIElement]] = [:]
+        var globalFailure: String?
+        do {
+            for role in [kAXSliderRole as String, kAXCheckBoxRole as String] {
+                guard case .success(let census) = AXLogicProElements.pluginEditorCensus(in: window, role: role, runtime: runtime)
+                else { throw ObservationFailure(status: "unreadable") }
+                for control in census.matches {
+                    guard let name = try attribute(control, kAXDescriptionAttribute as String, runtime: runtime) as? String else { continue }
+                    controls[role + name.trimmingCharacters(in: .whitespacesAndNewlines), default: []].append(control)
+                }
+            }
+        } catch let error as ObservationFailure { globalFailure = error.status } catch { globalFailure = "unreadable" }
+        var result: [String: Sample] = [:]
+        for band in bands {
+            let cut = band.role == .highPass || band.role == .lowPass
+            let contextEnded = !contextIsCurrent() || Task.isCancelled
+            for (kind, name) in [("Frequency", " Frequency"), (cut ? "Slope" : "Gain", cut ? " Order" : " Gain"), ("Q-Factor", " Q"), ("On/Off", "")] {
+                let label = "\(band.name) \(kind)"
+                if contextEnded { result[label] = refused("context_ended"); continue }
+                if let globalFailure { result[label] = refused(globalFailure); continue }
+                let found = controls[(kind == "On/Off" ? kAXCheckBoxRole : kAXSliderRole) as String + band.name + name] ?? []
+                guard found.count == 1, let control = found.first else {
+                    result[label] = refused(found.isEmpty ? "absent" : "ambiguous")
+                    continue
+                }
+                do { result[label] = try editorSample(control, kind: kind, runtime: runtime) }
+                catch let error as ObservationFailure { result[label] = refused(error.status) }
+                catch { result[label] = refused("unreadable") }
+            }
+        }
+        result["plugin_enabled"] = pluginEnabled(in: window, runtime: runtime, contextIsCurrent: contextIsCurrent, isUnique: { _ in true })
+        return result
+    }
+
+    private static func editorSample(_ control: AXUIElement, kind: String, runtime: AXHelpers.Runtime) throws -> Sample {
+        if kind == "On/Off" {
+            guard case .success(.some(let value)) = AXValueExtractors.extractButtonStateResult(control, runtime: runtime) else {
+                throw ObservationFailure(status: "unreadable")
+            }
+            return Sample(field: ["read_status": "read", "observed_raw": value, "raw_unit": "boolean",
+                                  "observed_display": NSNull(), "display_read_status": "absent"], controls: [control])
+        }
+        let value = try number(control, runtime: runtime)
+        let display = (try attribute(control, kAXValueDescriptionAttribute as String, runtime: runtime) as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let display, !display.isEmpty else { throw ObservationFailure(status: "display_absent") }
+        return Sample(field: ["read_status": "read", "observed_raw": kind == "Slope" ? display : value,
+                              "raw_unit": kind == "Slope" ? "host_choice_text" : "raw_ax_value",
+                              "observed_display": display, "display_read_status": "read"], controls: [control])
+    }
+
+    private static func controlsSnapshot(
+        _ window: AXUIElement, _ runtime: AXHelpers.Runtime, _ contextIsCurrent: () -> Bool
     ) -> [String: Sample] {
         var result: [String: Sample] = [:]
         func refused(_ status: String) -> Sample { Sample(field: unavailable(status), controls: []) }
@@ -234,6 +293,14 @@ enum ChannelEQControlsStateReader {
                 catch { result[label] = refused("unreadable") }
             }
         }
+        result["plugin_enabled"] = pluginEnabled(in: window, runtime: runtime, contextIsCurrent: contextIsCurrent,
+                                                 isUnique: ownership.isUnique)
+        return result
+    }
+
+    private static func pluginEnabled(in window: AXUIElement, runtime: AXHelpers.Runtime, contextIsCurrent: () -> Bool,
+                                      isUnique: (AXUIElement) -> Bool) -> Sample {
+        func refused(_ status: String) -> Sample { Sample(field: unavailable(status), controls: []) }
         do {
             guard contextIsCurrent(), !Task.isCancelled else { throw ObservationFailure(status: "context_ended") }
             let candidates = try children(window, runtime: runtime).filter {
@@ -245,14 +312,13 @@ enum ChannelEQControlsStateReader {
             guard candidates.count == 1, let control = candidates.first else {
                 throw ObservationFailure(status: candidates.isEmpty ? "absent" : "ambiguous")
             }
-            guard ownership.isUnique(control) else { throw ObservationFailure(status: "ambiguous") }
+            guard isUnique(control) else { throw ObservationFailure(status: "ambiguous") }
             guard case .success(.some(let enabled)) = AXValueExtractors.extractButtonStateResult(control, runtime: runtime) else {
                 throw ObservationFailure(status: "unreadable")
             }
-            result["plugin_enabled"] = Sample(field: ["read_status": "read", "observed_raw": enabled,
+            return Sample(field: ["read_status": "read", "observed_raw": enabled,
                 "raw_unit": "boolean", "observed_display": NSNull(), "display_read_status": "absent"], controls: [control])
-        } catch let error as ObservationFailure { result["plugin_enabled"] = refused(error.status) }
-        catch { result["plugin_enabled"] = refused("unreadable") }
-        return result
+        } catch let error as ObservationFailure { return refused(error.status) }
+        catch { return refused("unreadable") }
     }
 }

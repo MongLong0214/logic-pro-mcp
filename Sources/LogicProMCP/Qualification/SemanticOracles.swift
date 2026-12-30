@@ -82,6 +82,7 @@ enum OracleConstraint: Codable, Sendable, Equatable {
     case nonEmptyArray(key: String)
     /// Field must be present with the given JSON type.
     case typedField(key: String, type: JSONType)
+    case optionalTypedField(key: String, type: JSONType)
     /// Field must be one exact public `OutputAssignment` tagged-union object:
     /// bus 1...256, two ascending physical ports, or a fieldless named output.
     /// Missing members, fractional numbers, extra members and unknown kinds
@@ -100,6 +101,7 @@ enum OracleConstraint: Codable, Sendable, Equatable {
     /// named by `initialKey`. The first element must differ from the initial value and every later
     /// element must differ from its immediate predecessor. Missing/non-string values fail closed.
     case orderedStringArrayChanges(key: String, initialKey: String)
+    case mcuPluginBinding(key: String)
     /// The requested bank windows must be the requested positions in the full MCU trace, not
     /// ambiguity-probe traffic relabelled as caller work. Right-bank probes are exact
     /// `[requested, different, requested]` triples; left-bank walks contain no probes. Press and
@@ -209,10 +211,12 @@ enum OracleConstraint: Codable, Sendable, Equatable {
              .enumMember(let key, _),
              .nonEmptyArray(let key),
              .typedField(let key, _),
+             .optionalTypedField(let key, _),
              .outputAssignment(let key),
              .lengthPrefixedEntryCountEquals(let key, _, _),
              .arrayCountEquals(let key, _, _),
              .orderedStringArrayChanges(let key, _),
+             .mcuPluginBinding(let key),
              .bankRequestedWindowWitness(let key, _, _, _, _, _, _),
              .lengthPrefixedEntriesExclude(let key, _),
              .lengthPrefixedIdentityAtIndexEquals(let key, _, _, _),
@@ -245,7 +249,7 @@ enum OracleConstraint: Codable, Sendable, Equatable {
              .lengthPrefixedEntryCountEquals,
              .arrayCountEquals,
              .orderedStringArrayChanges,
-             .bankRequestedWindowWitness,
+             .mcuPluginBinding, .bankRequestedWindowWitness,
              .lengthPrefixedEntriesExclude, .lengthPrefixedIdentityAtIndexEquals,
              .readbackArrayExcludesResponseIdentity, .fieldsEqual, .utf8StringsEqual, .crossCheck, .numericNear,
              .fieldsDiffer, .booleanFlipped, .numericEqualsOffset:
@@ -256,7 +260,7 @@ enum OracleConstraint: Codable, Sendable, Equatable {
             }
         case let .arrayElements(_, constraints):
             return constraints.contains { $0.isValueConstraint }
-        case .nonEmptyArray, .typedField, .emptyArray:
+        case .nonEmptyArray, .typedField, .optionalTypedField, .emptyArray:
             return false
         }
     }
@@ -288,6 +292,9 @@ enum OracleConstraint: Codable, Sendable, Equatable {
         case .nonEmptyArray(let key):
             guard let array = JSONPath.resolve(root, keyPath: key) as? [Any] else { return false }
             return !array.isEmpty
+        case .optionalTypedField(let key, let type):
+            guard let value = JSONPath.resolve(root, keyPath: key) else { return true }
+            return JSONInspector.type(of: value) == type
         case .typedField(let key, let type):
             guard let value = JSONPath.resolve(root, keyPath: key) else { return false }
             return JSONInspector.type(of: value) == type
@@ -315,6 +322,40 @@ enum OracleConstraint: Codable, Sendable, Equatable {
             for value in raw {
                 guard let current = value as? String, current != previous else { return false }
                 previous = current
+            }
+            return true
+        case .mcuPluginBinding(let key):
+            func integer(_ path: String) -> Int? {
+                JSONPath.resolve(root, keyPath: path).flatMap(JSONInspector.integer(of:))
+            }
+            guard let track = integer("target_identity.track_index"), (0...255).contains(track),
+                  let position = integer("mixer_position"), (0...255).contains(position),
+                  let strip = integer("strip"), strip == position % 8, integer("selection_probe_observed") == track,
+                  let name = JSONPath.resolve(root, keyPath: "target_identity.track_name") as? String,
+                  let start = JSONPath.resolve(root, keyPath: "window_before") as? String,
+                  let end = JSONPath.resolve(root, keyPath: key) as? String,
+                  let steps = JSONPath.resolve(root, keyPath: "requested_step_windows") as? [String],
+                  MCUChannel.pluginWindow(start), MCUChannel.pluginWindow(end),
+                  steps.count == position / 8, (steps.last ?? start) == end,
+                  integer("bank_presses_sent") == steps.count,
+                  let writes = integer("upper_row_writes_observed"), writes >= steps.count,
+                  let before = integer("before_raw"), (0...480).contains(before),
+                  let requested = integer("requested_raw"), (0...480).contains(requested),
+                  abs(before - requested) == 1, integer("observed_raw") == requested,
+                  let cell = JSONPath.resolve(root, keyPath: "controller_gain_cell") as? String,
+                  MCUChannel.gainRaw(cell) == before,
+                  let peers = JSONPath.resolve(root, keyPath: "peer_gains_raw") as? [Any],
+                  peers.allSatisfy({ value in
+                      guard let raw = JSONInspector.integer(of: value) else { return false }
+                      return (0...480).contains(raw) && raw != before
+                  }),
+                  let matches = JSONPath.resolve(root, keyPath: "lcd_name_matches") as? Bool,
+                  !matches || MCUChannel.uniquePluginCell(end, strip: strip, name: name, others: []) else { return false }
+            var previous = start
+            for step in steps {
+                guard MCUChannel.pluginWindow(step), step != previous,
+                      !MCUChannel.mayBeShortShift(before: previous, after: step, rightward: true) else { return false }
+                previous = step
             }
             return true
         case .bankRequestedWindowWitness(

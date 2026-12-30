@@ -26,6 +26,7 @@ extension AccessibilityChannel {
         let path: String?
         let rawDocument: String?
         let name: String
+        var unsavedChanges: Bool? = nil
         func owns(_ candidate: AXUIElement) -> Bool { CFEqual(window, candidate) }
         func sameWindow(as other: RailDocument) -> Bool { owns(other.window) }
     }
@@ -115,7 +116,9 @@ extension AccessibilityChannel {
             let extracted = readingTypeHelp ? extract() : AXHelpers.HelpReadGuard.$current.withValue(
                 AXHelpers.HelpReadGuard(allowHelpReads: false, stop: { false }), operation: extract)
             guard var state = extracted else { return (nil, true, nil, false) }
-            if !readingTypeHelp, let window {
+            // The poll replaces an inspection's rows in the cache. It has to read
+            // the same Hide checkbox, or its unread value counts as an edit.
+            if !readingTypeHelp || observingDocument, let window {
                 state.hideButtonReadback = readTrackHideButton(header, in: window, runtime: runtime, exposure: exposure)
             }
             exposure?.observeStackState(header: header, isStackHeader: state.isStackHeader, collapsed: state.stackCollapsed)
@@ -156,7 +159,9 @@ extension AccessibilityChannel {
         }
         let label = name.isEmpty ? path.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } : name
         guard let label else { return (states, false, nil, false) }
-        return (states, false, RailDocument(window: window, path: path, rawDocument: document, name: label), false)
+        let rail = RailDocument(window: window, path: path, rawDocument: document, name: label,
+            unsavedChanges: unsavedChanges(in: window, runtime: runtime))
+        return (states, false, rail, false)
     }
 
     /// Read the one direct physical Hide checkbox, never an aggregate/name/ordinal join.
@@ -1918,7 +1923,12 @@ extension AccessibilityChannel {
         var savedHeaders: [AXUIElement]?
         let page = singlePageEnd(headers, in: window, runtime: runtime, checking: {}, permittingRead: { !Task.isCancelled })
         let edited = original == nil ? SavedTrackRail.edited(window, runtime.ax) : nil
-        let verifySaved = original?.savedHeaders != nil || edited == false
+        // The saved file cannot prove the list between two steps of a repair: its renames are not saved yet (#1688).
+        // The repair holds every row of the list it captured, and the same rows are the same list.
+        let repaired = original == nil && ApprovedSessionRepair.current?.sortLeafHeaders.map { held in
+            held.count == headers.count && zip(held, headers).allSatisfy { CFEqual($0, $1) }
+        } == true
+        let verifySaved = original?.savedHeaders != nil || edited == false || repaired
         func missingOrder(_ shown: Bool?) -> StrictTrackSortStateRead {
             if shown == false { return .populationGap(.hidden) }
             if edited == true { return .populationGap(.save) }
@@ -1947,8 +1957,12 @@ extension AccessibilityChannel {
                         else { return false }
                     } else {
                         if page != nil && shown == true { return true }
-                        guard verifySaved, SavedTrackRail.matchesRail(headers, in: window, document: document,
-                            runtime: runtime, expectedNames: observed) else { return false }
+                        if repaired {
+                            guard headers.allSatisfy({ readTrackHideButton($0, in: window, runtime: runtime) != true }) else { return false }
+                        } else {
+                            guard verifySaved, SavedTrackRail.matchesRail(headers, in: window, document: document,
+                                runtime: runtime, expectedNames: observed) else { return false }
+                        }
                     }
                     savedHeaders = headers
                     return true
@@ -1970,7 +1984,7 @@ extension AccessibilityChannel {
                       let rail: AXUIElement = AXHelpers.getAttribute(first, kAXParentAttribute as String, runtime: runtime.ax),
                       SavedTrackRail.holds(headers, on: rail, ax: runtime.ax),
                       AXLogicProElements.hiddenTrackViewRead(headers: headers, in: window, runtime: runtime)?.shown != false,
-                      original != nil || SavedTrackRail.edited(window, runtime.ax) == false
+                      original != nil || repaired || SavedTrackRail.edited(window, runtime.ax) == false
                 else { return original == nil ? .unavailable : .unreadable(stage: "saved_track_rail", status: "unavailable") }
             }
         } else {
@@ -2098,13 +2112,14 @@ extension AccessibilityChannel {
         return (viewport, scrollbar)
     }
 
-    private static func trackSortFrame(_ element: AXUIElement, runtime: AXLogicProElements.Runtime) -> CGRect? {
+    private static func trackSortFrame(_ element: AXUIElement, runtime: AXLogicProElements.Runtime,
+                                       allowZeroHeight: Bool = false) -> CGRect? {
         let geometry = AXHelpers.getNonHelpAttributes(element, [kAXPositionAttribute, kAXSizeAttribute] as [String],
             runtime: runtime.ax, permittingRead: { !Task.isCancelled })
         guard case .success(.some(let p)) = geometry[0], case .success(.some(let s)) = geometry[1],
               let point = AXHelpers.point(fromRawAttribute: p), let size = AXHelpers.size(fromRawAttribute: s),
               point.x.isFinite, point.y.isFinite, size.width.isFinite, size.height.isFinite,
-              size.width > 0, size.height > 0 else { return nil }
+              size.width > 0, size.height > 0 || (allowZeroHeight && size.height == 0) else { return nil }
         return CGRect(origin: point, size: size)
     }
 
@@ -2586,9 +2601,10 @@ extension AccessibilityChannel {
     /// Brings the Mixer to `visible` with the control bar's Mixer button, which works from any focus and opens no
     /// menu (LB-137). Nil when the bar has no such button or it does not read; nothing was pressed then.
     private static func pressMixerButton(to visible: Bool, runtime: AXLogicProElements.Runtime) -> Press.Outcome? {
-        guard case .found(let controlBar) = AXLogicProElements.controlBarResolution(runtime: runtime) else { return nil }
+        guard let window = AXLogicProElements.mainWindow(runtime: runtime) else { return nil }
+        guard case .found(let bar) = AXLogicProElements.controlBarResolution(in: window, runtime: runtime) else { return nil }
         let labels = AXLocalePolicy.controlBarMixerToggle
-        let found = AXLogicProElements.controlBarCheckboxes(in: controlBar, runtime: runtime)
+        let found = AXLogicProElements.controlBarCheckboxes(in: bar, runtime: runtime)
             .filter { AXLocalePolicy.elementMatches($0, labels, mode: .exactStrict, runtime: runtime.ax) }
         guard found.count == 1 else { return nil }
         return Press.reach(found[0], to: visible, within: 1_500_000, runtime: runtime.ax) {
@@ -2613,6 +2629,10 @@ extension AccessibilityChannel {
         guard let rows = ToggleSelection(runtime: runtime) else { return false }
         // Use the same two proofs as selectViaMixerStrip before a borrowed Mixer is ready.
         let selected = rows.selected.indices.filter { rows.selected[$0] }
+        if selected.count == 1, let current = ControlSelection.Mixer.read(runtime),
+           CFEqual(current.owner, mixer), AXLogicProElements.filteredMixerTargets(selected[0], mixer: current, runtime: runtime) {
+            return true
+        }
         guard !selected.isEmpty, selected.allSatisfy({ strips.indices.contains($0) }) else { return false }
         if selected.count == 1 {
             if case .observed(let child) = AXMixerStripBinding.selectedChildRead(
@@ -2632,11 +2652,31 @@ extension AccessibilityChannel {
     /// press we issued owns the inverse even if the strips never finish loading.
     private static func borrowingTrackMixer<Value: Sendable>(
         runtime: AXLogicProElements.Runtime, matchingSelection: Bool = true, controlLoan: Bool = false,
+        selectingTrack: Bool = false,
         loan: ControlSelection.SelectionLoan? = nil,
         isolation: isolated (any Actor)? = #isolation, write: () async -> Value
     ) async -> (value: Value?, hidden: Bool?, reason: Any?) {
         var prior: (mixer: AXUIElement, strips: [AXUIElement])?
+        var selectionWait: String? = selectingTrack ? "mixer_button_not_settled" : nil
         func ready() -> Bool {
+            if selectingTrack {
+                // A stack can leave the Mixer highlight behind. Wait for the project
+                // population, then let the selection writer prove the mapping and
+                // the written row's uniqueness. Unrelated twins need not be unique.
+                selectionWait = "project_mixer_unreadable"
+                guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+                      case .found(let mixer) = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime),
+                      let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
+                        in: mixer, runtime: runtime.ax)?.strips else { prior = nil; return false }
+                selectionWait = "strips=\(strips.count) headers=unreadable"
+                guard let rows = ToggleSelection(runtime: runtime) else { prior = nil; return false }
+                selectionWait = "strips=\(strips.count) headers=\(rows.headers.count) population_not_settled"
+                defer { prior = (mixer, strips) }
+                guard strips.count >= rows.headers.count, let prior, CFEqual(prior.mixer, mixer),
+                      prior.strips.elementsEqual(strips, by: { CFEqual($0, $1) }) else { return false }
+                selectionWait = nil
+                return true
+            }
             if controlLoan {
                 // A control can belong to a non-track strip. Require the same complete
                 // population twice, then let the guard read the drawn selection.
@@ -2667,7 +2707,7 @@ extension AccessibilityChannel {
                 await loan.retain { await hideBorrowedMixer(runtime: runtime) }
                 return (result, nil, nil)
             }
-            return (result, await hideBorrowedMixer(runtime: runtime), nil)
+            return (result, await hideBorrowedMixer(runtime: runtime), selectionWait)
         }
         let shown = decodedJSONObject(await defaultSetMixerVisibility(params: ["visible": "true"], runtime: runtime).message)
         guard shown?["before_visible"] as? Bool == false, shown?["after_visible"] as? Bool == true else {
@@ -2682,7 +2722,7 @@ extension AccessibilityChannel {
             return (result, nil, nil)
         }
         let hidden = channelResultIsVerified(await defaultSetMixerVisibility(params: ["visible": "false"], runtime: runtime))
-        return (result, hidden, nil)
+        return (result, hidden, selectionWait)
     }
 
     static func trackMixerWrite(
@@ -2727,6 +2767,44 @@ extension AccessibilityChannel {
         return result.with(message: HonestContract.jsonString(envelope))
     }
 
+    private static func trackListCovered(runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
+        let reading = AXLogicProElements.allTrackHeadersReadWithRail(in: window, runtime: runtime)
+        guard case .read(let headers) = reading.read, !headers.isEmpty, let rail = reading.rail,
+              let scroll: AXUIElement = AXHelpers.getAttribute(rail, kAXParentAttribute as String, runtime: runtime.ax),
+              AXHelpers.getRole(scroll, runtime: runtime.ax) == kAXScrollAreaRole as String,
+              let viewport = trackSortFrame(scroll, runtime: runtime, allowZeroHeight: true) else { return false }
+        if viewport.isEmpty { return true }
+        for header in headers {
+            guard !AXHelpers.controlLookupStopped, let frame = trackSortFrame(header, runtime: runtime),
+                  viewport.intersection(frame).isEmpty else { return false }
+        }
+        return true
+    }
+
+    // Logic 13 can acknowledge AXPress without moving. Only offer the retained
+    // row's own declared action and leave the verdict to verifyTrackSelection.
+    static func canPressTrackHeader(_ target: AXUIElement, at index: Int,
+                                    runtime: AXLogicProElements.Runtime, sharedChallenge: Bool = false) -> Bool {
+        guard runtime.ax.actionNames(target).contains(kAXPressAction as String),
+              let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
+        let reading = AXLogicProElements.allTrackHeadersReadWithRail(in: window, runtime: runtime)
+        guard case .read(let rows) = reading.read, rows.indices.contains(index), CFEqual(rows[index], target),
+              let rail = reading.rail, case .success(let raw) = AXHelpers.childrenResult(rail, runtime: runtime.ax),
+              raw.elementsEqual(rows, by: { CFEqual($0, $1) }),
+              let scroll: AXUIElement = AXHelpers.getAttribute(rail, kAXParentAttribute as String, runtime: runtime.ax),
+              AXHelpers.getRole(scroll, runtime: runtime.ax) == kAXScrollAreaRole as String,
+              let viewport = trackSortFrame(scroll, runtime: runtime),
+              let frame = trackSortFrame(target, runtime: runtime), viewport.contains(frame) else { return false }
+        let names = rows.compactMap { try? AXValueExtractors.extractTrackNameResult(from: $0, runtime: runtime.ax).get() }
+        guard names.count == rows.count, !names[index].isEmpty else { return false }
+        let matches = names.filter { $0 == names[index] }.count
+        guard (sharedChallenge ? matches > 1 : matches == 1),
+              textEditorFocusedRefusal(runtime: runtime, operation: "track selection") == nil,
+              let current = AXLogicProElements.findTrackHeader(at: index, runtime: runtime) else { return false }
+        return CFEqual(current, target)
+    }
+
     static func defaultSelectTrack(
         params: [String: String],
         runtime: AXLogicProElements.Runtime = .production,
@@ -2746,13 +2824,33 @@ extension AccessibilityChannel {
         // Measured on Logic 13.0 (7801), ko-KR, at b024d60c: with Track > Rename Track open on
         // track 2 holding "Pending1600", select index 0 answered State A, the field was gone and
         // track 2 was named "Pending1600", in 3 of 3 trials.
-        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection", sendsNoKey: true),
+        // During a presentation change Logic can briefly omit AXFocusedUIElement.
+        // Classify the next reading before testing for persistent unnamed Tracks focus.
+        // It is one reading, however late: on a busy Mac the first alone can take longer than any limit set here.
+        var selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
+        if selectionFocus == .unreadable(.focusedElement), !AXHelpers.controlLookupStopped {
+            try? await Task.sleep(for: .milliseconds(20))
+            guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
+            if OperationTraceContext.current?.deadline.map({ ContinuousClock.now < $0 }) ?? true {
+                selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
+            }
+        }
+        if let refusal = textEditorFocusedRefusal(runtime: runtime, operation: "track selection",
+                                                  sendsNoKey: true, initialFocus: selectionFocus),
            !(refusal.extras["focus_guard"] as? String == kAXTextFieldRole as String
              && leaveUnchangedNameField(runtime: runtime)) {
             guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
+            var hint = refusal.hint
+            if refusal.extras["focus_guard"] as? String == "focus_unreadable" {
+                let covered = trackListCovered(runtime: runtime)
+                hint = "Logic's focused element did not read, so track selection was refused to protect pending text."
+                if covered {
+                    hint += " The Mixer or an editor covers the track list, so close it or make it smaller."
+                }
+            }
             return .error(HonestContract.encodeStateC(
                 error: refusal.error,
-                hint: refusal.hint,
+                hint: hint,
                 extras: ["requested": index].merging(refusal.extras) { _, new in new }
             ))
         }
@@ -2769,14 +2867,9 @@ extension AccessibilityChannel {
                 extras: ["requested": index]
             ))
         }
-        // v3.0.3+ — activate Logic so the frontmost-dependent AX selection can
-        // land, then go through the AX-native selection ladder (ADR-001: no
-        // coordinate fallback — fail closed if every AX step is rejected).
-        // Logic is activated only when a read says it is not frontmost, at the first such read of a
-        // bounded wait for two stable reads. A selection write needs Logic in front, so when that
-        // cannot be acquired nothing is written.
         let activation = ActivationWitness()
-        guard await acquireLogicFrontmost(processRuntime: processRuntime, witness: activation) else {
+        let background = ControlSelection.backgroundTrackWrite(runtime)
+        if !background, !(await acquireLogicFrontmost(processRuntime: processRuntime, witness: activation)) {
             return .error(HonestContract.encodeStateC(
                 error: .logicNotFrontmost,
                 hint: "Logic could not be confirmed frontmost before selecting track \(index); nothing was "
@@ -2789,6 +2882,9 @@ extension AccessibilityChannel {
                 guard let selection = ControlSelection.pending ?? ControlSelection.Pairing(runtime, index),
                       selection.index == index, CFEqual(selection.rail.headers[index], target)
                 else { return ControlSelection.unreadable(index) }
+                if ControlSelection.selectingForRename, let peers = selection.sharedPeers(index) {
+                    return selection.shared(peers, target: index)
+                }
                 let result = selection.select()
                 return activation.activated ? mergingInventoryExtras(["frontmost_changed": true], into: result) : result
             }
@@ -2799,11 +2895,16 @@ extension AccessibilityChannel {
         // (`TrackRailSession`); the custody read in front of each write, every settle poll and the
         // verification below read the rail as discovery finds it now.
         func select() -> AXLogicProElements.TrackSelectionOutcome {
-            TrackRailSession.scoped {
-                AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime,
+            let outcome = TrackRailSession.scoped {
+                AXLogicProElements.selectTrackOutcome(at: index, runtime: runtime, heldHeader: background ? target : nil,
                     permittingWrite: { !AXHelpers.controlLookupStopped }, willWrite: { writeAttempted = true },
-                    requireMixer: ControlSelection.selectionLoan != nil, onFocusDetour: { focusWasOnTarget = true })
+                    requireMixer: background || ControlSelection.selectionLoan != nil,
+                    onFocusDetour: { focusWasOnTarget = true })
             }
+            // The router may return another channel's reply. Preserve each AX
+            // decision without recording project, header or strip names.
+            Log.info("track_select_ax index=\(index) outcome=\(outcome) write_attempted=\(writeAttempted)", subsystem: "ax")
+            return outcome
         }
         var outcome = select()
         if !writeAttempted && AXHelpers.controlLookupStopped { return trackLookupInterrupted("track.select") }
@@ -2815,12 +2916,20 @@ extension AccessibilityChannel {
             outcome = select()
         }
         if outcome == .mixerRefused("mixer_unavailable") {
-            let loan = await borrowingTrackMixer(runtime: runtime, loan: ControlSelection.selectionLoan) { select() }
+            let loan = await borrowingTrackMixer(runtime: runtime, selectingTrack: true, loan: ControlSelection.selectionLoan) { select() }
             if let selected = loan.value { outcome = selected }
             mixerHidden = loan.hidden
             mixerShowError = loan.reason
         }
-        if ControlSelection.selectionLoan != nil, case .mixerRefused(let reason) = outcome {
+        if outcome == .mixerRefused("mixer_not_in_tracks_view"), !background,
+           ControlSelection.selectionLoan == nil, mixerHidden != false,
+           canPressTrackHeader(target, at: index, runtime: runtime),
+           processRuntime.logicIsFrontmost(), !AXHelpers.controlLookupStopped {
+            writeAttempted = true
+            _ = AXHelpers.performAction(target, kAXPressAction, runtime: runtime.ax)
+            outcome = .acknowledged
+        }
+        if background || ControlSelection.selectionLoan != nil, case .mixerRefused(let reason) = outcome {
             return .error(HonestContract.encodeStateC(error: .selectionNotExclusive,
                 hint: "Could not show a readable Mixer and verify the target strip. The action was not sent.",
                 extras: ["requested": index, "mixer_refusal": reason, "write_attempted": writeAttempted]))
@@ -2921,14 +3030,14 @@ extension AccessibilityChannel {
                 extras: base.merging(["observed": NSNull()]) { _, new in new }
             ))
         case .mismatch(let selectedIndex):
-            // v3.1.0 (Ralph-2 / P2-2) — read-back succeeded but returned a
-            // different index. That's the textbook `readback_mismatch` case
-            // per docs/API.md (State B taxonomy).
-            // `retry_exhausted` stays reserved for
-            // `.selectionMetadataUnavailable` — read-back metadata never
-            // appeared across the retry budget. Clients switching on
-            // `reason` can now pick accept-and-diverge (mismatch) vs.
-            // back-off-and-refetch (retry_exhausted) correctly.
+            if let selectedIndex, selectedIndex != index {
+                base.removeValue(forKey: "selected")
+                base["observed"] = selectedIndex
+                base["write_attempted"] = writeAttempted
+                base["fallback_unsafe"] = true
+                return .error(HonestContract.encodeStateC(error: .readbackMismatch,
+                    hint: "Track \(selectedIndex) is selected instead of track \(index).", extras: base))
+            }
             return .success(HonestContract.encodeStateB(
                 reason: .readbackMismatch,
                 extras: base.merging([
@@ -2967,8 +3076,8 @@ extension AccessibilityChannel {
             return .error("Missing or invalid 'index' parameter")
         }
         let operation = switch buttonName {
-        case AXLocalePolicy.trackMuteButton.canonical: "track.set_mute"
-        case AXLocalePolicy.trackSoloButton.canonical: "track.set_solo"
+        case UIFlow.mute.canonical: "track.set_mute"
+        case UIFlow.solo.canonical: "track.set_solo"
         default: "track.set_arm"
         }
         guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted(operation) }
@@ -3000,8 +3109,8 @@ extension AccessibilityChannel {
             ))
         }
         let finder: (Int) -> AXUIElement? = switch buttonName {
-        case AXLocalePolicy.trackMuteButton.canonical: { AXLogicProElements.findTrackMuteButton(trackIndex: $0, runtime: runtime) }
-        case AXLocalePolicy.trackSoloButton.canonical: { AXLogicProElements.findTrackSoloButton(trackIndex: $0, runtime: runtime) }
+        case UIFlow.mute.canonical: { AXLogicProElements.findTrackMuteButton(trackIndex: $0, runtime: runtime) }
+        case UIFlow.solo.canonical: { AXLogicProElements.findTrackSoloButton(trackIndex: $0, runtime: runtime) }
         case AXLocalePolicy.trackRecordButton.canonical: { AXLogicProElements.findTrackArmButton(trackIndex: $0, runtime: runtime) }
         default: { _ in nil }
         }
@@ -3076,7 +3185,8 @@ extension AccessibilityChannel {
         // rung it falls to has every gate it always had.
         let rungScope = AXLogicProElements.trackRungScope(runtime: runtime)
         let pressRemembered = TrackRungMemory.Rung.press(buttonName)
-        let pressIsInert = runtime.rungMemory.isInert(pressRemembered, in: rungScope)
+        let background = ControlSelection.backgroundTrackWrite(runtime)
+        let pressIsInert = !background && runtime.rungMemory.isInert(pressRemembered, in: rungScope)
             && (!ControlSelection.directedToggle || ControlSelection.keyTargets(index, runtime: runtime))
 
         let posts = KeyPostCounter()
@@ -3096,6 +3206,7 @@ extension AccessibilityChannel {
                 processRuntime: processRuntime,
                 environment: environment,
                 includePress: includePress,
+                backgroundOnly: background,
                 captureSelection: { originalSelection = $0 },
                 onSelectionWrite: {
                     selectionWritten = true
@@ -3279,6 +3390,14 @@ extension AccessibilityChannel {
                     ])) { _, new in new }
                 ))
             }
+            if background {
+                baseExtras["write_attempted"] = true
+                baseExtras["safe_to_retry"] = false
+                baseExtras["action"] = "press"
+                baseExtras["observed"] = readValue().map { $0 as Any } ?? NSNull()
+                baseExtras["hint"] = "The directed press did not settle. No keyboard shortcut was sent."
+                return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: baseExtras))
+            }
             // Fail closed — NEVER a coordinate fallback.
             let source = keyRuntime.inputSource.currentInputSource()
             return .error(HonestContract.encodeStateC(
@@ -3304,6 +3423,16 @@ extension AccessibilityChannel {
                   !rows.isEmpty else { return nil }
             var states: [Bool] = []
             for row in rows {
+                if TrackRailSession.selection != nil, runtime.ax.attributeValuesResult != nil {
+                    let values = AXHelpers.getNonHelpAttributes(row,
+                        [kAXRoleAttribute, kAXSelectedAttribute, kAXDescriptionAttribute] as [String],
+                        runtime: runtime.ax, permittingRead: { !AXHelpers.walkStopped })
+                    guard case .success(let role as String) = values[0], role == kAXLayoutItemRole as String,
+                          case .success(let value) = values[1], let state = AXValueExtractors.selectedState(value)
+                    else { return nil }
+                    states.append(state)
+                    continue
+                }
                 guard AXHelpers.getRole(row, runtime: runtime.ax) == (kAXLayoutItemRole as String),
                       let state = AXValueExtractors.extractSelectedState(row, runtime: runtime.ax)
                 else { return nil }
@@ -3329,8 +3458,8 @@ extension AccessibilityChannel {
         func guardWrite(at index: Int, expecting states: [Bool], runtime: AXLogicProElements.Runtime,
                         processRuntime: ProcessUtils.Runtime) -> AXLogicProElements.SelectionWriteGuard {
             { rail, row in
-                CFEqual(row, headers[index])
-                    && permits(states, on: rail, runtime: runtime, processRuntime: processRuntime)
+                guard CFEqual(row, headers[index]) else { return false }
+                return permits(states, on: rail, runtime: runtime, processRuntime: processRuntime)
             }
         }
 
@@ -3626,6 +3755,18 @@ extension AccessibilityChannel {
         return .resolved(code: code, flags: flags)
     }
 
+    /// The chord `setup_arm_key` works with: a key that is assigned already and that `tracks.arm` posts is checked and
+    /// kept, so that no second one is assigned; otherwise the configured chord.
+    static func armChordForSetup(
+        _ assignment: ArmKeyAssignment, environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> ArmChordResolution {
+        if case let .chord(code, flags) = assignment, !armChordModifiersAreUnsafe(flags),
+           environment[armKeyCodeEnvVar] == nil, environment[armKeyModifiersEnvVar] == nil {
+            return .resolved(code: code, flags: flags)
+        }
+        return resolveArmChord(environment: environment)
+    }
+
     /// Single source of truth for arm-chord modifier validity: a bare key (no
     /// modifiers) is unsafe as an arm chord — bare 'r' IS transport Record and any
     /// bare key triggers a global command. Both the runtime arm actuator and the
@@ -3693,17 +3834,7 @@ extension AccessibilityChannel {
         // No verification chord after the deadline — post ZERO keys.
         if isCancelled() { return .couldNotPost }
         guard let priorTransport = transportRecordingState(runtime: runtime) else { return .environmentUnavailable }
-        let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
-        let priorSelection = headers.map {
-            AXValueExtractors.extractSelectedState($0, runtime: runtime.ax)
-        }
-        guard !headers.isEmpty, priorSelection.allSatisfy({ $0 != nil }),
-              let trackHeaders = AXLogicProElements.getTrackHeaders(runtime: runtime) else {
-            return .environmentUnavailable
-        }
-        let selectedHeaders = priorSelection.enumerated().compactMap { offset, selected in
-            selected == true ? headers[offset] : nil
-        }
+        guard let priorSelection = ToggleSelection(runtime: runtime) else { return .environmentUnavailable }
         guard let armButton = AXLogicProElements.findTrackArmButton(trackIndex: 0, runtime: runtime),
               let curNum = AXHelpers.getValue(armButton, runtime: runtime.ax) as? NSNumber else {
             return .environmentUnavailable
@@ -3739,10 +3870,7 @@ extension AccessibilityChannel {
         // Restore the user's prior track selection (the drive exclusive-selected
         // track 0) and the transport recording state — AX-only, posts no key.
         ControlSelection.regions?.capture(runtime)
-        let selectionRestored = restoreTrackSelection(
-            headers: headers, priorSelection: priorSelection,
-            selectedHeaders: selectedHeaders, trackHeaders: trackHeaders, runtime: runtime
-        )
+        let selectionRestored = priorSelection.restore(afterSelecting: 0, runtime: runtime, processRuntime: processRuntime)
         let transportRestored = restoreTransportRecordingState(priorTransport, runtime: runtime)
 
         switch flip {
@@ -3763,32 +3891,6 @@ extension AccessibilityChannel {
             if !selectionRestored { return .partialRestore(detail: "the prior track selection could not be restored") }
             if !transportRestored { return .partialRestore(detail: "the transport recording state could not be restored") }
             return .couldNotPost
-        }
-    }
-
-    /// Restore the exact prior track selection captured before an exclusive-select
-    /// side effect. AX-only (AXSelectedChildren + per-header AXSelected), posts no
-    /// key. Returns whether the observed selection matches the captured prior.
-    private static func restoreTrackSelection(
-        headers: [AXUIElement],
-        priorSelection: [Bool?],
-        selectedHeaders: [AXUIElement],
-        trackHeaders: AXUIElement,
-        runtime: AXLogicProElements.Runtime
-    ) -> Bool {
-        _ = AXHelpers.setAttribute(
-            trackHeaders, kAXSelectedChildrenAttribute, selectedHeaders as CFArray, runtime: runtime.ax
-        )
-        for (offset, header) in headers.enumerated() {
-            _ = AXHelpers.setAttribute(
-                header, kAXSelectedAttribute,
-                priorSelection[offset] == true ? kCFBooleanTrue : kCFBooleanFalse,
-                runtime: runtime.ax
-            )
-        }
-        return ReadbackPoll.until(bound: 240_000, step: 8_000, confirm: false) {
-            let observed = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
-            return observed == priorSelection
         }
     }
 
@@ -3965,22 +4067,48 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime,
         environment: [String: String] = ProcessInfo.processInfo.environment,
         includePress: Bool = true,
+        backgroundOnly: Bool = false,
         captureSelection: ((ToggleSelection) -> Void)? = nil,
         onSelectionWrite: (() -> Void)? = nil,
         onKeyPosting: ((KeyCommandInputSource.Posting) -> Void)? = nil
     ) -> [TrackToggleRung] {
         let pressRung: TrackToggleRung = ("press", 250, { _ in
             if let pair = TrackRailSession.selection?.pairing, !pair.owns(index) {
-                return .refused(selectionNotExclusiveRefusal(index: index))
+                return .refused(selectionNotExclusiveRefusal(index: index, check: "pair_changed_before_press"))
             }
             if ControlSelection.headerOnly && !ControlSelection.headerWriteAllowed(index, runtime: runtime) {
                 return .refused(ToggleSelection(runtime: runtime) == nil
-                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index))
+                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index, check: "header_write_guard"))
             }
-            let control = ControlSelection.directedButton(index, name: buttonName, runtime: runtime) ?? button
+            let directed = ControlSelection.directedButton(index, name: buttonName, runtime: runtime)
+            let control = directed ?? button
+            if directed != nil || backgroundOnly || ControlSelection.backgroundTrackWrite(runtime) {
+                let value = AXHelpers.getValue(control, runtime: runtime.ax)
+                let current: Bool?
+                switch (value as? String)?.lowercased() {
+                case "on": current = true
+                case "off": current = false
+                default: current = AXValueExtractors.buttonState(from: value)
+                }
+                guard let current else {
+                    return .refused(RungRefusal(error: .readbackUnavailable,
+                        hint: "The track button state is unreadable.", extras: ["write_attempted": false]))
+                }
+                if current == desired { return .alreadyLanded }
+                if directed == nil && buttonName == AXLocalePolicy.trackRecordButton.canonical {
+                    // LB-75: a header switch ignores an unfocused press. Reading its
+                    // own help primes it behind another app. Do not revisit the row.
+                    _ = AXHelpers.getHelp(control, runtime: runtime.ax)
+                }
+            }
             _ = AXHelpers.performAction(control, kAXPressAction, runtime: runtime.ax)
             return .actuated
         })
+
+        // An inert header press must not trigger a global shortcut while
+        // another application receives typing. Try the mapped strip even
+        // when a foreground header press was remembered as inert.
+        if backgroundOnly || ControlSelection.backgroundTrackWrite(runtime) { return [pressRung] }
 
         func retryingKeyOutcome(
             keyCode: CGKeyCode,
@@ -3991,7 +4119,7 @@ extension AccessibilityChannel {
             // A directed press that did nothing is not permission to retarget the keyboard.
             if ControlSelection.headerOnly {
                 return .refused(ToggleSelection(runtime: runtime) == nil
-                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index))
+                    ? unreadableSelectionRefusal() : selectionNotExclusiveRefusal(index: index, check: "header_only_key_fallback"))
             }
             if ControlSelection.directedToggle && !ControlSelection.keyTargets(index, runtime: runtime) {
                 return .exhausted
@@ -4002,13 +4130,13 @@ extension AccessibilityChannel {
             guard keyRuntime.canPost() else {
                 return .refused(postEventDeniedRefusal(index: index))
             }
-            if let refusal = syntheticKeyFocusRefusal(runtime: runtime) {
+            if let refusal = syntheticKeyFocusRefusal(runtime: runtime, preparingTracksFor: processRuntime) {
                 return .refused(refusal)
             }
             // Refuse before any temporary selection. The async caller can now
             // press Select or keep the Mixer open across selection and posting.
             if let origin = ControlSelection.toggleOrigin, origin.mixer == nil {
-                return .refused(selectionNotExclusiveRefusal(index: index))
+                return .refused(selectionNotExclusiveRefusal(index: index, check: "origin_without_mixer"))
             }
             if !ControlSelection.directedToggle, let refusal = confirmExclusiveSelectionRefusal(
                 index: index,
@@ -4027,13 +4155,13 @@ extension AccessibilityChannel {
             /// control the result is read from, the focus, and last whether Logic owns the keyboard.
             func gates() -> KeyAttempt? {
                 if readValue() == desired { return .alreadyDesired }
-                guard (TrackRailSession.selection == nil && ControlSelection.pressedTrack == index) || ControlSelection.mixerTargets(index, runtime: runtime) else {
-                    return .refused(selectionNotExclusiveRefusal(index: index))
+                guard (TrackRailSession.selection == nil && ControlSelection.pressedTrack == index) || ControlSelection.mixerTargets(index, runtime: runtime, beforeKey: true) else {
+                    return .refused(selectionNotExclusiveRefusal(index: index, check: "mixer_target_before_key"))
                 }
                 guard TrackRailSession.fresh({
                     selectionIsExclusive(index: index, runtime: runtime, owning: button)
                 }) else {
-                    return .refused(selectionNotExclusiveRefusal(index: index))
+                    return .refused(selectionNotExclusiveRefusal(index: index, check: "rail_and_control_before_key"))
                 }
                 if let refusal = syntheticKeyFocusRefusal(runtime: runtime) {
                     return .refused(refusal)
@@ -4089,20 +4217,30 @@ extension AccessibilityChannel {
         }
 
         switch buttonName {
-        case AXLocalePolicy.trackSoloButton.canonical:
+        case UIFlow.solo.canonical:
             let keyRung: TrackToggleRung = ("keyboard-solo", syntheticKeyRetryPollMs, { poll in
                 retryingKeyOutcome(keyCode: trackSoloKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackSoloKeyCode)
                 }
             })
-            return includePress ? [pressRung, keyRung] : [keyRung]
-        case AXLocalePolicy.trackMuteButton.canonical:
+            return UIFlow.soloPaths.compactMap { rung -> TrackToggleRung? in
+                switch rung {
+                case .press: return includePress ? pressRung : nil
+                case .keyboard: return keyRung
+                }
+            }
+        case UIFlow.mute.canonical:
             let keyRung: TrackToggleRung = ("keyboard-mute", syntheticKeyRetryPollMs, { poll in
                 retryingKeyOutcome(keyCode: trackMuteKeyCode, flags: [], pollMatched: poll) {
                     _ = keyRuntime.postKeyEvent(trackMuteKeyCode)
                 }
             })
-            return includePress ? [pressRung, keyRung] : [keyRung]
+            return UIFlow.mutePaths.compactMap { rung -> TrackToggleRung? in
+                switch rung {
+                case .press: return includePress ? pressRung : nil
+                case .keyboard: return keyRung
+                }
+            }
         case AXLocalePolicy.trackRecordButton.canonical:
             let keyRung: TrackToggleRung = ("keyboard-arm", syntheticKeyRetryPollMs, { poll in
                 // #7 configurable chord — a present-but-invalid override is a
@@ -4145,7 +4283,12 @@ extension AccessibilityChannel {
                     _ = keyRuntime.postFlaggedKeyEvent(code, flags)
                 }
             })
-            return includePress ? [pressRung, keyRung] : [keyRung]
+            return UIFlow.armPaths.compactMap { rung -> TrackToggleRung? in
+                switch rung {
+                case .press: return includePress ? pressRung : nil
+                case .keyboard: return keyRung
+                }
+            }
         default:
             return [pressRung]
         }
@@ -4208,10 +4351,17 @@ extension AccessibilityChannel {
         owning control: AXUIElement? = nil
     ) -> Bool {
         if let control {
-            guard let live = ToggleSelection(runtime: runtime), live.headers.indices.contains(index),
-                  AXLogicProElements.isElement(control, within: live.headers[index], runtime: runtime)
-            else { return false }
-            return live.selected == live.headers.indices.map { $0 == index }
+            guard let live = ToggleSelection(runtime: runtime), live.headers.indices.contains(index) else {
+                Log.info("Toggle key refused: unreadable rail or missing row \(index)", subsystem: "ax")
+                return false
+            }
+            guard AXLogicProElements.isElement(control, within: live.headers[index], runtime: runtime) else {
+                Log.info("Toggle key refused: control ownership unproven for row \(index)", subsystem: "ax")
+                return false
+            }
+            let exclusive = live.selected == live.headers.indices.map { $0 == index }
+            if !exclusive { Log.info("Toggle key refused: rail selection \(live.selected), expected row \(index)", subsystem: "ax") }
+            return exclusive
         }
         let headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
         guard index >= 0, index < headers.count else { return false }
@@ -4219,13 +4369,13 @@ extension AccessibilityChannel {
         return selectionStatesAreExclusive(states, index: index)
     }
 
-    /// Skipping Select requires a visible singleton in both views.
+    /// Skipping Select requires an exclusive header and agreement from any visible Mixer.
     static func isNotSelectedAlone(_ header: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
         guard let rail = ToggleSelection(runtime: runtime),
               let index = rail.headers.firstIndex(where: { CFEqual($0, header) }) else { return true }
         guard selectionStatesAreExclusive(rail.selected, index: index) else { return true }
         if let selected = ExactTrackNameAdapter.coupledStripSelected(for: header) { return !selected }
-        return !ControlSelection.mixerTargets(index, runtime: runtime)
+        return !ControlSelection.mixerTargets(index, runtime: runtime, allowAbsent: true)
     }
 
     /// The same predicate over states already read: the target reads `true` and every other row
@@ -4311,8 +4461,8 @@ extension AccessibilityChannel {
         } else {
             prior = nil
         }
-        // Every setter in the first attempt must still see the original rows and selection.
-        // After confirmation only our exclusive selection permits re-confirmation.
+        // Start from the original selection. Only a verified Mixer transition
+        // advances custody during a twin search. Re-confirm from the target alone.
         let confirmed = TrackRailSession.scoped { () -> Bool in
             let first = prior.map {
                 $0.guardWrite(at: index, expecting: $0.selected, runtime: runtime, processRuntime: processRuntime)
@@ -4327,7 +4477,7 @@ extension AccessibilityChannel {
                                              validateSelection: second)
         }
         guard confirmed else {
-            return selectionNotExclusiveRefusal(index: index)
+            return selectionNotExclusiveRefusal(index: index, check: "exclusive_selection_confirmation")
         }
         guard processRuntime.logicIsFrontmost() else {
             return logicNotFrontmostRefusal(index: index)
@@ -4345,6 +4495,7 @@ extension AccessibilityChannel {
         enum UnreadableStage: Equatable, Sendable, CaseIterable {
             case appRoot
             case focusedElement
+            case focusStatus
             case role
             /// The insertion-point read failed with a status that is not an answer of absence.
             case insertionPoint
@@ -4362,14 +4513,83 @@ extension AccessibilityChannel {
         case passiveInsertionPoint(role: String)
         /// The focused element and its role were read, and it does not edit text.
         case notTextEditing
+        /// No editor, but also no known recipient for a key.
+        case noFocus
         case unreadable(UnreadableStage)
 
-        /// The focus read, and it is no text editor: `.notTextEditing` or `.passiveInsertionPoint`.
+        /// The read rules out a text editor. It does not by itself authorize a key.
         var readsAsNoEditor: Bool {
             switch self {
-            case .notTextEditing, .passiveInsertionPoint: return true
+            case .noFocus, .notTextEditing, .passiveInsertionPoint: return true
             case .textEditing, .unreadable: return false
             }
+        }
+    }
+
+    /// Keep a missing payload distinct from Logic explicitly reporting no focused element.
+    enum ProjectFocus {
+        case element(AXUIElement)
+        case absent(AXUIElement)
+        case missing
+        case failed(AXHelpers.AXStatusError)
+    }
+
+    static func projectFocus(_ app: AXUIElement, runtime: AXLogicProElements.Runtime,
+                             target: AXUIElement? = nil, screen: [[String: Any]]? = nil,
+                             allowEmptyProjectFocus: Bool = false) -> ProjectFocus {
+        func read() -> Result<AXUIElement?, AXHelpers.AXStatusError> {
+            AXHelpers.getAttributeResult(app, kAXFocusedUIElementAttribute, runtime: runtime.ax)
+        }
+        switch read() {
+        case .success(let element?): return .element(element)
+        case .success(nil): return .missing
+        case .failure(let error):
+            guard error.raw == AXError.noValue.rawValue,
+                  let pid = runtime.logicProPID(),
+                  case .found(let project) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
+                  target.map({ CFEqual(project, $0) }) ?? true,
+                  AXLogicProElements.hasLocalizedArrangeWindowTitle(project, runtime: runtime.ax)
+                    || AXLogicProElements.hasTrackHeadersGroup(project, runtime: runtime.ax)
+            else { return .failed(error) }
+            func ownsWindow() -> Bool {
+                for key in [kAXMainWindowAttribute, kAXFocusedWindowAttribute] {
+                    let value: Result<AXUIElement?, AXHelpers.AXStatusError> =
+                        AXHelpers.getAttributeResult(app, key, runtime: runtime.ax)
+                    guard case .success(let window?) = value, CFEqual(window, project) else { return false }
+                }
+                return true
+            }
+            guard ownsWindow(), !AXLogicProElements.dialogPresent(runtime: runtime) else { return .failed(error) }
+            // Logic 13 can open a project with a focused window and no focused element.
+            // Prove that no menu or sheet owns the focus between the two no-value reads.
+            if allowEmptyProjectFocus {
+                guard case .found(let verified) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
+                      CFEqual(verified, project),
+                      case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(project, runtime: runtime),
+                      !document.isEmpty,
+                      let bar = AXLogicProElements.getMenuBar(runtime: runtime),
+                      case .success(let items) = AXHelpers.childrenResult(bar, runtime: runtime.ax), !items.isEmpty,
+                      items.allSatisfy({ item in
+                          let selected: Result<Bool?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                            item, kAXSelectedAttribute as String, runtime: runtime.ax)
+                          guard case .success(.some(false)) = selected else { return false }
+                          return true
+                      })
+                else { return .failed(error) }
+                for owner in [app, project] {
+                    guard case .success(let children) = AXHelpers.childrenResult(owner, runtime: runtime.ax),
+                          children.allSatisfy({ child in
+                              guard let role = AXHelpers.getRole(child, runtime: runtime.ax) else { return false }
+                              return role != kAXMenuRole as String && role != kAXSheetRole as String
+                          }) else { return .failed(error) }
+                }
+            }
+            if let windows = screen ?? runtime.onScreenWindowList() {
+                guard LogicOnScreenWindows.popupMenuCount(windows, logicPID: pid) == 0 else { return .failed(error) }
+            } else if !allowEmptyProjectFocus { return .failed(error) }
+            guard case .failure(let second) = read(), second.raw == AXError.noValue.rawValue,
+                  ownsWindow(), runtime.logicProPID() == pid else { return .failed(error) }
+            return .absent(project)
         }
     }
 
@@ -4379,53 +4599,18 @@ extension AccessibilityChannel {
     /// AXSelectedTextRange and AXValue as not settable (`.passiveInsertionPoint`, the Logic 13
     /// channel-strip group).
     static func readLogicKeyboardFocus(
-        runtime: AXLogicProElements.Runtime, allowEmptyProjectFocus: Bool = false
+        runtime: AXLogicProElements.Runtime, target: AXUIElement? = nil, allowEmptyProjectFocus: Bool = false
     ) -> LogicKeyboardFocus {
         guard let app = AXLogicProElements.appRoot(runtime: runtime) else {
             return .unreadable(.appRoot)
         }
-        guard allowEmptyProjectFocus else {
-            guard let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax)
-            else { return .unreadable(.focusedElement) }
-            return readLogicKeyboardFocus(of: focused, runtime: runtime)
-        }
-        func focus() -> Result<AXUIElement?, AXHelpers.AXStatusError> {
-            AXHelpers.getAttributeResult(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax)
-        }
-        switch focus() {
-        case .success(let focused?):
-            return readLogicKeyboardFocus(of: focused, runtime: runtime)
-        case .failure(let error) where error.raw == AXError.noValue.rawValue:
-            // Immediately after opening a project Logic can have a focused
-            // window but no focused element. Bracket the checks with -25212.
-            guard case .found(let project) = AXLogicProElements.arrangeWindowVerifiedRead(runtime: runtime),
-                  case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(project, runtime: runtime),
-                  !document.isEmpty,
-                  case .success(.some(let window)) = AXHelpers.getAttributeResult(
-                    app, kAXFocusedWindowAttribute as String, runtime: runtime.ax
-                  ) as Result<AXUIElement?, AXHelpers.AXStatusError>,
-                  CFEqual(project, window), !AXLogicProElements.dialogPresent(runtime: runtime),
-                  let bar = AXLogicProElements.getMenuBar(runtime: runtime),
-                  case .success(let items) = AXHelpers.childrenResult(bar, runtime: runtime.ax), !items.isEmpty,
-                  items.allSatisfy({ item in
-                      let selected: Result<Bool?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-                        item, kAXSelectedAttribute as String, runtime: runtime.ax)
-                      guard case .success(.some(false)) = selected else { return false }
-                      return true
-                  })
-            else { return .unreadable(.focusedElement) }
-            for owner in [app, window] {
-                guard case .success(let children) = AXHelpers.childrenResult(owner, runtime: runtime.ax),
-                      children.allSatisfy({ child in
-                          guard let role = AXHelpers.getRole(child, runtime: runtime.ax) else { return false }
-                          return role != kAXMenuRole as String && role != kAXSheetRole as String
-                      }) else { return .unreadable(.focusedElement) }
-            }
-            guard case .failure(let again) = focus(), again.raw == AXError.noValue.rawValue
-            else { return .unreadable(.focusedElement) }
-            return .notTextEditing
-        default:
-            return .unreadable(.focusedElement)
+        switch projectFocus(app, runtime: runtime, target: target, allowEmptyProjectFocus: allowEmptyProjectFocus) {
+        case .element(let element): return readLogicKeyboardFocus(of: element, runtime: runtime)
+        case .absent: return .noFocus
+        case .missing: return .unreadable(.focusedElement)
+        case .failed(let error):
+            // Only the legacy -25200 path may try to establish unnamed Tracks focus.
+            return .unreadable(error.raw == AXError.failure.rawValue ? .focusedElement : .focusStatus)
         }
     }
 
@@ -4481,18 +4666,24 @@ extension AccessibilityChannel {
     /// nil ⇒ the focus read and is not a text surface.
     /// Mute, Solo, and arm all use this gate before their synthetic key rung.
     static func syntheticKeyFocusRefusal(
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime, preparingTracksFor process: ProcessUtils.Runtime? = nil
     ) -> RungRefusal? {
         if AXLogicProElements.dialogPresent(runtime: runtime) {
             return unsafeFocusRefusal(reason: "a modal dialog or sheet is present", focus: "modal")
         }
         switch readLogicKeyboardFocus(runtime: runtime) {
+        case .noFocus:
+            // Only the preparation step may acquire the area. The final post gate is read-only.
+            if let process, process.logicIsFrontmost(), focusTracksArea(runtime, fromNoFocus: true) != nil {
+                return nil
+            }
+            return unsafeFocusRefusal(reason: "no focused area can receive the key", focus: "no_receiving_area")
         case .unreadable(.appRoot):
             return unsafeFocusRefusal(
                 reason: "the Logic application root is unreadable — focus safety cannot be proven",
                 focus: "app_root_unreadable"
             )
-        case .unreadable(.focusedElement):
+        case .unreadable(.focusedElement), .unreadable(.focusStatus):
             return unsafeFocusRefusal(
                 reason: "Logic's focused element is unreadable — focus safety cannot be proven",
                 focus: "focus_unreadable"
@@ -4694,10 +4885,10 @@ extension AccessibilityChannel {
         case AXLocalePolicy.trackRecordButton.canonical:
             return "record-arm readback never matched after the configured key chord; the invocation "
                 + "terminated without posting another key and no verified arm change is claimed."
-        case AXLocalePolicy.trackMuteButton.canonical:
+        case UIFlow.mute.canonical:
             return "track \(index) Mute=\(desired): read-back never matched after AXPress + "
                 + "exclusive-select then key 'm' (coordinate-free actuators only)."
-        case AXLocalePolicy.trackSoloButton.canonical:
+        case UIFlow.solo.canonical:
             return "track \(index) Solo=\(desired): read-back never matched after AXPress + "
                 + "exclusive-select then key 's' (coordinate-free actuators only)."
         default:
@@ -4747,7 +4938,7 @@ extension AccessibilityChannel {
         // let `select` through rule out an editor, a sheet and a menu, the Tracks area is given the focus.
         // The ordinary reading then decides, for the press and for the key.
         if refusal.extras["focus_guard"] as? String == "focus_unreadable", runtime.usesMixerSelection,
-           readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: true) == .notTextEditing,
+           [.noFocus, .notTextEditing].contains(readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: true)),
            focusTracksArea(runtime) != nil {
             return textEditorFocusedRefusal(runtime: runtime)
         }
@@ -4767,13 +4958,13 @@ extension AccessibilityChannel {
     }
 
     /// #5/#9 — fail closed when exclusive selection cannot be proven.
-    static func selectionNotExclusiveRefusal(index: Int) -> RungRefusal {
+    static func selectionNotExclusiveRefusal(index: Int, check: String) -> RungRefusal {
         RungRefusal(
             error: .selectionNotExclusive,
             hint: "track \(index) could not be exclusively selected before the key command "
                 + "(another track is selected, or the track list or Mixer could not be read). "
                 + "The key was not posted and the invocation terminated.",
-            extras: terminalNoHumanExtras(["selection_error": "selection_not_exclusive"])
+            extras: terminalNoHumanExtras(["selection_error": "selection_not_exclusive", "selection_check": check])
         )
     }
 
@@ -4820,10 +5011,10 @@ extension AccessibilityChannel {
     /// read as a text field at once, so no editor is open; the Tracks area is then given the focus as a group,
     /// which reads, and that reading decides.
     static func textEditorFocusedRefusal(
-        runtime: AXLogicProElements.Runtime, operation: String = "track toggle", sendsNoKey: Bool = false
+        runtime: AXLogicProElements.Runtime, operation: String = "track toggle", sendsNoKey: Bool = false,
+        initialFocus: LogicKeyboardFocus? = nil
     ) -> RungRefusal? {
-        var focus = readLogicKeyboardFocus(runtime: runtime,
-            allowEmptyProjectFocus: operation == "track selection" && runtime.usesMixerSelection)
+        var focus = initialFocus ?? readLogicKeyboardFocus(runtime: runtime)
         if sendsNoKey, focus == .unreadable(.focusedElement), tracksAreaHoldsTheFocusUnnamed(runtime) {
             _ = focusTracksArea(runtime)
             focus = readLogicKeyboardFocus(runtime: runtime)
@@ -4831,7 +5022,7 @@ extension AccessibilityChannel {
         let guardName: String
         let cause: String
         switch focus {
-        case .notTextEditing, .passiveInsertionPoint:
+        case .noFocus, .notTextEditing, .passiveInsertionPoint:
             return nil
         case .textEditing(let role, let byInsertionPoint):
             guardName = role
@@ -4841,7 +5032,7 @@ extension AccessibilityChannel {
         case .unreadable(.appRoot):
             guardName = "app_root_unreadable"
             cause = "the Logic application root did not read, so no open text editor can be ruled out"
-        case .unreadable(.focusedElement):
+        case .unreadable(.focusedElement), .unreadable(.focusStatus):
             guardName = "focus_unreadable"
             cause = "Logic's focused element did not read, so no open text editor can be ruled out"
         case .unreadable(.role):
@@ -4957,6 +5148,29 @@ extension AccessibilityChannel {
         processRuntime: ProcessUtils.Runtime = .production
     ) -> ChannelResult {
         guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.rename") }
+        // ApprovedSessionRepair reads every peer name at the batch boundaries.
+        // Between them verify the full physical order in one rail read per side.
+        // Only renewEditorRow can replace a held row while the editor is focused.
+        if let batch = ExactTrackNameAdapter.orderedBatch, let track = AXTrackBinding.current,
+           params["expected_name"] != nil {
+            guard batch.heldHeaders(for: track) != nil else {
+                return .error(HonestContract.encodeStateC(error: .staleTargetReference,
+                    hint: "The ordered rename rail changed before editing.", extras: ["write_attempted": false]))
+            }
+            let result = performRenameTrack(params: params, runtime: runtime, mouseRuntime: mouseRuntime,
+                                            processRuntime: processRuntime)
+            guard result.isSuccess else { return result }
+            let changes = batch.changedPeers(for: track)
+            if changes?.before.isEmpty == true { return result }
+            var facts = decodedJSONObject(result.message) ?? [:]
+            for key in ["state", "success", "verified", "reason", "error"] { facts.removeValue(forKey: key) }
+            facts["safe_to_retry"] = false
+            facts["changed_peers"] = changes?.before ?? []
+            facts["peer_names_after"] = changes?.after ?? []
+            facts["hint"] = changes == nil ? "Could not verify every peer after rename." : "Other track names changed."
+            return .success(HonestContract.encodeStateB(
+                reason: changes == nil ? .readbackUnavailable : .readbackMismatch, extras: facts))
+        }
         let pair = TrackRailSession.selection?.pairing
         if runtime.usesMixerSelection, pair == nil, let index = params["index"].flatMap(Int.init) {
             guard let header = AXLogicProElements.findTrackHeader(at: index, runtime: runtime),
@@ -5126,11 +5340,11 @@ extension AccessibilityChannel {
         if let pair = TrackRailSession.selection?.pairing {
             guard pair.owns(index) else { return pair.changed(false) }
         } else if !selectionStatesAreExclusive(selectionStates, index: index) ||
-            (ControlSelection.pressedTrack != index && !ControlSelection.mixerTargets(index, runtime: runtime)) {
+            (ControlSelection.pressedTrack != index && !ControlSelection.mixerTargets(index, runtime: runtime, allowAbsent: true)) {
             let hasSelectionMetadata = selectionStates.contains(where: { $0 != nil })
             if hasSelectionMetadata { _ = ProcessUtils.activateLogicPro(runtime: processRuntime) }
             guard hasSelectionMetadata, confirmExclusiveSelection(index: index, runtime: runtime,
-                willWrite: { attempted = true }), ControlSelection.mixerTargets(index, runtime: runtime) else {
+                willWrite: { attempted = true }), ControlSelection.mixerTargets(index, runtime: runtime, allowAbsent: true) else {
                 guard !AXHelpers.controlLookupStopped else { return interrupted() }
                 let states = AXLogicProElements.allTrackHeaders(runtime: runtime)
                     .map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
@@ -5310,9 +5524,10 @@ extension AccessibilityChannel {
               let desired = params["name"],
               TrackDispatcher.renameNameFailure(desired) == nil,
               let window = physical?.window ?? AXLogicProElements.mainWindow(runtime: runtime),
-              let header = physical?.header ?? AXHelpers.deadlineSearch({ AXLogicProElements.findTrackHeader(at: index, runtime: runtime) }) else {
+              let initialHeader = physical?.header ?? AXHelpers.deadlineSearch({ AXLogicProElements.findTrackHeader(at: index, runtime: runtime) }) else {
             return refusal("Exact rename requires an observed project and a held track name field")
         }
+        var header: AXUIElement { physical?.header ?? initialHeader }
         guard let parent = AXValueExtractors.extractTrackStackState(from: header, runtime: runtime.ax).isStackHeader else { return refusal("Stack disclosure unreadable") }
         let acquire = physical != nil || parent
         let expected: String
@@ -5334,7 +5549,11 @@ extension AccessibilityChannel {
             projectPath = path
         }
         // Retain all peers, including tracks outside the stack. A collapsed
-        // subtree would hide possible recipients of a multi-rename.
+        // subtree would hide possible recipients of a multi-rename. Not when this request
+        // has just made the target the only selected strip of the Mixer (LB-174): then no
+        // hidden member is selected, and the answer says that they were not compared.
+        let selectedAlone = ControlSelection.pressedTrack == index
+        var hiddenMembers = false
         var peers: [(AXUIElement, String)] = []
         if parent {
             guard case .read(let rows) = AXLogicProElements.allTrackHeadersVerifiedRead(in: window, runtime: runtime) else {
@@ -5342,10 +5561,11 @@ extension AccessibilityChannel {
             }
             for row in rows {
                 let state = AXValueExtractors.extractTrackStackState(from: row, runtime: runtime.ax)
-                guard state.isStackHeader == false || state.collapsed == false,
+                guard state.isStackHeader == false || state.collapsed == false || (selectedAlone && state.collapsed == true),
                       case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: row, runtime: runtime.ax) else {
                     return refusal("Expand stacks so every member name can be verified")
                 }
+                hiddenMembers = hiddenMembers || state.collapsed == true
                 peers.append((row, name))
             }
         }
@@ -5371,6 +5591,16 @@ extension AccessibilityChannel {
         let heldApp = acquire ? AXLogicProElements.appRoot(runtime: runtime) : nil
 
         func targetStillHeld(requiringExclusiveSelection: Bool = false) -> Bool {
+            if let physical, let batch = ExactTrackNameAdapter.orderedBatch {
+                guard !parent, physical.projectPath == projectPath,
+                      let main = AXLogicProElements.mainWindow(runtime: runtime), CFEqual(main, window),
+                      let position = batch.index(physical), position == index,
+                      AXTrackBinding.corroboratedIndex.map({ $0 == position }) ?? true,
+                      AXValueExtractors.extractTrackStackState(from: physical.header, runtime: runtime.ax).isStackHeader == false,
+                      field.map({ held in nameField().map { CFEqual($0, held) } == true }) ?? true
+                else { return false }
+                return requiringExclusiveSelection ? batch.exclusive(physical) : batch.index(physical) == position
+            }
             let position = physical?.currentIndex() ?? (physical == nil ? index : nil)
             guard ExactTrackNameAdapter.operationPermitted(),
                   let position,
@@ -5389,8 +5619,9 @@ extension AccessibilityChannel {
                 for (offset, row) in headers.enumerated() {
                     guard CFEqual(row, peers[offset].0) else { return false }
                     let state = AXValueExtractors.extractTrackStackState(from: row, runtime: runtime.ax)
-                    guard offset == position ? state.collapsed == false :
-                        (state.isStackHeader == false || state.collapsed == false) else { return false }
+                    guard offset == position ? (state.collapsed == false || (selectedAlone && state.collapsed == true)) :
+                        (state.isStackHeader == false || state.collapsed == false || (selectedAlone && state.collapsed == true))
+                    else { return false }
                     if offset == position { continue }
                     guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: row, runtime: runtime.ax),
                           name.utf8.elementsEqual(peers[offset].1.utf8) else { return false }
@@ -5450,7 +5681,7 @@ extension AccessibilityChannel {
             }
         }
         var stackRail: AXUIElement?
-        var previousFocus: AXUIElement?
+        var previousFocus: ProjectFocus?
         if parent {
             guard readLogicKeyboardFocus(runtime: runtime).readsAsNoEditor,
                   let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
@@ -5528,15 +5759,28 @@ extension AccessibilityChannel {
                           ExactTrackNameAdapter.coupledStripSelected(for: header) != false,
                           ordinaryWindowIsFocused() else { return false }
                     if parent {
-                        guard let heldApp, let focus: AXUIElement = AXHelpers.getAttribute(
-                            heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
-                            readLogicKeyboardFocus(of: focus, runtime: runtime).readsAsNoEditor else { return false }
-                        previousFocus = focus
+                        guard let heldApp else { return false }
+                        switch projectFocus(heldApp, runtime: runtime, target: window) {
+                        case .element(let focus):
+                            guard readLogicKeyboardFocus(of: focus, runtime: runtime).readsAsNoEditor else { return false }
+                            previousFocus = .element(focus)
+                        case .absent(let project): previousFocus = .absent(project)
+                        case .missing, .failed: return false
+                        }
                     } else { attempted = true }
                     return true
                 })
             guard menu.isSuccess else { return refusal("Ordinary rename could not open its held name field") }
-            usleep(150_000)
+            if parent || ExactTrackNameAdapter.orderedBatch != nil, let heldApp {
+                _ = ReadbackPoll.until(bound: parent ? 800_000 : 300_000, step: 8_000, confirm: false) {
+                    guard ExactTrackNameAdapter.operationPermitted() else { return true }
+                    guard let editor: AXUIElement = AXHelpers.getAttribute(heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+                          AXHelpers.getRole(editor, runtime: runtime.ax) == kAXTextFieldRole as String,
+                          let value: String = AXHelpers.getAttribute(editor, kAXValueAttribute, runtime: runtime.ax)
+                    else { return false }
+                    return value.utf8.elementsEqual(expected.utf8)
+                }
+            } else { usleep(150_000) }
         }
         if acquire, field == nil { field = nameField() }
         if acquire, field == nil {
@@ -5550,7 +5794,9 @@ extension AccessibilityChannel {
                 return refusal("Ordinary rename menu did not expose its observed name editor")
             }
             func stackEditorIsBound() -> Bool {
-                guard let previousFocus, !CFEqual(previousFocus, editor), let stackRail,
+                guard let previousFocus else { return false }
+                if case .element(let before) = previousFocus, CFEqual(before, editor) { return false }
+                guard let stackRail,
                       AXHelpers.getRole(editor, runtime: runtime.ax) == kAXTextFieldRole as String,
                       let rail = AXLogicProElements.uniqueTrackHeaderRail(in: window, runtime: runtime),
                       CFEqual(rail, stackRail),
@@ -5579,10 +5825,21 @@ extension AccessibilityChannel {
                 guard
                       let editorWindow: AXUIElement = AXHelpers.getAttribute(editor, kAXWindowAttribute, runtime: runtime.ax),
                       CFEqual(editorWindow, window) else { return unavailable("editor_window") }
-                guard targetStillHeld(requiringExclusiveSelection: true) else { return unavailable("original_target") }
-                guard let current = readHeldName(),
-                      current.utf8.elementsEqual(expected.utf8)
-                        || (allowOwnNamePreview && current.utf8.elementsEqual(desired.utf8)) else { return unavailable("original_name") }
+                var targetHeld = targetStillHeld(requiringExclusiveSelection: true)
+                var current = targetHeld ? readHeldName() : nil
+                if current == nil, !allowOwnNamePreview, let physical, let batch = ExactTrackNameAdapter.orderedBatch {
+                    if batch.index(physical) == nil, !batch.renewEditorRow(physical, expected: expected, editor: editor) {
+                        return unavailable("original_target")
+                    }
+                    targetHeld = targetStillHeld(requiringExclusiveSelection: true)
+                    if targetHeld { current = readHeldName() }
+                }
+                guard targetHeld else { return unavailable("original_target") }
+                guard let current else { return unavailable("original_header_unreadable") }
+                guard current.utf8.elementsEqual(expected.utf8)
+                        || (allowOwnNamePreview && current.utf8.elementsEqual(desired.utf8)) else {
+                    return unavailable("header_name_mismatch expected=\(String(reflecting: expected)) header=\(String(reflecting: current))")
+                }
                 if parent {
                     guard ordinaryWindowIsFocused(),
                           let owner: AXUIElement = AXHelpers.getAttribute(editor, kAXWindowAttribute, runtime: runtime.ax),
@@ -5594,6 +5851,15 @@ extension AccessibilityChannel {
                     return unavailable("final_editor_focus")
                 }
                 return ExactTrackNameAdapter.operationPermitted()
+            }
+            // The deadline ended the proof, not somebody else: close our own editor, or its
+            // preview is kept as the name by the next click. Only this element, never a key.
+            func cancelExpiredEdit() {
+                guard !parent, AXHelpers.requestDeadlineReached,
+                      let focused: AXUIElement = AXHelpers.getAttribute(heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+                      CFEqual(focused, editor) else { return }
+                let cancelled = AXHelpers.performAction(editor, kAXCancelAction, runtime: runtime.ax)
+                Log.info("Rename deadline passed with the name editor open: cancel_acknowledged=\(cancelled)", subsystem: "ax")
             }
             if AXHelpers.isAttributeSettable(editor, kAXValueAttribute as String, runtime: runtime.ax) == true {
                 guard editorIsHeld() else {
@@ -5607,6 +5873,7 @@ extension AccessibilityChannel {
                     return refusal("Ordinary rename lost text focus before the value setter")
                 }
                 guard ExactTrackNameAdapter.coupledMenuWritePermitted(ownedEditor: editor) else {
+                    cancelExpiredEdit()
                     return refusal("Ordinary rename coupled footprint refused before the value setter")
                 }
                 guard editorIsHeld() else {
@@ -5615,32 +5882,51 @@ extension AccessibilityChannel {
                 attempted = true
                 // Use the actual String-valued editor, never the passive header label.
                 // No typing fallback follows an attempted setter or lost ownership.
-                guard AXHelpers.setAttribute(editor, kAXValueAttribute as String, desired as CFTypeRef, runtime: runtime.ax) else {
-                    return refusal("Ordinary rename editor value was attempted but its committed readback is unavailable")
+                // Logic can take the value and answer an error; the editor or the header says which.
+                func valueArrived() -> Bool {
+                    let shown: String? = AXHelpers.getAttribute(editor, kAXValueAttribute as String, runtime: runtime.ax)
+                    return shown?.utf8.elementsEqual(desired.utf8) == true || readHeldName()?.utf8.elementsEqual(desired.utf8) == true
+                }
+                guard AXHelpers.setAttribute(editor, kAXValueAttribute as String, desired as CFTypeRef, runtime: runtime.ax)
+                        || ReadbackPoll.until(bound: 300_000, step: 15_000, confirm: false, check: valueArrived) else {
+                    return refusal("Ordinary rename editor did not take the value")
                 }
                 func committedSetterResult(via: String = "track_menu_ax_set_value_committed") -> ChannelResult {
                     // Logic can commit the String setter and close its editor itself.
                     // Never send Return into a different focus. Verify the original
                     // physical target and coupled footprint instead; an ack, preview,
                     // newer name or lost project/selection/gate cannot satisfy this.
-                    // Logic redraws the renamed row, so an absent reading is asked again.
+                    func settledFocus() -> ProjectFocus? {
+                        let reading = projectFocus(heldApp, runtime: runtime, target: window)
+                        switch reading {
+                        case .absent where parent: return reading
+                        case .element(let element):
+                            guard !CFEqual(element, editor),
+                                  case .notTextEditing = readLogicKeyboardFocus(of: element, runtime: runtime)
+                            else { return nil }
+                            return reading
+                        default: return nil
+                        }
+                    }
+                    func stillSettled(_ before: ProjectFocus) -> Bool {
+                        guard let after = settledFocus() else { return false }
+                        switch (before, after) {
+                        case let (.element(a), .element(b)), let (.absent(a), .absent(b)): return CFEqual(a, b)
+                        default: return false
+                        }
+                    }
                     func committedName() -> String? {
                         guard physical != nil || parent,
                               runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
                               processRuntime.logicIsFrontmost(),
                               let currentApp = AXLogicProElements.appRoot(runtime: runtime), CFEqual(currentApp, heldApp),
-                              let committedFocus: AXUIElement = AXHelpers.getAttribute(
-                                heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
-                              !CFEqual(committedFocus, editor), !parent || ordinaryWindowIsFocused(),
-                              case .notTextEditing = readLogicKeyboardFocus(of: committedFocus, runtime: runtime),
+                              let committedFocus = settledFocus(), !parent || ordinaryWindowIsFocused(),
                               targetStillHeld(requiringExclusiveSelection: true),
                               let after = readHeldName(), after.utf8.elementsEqual(desired.utf8),
                               ExactTrackNameAdapter.coupledWritePermitted(allowOwnPreview: true),
                               targetStillHeld(requiringExclusiveSelection: true),
                               let finalName = readHeldName(), finalName.utf8.elementsEqual(after.utf8),
-                              let finalFocus: AXUIElement = AXHelpers.getAttribute(
-                                heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax), CFEqual(finalFocus, committedFocus),
-                              case .notTextEditing = readLogicKeyboardFocus(of: finalFocus, runtime: runtime),
+                              stillSettled(committedFocus),
                               runtime.logicProPID() == heldPID, runtime.focusedApplicationPID() == heldPID,
                               processRuntime.logicIsFrontmost() else { return nil }
                         return finalName
@@ -5651,7 +5937,7 @@ extension AccessibilityChannel {
                     return .success(HonestContract.encodeStateA(extras: [
                         "before": before, "observed": finalName, "via": via, "write_attempted": true,
                         "track_index": physical?.currentIndex() ?? index,
-                    ]))
+                    ].merging(hiddenMembers ? ["hidden_members_compared": false] : [:]) { old, _ in old }))
                 }
                 // The setter can also leave a pending edit. Refuse before Return
                 // when the member names or selection changed under that preview.
@@ -5694,14 +5980,19 @@ extension AccessibilityChannel {
                       case .textEditing = editorFocus,
                       ExactTrackNameAdapter.coupledMenuWritePermitted(allowOwnPreview: true, ownedEditor: editor),
                       editorIsHeld(allowOwnNamePreview: true) else {
+                    cancelExpiredEdit()
                     return refusePendingStackEdit() ?? refusal("Editor custody changed before Return")
                 }
                 guard mouseRuntime.postKeyEvent(0x24) else {
                     return refusal("Rename Return was not acknowledged")
                 }
                 if parent { return committedSetterResult(via: "track_menu_ax_set_value") }
-                guard targetStillHeld(requiringExclusiveSelection: true),
-                      let after = readHeldName(), after.utf8.elementsEqual(desired.utf8) else {
+                // Closing the editor redraws the header: one look right after Return can find neither name (#1688, 13.0.1).
+                guard let after = ControlSelection.Pairing.read(within: 1_000_000, {
+                    guard targetStillHeld(requiringExclusiveSelection: true),
+                          let name = readHeldName(), name.utf8.elementsEqual(desired.utf8) else { return nil as String? }
+                    return name
+                }) else {
                     return refusal("Ordinary rename editor value was attempted but its committed readback is unavailable")
                 }
                 return .success(HonestContract.encodeStateA(extras: [
@@ -5822,7 +6113,7 @@ extension AccessibilityChannel {
         var reading = focus()
         var attempt = 1
         // A passive strip focus is not the editor yet, exactly like an ordinary focus.
-        while reading.readsAsNoEditor,
+        while reading != .noFocus, reading.readsAsNoEditor,
               attempt < focusWaitAttempts {
             mouseRuntime.sleepMicros(focusWaitMicros)
             reading = focus()
@@ -5864,6 +6155,7 @@ extension AccessibilityChannel {
         func describe(_ reading: LogicKeyboardFocus) -> String {
             switch reading {
             case .textEditing(let role, _): return role
+            case .noFocus: return "none"
             case .notTextEditing: return "not_text_editing"
             case .passiveInsertionPoint(let role): return "passive_insertion_point_\(role)"
             case .unreadable(let stage): return "unreadable_\(stage)"
@@ -6034,9 +6326,11 @@ extension AccessibilityChannel {
         }
 
         let headers = TrackRailSession.fresh { AXLogicProElements.allTrackHeaders(runtime: runtime) }
-        let selectedIndex = headers.enumerated().first {
-            AXValueExtractors.extractSelectedState($0.element, runtime: runtime.ax) == true
-        }?.offset
+        let finalStates = headers.map { AXValueExtractors.extractSelectedState($0, runtime: runtime.ax) }
+        guard let selectedIndex = finalStates.firstIndex(of: true),
+              selectionStatesAreExclusive(finalStates, index: selectedIndex) else {
+            return .mismatch(selectedIndex: nil)
+        }
         return .mismatch(selectedIndex: selectedIndex)
     }
 
@@ -6114,6 +6408,16 @@ extension AccessibilityChannel {
             }
         }
 
+        // #883: a New Track sheet seen after the menu press is this operation's own only when the
+        // complete preflight read saw no sheet before it. Anything else might be a sheet somebody
+        // else raised, and the give-up path must not dismiss that.
+        let newTrackSheetIsOwned = reconcileOutcome.modalObservationIsComplete
+            && !kindIsSheetShaped(reconcileOutcome.kind)
+
+        if expectedTrackType == .drummer && !newTrackSheetIsOwned {
+            return .error(HonestContract.encodeStateC(error: .unsupportedState, hint: "Cannot establish New Track sheet ownership."))
+        }
+
         // RAISE THE WINDOW THIS OPERATION ALREADY RESOLVED, before driving the menu.
         //
         // Logic's Track menu acts on the front window, and this code resolved the arrange window
@@ -6146,6 +6450,7 @@ extension AccessibilityChannel {
         try? await Task.sleep(nanoseconds: 400_000_000)
         var dialogReconcileOutcome = await reconcileAfterMutation(
             isDeleteContext: false,
+            requireDrummer: expectedTrackType == .drummer,
             runtime: runtime,
             witnessAttempts: 1,
             witnessDelayNanoseconds: 0
@@ -6164,10 +6469,12 @@ extension AccessibilityChannel {
         if !dialogReconcileOutcome.actionAttempted {
             let extraAttempts = max(0, dialogPollAttempts - 1)
             for _ in 0..<extraAttempts {
-                guard dialogReconcileOutcome.kind == .mandatoryNewTrack else { break }
+                guard dialogReconcileOutcome.kind == .mandatoryNewTrack
+                    || (expectedTrackType == .drummer && dialogReconcileOutcome.kind == .none) else { break }
                 try? await Task.sleep(nanoseconds: dialogPollDelayNanoseconds)
                 dialogReconcileOutcome = await reconcileAfterMutation(
                     isDeleteContext: false,
+                    requireDrummer: expectedTrackType == .drummer,
                     runtime: runtime,
                     witnessAttempts: 1,
                     witnessDelayNanoseconds: 0
@@ -6180,11 +6487,15 @@ extension AccessibilityChannel {
             && dialogReconcileOutcome.modalObservationIsComplete
             ? reconcileOutcome
             : dialogReconcileOutcome
-        // #883: a New Track sheet seen after the menu press is this operation's own only when the
-        // complete preflight read saw no sheet before it. Anything else might be a sheet somebody
-        // else raised, and the give-up path must not dismiss that.
-        let newTrackSheetIsOwned = reconcileOutcome.modalObservationIsComplete
-            && !kindIsSheetShaped(reconcileOutcome.kind)
+        if expectedTrackType == .drummer, !dialogConfirmationAttempted,
+           dialogReconcileOutcome.kind == .mandatoryNewTrack {
+            let cleanup = await dismissOwnedNewTrackSheet(
+                runtime: runtime, observationAttempts: newTrackSheetCleanupAttempts,
+                observationDelayNanoseconds: dialogPollDelayNanoseconds)
+            return .error(HonestContract.encodeStateC(
+                error: .unsupportedState, hint: "Could not confirm the Drummer choice.",
+                extras: ["new_track_sheet_cleanup": cleanup.envelopeValue, "write_attempted": false]))
+        }
 
         return await verifyTrackCreation(
             title: menuClickedTitle,
@@ -6217,6 +6528,33 @@ extension AccessibilityChannel {
         }
     }
 
+    // A duplicate has no requested type and never uses region evidence.
+    static func newTrackType(
+        strip: AXLogicProElements.StripReading, requested: TrackType?, rowRegions: [RegionInfo]?
+    ) -> (type: TrackType, mismatch: Bool) {
+        switch strip {
+        case .type(let type):
+            return (type, requested.map { $0 != type } ?? false)
+        case .instrumentFamily where requested == .softwareInstrument && rowRegions?.isEmpty == true:
+            return (.softwareInstrument, false)
+        case .instrumentFamily where requested == .drummer && rowRegions?.count == 1:
+            // Logic 13.0.1 (2026-12-29) names the first region after its player: "Drummer - Pop Rock", "Bass Player - …".
+            // Its help names the kind first and ends with "convert to a MIDI region", so the first kind counts.
+            guard let region = rowRegions?.first, let help = region.rawHelp else { return (.unknown, false) }
+            func place(_ kind: AXLocalePolicy.LabelSet) -> String.Index? {
+                kind.labels.compactMap { help.range(of: $0, options: [.caseInsensitive])?.lowerBound }.min()
+            }
+            guard let player = place(AXLocalePolicy.regionKindDrummer),
+                  [AXLocalePolicy.regionKindMidi, AXLocalePolicy.regionKindAudio].allSatisfy({ other in
+                      place(other).map { player < $0 } ?? true
+                  }) else { return (.unknown, false) }
+            let name = region.name.components(separatedBy: " - ").first
+            return (AXLocalePolicy.trackTypeDrummer.matches(name, mode: .exact) ? .drummer : .unknown, false)
+        default:
+            return (.unknown, false)
+        }
+    }
+
     private static func verifyTrackCreation(
         title: String,
         pressRefusal: String?,
@@ -6238,6 +6576,7 @@ extension AccessibilityChannel {
             "track_count_before": beforeCount ?? NSNull(),
             "requested_delta": 1,
             "requested_track_type": expectedTrackType.rawValue,
+            "type_verified": false,
             "dialog_confirmation_attempted": dialogConfirmationAttempted,
             "verification_source": "track_count_delta"
         ]
@@ -6266,6 +6605,7 @@ extension AccessibilityChannel {
         // observations (`deletionCleanObservationStreakIsSettled`) instead of
         // certifying State A off attempt 0 alone.
         var consecutiveCleanIncreasedObservations = 0
+        var lookedAgainForRegion = false
         for attempt in 0..<4 {
             let currentTracks = observedTrackStates(in: arrangeWindow, runtime: runtime)
             let currentCount = currentTracks?.count
@@ -6278,7 +6618,7 @@ extension AccessibilityChannel {
             )
             lastModal = modal
             let countIncreased = beforeTracks.map { before in
-                currentTracks.map { $0.count > before.count } ?? false
+                currentTracks.map { $0.count == before.count + 1 } ?? false
             } ?? false
             let settledClean = deletionModalObservationIsSettledClean(
                 modal,
@@ -6342,20 +6682,39 @@ extension AccessibilityChannel {
                             expectedName: observedTrack.name, runtime: runtime
                           )
                         : .undetermined
+                    // A generated region was there with the header every time (13.0.1); one more look
+                    // half a second later before an empty row counts as evidence.
+                    if stripReading == .instrumentFamily, expectedTrackType == .softwareInstrument,
+                       !lookedAgainForRegion, attempt < 3 {
+                        lookedAgainForRegion = true
+                        try? await Task.sleep(nanoseconds: 500_000_000)
+                        continue
+                    }
+                    var rowRegions: [RegionInfo]?
+                    if stripReading == .instrumentFamily, [.softwareInstrument, .drummer].contains(expectedTrackType),
+                       case .found(let window) = arrangeWindow,
+                       case .success(let inventory) = enumerateRegionItems(
+                           runtime: runtime, requiringCompleteTraversal: true, keepingOutOfView: true, in: window
+                       ), inventory.readsWholeTree, !inventory.rowsUnresolved, inventory.trackHeaderCount == currentTracks.count,
+                       inventory.regions.allSatisfy({ currentTracks.indices.contains($0.info.trackIndex) }) {
+                        rowRegions = inventory.regions.filter { $0.info.trackIndex == observedTrack.id }.map(\.info)
+                    }
+                    let reading = newTrackType(strip: stripReading, requested: expectedTrackType, rowRegions: rowRegions)
+                    merged["type_verified"] = reading.type != .unknown
+                    merged["observed_track_type"] = reading.type.rawValue
                     switch stripReading {
-                    case let .type(readType):
-                        merged["observed_track_type"] = readType.rawValue
+                    case .type:
                         merged["track_type_verification_source"] = "inspector_channel_strip"
                     case .instrumentFamily:
-                        // The strip WAS read and its answer is a family this read cannot narrow —
-                        // a drummer's strip and a software instrument's are identical. The type
-                        // stays `unknown`, and the source says which of the two unknowns this is:
-                        // a read that answered a family, not a read that did not happen.
-                        merged["observed_track_type"] = TrackType.unknown.rawValue
                         merged["track_type_verification_source"] = "inspector_channel_strip_instrument_family"
                     case .undetermined:
                         merged["observed_track_type"] = observedTrack.type.rawValue
                         merged["track_type_verification_source"] = "observed_header"
+                    }
+                    if reading.mismatch {
+                        merged["write_attempted"] = true
+                        merged["safe_to_retry"] = false
+                        return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: merged))
                     }
                 }
                 return .success(HonestContract.encodeStateA(extras: merged))

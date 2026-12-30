@@ -190,6 +190,22 @@ import Testing
         #expect(Self.body(result)["marker_list_closed"] == nil)
     }
 
+    /// #2048: create_marker opens the list, names the marker with a command of its own and reads the list again.
+    @Test func aStepLeavesTheListOfItsCallerOpenAndTheCallerClosesIt() async {
+        let screen = Screen(listOpen: false)
+        let runtime = screen.runtime
+        screen.openList(runtime)
+        let step = await AccessibilityChannel.withMarkerListRestored(runtime: runtime) { .success(#"{"success":true}"#) }
+        #expect(Self.body(step)["marker_list_closed"] == nil)
+        #expect(screen.presses == 0)
+        #expect(screen.windowCount == 2)
+        let released = Self.body(await AccessibilityChannel.releaseMarkerList(runtime: runtime))
+        let closedReported = released["marker_list_closed"] as? Bool ?? false
+        #expect(closedReported, "\(released)")
+        #expect(screen.presses == 1)
+        #expect(screen.windowCount == 1)
+    }
+
     @Test func aListThatWillNotCloseIsReportedAsStillOpen() async {
         let screen = Screen(listOpen: false)
         screen.closePressable = false
@@ -433,6 +449,7 @@ import Testing
         var whenFieldOpen: @Sendable (NamingScreen) -> Void = { _ in }
         /// Logic opens the field this long after the press; negative is never.
         var fieldDelay = 0.0
+        private var pendingFields: [(marker: Int, due: Double)] = []
         private var paneTable: AXUIElement?, tracksGroup: AXUIElement?
         /// Whether Logic is in front; behind another application the focus stays in the pane.
         private(set) var isInFront = true, timesBroughtForward = 0
@@ -576,9 +593,16 @@ import Testing
                CFEqual(focused as CFTypeRef, paneTable) { return }
             if fieldDelay < 0 { return }
             if fieldDelay > 0 {
-                DispatchQueue.global().asyncAfter(deadline: .now() + fieldDelay) { [self] in showField(on: pressedOn) }
+                pendingFields.append((pressedOn, ReadbackPoll.timing.now() + fieldDelay))
             } else {
                 showField(on: lock.withLock { underPlayhead })
+            }
+        }
+
+        func deliverDueFields() {
+            while let pending = pendingFields.first, ReadbackPoll.timing.now() >= pending.due {
+                pendingFields.removeFirst()
+                showField(on: pending.marker)
             }
         }
 
@@ -677,6 +701,9 @@ import Testing
             return builder.makeLogicRuntime(
                 appElement: app,
                 attributeValueHandler: { [self] element, attribute in
+                    if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String {
+                        deliverDueFields()
+                    }
                     let unreadable = lock.withLock { textUnreadable ? textWrite : .accepted }
                     if unreadable != .accepted, CFEqual(element, editor), attribute == kAXValueAttribute as String {
                         return .some(nil)
@@ -964,8 +991,12 @@ import Testing
         let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
         screen.fieldDelay = 0.7
         screen.beforeFieldOpens = { $0.movePlayhead(bar: 9) }
-        let body = try await screen.rename(0, to: "Bridge")
-        try await Task.sleep(for: .milliseconds(500))
+        let body = try await ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            let reply = try await screen.rename(0, to: "Bridge")
+            ReadbackPoll.timing.pause(seconds: 0.5)
+            screen.deliverDueFields()
+            return reply
+        }
         #expect(screen.timesFieldOpened == 1)
         #expect(!screen.fieldIsOpen)
         #expect(body["state"] as? String == "B", "\(body)")
@@ -977,7 +1008,9 @@ import Testing
     @Test func aLateFieldOnItsMarkerGetsTheName() async throws {
         let screen = NamingScreen(bars: [1, 9], texts: ["마커 ##", "마커 ##"])
         screen.fieldDelay = 0.7
-        let body = try await screen.rename(0, to: "Bridge")
+        let body = try await ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            try await screen.rename(0, to: "Bridge")
+        }
         #expect(body["state"] as? String == "A", "\(body)")
         #expect(screen.stored == ["Bridge", "마커 ##"])
     }

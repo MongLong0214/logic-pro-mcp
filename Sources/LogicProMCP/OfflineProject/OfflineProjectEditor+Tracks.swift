@@ -110,7 +110,119 @@ extension LogicProjectData {
 /// rather than guessed.
 extension OfflineProjectEditor {
     static let unconfirmedTrackFields: [String: String] = [
-        "track_delete": "no measured format: no Logic save pair before and after a track delete has been measured, and logicxkit (the reference implementation) has no track delete either; a delete must remove exactly its records and keep stacks and the last track consistent",
+        "track_delete": "track_delete accepts only a channel label. Deleting by another selector or with additional options is unconfirmed.",
         "midi_effect": "no measured format: logicxkit lists MIDI effects but refuses to add them, and no Logic-written MIDI effect slot block has been measured to copy",
     ]
+}
+
+extension LogicProjectData {
+    // Logic 13.0.1 gone-t01 ... gone-t04. Only the Arrange row goes away for
+    // an instrument. An empty audio track also releases the channel and object,
+    // leaving the flat row and sequence triple available for reuse.
+    mutating func deleteTrack(_ label: String) throws {
+        let channel = try routedChannel(label), object = try trackObject(forChannel: label)
+        let id = object.objectID, audio = label.hasPrefix("Audio ")
+        let run = try arrangeRun(), rows = arrangeRows(run), flat = try flatRun(run)
+        func refusal(_ why: String) -> Failure { .outOfRange("track_delete \(label): \(why)") }
+        guard fileFormat == 2514 else { throw refusal("file format \(fileFormat), expected 2514") }
+        guard channel.isClass7 else { throw refusal("not a class-7 strip") }
+        guard audio || label.hasPrefix("Inst ") else { throw refusal("not an audio or instrument channel") }
+        guard run.count > 2 else { throw refusal("no surviving track") }
+        let matches = rows.filter { $0.objectID == id }
+        guard matches.count == 1 else { throw refusal("object \(id) has \(matches.count) Arrange rows") }
+        guard let pos = rows.firstIndex(where: { $0.label == label && $0.objectID == id }), pos < rows.count - 1
+        else { throw refusal("no editable Arrange row for object \(id)") }
+        let flatCount = flat.filter { rowObject(records[$0]) == id }.count
+        guard flatCount == 1 else { throw refusal("object \(id) has \(flatCount) mixer rows") }
+        guard rows[pos + 1].depth <= rows[pos].depth else { throw refusal("row has stack members") }
+        let objects = trackObjects().filter { $0.objectID == id }
+        guard objects.count == 1 else { throw refusal("\(objects.count) Environment objects with id \(id)") }
+        let channels = routedChannels()
+        guard channels.filter({ $0.own == channel.own }).count == 1 else { throw refusal("shared strip UUID") }
+        let registries = records.filter { $0.tag == Registry.tag }
+        guard registries.count == 1, let registry = registries.first else { throw refusal("\(registries.count) registries") }
+        guard registry.payloadSize > Registry.row2At + 4 else { throw refusal("short registry (\(registry.payloadSize) bytes)") }
+        guard let song = sequenceTriples().first(where: { $0.start < run[pos] && $0.end > run[pos] })
+        else { throw refusal("no song enclosing row \(pos)") }
+        guard records[song.start].payloadSize >= TrackAdd.rowCountFromEnd else { throw refusal("short song header") }
+        let size = Self.u32(bytes, records[song.start].end - TrackAdd.rowCountFromEnd)
+        guard size == TrackAdd.rowUnit * run.count else { throw refusal("song row size \(size) for \(run.count) rows") }
+        try requireEmptyTrack(id, song: records[song.end], objects: rows.map(\.objectID))
+        if rows[pos].depth != 0 {
+            guard audio, rows[pos].depth == 1,
+                  Self.trackStacks(rows).contains(where: { $0.summing && $0.members.count > 1 && $0.members.contains(rows[pos].key) })
+            else { throw refusal("unsupported stack membership at depth \(rows[pos].depth)") }
+        }
+        let table = records[try indexTable()]
+        let linked = Self.tableEntries(Array(bytes[table.payload..<table.end])).filter { $0.id == id }
+        guard linked.count == 1, let slot = linked.first?.slot else { throw refusal("\(linked.count) index entries for object \(id)") }
+        // The automation sequence title varies with Logic's locale. The object
+        // and index are relative to the end (309 bytes in English, 313 in Korean).
+        let triples = indexedSequences(sequenceTriples(), table: table).filter { $0.slot == slot }
+        guard triples.count == 1, let triple = triples.first else { throw refusal("\(triples.count) sequences for slot \(slot)") }
+        let seq = records[triple.start]
+        let shift = try sequenceShift(seq)
+        guard bytes[seq.start + TrackAdd.groupKindAt] != TrackAdd.groupKind else { throw refusal("group sequence at slot \(slot)") }
+        guard seq.payloadSize == 309 + shift else { throw refusal("sequence size \(seq.payloadSize), expected \(309 + shift)") }
+        let bound = Self.u16(bytes, seq.payload + TrackAdd.seqObjectAt + shift)
+        guard bound == id else { throw refusal("sequence points to object \(bound), expected \(id)") }
+        let remaining = rows.filter { $0.objectID != id }
+        let old = Self.u32(bytes, registry.payload + Registry.objectAt)
+        let selection = old == id ? remaining[min(pos, remaining.count - 2)].objectID : old
+        guard let chosen = remaining.first(where: { $0.objectID == selection })?.label else { throw refusal("unresolved surviving selection \(selection)") }
+
+        var out = bytes
+        var removed = [records[run[pos]]]
+        if audio {
+            let strips = records.filter { isMixerRecord($0) && $0.owner == channel.owner }
+            let payload = Array(bytes[registry.payload..<registry.end])
+            let entries = Self.registryRun(payload, TrackAdd.objectType, TrackAdd.uuidStride).filter { Self.u32(payload, $0 + 4) == id }
+            guard entries.count == 1, let entry = entries.first else { throw refusal("\(entries.count) registry entries for \(id)") }
+            guard entry + 24 <= payload.count else { throw refusal("truncated registry entry for \(id)") }
+            guard payload[(entry + 8)..<(entry + 24)].contains(where: { $0 != 0 }) else { throw refusal("empty registry UUID for \(id)") }
+            guard strips.count == 1, let strip = strips.first else { throw refusal("\(strips.count) mixer records") }
+            guard strip.payloadSize == TrackAdd.bareStub else { throw refusal("strip size \(strip.payloadSize), expected \(TrackAdd.bareStub)") }
+            guard !records.contains(where: { $0.tag == "UCuA" && $0.owner == channel.owner })
+            else { throw refusal("strip has a UCuA record") }
+            if let other = channels.first(where: { $0.destination == channel.own || $0.input == channel.own }) {
+                throw refusal("referenced by \(other.label)")
+            }
+            let outputs = channels.filter { $0.label == "Output 1-2" }
+            guard outputs.count == 1, let output = outputs.first else { throw refusal("\(outputs.count) Output 1-2 strips") }
+            guard output.own.contains(where: { $0 != 0 }) else { throw refusal("empty Output 1-2 UUID") }
+            let zero = [UInt8](repeating: 0, count: 16)
+            let name = "Input \(channel.owner + 1)"
+            let inputs = channels.filter { $0.label == name }
+            let inputWord: Int, inputUUID: [UInt8]
+            if inputs.isEmpty, label == "Audio \(channel.owner + 1)",
+               records.filter(isChannelCountRecord).count == 1, let count = deviceInputs(), channel.owner >= count {
+                // gone-t01 ... t04: unused audio strips beyond the interface
+                // have no input (0xffff and a zero UUID). Never invent an input.
+                inputWord = Route.noRoute
+                inputUUID = zero
+            } else {
+                guard inputs.count == 1, let input = inputs.first else { throw refusal("\(inputs.count) \(name) strips") }
+                guard input.own != zero else { throw refusal("empty \(name) UUID") }
+                inputWord = channel.owner
+                inputUUID = input.own
+            }
+            let at = registry.payload + entry + 8
+            out.replaceSubrange(at..<(at + 16), with: zero)
+            Self.put16(&out, strip.payload + Channel.inUseAt, 0)
+            out[strip.payload + 81] = 8
+            Self.put16(&out, strip.payload + Route.outputWordAt, 0)
+            Self.put16(&out, strip.payload + Route.inputWordAt, inputWord)
+            out.replaceSubrange((strip.end - 48)..<strip.end, with: zero + output.own + inputUUID)
+            removed.append(object.record)
+        }
+        for r in removed.sorted(by: { $0.start > $1.start }) { out.removeSubrange(r.start..<r.end) }
+        Self.put32(&out, 0x10, out.count - Self.bodyStart)
+        var next = try LogicProjectData(bytes: out)
+        next.renumberTrackRuns()
+        try next.syncSongRowCount()
+        try next.syncRegionTracks()
+        try next.selectTrack(selection, flagged: !chosen.hasPrefix("Audio "))
+        guard next.arrangeRows(try next.arrangeRun()).map(\.objectID) == remaining.map(\.objectID) else { throw refusal("surviving Arrange order changed") }
+        self = next
+    }
 }

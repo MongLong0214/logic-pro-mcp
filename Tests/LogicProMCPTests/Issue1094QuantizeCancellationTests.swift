@@ -37,7 +37,20 @@ struct Issue1094QuantizeCancellationTests {
         let object = try #require(sharedJSONObject(result.message))
         #expect(object["state"] as? String == "C")
         #expect(object["quantize_refusal"] as? String == "cancelled")
-        let written = try #require(object["write_attempted"] as? Bool); #expect(written)
-        let retry = try #require(object["safe_to_retry"] as? Bool); #expect(!retry)
+        // The popup was opened and closed again without a choice: nothing was written.
+        let written = try #require(object["write_attempted"] as? Bool); #expect(!written)
+        let retry = try #require(object["safe_to_retry"] as? Bool); #expect(retry)
+    }
+
+    @Test func cancellationAfterFirstGridStopsTheNextMenu() async throws {
+        let f = QuantizeSafetyFixture.batch()
+        f.onChoice = { withUnsafeCurrentTask { $0?.cancel() } }
+        let child = Task { await f.run() }
+        let result = await child.value
+        let obj = try #require(sharedJSONObject(result.message))
+        #expect(obj["state"] as? String == "B")
+        #expect(obj["region_selection"] as? String == "restored")
+        #expect(f.popupPresses == 1)
+        #expect(f.leafPresses == 1)
     }
 }

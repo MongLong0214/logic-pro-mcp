@@ -515,7 +515,7 @@ enum WorkflowSkillCatalog {
         "logic_tracks": [
             "select", "create_audio", "create_instrument", "create_drummer",
             "create_external_midi", "delete", "duplicate", "rename",
-            "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified", "stack",
+            "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified", "stack", "set_color_verified",
             "set_automation", "set_instrument", "set_input_monitoring",
             "resolve_path", "list_library", "scan_library", "scan_plugin_presets",
         ],
@@ -532,11 +532,13 @@ enum WorkflowSkillCatalog {
             "send_program_change", "send_pitch_bend", "send_aftertouch",
             "send_sysex", "import_file", "list_ports", "create_virtual_port",
             "export_track_midi", "read_track_notes", "read_selected_region_events",
+            "read_region_events",
+            "transform_region",
             "mmc_play", "mmc_stop", "mmc_record", "mmc_locate", "step_input",
         ],
         "logic_edit": [
             "undo", "redo", "cut", "copy", "paste", "delete", "select_all",
-            "split", "join", "quantize", "bounce_in_place", "normalize",
+            "split", "join", "quantize", "region_tempo", "bounce_in_place", "normalize",
             "duplicate", "toggle_step_input", "move_to_playhead", "rename_region", "create_region", "write_chord", "read_chords",
         ],
         "logic_navigate": [
@@ -548,6 +550,8 @@ enum WorkflowSkillCatalog {
             "is_running", "get_regions",
             "export_plan", "export_run", "export_resume",
             "audit", "cleanup_plan", "inspect_session", "plan_session_repair", "apply_session_repair", "cleanup_apply", "organize_plan", "launch", "quit",
+            "tempo_mode",
+            "set_tempo_event",
             "offline_read", "offline_edit",
         ],
         "logic_system": [

@@ -13,6 +13,26 @@ struct RegionEditCommandTests {
         let b = FakeAXRuntimeBuilder()
         var pressed: [String] = []
         var clipboard = 0
+        let regionClipboard = AccessibilityChannel.RegionClipboard()
+
+        func selectTrack(_ track: Int) {
+            for row in 0..<2 { b.setAttribute(b.element(10 + row), kAXSelectedAttribute, row == track) }
+        }
+
+        func playhead(_ bar: Int, beat: Int = 1) {
+            let display = b.element(601)
+            b.setAttribute(display, kAXRoleAttribute, kAXGroupRole)
+            b.setAttribute(display, kAXDescriptionAttribute, AXLocalePolicy.playheadPositionGroupLabel.canonical)
+            let sliders = [b.element(602), b.element(603)]
+            for (i, label) in [AXLocalePolicy.barSliderLabel, AXLocalePolicy.beatSliderLabel].enumerated() {
+                b.setAttribute(sliders[i], kAXRoleAttribute, kAXSliderRole)
+                b.setAttribute(sliders[i], kAXDescriptionAttribute, label.canonical)
+                b.setAttribute(sliders[i], kAXValueAttribute, i == 0 ? bar : beat)
+            }
+            b.setChildren(display, sliders)
+            b.setChildren(b.element(60), [b.element(61), b.element(62), display])
+        }
+
         /// What pressing an item does; nil is a press that does nothing.
         var effect: ((String) -> Void)?
         var pressAnswer = true
@@ -119,7 +139,7 @@ struct RegionEditCommandTests {
                 logicProPID: { 4242 }, fallbackLogicProPID: { 4242 }, logicProRunning: { true }, activateLogicPro: { false },
                 logicIsFrontmost: { [self] in front }, logicProBundleURL: { nil })
             let result = await AccessibilityChannel.runRegionEdit(command, move: move, runtime: runtime, processRuntime: process,
-                clipboardChanges: { [self] in clipboard }, seconds: 0.1)
+                regionClipboard: regionClipboard, clipboardChanges: { [self] in clipboard }, seconds: 0.1)
             return sharedJSONObject(result.message) ?? [:]
         }
         func undo(redo: Bool = false) async -> [String: Any] {
@@ -209,6 +229,8 @@ struct RegionEditCommandTests {
         ]
         for (command, selected, effect) in effects {
             let p = project(selected: selected); p.effect = { _ in effect(p) }
+            if command == .paste { p.playhead(12); p.selectTrack(0) }
+            if command == .split { p.playhead(3) }
             let reply = await p.run(command)
             #expect(reply["state"] as? String == "A", "\(command): \(reply)")
             #expect(p.pressed.count == 1, "\(command)")
@@ -225,6 +247,132 @@ struct RegionEditCommandTests {
         #expect(reply["state"] as? String == "A")
         let pressReturned = try #require(reply["press_returned"] as? Bool)
         #expect(!pressReturned)
+    }
+
+    @Test(arguments: [true, false])
+    func unresolvedRowCannotProveEmptyTrack(_ header: Bool) throws {
+        let p = Project(regions: [("Piano", 0, 1, 5, true)])
+        p.b.setAttribute(header ? p.b.element(10) : p.regions[0], kAXPositionAttribute, "unreadable")
+        let inventory = try AccessibilityChannel.enumerateRegionItems(
+            runtime: p.runtime, requiringCompleteTraversal: true, keepingOutOfView: true).get()
+        #expect(inventory.readsWholeTree)
+        #expect(inventory.rowsUnresolved)
+        #expect(!inventory.coversWholePopulation)
+        #expect(inventory.regions.first?.info.trackIndex == -1)
+    }
+
+    @Test func duplicateAcrossBarWithoutMeterIsUnproven() async {
+        let p = Project(regions: [("A", 0, 1, 2, true)])
+        p.b.setAttribute(p.regions[0], kAXHelpAttribute,
+            "Region starts at 1 bar 3 beats and ends at 1 bar 4 beats, MIDI region.")
+        p.effect = { _ in
+            let copy = p.make("A", 0, 1, 2, true)
+            p.b.setAttribute(copy, kAXHelpAttribute,
+                "Region starts at 1 bar 4 beats and ends at 2 bars, MIDI region.")
+            p.regions.append(copy)
+        }
+        let reply = await p.run(.duplicate)
+        #expect(reply["reason"] as? String == "readback_unavailable")
+    }
+
+    @Test func splitMustCoverEveryCrossingSelection() async {
+        let p = Project(regions: [("A", 0, 1, 5, true), ("B", 1, 2, 6, true)])
+        p.playhead(3)
+        p.effect = { _ in
+            p.regions = [p.make("A", 0, 1, 3, false), p.make("A", 0, 3, 5, true), p.regions[1]]
+        }
+        let reply = await p.run(.split)
+        #expect(reply["state"] as? String == "B")
+        #expect(reply["reason"] as? String == "readback_mismatch")
+    }
+
+    @Test(arguments: ["wrong_start", "wrong_end", "unread", "beat"])
+    func placementRequiresBothBoundaries(_ fault: String) async throws {
+        for command in [RegionEditCommand.split, .join, .duplicate, .paste] {
+            let p = command == .join
+                ? Project(regions: [("Piano", 0, 1, 3, true), ("Piano", 0, 3, 5, true)])
+                : project()
+            if command == .paste {
+                p.effect = { _ in p.clipboard += 1 }
+                let copy = await p.run(.copy)
+                #expect(copy["state"] as? String == "A")
+            }
+            let at = command == .split ? 3 : 17
+            p.selectTrack(0)
+            if fault != "unread" { p.playhead(at, beat: fault == "beat" ? 2 : 1) }
+            if fault == "beat", command == .duplicate || command == .join { continue }
+            let shift = fault == "wrong_start" ? 1 : 0
+            let extra = fault == "wrong_end" ? 1 : 0
+            p.effect = { _ in
+                switch command {
+                case .split:
+                    p.regions = [p.make("Piano", 0, 1, 3 + shift, false),
+                                 p.make("Piano", 0, 3 + shift, 5 + extra, true), p.regions[1]]
+                case .join: p.regions = [p.make("Piano", 0, 1 + shift, 5 + extra, true)]
+                default:
+                    let bar = (command == .paste ? 17 : 5) + shift
+                    p.regions.append(p.make("Piano", 0, bar, bar + 4 + extra, true))
+                }
+                if fault == "unread" && (command == .join || command == .duplicate) {
+                    p.b.setAttribute(p.regions.last!, kAXHelpAttribute, "Region starts at 5 and ends at 9, MIDI region.")
+                }
+            }
+            let reply = await p.run(command)
+            #expect(reply["state"] as? String == "B", "\(command) \(reply)")
+            #expect(reply["reason"] as? String == (fault == "unread" ? "readback_unavailable" : "readback_mismatch"))
+            let retry = try #require(reply["safe_to_retry"] as? Bool)
+            #expect(!retry)
+        }
+    }
+
+    @Test(arguments: ["ok", "track", "name", "spacing", "changed"])
+    func pasteComparesOnlyTheCurrentCopy(_ mode: String) async throws {
+        let p = Project(regions: [("Piano", 0, 1, 2, true), ("Bass", 1, 4, 5, true)])
+        p.effect = { _ in p.clipboard += 1 }
+        #expect(await p.run(.copy)["state"] as? String == "A")
+        if mode == "changed" { p.clipboard += 1 }
+        p.playhead(17)
+        p.effect = { _ in
+            let bar = mode == "spacing" ? 21 : 20
+            if mode != "changed" {
+                p.regions.append(p.make(mode == "name" ? "Lead" : "Bass", mode == "track" ? 0 : 1, bar, bar + 1, true))
+            }
+            p.regions.append(p.make("Piano", 0, 17, 18, true))
+        }
+        let reply = await p.run(.paste)
+        let valid = ["ok", "changed"].contains(mode)
+        #expect(reply["state"] as? String == (valid ? "A" : "B"))
+        #expect(reply["playhead"] as? String == "17.1")
+        if valid { #expect(reply["placement"] as? String == "verified") }
+        else { #expect(reply["reason"] as? String == "readback_mismatch") }
+    }
+
+    /// Logic 13.0.1: one region is pasted on the selected track, not on the one it was copied from.
+    @Test(arguments: [1, 0, nil] as [Int?])
+    func oneRegionIsPastedOnTheSelectedTrack(_ lands: Int?) async {
+        let p = Project(regions: [("Piano", 0, 1, 2, true), ("Bass", 1, 4, 5, false)])
+        p.effect = { _ in p.clipboard += 1 }
+        #expect(await p.run(.copy)["state"] as? String == "A")
+        p.playhead(17)
+        if lands != nil { p.selectTrack(1) }
+        p.effect = { _ in p.regions.append(p.make("Piano", lands ?? 1, 17, 18, true)) }
+        let reply = await p.run(.paste)
+        #expect(reply["state"] as? String == (lands == 1 ? "A" : "B"))
+        if lands != 1 {
+            #expect(reply["reason"] as? String == (lands == nil ? "readback_unavailable" : "readback_mismatch"))
+        }
+    }
+
+    /// Logic 13.0.1: Repeat Once moves every copy by the length of the whole selection.
+    @Test(arguments: [0, 1])
+    func repeatingSeveralRegionsKeepsTheirDistance(_ off: Int) async {
+        let p = Project(regions: [("Piano", 0, 1, 2, true), ("Bass", 1, 4, 5, true)])
+        p.effect = { _ in
+            p.regions.append(p.make("Piano", 0, 5, 6, true))
+            p.regions.append(p.make("Bass", 1, 8 + off, 9 + off, true))
+        }
+        let reply = await p.run(.duplicate)
+        #expect(reply["state"] as? String == (off == 0 ? "A" : "B"))
     }
 
     /// A copy on a track that had no selected region is not what Repeat makes.
@@ -317,6 +465,21 @@ struct RegionEditCommandTests {
         }
     }
 
+    @Test func keyPreparationMustEstablishTheTracksAreaFromNoFocus() throws {
+        let p = project()
+        p.focusError = .noValue
+        p.b.setAttribute(p.app, kAXFocusedWindowAttribute, p.window)
+        p.b.setAttribute(p.window, kAXTitleAttribute, "Session.logicx - Tracks")
+        let logic = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: p.runtime.ax, onScreenWindowList: { [] })
+        let process = ProcessUtils.Runtime(
+            logicProPID: { 4242 }, fallbackLogicProPID: { 4242 }, logicProRunning: { true }, activateLogicPro: { false },
+            logicIsFrontmost: { true }, logicProBundleURL: { nil })
+        #expect(AccessibilityChannel.syntheticKeyFocusRefusal(runtime: logic, preparingTracksFor: process) == nil)
+        let focus: AXUIElement? = AXHelpers.getAttribute(p.app, kAXFocusedUIElementAttribute, runtime: logic.ax)
+        let recipient = try #require(focus)
+        #expect(CFEqual(recipient, p.tracksArea))
+    }
+
     /// Old: after Cut the region that had the focus was gone, and Undo and every edit command refused from then on.
     @Test func afterTheFocusedRegionIsGoneTheTracksAreaGetsTheFocus() async {
         let p = project(); p.focusError = .failure; p.effect = { _ in p.regions.append(p.make("Lead", 1, 10, 12, false)) }
@@ -381,11 +544,24 @@ struct RegionEditCommandTests {
     }
 
     /// Old: `[.midiKeyCommands, .cgEvent]` behind or instead of the menu item.
-    @Test func eachCommandHasOneRouteAndNoKeystroke() {
+    @Test func eachCommandHasOneRouteAndNoKeystroke() async throws {
         for operation in RegionEditCommand.allCases.map({ "edit." + $0.rawValue }) + ["edit.undo", "edit.redo"] {
             #expect(ChannelRouter.routingTable[operation] == [.accessibility], "\(operation)")
             #expect(CGEventChannel.keyMap[operation] == nil)
-            #expect(MIDIKeyCommandsChannel.mappingTable[operation] == nil, "\(operation)")
+            if operation == "edit.split" {
+                // #1516 reserves CC 35 for the separately verified Split Learn path.
+                #expect(MIDIKeyCommandsChannel.mappingTable[operation] == 35)
+                let transport = MockKeyCmdTransport()
+                let channel = MIDIKeyCommandsChannel(transport: transport)
+                let result = await channel.execute(operation: operation, params: [:])
+                #expect(!result.isSuccess)
+                let body = try #require(sharedJSONObject(result.message))
+                let attempted = try #require(body["write_attempted"] as? Bool)
+                #expect(!attempted)
+                #expect(await transport.sentBytes.isEmpty)
+            } else {
+                #expect(MIDIKeyCommandsChannel.mappingTable[operation] == nil, "\(operation)")
+            }
         }
     }
 }

@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import MCP
 import Testing
@@ -127,7 +128,12 @@ struct Issue1906OfflineProjectTests {
         let logic = Base.FakeLogic()   // Logic not running: no open documents
         let request = try OfflineProjectEditor.parseProjectMode(.saveAs, params: params(["source": src.path, "destination": dst.path]))
         #expect(request.operations.isEmpty && !request.owned)
-        let out = await OfflineProjectEditor.runGated(request, session: logic.session())
+        var session = logic.session()
+        session.watchOpen = { { 7 } }
+        let out = await OfflineProjectEditor.runGated(request, session: session)
+        #expect(out.json["front_taken_ms"] as? Int == 14)
+        let rounds = try #require(out.json["rounds"] as? [[String: Any]])
+        #expect(rounds.compactMap { $0["front_taken_ms"] as? Int } == [7, 7])
         #expect(out.success, "\(out.json)")
         let verified = try #require(out.json["verified"] as? Bool)
         #expect(out.json["state"] as? String == "A" && verified)
@@ -187,6 +193,55 @@ struct Issue1906OfflineProjectTests {
             .saveAs, params: params(["source": src.path, "destination": dir.appendingPathComponent("C.logicx").path]))
         let out = await OfflineProjectEditor.runGated(request, session: logic.session())
         #expect(!out.success && out.json["error"] as? String == "readback_mismatch" && out.json["state"] as? String == "C")
+    }
+
+    @Test func missingKeyboardOwnerDoesNotAbortVerification() async throws {
+        let watch = OfflineProjectEditor.Session.OpenWatch(logic: .current, keyboardOwner: { nil })
+        #expect(watch == nil)
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let src = try Base.makeProject(in: dir)
+        let dst = dir.appendingPathComponent("Unwatched.logicx")
+        let request = try OfflineProjectEditor.parseProjectMode(.saveAs, params: params(["source": src.path, "destination": dst.path]))
+        let logic = Base.FakeLogic()
+        var session = logic.session()
+        session.watchOpen = { { watch?.finish() } }
+        let out = await OfflineProjectEditor.runGated(request, session: session)
+        #expect(out.success)
+        #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
+        #expect(out.json["front_taken_ms"] is NSNull)
+        #expect(out.json["front_watch"] as? String == "unavailable")
+    }
+
+    @Test func backgroundConfigurationAndFocusRecovery() {
+        for hidden in [true, false] {
+            let config = OfflineProjectEditor.Session.openConfiguration(hidden: hidden)
+            #expect(!config.activates)
+            if hidden { #expect(config.hides) } else { #expect(!config.hides) }
+        }
+        var focus = OfflineProjectEditor.Session.OpenFocus(logic: 10, prior: 20)
+        let initial = focus.observe(20, now: 0)
+        #expect(!initial)
+        let restore = focus.observe(10, now: 1)
+        #expect(restore)
+        let pending = focus.observe(10, now: 2)
+        #expect(!pending)
+        let returned = focus.observe(20, now: 8)
+        #expect(!returned)
+        #expect(focus.milliseconds == 7)
+        let other = focus.observe(30, now: 9)
+        #expect(!other)
+        let afterSwitch = focus.observe(10, now: 10)
+        #expect(!afterSwitch)
+        let leftLogic = focus.observe(30, now: 13)
+        #expect(!leftLogic)
+        #expect(focus.milliseconds == 10)
+    }
+
+    @Test("the verification open leaves the typing application in front")
+    func backgroundOpen() {
+        let args = OfflineProjectEditor.Session.verificationArguments("/tmp/A B.logicx", edition: "com.apple.logic10")
+        #expect(args == ["-g", "-b", "com.apple.logic10", "/tmp/A B.logicx"])
     }
 
     @Test("new copies a template by absolute path or by name from the templates folder")

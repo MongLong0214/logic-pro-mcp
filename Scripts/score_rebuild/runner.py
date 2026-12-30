@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from . import conform, instruments, inventory, midi, probe, qualification, render, transcribe, voices
-from .dynamics import editing_bank, layout, multisample, struck
+from .dynamics import editing_bank, layout, multisample
 from .notes import UNPITCHED
 from .storage import Refuse, digest, key, private_dir, publish, put_json, read_json, require
 
@@ -97,17 +97,56 @@ def compress_kit(rows, zones):
     return tuple(result)
 
 
-def ring(line, zones):
-    """A kit saved before its zones were one shot gets the setting; its recordings stay as they are."""
-    return [replace(z, **struck(z.root)) for z in zones] if line.role in UNPITCHED else zones
+def source_program(src, line):
+    """The program a part of an as-is performance plays: the one that came with the notes (LPM_MIDI_PROGRAMS), else the source build's."""
+    if line.role in original_roles():
+        return program_files(Path(src), line)
+    own = os.environ.get("LPM_MIDI_PROGRAMS")
+    files = program_files(Path(own), line) if own else None
+    return files if files and files[1].is_file() else program_files(Path(src), line)
+
+
+def original_roles():
+    if os.environ.get("LPM_MIDI_ASIS") != "1" or not os.environ.get("LPM_MIDI_BANKS"):
+        return set()
+    return set(filter(None, os.environ.get("LPM_MIDI_UNFITTED", "").split(",")))
+
+
+def original_lines(score):
+    """MIDI import can normalize durations and regenerate controllers. Restore both from the verified score."""
+    roles = original_roles()
+    if not roles:
+        return score
+    from .unattended import read_score
+    original = read_score(Path(os.environ["LPM_MIDI_BANKS"]))
+    require(original.clock == score.clock, "original_clock_changed")
+    lines = {(v.role, v.name): v for v in original.lines if v.role in roles}
+    require({v.role for v in score.lines if v.role in roles} == roles, "missing_original_part")
+    result = []
+    for line in score.lines:
+        if line.role in roles:
+            prior = lines.get((line.role, line.name))
+            require(prior is not None and prior.muted == line.muted, "wrong_original_part")
+            line = replace(line, rows=prior.rows, cc=prior.cc)
+        result.append(line)
+    return replace(score, lines=tuple(result))
+
+
+def copy_program(src, line, dest, receipt):
+    bank, mapping = program_files(src, line)
+    _, record = instruments.load(bank, mapping)
+    for name in [record["patch"], *(item["name"] for item in record["samples"])]:
+        publish(dest / name, (bank / name).read_bytes())
+    publish(receipt, mapping.read_bytes())
 
 
 def source_banks(lines):
-    """Draft banks of the build an as-is performance was fitted on (LPM_MIDI_BANKS = that build folder), or None."""
+    """Use final source zones for kits without an override. Pitched drafts stay unchanged."""
     src = os.environ.get("LPM_MIDI_BANKS")
     if os.environ.get("LPM_MIDI_ASIS") != "1" or not src:
         return None
-    files = {line.name: program_files(Path(src) / "Draft", line) for line in lines}
+    files = {line.name: source_program(src, line) if line.role in UNPITCHED
+             else program_files(Path(src) / "Draft", line) for line in lines}
     require(all(b.is_dir() and m.is_file() for b, m in files.values()), "missing_source_bank")
     return files
 
@@ -131,7 +170,7 @@ def dynamics(song, score, folder, emit):
             elif banks:
                 # As-is notes fitted on another build's banks render on those banks: re-sampling the stem from the
                 # fitted velocities would split the layers differently and give the performance a different bank.
-                bundle = [(line, ring(line, instruments.load(*banks[line.name])[0])) for line in lines]
+                bundle = [(line, instruments.load(*banks[line.name])[0]) for line in lines]
             else:
                 bundle = list(_part(song, score, i, lines))
                 target = inventory.decode(part.clip, voices.RATE)
@@ -265,18 +304,16 @@ def balance(song, score, root):
         # As-is notes were fitted on the source build's final programs. Re-levelling their layers changes the
         # instrument (#1749 fed5 drums: 12.2 -> 6.6 pt), so every program is the source program times ONE gain per
         # part, set to the stem level. A sum above full scale is the master bus's to catch, never the samples'.
-        unfitted = set(filter(None, os.environ.get("LPM_MIDI_UNFITTED", "").split(",")))
+        unfitted = original_roles()
         frames = round(song.mix.seconds * voices.RATE)
         preview = np.zeros((size, 2), "f")
         for line in active:
-            zones = instruments.load(*program_files(Path(src), line))[0]
+            zones = instruments.load(*source_program(src, line))[0]
             pcm = render.play(score.clock, line, zones)[0]
             if line.role in unfitted:  # nothing was fitted on it: it keeps its own program, sample for sample
                 gains[line.name], banks[line.name] = 1., zones
                 preview += pcm
                 continue
-            zones = ring(line, zones)
-            pcm = render.play(score.clock, line, zones)[0]
             level = voices.rms(pcm[:frames])
             require(level > 0, "silent_program")
             # A 24-bit sample cannot pass full scale: the gain stops there and the fader pass makes up the rest.
@@ -332,6 +369,8 @@ def programs(song, score, folder, emit):
             zones = fitted.get(line.name) or instruments.load(*program_files(root, line))[0]
         else:
             zones = [replace(z, wave=(z.wave * float(scale)).astype("f")) for z in instruments.load(*program_files(root, line))[0]]
+        if line.role in original_roles():
+            continue
         new, record = lift(score.clock, line, zones)
         if record["count"]:
             lifted[line.name] = record
@@ -354,7 +393,10 @@ def programs(song, score, folder, emit):
             gain = scale
             scaled = [replace(z, wave=(z.wave * float(scale)).astype("f")) for z in zones]
         dest, receipt = program_files(folder, line)
-        instruments.save(line.name, scaled, dest, receipt)
+        if line.role in original_roles():
+            copy_program(Path(os.environ["LPM_MIDI_BANKS"]), line, dest, receipt)
+        else:
+            instruments.save(line.name, scaled, dest, receipt)
         actual, record = instruments.load(dest, receipt)
         sound, report = render.safety(score.clock, line, actual)
         require(report["silentVoices"] == 0, "silent_voice_after_mixing")
@@ -449,7 +491,11 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
     put_json(folder / "settings.json", freeze)
     target = inventory.freeze_accompaniment(song, folder) if song.supplied else None
     original, report = transcribe.write(song, folder / "Transcription", key(freeze), emit)
-    score, a7 = conform.conform(dynamics(song, original, folder, emit), song)
+    draft = original_lines(dynamics(song, original, folder, emit))
+    score, a7 = conform.conform(draft, song)
+    kept = original_roles()
+    require(all(a == b for a, b in zip(draft.lines, score.lines, strict=True) if a.role in kept),
+            "original_requires_conformance")
     lines, reasons = qualification.vocabulary(score)
     require(not reasons, "invalid_draft")
     evidence = folder / "preview.json"
@@ -473,6 +519,7 @@ def prepare(song, folder, freeze, emit=lambda *_: None):
         result = dict(checksum=key(forecast), forecast=forecast)
         put_json(evidence, result)
     lifted = result["forecast"].get("lifted", {})
+    require(not any(line.name in lifted for line in score.lines if line.role in kept), "original_lifted")
     score = apply_lift(score, lifted)
     for record in a7:
         record["a3Lift"] = lifted.get(record["name"], dict(count=0, rows=[], dB=[]))

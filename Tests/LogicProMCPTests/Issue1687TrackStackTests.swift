@@ -22,18 +22,32 @@ import Testing
             var children: [Node] = []
             weak var parent: Node?
             var muted = false
+            var bus = 1
             init(_ name: String, kind: TrackStackKind? = nil) { self.name = name; self.kind = kind }
         }
         let root = Node("root")
+        let folders = TrackFolderReceipts()
+        let ax = FakeAXRuntimeBuilder()
+        var ids: [ObjectIdentifier: Int] = [:]
+        var document: String? = "fixture"
+        var complete = true
+        var failMixerOnce = false
+        var onRoutes: ((FakeLogic) -> Void)?
+        func populationFailure(_ rows: [TrackStackRow]) -> TrackStackEngine.Failure? {
+            complete ? nil : .hiddenTracksUnreadable
+        }
         var selected: Set<ObjectIdentifier> = []
         var sheet: TrackStackKind?? = nil   // .some(nil) open, nothing chosen
         var stackCounter = 0
         var createdName: String?
+        var redrawOnRestore = false
         var toggles = 0
         var failToggleOnRestore = false
         var createButtonWorks = true
         var createLeavesTheSheet = false // Create was pressed and nothing happened (#1991)
         var mixerSelects = true
+        var afterSelection: ((FakeLogic) -> Void)?
+        var afterFlatten: ((FakeLogic) -> Void)?
         var unknownHeader: String?       // this row's stack-header status does not read
         var unreadMute: String?          // this row's mute does not read
         var refuseToggleOf: String?      // the Mixer switch of this stack is not found
@@ -42,6 +56,8 @@ import Testing
         var zeroControls: String?        // this stack header exposes no channel controls
         var unreadControls: String?      // a child role of this row does not read
         var noEffectOnce: String?        // the first press of this stack's switch does nothing
+        var playing = false
+        func stopped() -> Bool { !playing }
         var log: [String] = []
 
         init(_ names: [String]) {
@@ -68,10 +84,41 @@ import Testing
                 var row = TrackStackRow(name: n.name, isStackHeader: n.name == unknownHeader ? nil : n.kind != nil, collapsed: n.kind == nil ? nil : n.collapsed,
                                      checkBoxes: controls.0, sliders: controls.1,
                                      selected: selected.contains(ObjectIdentifier(n)), muted: n.name == unreadMute ? nil : n.muted)
+                let key = ObjectIdentifier(n)
+                if ids[key] == nil { ids[key] = ids.count + 2 }
+                row.binding = .init(window: ax.element(1), document: document, header: ax.element(ids[key]!))
+                if n.kind == .folder { row.pan = nil }
                 row.controlsReadable = n.name != unreadControls
                 return row
             }
         }
+        var unreadableRoutes = false
+        var rebuild = false
+        var missingFolderStrip = false
+        var missingOutput = false
+        var withSend = false
+        var misrouteAfterCreate = false
+        var differentOutput = false
+        func routes(for rail: [TrackStackRow], range: Range<Int>) -> [AuxBus.Strip]? {
+            onRoutes?(self)
+            guard !unreadableRoutes, visible.count == rail.count else { return nil }
+            return visible[range].map { node in
+                if node.kind == .folder {
+                    if missingFolderStrip { return AuxBus.Strip(name: nil, input: .unreadable, output: .unreadable, sends: nil) }
+                    return AuxBus.Strip(name: node.name, input: .noSlot, output: .noSlot, sends: [])
+                }
+                var parent = node.parent
+                while parent?.kind == .folder { parent = parent?.parent }
+                let output = parent?.kind == .summing ? "Bus \(parent?.bus ?? 0)" : "Stereo Output"
+                let changed = (differentOutput || (misrouteAfterCreate && stackCounter > 0)) && node.name == "A"
+                let send = SendSlotObservation(ordinal: 1, state: .occupiedUnknownDestination, levelRaw: 0,
+                                               levelDescription: "-∞", bypassed: false, destinationDisplay: "Bus 8")
+                return AuxBus.Strip(name: node.name, input: node.kind == .summing ? .source("Bus \(node.bus)") : .noSlot,
+                                    output: missingOutput && node.name == "A" ? .unreadable : .destination(changed ? "Bus 27" : output),
+                                    sends: withSend && node.name == "A" ? [send] : [])
+            }
+        }
+
         var staleStripNames: Set<String> = []
         func toggleDisclosure(row: Int, restoring original: [TrackStackRow]?) -> Bool {
             let restoring = original != nil
@@ -89,12 +136,15 @@ import Testing
             if v[row].name == noEffectOnce { noEffectOnce = nil; return true }
             if cancelAfterOpen, !restoring, v[row].collapsed { withUnsafeCurrentTask { $0?.cancel() } }
             if failToggleOnRestore, toggles % 2 == 0 { return true }   // acknowledged, no effect
+            if restoring && redrawOnRestore { ids = ids.mapValues { $0 + 100 } }
             v[row].collapsed.toggle(); return true
         }
         func select(rows: [Int]) -> Bool {
             guard mixerSelects, AXTrackStackSurface.actuate({ true }) else { return false }
             let v = visible
             selected = Set(rows.map { ObjectIdentifier(v[$0]) })
+            afterSelection?(self)
+            if failMixerOnce { failMixerOnce = false; return false }
             if cancelAfterSelect { withUnsafeCurrentTask { $0?.cancel() } }
             return true
         }
@@ -111,7 +161,9 @@ import Testing
             let chosen = visible.filter { selected.contains(ObjectIdentifier($0)) }
             guard let first = chosen.first, let parent = first.parent, let at = parent.children.firstIndex(where: { $0 === first }) else { return false }
             stackCounter += 1
+            if rebuild { ids = ids.mapValues { $0 + 100 } }
             let header = Node(createdName ?? (kind == .folder ? "Sub \(stackCounter)" : "Sum \(stackCounter)"), kind: kind)
+            header.bus = stackCounter
             header.collapsed = kind == .folder
             for n in chosen { n.parent?.children.removeAll { $0 === n } }
             add(header, to: parent, at: min(at, parent.children.count))
@@ -128,10 +180,15 @@ import Testing
                   let at = parent.children.firstIndex(where: { $0 === header }) else { return false }
             parent.children.remove(at: at)
             for (offset, child) in header.children.enumerated() { add(child, to: parent, at: at + offset) }
+            afterFlatten?(self)
             log.append("flattened \(header.name)")
             return true
         }
-        func wait(_ seconds: Double, until check: () -> Bool) -> Bool { check() }
+        var onMuteWait: ((FakeLogic) -> Void)?
+        func wait(_ seconds: Double, until check: () -> Bool) -> Bool {
+            if seconds == 1 { onMuteWait?(self) }
+            return check()
+        }
     }
 
     static func json(_ result: ChannelResult) -> [String: Any] {
@@ -200,6 +257,439 @@ import Testing
     }
 
     // MARK: Create
+
+    @Test func relationshipScope() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let creation = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        #expect(logic.visible.map(\.name) == ["Sub 1", "C"])
+        let removal = TrackStackEngine.flatten(logic, index: 0)
+        for result in [creation, removal] {
+            let body = Self.json(result)
+            let preserved = try #require(body["preservation_verified"] as? Bool)
+            #expect(!preserved)
+            let missing = try #require(body["unverified_relationships"] as? [String])
+            #expect(missing.contains("sidechains") && missing.contains("automation"))
+            #expect(missing.contains(where: { $0.contains("A:") && $0.contains("collapsed") }))
+        }
+    }
+
+    @Test func summingInspectionReportsBothLoans() throws {
+        var restoration = AccessibilityChannel.StackRestoration()
+        restoration.record(.error(#"{"mixer_view_restored":false,"selection_restored":true}"#))
+        let refusal = Self.json(restoration.reporting(.error("{}")))
+        let view = try #require(refusal["mixer_view_restored"] as? Bool)
+        let selection = try #require(refusal["selection_restored"] as? Bool)
+        #expect(!view)
+        #expect(selection)
+        restoration.record(.success(#"{"mixer_view_restored":true,"selection_restored":false}"#))
+        let success = Self.json(restoration.reporting(.success("{}")))
+        let finalView = try #require(success["mixer_view_restored"] as? Bool)
+        let finalSelection = try #require(success["selection_restored"] as? Bool)
+        #expect(!finalView)
+        #expect(!finalSelection)
+    }
+
+    @Test func summingTargetChangedDuringInspection() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let held = try #require(logic.rows())
+        let old = logic.root.children.removeFirst()
+        logic.add(FakeLogic.Node(old.name), to: logic.root, at: 0)
+        let result = TrackStackEngine.create(logic, kind: .summing, indices: [0, 1], held: held)
+        #expect(!result.isSuccess)
+        #expect(logic.log.isEmpty && logic.selected.isEmpty)
+    }
+
+    @Test func summingChecksMixerOnlyReceiver() {
+        let source = AuxBus.Strip(name: "A", input: .noSlot, output: .destination("Stereo Output"), sends: [])
+        let changed = AuxBus.Strip(name: "A", input: .noSlot, output: .destination("Bus 1"), sends: [])
+        let aux = AuxBus.Strip(name: "Sum", input: .source("Bus 1"), output: .destination("Stereo Output"), sends: [])
+        let other = AuxBus.Strip(name: "Other", input: .source("Bus 1"), output: .destination("Stereo Output"), sends: [])
+        #expect(AccessibilityChannel.stackReceiver(before: [source], after: [aux, changed],
+                                                    bus: 1, name: "Sum", sources: ["A"]) == 0)
+        let collision = AccessibilityChannel.receiverChecks(before: [source, other], after: [aux, changed, other],
+                                                             bus: 1, name: "Sum", sources: ["A"])
+        #expect(collision.failed.contains(where: { $0["row"] == "Other" }))
+        #expect(AccessibilityChannel.stackReceiver(before: [source, other], after: [aux, changed, other],
+                                                    bus: 1, name: "Sum", sources: ["A"]) == nil)
+    }
+
+    @Test func selectionTimeoutRestoresOriginal() {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = logic.select(rows: [2])
+        let original = logic.selected
+        logic.failMixerOnce = true
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        #expect(body["reason"] as? String == "selection_not_exact")
+        #expect(logic.selected == original && logic.log.isEmpty)
+    }
+
+    // The 13.0 rail snapshots redact the names. The adjacent legend's
+    // controls are from the en-US/ko-KR navigation-free censuses (2026-09-05).
+    @Test(arguments: ["en", "ko"], ["absent", "shown", "hidden", "unknown", "failed", "missingGlobal"])
+    func stackLegend(locale: String, state: String) throws {
+        let url = Issue290SnapshotRedactionTests.fixtureURL("logic-13.0-desktop-\(locale)-track-headers.json")
+        let capture = try JSONDecoder().decode(AXSnapshot.Document.self, from: Data(contentsOf: url))
+        let names = capture.root.children.indices.map { "Track \($0)" }
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 0, withMixer: false)
+        let b = f.b
+        let ko = locale == "ko"
+        b.setRole(f.rail, capture.root.role)
+        b.setAttribute(f.rail, kAXDescriptionAttribute, ko ? "트랙 헤더" : "Track Headers")
+        for (header, node) in zip(f.rows, capture.root.children) { b.setRole(header, node.role) }
+        func element(_ id: Int, _ role: String, _ description: String = "") -> AXUIElement {
+            let e = b.element(id)
+            b.setRole(e, role)
+            b.setAttribute(e, kAXDescriptionAttribute, description)
+            b.setAttribute(e, kAXWindowAttribute, f.window)
+            return e
+        }
+        let split = element(701, "AXSplitGroup"), headerSplit = element(702, "AXSplitGroup")
+        let scroll = element(703, "AXScrollArea"), legendSplit = element(704, "AXSplitGroup")
+        let group = element(705, "AXGroup", ko ? "트랙 범례" : "Tracks legend")
+        let bar = element(711, "AXGroup", "Control Bar")
+        let transport = [element(712, "AXCheckBox", AXLocalePolicy.transportPlayControl.canonical),
+                         element(713, "AXCheckBox", AXLocalePolicy.transportRecordControl.canonical)]
+        for box in transport { b.setAttribute(box, kAXValueAttribute, 0) }
+        b.setChildren(bar, transport)
+        b.setChildren(f.window, [split, bar])
+        b.setChildren(split, [legendSplit, headerSplit])
+        b.setChildren(headerSplit, [scroll])
+        b.setChildren(scroll, [f.rail])
+        b.setChildren(legendSplit, [group])
+        var controls = [element(706, "AXButton", ko ? "트랙 추가   ⌥⌘N" : "Add Tracks   ⌥⌘N"),
+                        element(707, "AXButton", ko ? "설정을 복제한 새로운 트랙   ⌘D" : "New Track with Duplicate Settings   ⌘D")]
+        if state != "missingGlobal" {
+            controls.append(element(708, "AXCheckBox", ko ? "글로벌 트랙 보기/가리기   G" : "Show/Hide Global Tracks   G"))
+        }
+        if state == "unknown" { controls.append(element(709, "AXCheckBox", "Other   H")) }
+        if state == "shown" || state == "hidden" {
+            let hide = element(710, "AXCheckBox", ko ? "가려진 트랙 보기/가리기   H" : "Show/Hide Hidden Tracks   H")
+            b.setAttribute(hide, kAXValueAttribute, state == "shown" ? 1 : 0)
+            controls.append(hide)
+        }
+        b.setChildren(group, controls)
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { item, attribute in
+            if state == "failed", attribute == kAXDescriptionAttribute as String,
+               CFEqual(item, b.element(708)) { return .failure(.malformedAttribute) }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let surface = AXTrackStackSurface(runtime: runtime)
+        let rows = try #require(surface.rows())
+        #expect(rows.count == 4)
+        if state == "shown" || state == "absent" {
+            #expect(surface.completePopulation(rows))
+        } else {
+            #expect(!surface.completePopulation(rows))
+            let body = Self.json(TrackStackEngine.create(surface, kind: .folder, indices: [2, 3]))
+            #expect(body["reason"] as? String == (state == "hidden" ? "hidden_tracks_out_of_sight" : "hidden_tracks_unreadable"))
+        }
+        let legacy = AXLogicProElements.hiddenTrackViewRead(headers: f.rows, in: f.window, runtime: runtime)
+        if state == "hidden" || state == "shown" {
+            let view = try #require(legacy)
+            if state == "shown" { #expect(view.shown) } else { #expect(!view.shown) }
+        } else {
+            #expect(legacy == nil)
+        }
+    }
+
+    @Test func refuseIncompleteRail() {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.complete = false
+        #expect(!TrackStackEngine.flatten(logic, index: 0).isSuccess)
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
+        #expect(logic.stackCounter == 1)
+    }
+
+    @Test func missingProjectCannotAuthorizeSelectionOrDisclosure() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.document = nil
+        let result = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        #expect(!result.isSuccess)
+        #expect(logic.selected.isEmpty && logic.log.isEmpty)
+        logic.document = "fixture"
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let toggles = logic.toggles
+        logic.document = nil
+        #expect(!TrackStackEngine.flatten(logic, index: 0).isSuccess)
+        #expect(logic.toggles == toggles)
+    }
+
+    @Test func unreadPeerDuringSelection() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.afterSelection = { $0.unreadMute = "C" }
+        let result = TrackStackEngine.flatten(logic, index: 0)
+        #expect(result.isSuccess)
+        let unread = try #require(Self.json(result)["unverified_relationships"] as? [String])
+        #expect(unread.contains("C: mute unread after"))
+    }
+
+    @Test func replacedBeforeSelection() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.onRoutes = { live in
+            live.onRoutes = nil
+            let old = live.root.children.removeFirst()
+            live.add(FakeLogic.Node(old.name), to: live.root, at: 0)
+        }
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        #expect(body["reason"] as? String == "track_order_changed")
+        #expect(logic.log.isEmpty)
+    }
+
+    @Test(arguments: [false, true])
+    func unrelatedEditOnlyBlocksCompensation(insertPeer: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let made = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]))
+        let id = try #require(UUID(uuidString: made["folder_receipt"] as? String ?? ""))
+        let peer = try #require(logic.node("C"))
+        peer.name = "D"
+        if insertPeer { logic.add(FakeLogic.Node("Peer"), to: logic.root, at: 0) }
+        let index = insertPeer ? 1 : 0
+        #expect(!TrackStackEngine.flatten(logic, index: index, compensating: id).isSuccess)
+        #expect(TrackStackEngine.flatten(logic, index: index).isSuccess)
+        let expected = insertPeer ? ["Peer", "A", "B", "D"] : ["A", "B", "D"]
+        #expect(logic.visible.map(\.name) == expected)
+    }
+
+    @Test func editedBeforeFlatten() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let folder = try #require(logic.node("Sub 1"))
+        logic.add(FakeLogic.Node("External"), to: folder)
+        #expect(!TrackStackEngine.flatten(logic, index: 0).isSuccess)
+        #expect(logic.root.children.first === folder)
+    }
+
+    @Test(arguments: [true, false])
+    func ownedInverse(contiguous: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        try #require(logic.select(rows: [2]))
+        logic.afterFlatten = { _ = $0.select(rows: [0, 1]) }
+        let result = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, contiguous ? 1 : 2]))
+        let id = try #require(UUID(uuidString: result["folder_receipt"] as? String ?? ""))
+        #expect(!TrackStackEngine.flatten(logic, index: 0, compensating: UUID()).isSuccess)
+        let restored = TrackStackEngine.flatten(logic, index: 0, compensating: id)
+        #expect(channelResultIsVerified(restored))
+        #expect(logic.rows()?.map(\.selected) == [false, false, true])
+        #expect(logic.visible.map(\.name) == ["A", "B", "C"])
+    }
+
+    @Test(arguments: [true, false])
+    func nestedFolderWithoutPan(unreadable: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        if unreadable { logic.unreadMute = "B" }
+        let result = TrackStackEngine.flatten(logic, index: 0)
+        #expect(result.isSuccess)
+        #expect(logic.log.contains("flattened Sub 2"))
+        if unreadable {
+            let unread = try #require(Self.json(result)["unverified_relationships"] as? [String])
+            #expect(unread.contains("B: mute unread before and after"))
+        }
+    }
+
+    @Test func changedAfterRouteSample() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.onRoutes = { live in
+            if live.stackCounter > 0 && live.visible.count == 4 {
+                live.onRoutes = { $0.differentOutput = true }
+            }
+        }
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
+    }
+
+    @Test(arguments: ["strip", "output", "header", "all"])
+    func unreadRelationships(field: String) throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.missingFolderStrip = field == "strip"
+        logic.rebuild = field == "header"
+        logic.unreadableRoutes = field == "all"
+        logic.onRoutes = { live in
+            if live.stackCounter > 0 { live.missingOutput = field == "output" }
+        }
+        let creation = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        #expect(creation.isSuccess)
+        #expect(logic.toggles == 2)
+        let missing = try #require(Self.json(creation)["unverified_relationships"] as? [String])
+        #expect(missing.contains(where: { $0.contains(field == "all" ? "strip" : field) }))
+        logic.afterFlatten = { live in
+            live.ids = live.ids.mapValues { $0 + 100 }
+            live.unreadMute = "A"
+        }
+        let flat = TrackStackEngine.flatten(logic, index: 0)
+        #expect(flat.isSuccess)
+        let unread = try #require(Self.json(flat)["unverified_relationships"] as? [String])
+        #expect(unread.contains(where: { $0.contains("A: header") }))
+        #expect(unread.contains(where: { $0.contains("A: mute") }))
+    }
+
+    @Test(arguments: [true, false])
+    func lostSend(creating: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.withSend = true
+        logic.onRoutes = { live in
+            if creating && live.stackCounter > 0 { live.withSend = false }
+        }
+        let creation = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.afterFlatten = { $0.withSend = false }
+        let result = creating ? creation : TrackStackEngine.flatten(logic, index: 0)
+        #expect(!result.isSuccess)
+        let failures = try #require(Self.json(result)["failed_checks"] as? [[String: String]])
+        let send = try #require(failures.first(where: { $0["field"] == "sends" }))
+        #expect(send["row"] == "A")
+        let previous = try #require(send["before"])
+        #expect(previous.contains("Bus 8"))
+        #expect(send["after"] == "[]")
+    }
+
+    @Test("969: membership alone cannot verify a changed output", arguments: [TrackStackKind.folder, .summing])
+    func wrongMemberRoute(_ kind: TrackStackKind) {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.misrouteAfterCreate = true
+        let body = Self.json(TrackStackEngine.create(logic, kind: kind, indices: [0, 1]))
+        #expect(body["reason"] as? String == "created_stack_mismatch")
+        #expect(logic.stackCounter == 1)
+    }
+
+    @Test("969: refuse mixed destinations before sending Create")
+    func mixedDestinations() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.differentOutput = true
+        let body = Self.json(TrackStackEngine.create(logic, kind: .summing, indices: [0, 1]))
+        #expect(body["reason"] as? String == "no_common_output")
+        #expect(logic.log.isEmpty && logic.selected.isEmpty)
+    }
+
+    @Test("969: a summing receipt binds both outputs to the one host-created return")
+    func summingReceipt() {
+        let logic = FakeLogic(["A", "B", "C"])
+        let body = Self.json(TrackStackEngine.create(logic, kind: .summing, indices: [0, 1]))
+        #expect(body["summing_bus"] as? Int == 1)
+        #expect(body["summing_output"] as? String == "stereo_output")
+        #expect(logic.stackCounter == 1)
+    }
+
+    @Test("969: a concurrent reorder during selection stops Create")
+    func orderChanged() {
+        let logic = FakeLogic(["A", "B", "C"])
+        logic.afterSelection = { $0.root.children.swapAt(0, 1) }
+        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 2]))
+        #expect(body["reason"] as? String == "selection_not_exact")
+        #expect(logic.log.isEmpty)
+    }
+
+    @Test("969: a user-filled folder is left intact")
+    func changedMembership() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let folder = try #require(logic.node("Sub 1"))
+        logic.afterSelection = { $0.add(FakeLogic.Node("External"), to: folder) }
+        let body = Self.json(TrackStackEngine.flatten(logic, index: 0))
+        #expect(body["state"] as? String == "C")
+        #expect(logic.root.children.first === folder)
+        #expect(folder.children.map(\.name) == ["A", "B", "External"])
+        #expect(folder.collapsed)
+    }
+
+    @Test func changedMembershipWithoutReordering() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let folder = try #require(logic.node("Sub 1"))
+        logic.afterSelection = { live in
+            let peer = live.root.children.removeLast()
+            live.add(peer, to: folder)
+        }
+        let body = Self.json(TrackStackEngine.flatten(logic, index: 0))
+        #expect(body["reason"] as? String == "membership_changed")
+        #expect(logic.root.children.first === folder)
+        #expect(folder.collapsed)
+    }
+
+    @Test func unreadFlattenOutput() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        logic.afterFlatten = { $0.missingOutput = true }
+        let flat = TrackStackEngine.flatten(logic, index: 0)
+        #expect(flat.isSuccess)
+        let unread = try #require(Self.json(flat)["unverified_relationships"] as? [String])
+        #expect(unread.contains("A: output unread after"))
+        let verified = try #require(Self.json(flat)["track_routes_verified"] as? Bool)
+        #expect(!verified)
+    }
+
+    /// #1688, 13.0.1, 2026-12-28: twelve strips outside the Mixer's view said "output" before the stack and "Stereo Out" after it.
+    @Test func aStripNotDrawnYetNamesNoDestination() {
+        func strip(_ output: String) -> AuxBus.Strip {
+            AXTrackStackSurface.drawn(AuxBus.Strip(name: "Snare 02", input: .source("Input 1"), output: .destination(output), sends: []))
+        }
+        #expect(strip("output").output == .unreadable)
+        #expect(strip("Stereo Out").output == .destination("Stereo Out"))
+        var checks = TrackStackEngine.Checks()
+        checks.routes("Snare 02", strip("output"), strip("Stereo Out"))
+        #expect(checks.failed.isEmpty && !checks.routesVerified)
+        checks.routes("Snare 02", strip("Bus 3"), strip("Stereo Out"))
+        #expect(checks.failed.count == 1)
+    }
+
+    @Test("969: flatten must also preserve descendants of a folded child")
+    func hiddenDescendantChanged() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let hidden = try #require(logic.node("B"))
+        logic.afterFlatten = { _ in hidden.name = "External" }
+        let body = Self.json(TrackStackEngine.flatten(logic, index: 0))
+        #expect(body["reason"] as? String == "flatten_readback_mismatch")
+        #expect(hidden.name == "External")
+    }
+
+    @Test func mutedFolderWaitsForVisibleMuteRead() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let header = try #require(logic.visible.first)
+        header.muted = true
+        header.collapsed = false
+        logic.unreadMute = "A"
+        logic.onMuteWait = { $0.unreadMute = nil }
+        let flat = TrackStackEngine.flatten(logic, index: 0)
+        #expect(flat.isSuccess)
+        #expect(logic.visible.map(\.name) == ["A", "B", "C"])
+    }
+
+    @Test func mutedFolderRequiresHeaderButReportsBlinkingMember() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let original = try TrackStackEngine.readStructure(logic, routing: true).get()
+        var current = original
+        current.entries[1].row.muted = nil
+        let checks = try #require(TrackStackEngine.replacementChecks(original, current, header: 0))
+        #expect(checks.unread.contains("A: mute unread after"))
+        current.entries[1].row.muted = true
+        #expect(TrackStackEngine.replacementChecks(original, current, header: 0) == nil)
+        current = original
+        current.entries[0].row.muted = nil
+        #expect(TrackStackEngine.replacementChecks(original, current, header: 0) == nil)
+        current = original
+        current.entries[1].parent = nil
+        #expect(TrackStackEngine.replacementChecks(original, current, header: 0) == nil)
+    }
+
+    @Test("969: nonadjacent folder membership and inverse retain the physical siblings")
+    func folderRoundTrip() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let original = logic.visible
+        for order in [[0, 2, 1, 3], [0, 1, 2, 3]] {
+            let create = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [0, 2]))
+            let reread = try #require(create["reread_required"] as? Bool)
+            #expect(reread)
+            let flatten = Self.json(TrackStackEngine.flatten(logic, index: 0))
+            #expect(flatten["state"] as? String == "A")
+            #expect(flatten["before"] != nil && flatten["after"] != nil)
+            #expect(logic.visible.elementsEqual(order.map { original[$0] }, by: { $0 === $1 }))
+        }
+    }
 
     @Test("create folder and summing: kind, name, exact members and order read back")
     func createBoth() throws {
@@ -314,19 +804,372 @@ import Testing
 
     // MARK: Review #1734 blockers
 
-    @Test("STACK-1: create and flatten refuse names that occur twice, before any change")
-    func ambiguousNamesRefused() throws {
+    @Test func automationBelongsToTheHeaderAlone() throws {
+        typealias Fixture = Issue884OfflineTimelineTests
+        let data = try Fixture.project(Fixture.fader(42240, 70))
+        let automated = try #require(TrackStackEngine.folderHasPoints(data, channel: "Audio 1"))
+        #expect(automated)
+        let clean = try Fixture.project()
+        let empty = try #require(TrackStackEngine.folderHasPoints(clean, channel: "Audio 1"))
+        #expect(!empty)
+        #expect(TrackStackEngine.folderHasPoints(clean, channel: "missing") == nil)
+    }
+
+    @Test func changedFolderApprovalVetoesFlatten() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let result = TrackStackEngine.flatten(logic, index: 0, approving: { _ in false })
+        #expect(Self.json(result)["reason"] as? String == "folder_changed")
+        #expect(logic.visible.map(\.name) == ["Sub 1", "C"])
+    }
+
+    @Test func failedReplacementRestoresOriginalAfterPasses() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let structure = try TrackStackEngine.readStructure(logic).get()
+        let change = try #require(TrackStackEngine.folderChange(in: structure, header: 0, positions: [4],
+            adding: true, stopped: true, color: 45, automation: .read, hasPoints: false))
+        #expect(channelResultIsVerified(TrackStackEngine.flatten(logic, index: 0)))
+        let flat = try #require(logic.rows())
+        #expect(channelResultIsVerified(TrackStackEngine.move(logic, from: flat, to: [0, 1, 3, 2])))
+        logic.mixerSelects = false
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1, 2]).isSuccess)
+        logic.mixerSelects = true
+        let current = try #require(logic.rows())
+        let restored = change.original.compactMap { change.order.firstIndex(of: $0) }
+        #expect(channelResultIsVerified(TrackStackEngine.move(logic, from: current, to: restored)))
+        logic.createdName = change.header.name
+        #expect(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])))
+        let after = try TrackStackEngine.readStructure(logic).get()
+        #expect(after.entries.map { $0.row.name } == structure.entries.map { $0.row.name })
+        #expect(after.stacks == structure.stacks)
+    }
+
+    @Test func dirtyReplacementNeedsAFreshSavedReading() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try SavedTrackColorTests.Document(dir)
+        let saved = try doc.reader.read(doc.url.path)
+        doc.dirty = true
+        let failed = await TrackStackEngine.savedReplacement(path: doc.url.path, reader: doc.reader, save: { _ in false })
+        #expect(failed == nil)
+        let fresh = await TrackStackEngine.savedReplacement(path: doc.url.path, reader: doc.reader, save: { _ in
+            doc.dirty = false
+            return true
+        })
+        #expect(fresh?.reading(0).row_uuid == saved.reading(0).row_uuid)
+    }
+
+    @Test(arguments: [true, false])
+    func recoverCreatedReplacementWhenRenameFails(took: Bool) async throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1, 2])
+        let raw = try #require(Self.json(made)["folder_receipt"] as? String)
+        let receipt = try #require(UUID(uuidString: raw))
+        let failed = await TrackStackEngine.nameCreated(made, on: logic, name: "Drums") { i, name in
+            if took { logic.visible[i].name = name }
+            return false
+        }
+        #expect(!channelResultIsVerified(failed))
+        let members = ["A", "B", "C"]
+        let blocked = TrackStackEngine.flattenReplacement(logic, index: 0, receipt: receipt, members: members, name: "Drums") { false }
+        #expect(!channelResultIsVerified(blocked))
+        let recovered = TrackStackEngine.flattenReplacement(logic, index: 0, receipt: receipt, members: members, name: "Drums") { true }
+        #expect(channelResultIsVerified(recovered))
+        logic.createdName = "Drums"
+        #expect(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])))
+        let after = try TrackStackEngine.readStructure(logic).get()
+        #expect(after.stacks.first?.members == [1, 2])
+    }
+
+    @Test func replacementMutesBeforeReusingLeftoverStripName() async throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1, 2, 3])
+        var selections: [Int] = []
+        let named = try await TrackStackEngine.configureReplacement(made, on: logic, index: 0, name: "Room",
+            level: "0.0", muted: true, solo: false, held: { _ in
+                let rows = try #require(logic.rows())
+                return try #require(rows.first)
+            }, select: { selections.append($0); return true }, write: { operation, params in
+                #expect(operation == "track.set_mute")
+                #expect(selections == [0])
+                #expect(params["enabled"] == "true")
+                #expect(logic.visible[0].name == "Sub 1")
+                logic.visible[0].muted = true
+                return .success(HonestContract.encodeStateA(extras: [:]))
+            }) { i, name in
+                guard logic.visible[i].muted else { return false }
+                logic.visible[i].name = name
+                return true
+            }
+        #expect(channelResultIsVerified(named))
+        #expect(logic.visible.map(\.name) == ["Room"])
+    }
+
+    @Test func replacementReportsAmbiguousMuteStrip() throws {
+        let result = ChannelResult.error(HonestContract.encodeStateC(error: .selectionNotExclusive,
+            hint: "No strip", extras: ["mixer_refusal": "no_strip_selected_target", "selection_restored": true]))
+        do {
+            try TrackStackEngine.RebuildFailure.setter("track.set_mute", 0, "true", result)
+            Issue.record("Ambiguous strip accepted")
+        } catch let failure as TrackStackEngine.RebuildFailure {
+            #expect(failure.reason.contains("mixer_refusal=no_strip_selected_target"))
+        }
+        let inner = HonestContract.encodeStateC(error: .selectionNotExclusive, hint: "Several tracks are selected.")
+        let wrapped = ChannelResult.error(HonestContract.encodeStateC(error: .channelsExhausted, hint: "No channel",
+            extras: ["last_error": inner, "ax_refusal": ["error": "element_not_found"]]))
+        do {
+            try TrackStackEngine.RebuildFailure.setter("mixer.set_volume", 0, "-6.0", wrapped)
+            Issue.record("Exhausted channels accepted")
+        } catch let failure as TrackStackEngine.RebuildFailure {
+            #expect(failure.reason.contains("channels_exhausted last_error=selection_not_exclusive ax_error=element_not_found"))
+        }
+    }
+
+    @Test func rebuildSetterAndRecoveryReasons() throws {
+        typealias Failure = TrackStackEngine.RebuildFailure
+        let result = ChannelResult.success(HonestContract.encodeStateB(reason: .readbackMismatch,
+            extras: ["observed": false, "selection_restored": true, "name": "Private"]))
+        let reason: String
+        do {
+            try Failure.setter("track.set_mute", 0, "true", result)
+            Issue.record("Unverified mute accepted")
+            return
+        } catch let error as Failure { reason = error.reason }
+        #expect(reason == "track=0 track.set_mute unverified readback_mismatch selection_restored=true expected=true actual=false")
+        for recovery in [nil, "track=2 arrange_unknown_row"] {
+            let body = Self.json(TrackStackEngine.replacementFailure(reason, recovery: recovery, leftovers: [], actual: []))
+            #expect(body["state"] as? String == "B")
+            #expect(body["observation"] as? String == reason)
+            #expect(body["restore_observation"] as? String == recovery)
+            let restored = try #require(body["original_restored"] as? Bool)
+            #expect((restored ? "restored" : "not") == (recovery == nil ? "restored" : "not"))
+        }
+        try Failure.setter("track.set_mute", 0, "true", .success(HonestContract.encodeStateA(extras: [:])))
+    }
+
+    @Test func rebuildLaterLevelCannotVerifyFailedSetter() throws {
+        let row = TrackStackRow(name: "Private", isStackHeader: true, levelDB: "-6.0")
+        let failed = ChannelResult.error(HonestContract.encodeStateB(reason: .readbackUnavailable))
+        do {
+            try TrackStackEngine.RebuildFailure.setter("mixer.set_volume", 0, "-6.0", failed) { row }
+            Issue.record("A later sample overrode a failed setter")
+        } catch let error as TrackStackEngine.RebuildFailure {
+            #expect(error.reason == "track=0 mixer.set_volume failed readback_unavailable header=-6.0 expected=-6.0 actual=unread")
+        }
+    }
+
+    @Test func rebuildHeaderReasons() throws {
+        typealias Failure = TrackStackEngine.RebuildFailure
+        let expected = TrackStackRow(name: "Private", isStackHeader: true, muted: true, levelDB: "-6.0", pan: nil)
+        try Failure.header(2, expected: expected, actual: expected)
+        var row = expected
+        func check(_ message: String) throws {
+            do {
+                try Failure.header(2, expected: expected, actual: row)
+                Issue.record("Changed header accepted")
+            } catch let error as Failure { #expect(error.reason == "track=2 " + message) }
+        }
+        row.levelDB = "0.0"
+        try check("level_db expected=-6.0 actual=0.0")
+        row.muted = nil
+        try check("mute expected=true actual=unread")
+        row.name = "Other"
+        try check("header_name_changed")
+    }
+
+    @Test func membershipOrderAndRollback() throws {
+        let logic = FakeLogic(["X", "A", "B", "C", "D"])
+        #expect(TrackStackEngine.create(logic, kind: .folder, indices: [1, 2]).isSuccess)
+        let structure = try TrackStackEngine.readStructure(logic).get()
+        func change(_ positions: [Int], adding: Bool = true) -> TrackStackEngine.FolderChange? {
+            TrackStackEngine.folderChange(in: structure, header: 1, positions: positions, adding: adding,
+                stopped: true, color: 45, automation: .read, hasPoints: false)
+        }
+        let addition = try #require(change([5, 4]))
+        #expect(addition.members == [2, 3, 4, 5])
+        #expect(change([0])?.members == [0, 2, 3])
+        let already = try #require(change([2]))
+        #expect(already.unchanged)
+        let removal = try #require(change([2], adding: false))
+        #expect(removal.order == [0, 3, 2, 4, 5])
+        #expect(removal.recovery(from: removal.order) == [[0, 2]])
+        #expect(change([2, 3], adding: false) == nil)
+        #expect(change([5], adding: false) == nil)
+    }
+
+    @Test func membershipNeedsAReadableUnautomatedFolder() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        #expect(TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
+        let structure = try TrackStackEngine.readStructure(logic).get()
+        func allowed(_ s: TrackStackStructure, stopped: Bool = true, color: Int? = 45,
+                     mode: AutomationMode? = .read, points: Bool? = false) -> Bool {
+            TrackStackEngine.folderChange(in: s, header: 0, positions: [3], adding: true, stopped: stopped,
+                                         color: color, automation: mode, hasPoints: points) != nil
+        }
+        #expect(allowed(structure))
+        #expect(!allowed(structure, stopped: false))
+        #expect(!allowed(structure, mode: .touch))
+        #expect(!allowed(structure, mode: nil))
+        #expect(!allowed(structure, points: true))
+        #expect(!allowed(structure, points: nil))
+        #expect(!allowed(structure, color: nil))
+        var s = structure
+        s.entries[0].row.levelDB = nil
+        #expect(!allowed(s))
+        s = structure
+        s.entries[3].parent = 2
+        #expect(!allowed(s))
+        s = structure
+        s.entries[1].row.isStackHeader = true
+        #expect(!allowed(s))
+        s = structure
+        s.stacks[0].kind = .summing
+        #expect(!allowed(s))
+    }
+
+    @Test(arguments: [true, false])
+    func namingAStack(accepted: Bool) async throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1], name: "").isSuccess)
+        #expect(logic.log.isEmpty)
+        let result = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1], name: "보컬")
+        let named = await TrackStackEngine.nameCreated(result, on: logic, name: "보컬") { index, name in
+            if accepted { logic.visible[index].name = name }
+            return accepted
+        }
+        #expect(Self.json(named)["state"] as? String == (accepted ? "A" : "B"))
+        if !accepted { #expect(Self.json(named)["reason"] as? String == "stack_not_named") }
+        #expect(logic.visible[0].name == (accepted ? "보컬" : "Sub 1"))
+        #expect(TrackStackEngine.flatten(logic, index: 0).isSuccess)
+    }
+
+    @Test func everyOrderWithFixedFirst() throws {
+        let start = Array(0..<5)
+        func visit(_ prefix: [Int], _ remaining: [Int]) throws {
+            if !remaining.isEmpty {
+                for i in remaining { try visit(prefix + [i], remaining.filter { $0 != i }) }
+                return
+            }
+            let passes = try #require(TrackStackEngine.passes(from: start, to: prefix))
+            #expect(passes.count <= 4)
+            var order = start
+            for pass in passes {
+                #expect(order.filter(pass.contains) == pass)
+                order = TrackStackEngine.gathered(order, pass: pass)
+            }
+            #expect(order == prefix)
+        }
+        try visit([0], [1, 2, 3, 4])
+        #expect(TrackStackEngine.passes(from: [0, 1], to: [1, 0]) == nil)
+        #expect(TrackStackEngine.moving(start, indices: [4, 2], after: 0) == [0, 2, 4, 1, 3])
+    }
+
+    @Test func compensationUsesHeadersAfterDisclosureRestoration() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        try #require(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [1, 2])))
+        let before = try #require(logic.rows())
+        logic.redrawOnRestore = true
+        let structure = try TrackStackEngine.readStructure(logic, refreshingHeaders: true).get()
+        let live = try #require(logic.rows())
+        #expect(!before[0].stillBound(to: live[0]))
+        #expect(structure.entries[0].row.stillBound(to: live[0]))
+    }
+
+    @Test(arguments: [false, true])
+    func gatherWithOldFolderReportsUnreadRoutes(_ after: Bool) throws {
+        let logic = FakeLogic(["A", "B", "C", "D", "E"])
+        try #require(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [3, 4])))
+        let rows = try #require(logic.rows())
+        logic.onRoutes = { live in live.missingOutput = (live.stackCounter > 1) == after }
+        let result = TrackStackEngine.create(logic, kind: .folder, indices: [0, 2], held: rows)
+        #expect(channelResultIsVerified(result))
+        #expect(logic.stackCounter == 2)
+        #expect(Self.json(result)["unverified_strips"] as? [String] == ["A"])
+    }
+
+    @Test func gatherWithOldFolderRejectsChangedRoute() throws {
+        let logic = FakeLogic(["A", "B", "C", "D", "E"])
+        try #require(channelResultIsVerified(TrackStackEngine.create(logic, kind: .folder, indices: [3, 4])))
+        let rows = try #require(logic.rows())
+        logic.onRoutes = { live in live.differentOutput = live.stackCounter > 1 }
+        let result = TrackStackEngine.create(logic, kind: .folder, indices: [0, 2], held: rows)
+        #expect(Self.json(result)["reason"] as? String == "created_stack_mismatch")
+    }
+
+    @Test func moveRestoresSelectionByNewPosition() throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        try #require(logic.select(rows: [2]))
+        logic.afterFlatten = { _ = $0.select(rows: [0, 1]) }
+        let rows = try #require(logic.rows())
+        let result = TrackStackEngine.move(logic, from: rows, to: [0, 2, 1])
+        #expect(channelResultIsVerified(result))
+        #expect(logic.rows()?.map(\.selected) == [false, true, false])
+    }
+
+    @Test func failedSecondFolderNameReturnsSelection() async throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        _ = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        try #require(logic.select(rows: [0]))
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [1, 2])
+        let result = await TrackStackEngine.nameCreated(made, on: logic, name: "Drums") { i, _ in
+            _ = logic.select(rows: [i])
+            return false
+        }
+        #expect(!channelResultIsVerified(result))
+        #expect(logic.rows()?.map(\.selected) == [true, false])
+    }
+
+    @Test func moveAndRestore() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let order = [0, 1, 3, 2]
+        for expected in [["A", "B", "D", "C"], ["A", "B", "C", "D"]] {
+            let rows = try #require(logic.rows())
+            let moved = TrackStackEngine.move(logic, from: rows, to: order)
+            #expect(channelResultIsVerified(moved))
+            #expect(logic.visible.map(\.name) == expected)
+        }
+    }
+
+    @Test func stopInsidePass() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let rows = try #require(logic.rows())
+        logic.playing = true
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
+        #expect(!TrackStackEngine.move(logic, from: rows, to: [0, 1, 3, 2]).isSuccess)
+        #expect(logic.log.isEmpty)
+        logic.playing = false
+        let result = TrackStackEngine.move(logic, from: rows, to: [0, 1, 3, 2]) { logic.node("Sub 1") == nil }
+        #expect(Self.json(result)["remaining_folder"] as? String == "Sub 1")
+        logic.playing = true
+        #expect(!TrackStackEngine.flatten(logic, index: 1).isSuccess)
+    }
+
+    @Test(arguments: [[0, 2], [0, 1], [1, 3]])
+    func twinsByPosition(indices: [Int]) throws {
+        let logic = FakeLogic(["X", "B", "X", "C"])
+        let original = logic.visible
+        #expect(TrackStackEngine.create(logic, kind: .folder, indices: indices).isSuccess)
+        let header = try #require(logic.node("Sub 1"))
+        #expect(header.children.map(ObjectIdentifier.init) == indices.map { ObjectIdentifier(original[$0]) })
+        #expect(TrackStackEngine.flatten(logic, index: indices[0]).isSuccess)
+        let order = Array(0..<indices[0]) + indices + (indices[0]..<4).filter { !indices.contains($0) }
+        #expect(logic.visible.map(ObjectIdentifier.init) == order.map { ObjectIdentifier(original[$0]) })
+    }
+
+    @Test func orderedTwinsNeedTheMatchingMixerChild() {
+        typealias Held = AccessibilityChannel.HeldSelectionAssociation
+        let headers = ["X", "X", "Y"]
+        #expect(Held.reportMatches(headers: headers, strips: headers, mode: "tracks", selected: 1, child: 1,
+                                   ordered: true) == [0: 0, 1: 1, 2: 2])
+        #expect(Held.reportMatches(headers: headers, strips: headers, mode: "tracks", selected: 1, child: 0,
+                                   ordered: true) == nil)
+    }
+
+    @Test func unreadTwinRefused() {
         let logic = FakeLogic(["X", "B", "X"])
-        let body = Self.json(TrackStackEngine.create(logic, kind: .folder, indices: [2, 1]))
-        #expect(body["reason"] as? String == "ambiguous_track_names")
-        #expect(!(try #require(body["write_attempted"] as? Bool)))
-        let other = FakeLogic(["A", "B", "C"])
-        _ = TrackStackEngine.create(other, kind: .folder, indices: [0, 1])   // Sub 1 > A, B ; C
-        other.node("C")!.name = "A"                                          // now A occurs twice
-        other.log.removeAll()
-        let flat = Self.json(TrackStackEngine.flatten(other, index: 0))
-        #expect(flat["reason"] as? String == "ambiguous_track_names")
-        #expect(other.log.isEmpty)
+        logic.unknownHeader = "X"
+        #expect(!TrackStackEngine.create(logic, kind: .folder, indices: [0, 1]).isSuccess)
         #expect(logic.log.isEmpty)
     }
 

@@ -78,9 +78,15 @@ private actor LiveTransportStateChannel: Channel {
     private let json: String
     private var operations: [String] = []
 
-    init(isPlaying: Bool = false, tempo: Double = 90.5, isCycleEnabled: Bool) {
+    private let delayedStop: Bool
+    private let duringRead: @Sendable () async -> Void
+
+    init(isPlaying: Bool = false, tempo: Double = 90.5, isCycleEnabled: Bool,
+         delayedStop: Bool = false, duringRead: @escaping @Sendable () async -> Void = {}) {
+        self.delayedStop = delayedStop
+        self.duringRead = duringRead
         self.json = """
-            {"isPlaying":\(isPlaying),"isRecording":false,"tempo":\(tempo),"position":"1.1.1.1","timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":\(isCycleEnabled),"isMetronomeEnabled":true,"lastUpdated":"2026-06-19T02:17:42.000Z"}
+            {"isPlaying":\(isPlaying),"isRecording":false,"tempo":\(tempo),"position":"1.1.1.1","timePosition":"00:00:00.000","sampleRate":44100,"isCycleEnabled":\(isCycleEnabled),"observedCycleEnabled":\(isCycleEnabled),"isMetronomeEnabled":true,"lastUpdated":"2026-06-19T02:17:42.000Z"}
             """
     }
 
@@ -89,7 +95,14 @@ private actor LiveTransportStateChannel: Channel {
 
     func execute(operation: String, params _: [String: String]) async -> ChannelResult {
         operations.append(operation)
+        if operation == "transport.stop" { return .success("{}") }
         if operation == "transport.get_state" {
+            if operations.contains("transport.stop") {
+                await duringRead()
+                if delayedStop && operations.count == 3 { return .success(json) }
+                return .success(json.replacingOccurrences(of: "\"isPlaying\":true", with: "\"isPlaying\":false"))
+            }
+            await duringRead()
             return .success(json)
         }
         return .error("unexpected operation: \(operation)")
@@ -108,7 +121,10 @@ private actor FailingTransportStateChannel: Channel {
     nonisolated let id: ChannelID = .accessibility
     private let errorMessage: String
 
-    init(errorMessage: String) {
+    private let duringRead: @Sendable () async -> Void
+
+    init(errorMessage: String, duringRead: @escaping @Sendable () async -> Void = {}) {
+        self.duringRead = duringRead
         self.errorMessage = errorMessage
     }
 
@@ -117,6 +133,7 @@ private actor FailingTransportStateChannel: Channel {
 
     func execute(operation: String, params _: [String: String]) async -> ChannelResult {
         if operation == "transport.get_state" {
+            await duringRead()
             return .error(errorMessage)
         }
         return .error("unexpected operation: \(operation)")
@@ -180,6 +197,76 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     #expect(json[0]["automationMode"] as? String == "trim")
 }
 
+@Test func unreadPanDoesNotHideTheTrackOrClaimCenter() async throws {
+    let cache = StateCache()
+    var track = TrackState(id: 0, name: "Lead", type: .audio)
+    track.panObserved = false
+    await cache.updateTracks([track])
+    let result = try await ResourceHandlers.read(uri: "logic://tracks", cache: cache, router: ChannelRouter())
+    let envelope = try #require(sharedJSONObject(resourceText(result)))
+    let rows = try #require(envelope["data"] as? [[String: Any]])
+    let row = try #require(rows.first)
+    #expect(row["name"] as? String == "Lead")
+    #expect(row["pan"] == nil)
+    let observed = try #require(row["panObserved"] as? Bool)
+    #expect(!observed)
+    let unread = try #require(envelope["pan_unread"] as? [String: Any])
+    #expect(unread["track_indices"] as? [Int] == [0])
+    #expect(unread["reason"] as? String == "slider_range_or_value_unavailable")
+}
+
+@Test func unavailablePreReadStillAllowsOwnedWindStopAfterPoll() async throws {
+    let cache = StateCache()
+    let router = ChannelRouter()
+    let wind = TransportWindState()
+    await wind.started()
+    await router.register(FailingTransportStateChannel(errorMessage: "AX unavailable", duringRead: {
+        await cache.updateTransport(TransportState())
+    }))
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router,
+                                                  cache: cache, windState: wind)
+    #expect(toolText(result).contains("transport_pre_read_unavailable"))
+    #expect(toolText(result).contains("mcu_stop_result"))
+}
+
+@Test func testStopCannotAdoptAnotherProjectOnRetry() async {
+    let cache = StateCache()
+    let router = ChannelRouter()
+    await router.register(LiveTransportStateChannel(isPlaying: true, isCycleEnabled: true, delayedStop: true))
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: cache,
+        sleep: { _ in await cache.advanceProjectEpoch() })
+    #expect(toolText(result).contains("stale_snapshot"))
+}
+
+@Test func testTransportStopRejectsSupersededRead() async throws {
+    let cache = StateCache()
+    let router = ChannelRouter()
+    await router.register(LiveTransportStateChannel(isPlaying: true, isCycleEnabled: true, duringRead: {
+        await cache.advanceProjectEpoch()
+    }))
+    let result = await TransportDispatcher.handle(command: "stop", params: [:], router: router, cache: cache)
+    #expect(toolText(result).contains("stale_snapshot"))
+    let current = await cache.getTransport()
+    #expect(current.tempo != 90.5)
+}
+
+@Test func testTransportStateResourceRejectsSupersededRead() async throws {
+    for changeEpoch in [true, false] {
+        let cache = StateCache()
+        let router = ChannelRouter()
+        await router.register(LiveTransportStateChannel(isCycleEnabled: true, duringRead: {
+            if changeEpoch { await cache.advanceProjectEpoch() }
+            else { await cache.updateTransport(TransportState()) }
+        }))
+        let result = try await ResourceHandlers.read(uri: "logic://transport/state", cache: cache, router: router)
+        #expect(resourceText(result).contains("stale_snapshot"))
+        let routed = await TransportDispatcher.liveTransportState(router: router, cache: cache)
+        #expect(routed == nil)
+        let current = await cache.getTransport()
+        #expect(current.tempo != 90.5)
+    }
+}
+
 @Test func testTransportStateResourceIncludesCachedFields() async {
     let cache = StateCache()
     var transport = TransportState()
@@ -187,6 +274,10 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     transport.isCycleEnabled = true
     transport.tempo = 128.5
     transport.position = "9.1.1.1"
+    transport.positionReadback = .init(value: transport.position, observedComponents: TransportPositionComponent.allCases)
+    transport.observedTempo = 128.5
+    transport.observedCycleEnabled = true
+    transport.lastUpdated = Date()
     transport.timePosition = "00:01:23.456"
     await cache.updateTransport(transport)
     await cache.updateDocumentState(true)
@@ -227,6 +318,7 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
 
     #expect(await channel.executedOperations() == ["transport.get_state", "transport.get_tempo"])
     #expect(envelope["observed_tempo"] == nil, "the declined tempo read must not promote the model's tempo")
+    #expect(envelope["acquisition"] as? String == "request")
     #expect(envelope["source"] as? String == "ax_live")
     #expect(!((state["isPlaying"] as? Bool)!))
     #expect(state["tempo"] as? Double == 90.5)
@@ -237,12 +329,32 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     #expect(cached.isCycleEnabled)
 }
 
+@Test func unreadTransportKeepsNewerSameProjectCache() async throws {
+    let cache = StateCache()
+    let router = ChannelRouter()
+    await router.register(FailingTransportStateChannel(errorMessage: "AX unavailable", duringRead: {
+        var state = TransportState()
+        state.position = "42.1.1.1"
+        state.positionReadback = .init(value: state.position, observedComponents: TransportPositionComponent.allCases)
+        state.lastUpdated = Date()
+        await cache.updateTransport(state)
+    }))
+    let result = try await ResourceHandlers.read(uri: "logic://transport/state", cache: cache, router: router)
+    let envelope = try #require(sharedJSONObject(resourceText(result)))
+    #expect(envelope["acquisition"] as? String == "cache")
+    #expect(envelope["refresh_error"] != nil)
+    let unverified = try #require(envelope["unverified"] as? Bool)
+    #expect(unverified)
+    #expect(resourceText(result).contains("42.1.1.1"))
+}
+
 @Test func testTransportStateResourceMarksCachedFallbackAsUnverifiedWhenLiveRefreshFails() async throws {
     let cache = StateCache()
     var staleTransport = TransportState()
     staleTransport.isPlaying = true
     staleTransport.isRecording = true
     staleTransport.position = "96.1.1.1"
+    staleTransport.positionReadback = .init(value: staleTransport.position, observedComponents: TransportPositionComponent.allCases)
     staleTransport.lastUpdated = Date(timeIntervalSinceNow: -42)
     await cache.updateTransport(staleTransport)
     await cache.updateDocumentState(true)
@@ -296,8 +408,8 @@ private func normalizedHealthJSON(_ text: String) throws -> [String: Any] {
     // sentinel). The envelope helper collapses to cache_age_sec:null in that case.
     let json = envelope["data"] as! [String: Any]
     let state = json["state"] as! [String: Any]
-    #expect(!((state["isPlaying"] as? Bool)!))
-    #expect(state["tempo"] as? Double == 120.0)
+    #expect(state["isPlaying"] == nil)
+    #expect(state["tempo"] == nil)
     #expect(!((json["has_document"] as? Bool)!))
 }
 
@@ -432,6 +544,24 @@ func testHealthResponseProcessFields() async {
     #expect((uptimeSec ?? -1) >= 0)
 }
 
+/// 13.0.1, 12-29: with Logic stopped, health said `logic_pro_running: false` and `logic_pro_has_document: true`.
+@Test(processInspectionUnavailableInSandbox)
+func testHealthOfAStoppedLogicHasNoDocument() async throws {
+    let result = await SystemDispatcher.handle(
+        command: "health", params: [:], router: ChannelRouter(), cache: StateCache(),
+        logicHealthObservation: {
+            .init(running: false, version: "unknown", bundleID: "unknown", variant: .unknown, uiLocale: "unknown",
+                  processMetadataResolved: false, variants: [])
+        },
+        projectChooserVisible: { false }
+    )
+    let json = try #require(sharedJSONObject(toolText(result)))
+    let logicProRunning = try #require(json["logic_pro_running"] as? Bool)
+    #expect(!logicProRunning)
+    let logicProHasDocument = try #require(json["logic_pro_has_document"] as? Bool)
+    #expect(!logicProHasDocument)
+}
+
 @Test(processInspectionUnavailableInSandbox)
 func testHealthResponseIncludesExactProjectChooserObservation() async throws {
     let cache = StateCache()
@@ -488,7 +618,6 @@ func testHealthResponseOmitsRemovedExternalClickDependencySection() async throws
     var project = ProjectInfo()
     project.name = "Commercial Mix"
     project.sampleRate = 48000
-    project.bitDepth = 32
     project.trackCount = 42
     project.filePath = "/tmp/commercial.logicx"
     await cache.updateProject(project)
@@ -505,7 +634,7 @@ func testHealthResponseOmitsRemovedExternalClickDependencySection() async throws
     let json = envelope["data"] as! [String: Any]
     #expect(json["name"] as? String == "Commercial Mix")
     #expect(json["sampleRate"] as? Int == 48000)
-    #expect(json["bitDepth"] as? Int == 32)
+    #expect(json["bitDepth"] == nil)
     #expect(json["trackCount"] as? Int == 42)
     #expect(json["filePath"] as? String == "/tmp/commercial.logicx")
     #expect(envelope["source"] != nil)
@@ -671,5 +800,35 @@ func testSystemHealthToolMatchesResource() async {
 
     await #expect(throws: MCPError.self) {
         try await ResourceHandlers.read(uri: "logic://unknown/resource", cache: cache, router: router)
+    }
+}
+
+@Test func singleTrackWaitsForPopulationAndSharesListEvidence() async throws {
+    let cache = StateCache()
+    let registry = TargetRegistry()
+    let router = ChannelRouter()
+    try await FeatureFlags.withAdr002TargetRefForTests(true) {
+        let single = try await ResourceHandlers.read(uri: "logic://tracks/0", cache: cache, router: router,
+            targetRegistry: registry, populateColdTracks: {
+                await cache.updateTracks([TrackState(id: 0, name: "Bass", type: .audio)])
+            })
+        let list = try await ResourceHandlers.read(uri: "logic://tracks", cache: cache, router: router,
+            targetRegistry: registry)
+        let row = try #require(sharedJSONObject(sharedResourceText(single)))
+        let envelope = try #require(sharedJSONObject(sharedResourceText(list)))
+        let rows = try #require(envelope["data"] as? [[String: Any]])
+        let first = try #require(rows.first)
+        #expect(row["data"] == nil)
+        #expect(row["track_ref"] as? String != nil)
+        #expect(row["cache_age_sec"] as? Double != nil)
+        for (key, value) in first { #expect((value as? NSObject) == (row[key] as? NSObject)) }
+        for key in ["fetched_at", "source", "readable", "ax_occluded"] {
+            let value = try #require(envelope[key] as? NSObject)
+            #expect(value == (row[key] as? NSObject))
+        }
+        let version = await cache.currentVersion(for: .tracks)
+        _ = await cache.deferUnidentifiedRail(ifCurrent: version, ambiguous: true)
+        let stale = try await ResourceHandlers.read(uri: "logic://tracks/0", cache: cache, router: router)
+        #expect(sharedJSONObject(sharedResourceText(stale))?["error"] as? String == "stale_snapshot")
     }
 }

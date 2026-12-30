@@ -13,33 +13,9 @@ extension ISO8601DateFormatter {
 }
 
 extension ResourceHandlers {
-    /// Handle a ReadResource request by URI.
-    /// `fileReader` (v3.1.8): injectable LogicProjectFileReader.Runtime for
-    /// project-info, tracks, audit and cleanup-plan. Inert unless given.
-    static func read(
-        uri: String,
-        cache: StateCache,
-        router: ChannelRouter,
-        targetRegistry: TargetRegistry? = nil,
-        fileReader: LogicProjectFileReader.Runtime = .unavailable,
-        populateColdTracks: (@Sendable () async -> Void)? = nil
-    ) async throws -> ReadResource.Result {
-        // Health must be side-effect free so the resource stays aligned with the tool contract.
-        if uri == "logic://system/health" {
-            return try await readSystemHealth(cache: cache, router: router, uri: uri)
-        }
-        if uri == "logic://system/operations" {
-            return ReadResource.Result(contents: [
-                .text(
-                    encodeJSON(OperationCatalog.snapshot(), compact: true),
-                    uri: uri,
-                    mimeType: "application/json"
-                )
-            ])
-        }
-
-        await cache.recordToolAccess()
-
+    /// Catalog routing also validates paths, queries and IDs. On a cold
+    /// session keep the result so a valid request need only be read once.
+    static func catalogRead(uri: String) throws -> ReadResource.Result? {
         if uri == "logic://stock-plugins" || uri.hasPrefix("logic://stock-plugins/") || uri.hasPrefix("logic://stock-plugins?") {
             return try readStockPluginResource(uri: uri)
         }
@@ -60,6 +36,54 @@ extension ResourceHandlers {
             return try readWorkflowSkillResource(uri: uri)
         }
 
+        return nil
+    }
+
+    static func hasReadRoute(_ uri: String) -> Bool {
+        if uri == "logic://system/operations" || ResourceProvider.resources.contains(where: { $0.uri == uri }) {
+            return true
+        }
+        for root in ["logic://tracks/", "logic://mixer/"] where uri.hasPrefix(root) {
+            var index = uri.dropFirst(root.count)
+            if root == "logic://tracks/", index.hasSuffix("/regions") {
+                index = index.dropLast("/regions".count)
+            }
+            return Int(index) != nil
+        }
+        return false
+    }
+
+    /// Handle a ReadResource request by URI.
+    /// `fileReader` (v3.1.8): injectable LogicProjectFileReader.Runtime for
+    /// project-info, tracks, audit and cleanup-plan. Inert unless given.
+    static func read(
+        uri: String,
+        cache: StateCache,
+        router: ChannelRouter,
+        targetRegistry: TargetRegistry? = nil,
+        fileReader: LogicProjectFileReader.Runtime = .unavailable,
+        populateColdTracks: (@Sendable () async -> Void)? = nil,
+        populateColdMixer: (@Sendable () async -> Void)? = nil,
+        countsAsAccess: Bool = true
+    ) async throws -> ReadResource.Result {
+        // Health must be side-effect free so the resource stays aligned with the tool contract.
+        if uri == "logic://system/health" {
+            return try await readSystemHealth(cache: cache, router: router, uri: uri)
+        }
+        if uri == "logic://system/operations" {
+            return ReadResource.Result(contents: [
+                .text(
+                    encodeJSON(OperationCatalog.snapshot(), compact: true),
+                    uri: uri,
+                    mimeType: "application/json"
+                )
+            ])
+        }
+
+        if countsAsAccess { await cache.recordToolAccess() }
+
+        if let result = try catalogRead(uri: uri) { return result }
+
         // hasDocument gate removed (post-hardening): the StatePoller's view
         // of "document open" can flap during normal Logic UI activity (focus
         // switches, plugin windows). Sustained-read tests showed 80/200 reads
@@ -77,8 +101,15 @@ extension ResourceHandlers {
                 }
             }
             if let index = Int(remainder) {
-                return try await readTrack(at: index, cache: cache, uri: uri)
+                return try await readTracks(cache: cache, uri: uri, targetRegistry: targetRegistry,
+                    fileReader: fileReader, index: index, populateColdTracks: populateColdTracks)
             }
+        }
+
+        if let populateColdMixer,
+           uri == "logic://mixer" || (uri.hasPrefix("logic://mixer/") && Int(uri.dropFirst("logic://mixer/".count)) != nil),
+           isPastLiveBound(await cache.mixerFetchedAt) {
+            await populateColdMixer()
         }
 
         // logic://mixer/{strip} — individual channel strip by index.
@@ -116,14 +147,12 @@ extension ResourceHandlers {
             // the background poller, whose guards still apply, and waits for its next track
             // commit; if none lands within the caller's bound, the old snapshot is answered as
             // `source: cache`.
-            if let populateColdTracks, isPastLiveBound(await cache.tracksFetchedAt) {
-                await populateColdTracks()
-            }
             return try await readTracks(
                 cache: cache,
                 uri: uri,
                 targetRegistry: targetRegistry,
-                fileReader: fileReader
+                fileReader: fileReader,
+                populateColdTracks: populateColdTracks
             )
 
         case "logic://mixer":
@@ -133,6 +162,13 @@ extension ResourceHandlers {
             return try await readMarkers(cache: cache, uri: uri)
 
         case "logic://project/info":
+            if let populateColdTracks {
+                let snapshot = await cache.auditSnapshot()
+                let stamp = snapshot.project.lastUpdated
+                if isPastLiveBound(stamp > .distantPast ? stamp : snapshot.projectFetchedAt) {
+                    await populateColdTracks()
+                }
+            }
             return try await readProjectInfo(
                 cache: cache,
                 uri: uri,

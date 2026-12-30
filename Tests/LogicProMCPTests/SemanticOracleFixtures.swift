@@ -672,16 +672,17 @@ enum SemanticOracleFixtures {
             response: """
                 {"schema":"logic_pro_mcp_audio_analysis.v1",\
                 "path":"/Users/qualification/bounce.wav","exists":true,\
-                "format":"wav","duration_seconds":12.5,"sample_rate":48000,\
-                "channel_count":2,"frame_count":600000,"file_size_bytes":2400044,\
-                "rms_dbfs":-18.2,"peak_dbfs":-1.0,"true_peak_dbfs":-0.9,\
-                "loudness_estimate_lufs":-14.2,"loudness_method":"rms_estimate",\
-                "silence_ratio":0.02,"non_silent_duration_seconds":12.25,\
-                "spectral_centroid_hz":2200.0,\
-                "frequency_peaks":[{"frequencyHz":440.0,"magnitude":0.8}],\
+                "format":"wav","duration_seconds":8.0,"sample_rate":48000,\
+                "channel_count":1,"frame_count":384000,"file_size_bytes":768044,\
+                "rms_dbfs":-11.63,"peak_dbfs":-7.27,"true_peak_dbfs":-6.02,\
+                "loudness_estimate_lufs":-11.63,"loudness_method":"rms_estimate",\
+                "loudness":{"integrated_lufs":-8.32,"loudness_range_lu":10,"true_peak_dbtp":-6.02},\
+                "silence_ratio":0.02,"non_silent_duration_seconds":7.84,\
+                "spectral_centroid_hz":8000.0,\
+                "frequency_peaks":[{"frequencyHz":8000.0,"magnitude":0.8}],\
                 "verification":{"status":"pass","reasons":[]}}
             """,
-            readback: health
+            readback: #"{"file_size_bytes":768044,"frame_count":384000}"#
         ),
         .audioAnalyzeSpectrum: SemanticOracleFixture(
             response: """
@@ -815,6 +816,23 @@ enum SemanticOracleFixtures {
                 ),
             ]
         ),
+        .midiReadRegionEvents: {
+            let body = """
+            {"state":"B","success":true,"verified":false,"reason":"timing_and_traversal_unproven",
+            "scope":"selected_region_event_list_observation","region_ref_scope":"session_project",
+            "region_ref":"rgn_00000000-0000-0000-0000-000000000001",
+            "selected_region_observation":{"name":"Take","track_index":2,"start_bar":1,"end_bar":2,"kind":"midi"},
+            "raw_rows":[],"live_header_titles":["L","M","Position","Status","Ch","Num","Val","Length/Info"],
+            "event_list_item_count_text":"0 Events","event_list_region_path":"Take",
+            "observed_rows_content_stable":true,"event_list_owner_proven":true,"canonical_notes_complete":false,
+            "row_selection_write_attempted":false,"row_selection_restored":true,"write_attempted":false}
+            """
+            return SemanticOracleFixture(response: body, readback: "{}", customMutants: [
+                .init(.malformed, "{}"),
+                .init(.wellFormedButWrong, body.replacingOccurrences(of: "session_project", with: "observation_only")),
+                .init(.wellFormedButWrong, body.replacingOccurrences(of: "rgn_", with: "trk_"))
+            ])
+        }(),
         .midiReadSelectedRegionEvents: {
             let stabilityToken = ",\"observed_rows_content_stable\":true"
             let response = """
@@ -1044,6 +1062,13 @@ enum SemanticOracleFixtures {
             response: """
                 {"success":true,"verified":true,"state":"A","track":2,\
                 "requested":"Lead Synth","observed":"Lead Synth","via":"ax_set_value"}
+                """,
+            readback: "{}"
+        ),
+        .tracksSetColorVerified: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","source":"saved_project","saved":true,
+                 "color":73,"observed_color":73,"expected_before":81,"target_ref":"trk_target","strip":"Audio 1"}
                 """,
             readback: "{}"
         ),
@@ -1396,7 +1421,7 @@ enum SemanticOracleFixtures {
             response: """
                 {"success":true,"verified":true,"state":"A","menu_clicked":"새로운 오디오 트랙",\
                 "track_count_before":2,"requested_delta":1,"dialog_confirmation_attempted":false,\
-                "observed_track_type":"unknown","track_type_verification_source":"observed_header",\
+                "type_verified":false,"observed_track_type":"unknown","track_type_verification_source":"observed_header",\
                 "verification_source":"track_count_delta","track_count_after":3,"observed_delta":1,\
                 "observed_track_index":2,"observed_track_name":"Audio 1",\
                 "requested_track_type":"audio"}
@@ -1413,7 +1438,7 @@ enum SemanticOracleFixtures {
             response: """
                 {"success":true,"verified":true,"state":"A",\
                 "menu_clicked":"새로운 소프트웨어 악기 트랙","track_count_before":2,"requested_delta":1,\
-                "dialog_confirmation_attempted":true,"observed_track_type":"unknown",\
+                "dialog_confirmation_attempted":true,"type_verified":false,"observed_track_type":"unknown",\
                 "track_type_verification_source":"observed_header",\
                 "verification_source":"track_count_delta","track_count_after":3,"observed_delta":1,\
                 "observed_track_index":2,"observed_track_name":"Inst 1",\
@@ -1427,7 +1452,7 @@ enum SemanticOracleFixtures {
                 {"success":true,"verified":true,"state":"A",\
                 "menu_clicked":"새로운 Session Player SI 트랙…","track_count_before":2,\
                 "requested_delta":1,"dialog_confirmation_attempted":true,\
-                "observed_track_type":"unknown","track_type_verification_source":"observed_header",\
+                "type_verified":false,"observed_track_type":"unknown","track_type_verification_source":"observed_header",\
                 "verification_source":"track_count_delta","track_count_after":3,"observed_delta":1,\
                 "observed_track_index":2,"observed_track_name":"Drummer","requested_track_type":"drummer"}
                 """,
@@ -1438,7 +1463,7 @@ enum SemanticOracleFixtures {
             response: """
                 {"success":true,"verified":true,"state":"A","menu_clicked":"새로운 외부 MIDI 트랙",\
                 "track_count_before":2,"requested_delta":1,"dialog_confirmation_attempted":false,\
-                "observed_track_type":"unknown","track_type_verification_source":"observed_header",\
+                "type_verified":false,"observed_track_type":"unknown","track_type_verification_source":"observed_header",\
                 "verification_source":"track_count_delta","track_count_after":3,"observed_delta":1,\
                 "observed_track_index":2,"observed_track_name":"External MIDI","requested_track_type":"external_midi"}
                 """,
@@ -1484,6 +1509,27 @@ enum SemanticOracleFixtures {
                 "write_attempted":false,"project":{"channels":[],"midi_regions":[]}}
                 """,
             readback: "{}"
+        ),
+        .projectTempoMode: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","write_attempted":true,"initial":"keep",
+                "requested":"adapt","observed":"adapt","inverse":{"mode":"keep","confirmed":true}}
+                """,
+            readback: """
+                {"initial":"keep","observed":"adapt"}
+                """
+        ),
+        .projectSetTempoEvent: SemanticOracleFixture(
+            response: """
+                {"success":true,"verified":true,"state":"A","write_attempted":true,"initial":120,"requested":119,"observed":119,
+                "position":"5 1 1 1 ","inverse":{"path":"/tmp/T.logicx","generation":"g1","confirmed":true,"position":"5 1 1 1 ","bpm":120,"events":[
+                {"position":"1 1 1 1 ","tempo":120,"smpte":"01:00:00:00.00"},{"position":"5 1 1 1 ","tempo":119,"smpte":"01:00:08:00.00"}]}}
+                """,
+            readback: """
+                {"path":"/tmp/T.logicx","generation":"g1","position":"5 1 1 1 ","initial":120,"observed":119,
+                "after":[{"position":"1 1 1 1 ","tempo":120,"smpte":"01:00:00:00.00"},{"position":"5 1 1 1 ","tempo":119,"smpte":"01:00:08:00.00"}],
+                "expected":[{"position":"1 1 1 1 ","tempo":120,"smpte":"01:00:00:00.00"},{"position":"5 1 1 1 ","tempo":119,"smpte":"01:00:08:00.00"}]}
+                """
         ),
         .projectOfflineEdit: SemanticOracleFixture(
             response: """
@@ -1540,6 +1586,7 @@ enum SemanticOracleFixtures {
         ),
         .midiExportTrackMIDI: nativeTrackMIDI,
         .midiReadTrackNotes: nativeTrackMIDI,
+        .midiTransformRegion: SemanticOracleFixture(response: #"{"success":true,"verified":true,"state":"A","phase":"applied","write_attempted":true,"selected_count":1,"after":{"velocity":91},"region_ref":"rgn_fixture","plan_ref":"plan_fixture","after_digest":"fixture"}"#, readback: "{}"),
         // defaultImportMIDIFile State A: track created (delta 1), imported region
         // read back (imported_region_count 1, imported_regions non-empty).
         .midiImportFile: SemanticOracleFixture(

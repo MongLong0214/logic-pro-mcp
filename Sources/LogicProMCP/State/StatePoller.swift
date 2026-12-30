@@ -208,7 +208,13 @@ actor StatePoller {
     // one is under way. The read instead wakes the background loop, whose next tick applies those
     // guards, and waits for the next track commit, with a bound. A waiter that times out is
     // removed, so it leaves no work behind.
-    private var tracksCommitWaiters: [UUID: CheckedContinuation<Bool, Never>] = [:]
+    enum PassiveSection: Sendable { case tracks, mixer }
+    private struct PassiveWaiter {
+        let section: PassiveSection
+        let continuation: CheckedContinuation<Bool, Never>
+    }
+    private var passiveWaiters: [UUID: PassiveWaiter] = [:]
+    private var mixerStarted = false
     /// Parked wakers of the loop's interruptible sleeps, keyed by each sleep's own token, so a
     /// cleanup ends only its own sleep and a restarted loop never overwrites an old loop's waker.
     private var loopWakes: [UInt64: CheckedContinuation<Void, Never>] = [:]
@@ -275,7 +281,7 @@ actor StatePoller {
         // the loop does not cover a cycle owned by an external `refreshNow`, and that cycle would
         // otherwise hand off a fresh drain -- uncancelled, because it did not exist when stop ran.
         stopped = true
-        resolveTracksWaiters(committed: false)
+        resolvePassiveWaiters(Array(passiveWaiters.keys), completed: false)
         task?.cancel()
         // Wait for the cancelled task to complete its current cycle. `pollingTask` keeps naming
         // it until then, so a concurrent `start()` waits for it instead of starting beside it.
@@ -299,7 +305,7 @@ actor StatePoller {
 
     func stopImmediately() {
         stopped = true
-        resolveTracksWaiters(committed: false)
+        resolvePassiveWaiters(Array(passiveWaiters.keys), completed: false)
         pollingTask?.cancel()
         pollingTask = nil
         drainTask?.cancel()
@@ -407,11 +413,8 @@ actor StatePoller {
                 Log.info("Fresh population acceptance unavailable: project or occlusion boundary changed during navigation", subsystem: "poller")
                 throw SessionPopulationObservation.AcquisitionError.ownershipLost
             }
-            guard let accepted = await cache.acceptFreshPopulation(population, ifCurrent: acceptanceBoundary,
-                request: request, stoppingWhen: stop) else {
-                try SessionPopulationObservation.requireOwnedAcquisition()
-                throw SessionPopulationObservation.AcquisitionError.ownershipLost
-            }
+            let accepted = try await cache.acceptOwnedPopulation(population, started: before,
+                request: request, stoppingWhen: stop)
             let capture = await SessionPopulationObservation.capture(
                 cache: cache, targetRegistry: targetRegistry, fileReader: runtime.projectFileReader,
                 requestedProjectRef: request.projectRef, accepted: accepted, stoppingWhen: stop
@@ -559,6 +562,12 @@ actor StatePoller {
     /// stranded first, so nobody is left queued against a flag that has just been released.
     private func releaseCycle() {
         cycleInProgress = false
+        // A request after the Mixer walk began needs the next guarded tick. A timed-out
+        // request leaves no queued work, even when the walk outlives its deadline.
+        if mixerStarted && passiveWaiters.values.contains(where: { $0.section == .mixer }) {
+            wakeForPassiveRead()
+        }
+        mixerStarted = false
         let parked = quiesceWaiters
         quiesceWaiters = []
         for waiter in parked { waiter.resume() }
@@ -712,9 +721,9 @@ actor StatePoller {
 
     /// #1565: a passive `logic://tracks` read of a stale snapshot. Wakes the background loop
     /// (never a cycle of its own, never a second cycle while one runs) and waits up to `timeoutNs`
-    /// for the next track commit. Returns whether one landed. The loop's guards decide whether the
+    /// for a track commit or a Mixer attempt (including a closed Mixer). The loop's guards decide whether the
     /// woken tick runs a cycle at all.
-    func awaitPassiveTracksRefresh(timeoutNs: UInt64) async -> Bool {
+    func awaitPassiveTracksRefresh(section: PassiveSection = .tracks, timeoutNs: UInt64) async -> Bool {
         guard pollingTask != nil, !stopped else { return false }
         let id = UUID()
         let timer = Task { [weak self] in
@@ -724,7 +733,7 @@ actor StatePoller {
         defer { timer.cancel() }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
-                tracksCommitWaiters[id] = continuation
+                passiveWaiters[id] = PassiveWaiter(section: section, continuation: continuation)
                 wakeForPassiveRead()
             }
         } onCancel: {
@@ -747,17 +756,21 @@ actor StatePoller {
     }
 
     private func expireTracksWaiter(_ id: UUID) {
-        tracksCommitWaiters.removeValue(forKey: id)?.resume(returning: false)
+        passiveWaiters.removeValue(forKey: id)?.continuation.resume(returning: false)
     }
 
-    private func resolveTracksWaiters(committed: Bool = true) {
-        let waiters = tracksCommitWaiters
-        tracksCommitWaiters = [:]
-        for waiter in waiters.values { waiter.resume(returning: committed) }
+    private func resolvePassiveWaiters(_ ids: [UUID], completed: Bool = true) {
+        for id in ids {
+            passiveWaiters.removeValue(forKey: id)?.continuation.resume(returning: completed)
+        }
+    }
+
+    private func waiting(for section: PassiveSection) -> [UUID] {
+        passiveWaiters.compactMap { $0.value.section == section ? $0.key : nil }
     }
 
     /// Waiters still parked; for tests.
-    var passiveTracksWaiterCount: Int { tracksCommitWaiters.count }
+    var passiveTracksWaiterCount: Int { passiveWaiters.count }
 
     /// No tool call or resource read for this long counts as idle.
     static let idleAfterSeconds: TimeInterval = 30
@@ -800,7 +813,7 @@ actor StatePoller {
         switch focus {
         case .textEditing:
             return true
-        case .notTextEditing, .passiveInsertionPoint, .unreadable:
+        case .noFocus, .notTextEditing, .passiveInsertionPoint, .unreadable:
             return false
         }
     }
@@ -1107,7 +1120,7 @@ actor StatePoller {
         // #1565: a passive tracks read woken by this cycle resumes only now, after the rows,
         // the document state and the occlusion flag they belong with have all been written, so
         // it can never pair new rows with the previous cycle's `ax_occluded`.
-        if tracksReady.applied { resolveTracksWaiters() }
+        if tracksReady.applied { resolvePassiveWaiters(waiting(for: .tracks)) }
 
         guard hasDocument, !uncertain else {
             return await finishPoll(cacheKeys, yieldingToTextEditing: yieldingToTextEditing)
@@ -1126,6 +1139,8 @@ actor StatePoller {
         if backgroundCycleYields(yieldingToTextEditing) { return yieldCycle(cacheKeys) }
         let mixerVersion = await cache.currentVersion(for: .mixer)
         let focus = runtime.keyboardFocus
+        mixerStarted = true
+        let mixerWaiters = waiting(for: .mixer)
         let mixerRead = await AccessibilityChannel.$pollMixerOwner.withValue(trackRead.document) {
             await axChannel.readMixerStates(stoppingWhen: {
                 yieldingToTextEditing && Self.backgroundReadYields(to: focus())
@@ -1146,6 +1161,7 @@ actor StatePoller {
             }
         }
         if Self.helpReadsStopped { return yieldCycle(cacheKeys) }
+        resolvePassiveWaiters(mixerWaiters)
         if mixerReady.applied { cacheKeys.append(.mixer) }
         markerPollTick += 1
         if markerPollTick >= Self.markerPollInterval {

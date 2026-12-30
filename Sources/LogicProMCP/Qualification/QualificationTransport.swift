@@ -253,6 +253,7 @@ struct QualificationMutationRestoreRecord: Codable, Equatable, Sendable {
                   let observed = Self.track(after, index: 0),
                   let oldRef = old["track_ref"] as? String, !oldRef.isEmpty,
                   let observedRef = observed["track_ref"] as? String, oldRef == observedRef,
+                  field != "pan" || (old["panObserved"] as? Bool == true && observed["panObserved"] as? Bool == true),
                   let oldValue = QualificationTransport.RestorableValue(old[field]),
                   let observedValue = QualificationTransport.RestorableValue(observed[field]) else { return nil }
             return oldValue == observedValue
@@ -861,6 +862,10 @@ struct QualificationOperationResult: Equatable, Sendable {
             guard error == "invalid_params" else { return nil }
             guard hint == "offline_read requires an absolute .logicx project path" else { return nil }
             return "requires an absolute .logicx project path"
+        case .midiReadRegionEvents:
+            // The caller names the region by a reference from this session; the gate has issued none.
+            guard error == "invalid_params", hint == "read_region_events requires region_ref" else { return nil }
+            return "requires a region_ref issued in this session"
         case .systemClearTraces:
             guard error == "invalid_params" else { return nil }
             guard hint == "clear_traces requires 'confirmed:true' because it destroys in-process diagnostic evidence"
@@ -1773,6 +1778,7 @@ struct QualificationTransport: Sendable {
         try session.start()
 
         do {
+            try session.prepareHandshake(timeout: handshakeTimeout)
             let handshake = try initialize(session)
             // The UI locale comes from a MENU-BAR read (`AXLogicProElements+Menu.swift:25`): the
             // observed top-level titles must contain one language's full set. That read is
@@ -1827,7 +1833,7 @@ struct QualificationTransport: Sendable {
             // decided here; `probeParams` has handed `systemGetTrace` a seeded `trace_id` since
             // this file was written.
             //
-            // The seed is a REFUSED saga (`feature_disabled`), so no step ever executes and nothing
+            // The seed is a REFUSED saga (`empty_plan`), so no step ever executes and nothing
             // is mutated -- but the journal still records the outcome, which is what
             // `saga_status` reads. A zero-write seed.
             _ = try? sagaSeed(session, id: 9)
@@ -1869,7 +1875,7 @@ struct QualificationTransport: Sendable {
                 -> (receipt: QualificationPluginReadRefreshReceipt?, isError: Bool) = {
                 let refreshID = nextID
                 nextID += 1
-                return try pluginReadBoundaryRefresh(
+                return try tracksBoundaryRefresh(
                     session,
                     id: refreshID,
                     timeout: try Self.readProbeRefreshTimeout()
@@ -1916,8 +1922,10 @@ struct QualificationTransport: Sendable {
                 // The UI as this operation found it. Read before anything is sent.
                 let uiBefore = QualificationUIInvariants.settledBaseline(observe: uiObserver, sleep: uiSettleSleep)
                 let browserCycle = spec.id == .tracksListLibrary
-                    && healthBefore.value.logicProVersion.hasPrefix("13.")
+                    && LogicProSupport.usesLogic13Behavior(healthBefore.value.logicProVersion)
                 var browserEvidence: Data?
+                var reference: URL?
+                defer { if let reference { try? FileManager.default.removeItem(at: reference) } }
                 var response: (text: String, isError: Bool)?
                 var responseRequestID: String?
                 var responseFailure: String? = readProbePreparationFailures[spec.id]
@@ -2175,6 +2183,8 @@ struct QualificationTransport: Sendable {
                                 mutationRestoreRecords.append(cycle.record)
                                 phaseBRecord = cycle.record
                                 nextID = cycle.nextID
+                            } catch let failure as QualificationTransportError where failure.requiresDriveAbort {
+                                throw failure
                             } catch {
                                 // A recipe that ran and REFUSED is not the same fact as no recipe,
                                 // and the old `try?` made them identical — both arrived as the
@@ -2185,7 +2195,7 @@ struct QualificationTransport: Sendable {
                                 // silent skip into a diagnosis.
                                 phaseBRefusal = Self.observedFailureReason(
                                     from: error, during: "phase_b recipe")
-                                nextID += 12
+                                nextID += 54
                             }
                         }
                         if spec.id == .systemGetTrace || spec.id == .systemListRecentTraces {
@@ -2293,6 +2303,11 @@ struct QualificationTransport: Sendable {
                         let probeTimeout: TimeInterval? = faultActive && spec.id == .transportPlay
                             ? spec.deadline.seconds + 5
                             : nil
+                        if spec.id == .audioAnalyzeFile {
+                            let file = try Self.loudnessReference()
+                            reference = file
+                            preparedReadParams[spec.id] = ["path": file.path]
+                        }
                         response = try operation(
                             session,
                             id: responseID,
@@ -2336,6 +2351,13 @@ struct QualificationTransport: Sendable {
                         readbackRequestID = "operation-readback-\(nextID)"
                         nextID += 1
                         readbackData = Data(phaseBRecord.readback.utf8)
+                    } else if spec.id == .audioAnalyzeFile {
+                        guard let reference else {
+                            throw QualificationTransportError.protocolViolation("missing loudness fixture")
+                        }
+                        readbackRequestID = "operation-readback-\(nextID)"
+                        nextID += 1
+                        readbackData = try Self.loudnessReadback(reference)
                     } else if spec.id == .midiListPorts {
                         // The resource endpoint dispatches the same server handler as the tool,
                         // so equality there is circular. Enumerate CoreMIDI from this separate
@@ -2836,6 +2858,32 @@ struct QualificationTransport: Sendable {
         return (closed, evidence, failures.isEmpty ? nil : failures.joined(separator: " | "))
     }
 
+    /// Two four-second mono 8 kHz sinusoids, 10 dB apart. At 48 kHz the
+    /// sample maxima miss the sine peaks by 1.25 dB. Ramp the joins over 5 ms.
+    static func loudnessReference() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".wav")
+        let frames = 4 * 48_000
+        let bytes = UInt32(4 * frames)
+        let header: [UInt32] = [0x46464952, bytes + 36, 0x45564157, 0x20746d66, 16,
+                                0x00010001, 48_000, 96_000, 0x00100002, 0x61746164, bytes]
+        var data = header.map(\.littleEndian).withUnsafeBytes { Data($0) }
+        for amplitude in [14_189, 4_487] {
+            let period = [0, amplitude, amplitude, 0, -amplitude, -amplitude]
+            for i in 0..<frames {
+                let sample = period[i % 6] * min(240, i, frames - i) / 240
+                data.append(UInt8(truncatingIfNeeded: sample))
+                data.append(UInt8(truncatingIfNeeded: sample >> 8))
+            }
+        }
+        try data.write(to: url, options: .withoutOverwriting)
+        return url
+    }
+
+    static func loudnessReadback(_ url: URL) throws -> Data {
+        let size = try Data(contentsOf: url).count
+        return try JSONSerialization.data(withJSONObject: ["file_size_bytes": size, "frame_count": (size - 44) / 2])
+    }
+
     private func operation(
         _ session: QualificationSubprocessSession,
         id: Int,
@@ -2866,10 +2914,11 @@ struct QualificationTransport: Sendable {
         )
     }
 
-    private func pluginReadBoundaryRefresh(
+    private func tracksBoundaryRefresh(
         _ session: QualificationSubprocessSession,
         id: Int,
-        timeout: TimeInterval
+        timeout: TimeInterval,
+        phase: String = "plugin_read_probe_refresh"
     ) throws -> (receipt: QualificationPluginReadRefreshReceipt?, isError: Bool) {
         let result: ToolCallResult = try session.request(
             id: id,
@@ -2878,7 +2927,7 @@ struct QualificationTransport: Sendable {
                 "name": "logic_system",
                 "arguments": ["command": "refresh_cache", "params": [:]],
             ],
-            phase: "plugin_read_probe_refresh",
+            phase: phase,
             timeout: timeout
         )
         return (result.pluginReadRefreshReceipt, result.isError == true)
@@ -3014,6 +3063,35 @@ struct QualificationTransport: Sendable {
         return (try result.text(phase: phase), result.isError == true)
     }
 
+    static func freshTrackObservation(
+        _ object: [String: Any], receipt: QualificationPluginReadRefreshReceipt?,
+        started: Double, now: Double
+    ) -> Bool {
+        guard receipt?.provesFreshTracks == true, object["ax_occluded"] as? Bool == false,
+              object["acquisition"] as? String == "cache",
+              object["source"] as? String == "ax_live", object["readable"] as? Bool == true,
+              let observed = object["observed_at_unix"] as? Double else { return false }
+        return observed > started && observed <= now && now - observed <= ResourceHandlers.liveSourceMaxAgeSec
+    }
+
+    private func refreshedTracks(
+        _ session: QualificationSubprocessSession, id: Int, phase: String
+    ) throws -> Data {
+        let started = Date().timeIntervalSince1970
+        let refresh = try tracksBoundaryRefresh(
+            session, id: id, timeout: Self.readProbeRefreshTimeout(), phase: "\(phase).refresh")
+        guard !refresh.isError, refresh.receipt?.provesFreshTracks == true else {
+            throw QualificationTransportError.protocolViolation("\(phase): no poller-applied tracks refresh")
+        }
+        let data = try resourceReadback(session, id: id + 1, uri: "logic://tracks", phase: phase)
+        guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+              Self.freshTrackObservation(object, receipt: refresh.receipt, started: started,
+                                         now: Date().timeIntervalSince1970) else {
+            throw QualificationTransportError.protocolViolation("\(phase): tracks observation predates refresh or is unavailable")
+        }
+        return data
+    }
+
     /// Read one track's mute state from the independent `logic://tracks` resource.
     ///
     /// The recipe below needs the SAME reading three times — before, after the write, and after the
@@ -3037,7 +3115,8 @@ struct QualificationTransport: Sendable {
         trackIndex: Int,
         field: String,
         phase: String,
-        awaiting: Bool? = nil
+        awaiting: Bool? = nil,
+        heldRef: String? = nil
     ) throws -> (value: Bool, raw: String, spent: Int) {
         // REFRESH FIRST. `logic://tracks` is served from a poller-backed cache, and without this
         // the read after the write returns the pre-write value — measured 2026-09-14: mute moved
@@ -3050,17 +3129,13 @@ struct QualificationTransport: Sendable {
         var last: (Bool, String)?
         for attempt in 0..<6 {
             if attempt > 0 { Thread.sleep(forTimeInterval: 0.8) }
-            _ = try? invoke(
-                session, id: id + spent, tool: "logic_system", command: "refresh_cache",
-                params: [:], phase: "\(phase).refresh")
-            spent += 1
-            let data = try resourceReadback(
-                session, id: id + spent, uri: "logic://tracks", phase: phase)
-            spent += 1
+            let data = try refreshedTracks(session, id: id + spent, phase: phase)
+            spent += 2
             let raw = String(decoding: data, as: UTF8.self)
             guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
                   let rows = object["data"] as? [[String: Any]],
                   trackIndex < rows.count,
+                  heldRef == nil || rows[trackIndex]["track_ref"] as? String == heldRef,
                   let value = rows[trackIndex][field] as? Bool else {
                 throw QualificationTransportError.protocolViolation(
                     "\(phase): logic://tracks did not report \(field) for track \(trackIndex)"
@@ -3120,11 +3195,8 @@ struct QualificationTransport: Sendable {
         _ session: QualificationSubprocessSession,
         id: Int,
         phase: String
-    ) throws -> (index: Int, spent: Int) {
-        _ = try? invoke(
-            session, id: id, tool: "logic_system", command: "refresh_cache",
-            params: [:], phase: "\(phase).refresh")
-        let data = try resourceReadback(session, id: id + 1, uri: "logic://tracks", phase: phase)
+    ) throws -> (index: Int, spent: Int, ref: String?) {
+        let data = try refreshedTracks(session, id: id, phase: phase)
         guard let count = QualificationStartingState.selectedTrackCount(tracksResource: data) else {
             throw QualificationTransportError.protocolViolation(
                 "\(phase): logic://tracks did not report the selection, so there is no selected "
@@ -3135,7 +3207,9 @@ struct QualificationTransport: Sendable {
                 "\(phase): \(count) tracks are selected and exactly one is required; the write "
                     + "recipe acts on the selected track and will not guess which")
         }
-        return (index, 2)
+        let body = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        let rows = body?["data"] as? [[String: Any]]
+        return (index, 2, rows?[index]["track_ref"] as? String)
     }
 
     /// #373 Phase B: the mutating operations whose recipe restores a VALUE rather than flipping a
@@ -3160,6 +3234,15 @@ struct QualificationTransport: Sendable {
         }
         var description: String { "\(parameter)" }
 
+        /// Match the fader's canonical text or the existing pan oracle's half-step allowance.
+        func matchesTarget(_ target: RestorableValue) -> Bool {
+            switch (self, target) {
+            case let (.number(value), .number(requested)): abs(value - requested) <= 0.008
+            case let (.level(value), .level(requested)): value == requested
+            default: false
+            }
+        }
+
         /// Somewhere else, well clear of either end and on one of Logic's steps.
         var elsewhere: RestorableValue {
             switch self {
@@ -3179,14 +3262,12 @@ struct QualificationTransport: Sendable {
         field: String,
         phase: String
     ) throws -> (value: RestorableValue, raw: String, trackRef: String) {
-        _ = try? invoke(
-            session, id: id, tool: "logic_system", command: "refresh_cache",
-            params: [:], phase: "\(phase).refresh")
-        let data = try resourceReadback(session, id: id + 1, uri: "logic://tracks", phase: phase)
+        let data = try refreshedTracks(session, id: id, phase: phase)
         let raw = String(decoding: data, as: UTF8.self)
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               let rows = object["data"] as? [[String: Any]],
               trackIndex < rows.count,
+              field != "pan" || Self.exactJSONBoolean(rows[trackIndex]["panObserved"], equals: true),
               let value = RestorableValue(rows[trackIndex][field]) else {
             throw QualificationTransportError.protocolViolation(
                 "\(phase): logic://tracks did not report \(field) for track \(trackIndex)"
@@ -3334,8 +3415,8 @@ struct QualificationTransport: Sendable {
                 throw failing("phase_b.readback: row \(trackIndex) changed identity mid-cycle — "
                     + "pre \(pre.trackRef), now \(after.trackRef)")
             }
-            guard after.value != pre.value else {
-                throw failing("phase_b.readback: \(readbackField) did not move from \(pre.value)")
+            guard after.value != pre.value, after.value.matchesTarget(target) else {
+                throw failing("phase_b.readback: \(readbackField) moved from \(pre.value) to \(after.value), expected \(target)")
             }
             let restore = try invoke(
                 session, id: step(), tool: spec.tool.rawValue, command: spec.command,
@@ -4537,16 +4618,22 @@ struct QualificationTransport: Sendable {
     private func awaitFourComponentPosition(
         _ session: QualificationSubprocessSession, nextID: inout Int, phase: String
     ) throws -> String? {
-        let deadline = Date().addingTimeInterval(ControlBarDisplayMode.positionComponentsTimeout)
-        var attempts = 0
-        while true {
+        try awaitFourComponentPosition {
             let read = try observedTransportPosition(session, id: nextID, phase: phase)
             nextID += read.spent
-            if let position = Self.observedPlayheadPosition(read.raw) { return position }
-            attempts += 1
-            guard attempts < 40, Date() < deadline else { return nil }
-            uiSettleSleep(ControlBarDisplayMode.positionComponentsPollInterval)
+            return Self.observedPlayheadPosition(read.raw)
         }
+    }
+
+    func awaitFourComponentPosition(read: () throws -> String?) rethrows -> String? {
+        let deadline = Date().addingTimeInterval(ControlBarDisplayMode.positionComponentsTimeout)
+        for attempt in 1...40 {
+            let last = attempt == 40 || Date() >= deadline
+            if let position = try read() { return position }
+            if last { break }
+            if Date() < deadline { uiSettleSleep(ControlBarDisplayMode.positionComponentsPollInterval) }
+        }
+        return nil
     }
 
     /// The four-component origin a cycle starts from, read in Beats. Not read: nothing is moved.
@@ -6085,7 +6172,6 @@ struct QualificationTransport: Sendable {
         var nextID = id
         // Each observation spends TWO ids — a refresh and the resource read — so the step counter
         // advances by two for reads and one for writes.
-        func readStep() -> Int { defer { nextID += 2 }; return nextID }
         func step() -> Int { defer { nextID += 1 }; return nextID }
 
         // THE TARGET IS THE SELECTED TRACK, read back from Logic. A write on Logic 13 acts only on
@@ -6099,65 +6185,94 @@ struct QualificationTransport: Sendable {
         let trackIndex = target.index
 
         // A POLLED read spends more than two ids, so each one advances `nextID` by what it
-        // actually spent. Keeping `readStep()`'s fixed two here would hand a later step an id this
+        // actually spent. A fixed two here would hand a later step an id this
         // read had already used, and the transport matches responses by id.
         let pre = try observedTrackFlag(
             session, id: nextID, trackIndex: trackIndex, field: readbackField,
             phase: "phase_b.pre_state")
         nextID += pre.spent
-        let mutation = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-            params: ["index": trackIndex, "enabled": !pre.value], phase: "phase_b.mutation",
-            timeout: spec.deadline.seconds + 5)
-        guard !Self.mutationSaysItFailed(mutation.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
-                    + mutation.text)
+        guard let object = try JSONSerialization.jsonObject(with: Data(pre.raw.utf8)) as? [String: Any],
+              let rows = object["data"] as? [[String: Any]],
+              QualificationStartingState.selectedTrackIndex(tracksResource: Data(pre.raw.utf8)) == trackIndex,
+              let ref = rows[trackIndex]["track_ref"] as? String, !ref.isEmpty, ref == target.ref else {
+            throw QualificationTransportError.protocolViolation("phase_b: no held selected track")
         }
-        let after = try observedTrackFlag(
-            session, id: nextID, trackIndex: trackIndex, field: readbackField,
-            phase: "phase_b.readback", awaiting: !pre.value)
-        nextID += after.spent
-        guard after.value == !pre.value else {
-            // CARRY THE OPERATION'S OWN ANSWER. Without it this refusal says only that a field did
-            // not move and discards the one thing that says WHY — measured 2026-09-14, when
-            // `tracks.arm` failed here inside the sweep while the identical call moved the flag in
-            // a standalone drive, and the envelope that would have separated the two was gone.
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.readback: \(readbackField) did not move — observed \(after.value), "
-                    + "expected \(!pre.value); the operation answered: "
-                    + mutation.text)
+        var mayHaveWritten = true
+        do {
+            let mutation = try invoke(
+                session, id: step(), tool: spec.tool.rawValue, command: spec.command,
+                params: ["target_ref": ref, "enabled": !pre.value], phase: "phase_b.mutation",
+                timeout: spec.deadline.seconds + 5)
+            guard !Self.mutationSaysItFailed(mutation.text) else {
+                if let body = try? JSONSerialization.jsonObject(with: Data(mutation.text.utf8)) as? [String: Any],
+                   Self.exactJSONBoolean(body["write_attempted"], equals: false) { mayHaveWritten = false }
+                throw QualificationTransportError.protocolViolation(
+                    "phase_b.mutation: \(spec.id.rawValue) refused the real request: "
+                        + mutation.text)
+            }
+            let after = try observedTrackFlag(
+                session, id: nextID, trackIndex: trackIndex, field: readbackField,
+                phase: "phase_b.readback", awaiting: !pre.value, heldRef: ref)
+            nextID += after.spent
+            guard after.value == !pre.value else {
+                // CARRY THE OPERATION'S OWN ANSWER. Without it this refusal says only that a field did
+                // not move and discards the one thing that says WHY — measured 2026-09-14, when
+                // `tracks.arm` failed here inside the sweep while the identical call moved the flag in
+                // a standalone drive, and the envelope that would have separated the two was gone.
+                throw QualificationTransportError.protocolViolation(
+                    "phase_b.readback: \(readbackField) did not move — observed \(after.value), "
+                        + "expected \(!pre.value); the operation answered: "
+                        + mutation.text)
+            }
+            let restore = try invoke(
+                session, id: step(), tool: spec.tool.rawValue, command: spec.command,
+                params: ["target_ref": ref, "enabled": pre.value], phase: "phase_b.restore",
+                timeout: spec.deadline.seconds + 5)
+            guard !Self.mutationSaysItFailed(restore.text) else {
+                throw QualificationTransportError.protocolViolation(
+                    "phase_b.restore: \(spec.id.rawValue) refused the restore: "
+                        + restore.text)
+            }
+            let restored = try observedTrackFlag(
+                session, id: nextID, trackIndex: trackIndex, field: readbackField,
+                phase: "phase_b.restore_readback", awaiting: pre.value, heldRef: ref)
+            nextID += restored.spent
+            guard restored.value == pre.value else {
+                throw QualificationTransportError.protocolViolation(
+                    "phase_b.restore_readback: \(readbackField) not restored — observed "
+                        + "\(restored.value), expected \(pre.value); the restore answered: "
+                        + restore.text)
+            }
+            return (
+                QualificationMutationRestoreRecord(
+                    operationID: spec.id.rawValue,
+                    preState: pre.raw,
+                    mutation: mutation.text,
+                    readback: after.raw,
+                    restore: restore.text,
+                    restoreReadback: restored.raw
+                ),
+                nextID
+            )
+        } catch {
+            guard mayHaveWritten else { throw error }
+            // A failed observation may have consumed the entire poll budget. Keep compensation IDs distinct.
+            do {
+                let restore = try invoke(
+                    session, id: id + 40, tool: spec.tool.rawValue, command: spec.command,
+                    params: ["target_ref": ref, "enabled": pre.value], phase: "phase_b.compensate",
+                    timeout: spec.deadline.seconds + 5)
+                let restored = try observedTrackFlag(
+                    session, id: id + 41, trackIndex: trackIndex, field: readbackField,
+                    phase: "phase_b.compensate_readback", awaiting: pre.value, heldRef: ref)
+                guard restored.value == pre.value, !Self.mutationSaysItFailed(restore.text) else {
+                    throw QualificationTransportError.recoveryUnconfirmed(spec.id.rawValue + ": toggle restore unconfirmed")
+                }
+            } catch {
+                throw QualificationTransportError.recoveryUnconfirmed(spec.id.rawValue + ": toggle restore unconfirmed")
+            }
+            throw error
         }
-        let restore = try invoke(
-            session, id: step(), tool: spec.tool.rawValue, command: spec.command,
-            params: ["index": trackIndex, "enabled": pre.value], phase: "phase_b.restore",
-            timeout: spec.deadline.seconds + 5)
-        guard !Self.mutationSaysItFailed(restore.text) else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore: \(spec.id.rawValue) refused the restore: "
-                    + restore.text)
-        }
-        let restored = try observedTrackFlag(
-            session, id: nextID, trackIndex: trackIndex, field: readbackField,
-            phase: "phase_b.restore_readback", awaiting: pre.value)
-        nextID += restored.spent
-        guard restored.value == pre.value else {
-            throw QualificationTransportError.protocolViolation(
-                "phase_b.restore_readback: \(readbackField) not restored — observed "
-                    + "\(restored.value), expected \(pre.value); the restore answered: "
-                    + restore.text)
-        }
-        return (
-            QualificationMutationRestoreRecord(
-                operationID: spec.id.rawValue,
-                preState: pre.raw,
-                mutation: mutation.text,
-                readback: after.raw,
-                restore: restore.text,
-                restoreReadback: restored.raw
-            ),
-            nextID
-        )
     }
 
     /// Inputs shared by the non-mutating operation probes.
@@ -6839,22 +6954,11 @@ struct QualificationTransport: Sendable {
             // covering it needs a fixture library rather than a different string.
             return ["path": "__qualification_probe__/definitely-absent"]
         case .audioAnalyzeFile:
-            // The oracle requires `verification.status ∈ {pass, warn}` -- a `fail` arrives with
-            // isError and is classified before the oracle runs, so accepting it could only launder
-            // a failed analysis into a semantic pass. That means a REAL, analysable file.
-            //
-            // A macOS system sound rather than a committed fixture, and the trade is deliberate:
-            // a repo fixture is repo-controlled but the binary has no way to locate it at run time,
-            // which would need a new option threaded through the transport. This file is externally
-            // owned, which is the weaker guarantee -- but if it ever disappears, `analyze_file`
-            // returns its typed refusal and the case defers exactly as it does today. The downside
-            // is the current state, so this cannot regress anything.
-            //
-            // Measured: 1.502 s, 48 kHz, `verification.status == "pass"`.
+            // The live sweep supplies its own two-level WAV through preparedReadParams.
             return ["path": Self.qualificationAudioProbePath]
         case .audioAnalyzeSpectrum:
             // The spectral commands share the same documented non-empty audio path precondition
-            // as `analyze_file`. Reusing the measured system sound exercises the real analysis
+            // as `analyze_file`. Using the measured system sound exercises the real analysis
             // path; omitting it merely tests that the dispatcher refuses missing input.
             return ["path": Self.qualificationAudioProbePath]
         case .audioCompareSpectra:
@@ -7001,6 +7105,7 @@ struct QualificationTransport: Sendable {
                 return "logic://tracks"
             }
         case .logicAudio:
+            if spec.id == .audioAnalyzeFile { return "host://filesystem/loudness-reference" }
             return "logic://system/health"
         case .logicSystem:
             switch spec.id {
@@ -7561,6 +7666,7 @@ final class QualificationSubprocessSession: @unchecked Sendable {
     private let frames = QualificationFrameQueue()
     private let stderr = QualificationStderrBuffer()
     private let readers = DispatchGroup()
+    private let readersReady = DispatchGroup()
     private var readerStop: QualificationReaderStop?
     private let exit = QualificationProcessExit()
     private let stateLock = NSLock()
@@ -7608,6 +7714,9 @@ final class QualificationSubprocessSession: @unchecked Sendable {
         let environment = QualificationTransport.qualificationEnvironment(
             base: request.environment
         )
+        // The stdout reader waits synchronously on this child. Give the producer
+        // the same scheduling priority as the reader during a loaded run.
+        process.qualityOfService = .userInitiated
         process.executableURL = request.executableURL.standardizedFileURL
         process.currentDirectoryURL = request.executableURL.deletingLastPathComponent()
         process.environment = environment
@@ -7628,6 +7737,39 @@ final class QualificationSubprocessSession: @unchecked Sendable {
         readerStop = stop
         stateLock.unlock()
         startReaders(stop: stop)
+    }
+
+    // Process.run() can return with a PID before the child has run any
+    // user code. A fresh executable can spend seconds in that state. Finish
+    // local launch before sending initialize, while both pipes are draining.
+    // No protocol traffic is sent or retried during this bounded wait.
+    func prepareHandshake(timeout: TimeInterval) throws {
+        let start = DispatchTime.now()
+        let limit = start + timeout
+        guard readersReady.wait(timeout: limit) == .success else {
+            Log.warn("Qualification pipe readers did not start", subsystem: "qualification")
+            throw QualificationTransportError.requestTimeout(phase: "handshake")
+        }
+        // If the OS cannot supply accounting, use the normal timed exchange.
+        // Accounting is only a scheduling hint, never a protocol verdict.
+        while childUserTicks() == 0 {
+            guard DispatchTime.now() < limit else {
+                Log.warn("Qualification child still has zero reported user CPU at launch deadline", subsystem: "qualification")
+                break
+            }
+            Thread.sleep(forTimeInterval: 0.005)
+        }
+        let elapsed = (DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000
+        if elapsed >= 100 {
+            Log.info("Qualification subprocess launch readiness took \(elapsed) ms", subsystem: "qualification")
+        }
+    }
+
+    private func childUserTicks() -> UInt64? {
+        var info = proc_taskinfo()
+        let size = Int32(MemoryLayout<proc_taskinfo>.size)
+        guard proc_pidinfo(process.processIdentifier, PROC_PIDTASKINFO, 0, &info, size) == size else { return nil }
+        return info.pti_total_user
     }
 
     private func verifyExecutableIdentity() throws {
@@ -7653,7 +7795,17 @@ final class QualificationSubprocessSession: @unchecked Sendable {
             "method": method,
             "params": params,
         ], direction: .request, operationID: phase)
-        let data = try frames.response(id: id, phase: phase, deadline: deadline)
+        let data: Data
+        do {
+            data = try frames.response(id: id, phase: phase, deadline: deadline)
+        } catch QualificationTransportError.requestTimeout(phase: "handshake") {
+            var output = pollfd(fd: outputPipe.fileHandleForReading.fileDescriptor, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&output, 1, 0)
+            Log.warn("Qualification initialize timeout: userTicks=\(String(describing: childUserTicks())) "
+                     + "stdoutPoll=\(ready) events=\(output.revents) stderrBytes=\(stderrTail.utf8.count)",
+                     subsystem: "qualification")
+            throw QualificationTransportError.requestTimeout(phase: phase)
+        }
         record(direction: .response, operationID: phase, data: data)
         let response: RPCResponse<Result>
         do {
@@ -7772,21 +7924,25 @@ final class QualificationSubprocessSession: @unchecked Sendable {
         // 6.0 s with a saturated one. On threads it returned after 3.0 s in both.
         let output = outputPipe.fileHandleForReading
         let outputDescriptor = output.fileDescriptor
+        let stdoutReady = DispatchSemaphore(value: 0)
         readers.enter()
         startReaderThread(named: "stdout", qualityOfService: .userInitiated) { [frames, readers, output, stop] in
             defer { readers.leave() }
             defer { withExtendedLifetime(output) {} }
             var pending = Data()
+            stdoutReady.signal()
             do {
                 while true {
                     let chunk = try readAvailable(outputDescriptor, stop: stop.descriptor)
                     guard !chunk.isEmpty else { break }
+                    // Every newline in this chunk completed a frame in the same read.
+                    let receivedAt = DispatchTime.now()
                     pending.append(chunk)
                     while let newline = pending.firstIndex(of: 0x0A) {
                         let line = Data(pending[..<newline])
                         pending.removeSubrange(...newline)
                         if !line.isEmpty {
-                            try frames.append(line)
+                            try frames.append(line, receivedAt: receivedAt)
                         }
                     }
                     if pending.count > QualificationFrameQueue.maximumFrameBytes {
@@ -7823,6 +7979,12 @@ final class QualificationSubprocessSession: @unchecked Sendable {
                     "\n[qualification-transport] stderr capture ended early: \(error)\n".utf8))
             }
         }
+        // Start the response reader before sending initialize. Thread.start() only schedules it.
+        // Bound the rendezvous even if the OS cannot start a thread. The request still gets
+        // its original deadline and a late frame is never accepted.
+        if stdoutReady.wait(timeout: .now() + shutdownGrace) == .timedOut {
+            Log.warn("Qualification stdout reader not scheduled before initialize", subsystem: "qualification")
+        }
     }
 
     private func startReaderThread(
@@ -7830,7 +7992,11 @@ final class QualificationSubprocessSession: @unchecked Sendable {
         qualityOfService: QualityOfService,
         _ body: @escaping @Sendable () -> Void
     ) {
-        let thread = Thread(block: body)
+        readersReady.enter()
+        let thread = Thread(block: { [readersReady] in
+            readersReady.leave()
+            body()
+        })
         thread.name = "logic-pro-mcp.qualification.\(name)"
         thread.qualityOfService = qualityOfService
         thread.start()
@@ -7850,8 +8016,11 @@ final class QualificationFrameQueue: @unchecked Sendable {
     private var terminalError: Error?
     private var finished = false
 
-    func append(_ data: Data) throws {
-        let receivedAt = DispatchTime.now()
+    func append(_ data: Data, receivedAt: DispatchTime = .now()) throws {
+        // Publish receipt and the decoded ID under one lock. A waiter waking
+        // at the deadline must not see an empty queue during JSON decoding.
+        condition.lock()
+        defer { condition.unlock() }
         let object: [String: Any]
         do {
             guard let decoded = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -7859,25 +8028,23 @@ final class QualificationFrameQueue: @unchecked Sendable {
             }
             object = decoded
         } catch let error as QualificationTransportError {
-            fail(error)
+            failLocked(error)
             throw error
         } catch {
             let malformed = QualificationTransportError.malformedFrame("invalid JSON")
-            fail(malformed)
+            failLocked(malformed)
             throw malformed
         }
         guard object["jsonrpc"] as? String == "2.0" else {
             let malformed = QualificationTransportError.malformedFrame("missing jsonrpc 2.0")
-            fail(malformed)
+            failLocked(malformed)
             throw malformed
         }
         guard let number = object["id"] as? NSNumber else {
             return
         }
-        condition.lock()
         responses[number.intValue] = ReceivedFrame(data: data, receivedAt: receivedAt)
         condition.broadcast()
-        condition.unlock()
     }
 
     func response(id: Int, phase: String, deadline: DispatchTime) throws -> Data {
@@ -7888,6 +8055,9 @@ final class QualificationFrameQueue: @unchecked Sendable {
                 // A late frame can already be queued when a delayed waiter wakes.
                 // Conversely, an on-time frame remains on time despite that delay.
                 guard response.receivedAt < deadline else {
+                    if phase == "handshake" {
+                        Log.warn("Qualification handshake frame arrived after deadline", subsystem: "qualification")
+                    }
                     throw QualificationTransportError.requestTimeout(phase: phase)
                 }
                 return response.data
@@ -7900,6 +8070,10 @@ final class QualificationFrameQueue: @unchecked Sendable {
             }
             let now = DispatchTime.now()
             guard now < deadline else {
+                if phase == "handshake" {
+                    Log.warn("Qualification handshake expired without a matching frame, queued=\(responses.count)",
+                             subsystem: "qualification")
+                }
                 throw QualificationTransportError.requestTimeout(phase: phase)
             }
             let remaining = Double(deadline.uptimeNanoseconds - now.uptimeNanoseconds) / 1_000_000_000
@@ -7916,11 +8090,15 @@ final class QualificationFrameQueue: @unchecked Sendable {
 
     func fail(_ error: Error) {
         condition.lock()
+        defer { condition.unlock() }
+        failLocked(error)
+    }
+
+    private func failLocked(_ error: Error) {
         if terminalError == nil {
             terminalError = error
         }
         condition.broadcast()
-        condition.unlock()
     }
 }
 

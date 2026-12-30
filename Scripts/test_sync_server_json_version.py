@@ -52,6 +52,16 @@ def release_of(doc):
 
 
 def main() -> int:
+    from unittest.mock import patch
+    original = document()
+    original["_meta"][PUBLISHER]["capabilities"] = {"resources": 18, "extra": "keep"}
+    problems, updated = run(original, "3.16.0")
+    caps = updated["_meta"][PUBLISHER]["capabilities"]
+    check("refresh counts only", not problems and caps["resources"] == 19 and caps["extra"] == "keep")
+    with patch.object(sync_mod.release_notes, "ROOT", "/nonexistent"):
+        problems, updated = run(original, "3.16.0")
+        check("missing listing leaves file unchanged", problems and updated == original)
+
     # THE CASE THIS SCRIPT EXISTS FOR. Both fields, or the registry advertises one version and
     # links to another.
     problems, doc = run(document(), "3.16.0")
@@ -129,11 +139,13 @@ def main() -> int:
               f"{after['version']} / {release_of(after)}")
         # Everything else survives: this file carries discovery metadata the registry shows.
         real_copy = dict(real)
+        # A version-only sync drops the old bundle until the new checksum is supplied.
+        real_copy.pop("packages", None)
         real_copy["version"] = "9.9.9"
         real_copy["_meta"] = json.loads(json.dumps(real["_meta"]))
         real_copy["_meta"][PUBLISHER]["distribution"]["release"] = release_of(after)
         check("nothing else in the document changed", after == real_copy,
-              "the sync altered a field other than the two it names")
+              "the sync altered unrelated metadata")
 
     # The Claude Desktop bundle: with its sha256 the registry entry names exactly this release's .mcpb.
     with tempfile.TemporaryDirectory() as root:

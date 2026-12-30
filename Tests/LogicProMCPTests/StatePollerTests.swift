@@ -788,3 +788,13 @@ private func makeStatePollerAccessibilityRuntime(
     blocker.unblock()
     await stopTask.value
 }
+
+@Test func publicationLeavesToolIdleClockAlone() async throws {
+    let cache = StateCache()
+    let registry = ResourceSubscriptionRegistry()
+    try await registry.subscribe(uri: "logic://tracks")
+    let before = await cache.timeSinceLastToolAccess()
+    await ResourceUpdateNotifier(registry: registry).publishChangedResources(
+        cacheKeys: [.tracks], cache: cache, router: ChannelRouter()) { _ in }
+    #expect(await cache.timeSinceLastToolAccess() >= before)
+}

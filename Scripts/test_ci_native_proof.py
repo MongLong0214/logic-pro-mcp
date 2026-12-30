@@ -317,7 +317,7 @@ class NativeProof(unittest.TestCase):
                 self.check(data)
 
 
-    def publisher(self):
+    def publisher(self, changelog=None):
         # Replace the network and application location with a local bundle. The wrapper validates
         # two actual Git parents, the artifact bytes, the SHA inside and both API reads.
         trusted, candidate = self.root / "trusted", self.root / "candidate"
@@ -340,6 +340,7 @@ class NativeProof(unittest.TestCase):
         (trusted / "json.py").write_text('raise RuntimeError("isolated Python is required")')
         (scripts / "release-qualify.sh").write_text(
             'touch "$FIXTURE/live"\n'
+            'echo "${LPM_CLAIMED_OPERATIONS-unset}" > "$FIXTURE/claims"\n'
             'echo wrong > "$FIXTURE/before.json"\n'
             'echo wrong > "$FIXTURE/after.json"\n'
             'exit 0\n')
@@ -434,6 +435,11 @@ git() {
             return subprocess.check_output(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid",
                                             *args], cwd=repo, text=True).strip()
         git("init", "-q", "-b", "main")
+        if changelog is not None:
+            (trusted / "CHANGELOG.md").write_text("Existing tracks.arm\nRemoved transport.stop\n")
+            registry = Path("Sources/LogicProMCP/Server/OperationRegistry.swift")
+            (trusted / registry).parent.mkdir(parents=True)
+            shutil.copyfile(source.parent / registry, trusted / registry)
         git("remote", "add", "origin", f"https://github.com/{proof.REPO}")
         git("add", ".")
         git("commit", "-qm", "base")
@@ -441,6 +447,8 @@ git() {
         git("update-ref", "refs/remotes/origin/main", base)
         git("worktree", "add", "-q", "--detach", str(candidate), base)
         (candidate / "json.py").write_text('raise RuntimeError("candidate code executed")')
+        if changelog is not None:
+            (candidate / "CHANGELOG.md").write_text("Existing tracks.arm\n" + changelog)
         git("commit", "-qam", "head", repo=candidate)
         head = git("rev-parse", "HEAD", repo=candidate)
         git("checkout", "-q", "--detach", base, repo=candidate)
@@ -475,6 +483,19 @@ git() {
         return SimpleNamespace(invoke=invoke, post=self.root / "post", settings=settings, data=data,
                                sha=sha, directory=directory, git=git, candidate=candidate, workflow=workflow,
                                base=base, digest=digest, target=target, message=message)
+
+    def test_native_runner_receives_only_added_changelog_claims(self):
+        publisher = self.publisher("- Fixed mixer.set_pan and `logic_audio analyze_file`.\n"
+                                   "- Also `mixer.set_pan` and `tracks.solo`.\n")
+        done = publisher.invoke(response="full", reuse=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.root / "claims").read_text().strip(), "audio.analyze_file,mixer.set_pan,tracks.solo")
+
+    def test_native_runner_has_no_empty_claim_for_prose(self):
+        publisher = self.publisher("- Updated documentation.\n")
+        done = publisher.invoke(response="full", reuse=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual((self.root / "claims").read_text().strip(), "unset")
 
     def test_reissue_for_a_retry_and_read_only_verification_after_success(self):
         publisher = self.publisher()

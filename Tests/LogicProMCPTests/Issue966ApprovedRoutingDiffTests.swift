@@ -744,7 +744,6 @@ struct Issue966ApprovedRoutingDiffTests {
         #expect(view["after"] == .object(["visible": .bool(true)]))
         #expect(view["blocked_reasons"] == .array([
             .string("mixer_visibility_unobserved"),
-            .string("mutation_saga_unavailable"),
             .string("project_view_binding_unavailable"),
             .string("transport_state_unobserved"),
         ]))

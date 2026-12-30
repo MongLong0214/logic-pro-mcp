@@ -802,3 +802,16 @@ func localizedExternalMIDINamesBlockExportWithUnknownTrackType(_ row: (String, S
         #expect(report.evidence.exportReadiness.blockers.contains("external_midi_regions_bounce_risk"), "\(row.0)")
     }
 }
+
+@Test func auditDoesNotInventProjectOrTransportReadings() throws {
+    let report = ProjectSessionAudit.buildAudit(snapshot: makeAuditSnapshot(
+        project: ProjectInfo(), transport: TransportState(), tracks: []))
+    let bytes = try JSONEncoder().encode(report)
+    let body = try #require(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
+    let project = try #require(body["project"] as? [String: Any])
+    let evidence = try #require(body["evidence"] as? [String: Any])
+    let section = try #require(evidence["transport"] as? [String: Any])
+    let transport = try #require(section["state"] as? [String: Any])
+    for key in ["tempo", "time_signature", "track_count"] { #expect(project[key] == nil) }
+    for key in ["tempo", "position", "isPlaying", "isCycleEnabled"] { #expect(transport[key] == nil) }
+}

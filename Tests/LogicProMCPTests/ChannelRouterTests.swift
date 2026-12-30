@@ -461,7 +461,7 @@ func testRouterLevelsGoToAccessibilityOnly(_ operation: String) async {
     let route = Task {
         await router.route(operation: "transport.toggle_metronome")
     }
-    await probe.waitUntilStopCalled()
+    try await waitForEntry(of: route) { await probe.waitUntilStopCalled() }
     await keyCommands.stop()
     probe.unblock()
 
@@ -496,7 +496,7 @@ func testRouterLevelsGoToAccessibilityOnly(_ operation: String) async {
     let route = Task {
         await router.route(operation: "transport.toggle_metronome")
     }
-    await probe.waitUntilStopCalled()
+    try await waitForEntry(of: route) { await probe.waitUntilStopCalled() }
     await router.register(replacement)
     probe.unblock()
 
@@ -526,7 +526,7 @@ func testRouterLevelsGoToAccessibilityOnly(_ operation: String) async {
     let route = Task {
         await router.route(operation: "transport.toggle_metronome")
     }
-    await probe.waitUntilStopCalled()
+    try await waitForEntry(of: route) { await probe.waitUntilStopCalled() }
     let stop = Task {
         await keyCommands.stop()
         await stopCompletion.markCompleted()

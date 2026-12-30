@@ -8,6 +8,230 @@ import Testing
 /// Reuses the scalar setter's actual AX fixture, not an executor that echoes a goal.
 @Suite("#971 approved Mixer view through the existing Saga", .serialized)
 struct Issue971ApprovedMixerSagaTests {
+    @Test func colorUndoAfterFlattenUsesRenewedReferences() async throws {
+        let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
+        defer { scratch.remove() }
+        let doc = try SavedTrackColorTests.Document(dir)
+        let original = try doc.reader.read(doc.url.path).reading(0)
+        let written = await doc.write(original, 81, 11)
+        let registry = TargetRegistry(), project = ProjectInfo(name: "Session", filePath: doc.url.resolvingSymlinksInPath().path)
+        let logic = Issue1687TrackStackTests.FakeLogic(["Target", "Control"])
+        logic.document = doc.url.absoluteString
+        func rail() throws -> [TrackState] {
+            let live = try #require(logic.rows())
+            let headers = live.compactMap { $0.binding?.header }
+            return try live.enumerated().map { i, item in
+                let binding = try #require(item.binding)
+                var row = TrackState(id: i, name: item.name, type: .audio)
+                row.physicalBinding = .init(window: binding.window, header: binding.header, document: doc.url.absoluteString,
+                    runtime: .production, observedStackHeader: false, observedHeaders: headers)
+                return row
+            }
+        }
+        let initial = try rail()
+        let before = await registry.currentSnapshot
+        let old = try #require(await TrackReferenceIssuance.issue(for: initial, registry: registry, snapshot: before))
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        #expect(channelResultIsVerified(made))
+        await registry.bumpTopologyGeneration()
+        #expect(channelResultIsVerified(TrackStackEngine.flatten(logic, index: 0)))
+        await registry.bumpTopologyGeneration()
+        logic.ids = logic.ids.mapValues { $0 + 100 }
+        let rows = try rail()
+        let snapshot = await registry.currentSnapshot
+        let retired = try #require(old.byRow[0])
+        #expect(await registry.resolve(retired) == nil)
+        doc.dirty = true
+        let digest = try #require(written.digest)
+        let restore = await ApprovedSessionRepair.restoredColorDigest(path: doc.url.path, expected: digest,
+            reader: doc.reader, save: { _ in doc.dirty = false; return true },
+            colorsMatch: { $0.reading(0).palette_index == 11 })
+        let saved = try doc.reader.read(doc.url.path)
+        #expect(restore.1 == saved.sha)
+        let uuid = try #require(original.row_uuid)
+        let renewed = try #require(await ApprovedSessionRepair.restoredReferences(project: project, rows: rows, saved: saved,
+            identities: [0: uuid], registry: registry, snapshot: snapshot))
+        #expect(await registry.resolveCurrentProject(renewed.0) != nil)
+        let fresh = try #require(renewed.1.byRow[0])
+        let physical = try #require(await registry.resolve(fresh)?.physicalTrack)
+        let originalTrack = try #require(initial.first?.physicalBinding)
+        #expect(!CFEqual(physical.header, originalTrack.header))
+        do {
+            let held = rows[0].physicalBinding?.matches(physical) ?? false
+            #expect(held)
+        }
+        let wrong = await ApprovedSessionRepair.restoredReferences(project: project, rows: rows, saved: saved,
+            identities: [1: uuid], registry: registry, snapshot: snapshot)
+        #expect(wrong == nil)
+        let undo = await doc.write(original, 11, 81, digest: restore.1)
+        #expect(undo.verified)
+    }
+
+    @Test func occupiedSendAfterTwoEmptyRows() {
+        var slots = [SendSlotObservation(ordinal: 0, state: .observedEmpty),
+                     .init(ordinal: 1, state: .observedEmpty),
+                     .init(ordinal: 2, state: .occupiedUnknownDestination, levelRaw: 0, bypassed: false)]
+        #expect(SendRemovalSagaAdapter.occupiedBefore(slots, ordinal: 2))
+        #expect(!SendRemovalSagaAdapter.occupiedBefore(slots, ordinal: 1))
+        slots[2].bypassed = true
+        #expect(!SendRemovalSagaAdapter.occupiedBefore(slots, ordinal: 2))
+        slots[2].bypassed = false
+        slots[1].state = .occupiedUnknownDestination
+        #expect(!SendRemovalSagaAdapter.occupiedBefore(slots, ordinal: 2))
+    }
+
+    @Test func passiveRouteProposalRequiresWholeProjectInspection() {
+        var request = SessionPopulationObservation.Request(
+            domains: [.tracks, .strips, .associations, .routing], allowUINavigation: false)
+        #expect(!request.canProposeRouting)
+        request.inspectionReport = true
+        #expect(request.canProposeRouting)
+        request.scope = .selection
+        #expect(!request.canProposeRouting)
+        request.scope = .wholeProject
+        request.domains.removeAll { $0 == .associations }
+        #expect(!request.canProposeRouting)
+    }
+
+    @Test(arguments: ["passive", "shared", "lost"])
+    func retainedSendSourceAfterPassiveInspection(profile: String) async throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        defer { f.removeBundle() }
+        let cache = StateCache(), registry = TargetRegistry()
+        let project = ProjectInfo(name: "Session", filePath: f.bundle.path)
+        await cache.updateProject(project)
+        let identity = try #require(await cache.currentProjectIdentity())
+        let boundary = await cache.captureBoundary(watching: [.tracks])
+        let snapshot = await registry.currentSnapshot
+        let ref = TargetReference(rawValue: "mix_passive")
+        let source = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
+            strip: f.strips[1], document: f.bundle.absoluteString)
+        var row = ChannelStripState(trackIndex: 0)
+        row.physicalBinding = source
+        let now = Date()
+        var fresh = SessionPopulationObservation.FreshPopulation(project: project, tracks: [], strips: [row],
+            fileTrackCount: nil, beganAt: now, endedAt: now, stable: true)
+        for i in 0..<(profile == "shared" ? 2 : 1) {
+            let track = AXTrackBinding.Binding(window: f.window, header: f.headers[i],
+                document: f.bundle.absoluteString, runtime: f.logic())
+            fresh.selectionAssociations.append(.init(track: track, strip: source,
+                source: i == 0 ? "held_name_order" : "held_shared_channel"))
+        }
+        if profile == "lost" { fresh.uiEffects.restoration = "not_restored" }
+        let capture = SessionPopulationObservation.Capture(before: boundary, after: boundary,
+            projectEpoch: identity.epoch, project: project, tracks: [], tracksFetchedAt: now,
+            channelStrips: [row], mixerFetchedAt: now, fileTrackCount: nil, projectFileNotBound: false,
+            requestedProjectMatches: true, referencesEnabled: true, targetSnapshot: snapshot,
+            issued: .init(byRow: [], byTrackIndex: [:], ambiguousTrackIndices: []), projectIssuance: nil,
+            beganAt: now, endedAt: now, freshPopulation: fresh, mixerReferences: [ref])
+        _ = await cache.storeSessionReport(id: capture.captureID, json: "{}", capturedEpoch: identity.epoch,
+            capturedPath: project.filePath, capture: capture)
+        let retained = await cache.retainedMixerAssociation(reference: ref, source: source, snapshot: snapshot)
+        if profile == "passive" {
+            let pair = try #require(retained)
+            #expect(pair.strip.matches(source))
+        } else {
+            #expect(retained == nil)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func outputBeforeStateWithFocusedMixerGroup(sourceSelected: Bool) throws {
+        let f = try Issue965HeldSelectionAssociationTests.Fixture()
+        defer { f.removeBundle() }
+        let b = f.builder, pane = b.element(1_965_881), toolbar = b.element(1_965_882)
+        b.setRole(f.mixer, kAXLayoutAreaRole as String)
+        for group in [pane, toolbar] {
+            b.setRole(group, kAXGroupRole as String)
+            b.setAttributeSettable(group, kAXValueAttribute as String, false)
+        }
+        for element in [pane, toolbar, f.mixer] {
+            b.setAttribute(element, kAXDescriptionAttribute as String, "믹서")
+        }
+        b.setChildren(f.window, [f.rail, pane, b.element(1_965_720)])
+        b.setChildren(pane, [toolbar, f.mixer])
+        b.setChildren(toolbar, [])
+        b.setChildren(f.mixer, f.strips)
+        b.setAttribute(f.mixer, kAXSelectedChildrenAttribute as String, [f.strips[sourceSelected ? 1 : 0]])
+        b.setAttribute(f.app, kAXFocusedUIElementAttribute as String, pane)
+        f.routingRead = { element, attribute in
+            if CFEqual(element, f.app), attribute == kAXFocusedUIElementAttribute as String {
+                f.builder.setAttribute(f.app, attribute, pane)
+            }
+        }
+        f.routingReadResult = { element, attribute in
+            if CFEqual(element, pane), ["AXValue", "AXSelectedText", "AXNumberOfCharacters",
+                                        "AXInsertionPointLineNumber"].contains(attribute) {
+                return .failure(.init(raw: AXError.attributeUnsupported.rawValue))
+            }
+            return nil
+        }
+        let gate = LogicMutationGate()
+        let claim = try #require(gate.tryAcquire(operation: "project.apply_session_repair"))
+        defer { gate.release(claim) }
+        OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true, ownsGate: { gate.stillOwns(claim) })) {
+            let pair = AccessibilityChannel.HeldSelectionAssociation.Pair(
+                track: .init(window: f.window, header: f.headers[0], document: f.bundle.absoluteString, runtime: f.logic()),
+                strip: .init(window: f.window, mixer: f.mixer, strip: f.strips[1], document: f.bundle.absoluteString))
+            var reason: String?
+            let proof = ApprovedSessionRepair.routingProof(pair, refused: { reason = $0 })
+            if sourceSelected {
+                #expect(proof != nil)
+                #expect(reason == nil)
+            } else {
+                #expect(proof == nil)
+                #expect(reason == "mixer_source_mismatch")
+            }
+            var anchor = pair
+            anchor.source = "held_name_order"
+            let receiver = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer,
+                strip: f.strips[0], document: f.bundle.absoluteString)
+            let held = ApprovedSessionRepair.passiveSourceRoster(anchor, proof: proof,
+                receivers: [receiver], associations: [anchor])
+            if sourceSelected { #expect(held != nil) } else { #expect(held == nil) }
+            let paired = ApprovedSessionRepair.passiveSourceRoster(anchor, proof: proof,
+                receivers: [receiver], associations: [anchor, .init(track: pair.track, strip: receiver)])
+            #expect(paired == nil)
+            let original = AXMixerInputSlotBinding(owner: pair.strip, control: b.element(710), source: "Bus 7")
+            let redraw = AXMixerInputSlotBinding(owner: pair.strip, control: b.element(711), source: "Bus 7")
+            let reroute = AXMixerInputSlotBinding(owner: pair.strip, control: redraw.control, source: "Bus 8")
+            // Keep the Bool result out of Swift Testing's optional function-call overload.
+            let acceptsRedraw: Bool = ApprovedSessionRepair.checkedInputAgrees(redraw, with: original)
+            let acceptsReroute: Bool = ApprovedSessionRepair.checkedInputAgrees(reroute, with: original)
+            #expect(acceptsRedraw)
+            #expect(!acceptsReroute)
+        }
+    }
+
+    @Test(arguments: [true, false])
+    func approvedHideTransfersMixerFocusBeforePress(lands: Bool) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                let f = try Fixture(showing: true)
+                defer { f.removeBundle() }
+                f.view.builder.setAttribute(f.view.app, kAXFocusedUIElementAttribute as String, f.view.mixer)
+                for element in [f.view.mixer, f.view.rail] {
+                    f.view.builder.setAttributeSettable(element, kAXFocusedAttribute as String, true)
+                }
+                f.view.permitsCapturedFocusRestore = true
+                f.view.additionalRestorableFocus = f.view.mixer
+                f.view.focusRestoreChangesFocus = lands
+                await f.router.register(f.view.channel())
+                let plan = try await f.plan(desired: false)
+                let executable = try #require(plan["executable"] as? Bool)
+                #expect(executable)
+                let outcome = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "focus-handoff"))
+                if lands {
+                    #expect(outcome["saga_state"] as? String == "completed")
+                    #expect(!f.view.showing)
+                } else {
+                    #expect(f.view.showing)
+                    #expect(!f.view.events.contains("hide_mixer"))
+                }
+            }
+        }
+    }
+
     private final class Clock: @unchecked Sendable {
         private let lock = NSLock()
         private var instant = ContinuousClock.now
@@ -1636,6 +1860,30 @@ struct Issue971ApprovedMixerSagaTests {
         }
     }
 
+    @Test(arguments: [true, false])
+    func namesAtLastSecondStillRequireCapturedRows(changed: Bool) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            try await FeatureFlags.withAdr004MutationSagaForTests(true) {
+                let clock = Clock()
+                let f = try Fixture(showing: false, cache: StateCache(sessionCaptureNow: { clock.now() }))
+                defer { f.removeBundle() }
+                let names = ["Bass", "Lead"]
+                let headers = f.installNameHeaders(names)
+                let plan = try await f.namesPlan(names)
+                clock.advance(.seconds(StateCache.sessionCaptureLifetimeSeconds - 1))
+                if changed { f.view.builder.setAttribute(headers[0], kAXTitleAttribute as String, "Edited") }
+                let result = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "late"))
+                if changed {
+                    let attempted = try #require(result["write_attempted"] as? Bool)
+                    #expect(!attempted)
+                    #expect(result["state"] as? String == "C")
+                } else {
+                    #expect(result["saga_state"] as? String == "completed")
+                }
+            }
+        }
+    }
+
     @Test(arguments: ["ttl_replay", "body_eviction", "never_begun_expiry", "restart", "changed_id", "changed_digest"])
     func namesVerificationUsesTheSameCompactCanonicalReplayIdentity(kind: String) async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
@@ -2402,6 +2650,9 @@ struct Issue971ApprovedMixerSagaTests {
                 let digest = try #require(plan["digest"] as? String)
                 let outcome = try await f.call("apply_session_repair", params: ["plan_id": .string(planID),
                     "digest": .string(digest), "confirmed": .bool(true), "idempotency_key": .string("cancel-approved-view")])
+                #expect(outcome["run"] as? String == (cancel ? "stopped" : "finished"))
+                let view = try #require(outcome["view"] as? [String: String])
+                #expect(view["mixer_visible"] == (cancel ? "restored" : "changed"))
                 #expect(await channel.verifiedForwards == 1)
                 #expect(f.view.events.contains("show_mixer"))
                 if cancel {
@@ -2415,6 +2666,8 @@ struct Issue971ApprovedMixerSagaTests {
                     let events = f.view.events
                     let replay = try await f.call("apply_session_repair", params: ["plan_id": .string(planID),
                         "digest": .string(digest), "confirmed": .bool(true), "idempotency_key": .string("cancel-approved-view")])
+                    #expect(replay["view"] as? [String: String] == view)
+                    #expect(replay["run"] as? String == "stopped")
                     #expect(replay["saga_state"] as? String == "fullyCompensated")
                     #expect(replay["final_disposition"] as? String == "stopped_fully_compensated")
                     let duplicate = try #require(replay["duplicate"] as? Bool)
@@ -2506,6 +2759,8 @@ struct Issue971ApprovedMixerSagaTests {
                 #expect(blockedReasons.contains("mutation_saga_unavailable"))
                 let outcome = try await f.call("apply_session_repair", params: f.applyParameters(plan, key: "disabled-view"))
                 #expect(outcome["state"] as? String == "C")
+                #expect(outcome["run"] as? String == "stopped")
+                #expect(outcome["next_action"] as? String == "inspect_and_plan_again")
                 #expect(outcome["final_disposition"] as? String == "refused_before_write")
                 #expect(f.view.events.isEmpty)
                 #expect(!f.view.showing)
@@ -3129,7 +3384,7 @@ struct Issue971ApprovedMixerSagaTests {
                 let outcome = try await f.call("apply_session_repair", params: params,
                     lifecycleDeadline: .now.advanced(by: .seconds(1)),
                     afterHandler: { await finished.noteFinished() })
-                #expect(blocked.entered, "the actual post-claim availability read must consume the barrier")
+                try #require(blocked.entered, "the actual post-claim availability read must consume the barrier")
                 #expect(outcome["error"] as? String == HonestContract.FailureError.operationTimeout.rawValue)
                 #expect(f.view.events.isEmpty)
                 if case .completed(let stored)? = await f.journal.record(for: "availability-wedge") {

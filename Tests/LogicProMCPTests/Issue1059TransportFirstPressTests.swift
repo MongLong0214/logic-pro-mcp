@@ -150,8 +150,12 @@ struct Issue1059TransportFirstPressTests {
         await router.register(issue1059Channel(bar))
         for channel in fallbacks { await router.register(channel) }
 
-        let result = await router.route(operation: operation, params: [:])
+        let clock = TestReadbackClock()
+        let result = await ReadbackPoll.$timing.withValue(clock.timing) {
+            await router.route(operation: operation, params: [:])
+        }
 
+        #expect(clock.now > 0)
         #expect(bar.checkbox.performed == [kAXPressAction as String])
         for channel in fallbacks {
             #expect(await channel.executedOps.isEmpty)

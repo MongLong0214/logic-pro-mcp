@@ -266,6 +266,17 @@ struct QualificationLiveGateVerdictTests {
         #expect(list.entries.first { $0.operation == id.rawValue }?.reason == "semantic_validator_unavailable")
     }
 
+    /// Native of 3.24.0, 2026-12-30: a plan for the open project answered `no_live_changes` and the
+    /// gate, which knew only `dry_run_only`, called the operation failed.
+    @Test(arguments: ["dry_run_only", "no_live_changes", "apply_session_repair", "applied"])
+    func organizePlanMayNameEachWayItCanBeApplied(mode: String) {
+        let response = Data("""
+            {"schema":"logic_pro_mcp_organize_plan.v1","execution_mode":"\(mode)","write_attempted":false,"steps":[]}
+            """.utf8)
+        let status = Self.read(.projectOrganizePlan, response: response).status
+        #expect(status == (mode == "applied" ? .notQualified : .protocolSmoke))
+    }
+
     @Test func protocolSmokeAndValidatorUnavailableNeverCountAsExercised() throws {
         // Every read whose oracle declares an independent-readback deferral can reach protocolSmoke
         // at best. None of them may be EXERCISED, whatever the response says.
@@ -518,6 +529,28 @@ struct QualificationLiveGateVerdictTests {
         }
     }
 
+    @Test func loudnessNeedsTheReferenceLevelsAndIntersamplePeak() throws {
+        let url = try QualificationTransport.loudnessReference()
+        defer { try? FileManager.default.removeItem(at: url) }
+        let data = try JSONEncoder().encode(AudioAnalyzer.analyzeFile(path: url.path))
+        let original = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let readback = try QualificationTransport.loudnessReadback(url)
+        func verdict(_ response: Data) -> QualificationOperationVerdict {
+            QualificationLiveGateVerdict.evaluate(spec: Self.spec(.audioAnalyzeFile),
+                result: Self.read(.audioAnalyzeFile, response: response, readback: readback), fixture: nil).verdict
+        }
+        #expect(verdict(data) == .exercised)
+        for field in ["integrated_lufs", "loudness_range_lu", "true_peak_dbtp", "true_peak_dbfs"] {
+            var body = original
+            var levels = try #require(body["loudness"] as? [String: Any])
+            if field == "true_peak_dbfs" { body[field] = body["peak_dbfs"] }
+            else { levels[field] = body["peak_dbfs"] }
+            body["loudness"] = levels
+            let substituted = try JSONSerialization.data(withJSONObject: body)
+            #expect(verdict(substituted) == .notQualified(.valueCheckFailed))
+        }
+    }
+
     @Test func theFixtureValueChecksDecideTheMidiAndInventoryVerdicts() {
         let id = OperationID.midiReadSelectedRegionEvents
         let good = Self.read(id, response: Self.midiBody(pitches: [60, 62, 64, 67]))
@@ -585,6 +618,82 @@ struct QualificationLiveGateVerdictTests {
         return QualificationLiveGateVerdict.violations(
             results: results, requested: OperationRegistry.specs, fixture: nil, list: committed
         ).filter { $0.contains("promised") }
+    }
+
+    @Test func nativeCycleBindsActualRecordTargetAndRestore() throws {
+        let valid = Self.toggleRecord(.tracksMute, field: "isMuted")
+        let digest = try QualificationRunner.recordDigest(valid)
+        func check(_ records: [QualificationMutationRestoreRecord], _ hash: String) throws {
+            try QualificationLiveGateVerdict.NativeEvidence.checkCycles(
+                records, claimed: ["tracks.mute"], cycles: ["tracks.mute": hash])
+        }
+        try check([valid], digest)
+        #expect(throws: (any Error).self) { try check([], digest) }
+        #expect(throws: (any Error).self) { try check([valid, valid], digest) }
+        #expect(throws: (any Error).self) { try check([valid], String(repeating: "8", count: 64)) }
+        for invalid in [Self.toggleRecord(.tracksMute, field: "isMuted", readbackRef: "other"),
+                        Self.toggleRecord(.tracksMute, field: "isMuted", restored: true)] {
+            let hash = try QualificationRunner.recordDigest(invalid)
+            #expect(throws: (any Error).self) { try check([invalid], hash) }
+        }
+    }
+
+    @Test func additionalClaimsRequireTheirOwnUniqueNativeResult() throws {
+        let list = try QualificationNotQualifiedListFile.load()
+        let results = Self.promiseRun()
+        func failures(_ names: [String], _ run: [QualificationOperationResult]) -> [String] {
+            QualificationLiveGateVerdict.violations(
+                results: run, requested: OperationRegistry.specs, fixture: nil, list: list, claimed: names
+            ).filter { $0.contains("claimed") }
+        }
+        #expect(failures(["tracks.mute"], results).isEmpty)
+        #expect(!failures(["mixer.set_pan"], results).isEmpty)
+        #expect(!failures(["unknown"], results).isEmpty)
+        #expect(!failures(["tracks.mute", "tracks.mute"], results).isEmpty)
+        #expect(!failures(["tracks.mute"], results + [Self.probeOnly(.tracksMute)]).isEmpty)
+    }
+
+    @Test func volumeCannotCoverMissingOrRefusedPan() throws {
+        func cycle(_ id: OperationID, field: String, state: String = "A") -> QualificationOperationResult {
+            func row(_ value: String) -> String {
+                #"{"source":"ax_live","data":[{"track_ref":"held","panObserved":true,"\#(field)":\#(value)}]}"#
+            }
+            let record = QualificationMutationRestoreRecord(
+                operationID: id.rawValue, preState: row("0.4"),
+                mutation: #"{"state":"\#(state)","success":true}"#, readback: row("0.5"),
+                restore: #"{"state":"A","success":true}"#, restoreReadback: row("0.4"))
+            return Self.probeOnly(id, record: record)
+        }
+        let volume = cycle(.mixerSetVolume, field: "level_db")
+        let pan = cycle(.mixerSetPan, field: "pan")
+        func issues(_ results: [QualificationOperationResult]) -> [String] {
+            QualificationLiveGateVerdict.violations(
+                results: results, requested: [Self.spec(.mixerSetVolume), Self.spec(.mixerSetPan)],
+                fixture: nil, list: Self.list([]), claimed: [volume.operationID, pan.operationID])
+        }
+        #expect(issues([volume, pan]).isEmpty)
+        let unverified = cycle(.mixerSetPan, field: "pan", state: "B")
+        for run in [[volume], [volume, Self.probeOnly(.mixerSetPan)], [volume, unverified]] {
+            let claimed = issues(run).filter { $0.contains("claimed") }
+            #expect(claimed.count == 1)
+            let claim = try #require(claimed.first)
+            #expect(claim.hasPrefix("mixer.set_pan:"))
+        }
+    }
+
+    @Test func youngPreWriteTracksCannotConfirmAToggle() {
+        let receipt = QualificationPluginReadRefreshReceipt(
+            source: "ax_fallback_poller", refreshed: true, changedSections: ["tracks"])
+        func fresh(_ time: Double, _ proof: QualificationPluginReadRefreshReceipt?) -> Bool {
+            QualificationTransport.freshTrackObservation(
+                ["acquisition": "cache", "source": "ax_live", "readable": true,
+                 "ax_occluded": false, "observed_at_unix": time],
+                receipt: proof, started: 10, now: 11)
+        }
+        #expect(fresh(10.5, receipt))
+        #expect(!fresh(9.9, receipt))
+        #expect(!fresh(12, receipt))
+        #expect(!fresh(10.5, nil))
     }
 
     @Test func theCommittedPromisesAreSoundAndNotListedAsGaps() throws {

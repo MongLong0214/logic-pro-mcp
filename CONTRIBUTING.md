@@ -174,7 +174,7 @@ artifacts/               generated local artifacts; only explicitly published fi
 
 ## Documentation Policy
 
-Keep `docs/` intentionally public-facing. Default end-user docs are `SETUP.md`, `API.md`, and `TROUBLESHOOTING.md`; README media is limited to the demo GIF/MP4 plus the registry/social thumbnail. Public issue PRDs and ticket checklists may live under `docs/prd/` and `docs/tickets/` when they explain active or shipped user-visible remediation. Release detail belongs in `CHANGELOG.md` or GitHub Releases, maintainer process belongs in `CONTRIBUTING.md`, and architecture summaries belong in README/API unless they become too large.
+Keep `docs/` intentionally public-facing. Default end-user docs are `SETUP.md`, `API.md`, and `TROUBLESHOOTING.md`; README media is limited to the demo GIF/MP4 plus the registry/social thumbnail. Planned work has two places: the [roadmap](docs/roadmap/README.md) says what comes and in which order, and the body of each issue says how it is built and accepted. There are no ticket or PRD files. Release detail belongs in `CHANGELOG.md` or GitHub Releases, maintainer process belongs in `CONTRIBUTING.md`, and architecture summaries belong in README/API unless they become too large.
 
 Do not commit internal PRDs, private ticket boards, spike notes, private reviews, session handoffs, local workspace paths, personal identifiers, chat transcripts, or community-user provenance.
 
@@ -242,6 +242,17 @@ behaviour as verified, and do not request a person to supply the missing result.
 must produce the evidence, recover within its budget, or finish unsuccessfully with the gap intact.
 
 ## Releasing
+
+Run the full command suite in English to verify effects, refusals and restoration on the release build.
+In each of the ten languages, open the same disposable fixture with an audio insert and a send, then run
+`Scripts/livekit/locale_census.py --binary B --out DIR --locale L` to record the controls Logic exposes.
+Repeat the widest language with a narrow window in a separate directory to identify which toolbars fold (#2026).
+Run `LOCALE_DUMPS=DIR LOCALE_LOGIC_VERSION=VERSION LOCALE_LOGIC_BUILD=BUILD swift test -j 4 --filter LocaleReplayTests` and
+`Scripts/locale_compare.py DIR/*.json --narrow NARROW/L.json --history` to check the readers, structure,
+unique label matches, formatted values and detection of past failures offline.
+Keep live checks in every language for macOS open and save panels, plug-in commands and any lookup or
+historical failure the comparison cannot verify, retaining full runs until the replacement passes.
+
 
 One command runs the whole release, from a clean checkout of `main`:
 

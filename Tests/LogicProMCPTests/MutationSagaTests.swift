@@ -358,6 +358,37 @@ struct MutationSagaTests {
     }
 
     @Test
+    func verifiedNamePrefixResumesWithoutRepeatingWrites() async throws {
+        let registry = TargetRegistry()
+        let a = await bind(registry, index: 0, name: "Bass")
+        let b = await bind(registry, index: 1, name: "Keys")
+        let executor = MockSagaExecutor(states: [a: .string("Bass"), b: .string("Keys")],
+            behaviors: [.applyStateA, .applyStateA])
+        let plan = SagaPlan(steps: [
+            step(.tracksRename, target: a, value: .string("Sub Bass")),
+            step(.tracksRename, target: b, value: .string("Piano"))
+        ], idempotencyKey: "names", canonicalPlanID: "plan", canonicalDigest: "digest",
+           canonicalStepIDs: ["a", "b"])
+        let first = MutationSaga(targetRegistry: registry, enabled: true, routeAvailable: { _ in true })
+        let prefix = await first.execute(plan, executor: executor, pauseBeforeNext: { true })
+        let interrupted = SagaWire.interruptedPrefix(plan: plan, prefix: prefix)
+        let refusal = try #require(decodedJSONObject(interrupted.body))
+        let residual = try #require(refusal["step_status"] as? [[String: String]])
+        #expect(residual == [["id": "a", "status": "residual"], ["id": "b", "status": "not_run"]])
+        #expect(refusal["final_disposition"] as? String == "stopped_with_residuals")
+        let receipt = SagaWire.storedOutcome(plan: plan, outcome: prefix)
+        let body = try #require(decodedJSONObject(receipt.body))
+        let rows = try #require(body["step_status"] as? [[String: String]])
+        #expect(rows == [["id": "a", "status": "done"], ["id": "b", "status": "not_run"]])
+        #expect(await executor.runCount() == 1)
+        let next = MutationSaga(targetRegistry: registry, enabled: true, routeAvailable: { _ in true })
+        let result = await next.execute(plan, executor: executor, verifiedPrefix: prefix)
+        #expect(result.complete)
+        #expect(result.journal.map(\.stepIndex) == [0, 1])
+        #expect(await executor.runCount() == 2)
+    }
+
+    @Test
     func testTwoStepPlanCompletesWithEvidence() async throws {
         let registry = TargetRegistry()
         let renameTarget = await bind(registry, index: 0, name: "Bass")
@@ -554,6 +585,7 @@ struct MutationSagaTests {
         )
 
         #expect(outcome.state == .fullyCompensated)
+        #expect(outcome.stopReason == "cancelled")
         #expect(!outcome.complete)
         #expect(outcome.journal.first?.verificationEvidence?.disposition == .applied)
         #expect(outcome.journal.first?.compensationEvidence?.disposition == .verified)
@@ -591,7 +623,7 @@ struct MutationSagaTests {
             )
         }
 
-        await probe.waitUntilEntered()
+        try await waitForEntry(of: execution) { await probe.waitUntilEntered() }
         let cancelResult = await SystemDispatcher.handle(
             command: "saga_cancel",
             params: ["idempotency_key": .string(plan.idempotencyKey)],
@@ -864,7 +896,7 @@ struct MutationSagaTests {
     }
 
     @Test
-    func testIdempotencyAndDefaultOff() async {
+    func testIdempotencyAndDefaultOn() async {
         let flag = "LOGIC_MCP_ADR004_MUTATION_SAGA"
         let previous = getenv(flag).map { String(cString: $0) }
         unsetenv(flag)
@@ -876,6 +908,10 @@ struct MutationSagaTests {
             }
         }
 
+        #expect(FeatureFlags.adr004MutationSaga)
+        setenv(flag, "1", 1)
+        #expect(FeatureFlags.adr004MutationSaga)
+        setenv(flag, "0", 1)
         #expect(!FeatureFlags.adr004MutationSaga)
         let registry = TargetRegistry()
         let target = await bind(registry, index: 0, name: "Idempotent")

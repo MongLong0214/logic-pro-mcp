@@ -531,3 +531,25 @@ struct ProjectLifecycleBindingTests {
         #expect(!safeToRetry)
     }
 }
+
+@Test func projectEditedMarkBelongsToItsWindow() throws {
+    let builder = FakeAXRuntimeBuilder()
+    let first = builder.element(1), second = builder.element(2)
+    let edited = builder.element(3), clean = builder.element(4)
+    builder.setAttribute(first, kAXCloseButtonAttribute as String, edited)
+    builder.setAttribute(second, kAXCloseButtonAttribute as String, clean)
+    builder.setAttribute(edited, kAXEditedAttribute as String, true)
+    builder.setAttribute(clean, kAXEditedAttribute as String, false)
+    let runtime = builder.makeLogicRuntime(appElement: builder.element(5))
+    let a = try #require(AccessibilityChannel.unsavedChanges(in: first, runtime: runtime))
+    let b = try #require(AccessibilityChannel.unsavedChanges(in: second, runtime: runtime))
+    #expect(a)
+    #expect(!b)
+    #expect(AccessibilityChannel.unsavedChanges(in: builder.element(6), runtime: runtime) == nil)
+    let model = ProjectLogicModel([.init(path: songA, unsaved: true, windows: 2), .init(path: songB, unsaved: false)])
+    let projects = try #require(AccessibilityChannel.readOpenProjects(runtime: model.runtime))
+    let dirty = try #require(projects.project(songA)?.unsaved)
+    let saved = try #require(projects.project(songB)?.unsaved)
+    #expect(dirty)
+    #expect(!saved)
+}

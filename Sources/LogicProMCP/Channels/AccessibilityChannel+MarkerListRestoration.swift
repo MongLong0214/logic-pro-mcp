@@ -19,6 +19,7 @@ extension AccessibilityChannel {
         let main: AXUIElement?
         let focusedWindow: AXUIElement?
         let focusedElement: AXUIElement?
+        let hadNoFocus: Bool
         /// The AXDocument of the main window, read BEFORE the open; nil when it could not be read.
         /// A list is adopted only when it is bound to this same project.
         let projectDocument: String?
@@ -48,8 +49,18 @@ extension AccessibilityChannel {
     private final class OpenedListLedger: @unchecked Sendable {
         private let lock = NSLock()
         private var opened: OpenedMarkerList?
-        func record(_ value: OpenedMarkerList) { lock.withLock { opened = value } }
-        func take() -> OpenedMarkerList? { lock.withLock { let value = opened; opened = nil; return value } }
+        private var openings = 0
+        /// How many lists were opened so far.
+        var count: Int { lock.withLock { openings } }
+        func record(_ value: OpenedMarkerList) { lock.withLock { opened = value; openings += 1 } }
+        /// The list opened after `count` openings; an earlier one stays for the caller that opened it.
+        func take(openedAfter count: Int = -1) -> OpenedMarkerList? {
+            lock.withLock {
+                guard openings > count else { return nil }
+                defer { opened = nil }
+                return opened
+            }
+        }
     }
     private static let openedListLedger = OpenedListLedger()
 
@@ -86,6 +97,7 @@ extension AccessibilityChannel {
             "marker_list_closed": restoration.closed,
             "ui_restored": restoration.closed && restoration.focusRestored,
         ]
+        if opened.origin.hadNoFocus { extras["focus_before"] = "none" }
         if let reason = restoration.reason { extras["ui_restore_reason"] = reason }
         return .success(HonestContract.encodeStateA(extras: extras))
     }
@@ -96,12 +108,20 @@ extension AccessibilityChannel {
     ) -> MarkerListOrigin? {
         guard let app = AXLogicProElements.appRoot(runtime: runtime),
               case .success(let windows) = windowCensus(app, runtime: runtime) else { return nil }
+        let main: AXUIElement? = AXHelpers.getAttribute(app, kAXMainWindowAttribute, runtime: runtime.ax)
+        let element: AXUIElement?
+        let absent: Bool
+        switch projectFocus(app, runtime: runtime, target: main) {
+        case .element(let value): element = value; absent = false
+        case .absent: element = nil; absent = main != nil
+        case .missing, .failed: element = nil; absent = false
+        }
         return MarkerListOrigin(
             app: app, windows: windows,
             listWasOpen: knownListWasOpen ?? (AXLogicProElements.findMarkerListWindow(runtime: runtime) != nil),
-            main: AXHelpers.getAttribute(app, kAXMainWindowAttribute as String, runtime: runtime.ax),
+            main: main,
             focusedWindow: AXHelpers.getAttribute(app, kAXFocusedWindowAttribute as String, runtime: runtime.ax),
-            focusedElement: AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute as String, runtime: runtime.ax),
+            focusedElement: element, hadNoFocus: absent,
             projectDocument: mainWindowDocument(app, runtime: runtime))
     }
 
@@ -136,6 +156,11 @@ extension AccessibilityChannel {
     /// that were READ on both sides compare: a failed read is not a reading, so two failed reads
     /// are not equal focus, and a focus that could not be read before cannot be shown restored.
     static func restoreFocus(_ origin: MarkerListOrigin, runtime: AXLogicProElements.Runtime) -> Bool {
+        if origin.hadNoFocus {
+            guard let main = origin.main,
+                  case .absent = projectFocus(origin.app, runtime: runtime, target: main) else { return false }
+            return true
+        }
         guard let focusedWindow = origin.focusedWindow,
               let focusedElement = origin.focusedElement else { return false }
         func current(_ attribute: String) -> AXUIElement? {
@@ -169,6 +194,7 @@ extension AccessibilityChannel {
     ) -> ChannelResult {
         guard let origin = markerListOrigin(runtime: runtime, listWasOpen: true) else { return operation() }
         let result = operation()
+        if origin.hadNoFocus { return annotate(result, with: ["focus_before": "none"]) }
         if restoreFocus(origin, runtime: runtime) { return annotate(result, with: ["focus_restored": true]) }
         var facts: [String: Any] = ["focus_restored": false]
         if let before = origin.focusedElement, isInTracksArea(before, runtime), focusTracksArea(runtime) != nil {
@@ -271,18 +297,21 @@ extension AccessibilityChannel {
     /// Runs a marker operation and, when it opened the Marker List itself (the opener records the
     /// screen it found in the ledger), closes it and restores focus. The outcome is reported in the
     /// response as `marker_list_closed` / `ui_restored`; the operation's own verdict is never
-    /// changed by it. An operation that opened nothing performs no read here.
+    /// changed by it. An operation that opened nothing performs no read here, and leaves alone a list its
+    /// caller opened: naming a new marker closed the list `create_marker` still had to read (#2048).
     static func withMarkerListRestored(
         runtime: AXLogicProElements.Runtime,
         _ operation: () async -> ChannelResult
     ) async -> ChannelResult {
+        let before = openedListLedger.count
         let result = await operation()
-        guard let opened = openedListLedger.take() else { return result }
+        guard let opened = openedListLedger.take(openedAfter: before) else { return result }
         let restoration = await restoreMarkerListOrigin(opened, runtime: runtime)
         var extras: [String: Any] = [
             "marker_list_closed": restoration.closed,
             "ui_restored": restoration.closed && restoration.focusRestored,
         ]
+        if opened.origin.hadNoFocus { extras["focus_before"] = "none" }
         if let reason = restoration.reason { extras["ui_restore_reason"] = reason }
         return annotate(result, with: extras)
     }

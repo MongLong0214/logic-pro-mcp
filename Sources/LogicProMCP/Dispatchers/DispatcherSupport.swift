@@ -203,8 +203,24 @@ final class DialogGate: @unchecked Sendable {
 
     func refusal(operation: String) -> CallTool.Result { Self.refusal(operation: operation, census: census) }
 
+    static func unansweredHint() -> String {
+        let principal = TCCResponsibility.currentPrincipal()?.displayName ?? "the app launching the server"
+        return "Logic Pro did not answer two Accessibility requests that each waited at least one second. "
+            + "Logic may be busy. Wait for loading or bouncing to finish and check for a modal dialog. "
+            + "If this persists, check \(PermissionGuidance.controlSettingsPath()) for \(principal)."
+    }
+
     static func refusal(operation: String, census: AXLogicProElements.DialogCensus?) -> CallTool.Result {
         guard let census else { return blockingLogicDialogResult(operation: operation) }
+        if census.unanswered {
+            return toolStateCResult(.axUnresponsive, hint: unansweredHint(), extras: [
+                "operation": operation, "failure_stage": "preflight_blocking_dialog",
+                "write_attempted": false, "safe_to_retry": true,
+                "refusal_names_an_actual_dialog": false,
+                "dialog_presence_reason": census.reason.rawValue,
+                "windows_read_ax_error": census.windowsReadError.map { Int($0) } ?? NSNull()
+            ])
+        }
         return blockingLogicDialogResult(
             operation: operation, info: census.info,
             decision: (census.reason, census.windowsReadError, census.knownAlert),

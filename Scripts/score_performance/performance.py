@@ -185,7 +185,7 @@ def reconcile(evidence, proposed, rate):
     return output, residual
 
 
-def validate_coverage(clock, epoch, required, evidence, performances, *, analysis_ends=None):
+def validate_coverage(clock, epoch, required, evidence, performances, *, analysis_ends=None, attack_frames=None):
     """Reject unsupported edits, incomplete observations and uncovered audible time."""
     # Offline observations carry a nonempty revision, host observations
     # an unsigned project epoch. Never equate booleans with those epochs.
@@ -264,6 +264,8 @@ def validate_coverage(clock, epoch, required, evidence, performances, *, analysi
             insist(0 <= a < b <= clock.frames and cursor < len(unions)
                     and unions[cursor][0] - pad <= a and b <= unions[cursor][1] + pad,
                     "unaccounted_span", part=part, start=a, end=b)
+        if attack_frames is not None:
+            attack_frames.update((ordered[j].uid, int(observed[i].start)) for i,j in matched)
         by_part[part] = dict(recording=row.recording, events=len(ordered), layers=len(notes)-len(ordered),
                              attacks=len(row.attacks), spans=len(row.spans))
     return by_part

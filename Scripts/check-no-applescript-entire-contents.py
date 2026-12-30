@@ -51,8 +51,7 @@ from pathlib import Path
 # declare `BANNED = "…"` and then use it. Assembling costs one line and removes the rule.
 BANNED = "entire" + " " + "contents"
 
-# `docs/` is in scope too: the evidence runners under docs/tickets shell out to osascript, and a
-# script is a script wherever it is filed.
+# `docs/` is in scope too: a script is a script wherever it is filed.
 ROOTS = ("Sources", "Scripts", "docs")
 
 # Swift has no stdlib parser here, so the literals are found by pattern. Triple-quoted first, because

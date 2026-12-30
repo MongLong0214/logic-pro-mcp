@@ -138,7 +138,7 @@ struct VerifiedOpGateSharedTests {
         await PluginsDispatcher.handle(verifiedGate: gate, command: "set_param_verified", params: params,
                                        router: router, cache: StateCache())
     }
-    await channel.waitForEntry()
+    try await waitForEntry(of: first) { await channel.waitForEntry() }
     for command in ["set_eq_band_verified", "insert_verified"] {
         let result = await PluginsDispatcher.handle(
             verifiedGate: gate, command: command, params: params, router: router, cache: StateCache(),

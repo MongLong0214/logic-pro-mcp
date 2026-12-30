@@ -10,15 +10,34 @@ import time
 import unicodedata
 from urllib.parse import unquote, urlsplit
 
-import Quartz as Q
-from AppKit import NSWorkspace, NSApplicationActivateIgnoringOtherApps, NSScreen
 from Scripts.verify.live import cfbridge as axb
 from .storage import digest as sha, data
-from . import midi
 from Scripts import ui_flows
 
 base = None
 owner = None
+
+
+class Q:
+    """Load PyObjC only at the mouse event boundary. Live calls require real Quartz."""
+
+    @staticmethod
+    def CGEventCreateMouseEvent(kind, pos):
+        import Quartz
+
+        return Quartz.CGEventCreateMouseEvent(None, getattr(Quartz, kind), pos, Quartz.kCGMouseButtonLeft)
+
+    @staticmethod
+    def CGEventSetIntegerValueField(event, count):
+        import Quartz
+
+        Quartz.CGEventSetIntegerValueField(event, Quartz.kCGMouseEventClickState, count)
+
+    @staticmethod
+    def CGEventPost(event):
+        import Quartz
+
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
 
 
 def check_lock():
@@ -41,6 +60,17 @@ def note(*args):
     # Only the local session log contains project and instrument details.
     if _JOURNAL:
         _JOURNAL[0].log("note", [str(a) for a in args])
+
+
+def depth_labels(locale):
+    return {"8비트": ui_flows.label("8비트", "8-bit", locale),
+            "16비트": ui_flows.label("16비트", "16-bit", locale),
+            "24비트": ui_flows.label("24비트", "24-bit", locale),
+            "32비트 부동소수": ui_flows.label("32비트 부동소수", "32-bit float", locale)}
+
+
+def untitled_tracks(session, window):
+    return re.fullmatch(ui_flows.label('무제(?: \\d+)? - 트랙', 'Untitled(?: \\d+)? - Tracks', session.locale), session.v(window, "Title") or "")
 
 
 def ensure(cond, why):
@@ -237,7 +267,7 @@ def stalled(exc, *, opening, package, caption):
     return bool(
         not opening
         and package
-        and caption == "저장"
+        and caption in ("저장", "Save")
         and isinstance(exc, RuntimeError)
         and str(exc) in ("read Role: -25204", "read Frontmost: -25204", "cannot establish window inventory")
     )
@@ -267,25 +297,18 @@ def private(p):
     return p
 
 
+def failure(error):
+    import traceback
+    frames = traceback.extract_tb(error.__traceback__)
+    where = " <- ".join(f"{Path(f.filename).name}:{f.lineno}" for f in reversed(frames[-5:]))
+    return f"{type(error).__name__} {error} [{where}]"
+
+
 class UI:
+    locale = "ko-KR"  # subclasses without a live application
+
     def __init__(self, app, ax):
-        self.app = app
-        self.ax = ax
-        self.pid = app.processIdentifier()
-        cv = ctypes.c_void_p
-        for func, rest, args in [
-            ("AXUIElementSetAttributeValue", ctypes.c_int, [cv, cv, cv]),
-            (
-                "AXUIElementCopyElementAtPosition",
-                ctypes.c_int,
-                [cv, ctypes.c_float, ctypes.c_float, ctypes.POINTER(cv)],
-            ),
-            ("AXUIElementCreateSystemWide", cv, []),
-            ("AXUIElementPerformAction", ctypes.c_int, [cv, cv]),
-        ]:
-            f = getattr(ax.ax, func)
-            f.restype = rest
-            f.argtypes = args
+        self.bind(app, ax)
         self.initial = self.windows()
         ensure(not self.initial, "new window before activation; no input")
         self.prevdocs = {self.v(w, "Document") for w in self.initial if self.v(w, "Document")}
@@ -304,18 +327,40 @@ class UI:
                 and self.v(w, "Identifier")
                 not in ["newProjectDialog", "open-panel", "save-panel", "_NS:1217"]
                 and not self.find(w, "Sheet", depth=1)
-                and self.v(w, "Title") != "설정",
+                and self.v(w, "Title") != ui_flows.find("settings_general", self.locale)["window_title"],
                 "other work is in a dialog",
             )
         ensure(idle() >= 120, "input active")
         clear_host(ax)
         self.activate()
 
+    def bind(self, app, ax):
+        self.app = app
+        self.ax = ax
+        self.pid = app.processIdentifier()
+        cv = ctypes.c_void_p
+        for func, rest, args in [
+            ("AXUIElementSetAttributeValue", ctypes.c_int, [cv, cv, cv]),
+            (
+                "AXUIElementCopyElementAtPosition",
+                ctypes.c_int,
+                [cv, ctypes.c_float, ctypes.c_float, ctypes.POINTER(cv)],
+            ),
+            ("AXUIElementCreateSystemWide", cv, []),
+            ("AXUIElementPerformAction", ctypes.c_int, [cv, cv]),
+        ]:
+            f = getattr(ax.ax, func)
+            f.restype = rest
+            f.argtypes = args
+
     def activate(self):
+        from AppKit import NSApplicationActivateIgnoringOtherApps
+
         check_lock()
         ensure(available(), "yield to system before activating Logic")
         self.app.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
         wait(lambda: self.v(self.ax.app, "Frontmost"), "Logic foreground")
+        self.locale = ui_flows.detect_locale(self.v(e, "Title") for e in self.kids(self.el(self.ax.app, "MenuBar")))
 
     def v(self, e, k):
         for attempt in range(4):
@@ -364,6 +409,8 @@ class UI:
         return None if not b else self.v(b, "Edited")
 
     def active(self):
+        from AppKit import NSWorkspace
+
         check_lock()
 
         def report(info):
@@ -411,6 +458,8 @@ class UI:
             return w
 
     def fit_window(self, w):
+        from AppKit import NSScreen
+
         # Optimization only: reveal() keeps every control correct at any window size.
         # 2026-12-18 (focus-diag-1749.json): a 1024x774 project window left the 9th track row 44 px below its
         # bottom edge, where Logic ignores AXPress and clicks land on the desktop. Fill the main screen's
@@ -687,6 +736,8 @@ class UI:
         else:
             self.active()
         e = self.reveal(e, w)
+        if getattr(self, "record_step", None):
+            self.trace(act, trace_element=e)
         rc = self.ax.perform(e, act)
         if closes and rc == axb.AX_ATTRIBUTE_UNSUPPORTED:
             note("late AX answer, judged by its effect", rc)
@@ -700,6 +751,8 @@ class UI:
         only when the write or its readback fails (x-brain DEC 1749.reveal.v3)."""
         self.at(w)
         first = e() if callable(e) else e
+        if getattr(self, "record_step", None):
+            self.trace("set", trace_element=first, attribute=key, requested=val)
         if self.write(first, key, val) == 0 and (bool(self.v(first, key)) == val if isinstance(val, bool) else self.v(first, key) == val):
             time.sleep(0.17)
             return first
@@ -719,11 +772,53 @@ class UI:
         finally:
             self.ax.cf.CFRelease(action)
 
+    def drive_toggle(self, name, w, resolve, desired, check=lambda: None):
+        plan = ui_flows.score_flow(name, self.locale)
+        paths = plan["preferred"] + ([plan["fallback"]] if plan["fallback"] else [])
+        for step in paths:
+            check()
+            before = self.v(resolve(), "Value")
+            ensure(before in (0, 1), "unknown " + name)
+            if before == desired:
+                return
+            path = step["path"]
+            if path == "AXPress":
+                self.press(resolve, w)
+            elif path == "AXValue":
+                self.at(w)
+                element = resolve()
+                if not self.settable(element, "Value"):
+                    continue
+                ensure(self.v(element, "Value") == before, "concurrent " + name)
+                ensure(self.write(element, "Value", bool(desired)) in (0, axb.AX_CANNOT_COMPLETE), "toggle write")
+            elif path == "coordinate_click":
+                self.click(w, resolve)
+            else:
+                raise RuntimeError("unsupported toggle path " + path)
+            for _ in range(6):
+                value = self.v(resolve(), "Value")
+                ensure(value in (0, 1), "unknown " + name)
+                if value == desired:
+                    return
+                time.sleep(.15)
+        ensure(self.v(resolve(), "Value") == desired, "unchanged " + name)
+
     def click(self, w, e):
         self.at(w)
         e = self.reveal(e, w)
+        if getattr(self, "record_step", None):
+            self.trace("click", trace_element=e)
         self.tap(w, e)
         return e
+
+    def hit(self, root, pos, e):
+        hit = ctypes.c_void_p()
+        try:
+            rc = self.ax.ax.AXUIElementCopyElementAtPosition(root, *pos, ctypes.byref(hit))
+            return rc, ui_flows.target_hit(rc, hit.value, e, self.same)
+        finally:
+            if hit.value:
+                self.ax.cf.CFRelease(hit.value)
 
     def tap(self, w, e):
         """Raw coordinate click on a control reveal() has already made visible."""
@@ -735,24 +830,25 @@ class UI:
             self.at(w)
             self.active()
             self.raise_window(w)
+            role = self.v(e, "Role")
+            ensure(role, "missing target role")
+            if role in ("AXRadioButton", "AXCheckBox"):
+                _, _, rect, clip, _ = self.measure(lambda: e, w)
+                ensure(ui_flows.inside(rect, clip) and ui_flows.inside(rect, self.frame(w)),
+                       "not_visible clipped toggle")
             for root in [self.ax.app, desktop]:
-                hit = ctypes.c_void_p()
-                try:
-                    rc = self.ax.ax.AXUIElementCopyElementAtPosition(root, *pos, ctypes.byref(hit))
-                    ensure(rc == 0 and self.same(hit.value, e), f"obscured {self.desc(e)} at {pos}")
-                finally:
-                    if hit.value:
-                        self.ax.cf.CFRelease(hit.value)
+                rc, same = self.hit(root, pos, e)
+                ensure(rc == 0 and same is True, f"obscured {self.desc(e)} at {pos}")
 
         try:
-            for t in [Q.kCGEventMouseMoved, Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp]:
-                ev = Q.CGEventCreateMouseEvent(None, t, pos, Q.kCGMouseButtonLeft)
+            for t in ["kCGEventMouseMoved", "kCGEventLeftMouseDown", "kCGEventLeftMouseUp"]:
+                ev = Q.CGEventCreateMouseEvent(t, pos)
                 ensure(ev is not None, "CG event")
-                if t != Q.kCGEventMouseMoved:
-                    Q.CGEventSetIntegerValueField(ev, Q.kCGMouseEventClickState, 1)
-                if t != Q.kCGEventLeftMouseUp:
+                if t != "kCGEventMouseMoved":
+                    Q.CGEventSetIntegerValueField(ev, 1)
+                if t != "kCGEventLeftMouseUp":
                     verify()
-                Q.CGEventPost(Q.kCGHIDEventTap, ev)
+                Q.CGEventPost(ev)
                 time.sleep(0.075)
         finally:
             self.ax.cf.CFRelease(desktop)
@@ -760,9 +856,11 @@ class UI:
 
     def menu(self, *path, global_action=False):
         self.active()
+        if self.locale != "ko-KR" and any(re.search("[가-힣]", step) for step in path):
+            path = ui_flows.pipeline_menu(path, self.locale)
         if global_action:
             ensure(
-                tuple(path) in [ui_flows.menu("settings_general"), ui_flows.menu("new_project")], "disallowed global action"
+                tuple(path) in [ui_flows.menu("settings_general", self.locale), ui_flows.menu("new_project", self.locale)], "disallowed global action"
             )
         else:
             self.project()
@@ -791,11 +889,11 @@ class UI:
         out = dict(tag=tag)
         try:
             bar = self.el(self.ax.app, "MenuBar")
-            file = self.get(self.get(bar, "MenuBarItem", "파일", depth=1), "Menu", depth=1)
-            export = self.get(file, "MenuItem", "내보내기", depth=1)
+            file = self.get(self.get(bar, "MenuBarItem", ui_flows.label('파일', 'File', self.locale), depth=1), "Menu", depth=1)
+            export = self.get(file, "MenuItem", ui_flows.label('내보내기', 'Export', self.locale), depth=1)
             out["export"] = self.v(export, "Enabled")
-            out["item"] = self.v(self.get(self.get(export, "Menu", depth=1), "MenuItem", "모든 MIDI 트랙을 MIDI 파일로…", depth=1), "Enabled")
-            out["save"] = self.v(self.get(file, "MenuItem", "저장", depth=1), "Enabled")
+            out["item"] = self.v(self.get(self.get(export, "Menu", depth=1), "MenuItem", ui_flows.label('모든 MIDI 트랙을 MIDI 파일로…', 'All MIDI Tracks as MIDI File…', self.locale), depth=1), "Enabled")
+            out["save"] = self.v(self.get(file, "MenuItem", ui_flows.label('저장', 'Save', self.locale), depth=1), "Enabled")
         except Exception as error:
             out["error"] = repr(error)[:200]
         (self.log if hasattr(self, "root") else note)("probe", out)
@@ -870,7 +968,8 @@ class UI:
         return not any(self.same(w, e) for e in self.windows())
 
     def close_aux(self, w):
-        ensure(self.fresh(w) and not self.same(w, self.own) and self.v(w, "Title") == "설정", "settings only")
+        ensure(self.fresh(w) and not self.same(w, self.own)
+               and self.v(w, "Title") == ui_flows.find("settings_general", self.locale)["window_title"], "settings only")
         self.press(self.el(w, "CloseButton"), w, closes=True)
         wait(lambda: self.done(w), "settings closed")
 
@@ -889,6 +988,8 @@ class UI:
         automate(script)
 
     def panel(self, path, caption, opening=False, package=False, collect=False):
+        from AppKit import NSWorkspace
+
         path = private(path)
         w = self.dialog("open-panel" if opening else "save-panel")
         time.sleep(0.35)
@@ -925,7 +1026,7 @@ class UI:
             time.sleep(0.45)
         if not opening:
             if package:
-                ensure(self.v(self.get(w, "RadioButton", "패키지"), "Value") == 1, "package selection")
+                ensure(self.v(self.get(w, "RadioButton", ui_flows.label('패키지', 'Package', self.locale)), "Value") == 1, "package selection")
                 if collect:
                     ck = self.get(w, "CheckBox", ident="_NS:40")
                     ensure("Sampler" in str(self.desc(ck)), "sampler copy checkbox")
@@ -936,7 +1037,7 @@ class UI:
                             self.collection is not None and state == self.collection,
                             "collection not restored",
                         )
-                        self.press(self.get(w, "Button", "취소"), w, closes=True)
+                        self.press(self.get(w, "Button", ui_flows.label('취소', 'Cancel', self.locale)), w, closes=True)
                         wait(self.in_project, "verify saved collection")
                         self.log("collection restored", state)
                         self.preferences.clear("collection", self.collection)
@@ -1027,14 +1128,15 @@ class UI:
             private(path)
 
     def settings(self, mode="set"):
-        self.menu(*ui_flows.menu("settings_general"), global_action=True)
-        w = self.dialog(title="설정")
-        keep = "현재 프로젝트를 계속 열어두기"
+        self.menu(*ui_flows.menu("settings_general", self.locale), global_action=True)
+        w = self.dialog(title=ui_flows.find("settings_general", self.locale)["window_title"])
+        options = ui_flows.find("settings_general", self.locale)
+        keep = options["keep"]
         try:
             time.sleep(0.42)
-            if not self.find(w, "PopUpButton", ident="_NS:844"):
-                self.press(self.get(w, "RadioButton", "프로젝트 제반"), w)
-            e = self.get(w, "PopUpButton", ident="_NS:844")
+            if not self.find(w, "PopUpButton", ident=options["popup"]):
+                self.press(self.get(w, "RadioButton", options["tab"]), w)
+            e = self.get(w, "PopUpButton", ident=options["popup"])
             v = self.v(e, "Value")
             ensure(isinstance(v, str) and v, "opening preference")
             if mode == "set":
@@ -1052,7 +1154,7 @@ class UI:
 
     def revert_policy(self):
         if self.policy:
-            if self.policy != "현재 프로젝트를 계속 열어두기":
+            if self.policy != ui_flows.find("settings_general", self.locale)["keep"]:
                 self.settings("restore")
                 self.settings("verify")
             self.preferences.clear("policy", self.policy)
@@ -1063,7 +1165,7 @@ class UI:
         private(path)
         ensure(not path.exists() and path.suffix == ".logicx", "fresh package")
         self.menu("파일", "별도 저장…")
-        self.panel(path, "저장", package=True, collect=collect)
+        self.panel(path, ui_flows.label('저장', 'Save', self.locale), package=True, collect=collect)
 
         def saved():
             w = self.front()
@@ -1092,20 +1194,149 @@ class UI:
                 self.save_as(self.root / ("Session Preferences " + stamp + ".logicx"), "restore")
             self.menu("파일", "별도 저장…")
             self.panel(
-                self.root / ("OptionsCheck" + stamp + ".logicx"), "저장", package=True, collect="verify"
+                self.root / ("OptionsCheck" + stamp + ".logicx"), ui_flows.label('저장', 'Save', self.locale), package=True, collect="verify"
             )
             note("Sampler option restored")
+
+    def trace(self, request, **fields):
+        record = getattr(self, "record_step", None)
+        if not record or getattr(self, "_observing", False):
+            return
+        self._observing = True
+        observed = dict(window=None, sheets=[], buttons=[])
+        try:
+            def control(e):
+                return dict(role=self.v(e, "Role"), title=self.v(e, "Title") or self.v(e, "Description"),
+                            value=self.v(e, "Value"), identifier=self.v(e, "Identifier"))
+            try:
+                if "trace_element" in fields:
+                    fields["target"] = self.desc(fields.pop("trace_element"))
+                windows = read(self, attempts=1)
+                if windows:
+                    w = windows[0]
+                    observed["window"] = control(w)
+                    sheets = self.find(w, "Sheet", depth=1)
+                    observed["sheets"] = [control(e) for e in sheets]
+                    for root in sheets or [w]:
+                        for e, role in self.walk(root, depth=10 if sheets else 2):
+                            if role in ("AXButton", "AXRadioButton", "AXPopUpButton", "AXDisclosureTriangle", "AXCheckBox"):
+                                observed["buttons"].append(control(e))
+            except TimeoutError:
+                raise
+            except Exception as exc:
+                observed["read_error"] = failure(exc)
+            record(step=request, observed=observed, **fields)
+        except TimeoutError:
+            raise
+        except Exception as error:
+            self.trace_error = failure(error)
+            self.record_step = None
+        finally:
+            self._observing = False
+
+    def trace_failure(self, request, error):
+        self.trace(request, failure=failure(error))
+
+    def new_track(self, w, sheet):
+        """Re-read controls after each transition. Logic can replace the entire detail pane."""
+        self.trace("choose software instrument")
+        def current():
+            self.at(w)
+            found = self.get(w, "Sheet", ui_flows.label("새로운 트랙", "New Track", self.locale), depth=1)
+            ensure(self.same(found, sheet), "new track sheet changed")
+            return found
+
+        def matches(roles, labels):
+            names = {label.casefold() for label in labels}
+            return [e for e, role in self.walk(current()) if role in roles and
+                    any(str(self.v(e, field) or "").strip().casefold() in names
+                        for field in ("Title", "Description", "Value"))]
+
+        instrument = ui_flows.label("소프트웨어 악기", "Software Instrument", self.locale)
+        patch = ui_flows.label("기본 패치", "Default patch", self.locale)
+        catalog = ui_flows.track_sheet(self.locale)
+        types = ("AXRadioButton", "AXButton")
+        expected = ui_flows.label("MIDI, 소프트웨어 악기, 선택됨", "MIDI, Software Instrument, selected", self.locale)
+
+        def instrument_state():
+            groups = [g for g in self.find(current(), "Group")
+                      if str(self.v(g, "Description") or "").startswith("MIDI,")]
+            controls = matches(types, [instrument])
+            if groups:
+                group = one(groups, "MIDI group")
+                controls = [e for e in controls if any(self.same(e, child) for child, _ in self.walk(group))]
+            if not controls:
+                return None, False
+            control = one(controls, "software instrument")
+            value = self.v(control, "Value")
+            if groups:
+                selected = self.v(group, "Description") == expected
+                ensure(value is None or value == int(selected), "contradictory MIDI selection")
+                return control, selected
+            return control, value == 1
+
+        if instrument_state()[0] is None:
+            self.press(one(matches(types, ["MIDI"]), "MIDI track type"), w)
+            wait(lambda: instrument_state()[0], "instrument choices")
+        control, selected = instrument_state()
+        if not selected:
+            self.press(control, w)
+        wait(lambda: instrument_state()[1], "software instrument selected")
+        def choices():
+            return matches(("AXPopUpButton",), [patch])
+        if not choices():
+            self.trace("inspect track details")
+            details = self.find(current(), "DisclosureTriangle", ident=catalog["toggle"])
+            if not details:
+                details = matches(("AXDisclosureTriangle", "AXButton", "AXCheckBox"), [catalog["details"]])
+            if details:
+                toggle = one(details, "track details")
+                expanded = self.v(toggle, "Expanded")
+                if expanded == 0 or (expanded is None and self.v(toggle, "Value") != 1):
+                    self.press(toggle, w)
+        wait(choices, "default patch popup", 4)
+        one(choices(), "default patch popup")
+        one(matches(("AXPopUpButton",), [catalog["output"]]), "stereo output")
+        count = (self.get(current(), "TextField", ident="_NS:601") if self.locale == "ko-KR" else
+                 self.get(current(), "TextField", ident=catalog["count"]))
+        ensure(str(self.v(count, "Value")) == "1", "one track")
+        ensure(instrument_state()[1], "track type changed")
+        self.press(self.get(current(), "Button", ui_flows.label("생성", "Create", self.locale)), w, closes=True)
+        wait(lambda: not self.find(w, "Sheet", depth=1), "track ready")
+
+    def cancel_new_track(self, w, sheet):
+        self.at(w)
+        sheets = self.find(w, "Sheet", depth=1)
+        if not sheets:
+            return
+        ensure(self.created and not self.initial and self.same(w, self.own) and untitled_tracks(self, w)
+               and len(sheets) == 1 and self.same(sheets[0], sheet), "unowned new track sheet")
+        cancel = self.find(sheet, "Button", ui_flows.label("취소", "Cancel", self.locale))
+        if cancel:
+            self.press(one(cancel, "cancel new track"), w, closes=True)
+        else:
+            # Logic's mandatory New Track sheet accepts Escape even without a Cancel button.
+            title = ui_flows.label("새로운 트랙", "New Track", self.locale)
+            automate('tell application "System Events" to tell process "Logic Pro"\n'
+                     f'if unix id is not {self.pid} or not frontmost then error "focus lost"\n'
+                     f'if (count sheets of window 1) is not 1 then error "sheet lost"\n'
+                     f'if name of sheet 1 of window 1 is not "{title}" then error "sheet changed"\n'
+                     'key code 53\nend tell')
+        wait(lambda: self.done(w) or not self.find(w, "Sheet", depth=1), "new track cancelled")
+        if self.done(w):
+            self.own = self.path = None
+            self.created = False
 
     def create(self, src):
         src = private(src)
         ensure(src.is_file() and sha(src) == self.meta["digest"], "MIDI source changed")
         ensure(not self.own and not self.path and self.policy, "fresh start")
-        self.menu(*ui_flows.menu("new_project"), global_action=True)
+        self.menu(*ui_flows.menu("new_project", self.locale), global_action=True)
 
         def fresh():
             w = self.front()
             if self.fresh(w) and (
-                self.v(w, "Identifier") == "newProjectDialog" or self.find(w, "Sheet", "새로운 트랙", depth=1)
+                self.v(w, "Identifier") == "newProjectDialog" or self.find(w, "Sheet", ui_flows.label('새로운 트랙', 'New Track', self.locale), depth=1)
             ):
                 return w
 
@@ -1113,16 +1344,16 @@ class UI:
         if self.v(w, "Identifier") == "newProjectDialog":
             ensure(
                 any(
-                    self.v(e, "Value") == "비어 있는 프로젝트 생성"
+                    self.v(e, "Value") == ui_flows.label('비어 있는 프로젝트 생성', 'Create an empty project', self.locale)
                     for e in self.find(w, "StaticText", depth=3)
                 ),
                 "empty template",
             )
-            self.press(self.get(w, "Button", "선택"), w, closes=True)
+            self.press(self.get(w, "Button", ui_flows.label('선택', 'Choose', self.locale)), w, closes=True)
             wait(lambda: self.done(w), "template closed")
             w = wait(fresh, "new instrument", 30)
         ensure(
-            re.fullmatch(r"무제(?: \d+)? - 트랙", self.v(w, "Title"))
+            untitled_tracks(self, w)
             and self.v(w, "Document") not in self.prevdocs,
             "new project identity",
         )
@@ -1132,48 +1363,45 @@ class UI:
         self.probe("create before fit")
         self.fit_window(w)
         self.probe("create after fit")
-        sheet = self.get(w, "Sheet", "새로운 트랙", depth=1)
+        sheet = self.get(w, "Sheet", ui_flows.label('새로운 트랙', 'New Track', self.locale), depth=1)
 
-        def midi():
-            return one(
-                [
-                    g
-                    for g in self.find(sheet, "Group")
-                    if (self.v(g, "Description") or "").startswith("MIDI,")
-                ],
-                "the instrument pane",
-            )
-
-        rb = self.get(midi(), "RadioButton", "소프트웨어 악기")
-        ensure(self.v(rb, "Value") in (0, 1), "MIDI radio unreadable")
-        if self.v(rb, "Value") == 0:
-            self.press(rb, w)
-        wait(lambda: self.v(midi(), "Description") == "MIDI, 소프트웨어 악기, 선택됨", "software")
-        self.get(sheet, "PopUpButton", "기본 패치")
-        self.get(sheet, "PopUpButton", "Stereo Output")
-        ensure(str(self.v(self.get(sheet, "TextField", ident="_NS:601"), "Value")) == "1", "one track")
-        self.press(self.get(sheet, "Button", "생성"), w, closes=True)
-        wait(lambda: not self.find(w, "Sheet", depth=1), "track ready")
+        try:
+            self.new_track(w, sheet)
+        except Exception as error:
+            self.trace_failure("New Track", error)
+            try:
+                self.cancel_new_track(w, sheet)
+            except Exception as cleanup:
+                self.trace_failure("cancel New Track", cleanup)
+            raise
         time.sleep(1.3)
-        self.menu(*ui_flows.menu("import_midi"))
-        self.panel(src, "가져오기", opening=True)
+        self.import_clock_or_score(src, self.meta["digest"])
+        self.revert_policy()
+        note("imported", src.name)
+        self.inventory()
+
+    def import_clock_or_score(self, src, digest):
+        w = self.project()
+        ensure(sha(src) == digest, "input changed")
+        self.menu(*ui_flows.menu("import_midi", self.locale))
+        self.panel(src, ui_flows.find("import_midi", self.locale)["panel_caption"], opening=True)
         time.sleep(0.8)
+        tempo_pressed = False
         if self.front() and not self.same(self.front(), w):
-            alert = self.dialog(title="경고")
+            alert = self.dialog(title=ui_flows.label('경고', 'Alert', self.locale))
             ensure(
                 any(
-                    self.v(t, "Value") == "템포 정보도 가져오겠습니까?"
+                    self.v(t, "Value") == ui_flows.label('템포 정보도 가져오겠습니까?', 'Also import tempo information?', self.locale)
                     for t in self.find(alert, "StaticText")
                 ),
                 "unexpected alert",
             )
-            self.press(self.get(alert, "Button", "템포 가져오기"), alert, closes=True)
+            self.press(self.get(alert, "Button", ui_flows.label('템포 가져오기', 'Import Tempo', self.locale)), alert, closes=True)
+            tempo_pressed = True
+        self.log("MIDI import", dict(file=src.name, importTempoPressed=tempo_pressed))
         wait(self.in_project, "imported", 45)
         time.sleep(3)
-        ensure(sha(src) == self.meta["digest"], "input changed")
-        self.revert_policy()
-        note("imported", src.name)
-        self.inventory()
+        ensure(sha(src) == digest, "input changed")
 
     def reopen(self, path):
         private(path)
@@ -1221,7 +1449,7 @@ class UI:
             if self.done(w):
                 return True
             f = self.front()
-            if self.fresh(f) and "경고" in [self.v(f, "Title"), self.v(f, "Description")]:
+            if self.fresh(f) and ui_flows.label('경고', 'Alert', self.locale) in [self.v(f, "Title"), self.v(f, "Description")]:
                 return f
 
         r = wait(closed, "project close", 28)
@@ -1230,7 +1458,7 @@ class UI:
             self.at(r)
             prior = [unquote(urlsplit(u).path) for u in self.prevdocs]
             ensure(p == self.doc(w) and matches(p, texts, prior), "not our discard panel")
-            self.press(self.get(r, "Button", "저장하지 않음"), r, closes=True)
+            self.press(self.get(r, "Button", ui_flows.label('저장하지 않음', 'Don’t Save', self.locale)), r, closes=True)
             wait(lambda: self.done(w), "discard own transient settings")
 
         def confirmed():
@@ -1254,14 +1482,22 @@ class UI:
 class Session(UI):
     def log(self, event, payload):
         _JOURNAL[:] = [self]
-        with (self.root / "session.jsonl").open("a") as out:
-            out.write(
-                json.dumps(dict(time=time.time(), event=event, payload=payload), ensure_ascii=False) + "\n"
-            )
+        if getattr(self, "record_step", None):
+            self.trace(event, payload=payload)
+        if getattr(self, "_log_disabled", False):
+            return
+        try:
+            with (self.root / "session.jsonl").open("a") as out:
+                out.write(json.dumps(dict(time=time.time(), event=event, payload=payload), ensure_ascii=False) + "\n")
+        except OSError as error:
+            if not hasattr(self, "record_step") or isinstance(error, TimeoutError):
+                raise
+            self.trace_error = failure(error)
+            self._log_disabled = True
 
     def track_groups(self):
-        main = self.get(self.project(), "Group", "트랙", depth=1)
-        return self.get(main, "Group", "트랙 헤더"), self.get(main, "Group", "트랙 콘텐츠")
+        main = self.get(self.project(), "Group", ui_flows.label('트랙', 'Tracks', self.locale), depth=1)
+        return self.get(main, "Group", ui_flows.label('트랙 헤더', 'Tracks header', self.locale)), self.get(main, "Group", ui_flows.label('트랙 콘텐츠', 'Tracks contents', self.locale))
 
     def rows(self):
         ht, ct = self.track_groups()
@@ -1287,12 +1523,14 @@ class Session(UI):
         rows, areas = self.rows()
         result = {}
         used = set()
+        isolated = self.meta.get("isolated", ())
+        helpers = []
         for a in areas:
             for e in self.find(a, "LayoutItem", depth=1):
                 desc = self.v(e, "Description") or ""
                 name = desc.split(",")[0].strip()
                 ensure(
-                    name in self.meta["lanes"] and name not in result,
+                    (name in self.meta["lanes"] or name in isolated) and name not in result,
                     "unrecognized or duplicate region " + name,
                 )
                 rd = self.v(a, "Description")
@@ -1311,9 +1549,14 @@ class Session(UI):
                         < 3
                     ]
                 i, row = one(matches, "owned row " + name)
-                ensure(self.v(self.get(row, "CheckBox", "솔로"), "Value") == 0, "solo active or not measured")
+                ensure(self.v(self.get(row, "CheckBox", ui_flows.label('솔로', 'Solo', self.locale)), "Value") == 0, "solo active or not measured")
                 used.add(i)
-                result[name] = (row, e)
+                if name in isolated:
+                    ensure(self.header_muted(row, e, name), "helper_unmuted")
+                    helpers.append((i, name))
+                else:
+                    result[name] = (row, e)
+        ensure(helpers == list(enumerate(isolated, len(rows)-len(isolated))), "helper_isolation")
         if check_all:
             ensure(
                 result.keys() == self.meta["lanes"].keys(),
@@ -1321,14 +1564,21 @@ class Session(UI):
             )
         return result
 
-    def export(self, label):
+    def export_bytes(self, label):
+        self.trace("export", label=label)
         path = private(self.root / (label + ".mid"))
         ensure(not os.path.lexists(path), "existing export")
         self.menu("파일", "내보내기", "모든 MIDI 트랙을 MIDI 파일로…")
-        self.panel(path, "저장")
+        self.panel(path, ui_flows.label('저장', 'Save', self.locale))
         time.sleep(0.5)
         self.project()
-        _, report = midi.verify(self.score, data(path))
+        self.trace("exported", label=label, sha256=sha(path))
+        return data(path)
+
+    def export(self, label):
+        from . import midi
+
+        _, report = midi.verify(self.score, self.export_bytes(label))
         self.log("export", report)
         return report
 
@@ -1336,17 +1586,9 @@ class Session(UI):
         w = self.project()
 
         def radio():
-            return self.get(self.mapping()[lane][0], "RadioButton", ui_flows.find("track_focus")["title"])
+            return self.get(self.mapping()[lane][0], "RadioButton", ui_flows.find("track_focus", self.locale)["title"])
 
-        # AXPress first; Logic's focus radio can ignore it (2026-12-18, Value stayed 0), so fall back to the
-        # coordinate click. Both go through reveal(), so the radio is on screen whatever the window size.
-        self.press(radio, w)
-        for _ in range(6):  # the radio may update a beat after the press
-            if self.v(radio(), "Value") == 1:
-                break
-            time.sleep(0.15)
-        if self.v(radio(), "Value") != 1:
-            self.click(w, radio)
+        self.drive_toggle("track_focus", w, radio, 1)
         ensure(self.v(radio(), "Value") == 1, "focus " + lane)
         for name in self.mapping():
             if bool(self.v(self.mapping()[name][1], "Selected")) != (lane == name):
@@ -1356,16 +1598,30 @@ class Session(UI):
             "selection " + lane,
         )
 
-    def mute_state(self):
+    def inspector_mutes(self):
+        from . import exchange
         values = {}
-        for k, (row, e) in self.mapping().items():
-            val = self.v(self.get(row, "CheckBox", ui_flows.find("track_mute")["title"]), "Value")
-            ensure(
-                val in (0, 1) and ("음소거" in self.v(e, "Description")) == bool(val),
-                "header / MIDI disagree " + k,
-            )
-            values[k] = bool(val)
+        for lane, title in self.titles.items():
+            self.focus(lane)
+            exchange.focus_ok(self, lane)
+            details = list(exchange.deep(self, exchange.inspector(self)))
+            labels = exchange.texts(self, details)
+            ensure(lane in labels and title in labels, "wrong inspector")
+            strip = one([e for e, role in details if role == "AXLayoutItem" and title in self.desc(e)],
+                        "instrument strip")
+            values[lane] = exchange.strip_muted(self, exchange.deep(self, strip))
         return values
+
+    def header_muted(self, row, region, name):
+        control = ui_flows.find("track_mute", self.locale)
+        value = self.v(self.get(row, "CheckBox", control["title"]), "Value")
+        description = self.v(region, "Description") or ""
+        ensure(value in (0, 1) and description and (control["region"] in description.casefold()) == bool(value),
+               "header / MIDI disagree " + name)
+        return bool(value)
+
+    def mute_state(self):
+        return {k: self.header_muted(row, region, k) for k, (row, region) in self.mapping().items()}
 
     def set_mutes(self, targets):
         ensure(set(targets) == set(self.meta["lanes"]), "complete mute set")
@@ -1374,10 +1630,14 @@ class Session(UI):
             if bool(m) == current[k]:
                 continue
             def button(k=k):
-                return self.get(self.mapping()[k][0], "CheckBox", ui_flows.find("track_mute")["title"])
+                return self.get(self.mapping()[k][0], "CheckBox", ui_flows.find("track_mute", self.locale)["title"])
 
             ensure(bool(self.v(button(), "Value")) == current[k], "concurrent mute")
-            self.click(self.project(), button)
+            def unchanged_neighbors():
+                state = self.mute_state()
+                ensure(all(state[n] == current[n] for n in current if n != k), "neighbor mute changed")
+
+            self.drive_toggle("track_mute", self.project(), button, m, unchanged_neighbors)
             current[k] = bool(m)
             ensure(self.mute_state() == current, "unexpected mute change " + k)
         ensure(self.mute_state() == targets, "mute final")
@@ -1385,11 +1645,11 @@ class Session(UI):
     def select_all(self):
         w = self.project()
         group = self.get(w, "Toolbar", depth=1)
-        cycle = self.get(group, "CheckBox", ident="controlBar/cycleButton")
-        ensure(self.v(cycle, "Value") in (0, 1), "cycle state missing")
-        if self.v(cycle, "Value"):
-            cycle = self.click(w, cycle)
-        ensure(self.v(cycle, "Value") == 0, "cycle active or missing")
+        def cycle():
+            return self.get(group, "CheckBox", ident=ui_flows.find("cycle", self.locale)["identifier"])
+
+        self.drive_toggle("cycle", w, cycle, 0)
+        ensure(self.v(cycle(), "Value") == 0, "cycle active or missing")
         a = self.mapping()
         if not all(self.v(e, "Selected") for r, e in a.values()):
             for name, (r, e) in a.items():
@@ -1399,7 +1659,7 @@ class Session(UI):
 
     def render_dialog(self):
         self.select_all()
-        self.menu(*ui_flows.menu("bounce_project"))
+        self.menu(*ui_flows.menu("bounce_project", self.locale))
         d = self.dialog(ident="_NS:1217")
         time.sleep(0.38)
         return d
@@ -1448,24 +1708,26 @@ class Session(UI):
             flag = self.get(row, "CheckBox", ident="enable")
             name = self.v(flag, "Description")
             destinations[name] = self.v(flag, "Value")
-            if name == "비압축":
+            if name == ui_flows.label('비압축', 'Uncompressed', self.locale):
                 ensure(self.v(row, "Selected"), "no PCM panel")
         ensure(
-            destinations == {"비압축": 1, "MP3": 0, "M4A": 0, "CD/DVD에 굽기": 0},
+            destinations == {ui_flows.label('비압축', 'Uncompressed', self.locale): 1, "MP3": 0, "M4A": 0, ui_flows.label('CD/DVD에 굽기', 'Burn to CD / DVD', self.locale): 0},
             "destinations " + str(destinations),
         )
         for k, x in {"911": 0, "731": 0, "739": 0, "277": 0, "30": 0, "44": 1}.items():
             ensure(self.v(e("CheckBox", k), "Value") == x, "bounce option " + k)
         end = self.meta["clock"].get("bars", self.meta["clock"]["endtick"] // 3840) + 1
         positions = self.render_bounds(w, end)
+        labels = depth_labels(self.locale)
+        depths = {key: labels[key] for key in DEPTHS}
         required = {
             "773": "WAVE",
-            "812": depth,
+            "812": depths[depth],
             "837": "44.1kHz",
-            "894": "인터리브",
-            "746": "없음",
-            "295": "오프라인",
-            "710": "끔",
+            "894": ui_flows.label('인터리브', 'Interleaved', self.locale),
+            "746": ui_flows.label('없음', 'None', self.locale),
+            "295": ui_flows.label('오프라인', 'Offline', self.locale),
+            "710": ui_flows.label('끔', 'Off', self.locale),
         }
         actual = {k: self.v(e("PopUpButton", k), "Value") for k in required}
         if mode == "range":
@@ -1482,11 +1744,11 @@ class Session(UI):
             )
             # The bit depth is chosen per bounce (24-bit, or float for bounces that may clip); both are ours, so the
             # journal records the allowed set, not one op's choice (22:29 settings_version_changed between ops).
-            self.output = self.preferences.remember("output", actual, dict(required, **{"812": sorted(DEPTHS)}))
+            self.output = self.preferences.remember("output", actual, dict(required, **{"812": sorted(depths.values())}))
             self.log("bounce before", actual)
         want = required if mode == "render" else self.output
         for k, val in want.items():
-            ensure(actual[k] in (self.output[k], required[k], *(DEPTHS if k == "812" else ())), "output changed " + k)
+            ensure(actual[k] in (self.output[k], required[k], *(depths.values() if k == "812" else ())), "output changed " + k)
             self.popup(w, e("PopUpButton", k), val)
         ensure(all(self.v(e("PopUpButton", k), "Value") == val for k, val in want.items()), "PCM contract")
         self.log("format", dict(options=want, region=positions))
@@ -1495,26 +1757,36 @@ class Session(UI):
         """depth: "24비트" (PCM_24) or "32비트 부동소수" (FLOAT, for bounces that may exceed full scale)."""
         ensure(depth in DEPTHS, "bit depth " + depth)
         check_lock()
+        locale = getattr(self, "locale", UI.locale)
         path = private(self.root / (name + ".wav"))
         ensure(not path.exists(), "occupied render")
         before = self.mute_state()
+        verify = getattr(self, "verify_bounce_mutes", False) and mode == "render"
+        if verify:
+            ensure(self.inspector_mutes() == before == self.mute_state(), "mute_unconfirmed")
         note("render request", name, [k for k, v in before.items() if not v])
         start = time.time()
         w = self.render_dialog()
         try:
             self.configure(w, mode, depth)
         except BaseException:
-            self.press(self.get(w, "Button", "취소"), w, closes=True)
+            self.press(self.get(w, "Button", ui_flows.label('취소', 'Cancel', locale)), w, closes=True)
             wait(self.in_project, "bounce dialog closed")
             raise
-        self.press(self.get(w, "Button", "확인"), w, closes=True)
+        self.press(self.get(w, "Button", ui_flows.label('확인', 'OK', locale)), w, closes=True)
         self.log("request", dict(name=name, mutes=before, mode=mode))
         self.output_committed = True
         self.depth = depth if mode == "render" else self.output["812"]
-        self.panel(path, "바운스")
+        if mode != "render" and locale != "ko-KR":
+            originals = {label: key for key, label in depth_labels(locale).items()}
+            self.depth = originals[self.depth]
+        self.panel(path, ui_flows.find("bounce_project", locale)["panel_caption"])
         # Read with the depth Logic actually wrote: a restore bounce writes the original output depth (22:51: a
         # float-size wait on a 24-bit reset file ran to its 740 s timeout, twice).
-        return self.read_render(name, before, start, mode, self.depth)
+        result = self.read_render(name, before, start, mode, self.depth)
+        if verify:
+            ensure(self.inspector_mutes() == before == self.mute_state(), "bounce_unverified")
+        return result
 
     def read_render(self, name, before, start, mode="render", depth="24비트"):
         import soundfile as sf
@@ -1587,7 +1859,7 @@ class Session(UI):
     def restore_output(self):
         if self.output:
             if getattr(self, "output_committed", False) and (
-                self.output["295"] != "오프라인" or self.output["710"] != "끔"
+                self.output["295"] != ui_flows.label('오프라인', 'Offline', self.locale) or self.output["710"] != ui_flows.label('끔', 'Off', self.locale)
                 or getattr(self, "depth", "24비트") != self.output["812"]
             ):
                 self.bounce("reset-" + str(time.time_ns()), "restore")
@@ -1595,7 +1867,7 @@ class Session(UI):
             try:
                 self.configure(w, "verify")
             finally:
-                self.press(self.get(w, "Button", "취소"), w, closes=True)
+                self.press(self.get(w, "Button", ui_flows.label('취소', 'Cancel', self.locale)), w, closes=True)
                 wait(self.in_project, "restore dialog closed")
             self.preferences.clear("output", self.output)
             self.output = None

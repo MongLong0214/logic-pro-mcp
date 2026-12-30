@@ -33,6 +33,7 @@ private actor SagaRecordingChannel: Channel {
     private let failureSuccess: Bool
     private let onFailure: (@Sendable () async -> Void)?
     private var calls: [(operation: String, params: [String: String])] = []
+    private(set) var holdSeconds: [Double?] = []
 
     init(
         cache: StateCache,
@@ -59,6 +60,7 @@ private actor SagaRecordingChannel: Channel {
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         calls.append((operation, params))
+        holdSeconds.append(OperationTraceContext.current?.actorHoldSeconds)
         if calls.count == failureAt {
             await onFailure?()
             var envelope: [String: Any] = [
@@ -181,6 +183,53 @@ private struct RenameFailingExecutor: SagaStepExecutor {
 
 @Suite("Production saga execution", .serialized)
 struct SagaExecutionTests {
+    @Test(arguments: ["running", "finished", "cancelled", "residual", "refused", "expired", "timeout"])
+    func canonicalRunAdviceSurvivesReplay(_ kind: String) throws {
+        let step = SagaStep(operationID: .tracksRename, targetRef: nil, params: ["name": .string("Voice")],
+            expectedInverse: .init(operationID: .tracksRename, valueParameter: "name"))
+        let plan = SagaPlan(steps: [step, step], idempotencyKey: "run", canonicalPlanID: "p",
+                            canonicalDigest: "d", canonicalStepIDs: ["a", "b"])
+        let state: SagaState
+        switch kind {
+        case "cancelled": state = .cancelled
+        case "residual": state = .partiallyCompensated
+        case "finished": state = .completed
+        default: state = .running
+        }
+        let record = CompensationJournalRecord(stepIndex: 0, beforeState: nil, writeBoundaryCrossed: true,
+            verificationEvidence: .init(disposition: .applied, readback: nil))
+        let outcome = SagaOutcome(idempotencyKey: "run", state: state, complete: state == .completed,
+            journal: [record], stateHistory: [state], preflightIssues: [])
+        let stored: SagaJournal.StoredOutcome
+        switch kind {
+        case "refused":
+            stored = SagaWire.storedOutcome(from: toolStateCResult(.staleTargetReference), finalDisposition: .refusedBeforeWrite)
+        case "timeout":
+            stored = SagaWire.sagaWedgeTimeout(idempotencyKey: "run", seconds: 1, gateReclaimAfterSec: 1,
+                                              finalDisposition: .stoppedWithResiduals)
+        default: stored = SagaWire.storedOutcome(plan: plan, outcome: outcome, deadlineExpired: kind == "expired")
+        }
+        for answer in [stored, SagaWire.duplicateOutcome(stored)] {
+            let body = try #require(sharedJSONObject(answer.body))
+            if kind == "refused" {
+                let attempted = try #require(body["write_attempted"] as? Bool)
+                #expect(!attempted)
+            }
+            let safe = try #require(body["safe_to_retry"] as? Bool)
+            do {
+                let held = safe == (kind == "running")
+                #expect(held)
+            }
+            do {
+                let held = (body["final_disposition"] == nil) == (kind == "running")
+                #expect(held)
+            }
+            #expect(body["run"] as? String == (safe ? "in_progress" : (kind == "finished" ? "finished" : "stopped")))
+            #expect(body["next_action"] as? String == (safe ? "repeat_same_key" : (kind == "finished" ? "none" : "inspect_and_plan_again")))
+            if ["running", "expired", "timeout"].contains(kind) { #expect(body["error"] as? String == "operation_timeout") }
+        }
+    }
+
     private struct Scenario: Sendable {
         let before: Value
         let desired: Value
@@ -570,6 +619,20 @@ struct SagaExecutionTests {
             idempotencyKey: "capture-stale"
         )
         #expect(await executor.captureBeforeState(plan: invalidPlan).isEmpty)
+    }
+
+    /// #971, 12-28: a rename inside a saga held the Accessibility actor for 181 s of the saga's 900 s.
+    @Test("a saga step gives the channel its own operation's deadline")
+    func aStepKeepsItsOperationsDeadline() async throws {
+        await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let fixture = await makeFixture()
+            let saga = OperationTraceContext(mutationGateAcquired: true, deadline: .now.advanced(by: .seconds(900)))
+            await OperationTraceContext.$current.withValue(saga) {
+                _ = await fixture.executor.run(step(.tracksRename, target: fixture.target, value: .string("Lead")))
+            }
+            let limits = await fixture.channel.holdSeconds.compactMap { $0 }
+            #expect(limits == [DeadlineClass.short.seconds])
+        }
     }
 
     /// LPMCP-PRD-004 (the debt itself). The cache is a poller mirror; it can be

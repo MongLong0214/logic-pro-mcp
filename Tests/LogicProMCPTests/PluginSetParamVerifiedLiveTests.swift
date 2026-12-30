@@ -87,6 +87,7 @@ private final class LiveFixture: @unchecked Sendable {
         sliderBeforeReadable: Bool = true,
         pluginWindowPresent: Bool = true,
         openWindowOnSlotPress: Bool = false,
+        swallowFirstOpenPress: Bool = false,
         forcedAfterValue: Double? = nil,
         otherTracks: Int = 0,
         mixerAuxCountBeforeTarget: Int = 0,
@@ -422,6 +423,9 @@ private final class LiveFixture: @unchecked Sendable {
         let sliderKey = b.elementID(slider)
         let targetSlotKey = targetSlot.map { b.elementID($0) }
         let targetSlotForViewMutation = targetSlot
+        if swallowFirstOpenPress, let targetOpenButton {
+            b.setAttribute(targetOpenButton, kAXEnabledAttribute as String, false)
+        }
         let targetOpenButtonKey = targetOpenButton.map { b.elementID($0) }
         let pluginCloseKey = b.elementID(pluginClose)
         let renewedPluginCloseKey = b.elementID(renewedPluginClose)
@@ -772,6 +776,7 @@ private final class LiveFixture: @unchecked Sendable {
                 }
                 if key == targetOpenButtonKey {
                     targetOpenControlPressCount.value += 1
+                    if swallowFirstOpenPress && targetOpenControlPressCount.value == 1 { return true }
                 }
                 if pluginWindowTitleBeforeSlotPress != nil {
                     b.setAttribute(pluginWindow, kAXTitleAttribute as String, trackDisplayName)
@@ -2167,6 +2172,79 @@ func testIssue299AttackRefusesUnprovenControlOwnership(_ conflict: String) async
     #expect(sliderWasFoundAndWritten)
 }
 
+/// #1906, 13.0.1 (LB-226): with Logic behind another application, the View menu of an editor that was opened in
+/// front brings Logic forward. That editor is closed by its own close button, opened again from its slot, put back
+/// in its place and view, and only then switched for the write. With Logic in front nothing is closed.
+@Test(arguments: ["behind", "close_fails", "front"])
+func testAnEditorOpenedInFrontIsOpenedAgainBehindBeforeItsViewChanges(_ mode: String) async throws {
+    let closed = MutableBox(false), reopened = MutableBox(false)
+    let fixture = LiveFixture(
+        beforeValue: 51,
+        openWindowOnSlotPress: true,
+        onAttributeRead: { b, element, attribute in
+            guard CFEqual(element, b.element(1000)), attribute == kAXWindowsAttribute as String,
+                  let windows = b.attributeValue(element, attribute) as? [AXUIElement] else { return }
+            let window = b.element(1004)
+            let open = windows.contains { CFEqual($0, window) }
+            if !open { closed.value = true }
+            guard open, closed.value, !reopened.value else { return }
+            reopened.value = true
+            // Opened from behind, the editor comes back in its editor view and somewhere else.
+            b.setChildren(window, [1007, 1008, 1005, 1010, 1011, 1012, 1009].map { b.element($0) })
+            b.setAttribute(b.element(1009), kAXTitleAttribute as String, "편집기")
+            b.setAttribute(window, kAXPositionAttribute as String, axPoint(40, 40))
+        },
+        pluginCloseControlFailsToClose: mode == "close_fails",
+        controlsViewInitiallySelected: true
+    )
+    let b = fixture.builder, window = b.element(1004)
+    b.setAttribute(window, kAXPositionAttribute as String, axPoint(300, 200))
+    let base = fixture.runtime
+    let runtime = AXLogicProElements.Runtime(
+        logicProPID: base.logicProPID, ax: base.ax, executeAppleScript: base.executeAppleScript,
+        onScreenWindowList: base.onScreenWindowList, postPopupMenuEscape: base.postPopupMenuEscape,
+        focusedApplicationPID: { mode == "front" ? 4242 : 9001 },
+        observeHost: { _ in .init(logicVersion: "13.0.1", logicBuild: "7801") })
+    let result = await runLive(fixture: fixture, params: thresholdParams(value: "60"), runtime: runtime)
+    let closes = fixture.pluginCloseControlPressCount.value, opens = fixture.targetOpenControlPressCount.value
+    switch mode {
+    case "behind":
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(closes == 1 && opens == 1)
+        #expect(reopened.value)
+        let actions = fixture.axActions.value
+        func first(_ id: Int, _ name: String) -> Int? {
+            actions.firstIndex { $0.element == b.elementID(b.element(id)) && $0.name == name }
+        }
+        let close = first(1006, kAXPressAction as String), open = first(13_062, kAXPressAction as String)
+        let menu = first(1009, kAXPressAction as String)
+        #expect(close != nil && open != nil && menu != nil)
+        if let close, let open, let menu { #expect(close < open && open < menu) }
+        #expect(AXHelpers.getPosition(window, runtime: b.makeAXRuntime()) == CGPoint(x: 300, y: 200))
+        // Back to Controls once after the reopening, to the editor for the write, and to Controls again.
+        #expect(fixture.controlsViewMenuPressCount.value == 2)
+        #expect(fixture.editorViewMenuPressCount.value == 1)
+        #expect(fixture.currentPluginViewTitle == "컨트롤")
+        #expect(fixture.currentSliderValue == 60)
+    case "close_fails":
+        #expect(result["error"] as? String == "plugin_view_not_confirmed", "\(result)")
+        let attempted = try #require(result["write_attempted"] as? Bool)
+        let leftClosed = try #require(result["plugin_window_left_closed"] as? Bool)
+        #expect(!attempted)
+        #expect(!leftClosed)
+        #expect(closes == 1 && opens == 0)
+        #expect(fixture.sliderWriteCount.value == 0)
+        #expect(fixture.controlsViewMenuPressCount.value == 0 && fixture.editorViewMenuPressCount.value == 0)
+    default:
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(closes == 0 && opens == 0)
+        #expect(!closed.value)
+        #expect(fixture.controlsViewMenuPressCount.value == 1)
+        #expect(fixture.editorViewMenuPressCount.value == 1)
+        #expect(fixture.currentSliderValue == 60)
+    }
+}
+
 @Test func testCompressorThresholdEnsuresAndSearchesBoundEditorNotOtherOpenCompressor() async throws {
     let fixture = LiveFixture(
         beforeValue: 51,
@@ -3030,6 +3108,19 @@ func testLostEditorIdentityPreventsCompensatingViewActions(_ loss: String) async
 
 // MARK: - #726 per-track plug-in-instance ambiguity
 
+@Test(arguments: [false, true])
+func testIssue1723SwallowedOpenPressRetriesTheSameInsert(duplicate: Bool) async {
+    let fixture = LiveFixture(
+        beforeValue: 51, pluginWindowPresent: false, openWindowOnSlotPress: true,
+        swallowFirstOpenPress: true,
+        pluginSlotNamesByTrack: duplicate ? [0: [0: "Compressor", 6: "Compressor"]] : [:]
+    )
+    let obj = await runLive(fixture: fixture, params: thresholdParams())
+    #expect(obj["state"] as? String == "A")
+    #expect(fixture.targetOpenControlPressCount.value == 2)
+    #expect(fixture.currentSliderValue == 60)
+}
+
 @Test func testDuplicatePluginInstancesAcquireByOneTargetOpenPress() async {
     // Mutation caught: reusing the name-only opener (or taking an unproven
     // editor) would make this fail before State A or press another control.
@@ -3296,10 +3387,10 @@ func testIssue862OpenMustStillBelongToItsSlot(_ fault: String, _ duplicate: Bool
     if !duplicate { #expect(!(try #require(result["opener_action_attempted"] as? Bool))) }
 }
 
-@Test(arguments: ["moved", "revoked"])
-func testIssue862OpenerRetriesNeedFreshAuthority(_ fault: String) async throws {
+@Test(arguments: ["moved", "revoked"], [false, true])
+func testIssue862OpenerRetriesNeedFreshAuthority(_ fault: String, duplicate: Bool) async throws {
     let f = LiveFixture(pluginWindowPresent: false,
-        pluginSlotNamesByTrack: [0: [0: "Noise Gate", 6: "Compressor"]])
+        pluginSlotNamesByTrack: [0: [0: duplicate ? "Compressor" : "Noise Gate", 6: "Compressor"]])
     let b = f.builder, injected = MutableBox(false)
     let runtime = parameterReadRuntime(f, attributeRead: { element, attribute in
         if CFEqual(element, f.app), attribute == kAXWindowsAttribute as String,
@@ -3405,7 +3496,7 @@ func testIssue862PreexistingHandleCannotBecomeAnOwnedEditor(_ duplicate: Bool) a
     #expect(fixture.pluginCloseControlPressCount.value == 0)
 }
 
-@Test func testDuplicatePluginWithNoEditorAfterOnePressRefuses() async throws {
+@Test func testDuplicatePluginWithNoEditorAfterTwoPressesRefuses() async throws {
     let fixture = LiveFixture(
         beforeValue: 51,
         pluginWindowPresent: false,
@@ -3418,7 +3509,7 @@ func testIssue862PreexistingHandleCannotBecomeAnOwnedEditor(_ duplicate: Bool) a
     let writeAttempted = try #require(obj["write_attempted"] as? Bool)
     #expect(!writeAttempted)
     #expect(obj["matching_editor_count_after_press"] as? Int == 0)
-    #expect(fixture.targetOpenControlPressCount.value == 1)
+    #expect(fixture.targetOpenControlPressCount.value == 2)
     #expect(fixture.currentSliderValue == 51)
 }
 
@@ -3497,7 +3588,7 @@ func testIssue862PreexistingHandleCannotBecomeAnOwnedEditor(_ duplicate: Bool) a
     #expect(!writeAttempted)
     #expect(obj["conflicting_insert_indices"] as? [Int] == [0, 6])
     #expect(obj["matching_editor_count_after_press"] as? Int == 0)
-    #expect(fixture.targetOpenControlPressCount.value == 1)
+    #expect(fixture.targetOpenControlPressCount.value == 2)
     #expect(!openerInvoked.value, "the duplicate branch must not reuse the generic opener")
 }
 
@@ -9190,6 +9281,57 @@ func testIssue955ReadAcquisitionStopsWhenRankingEndsCustody(_ param: String, _ c
     #expect(before.reportingChange(to: Snapshot(document: "b", selected: [0]), in: result).message == result.message)
 }
 
+@Test(arguments: ["Raum", "Vinyl", "Trash"],
+      ["changedBuild", "absentPage", "changedPage", "duplicate", "noInsertRef", "badUnit", "betweenSteps"])
+func testIssue306MeasuredControlRefusesBeforeAnyAction(_ plugin: String, _ fault: String) async throws {
+    let control = try #require(MeasuredControl.lookup(plugin))
+    let fixture = LiveFixture(
+        pluginSlotName: plugin,
+        pluginSlotNamesByTrack: fault == "duplicate" ? [0: [0: plugin, 6: plugin]] : [:],
+        pluginWindowStaticTextValues: ["보기:", plugin, trackName],
+        controlsViewRowLabel: control.label, controlsViewInitiallySelected: fault != "absentPage", viewSettleDelay: 0)
+    fixture.builder.setAttribute(fixture.builder.element(1001), kAXDocumentAttribute as String,
+                                 URL(fileURLWithPath: expectedPath).absoluteString)
+    let runtime = parameterReadRuntime(fixture)
+    var params = [
+        "track": "0", "insert": "6", "plugin": plugin,
+        "project_expected_path": expectedPath, "expected_track_name": trackName,
+        "expected_slot_read_status": "ok", "expected_plugin_identity": plugin,
+    ]
+    let object: [String: Any]
+    if fault == "changedBuild" {
+        params["expected_build_fingerprint"] = "sha256:" + String(repeating: "0", count: 64)
+        let result = await AccessibilityChannel.defaultGetHostParameterManifest(params: params, runtime: runtime)
+        object = try #require(sharedJSONObject(result.message))
+        #expect(object["error"] as? String == "readback_unavailable")
+        #expect(object[control.key + "_parameter_ref"] == nil)
+    } else {
+        if fault == "noInsertRef" { params.removeValue(forKey: "expected_plugin_identity") }
+        params["mode"] = "duplicate_applyback"
+        let between = plugin == "Raum" ? 79.0 : 7.55
+        params["value"] = fault == "betweenSteps" ? String(between) : (plugin == "Raum" ? "80" : "10")
+        params["unit"] = fault == "badUnit" ? "Hz" : control.unit
+        params["param"] = "\(control.prefix)\(control.build)/stale"
+        object = await runLive(fixture: fixture, params: params, runtime: runtime)
+        if fault == "betweenSteps" {
+            #expect(object["neighbouring_values"] as? [Double] == control.neighbours(between))
+        }
+        let expected = switch fault {
+        case "changedPage": "readback_unavailable"
+        case "duplicate": "window_identity_unresolved"
+        case "absentPage": "plugin_view_not_confirmed"
+        default: "invalid_params"
+        }
+        #expect(object["error"] as? String == expected)
+    }
+    #expect(object["state"] as? String == "C")
+    let objectWriteAttempted = try #require(object["write_attempted"] as? Bool)
+    #expect(!objectWriteAttempted)
+    #expect(fixture.axActions.value.isEmpty)
+    #expect(fixture.targetOpenControlPressCount.value == 0)
+    #expect(fixture.sliderWriteCount.value == 0)
+}
+
 // MARK: - Controls-view slider writes, through the channel
 
 /// A ChromaVerb `Dry` row whose display slider follows the bare one, as Logic draws it. An inert one keeps 100.
@@ -9268,10 +9410,8 @@ private func chromaVerbDryParams(_ value: String) -> [String: String] {
     #expect(result["state"] as? String == "B", "\(result)")
     #expect(result["reason"] as? String == "readback_mismatch")
     #expect(result["observed_normalized"] as? Double == 100)
-    let writeAttempted = try #require(result["write_attempted"] as? Bool)
-    #expect(writeAttempted)
-    let parameterLeftChanged = try #require(result["parameter_left_changed"] as? Bool)
-    #expect(!parameterLeftChanged)
+    #expect((result["write_attempted"] as? NSNumber)?.intValue == 1)
+    #expect((result["parameter_left_changed"] as? NSNumber)?.intValue == 0)
     #expect(fixture.currentPluginViewTitle == "편집기")
     let b = fixture.builder
     let writes = fixture.axActions.value.filter { $0.name == (kAXValueAttribute as String) }.map(\.element)
@@ -9319,8 +9459,7 @@ func controlsViewSliderIsNotWrittenWhenItsTargetChangesBeforeTheWrite(_ loss: Sl
     #expect(changed.value)
     #expect(result["state"] as? String == "C", "\(result)")
     #expect(result["error"] as? String == "window_identity_unresolved")
-    let writeAttempted = try #require(result["write_attempted"] as? Bool)
-    #expect(!writeAttempted)
+    #expect((result["write_attempted"] as? NSNumber)?.intValue == 0)
     #expect(sliderWrites(fixture).isEmpty)
 }
 
@@ -9337,8 +9476,7 @@ func controlsViewSliderIsStateBWhenItsTargetChangesAfterTheWrite(_ loss: SliderT
     #expect(changed.value)
     #expect(result["state"] as? String == "B", "\(result)")
     #expect(result["reason"] as? String == "readback_unavailable")
-    let writeAttempted = try #require(result["write_attempted"] as? Bool)
-    #expect(writeAttempted)
+    #expect((result["write_attempted"] as? NSNumber)?.intValue == 1)
     #expect(result["parameter_left_changed"] is NSNull)
     #expect(sliderWrites(fixture) == [fixture.builder.elementID(fixture.builder.element(299_602))])
 }
@@ -9357,11 +9495,9 @@ func controlsViewSliderCheckThatFailsWithoutAWriteIsStateC(_ change: String, _ e
 
     #expect(changed.value)
     #expect(result["state"] as? String == "C", "\(result)")
-    let success = try #require(result["success"] as? Bool)
-    #expect(!success)
+    #expect((result["success"] as? NSNumber)?.intValue == 0)
     #expect(result["error"] as? String == error)
-    let writeAttempted = try #require(result["write_attempted"] as? Bool)
-    #expect(!writeAttempted)
+    #expect((result["write_attempted"] as? NSNumber)?.intValue == 0)
     #expect(sliderWrites(fixture).isEmpty)
 }
 
@@ -9374,8 +9510,7 @@ func controlsViewSliderCheckThatFailsWithoutAWriteIsStateC(_ change: String, _ e
     #expect(result["state"] as? String == "C", "\(result)")
     #expect(result["error"] as? String == "readback_unavailable")
     #expect(result["before_normalized"] as? Double == 100)
-    let writeAttempted = try #require(result["write_attempted"] as? Bool)
-    #expect(!writeAttempted)
+    #expect((result["write_attempted"] as? NSNumber)?.intValue == 0)
     #expect(sliderWrites(fixture).isEmpty)
     #expect(fixture.currentPluginViewTitle == "편집기")
 }

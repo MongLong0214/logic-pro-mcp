@@ -910,6 +910,17 @@ extension AccessibilityChannel {
             extras["name_write_failure_stage"] = stage
             extras["target_position"] = target.position
             extras["write_attempted"] = false
+            if unproved {
+                switch defaultGetTransportState(runtime: runtime) {
+                case .success(let json):
+                    let shown = decodeJSONValue(TransportState.self, from: json)
+                    extras["playhead_position"] = shown?.positionReadback?.value ?? "unread"
+                    extras["transport_running"] = shown.map { $0.isPlaying || $0.isRecording }
+                case .error(let why), .notSent(let why):
+                    extras["playhead_position"] = "unread"
+                    extras["transport_error"] = HonestContract.stateCErrorCode(why) ?? String(why.prefix(160))
+                }
+            }
             return .error(HonestContract.encodeStateC(
                 error: unproved ? .readbackUnavailable : .axWriteFailed,
                 hint: unproved

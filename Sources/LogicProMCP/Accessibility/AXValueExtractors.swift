@@ -8,8 +8,9 @@ enum AXValueExtractors {
     /// Returns the AXValue as a Double, or nil if unavailable.
     static func extractSliderValue(_ element: AXUIElement, runtime: AXHelpers.Runtime = .production) -> Double? {
         guard let value = AXHelpers.getValue(element, runtime: runtime) else { return nil }
-        // AXSlider values can come as NSNumber or CFNumber
+        // A Boolean also bridges to NSNumber, but cannot establish a slider position.
         if let number = value as? NSNumber {
+            guard CFGetTypeID(number) != CFBooleanGetTypeID() else { return nil }
             return number.doubleValue
         }
         // Try string-based value and parse
@@ -129,6 +130,10 @@ enum AXValueExtractors {
         guard let value: AnyObject = AXHelpers.getAttribute(element, kAXSelectedAttribute, runtime: runtime) else {
             return nil
         }
+        return selectedState(value)
+    }
+
+    static func selectedState(_ value: AnyObject?) -> Bool? {
         guard let number = value as? NSNumber else { return nil }
         // Selection authorizes held-target navigation and restoration. A nonzero
         // number is not necessarily a Boolean selected state (for example 2 or
@@ -185,16 +190,7 @@ enum AXValueExtractors {
 
     /// Read a track header and extract its basic state.
     ///
-    /// WS3 AC2 (value-only honesty fix): `pan`/`automationMode` now
-    /// report the REAL track-header values instead of the fabricated
-    /// `0.0`/`.off`. The public `TrackState` fields remain unchanged —
-    /// they stay non-optional `Double`/`AutomationMode` with no
-    /// sentinel, no nullable, and no new enum case. Internal AX provenance is
-    /// excluded from Codable output. On a rare AX-read failure each reader
-    /// returns the SAME default the resource fabricated before this fix, so no
-    /// new unreadable representation is introduced (the resource's existing
-    /// `source`/`ax_occluded` fields already flag degraded reads). `level_db` is Logic's own text on
-    /// the header's fader and is absent when it does not read.
+    /// Keep absent controls distinct from observed centre, off and unselected.
     static func extractTrackState(
         from header: AXUIElement,
         index: Int,
@@ -221,14 +217,14 @@ enum AXValueExtractors {
         // #1040: a toggle that was not found, or whose value would not read, stays nil. These ended
         // in `?? false`, which published "off" for a control nobody had read; `extractTrackStackState`
         // below refuses the same move for the stack arrow.
-        let muted = extractTrackButtonState(from: header, prefix: AXLocalePolicy.trackMuteButton.canonical, runtime: runtime, observingExposure: observingExposure)
-        let soloed = extractTrackButtonState(from: header, prefix: AXLocalePolicy.trackSoloButton.canonical, runtime: runtime, observingExposure: observingExposure)
+        let muted = extractTrackButtonState(from: header, prefix: UIFlow.mute.canonical, runtime: runtime, observingExposure: observingExposure)
+        let soloed = extractTrackButtonState(from: header, prefix: UIFlow.solo.canonical, runtime: runtime, observingExposure: observingExposure)
         // The arm is read from the control the arm write verifies against (#1020), not by keyword.
         let armed = AXLogicProElements.trackArmControl(in: header, ax: runtime, observingExposure: observingExposure)
             .flatMap { extractButtonState($0, runtime: runtime) }
         // Input Monitoring is read the way Mute and Solo are, through its own label set (#1040), and
         // is unread (nil) on the same terms.
-        let inputMonitoring = extractTrackButtonState(from: header, prefix: AXLocalePolicy.trackInputMonitoringButton.canonical, runtime: runtime, observingExposure: observingExposure)
+        let inputMonitoring = extractTrackButtonState(from: header, prefix: UIFlow.monitor.canonical, runtime: runtime, observingExposure: observingExposure)
         let selected = extractSelectedState(header, runtime: runtime)
         let trackType: TrackType
         if readingTypeHelp {
@@ -245,6 +241,7 @@ enum AXValueExtractors {
         }
         let stack = extractTrackStackState(from: header, runtime: runtime, observingChildren: observingStackChildren)
 
+        let pan = trackHeaderPanIfReadable(from: header, runtime: runtime, observingExposure: observingExposure)
         return TrackState(
             id: index,
             name: extractedName.name,
@@ -255,9 +252,10 @@ enum AXValueExtractors {
             isInputMonitoring: inputMonitoring,
             isSelected: selected ?? false,
             selectionReadback: selected,
+            selectionUnread: selected == nil,
             levelDB: trackHeaderLevelDB(from: header, runtime: runtime, observingExposure: observingExposure),
-            pan: extractTrackHeaderPan(from: header, runtime: runtime, observingExposure: observingExposure),
-            automationMode: extractTrackAutomationMode(from: header, runtime: runtime, observingExposure: observingExposure),
+            pan: pan ?? 0, panObserved: pan != nil,
+            automationMode: extractTrackAutomationModeIfReadable(from: header, runtime: runtime, observingExposure: observingExposure),
             color: extractTrackColor(from: header, runtime: runtime),
             liveIdentityBacked: extractedName.liveIdentityBacked,
             isStackHeader: stack.isStackHeader,
@@ -346,18 +344,6 @@ enum AXValueExtractors {
     ) -> String? {
         AXLogicProElements.findVolumeFader(in: header, runtime: runtime, observingExposure: observingExposure)
             .flatMap { levelDB(of: $0, runtime: runtime) }
-    }
-
-    /// Real track-header pan as the public -1.0...1.0 contract (WS3 AC2). Uses
-    /// the same `panValue` mapping as the write path.
-    /// Returns `0.0` (center — the pre-fix fabricated default) when the pan
-    /// slider, its range, or its value is unreadable.
-    private static func extractTrackHeaderPan(
-        from header: AXUIElement,
-        runtime: AXHelpers.Runtime,
-        observingExposure: AXTrackBinding.Exposure?
-    ) -> Double {
-        trackHeaderPanIfReadable(from: header, runtime: runtime, observingExposure: observingExposure) ?? 0.0
     }
 
     /// The header pan, or nil when the slider, its range or its value does not read (#1687).
@@ -550,6 +536,7 @@ enum AXValueExtractors {
             if AXLocalePolicy.tempoFieldLabel.containsAny(in: descLower) {
                 if let tempo = Double(value.replacingOccurrences(of: " BPM", with: "")) {
                     state.tempo = tempo
+                    state.observedTempo = tempo
                 }
             } else if AXLocalePolicy.playheadPositionFieldLabel.containsAny(in: descLower)
                 || value.contains(".") && !valueLooksLikeAClockTime(value) {
@@ -612,6 +599,7 @@ enum AXValueExtractors {
             let desc = (AXHelpers.getDescription(slider, runtime: runtime) ?? "").lowercased()
             if AXLocalePolicy.tempoSliderContainsLabel.containsAny(in: desc), let tempo = extractSliderValue(slider, runtime: runtime) {
                 state.tempo = tempo
+                state.observedTempo = tempo
             }
         }
         for slider in positionSliders {
@@ -795,9 +783,9 @@ enum AXValueExtractors {
         observingExposure: AXTrackBinding.Exposure? = nil
     ) -> Bool? {
         let localizedKeywords: [String: AXLocalePolicy.LabelSet] = [
-            AXLocalePolicy.trackMuteButton.canonical: AXLocalePolicy.trackMuteButton,
-            AXLocalePolicy.trackSoloButton.canonical: AXLocalePolicy.trackSoloButton,
-            AXLocalePolicy.trackInputMonitoringButton.canonical: AXLocalePolicy.trackInputMonitoringButton,
+            UIFlow.mute.canonical: UIFlow.mute,
+            UIFlow.solo.canonical: UIFlow.solo,
+            UIFlow.monitor.canonical: UIFlow.monitor,
         ]
         let labels = localizedKeywords[prefix]
         var checkboxes: [AXUIElement] = []

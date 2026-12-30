@@ -28,7 +28,7 @@ private actor RuntimePlanRecorder {
         },
         startPoller: { await recorder.record("startPoller") },
         registerHandlers: { await recorder.record("registerHandlers") },
-        serve: { await recorder.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") },
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") },
@@ -64,7 +64,7 @@ private actor RuntimePlanRecorder {
         },
         startPoller: { await recorder.record("startPoller") },
         registerHandlers: { await recorder.record("registerHandlers") },
-        serve: { await recorder.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") },
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") },
@@ -102,7 +102,7 @@ private actor RuntimePlanRecorder {
         },
         startPoller: { await recorder.record("startPoller") },
         registerHandlers: { await recorder.record("registerHandlers") },
-        serve: {
+        serve: { ready in _ = await ready.wait(timeout: 5)
             await recorder.record("serve")
             throw RuntimePlanTestError.boom
         },
@@ -146,7 +146,7 @@ private actor RuntimePlanRecorder {
         },
         startPoller: { await recorder.record("startPoller") },
         registerHandlers: { await recorder.record("registerHandlers") },
-        serve: { await recorder.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") },
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") },
@@ -174,7 +174,7 @@ private actor RuntimePlanRecorder {
         },
         startPoller: { await recorder.record("startPoller") },
         registerHandlers: { await recorder.record("registerHandlers") },
-        serve: { await recorder.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await recorder.record("serve") },
         stopPoller: { await recorder.record("stopPoller") },
         stopChannels: { await recorder.record("stopChannels") },
         stopPorts: { await recorder.record("stopPorts") },
@@ -196,4 +196,33 @@ private actor RuntimePlanRecorder {
         "stopChannels",
         "stopPorts",
     ])
+}
+
+@Test func simultaneousDemandsStartExactlyOnce() async {
+    let recorder = RuntimePlanRecorder()
+    let ready = StartupReadiness()
+    ready.arm {
+        await recorder.record("started")
+        ready.markReady()
+    }
+    await withTaskGroup(of: StartupReadiness.State.self) { group in
+        for _ in 0..<32 { group.addTask { await ready.wait(timeout: 5) } }
+        for await result in group { #expect(result == .ready) }
+    }
+    #expect(await recorder.snapshot() == ["started"])
+}
+
+@Test func idleServeReturnsWithoutMaintenanceOrStops() async throws {
+    let recorder = RuntimePlanRecorder()
+    let server = LogicProServer(runtimeOverrides: .init(
+        cleanupStartupArtifacts: { Issue.record("idle maintenance") },
+        startPorts: { await recorder.record("ports") },
+        registerHandlers: { await recorder.record("handlers") },
+        serve: { _ in await recorder.record("serve") },
+        stopPoller: { await recorder.record("stopPoller") },
+        stopChannels: { await recorder.record("stopChannels") },
+        stopPorts: { await recorder.record("stopPorts") }
+    ))
+    try await server.start()
+    #expect(await recorder.snapshot() == ["handlers", "serve"])
 }

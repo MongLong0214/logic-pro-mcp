@@ -42,10 +42,6 @@ enum OfflineVersionGate {
         return info["CFBundleShortVersionString"] as? String
     }
 
-    static func major(_ version: String) -> Int? {
-        version.split(separator: ".").first.flatMap { Int($0) }
-    }
-
     /// `installed` is the installed Logic's version; pass `checkInstalled: false` only when no
     /// Logic is involved (a read).
     static func check(fileFormat: Int, installed: String?, checkInstalled: Bool) -> Verdict {
@@ -56,8 +52,8 @@ enum OfflineVersionGate {
             guard let installed else {
                 return verdict("no Logic Pro is installed where the editor looks; an offline edit is proven only by Logic re-opening and saving it")
             }
-            guard major(installed) == measuredMajor else {
-                return verdict("the installed Logic Pro is \(installed); offline edits are measured on Logic \(measuredMajor) only")
+            guard LogicProSupport.major(installed) == measuredMajor else {
+                return verdict("the installed Logic Pro is \(installed); writing format \(fileFormat) on an unmeasured host could damage the project. Offline edits require Logic \(measuredMajor) and a measured file format")
             }
         }
         if LogicProjectData.supportedFileFormats.contains(fileFormat) { return verdict(nil) }
@@ -96,7 +92,7 @@ extension OfflineProjectEditor {
             json["organize"] = OfflineOrganize.notRun(plan)
             return Outcome(success: outcome.success, json: json)
         }
-        let read = OfflineOrganize.readback(plan, path: path)
+        let read = OfflineOrganize.readback(plan, path: path, verified: outcome.success)
         var json = outcome.json
         json["organize"] = read.json
         if outcome.success, !read.matches {

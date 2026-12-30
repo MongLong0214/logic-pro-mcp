@@ -277,8 +277,7 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
         case unavailable(String)
     }
 
-    /// All channel creators in one process share one lifetime claim. A denied
-    /// process never retries into a partial group when another owner exits.
+    /// All channel creators share one lifetime claim. Only a successful claim persists.
     /// The separate creation lease still protects each census/create sequence.
     final class ProcessGroup: @unchecked Sendable {
         private let stateLock = NSLock()
@@ -295,8 +294,8 @@ final class VirtualMIDIEndpointOwnershipLock: @unchecked Sendable {
 
         func acquire() -> Acquisition {
             stateLock.lock()
-            if group == nil { group = acquireGroup() }
-            let decision = group!
+            let decision = group ?? acquireGroup()
+            if case .acquired = decision { group = decision }
             stateLock.unlock()
             switch decision {
             case .held: return .held

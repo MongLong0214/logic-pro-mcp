@@ -52,16 +52,22 @@ func transportCycleEvidenceIsObservedRatherThanTheFalseDefault(shape: String) as
     let envelope = try #require(sharedJSONObject(text))
     let data = try #require(envelope["data"] as? [String: Any])
     let state = try #require(data["state"] as? [String: Any])
-    let legacy = try #require(state["isCycleEnabled"] as? Bool)
-    if shape == "on" { #expect(legacy) } else { #expect(!legacy) }
     if shape == "off" || shape == "on" {
+        let legacy = try #require(state["isCycleEnabled"] as? Bool)
+        do {
+            let held = legacy == (shape == "on")
+            #expect(held)
+        }
         let observed = try #require(state["observedCycleEnabled"] as? Bool)
         if shape == "on" { #expect(observed) } else { #expect(!observed) }
-    } else { #expect(!state.keys.contains("observedCycleEnabled")) }
+    } else {
+        #expect(state["isCycleEnabled"] == nil)
+        #expect(state["observedCycleEnabled"] == nil)
+    }
 }
 
 @Test(arguments: ["slow", "unreadable", "missing"])
-func transportResourceCarriesActualTempoWithoutReplacingTheLegacyDefault(shape: String) async throws {
+func transportResourceCarriesActualTempoOnlyWhenRead(shape: String) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(25_570)
     let window = builder.element(25_571)
@@ -94,14 +100,14 @@ func transportResourceCarriesActualTempoWithoutReplacingTheLegacyDefault(shape: 
     let envelope = try #require(sharedJSONObject(text))
     let data = try #require(envelope["data"] as? [String: Any])
     let state = try #require(data["state"] as? [String: Any])
-    #expect(state["tempo"] as? Double == (shape == "slow" ? 20 : 120),
-        "preserve actual tempo where read and the legacy default where it was not read")
+    if shape == "slow" { #expect(state["tempo"] as? Double == 20) }
+    else { #expect(state["tempo"] == nil) }
     if shape == "slow" { #expect(envelope["observed_tempo"] as? Double == 20) }
     else { #expect(!envelope.keys.contains("observed_tempo")) }
 }
 
 @Test(arguments: ["off", "on", "missing", "unreadable", "text", "nonbinary", "fractional", "nonfinite",
-                  "duplicate", "wrong_role", "wrong_owner", "false_friend", "customization_popover"])
+                  "duplicate", "wrong_role", "wrong_owner", "false_friend", "customization_popover", "own_group", "shared_group"])
 func autopunchResourceRequiresOneObservedOwnBinaryCheckbox(shape: String) async throws {
     let builder = FakeAXRuntimeBuilder()
     let app = builder.element(25_610), window = builder.element(25_611), bar = builder.element(25_612)
@@ -121,6 +127,13 @@ func autopunchResourceRequiresOneObservedOwnBinaryCheckbox(shape: String) async 
         builder.setAttribute(popover, kAXRoleAttribute as String, "AXPopover")
         builder.setChildren(popover, [autopunch])
         builder.setChildren(bar, [play, record, popover])
+    }
+    if shape.hasSuffix("_group") {
+        // Logic 13.0.1 (12-29): every control of the bar stands in a group of its own.
+        let group = builder.element(25_619)
+        builder.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
+        builder.setChildren(group, [autopunch] + (shape == "shared_group" ? [duplicate] : []))
+        builder.setChildren(bar, [play, record, group])
     }
     // Independent own-control spelling from Logic's existing transport-button row;
     // these injected cases do not establish native visibility or locale qualification.
@@ -151,7 +164,7 @@ func autopunchResourceRequiresOneObservedOwnBinaryCheckbox(shape: String) async 
     let playing = try #require(state["isPlaying"] as? Bool), recording = try #require(state["isRecording"] as? Bool)
     #expect(!playing)
     #expect(!recording)
-    if shape == "off" || shape == "on" {
+    if ["off", "on", "own_group"].contains(shape) {
         let observed = try #require(state["isAutopunchEnabled"] as? Bool)
         if shape == "on" { #expect(observed) } else { #expect(!observed) }
     } else { #expect(!state.keys.contains("isAutopunchEnabled")) }

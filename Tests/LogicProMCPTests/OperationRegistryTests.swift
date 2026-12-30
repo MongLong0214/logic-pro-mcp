@@ -3,6 +3,11 @@ import Testing
 
 @Suite("Operation registry", .serialized)
 struct OperationRegistryTests {
+    @Test func organizeCanInspect() throws {
+        let spec = try #require(OperationRegistry.spec(tool: "logic_project", command: "organize_plan"))
+        #expect(spec.allowedParams.contains("capture_current"))
+    }
+
     private static let commands: [(OperationID, String)] = [
         (.transportPlay, "play"),
         (.transportStop, "stop"),
@@ -710,6 +715,7 @@ struct OperationRegistryTests {
         ("edit.select_all", "select_all", .defaultInstall, .none),
         ("edit.split", "split", .defaultInstall, .none),
         ("edit.join", "join", .defaultInstall, .none),
+        ("edit.region_tempo", "region_tempo", .defaultInstall, .readbackRequired),
         ("edit.quantize", "quantize", .defaultInstall, .none),
         ("edit.bounce_in_place", "bounce_in_place", .defaultInstall, .none),
         ("edit.normalize", "normalize", .defaultInstall, .none),
@@ -817,6 +823,8 @@ struct OperationRegistryTests {
         ("project.inspect_session", "inspect_session", .readOnly, .medium, .none),
         ("project.cleanup_apply", "cleanup_apply", .mutating, .medium, .readbackRequired),
         ("project.offline_read", "offline_read", .readOnly, .short, .none),
+        ("project.tempo_mode", "tempo_mode", .mutating, .long, .readbackRequired),
+        ("project.set_tempo_event", "set_tempo_event", .mutating, .long, .readbackRequired),
         ("project.offline_edit", "offline_edit", .mutating, .long, .readbackRequired),
     ]
 
@@ -828,6 +836,8 @@ struct OperationRegistryTests {
         ("logic_project", "save", .l1),
         ("logic_project", "launch", .l1),
         ("logic_project", "cleanup_apply", .l1),
+        ("logic_project", "tempo_mode", .l1),
+        ("logic_project", "set_tempo_event", .l1),
         ("logic_project", "offline_edit", .l1),
         ("logic_project", "apply_session_repair", .l1),
         ("logic_project", "open", .l2),
@@ -838,6 +848,7 @@ struct OperationRegistryTests {
         ("logic_mixer", "remove_plugin", .l2),
         ("logic_mixer", "remove_aux_bus_verified", .l2),
         ("logic_system", "clear_traces", .l2),
+        ("logic_tracks", "set_color_verified", .l2),
         ("logic_tracks", "sort_verified", .l2),
         ("logic_plugins", "apply_parameters_verified", .l2),
         ("logic_project", "close", .l3),
@@ -895,6 +906,8 @@ struct OperationRegistryTests {
             .map(\.command))
         #expect(expected == Set([
             "new", "open", "save", "save_as", "close", "bounce", "launch", "quit",
+            "tempo_mode",
+            "set_tempo_event",
             "export_run", "export_resume", "cleanup_apply", "apply_session_repair", "offline_edit",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
@@ -908,7 +921,8 @@ struct OperationRegistryTests {
     func projectDeadlineParity() {
         #expect(Self.projectCommands.filter { $0.deadline == .short }.count == 8)
         #expect(Self.projectCommands.filter { $0.deadline == .medium }.count == 7)
-        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 6)
+        #expect(Self.projectCommands.contains { $0.command == "tempo_mode" && $0.deadline == .long })
+        #expect(Self.projectCommands.filter { $0.deadline == .long }.count == 8)
         #expect(Self.projectCommands.filter { $0.deadline == .saga }.map(\.command) == ["apply_session_repair"])
 
         for entry in Self.projectCommands {
@@ -1041,12 +1055,18 @@ struct OperationRegistryTests {
                     String($0.drop(while: { $0 == " " }))
                 }
             )
-            let registered = Set(
-                OperationRegistry.specs.filter { $0.tool == toolID }.map(\.command)
-            )
+            // #1697 keeps unsupported wire names discoverable in a separate legacy notice.
+            // Only a registered unsupported command can be accounted for by that notice.
+            let specs = OperationRegistry.specs.filter { $0.tool == toolID }
+            let registered = Set(specs.map(\.command))
+            let legacy = Set(specs.filter {
+                $0.availability == .unsupported && text.contains("Legacy \($0.command) is unsupported")
+            }.map(\.command))
+            #expect(listed.isDisjoint(with: legacy), "\(toolID.rawValue) advertises a legacy command")
+            let described = listed.union(legacy)
             #expect(
-                listed == registered,
-                "\(toolID.rawValue) description drift — described-only: \(listed.subtracting(registered).sorted()); registry-only: \(registered.subtracting(listed).sorted())"
+                described == registered,
+                "\(toolID.rawValue) description drift — described-only: \(described.subtracting(registered).sorted()); registry-only: \(registered.subtracting(described).sorted())"
             )
         }
     }
@@ -1097,6 +1117,8 @@ struct OperationRegistryTests {
         ("midi.export_track_midi", "export_track_midi", .mutating, .long, .readbackRequired),
         ("midi.read_track_notes", "read_track_notes", .mutating, .long, .readbackRequired),
         ("midi.read_selected_region_events", "read_selected_region_events", .readOnly, .medium, .none),
+        ("midi.read_region_events", "read_region_events", .readOnly, .medium, .none),
+        ("midi.transform_region", "transform_region", .mutating, .long, .readbackRequired),
         ("midi.list_ports", "list_ports", .readOnly, .short, .none),
         ("midi.create_virtual_port", "create_virtual_port", .mutating, .short, .none),
         ("midi.step_input", "step_input", .mutating, .short, .none),
@@ -1168,6 +1190,7 @@ struct OperationRegistryTests {
             "send_aftertouch", "send_sysex", "play_sequence", "import_file", "create_virtual_port",
             "step_input", "mmc_play", "mmc_stop", "mmc_record", "mmc_locate",
             "export_track_midi", "read_track_notes",
+            "transform_region",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
         #expect(!expected.contains("list_ports"))
@@ -1180,8 +1203,8 @@ struct OperationRegistryTests {
     @Test("MIDI deadlines preserve registry short medium and long tiers")
     func midiDeadlineParity() {
         #expect(Self.midiCommands.filter { $0.deadline == .short }.count == 12)
-        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["send_note", "send_chord", "play_sequence", "read_selected_region_events"])
-        #expect(Self.midiCommands.filter { $0.deadline == .long }.map(\.command) == ["import_file", "export_track_midi", "read_track_notes"])
+        #expect(Self.midiCommands.filter { $0.deadline == .medium }.map(\.command) == ["send_note", "send_chord", "play_sequence", "read_selected_region_events", "read_region_events"])
+        #expect(Self.midiCommands.filter { $0.deadline == .long }.map(\.command) == ["import_file", "export_track_midi", "read_track_notes", "transform_region"])
 
         for entry in Self.midiCommands {
             #expect(OperationRegistry.deadlineSeconds(tool: "logic_midi", command: entry.command)
@@ -1221,6 +1244,7 @@ struct OperationRegistryTests {
         deadline: DeadlineClass,
         verification: VerificationPolicy
     )] = [
+        ("tracks.set_color_verified", "set_color_verified", .mutating, .medium, .readbackRequired),
         ("tracks.select", "select", .mutating, .short, .readbackRequired),
         ("tracks.create_audio", "create_audio", .mutating, .short, .readbackRequired),
         ("tracks.create_instrument", "create_instrument", .mutating, .short, .readbackRequired),
@@ -1271,7 +1295,7 @@ struct OperationRegistryTests {
         let tool = try #require(ToolID(rawValue: "logic_tracks"))
         let targetBearingCommands: Set<String> = [
             "select", "delete", "duplicate", "rename", "mute", "solo", "arm", "arm_only",
-            "set_automation", "set_instrument", "set_input_monitoring",
+            "set_color_verified", "set_automation", "set_instrument", "set_input_monitoring",
         ]
 
         for entry in Self.trackCommands {
@@ -1281,7 +1305,7 @@ struct OperationRegistryTests {
             #expect(spec.tool == tool)
             #expect(spec.command == entry.command)
             #expect(spec.mutability == entry.mutability)
-            let expectedConfirmation: ConfirmationPolicy = entry.command == "sort_verified" ? .l2 : .none
+            let expectedConfirmation: ConfirmationPolicy = ["set_color_verified", "sort_verified"].contains(entry.command) ? .l2 : .none
             #expect(spec.confirmation == expectedConfirmation)
             #expect(spec.target == (targetBearingCommands.contains(entry.command) ? .acceptsStableTarget : .none))
             #expect(spec.verification == entry.verification)
@@ -1310,7 +1334,7 @@ struct OperationRegistryTests {
         #expect(expected == Set([
             "select", "create_audio", "create_instrument", "create_drummer", "create_external_midi",
             "delete", "duplicate", "rename", "mute", "solo", "arm", "arm_only", "record_sequence", "sort_verified",
-            "stack", "set_automation", "set_instrument", "set_input_monitoring",
+            "set_color_verified", "stack", "set_automation", "set_instrument", "set_input_monitoring",
         ]))
         #expect(OperationRegistry.mutatingCommands(tool: tool) == expected)
         for command in ["list_library", "scan_library", "resolve_path", "scan_plugin_presets"] {
@@ -1325,7 +1349,7 @@ struct OperationRegistryTests {
     @Test("tracks deadlines preserve short medium long and read-only long tiers")
     func tracksDeadlineParity() {
         #expect(Self.trackCommands.filter { $0.deadline == .short }.count == 15)
-        #expect(Self.trackCommands.filter { $0.deadline == .medium }.map(\.command) == ["sort_verified", "stack", "set_instrument"])
+        #expect(Self.trackCommands.filter { $0.deadline == .medium }.map(\.command) == ["set_color_verified", "sort_verified", "stack", "set_instrument"])
         #expect(Set(Self.trackCommands.filter { $0.deadline == .long }.map(\.command)) == Set([
             "record_sequence", "list_library", "scan_library", "scan_plugin_presets",
         ]))

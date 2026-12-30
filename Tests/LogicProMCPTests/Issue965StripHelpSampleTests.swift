@@ -5,6 +5,46 @@ import Testing
 
 @Suite("#965 one native Help sample per strip extraction", .serialized)
 struct Issue965StripHelpSampleTests {
+    @Test func routingMetadataIsBatchedOncePerElementAndFreshOnNextRead() throws {
+        final class Calls: @unchecked Sendable { var outputs = 0, helpBatched = false }
+        let builder = FakeAXRuntimeBuilder(), calls = Calls()
+        let strip = builder.element(1_967_920), output = builder.element(1_967_921)
+        builder.setRole(strip, kAXLayoutItemRole as String)
+        builder.setButton(output, description: "Stereo Output", help: "Output slot", x: 0, y: 0, width: 60, height: 20)
+        builder.setChildren(strip, [output])
+        let base = builder.makeAXRuntime()
+        let ax = AXHelpers.Runtime(axApp: base.axApp, attributeValue: base.attributeValue,
+            setAttributeValue: base.setAttributeValue, children: base.children,
+            performAction: base.performAction, childCount: base.childCount,
+            childrenResult: base.childrenResult, attributeValueResult: base.attributeValueResult,
+            attributeValuesResult: { element, keys in
+                if keys.contains(kAXHelpAttribute as String) { calls.helpBatched = true }
+                if CFEqual(element, output), keys.contains(kAXDescriptionAttribute as String) {
+                    calls.outputs += 1
+                    if calls.outputs == 3 { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+                }
+                return .success(keys.map { key -> AnyObject in
+                    if key == kAXChildrenAttribute as String { return base.children(element) as CFArray }
+                    return base.attributeValue(element, key) ?? NSNull()
+                })
+            })
+        try OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true)) {
+            for (index, label) in ["Stereo Output", "Bus 7", "Bus 8"].enumerated() {
+                builder.setAttribute(output, kAXDescriptionAttribute as String, label)
+                let rows = try #require(AccessibilityChannel.readChannelStrips(from: [strip],
+                    runtime: .init(logicProPID: { 4242 }, ax: ax), readingScalarHelp: false,
+                    batchingRouting: true, stoppingWhen: { false }))
+                if index == 2 {
+                    #expect(rows.first?.outputObservation?.state == .unreadable)
+                } else {
+                    #expect(rows.first?.output == label)
+                }
+            }
+        }
+        #expect(calls.outputs == 3)
+        #expect(!calls.helpBatched)
+    }
+
     @Test("positive insert-control metadata avoids only redundant Help and remains fresh",
           arguments: ["legacy", "noted", "help_only", "unmatched", "cutoff", "fresh"])
     func positiveInsertControlMetadataDoesNotNeedHelp(mode: String) throws {

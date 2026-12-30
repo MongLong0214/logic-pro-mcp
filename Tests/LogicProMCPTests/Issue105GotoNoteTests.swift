@@ -113,7 +113,8 @@ struct Issue105GotoNoteTests {
     }
 
     @Test(arguments: [("logic_transport", "goto_position"), ("logic_navigate", "goto_bar"),
-                      ("logic_navigate", "goto_marker"), ("logic_midi", "mmc_locate")])
+                      ("logic_navigate", "goto_marker"), ("logic_midi", "mmc_locate"),
+                      ("logic_project", "bounce")])
     func callerCancellationReachesDetachedSeek(tool: String, command: String) async {
         let result = await Task {
             withUnsafeCurrentTask { $0?.cancel() }
@@ -184,6 +185,10 @@ struct Issue105GotoNoteTests {
         func healthCheck() async -> ChannelHealth { .healthy(detail: "stub") }
         func execute(operation: String, params: [String: String]) async -> ChannelResult {
             switch operation {
+            case "nav.open_marker_list":
+                return .success(HonestContract.encodeStateA(extras: ["already_open": true]))
+            case "nav.get_markers":
+                return .success(sharedMarkersJSON([MarkerState(id: 0, name: "Verse", position: "9.1.1.1")]))
             case "transport.goto_position":
                 gotoExecutions += 1
                 return gotoResult
@@ -199,6 +204,7 @@ struct Issue105GotoNoteTests {
             }
         }
 
+        func readCount() -> Int { readbackIndex }
         func gotoExecutionCount() -> Int { gotoExecutions }
     }
 
@@ -594,8 +600,8 @@ struct Issue105GotoNoteTests {
         #expect(try #require(envelope["observed_before"] as? String) == "4.1.1.1")
     }
 
-    @Test("a coincident complete pre/post reading is not a write-effect verification")
-    func coincidentPreAndPostReadbacksCannotVerifyWriteEffect() async throws {
+    @Test("a matching post-read alone cannot prove a move", arguments: [true, false])
+    func coincidentPreAndPostReadbacksCannotVerifyWriteEffect(hasBaseline: Bool) async throws {
         // Exercise the finalization property below the explicit dispatcher no-op.  A caller may
         // reach finalization after issuing a write even when both authoritative readings happen to
         // equal the request; that coincidence does not establish that this call moved anything.
@@ -615,7 +621,7 @@ struct Issue105GotoNoteTests {
         let result = await TransportDispatcher.finalizeGotoPositionResult(
             .success(ordinaryDialogEnvelope),
             requestedPosition: "5.1.1.1",
-            beforeTransport: Self.transportState("5.1.1.1"),
+            beforeTransport: hasBaseline ? Self.transportState("5.1.1.1") : nil,
             router: router,
             cache: StateCache()
         )
@@ -627,48 +633,63 @@ struct Issue105GotoNoteTests {
             == "observed_effect_unavailable")
     }
 
-    @Test("a matching post-read without a readable pre-write read never reaches State A")
-    func missingPreWriteReadbackWithholdsEffectVerification() async throws {
-        // Mutation this rejects: restore State A's old post-read equality condition. The post read
-        // reaches 5.1.1.1, but the pre-write transport read failed, so the matching value could
-        // have predated this invocation. The fixture's two distinct state replies prove the
-        // pre-read did not silently become an answer of absence.
-        let establishedTargetEnvelope = HonestContract.encodeStateB(
-            reason: .readbackUnavailable,
-            extras: [
-                "operation": "transport.goto_position",
-                "method": "dialog",
-                "requested": "5.1.1.1",
-                "dialog_input_attempted": true,
-                "write_attempted": true,
-                "safe_to_retry": false,
-            ]
-        )
-        let channel = StubTransportChannel(
-            gotoResult: .success(establishedTargetEnvelope),
-            readbackPosition: "",
-            readbackResults: [
-                .error("pre-write transport read failed"),
-                Self.encodedTransportState("5.1.1.1"),
-            ]
-        )
+    private func seek(_ command: String, channel: StubTransportChannel) async -> CallTool.Result {
         let router = ChannelRouter()
         await router.register(channel)
-        let result = await TransportDispatcher.handle(
-            command: "goto_position",
-            params: ["position": .string("5.1.1.1")],
-            router: router,
-            cache: StateCache()
-        )
+        if command == "goto_position" {
+            return await TransportDispatcher.handle(
+                command: command, params: ["bar": .int(9)], router: router, cache: StateCache())
+        } else {
+            return await NavigateDispatcher.handle(
+                command: command, params: command == "goto_bar" ? ["bar": .int(9)] : ["index": .int(0)],
+                router: router, cache: StateCache())
+        }
+    }
 
-        let envelope = try #require(obj(result))
-        #expect(try #require(envelope["state"] as? String) == "B")
-        #expect(!(try #require(envelope["verified"] as? Bool)))
-        #expect(try #require(envelope["verification_withheld"] as? String)
-            == "observed_effect_unavailable")
-        #expect(try #require(envelope["observed"] as? String) == "5.1.1.1")
-        #expect(envelope["post_write_readback"] == nil, "the post-write read worked; only the pre-write read failed")
-        #expect(await channel.gotoExecutionCount() == 1, "the failed pre-read must not retire the operation")
+    @Test func retryFindsTargetBeforeAnyWrite() async throws {
+        let channel = StubTransportChannel(
+            gotoResult: .error("already there"), readbackPosition: "",
+            readbackResults: [.success("undecodable"), Self.encodedTransportState("9.1.1.1")]
+        )
+        let result = await seek("goto_bar", channel: channel)
+        let body = try #require(obj(result))
+        #expect(body["state"] as? String == "A")
+        #expect(try #require(body["unchanged"] as? Bool))
+        #expect(await channel.readCount() == 2)
+        #expect(await channel.gotoExecutionCount() == 0)
+    }
+
+    @Test(arguments: ["goto_position", "goto_bar", "goto_marker"])
+    func seekRetriesOnlyTheUnreadableBaseline(command: String) async throws {
+        let channel = StubTransportChannel(
+            gotoResult: notedDialogStateB(bar: 9), readbackPosition: "",
+            readbackResults: [.error("unavailable"), .success(seekBaselineJSON()), .success(seekBaselineJSON("9.1"))]
+        )
+        let result = await seek(command, channel: channel)
+        let body = try #require(obj(result))
+        #expect(body["state"] as? String == "A")
+        #expect(body["observed_before"] as? String == "7.1")
+        #expect(body["observed_before_position_components"] as? [String] == ["bar", "beat"])
+        #expect(body["observed"] as? String == "9.1")
+        #expect(await channel.readCount() == 3)
+        #expect(await channel.gotoExecutionCount() == 1)
+    }
+
+    @Test(arguments: ["goto_position", "goto_bar", "goto_marker"])
+    func seekRefusesBeforeWritingWhenTransportStaysUnreadable(command: String) async throws {
+        let channel = StubTransportChannel(
+            gotoResult: notedDialogStateB(bar: 9), readbackPosition: "",
+            readbackResults: [.error("unavailable"), .success("undecodable")]
+        )
+        let result = await seek(command, channel: channel)
+        let body = try #require(obj(result))
+        #expect(try #require(result.isError))
+        #expect(body["state"] as? String == "C")
+        #expect(body["error"] as? String == "readback_unavailable")
+        #expect(body["pre_write_readback"] as? String == "transport_unavailable")
+        #expect(!(try #require(body["write_attempted"] as? Bool)))
+        #expect(await channel.readCount() == 2)
+        #expect(await channel.gotoExecutionCount() == 0)
     }
 
     @Test("a failed post-write read says so, apart from a failed pre-write read")

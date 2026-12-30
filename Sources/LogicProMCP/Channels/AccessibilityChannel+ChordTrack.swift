@@ -16,8 +16,8 @@ import Foundation
 /// - In the popover the root and bass buttons (`<label>, <note>`) open a native AXMenu on AXPress, and
 ///   AXPress on a menu item picks it. The root menu is C, C♯, D♭, D, D♯, E♭, E, F, F♯, G♭, G, G♯, A♭, A,
 ///   A♯, B♭, B, No Chord; the bass menu is None followed by the same 17 notes. French and other locales
-///   spell notes differently (Apple's ChordsKit rows), so items are chosen by that measured position and
-///   the menu is recognised by its No Chord / None item.
+///   spell notes differently (Apple's ChordsKit rows). Check the localized note at the measured
+///   position as well as the menu's No Chord / None item.
 /// - The chord-type and extension toggles answer AXPress with success and do nothing; a mouse click at
 ///   the toggle's centre works. Their descriptions carry a trailing space. Escape closes the popover and
 ///   the edit persists.
@@ -162,8 +162,8 @@ extension AccessibilityChannel {
         func hasUnit(_ unit: AXLocalePolicy.NumberedLabel, at index: Int) -> Bool {
             unit.matches(help, at: numbers[index].range.lowerBound)
         }
-        // A bar-only start may be followed by the group's end bar. Any other
-        // unrecognised second field leaves the start unproved, even on beat 1.
+        // A number without its position unit cannot identify an occupied beat.
+        guard hasUnit(AXLocalePolicy.chordBar, at: 0) else { return nil }
         if numbers.count == 1 || hasUnit(AXLocalePolicy.chordBar, at: 1) {
             return ChordStart(bar: bar, beat: 1)
         }
@@ -171,7 +171,8 @@ extension AccessibilityChannel {
         var remainder: [String] = []
         for (index, unit) in [(2, AXLocalePolicy.chordDivision), (3, AXLocalePolicy.chordTick)] {
             guard index < numbers.count, !hasUnit(AXLocalePolicy.chordBar, at: index) else { break }
-            if hasUnit(unit, at: index) { remainder.append(String(numbers[index].output)) }
+            guard hasUnit(unit, at: index) else { return nil }
+            remainder.append(String(numbers[index].output))
         }
         return ChordStart(bar: bar, beat: beat, remainder: remainder.joined(separator: "."))
     }
@@ -352,6 +353,7 @@ extension AccessibilityChannel {
                                          sleep: @Sendable (UInt64) async -> Void) async -> (wasShown: Bool, lane: AXUIElement)? {
         guard owner.held(runtime), let lanes = chordLanes(runtime: runtime), owner.held(runtime), lanes.count <= 1 else { return nil }
         if let lane = lanes.first { return (true, lane) }
+        guard OperationTraceContext.canPrepareMenu else { return nil }
         // The item belongs to the Tracks window and stays disabled while another window is Logic's main
         // one, such as the Marker List.
         if let app = AXLogicProElements.appRoot(runtime: runtime),
@@ -361,7 +363,8 @@ extension AccessibilityChannel {
             _ = AXHelpers.performAction(owner.element, kAXRaiseAction, runtime: runtime.ax)
             await sleep(100_000_000)
         }
-        guard !Task.isCancelled, let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) else { return nil }
+        guard !Task.isCancelled, let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime),
+              OperationTraceContext.canPrepareMenu else { return nil }
         attempted = true
         Press.once(item, runtime: runtime.ax) // the lane decides (#1991)
         for look in 0..<24 {
@@ -371,7 +374,7 @@ extension AccessibilityChannel {
             // A press on an item that is still disabled only refreshes its menu, and Logic then replaces
             // the item and its title (LB-149). The lane reads as absent, so a press on the new item shows it.
             if [1, 3, 5].contains(look), !Task.isCancelled, chordLanes(runtime: runtime)?.isEmpty == true,
-               let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime) {
+               let item = chordTrackMenuItem(runtime: runtime), owner.held(runtime), OperationTraceContext.canPrepareMenu {
                 Press.once(item, runtime: runtime.ax)
             }
         }
@@ -445,6 +448,10 @@ extension AccessibilityChannel {
         return CGRect(origin: p, size: s)
     }
 
+    static func unverifiedEdit1588(reason: HonestContract.UncertainReason, extras: [String: Any]) -> String {
+        HonestContract.encodeStateB(reason: reason, extras: extras.merging(["success": false]) { _, new in new })
+    }
+
     // MARK: read
 
     static func defaultReadChords(runtime: AXLogicProElements.Runtime = .production,
@@ -460,7 +467,7 @@ extension AccessibilityChannel {
             if attempted {
                 let restored = await restoreChordTrack(owner: owner, wasShown: false, runtime: runtime, sleep: sleep)
                 details["chord_track_restored"] = restored
-                if !restored { return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: details)) }
+                if !restored { return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: details)) }
             }
             return .error(HonestContract.encodeStateC(error: .elementNotFound,
                 hint: "The Chord Track could not be shown.", extras: details))
@@ -481,7 +488,7 @@ extension AccessibilityChannel {
             "chord_track_was_shown": shown.wasShown, "chord_track_restored": restored,
         ]) { _, new in new }
         if !restored || groups.contains(where: { $0.name == nil || $0.start == nil }) {
-            return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+            return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: extras))
         }
         return .success(HonestContract.encodeStateA(extras: extras))
     }
@@ -560,7 +567,7 @@ extension AccessibilityChannel {
                 extras: ["operation": "chord.write", "write_attempted": false]))
         }
         let replace = params["replace_existing"] == "true"
-        var extras: [String: Any] = ["operation": "chord.write", "bar": request.bar, "beat": request.beat, "requested": request.expectedName,
+        var extras: [String: Any] = ["operation": "chord.write", "bar": request.bar, "beat": request.beat, "requested": request.expectedName, "steps_confirmed": [String](),
                                      "write_attempted": false]
         let drive = injected ?? ChordDrive.live(runtime)
         var wasShown = true
@@ -569,6 +576,7 @@ extension AccessibilityChannel {
         var displayUnsettled = false
         var editor: AXUIElement?
         var clicked = false
+        var matchingCreation = false
         guard let mouse, canPostEvents(), let owner = ChordWindow(runtime) else {
             return .error(HonestContract.encodeStateC(error: .permissionDenied,
                 hint: "The project window and mouse access are required.", extras: extras))
@@ -603,39 +611,69 @@ extension AccessibilityChannel {
             return pop
         }
 
+        // Preserve the last failed reading before cleanup dismisses the popover.
+        var observation: [String: Any] = [:]
         func uniqueEditor() -> AXUIElement? {
-            guard let target = editorTarget, let pop = ownEditor(),
-                  let box = frame(pop, runtime: runtime), let lane = expectedLane,
+            observation = ["stage": "popover"]
+            guard let target = editorTarget, let pop = ownEditor() else {
+                observation["ambiguous"] = ambiguousOpening
+                observation["seen"] = openedPopover != nil
+                observation["same_window"] = sameWindow()
+                return nil
+            }
+            observation["stage"] = "geometry"
+            guard let box = frame(pop, runtime: runtime), let lane = expectedLane,
                   let origin = AXHelpers.getPosition(lane, runtime: runtime.ax),
                   let size = AXHelpers.getSize(lane, runtime: runtime.ax),
                   let groups = heldGroups() else { return nil }
             // Logic's fitted lane can be wider than a screen by many orders
             // of magnitude. The arrow, not the body, points into that lane.
             let area = CGRect(origin: origin, size: size)
+            observation["popover"] = String(describing: box)
+            observation["lane"] = String(describing: area)
+            observation["stage"] = "lane_anchor"
             guard box.midX >= area.minX, box.midX < area.maxX, abs(box.minY - area.maxY) <= 2 else { return nil }
             let hits = groups.filter(startsThere)
-            guard hits.count == 1, let hit = hits.first, CFEqual(hit.element, target),
-                  let rect = hit.place ?? frame(target, runtime: runtime),
-                  box.midX >= rect.minX, box.midX < rect.maxX, abs(rect.maxY - box.minY) <= 2 else { return nil }
+            observation["stage"] = "member"
+            observation["matches"] = hits.count
+            guard hits.count == 1, let hit = hits.first else { return nil }
+            observation["same_element"] = CFEqual(hit.element, target)
+            observation["expected"] = hit.name
+            guard CFEqual(hit.element, target), let rect = hit.place ?? frame(target, runtime: runtime) else { return nil }
+            observation["member"] = String(describing: rect)
+            observation["stage"] = "member_anchor"
+            guard box.midX >= rect.minX, box.midX < rect.maxX, abs(rect.maxY - box.minY) <= 2 else { return nil }
             if editor != nil { return pop } // The field will change as we edit.
             let controls = AXHelpers.findAllDescendants(of: pop, maxDepth: 10, runtime: runtime.ax)
             let fields = controls.filter { AXHelpers.getRole($0, runtime: runtime.ax) == kAXTextFieldRole as String }
             let types = controls.filter {
                 AXLocalePolicy.chordEditorChordTypes.matches(AXHelpers.getDescription($0, runtime: runtime.ax))
             }
+            observation["stage"] = "controls"
+            observation["types"] = types.count
+            observation["fields"] = fields.count
             guard types.count == 1, fields.count == 1, let name = hit.name,
                   let value: String = AXHelpers.getAttribute(fields[0], kAXValueAttribute, runtime: runtime.ax) else { return nil }
-            // A fresh major chord reads "C". A reopened one can read "c major".
+            // Logic also presents major chords as C or D/F♯ in the editor.
             let field = value.trimmingCharacters(in: .whitespacesAndNewlines)
-            let expanded = chordNoteIndex(field).map { chordReadbackNote($0) + " major" }
+            observation["stage"] = "field"
+            observation["field"] = field
+            let notes = field.components(separatedBy: "/")
+            let expanded: String?
+            if notes.count == 2, let root = chordNoteIndex(notes[0]), let bass = chordNoteIndex(notes[1]) {
+                expanded = chordReadbackNote(root) + " major/" + chordReadbackNote(bass)
+            } else {
+                expanded = chordNoteIndex(field).map { chordReadbackNote($0) + " major" }
+            }
             guard expanded == name || field.lowercased() == name.lowercased() else { return nil }
             return pop
         }
-        func finish(_ result: (inout [String: Any]) -> ChannelResult) async -> ChannelResult {
+        func finish(_ result: (inout [String: Any], [ChordGroupReading]?) -> ChannelResult) async -> ChannelResult {
             // The editor this write opened is closed by its own AXCancel, which also works once the input
             // was cut off because something came between (a notification over the point to click).
-            var owned = clicked ? ownEditor() : nil
-            if clicked, owned == nil {
+            let mayDismiss = clicked && (!matchingCreation || extras["already_matching"] as? Bool == true)
+            var owned = mayDismiss ? ownEditor() : nil
+            if mayDismiss, owned == nil {
                 // The chord and editor can finish drawing separately.
                 for _ in 0..<5 {
                     await sleep(100_000_000)
@@ -653,9 +691,11 @@ extension AccessibilityChannel {
             }
             let closed = !clicked || popovers(in: window, runtime: runtime)?.isEmpty == true
             extras["editor_closed"] = closed
-            if extras["write_attempted"] as? Bool == true {
+            var latest: [ChordGroupReading]?
+            if extras["write_attempted"] as? Bool == true || extras["already_matching"] as? Bool == true {
+                latest = heldGroups()
                 // What the lane holds there now, whatever step the write ended at.
-                extras["observed_at_bar"] = heldGroups().map { $0.filter(startsThere).map { $0.name ?? $0.description } } as Any? ?? NSNull()
+                extras["observed_at_bar"] = latest.map { $0.filter(startsThere).map { $0.name ?? $0.description } } as Any? ?? NSNull()
             }
             var restored = false
             if sameWindow(), closed {
@@ -690,18 +730,23 @@ extension AccessibilityChannel {
                 displayRestored = sameWindow() && closed && drive.restoreDisplay(displayLease) == .restored
             }
             extras["display_mode_restored"] = displayRestored
+            if !OperationTraceContext.canPrepareMenu, extras["created_at_bar"] as? Int == request.bar,
+               extras["created_at_beat"] as? Int == request.beat,
+               let steps = extras["steps_confirmed"] as? [String] {
+                extras["steps_confirmed"] = ["create"] + steps
+            }
             if !closed || !restored || !returned || !displayRestored {
                 extras["safe_to_retry"] = false
-                return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+                return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: extras))
             }
-            return result(&extras)
+            return result(&extras, latest)
         }
         func refuse(_ error: HonestContract.FailureError, _ hint: String) async -> ChannelResult {
-            await finish { extras in
+            await finish { extras, _ in
                 if extras["write_attempted"] as? Bool == true {
                     extras["safe_to_retry"] = false
                     extras["hint"] = hint
-                    return .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras))
+                    return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: extras))
                 }
                 return .error(HonestContract.encodeStateC(error: error, hint: hint, extras: extras))
             }
@@ -710,6 +755,13 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(error: .unsupportedState,
                 hint: "A popover is already open in Logic; nothing was written.", extras: extras))
         }
+        guard OperationTraceContext.canPrepareMenu else {
+            return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
+                hint: "Stopped before showing the Chord Track.", extras: extras))
+        }
+        // Revealing the lane and seeking borrow UI. Keep the worker's
+        // readback and inverse within the existing bounded cleanup period.
+        OperationTraceContext.current?.reserveMenuCleanup?()
         var attempted = false
         guard let shown = await revealChordTrack(owner: owner, runtime: runtime, attempted: &attempted, sleep: sleep) else {
             if attempted {
@@ -780,8 +832,15 @@ extension AccessibilityChannel {
             guard mouse.postMouseEvent(.mouseMoved, point, 0) else { return refused("mouse_move_not_sent") }
             mouse.sleepMicros(80_000)
             if let reason = changed() { return reason }
+            // A double click only opens the existing chord. Create and toggle
+            // clicks change the lane even before the next note menu appears.
+            guard count == 2 ? OperationTraceContext.canPrepareMenu : OperationTraceContext.admitMenuChoice()
+            else { return refused(OperationTraceContext.menuChoiceError.rawValue) }
             extras["write_attempted"] = true
             guard AXMouseHelper.click(at: point, runtime: mouse) else { return refused("click_not_sent") }
+            #if FAULT_TEST_SEAM
+            if count == 1 { OperationTraceContext.menuPressReturned() }
+            #endif
             clicked = true
             if count == 1 { return nil }
             mouse.sleepMicros(40_000)
@@ -799,6 +858,9 @@ extension AccessibilityChannel {
                 guard !Task.isCancelled, drive.frontmost(), sameWindow() else {
                     return await refuse(.readbackUnavailable, "Cannot inspect the playhead display.")
                 }
+                guard OperationTraceContext.canPrepareMenu else {
+                    return await refuse(OperationTraceContext.menuChoiceError, "Stopped before changing the display.")
+                }
                 switch drive.selectFullDisplay() {
                 case .unavailable:
                     break
@@ -815,10 +877,11 @@ extension AccessibilityChannel {
                     let deadline = Date().addingTimeInterval(ControlBarDisplayMode.positionComponentsTimeout)
                     let interval = ControlBarDisplayMode.positionComponentsPollInterval
                     for _ in 0...Int(ControlBarDisplayMode.positionComponentsTimeout / interval) {
-                        guard !Task.isCancelled, sameWindow(), Date() < deadline else { break }
+                        guard !AXHelpers.controlLookupStopped, sameWindow() else { break }
+                        let last = Date() >= deadline
                         observed = drive.position()
-                        if observed != nil { break }
-                        await sleep(UInt64(interval * 1_000_000_000))
+                        if observed != nil || last { break }
+                        if Date() < deadline { await sleep(UInt64(interval * 1_000_000_000)) }
                     }
                 }
             }
@@ -829,6 +892,9 @@ extension AccessibilityChannel {
             if position != requested {
                 guard sameWindow(), drive.frontmost(), drive.position() == position, !Task.isCancelled else {
                     return await refuse(.readbackUnavailable, "Stopped transport changed before the playhead move.")
+                }
+                guard OperationTraceContext.canPrepareMenu else {
+                    return await refuse(OperationTraceContext.menuChoiceError, "Stopped before moving the playhead.")
                 }
                 original = position
                 guard await drive.move(requested), drive.position() == requested else {
@@ -851,15 +917,51 @@ extension AccessibilityChannel {
             if all.indices.contains(index + 1) {
                 guard let next = all[index + 1].start, next.remainder.isEmpty else { return nil }
                 let position = "\(next.bar).\(next.beat).1.1"
-                guard sameWindow(), await drive.move(position), drive.position() == position else { return nil }
+                guard sameWindow(), OperationTraceContext.canPrepareMenu, await drive.move(position), drive.position() == position else { return nil }
                 to = offset()
             }
             guard let to, let group = frame(chord.element, runtime: runtime), from >= -1, to > from + 4, to <= group.width + 1 else { return nil }
             return CGRect(x: group.minX + from, y: group.minY, width: to - from, height: group.height)
         }
 
+        func verify(_ target: AXUIElement) async -> ChannelResult {
+            guard let after = heldGroups() else {
+                return await refuse(.readbackUnavailable, "The final chord lane was unreadable.")
+            }
+            return await finish { extras, latest in
+                guard let latest else {
+                    extras["safe_to_retry"] = false
+                    extras["observed"] = NSNull()
+                    return .success(unverifiedEdit1588(reason: .readbackUnavailable, extras: extras))
+                }
+                let landed = latest.filter(startsThere)
+                let observed = landed.count == 1 ? landed[0].name : nil
+                let prior = after.filter(startsThere)
+                let same = landed.count == 1 && CFEqual(landed[0].element, target)
+                extras["same_element"] = same
+                extras["observed"] = observed as Any? ?? NSNull()
+                // The other chords of the group are what an edit of the wrong one would change.
+                let others = { (all: [ChordGroupReading]) in
+                    all.filter { !startsThere($0) }.map { "\($0.start.map { "\($0.bar).\($0.beat).\($0.remainder)" } ?? "?") \($0.name ?? "?")" }
+                }
+                let changed = others(before) != others(after) || others(before) != others(latest)
+                if changed { extras["other_chords_changed"] = ["before": others(before), "after": others(latest)] }
+                if let observed, observed == request.expectedName, !changed, same, !Task.isCancelled,
+                   prior.count == 1, prior[0].name == observed, CFEqual(prior[0].element, target) {
+                    return .success(HonestContract.encodeStateA(extras: extras))
+                }
+                extras["safe_to_retry"] = false
+                return .success(unverifiedEdit1588(reason: observed == nil ? .readbackUnavailable : .readbackMismatch,
+                                                            extras: extras))
+            }
+        }
+
         var target: AXUIElement
         if let existing = occupants.first {
+            if existing.name == request.expectedName {
+                extras["already_matching"] = true
+                return await verify(existing.element)
+            }
             // Outside the visible part of the lane there is nothing to click, and a later chord of three or
             // more starts where the playhead stands on it.
             func inView(_ place: CGRect?) -> Bool {
@@ -933,13 +1035,14 @@ extension AccessibilityChannel {
             extras["created_at_bar"] = created.start?.bar as Any? ?? NSNull()
             extras["created_at_beat"] = created.start?.beat as Any? ?? NSNull()
             guard startsThere(created) else {
-                return await finish { extras in
+                return await finish { extras, _ in
                     extras["observed"] = created.name as Any? ?? NSNull()
                     extras["hint"] = "Logic created the chord at \(created.start.map { "bar \($0.bar) beat \($0.beat)" } ?? "an unread position"), not \(place); "
                         + "the playhead was not where the request needs it. The new chord was left in place."
-                    return .success(HonestContract.encodeStateB(reason: .readbackMismatch, extras: extras))
+                    return .success(unverifiedEdit1588(reason: .readbackMismatch, extras: extras))
                 }
             }
+            matchingCreation = created.name == request.expectedName
             target = created.element
         }
         editorTarget = target
@@ -950,6 +1053,7 @@ extension AccessibilityChannel {
         }
         guard editor != nil else {
             extras["editor_readback"] = "unique_anchor_unverified"
+            extras["editor_observation"] = observation
             return await refuse(.elementNotFound, "The chord editor could not be matched to the requested chord.")
         }
         extras["write_attempted"] = true
@@ -969,14 +1073,65 @@ extension AccessibilityChannel {
             }
             return matches.count == 1 ? matches[0] : nil
         }
-        /// Open one note menu and press its item at `index`; the menu is recognised by `witness` at `witnessIndex`.
-        func pickNote(_ label: AXLocalePolicy.LabelSet, witness: AXLocalePolicy.LabelSet, witnessIndex: Int, index: Int) async -> Bool {
+        func shownRoot() -> Int? {
+            let label = AXLocalePolicy.chordEditorRootNote
+            guard let button = menuButton(label),
+                  let description = AXHelpers.getDescription(button, runtime: runtime.ax) else { return nil }
+            let parts = chordListParts(description)
+            guard let head = parts.first, label.matches(head) else { return nil }
+            guard (1...2).contains(parts.count) else { return nil }
+            var notes = Set<Int>()
+            if parts.count == 2 {
+                guard let note = chordNoteIndex(AXLocalePolicy.chordNoteSymbol(parts[1])) else { return nil }
+                notes.insert(note)
+            }
+            // #1588: a label-only button may publish its note on any of these surfaces.
+            // Read all of them before trusting a note or falling back to the anchored field.
+            for attribute in [kAXValueAttribute, kAXTitleAttribute, kAXValueDescriptionAttribute] as [String] {
+                let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                    button, attribute, runtime: runtime.ax)
+                switch read {
+                case .failure(let error):
+                    guard error.isDefinitiveAbsence else { return nil }
+                case .success(nil): continue
+                case .success(let raw?):
+                    guard let value = raw as? String else { return nil }
+                    let token = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if attribute == kAXValueAttribute as String { observation["root_value"] = value }
+                    if token.isEmpty || label.matches(token) { continue }
+                    if AXLocalePolicy.chordTrackNoChordMenuItem.matches(token) { return nil }
+                    guard let note = chordNoteIndex(AXLocalePolicy.chordNoteSymbol(token)) else { return nil }
+                    notes.insert(note)
+                }
+            }
+            if !notes.isEmpty { return notes.count == 1 ? notes.first : nil }
+            // The same anchored editor and the exact lane member must agree.
+            let fields = controls(role: kAXTextFieldRole as String)
+            guard fields.count == 1, let name = observation["expected"] as? String,
+                  let field: String = AXHelpers.getAttribute(fields[0], kAXValueAttribute, runtime: runtime.ax)
+            else { return nil }
+            observation["root_field"] = field
+            let text = field.trimmingCharacters(in: .whitespacesAndNewlines)
+            if let note = chordNoteIndex(AXLocalePolicy.chordNoteSymbol(text)),
+               name == chordReadbackNote(note) + " major" { return note }
+            guard text.lowercased() == name.lowercased() else { return nil }
+            return chordNoteSpellings.indices.first { index in
+                ChordQuality.allCases.contains { quality in
+                    let base = chordReadbackNote(index) + " " + quality.readbackWord
+                    return name == base || name.hasPrefix(base + " ") || name.hasPrefix(base + "/")
+                }
+            }
+        }
+        /// The bass menu starts with None, whereas the root menu ends with No Chord.
+        func pickNote(_ label: AXLocalePolicy.LabelSet, witness: AXLocalePolicy.LabelSet, witnessIndex: Int, note: Int?) async -> Bool {
+            let index = note.map { witnessIndex == 0 ? $0 + 1 : $0 } ?? witnessIndex
             guard let button = menuButton(label),
                   let window = AXLogicProElements.mainWindow(runtime: runtime) else { return false }
             let watch = injected == nil ? PopupWatch(runtime) : nil
             defer {
                 if let watch { _ = watch.finishing(.success("{}"), runtime: runtime) }
             }
+            guard OperationTraceContext.canPrepareMenu else { return false }
             Press.once(button, runtime: runtime.ax)
             await sleep(500_000_000)
             let menus = AXHelpers.findAllDescendants(of: window, role: kAXMenuRole as String,
@@ -990,9 +1145,16 @@ extension AccessibilityChannel {
                   live.count == items.count, zip(live, items).allSatisfy({ CFEqual($0.0, $0.1) }) else { return false }
             let item = items[index]
             guard AXHelpers.getRole(item, runtime: runtime.ax) == kAXMenuItemRole as String,
-                  let title = AXHelpers.getTitle(item, runtime: runtime.ax), !title.isEmpty,
-                  drive.frontmost(), !Task.isCancelled else { return false }
-            // The chord read from the lane at the end decides whether the note was taken (#1991).
+                  let title = AXHelpers.getTitle(item, runtime: runtime.ax),
+                  note.map({ chordNoteSpellings.firstIndex(of: AXLocalePolicy.chordNoteSymbol(title)) == $0 }) ?? witness.matches(title),
+                  case .success(.some(true)) = AXHelpers.getAttributeResult(item, kAXEnabledAttribute as String,
+                    runtime: runtime.ax) as Result<Bool?, AXHelpers.AXStatusError>,
+                  drive.frontmost() else { return false }
+            guard OperationTraceContext.admitMenuChoice() else {
+                _ = AXHelpers.performAction(menu, kAXCancelAction, runtime: runtime.ax)
+                return false
+            }
+            // AXPress can report failure even when the selection takes (#1991).
             Press.once(item, runtime: runtime.ax)
             await sleep(500_000_000)
             return true
@@ -1037,18 +1199,39 @@ extension AccessibilityChannel {
             }
         }
 
+        if matchingCreation {
+            guard OperationTraceContext.canPrepareMenu, shownRoot() == request.root,
+                  observation["expected"] as? String == request.expectedName else {
+                extras["editor_observation"] = observation
+                return await refuse(.readbackUnavailable, "The created chord and its editor could not be verified together.")
+            }
+            extras["already_matching"] = true
+            return await verify(target)
+        }
         // Of three or more chords in a group the editor's place says less, so it has to show this chord's root.
         if let existing = occupants.first, existing.place == nil {
-            let shown = menuButton(AXLocalePolicy.chordEditorRootNote)
-                .flatMap { AXHelpers.getDescription($0, runtime: runtime.ax).map(chordListParts)?.last }
-                .flatMap(chordNoteIndex)
-            guard let shown, existing.name?.hasPrefix(chordReadbackNote(shown) + " ") == true else {
+            guard let shown = shownRoot(), existing.name?.hasPrefix(chordReadbackNote(shown) + " ") == true else {
                 return await refuse(.staleSnapshot, "The editor that opened shows another chord of the group; nothing was changed in it.")
             }
         }
         var steps: [String] = [] { didSet { extras["steps_confirmed"] = steps } }
-        guard await pickNote(AXLocalePolicy.chordEditorRootNote, witness: AXLocalePolicy.chordTrackNoChordMenuItem,
-                             witnessIndex: 17, index: request.root) else {
+        let picked = await pickNote(
+            AXLocalePolicy.chordEditorRootNote, witness: AXLocalePolicy.chordTrackNoChordMenuItem,
+            witnessIndex: 17, note: request.root)
+        var root = shownRoot()
+        // The lane can publish the created chord before the held editor updates its button.
+        for _ in 0..<5 {
+            guard picked, root != request.root, OperationTraceContext.canPrepareMenu,
+                  !ambiguousOpening, sameWindow(), drive.frontmost() else { break }
+            await sleep(100_000_000)
+            root = shownRoot()
+        }
+        guard picked, root == request.root else {
+            extras["root_press_attempted"] = picked
+            extras["editor_observation"] = observation
+            extras["root_button_descriptions"] = controls(role: kAXButtonRole as String).compactMap {
+                AXHelpers.getDescription($0, runtime: runtime.ax)
+            }
             return await refuse(.axWriteFailed, "Root selection was not verified.")
         }
         steps.append("root")
@@ -1069,7 +1252,7 @@ extension AccessibilityChannel {
             }
         }
         guard await pickNote(AXLocalePolicy.chordEditorBassNote, witness: AXLocalePolicy.chordEditorBassNone,
-                             witnessIndex: 0, index: request.bass.map { $0 + 1 } ?? 0) else {
+                             witnessIndex: 0, note: request.bass) else {
             return await refuse(.axWriteFailed, "Bass selection was not verified.")
         }
         steps.append("bass")
@@ -1077,29 +1260,6 @@ extension AccessibilityChannel {
             return await refuse(.axWriteFailed, "Editor dismissal failed.")
         }
         await sleep(500_000_000)
-        guard let after = heldGroups() else {
-            return await refuse(.readbackUnavailable, "The final chord lane was unreadable.")
-        }
-        let landed = after.filter(startsThere)
-        // Before the write no other group started at this bar (or exactly the one being replaced),
-        // so the single group there now is the one this request wrote.
-        let observed = landed.count == 1 ? landed[0].name : nil
-        extras["same_element"] = landed.count == 1 && CFEqual(landed[0].element, target)
-        return await finish { extras in
-            extras["observed"] = observed as Any? ?? NSNull()
-            extras["observed_at_bar"] = landed.map { $0.name ?? $0.description }
-            // The other chords of the group are what an edit of the wrong one would change.
-            let others = { (all: [ChordGroupReading]) in
-                all.filter { !startsThere($0) }.map { "\($0.start.map { "\($0.bar).\($0.beat).\($0.remainder)" } ?? "?") \($0.name ?? "?")" }
-            }
-            let changed = others(before) != others(after)
-            if changed { extras["other_chords_changed"] = ["before": others(before), "after": others(after)] }
-            if let observed, observed == request.expectedName, !changed, extras["same_element"] as? Bool == true {
-                return .success(HonestContract.encodeStateA(extras: extras))
-            }
-            extras["safe_to_retry"] = false
-            return .success(HonestContract.encodeStateB(reason: observed == nil ? .readbackUnavailable : .readbackMismatch,
-                                                        extras: extras))
-        }
+        return await verify(target)
     }
 }
