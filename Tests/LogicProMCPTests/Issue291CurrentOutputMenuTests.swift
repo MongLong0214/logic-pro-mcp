@@ -1009,6 +1009,16 @@ struct Issue291OwnedCurrentOutputTests {
             [row], logicPID: 2_910_900) == nil)
     }
 
+    // Charge one simulated millisecond per clock sample, even with a zero
+    // sleep interval. A permanently open popup must still exhaust the bound.
+    private func popupCloseClock() -> @Sendable () -> Date {
+        let clock = TestReadbackClock()
+        return {
+            clock.timing.sleep(1_000)
+            return Date(timeIntervalSinceReferenceDate: clock.now)
+        }
+    }
+
     @Test("Captured Mixer-child publication accepts only its later exact bounded closure")
     func mixerChildPopupRecordsDelayedExactClosure() async throws {
         final class Probe: @unchecked Sendable { var postCancelMixerReads = 0 }
@@ -1051,7 +1061,7 @@ struct Issue291OwnedCurrentOutputTests {
             strip: f.strips[0], document: f.bundle.absoluteString)
         let timing = AccessibilityChannel.OutputAssignmentTiming(
             popupOpenTimeoutMs: 0, popupCloseTimeoutMs: 100,
-            readbackTimeoutMs: 0, pollIntervalMs: 0)
+            readbackTimeoutMs: 0, pollIntervalMs: 0, closeNow: popupCloseClock())
         let result = await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true)) {
             await AXMixerStripBinding.$current.withValue(binding) {
                 await AccessibilityChannel.getOutputVerified(params: [:], runtime: runtime, timing: timing)
@@ -1120,7 +1130,7 @@ struct Issue291OwnedCurrentOutputTests {
             }, focusedApplicationPID: base.focusedApplicationPID)
         let binding = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer, strip: f.strips[0], document: f.bundle.absoluteString)
         let timing = AccessibilityChannel.OutputAssignmentTiming(popupOpenTimeoutMs: 0, popupCloseTimeoutMs: 100,
-                                                                readbackTimeoutMs: 0, pollIntervalMs: 1)
+                                                                readbackTimeoutMs: 0, pollIntervalMs: 1, closeNow: popupCloseClock())
         let result = await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true)) {
             await AXMixerStripBinding.$current.withValue(binding) {
                 await AccessibilityChannel.getOutputVerified(params: [:], runtime: runtime, timing: timing)

@@ -510,7 +510,7 @@ enum ControlsViewBooleanParameterWriter {
         // structural transition seen before any selection is not ours to wait
         // out (only an owned, post-selection transition is re-observed); both
         // refuse at once, and a view is never guessed.
-        let entryDeadline = Date().addingTimeInterval(max(0, confirmationTimeout))
+        let entryDeadline = ReadbackPoll.timing.now() + max(0, confirmationTimeout)
         var entryStructure = ControlsTableEvidence.unconfirmed
         var entryObservation = observedView(
             in: window,
@@ -520,12 +520,12 @@ enum ControlsViewBooleanParameterWriter {
             runtime: runtime
         )
         while case .success(.none) = entryObservation, entryStructure == .settling {
-            let remaining = entryDeadline.timeIntervalSinceNow
+            let remaining = entryDeadline - ReadbackPoll.timing.now()
             guard remaining > 0 else { break }
             guard allowingChanges() else {
                 return .refused(.contextOwnershipEnded, restoration: nil)
             }
-            Thread.sleep(forTimeInterval: min(viewConfirmationPollInterval, remaining))
+            ReadbackPoll.timing.pause(seconds: min(viewConfirmationPollInterval, remaining))
             entryStructure = .unconfirmed
             entryObservation = observedView(
                 in: window,
@@ -1087,7 +1087,7 @@ enum ControlsViewBooleanParameterWriter {
         timeout: TimeInterval,
         runtime: AXHelpers.Runtime
     ) -> ScopedViewMenuWaitResult {
-        let deadline = Date().addingTimeInterval(max(0, timeout))
+        let deadline = ReadbackPoll.timing.now() + max(0, timeout)
         repeat {
             switch scopedViewMenus(under: switcher, runtime: runtime) {
             case let .success(menus) where !menus.isEmpty:
@@ -1097,10 +1097,10 @@ enum ControlsViewBooleanParameterWriter {
             case let .failure(error):
                 return .readFailed(error)
             }
-            let remaining = deadline.timeIntervalSinceNow
+            let remaining = deadline - ReadbackPoll.timing.now()
             guard remaining > 0 else { break }
-            Thread.sleep(forTimeInterval: min(viewMenuAppearancePollInterval, remaining))
-        } while Date() < deadline
+            ReadbackPoll.timing.pause(seconds: min(viewMenuAppearancePollInterval, remaining))
+        } while ReadbackPoll.timing.now() < deadline
         return .deadlineExpired
     }
 
@@ -1174,8 +1174,8 @@ enum ControlsViewBooleanParameterWriter {
         observingWindow: ((AXUIElement) -> Void)? = nil,
         runtime: AXHelpers.Runtime
     ) -> ViewWaitResult {
-        let started = Date()
-        let deadline = started.addingTimeInterval(max(0, timeout))
+        let started = ReadbackPoll.timing.now()
+        let deadline = started + max(0, timeout)
         repeat {
             var observedWindow: AXUIElement?
             switch observedView(
@@ -1197,16 +1197,16 @@ enum ControlsViewBooleanParameterWriter {
             case .success:
                 break
             }
-            let remaining = deadline.timeIntervalSinceNow
+            let remaining = deadline - ReadbackPoll.timing.now()
             guard remaining > 0 else { break }
-            Thread.sleep(forTimeInterval: min(viewConfirmationPollInterval, remaining))
-        } while Date() < deadline
+            ReadbackPoll.timing.pause(seconds: min(viewConfirmationPollInterval, remaining))
+        } while ReadbackPoll.timing.now() < deadline
         // Read a fresh structural snapshot *after* the deadline, rather than
         // reporting the previous poll as though it were an end-of-wait fact.
         let deadlineWindow = refreshedWindow(window, windowRefresher: windowRefresher)
         return .deadlineExpired(viewStructureObservation(
             in: deadlineWindow,
-            waitedMilliseconds: Int((Date().timeIntervalSince(started) * 1_000).rounded()),
+            waitedMilliseconds: Int(((ReadbackPoll.timing.now() - started) * 1_000).rounded()),
             runtime: runtime
         ))
     }

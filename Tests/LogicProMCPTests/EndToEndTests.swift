@@ -1176,34 +1176,50 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
 }
 
 @Test func testE2ELifecycleCriticalFailureKeepsServingAndReportsItToToolCalls() async throws {
+    let startup = MutableBox<StartupReadiness?>(nil)
     let rec = ServerStartRecorder()
     let server = LogicProServer(runtimeOverrides: .init(
         startPorts: { await rec.record("startPorts") },
         registerChannels: { await rec.record("registerChannels") },
         startChannels: { return .init(started: [], failures: [.mcu: "MIDI unavailable"], degraded: [:]) },
+        startPoller: { Issue.record("poller started after critical failure") },
+        registerHandlers: {},
+        // Real stdio waits for EOF even after bring-up fails. End this session
+        // after observing the failure while the server is still serving.
+        serve: {
+            let readiness = try #require(startup.value)
+            guard case .failed = await readiness.wait(timeout: 15) else {
+                Issue.record("expected failed startup while serving")
+                return
+            }
+            #expect(!readiness.isClosed)
+            let refusal = try #require(await LogicProServer.startupNotReadyResult(
+                tool: "logic_transport", readiness: readiness, timeout: 1
+            ))
+            let isError = try #require(refusal.isError)
+            #expect(isError)
+            let text: String
+            if case let .text(body, _, _) = refusal.content.first { text = body } else { text = "" }
+            #expect(text.contains("startup_failure"))
+            #expect(text.contains("MIDI unavailable"))
+            await rec.record("servedFailure")
+        },
+        stopPoller: {},
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
     ))
     // #1911: a failed bring-up does not end the process. It unwinds what it started right away,
     // the server keeps serving, shutdown stops again (idempotent), and a tool call gets the cause.
+    startup.value = server.startupReadiness
     try await server.start()
     #expect(await rec.snapshot() == [
-        "startPorts", "registerChannels", "stopChannels", "stopPorts", "stopChannels", "stopPorts",
+        "startPorts", "registerChannels", "stopChannels", "stopPorts", "servedFailure", "stopChannels", "stopPorts",
     ])
     guard case .failed(let reason) = server.startupReadiness.current else {
         Issue.record("the channel failure was not reported through startup readiness")
         return
     }
     #expect(reason.contains("MCU: MIDI unavailable"))
-    let refusal = try #require(await LogicProServer.startupNotReadyResult(
-        tool: "logic_transport", readiness: server.startupReadiness, timeout: 1
-    ))
-    let isError = try #require(refusal.isError)
-    #expect(isError)
-    let text: String
-    if case let .text(body, _, _) = refusal.content.first { text = body } else { text = "" }
-    #expect(text.contains("startup_failure"))
-    #expect(text.contains("MIDI unavailable"))
 }
 
 @Test func testE2ELifecycleMultipleDegradedChannels() async throws {

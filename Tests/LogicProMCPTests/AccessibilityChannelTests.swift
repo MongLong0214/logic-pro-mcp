@@ -5144,8 +5144,12 @@ func testSetTempoWaitsForTheRowBeforeTheFirstDecimal(comesBack: Bool) async {
         )
     )
 
-    let result = await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130.1"])
+    let clock = TestReadbackClock()
+    let result = await ReadbackPoll.$timing.withValue(clock.timing) {
+        await channel.execute(operation: "transport.set_tempo", params: ["tempo": "130.1"])
+    }
 
+    #expect(clock.now > 0)
     let obj = decodeAccessibilityJSON(result.message)
     guard comesBack else {
         #expect(obj["state"] as? String == "B", "\(result.message)")

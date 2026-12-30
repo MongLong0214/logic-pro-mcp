@@ -70,8 +70,10 @@ struct PluginWindowEntryViewSettlingTests {
     @Test("a table that settles after a few reads is waited for, not refused")
     func settlingTableIsWaitedFor() {
         let w = window(unsettledReads: 3)
-        let result = ControlsViewBooleanParameterWriter.prepareView(
-            .controls, in: w.element, confirmationTimeout: 3.0, runtime: w.runtime)
+        let result = ReadbackPoll.$timing.withValue(TestReadbackClock().timing) {
+            ControlsViewBooleanParameterWriter.prepareView(
+                .controls, in: w.element, confirmationTimeout: 3.0, runtime: w.runtime)
+        }
         #expect(isReady(result))
         #expect(w.reads.value > 3)
     }
@@ -79,13 +81,15 @@ struct PluginWindowEntryViewSettlingTests {
     @Test("a table that never settles is refused as entry_view_not_confirmed after the bound")
     func neverSettlingTableIsRefusedNamed() {
         let w = window(unsettledReads: nil)
-        let started = Date()
-        let result = ControlsViewBooleanParameterWriter.prepareView(
-            .controls, in: w.element, confirmationTimeout: 0.3, runtime: w.runtime)
+        let clock = TestReadbackClock()
+        let result = ReadbackPoll.$timing.withValue(clock.timing) {
+            ControlsViewBooleanParameterWriter.prepareView(
+                .controls, in: w.element, confirmationTimeout: 0.3, runtime: w.runtime)
+        }
         var named = false
         if case .refused(.entryViewNotConfirmed, restoration: nil) = result { named = true }
         #expect(named)
-        #expect(Date().timeIntervalSince(started) >= 0.25)
+        #expect(clock.now >= 0.25)
         #expect(w.reads.value > 2)
     }
 

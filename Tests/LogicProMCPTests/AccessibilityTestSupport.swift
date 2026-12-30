@@ -474,3 +474,15 @@ let twoTrackMIDIFile: Data = {
     let chunk = [0x4D, 0x54, 0x72, 0x6B, 0, 0, 0, UInt8(track.count)] + track
     return Data([0x4D, 0x54, 0x68, 0x64, 0, 0, 0, 6, 0, 1, 0, 2, 0x01, 0xE0] + chunk + chunk)
 }()
+
+/// Each test owns its poll time. Only a requested sleep advances it.
+final class TestReadbackClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var micros = 0
+    var now: Double { lock.withLock { Double(micros) / 1_000_000 } }
+    var timing: ReadbackPoll.Timing {
+        .init(now: { self.now }, sleep: { delay in
+            self.lock.withLock { self.micros += Int(delay) }
+        })
+    }
+}

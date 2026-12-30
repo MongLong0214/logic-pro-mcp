@@ -6,6 +6,16 @@ import Foundation
 /// is spent only while the check still fails. A check that starts before the bound and finishes
 /// after it can cost one more reading. Only a check begun at or after the bound is final.
 enum ReadbackPoll {
+    struct Timing: Sendable {
+        var now: @Sendable () -> Double = { ProcessInfo.processInfo.systemUptime }
+        var sleep: @Sendable (UInt32) -> Void = { usleep($0) }
+
+        func pause(seconds: TimeInterval) {
+            sleep(UInt32((seconds * 1_000_000).rounded(.up)))
+        }
+    }
+    @TaskLocal static var timing = Timing()
+
     /// Runs `check` now. While it returns false and less than `bound` microseconds of wall time
     /// have passed, sleeps up to `step` and runs it again. Returns true when `check` passes, false
     /// once the bound is spent with the check still failing.
@@ -19,8 +29,8 @@ enum ReadbackPoll {
     static func until(
         bound: UInt32,
         step: UInt32 = 5_000,
-        now: () -> Double = { ProcessInfo.processInfo.systemUptime },
-        sleep: (UInt32) -> Void = { usleep($0) },
+        now: () -> Double = timing.now,
+        sleep: (UInt32) -> Void = timing.sleep,
         confirm: Bool = true,
         check: () -> Bool
     ) -> Bool {
