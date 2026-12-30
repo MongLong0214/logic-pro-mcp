@@ -33,11 +33,8 @@ struct Issue1565ClientDisconnectTests {
 
     @Test("an idle client coexists with a reservation and retries in the same session", .enabled(if: hasBinary))
     func lazyServerReservation() throws {
-        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
-        let environment = ProcessInfo.processInfo.environment.merging(
-            ["TMPDIR": directory.path + "/", "LOG_LEVEL": "info"]) { _, new in new }
+        // The server's own lock file: Foundation takes the folder from the system, TMPDIR cannot move it.
+        let environment = ProcessInfo.processInfo.environment.merging(["LOG_LEVEL": "info"]) { _, new in new }
         let server = Process(), holder = Process()
         let input = Pipe(), output = Pipe(), commands = Pipe(), signals = Pipe()
         server.executableURL = Self.executable

@@ -317,8 +317,10 @@ def _candidates(rows, own_pids=()):
 
 
 def logic_path():
-    """Same per-user temporary directory as VirtualMIDIEndpointIdentity."""
-    directory = os.path.realpath(os.environ.get("TMPDIR") or tempfile.gettempdir())
+    """Same per-user temporary directory as VirtualMIDIEndpointIdentity. Foundation takes it from the system (confstr
+    _CS_DARWIN_USER_TEMP_DIR, 65537) and never from TMPDIR, which some clients change.
+    """
+    directory = os.path.realpath(os.confstr(65537) if os.uname().sysname == "Darwin" else tempfile.gettempdir())
     return os.path.join(directory, "logic-pro-mcp-logic-in-use.lock")
 
 

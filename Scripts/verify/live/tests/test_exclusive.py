@@ -261,7 +261,7 @@ class LogicReservation(unittest.TestCase):
             self.assertEqual(len(exclusive.competing(rows, (13,))), 4)
 
     def test_claim_closes_the_race_after_the_census(self):
-        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"TMPDIR": root}), \
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(exclusive, "logic_path", lambda: os.path.join(root, "in-use.lock")), \
                 mock.patch.object(exclusive, "competing_now", return_value=dict(readable=True, value=[])):
             path = os.path.join(root, "LIVE.lock")
             with open(exclusive.logic_path(), "a+b") as server:
@@ -280,7 +280,7 @@ class LogicReservation(unittest.TestCase):
                 fcntl.flock(server, fcntl.LOCK_SH | fcntl.LOCK_NB)
 
     def test_reservation_excludes_shared_use_and_keeps_the_inode(self):
-        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"TMPDIR": root}):
+        with tempfile.TemporaryDirectory() as root, mock.patch.object(exclusive, "logic_path", lambda: os.path.join(root, "in-use.lock")):
             with open(exclusive.logic_path(), "w+b", buffering=0) as idle:
                 with exclusive.reserve_logic():
                     self.assertEqual(idle.read(), str(os.getpid()).encode())
