@@ -80,6 +80,16 @@ import Testing
     @Test func countRequiresRegionEventUnit() {
         #expect(SavedEventTiming.eventCountMatches("1,000 Events", total: 1000, locale: "en-US"))
         #expect(SavedEventTiming.eventCountMatches("1,000개의 이벤트", total: 1000, locale: "ko-KR"))
+        // Read on Logic 13.0.1 with a region of three events, 2026-12-29 and 2026-12-30.
+        let three = ["en-US": "3 Events", "ko-KR": "3개의 이벤트", "ja-JP": "3個のイベント", "de-DE": "3 Events", "es-ES": "3 eventos",
+                     "fr-FR": "3 évènements", "it-IT": "3 eventi", "pt-BR": "3 eventos", "zh-CN": "3 个事件", "zh-TW": "3 個事件"]
+        for (locale, text) in three {
+            #expect(SavedEventTiming.eventCountMatches(text, total: 3, locale: locale), "\(locale)")
+            #expect(!SavedEventTiming.eventCountMatches(text, total: 2, locale: locale), "\(locale)")
+            #expect(AXLocalePolicy.eventListNoteStatus(locale: locale) != nil, "\(locale)")
+        }
+        #expect(SavedEventTiming.eventCountMatches("0 évènement", total: 0, locale: "fr-FR"))
+        #expect(SavedEventTiming.eventCountMatches("0 Events", total: 0, locale: "de-DE"))
         for text in ["1000 Regions", "1000 Events selected", "10,00 Events", "999 Events", "1000"] {
             #expect(!SavedEventTiming.eventCountMatches(text, total: 1000, locale: "en-US"))
         }

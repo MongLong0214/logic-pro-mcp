@@ -274,7 +274,7 @@ struct QualificationLiveGateVerdictTests {
             {"schema":"logic_pro_mcp_organize_plan.v1","execution_mode":"\(mode)","write_attempted":false,"steps":[]}
             """.utf8)
         let status = Self.read(.projectOrganizePlan, response: response).status
-        #expect(status == (mode == "applied" ? .failed : .protocolSmoke))
+        #expect(status == (mode == "applied" ? .notQualified : .protocolSmoke))
     }
 
     @Test func protocolSmokeAndValidatorUnavailableNeverCountAsExercised() throws {

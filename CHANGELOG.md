@@ -84,6 +84,9 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 - Read the notes of one selected MIDI region from the Event List with `logic_midi read_selected_region_events` in a saved, clean 4/4 project. Notes carry pitch, channel, velocity and region-relative ticks. `notes` can be used only when `canonical_notes_complete` is true. Otherwise you get the raw rows and `canonical_notes_unavailable` (#302).
 - `record_sequence` and other commands that open a menu look for its entry again for up to a second when Logic does not show it at once, before anything is pressed (#302).
 - Undo of a note edit works on Logic Pro 13.0.1 and leaves the note selection as it was (#303).
+- `quantize` works in Korean and Japanese. The commands under the grids of its menu are translated there but keep an English identifier, and the whole menu was refused.
+- `read_selected_region_events`, `read_region_events` and `transform_region` recognise the notes of the Event List in all ten languages of Logic. They knew only the English and Korean words for a note and for the event count, and stopped at a partial observation in the others.
+- These three commands look again for up to a second when Logic is still laying the window out, for example right after a zoom. They answered `selection_scope_incomplete` or `stale_region_ref` although the region was there.
 - `logic_edit quantize` works while the Event List is open, and a menu that opens late is closed again instead of staying open in front of Logic.
 - `logic_midi read_region_events` compares a region with a `record_sequence` result (`sequence_ref`) and returns `sequence_comparison`. A moved or replaced region gives `stale_region_ref`, and a different recording `wrong_sequence_region`. References last up to 15 minutes (#302).
 - Chord replacement stops when Logic’s position units cannot be read. Compact major slash chords in a group are recognized (#1588).
