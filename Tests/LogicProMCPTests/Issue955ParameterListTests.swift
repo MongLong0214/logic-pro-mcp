@@ -55,6 +55,8 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     private var unreadOnSecond: String?
     func dropDisplayOnSecondPage(_ name: String) { unreadOnSecond = name }
     private var dropPage = false
+    private var dropReturn = false
+    func loseReturnFromBoundary() { dropReturn = true }
     private var ignoredSteps = 0
     private var overlapEdit: Int?
     private var silentEdit = false
@@ -197,7 +199,9 @@ private actor PluginPagesSurface: OSCSurfaceLink {
             if ignoredSteps > 0 { ignoredSteps -= 1; return true }
             if let index = overlapEdit { steps[selected][index] = 7; overlapEdit = nil }
             page = min(pageCount, page + 1)
-        case "/3/page-": page = max(1, page - 1)
+        case "/3/page-":
+            if dropReturn && page == pageCount { dropPage = true }
+            page = max(1, page - 1)
         default:
             if address.hasPrefix("/3/mInsertEdit/"), let row = Int(address.split(separator: "/")[2]) { focused = 12 - row; windowClosed = false }
         }
@@ -248,6 +252,86 @@ private let unknownPlugin = (1...20).map { PluginPagesSurface.Parameter(name: "P
 @Suite("#955: all parameters of one insert, a confirmed list, and its undo")
 struct Issue955ParameterListTests {
     // MARK: Read
+
+    private func largeSurface(_ count: Int) -> PluginPagesSurface {
+        let texts = (0...10).map { "\($0).0 dB" }
+        return PluginPagesSurface(insert: "Phat FX", parameters: (1...count).map {
+            PluginPagesSurface.Parameter(name: "P\($0)", texts: texts)
+        })
+    }
+
+    @Test("#2066: a clamped fortieth page or an exact multiple of sixteen", arguments: [633, 128, 256])
+    func longWalk(_ count: Int) async throws {
+        let fake = largeSurface(count)
+        let read = body(await listChannel(fake).execute(operation: "plugin.get_parameters_verified", params: request("Phat FX")))
+        let rows = try #require(read["parameters"] as? [[String: Any]])
+        #expect(rows.compactMap { $0["position"] as? Int } == Array(1...count))
+        #expect(read["state"] as? String == "A")
+        #expect(read["pages_read"] as? Int == (count + 15) / 16)
+        #expect(read["end_proof"] as? String == (count == 633 ? "clamped_overlap" : "silent_forward_confirmed_by_round_trip"))
+        #expect(await fake.page == 1)
+    }
+
+    @Test("#2066: an unanswered return does not prove the last full page")
+    func missingReturn() async throws {
+        let fake = largeSurface(128)
+        await fake.loseReturnFromBoundary()
+        let read = body(await listChannel(fake).execute(operation: "plugin.get_parameters_verified", params: request("Phat FX")))
+        #expect(read["state"] as? String == "B")
+        #expect(read["pages_read"] as? Int == 8)
+        #expect(read["end_proof"] == nil)
+        #expect(await fake.page == 1)
+    }
+
+    @Test("#2066: keep the prefix and restore page three at either stop", arguments: [false, true])
+    func boundedWalk(_ shortDeadline: Bool) async throws {
+        let fake = largeSurface((OSCChannel.parameterPageLimit + 1) * 16)
+        _ = await fake.send("/3/page+", [])
+        _ = await fake.send("/3/page+", [])
+        let channel = listChannel(fake)
+        let context = OperationTraceContext(deadline: ContinuousClock.now.advanced(by: .seconds(shortDeadline ? 9 : 300)))
+        let result = await OperationTraceContext.$current.withValue(context) {
+            await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX"))
+        }
+        let read = body(result)
+        #expect(read["state"] as? String == "B")
+        let complete = try #require(read["complete"] as? Bool)
+        #expect(!complete)
+        let pages = try #require(read["pages_read"] as? Int)
+        #expect((read["parameters"] as? [[String: Any]])?.count == pages * 16)
+        if shortDeadline {
+            #expect(pages > 3 && pages < OSCChannel.parameterPageLimit)
+            #expect(read["unread_reason"] as? String == "parameter page deadline reached")
+            #expect(await fake.milliseconds() < 9000)
+        } else {
+            #expect(pages == OSCChannel.parameterPageLimit)
+            #expect(read["unread_reason"] as? String == "parameter page limit reached")
+            #expect(await fake.moves.filter { $0 == "/3/page+" }.count == pages + 1)
+        }
+        #expect(await fake.page == 3)
+    }
+
+    @Test("#2066: apply and undo on page twelve")
+    func twelfthPage() async throws {
+        let fake = largeSurface(256)
+        let channel = listChannel(fake)
+        let before = body(await channel.execute(operation: "plugin.get_parameters_verified", params: request("Phat FX")))
+        let rows = try #require(before["parameters"] as? [[String: Any]])
+        let result = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Phat FX", key: "deep", changes: [["param": "P180", "value": 0.7]])))
+        #expect(result["state"] as? String == "A")
+        #expect(await fake.text("P180") == "7.0 dB")
+        let compared = body(await channel.execute(operation: "plugin.get_parameters_verified",
+            params: request("Phat FX", compareTo: rows)))
+        let comparison = try #require(compared["comparison"] as? [String: Any])
+        let changed = try #require(comparison["changed"] as? [[String: Any]])
+        #expect(changed.compactMap { $0["position"] as? Int } == [180])
+        let inverse = body(await channel.execute(operation: "plugin.undo_parameters_verified",
+            params: request("Phat FX", key: "deep")))
+        #expect(inverse["state"] as? String == "A")
+        #expect(await fake.text("P180") == "5.0 dB")
+        #expect(await fake.writes == ["P180", "P180"])
+    }
 
     @Test("An OSC read after re-enable needs fresh feedback even with a complete old cache", arguments: [false, true])
     func readAfterResume(silent: Bool) async throws {

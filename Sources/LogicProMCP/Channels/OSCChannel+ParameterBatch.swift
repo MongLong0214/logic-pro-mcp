@@ -114,18 +114,18 @@ extension OSCChannel {
     }
 
     /// Every parameter once, in Logic's order. Nil when a page could not be proved.
-    private func readSurface(_ plugin: FocusedPlugin) async -> (values: [SurfaceValue], endProven: Bool)? {
+    private func readSurface(_ plugin: FocusedPlugin) async -> (values: [SurfaceValue], proof: String?, stop: String?, pages: Int)? {
         guard let walk = await walkAllPages(pluginName: plugin.surfaceName) else { return nil }
-        // Blank slots can occur inside a page. Only measured layouts or a
-        // positively observed clamped last page establish the end of a walk.
-        let last = walk.map.pageCount
-        guard last > 0 else { return nil }
+        guard walk.map.pageCount > 0 || walk.stop != nil else { return nil }
         var seen = Set<Int>()
         var values: [SurfaceValue] = []
+        // Compute each overlap once, rather than walking every preceding page for every slot.
+        var start = 0
         for page in walk.map.pages.keys.sorted() {
+            if page > 1 { start += walk.map.overlapShift(page) ?? Self.parameterSlotCount }
             for slot in (walk.map.pages[page] ?? [:]).keys.sorted() {
                 let location = PluginParamIndexMap.Location(page: page, slot: slot)
-                let position = walk.map.parameterIndex(of: location)
+                let position = start + slot
                 guard let name = walk.map.pages[page]?[slot] else { return nil }
                 let reading = walk.readings[location]
                 if !seen.insert(position).inserted {
@@ -144,7 +144,8 @@ extension OSCChannel {
         }
         guard await stillFocused(plugin) else { return nil }
         let known = OSCParameterTable.startState[plugin.target.identity] != nil
-        return (values, known || walk.map.isLast(last))
+        let proof = walk.proof ?? (known && walk.stop == nil ? "measured_layout" : nil)
+        return (values, proof, walk.stop, walk.map.pages.count)
     }
 
     private func stillFocused(_ plugin: FocusedPlugin) async -> Bool {
@@ -160,7 +161,7 @@ extension OSCChannel {
 
     // Slot identity requires the layout. Only requested controls need readable values.
     private func surfaceValues(_ plugin: FocusedPlugin) async -> [SurfaceValue]? {
-        guard let (values, endProven) = await readSurface(plugin), endProven, !values.isEmpty else { return nil }
+        guard let (values, proof, _, _) = await readSurface(plugin), proof != nil, !values.isEmpty else { return nil }
         if let layout = OSCParameterTable.startState[plugin.target.identity] {
             guard layout.count == values.count, zip(layout, values).allSatisfy({ expected, actual in
                 expected.position == actual.position && expected.name == actual.name
@@ -203,10 +204,11 @@ extension OSCChannel {
         case .refused(let result): return result
         case .focused(let focused): plugin = focused
         }
-        guard let (values, endProven) = await readSurface(plugin) else {
+        guard let (values, proof, stop, pages) = await readSurface(plugin) else {
             return refuse(operation, "the plug-in's parameter pages could not be read in full")
         }
-        guard !values.isEmpty else { return refuse(operation, "Logic shows no parameter of this plug-in on its surface") }
+        let endProven = proof != nil
+        guard !values.isEmpty || stop != nil else { return refuse(operation, "Logic shows no parameter of this plug-in on its surface") }
         var unread = values.filter { $0.control == nil || $0.display == nil }.map(\.name)
         for expected in OSCParameterTable.startState[plugin.target.identity] ?? [] {
             if !values.contains(where: { $0.position == expected.position && $0.name == expected.name }) {
@@ -219,7 +221,9 @@ extension OSCChannel {
             "complete": endProven && unread.isEmpty, "unread": unread, "atomic_snapshot": false, "write_attempted": false,
             "not_on_surface": OSCParameterTable.notOnSurface[plugin.target.identity] ?? [],
         ]
-        if !endProven { extras["unread_reason"] = "last parameter page not confirmed" }
+        extras["pages_read"] = pages
+        extras["end_proof"] = proof
+        if !endProven { extras["unread_reason"] = stop ?? "last parameter page not confirmed" }
         else if !unread.isEmpty { extras["unread_reason"] = "missing or inconsistent OSC slot, control or display feedback" }
         if let earlier { extras["comparison"] = Self.compare(earlier, values, plugin: plugin.target.identity) }
         return .success(endProven && unread.isEmpty ? HonestContract.encodeV2StateA(extras: extras)
@@ -421,11 +425,9 @@ extension OSCChannel {
     /// Shows the page of `location` and returns what Logic shows there now, when the name still matches.
     func slotNow(_ location: PluginParamIndexMap.Location, name: String) async -> (control: Double, display: String)? {
         for _ in 0..<Self.parameterPageLimit {
-            guard let page = await latestNumber("/3/page#").map({ Int($0) }) else { return nil }
+            guard await hasPageTime(), let page = await latestNumber("/3/page#").map({ Int($0) }) else { return nil }
             if page == location.page { break }
-            let (step, back) = page < location.page ? ("/3/page+", "/3/page-") : ("/3/page-", "/3/page+")
-            guard await press(step, onPage: 3, waitingFor: "/3/page#", readOnPage: 3) != nil else { return nil }
-            undo.append((3, back, "/3/page#"))
+            guard await pageStep(page < location.page, from: page) != nil else { return nil }
         }
         guard await latestNumber("/3/page#").map({ Int($0) }) == location.page,
               await latestText("/3/parname\(location.slot)") == name,
