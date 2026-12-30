@@ -1655,6 +1655,7 @@ extension TempoMapAX {
                       localeIdentifier: String? = nil, clock: Clock = .system,
                       clean: () -> Bool) throws -> ChannelResult {
         guard let index = edit.index else { throw ReadRefusal.eventContentChanged }
+        let segmentFormat = try requireSegmentFormat(runtime: runtime, localeIdentifier: localeIdentifier)
         let before = edit.events
         let target = edit.bpm
         let initial = before[index].tempo
@@ -1737,7 +1738,7 @@ extension TempoMapAX {
                 // exact last owned value may authorize compensation.
                 let compensation = rollbackToInitialTempo(at: index, initial: before[index],
                     expectedUnrelatedEvents: unrelatedEventWitnesses(in: before, excluding: index),
-                    in: window, localeIdentifier: localeIdentifier, runtime: runtime,
+                    in: window, localeIdentifier: localeIdentifier, segmentFormat: segmentFormat, runtime: runtime,
                     convergenceDeadlineOverride: nil, clock: clock, digitWalk: true,
                     permitsAction: permits, fallbackObserved: target)
                 if case .restored = compensation, (try? reread()) == before {
