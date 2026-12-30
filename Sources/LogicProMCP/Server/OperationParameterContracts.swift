@@ -592,7 +592,9 @@ extension OperationRegistry {
             "plugins.get_inventory": .init(params: Dictionary(uniqueKeysWithValues: ["index", "track", "track_index"].map {
                 ($0, ParamRule.unconstrained("omitted when it does not read as an integer; the channel then refuses the request",
                                              sample: .int(0)))
-            }).merging(["reveal_mixer": .enforced(.boolean, .bool(false))],uniquingKeysWith:{ _,new in new }), required: [["index", "track", "track_index"]]),
+            }).merging(["reveal_mixer": .enforced(.boolean, .bool(false)), "target_ref": targetRef,
+                        "project_ref": projectRef],uniquingKeysWith:{ _,new in new }),
+                required: [["index", "track", "track_index", "target_ref"]]),
             "plugins.get_host_parameter_manifest": .init(params: [
                 "target_ref": .enforced(.string, .string("ins_lpm_contract_306")),
                 "project_ref": projectRef,

@@ -2,6 +2,80 @@ import Foundation
 import MCP
 
 extension PluginsDispatcher {
+    /// No synthetic Arrange track or insert reference for a physical strip.
+    /// Keep both the registered element and its issued name through AX readback.
+    static func routeMixerPlugin(
+        command: String, params: [String: Value], channelParams: [String: String],
+        router: ChannelRouter, cache: StateCache, registry: TargetRegistry?,
+        runtime: AXLogicProElements.Runtime
+    ) async -> CallTool.Result {
+        let operation = "logic_plugins.\(command)"
+        let raw = params["target_ref"]?.stringValue
+        let resolved: TargetRefResolver.Resolved
+        switch await TargetRefResolver.resolveMutationIndex(
+            params, targetRegistry: registry, cache: cache, operation: operation,
+            invalidIndexResult: toolInvalidParamsResult("Mixer target_ref required"), acceptedKinds: [.mixerStrip]
+        ) {
+        case .failure(let result): return result
+        case .success(let value): resolved = value
+        }
+        guard let binding = resolved.binding, let held = binding.physicalMixerStrip,
+              let path = held.projectPath else {
+            return TargetRefResolver.staleTargetReferenceResult(raw, operation: operation,
+                hint: "Use a fresh mix_ reference from logic://mixer or a trk_ reference for an Arrange track")
+        }
+        if command != "get_inventory" {
+            guard let insert = intParamOrNil(params, "insert"), insert >= 0,
+                  params["unit"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines) != MCUChannel.pluginUnit else {
+                return toolInvalidParamsResult("A mix_ reference needs insert >= 0 and an AX parameter unit")
+            }
+        }
+        return await AXMixerStripBinding.$current.withValue(held) {
+            guard let target = AXPluginTrackBinding.resolvePluginTarget(
+                track: resolved.index, mixer: held.mixer, runtime: runtime
+            ), target.trackName.utf8.elementsEqual(binding.descriptor.trackName.utf8) else {
+                return TargetRefResolver.staleTargetReferenceResult(raw, operation: operation)
+            }
+            var request = channelParams
+            request["mixer_strip_index"] = String(resolved.index)
+            request["expected_track_name"] = target.trackName
+            if command == "get_param_verified" || command == "get_channel_eq_state_verified" {
+                guard let insert = intParamOrNil(params, keys: ["insert"]),
+                      let slots = AccessibilityChannel.verifiedInsertSlots(in: held.strip, runtime: runtime.ax),
+                      slots.indices.contains(insert), slots[insert].readStatus == .occupiedReadable,
+                      let name = slots[insert].name,
+                      let plugin = VerifiedPluginCatalog.pluginID(forObservedName: name),
+                      command != "get_channel_eq_state_verified" || plugin == "logic.stock.effect.channel_eq",
+                      ["plugin", "plugin_id", "plugin_name"].allSatisfy({ key in
+                          guard let alias = params[key]?.stringValue else { return true }
+                          return VerifiedPluginCatalog.canonicalPluginID(from: alias) == plugin
+                      }) else {
+                    return TargetRefResolver.staleTargetReferenceResult(raw, operation: operation)
+                }
+                request["plugin"] = plugin
+                request["insert"] = String(insert)
+                request["expected_plugin_identity"] = plugin
+                request["expected_slot_read_status"] = "ok"
+                request["project_expected_path"] = path
+                request["param"] = params["param"]?.stringValue
+                request["unit"] = params["unit"]?.stringValue
+            }
+            if let expected = params["project_expected_path"]?.stringValue,
+               !AppleScriptChannel.projectPathsMatch(expected, path) {
+                return toolTextResult(.error(HonestContract.encodeV2StateC(error: .projectIdentityMismatch,
+                    extras: ["operation": operation, "write_attempted": false])))
+            }
+            guard await registry?.resolve(binding.reference) != nil else {
+                return TargetRefResolver.staleTargetReferenceResult(raw, operation: operation)
+            }
+            let result = await routedTextResult(router, operation: "plugin.\(command)", params: request)
+            if command.hasPrefix("get_"), await registry?.resolve(binding.reference) == nil {
+                return TargetRefResolver.staleTargetReferenceResult(raw, operation: operation)
+            }
+            return TargetRefResolver.addEvidence(resolved.reference, fingerprint: binding.observedFingerprint, to: result)
+        }
+    }
+
     static func addInventoryTargetReferences(
         to result: CallTool.Result,
         cache: StateCache,
@@ -147,9 +221,9 @@ extension PluginsDispatcher {
         case .track:
             break
         case .mixerStrip:
-            // A Mixer ordinal is not an Arrange index; plug-in reads address the Arrange track.
+            // Only the remaining Arrange-only commands reach this branch.
             return TargetRefResolver.staleTargetReferenceResult(raw, operation: operation,
-                hint: "target_ref is a mix_ Mixer strip reference; plug-in reads take the trk_ track_ref "
+                hint: "target_ref is a mix_ Mixer strip reference; this command takes the trk_ track_ref "
                     + "with insert, or the insert's plugin_insert_ref from get_inventory")
         case .project, .pluginInsert:
             return nil

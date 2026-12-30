@@ -1310,6 +1310,25 @@ struct SemanticOracleMutationTests {
         #expect(!wrongCriterionWasAccepted)
     }
 
+    @Test(arguments: [OperationID.pluginsGetParamVerified, .pluginsGetChannelEQStateVerified])
+    func mixerParameterReadRequiresPhysicalEvidence(_ operation: OperationID) throws {
+        let oracle = try #require(SemanticOracleTable.byOperationID[operation])
+        let fixture = try #require(SemanticOracleFixtures.byOperationID[operation])
+        var response = try #require(JSONSerialization.jsonObject(with: fixture.responseData) as? [String: Any])
+        var identity = try #require(response["target_identity"] as? [String: Any])
+        response["target_ref"] = "mix_example"
+        identity.removeValue(forKey: "track_index")
+        identity["strip_binding_source"] = "ax_physical_mixer_strip"
+        identity["mixer_strip_index"] = 3
+        for observed in [3, 4] {
+            identity["acquired_mixer_strip_index"] = observed
+            response["target_identity"] = identity
+            let data = try JSONSerialization.data(withJSONObject: response)
+            let accepted = try #require(oracle.evaluate(responseData: data, readbackData: fixture.readbackData))
+            #expect(accepted == (observed == 3))
+        }
+    }
+
     @Test func pluginSetParamVerifiedOracleAcceptsCheckboxStateAWithoutWeakeningSliderStateA() throws {
         let oracle = try #require(SemanticOracleTable.byOperationID[.pluginsSetParamVerified])
         let sliderFixture = try #require(SemanticOracleFixtures.byOperationID[.pluginsSetParamVerified])

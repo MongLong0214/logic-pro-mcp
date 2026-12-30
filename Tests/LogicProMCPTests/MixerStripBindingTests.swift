@@ -69,6 +69,9 @@ private final class PluginBindingFixture: @unchecked Sendable {
     func resolve(_ track: Int = 9) -> AXPluginTrackBinding.Binding? {
         AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime)
     }
+    func resolveTarget(_ track: Int) -> AXPluginTrackBinding.Binding? {
+        AXPluginTrackBinding.resolvePluginTarget(track: track, mixer: mixer, runtime: runtime)
+    }
 }
 
 private final class PluginBindingReadCounter: @unchecked Sendable {
@@ -786,4 +789,110 @@ func plugin1116ArrangeCensusAllowsSameByteReadings(_ source: String) throws {
     ).get())
     #expect(Array(name.utf8) == Array(observed.utf8))
     #expect(f.builder.setCalls.isEmpty && f.builder.actionCalls.isEmpty)
+}
+
+// MARK: - Physical plug-in targets (#2038)
+
+@Test(arguments: ["Stereo Out", "Main Print", "Aux 1", "Bass"])
+func pluginStripBindsOnlyTheHeldElement(_ name: String) throws {
+    let f = PluginBindingFixture(stripNames: ["Other", name, "Master"])
+    let document = "file:///tmp/Session.logicx"
+    f.builder.setAttribute(f.window, kAXDocumentAttribute as String, document)
+    let held = AXMixerStripBinding.Binding(window: f.window, mixer: f.mixer, strip: f.strips[1], document: document)
+    try AXMixerStripBinding.$current.withValue(held) {
+        let binding = try #require(f.resolveTarget(1))
+        #expect(binding.trackName == name)
+        #expect(CFEqual(binding.strip, held.strip))
+        #expect(AXPluginTrackBinding.isStable(binding, runtime: f.runtime))
+        #expect(f.resolveTarget(0) == nil)
+        f.builder.setAttribute(f.builder.element(30400), kAXValueAttribute as String, " \(name) ")
+        #expect(!AXPluginTrackBinding.isStable(binding, runtime: f.runtime))
+        f.builder.setAttribute(f.builder.element(30400), kAXValueAttribute as String, "Other")
+        f.builder.setAttribute(f.builder.element(30401), kAXValueAttribute as String, "Renamed")
+        #expect(!AXPluginTrackBinding.isStable(binding, runtime: f.runtime))
+        f.builder.setAttribute(f.builder.element(30401), kAXValueAttribute as String, name)
+        let replacement = f.builder.element(30600)
+        f.builder.setAttribute(replacement, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+        f.builder.setChildren(replacement, [f.builder.element(30401)])
+        f.builder.setChildren(f.mixer, [f.strips[0], replacement, f.strips[2]])
+        #expect(!AXPluginTrackBinding.isStable(binding, runtime: f.runtime))
+        #expect(f.builder.setCalls.isEmpty && f.builder.actionCalls.isEmpty)
+    }
+}
+
+@Test(arguments: ["get_inventory", "get_param_verified", "get_channel_eq_state_verified",
+                  "set_param_verified", "set_eq_band_verified"])
+func pluginStripRejectsCompetingAddressesBeforeRouting(_ command: String) async throws {
+    let channel = MockChannel(id: .accessibility)
+    let router = ChannelRouter()
+    await router.register(channel)
+    for key in ["track", "index", "track_index"] {
+        let result = await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: command,
+            params: ["target_ref": .string("mix_expired"), key: .int(1), "insert": .int(0)],
+            router: router, cache: StateCache())
+        #expect(sharedJSONObject(sharedToolText(result))?["error"] as? String == "invalid_params")
+    }
+    let calls = await channel.executedOps
+    #expect(calls.isEmpty)
+}
+
+@Test(arguments: ["get_inventory", "get_param_verified", "get_channel_eq_state_verified",
+                  "set_param_verified", "set_eq_band_verified"])
+func pluginStripThroughTheHandler(_ command: String) async throws {
+    try await FeatureFlags.withAdr002TargetRefForTests(true) {
+        let f = try Issue291PhysicalStripReferenceTests.Fixture(aux: true)
+        let b = f.b
+        let slot = b.element(30700)
+        let bypass = b.element(30701)
+        let open = b.element(30702)
+        b.setAttribute(slot, kAXRoleAttribute as String, kAXGroupRole as String)
+        b.setAttribute(slot, kAXDescriptionAttribute as String, "Channel EQ")
+        b.setAttribute(slot, kAXPositionAttribute as String, axPoint(160, 115))
+        b.setAttribute(slot, kAXSizeAttribute as String, axSize(58, 16))
+        b.setAttribute(bypass, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        b.setAttribute(bypass, kAXDescriptionAttribute as String, "바이패스")
+        b.setAttribute(bypass, kAXValueAttribute as String, 0)
+        b.setAttribute(open, kAXRoleAttribute as String, kAXButtonRole as String)
+        b.setAttribute(open, kAXDescriptionAttribute as String, "열기")
+        b.setChildren(slot, [bypass, open])
+        b.setChildren(f.strips[2], b.makeAXRuntime().children(f.strips[2]) + [slot])
+        let cache = StateCache()
+        await cache.updateProject(ProjectInfo(name: "Session", filePath: f.bundle.path))
+        let rows = try #require(AccessibilityChannel.defaultGetMixerStates(runtime: f.logic, stoppingWhen: { false }).states)
+        await cache.updateChannelStrips(rows)
+        let registry = TargetRegistry()
+        let name = try #require(AXPluginInstanceIdentity.stripName(f.strips[2], runtime: f.logic.ax))
+        let descriptor = TargetDescriptor(trackIndex: 2, trackName: name)
+        let reference = await registry.bind(kind: .mixerStrip, descriptor: descriptor,
+            fingerprint: descriptor.fingerprint, physicalMixerStrip: rows[2].physicalBinding)
+        let router = ChannelRouter()
+        let ax = MockChannel(id: .accessibility)
+        let osc = MockChannel(id: .osc)
+        await router.register(ax)
+        await router.register(osc)
+        var request: [String: Value] = ["target_ref": .string(reference.rawValue)]
+        if command != "get_inventory" { request["insert"] = .int(0) }
+        if command == "get_param_verified" { request["param"] = .string("peak_1_gain") }
+        _ = await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: command, params: request,
+            router: router, cache: cache, targetRegistry: registry, axRuntime: f.logic)
+        let calls = await ax.executedOps
+        #expect(calls.count == 1)
+        #expect(calls.first?.1["mixer_strip_index"] == "2")
+        #expect(calls.first?.1["track"] == nil)
+        if command.hasPrefix("get_") && command != "get_inventory" {
+            #expect(calls.first?.1["expected_plugin_identity"] == "logic.stock.effect.channel_eq")
+            #expect(calls.first?.1["insert"] == "0")
+        }
+        #expect(await osc.executedOps.isEmpty)
+        let field = f.b.makeAXRuntime().children(f.strips[2])[0]
+        f.b.setAttribute(field, kAXValueAttribute as String, "Changed")
+        let stale = await PluginsDispatcher.handle(verifiedGate: VerifiedOpGate(), command: command, params: request,
+            router: router, cache: cache, targetRegistry: registry, axRuntime: f.logic)
+        #expect(sharedJSONObject(sharedToolText(stale))?["error"] as? String == "stale_target_reference")
+        #expect(await ax.executedOps.count == 1)
+        let renamed = TargetDescriptor(trackIndex: 2, trackName: "Changed")
+        let fresh = await registry.bind(kind: .mixerStrip, descriptor: renamed,
+            fingerprint: renamed.fingerprint, physicalMixerStrip: rows[2].physicalBinding)
+        #expect(fresh != reference)
+    }
 }

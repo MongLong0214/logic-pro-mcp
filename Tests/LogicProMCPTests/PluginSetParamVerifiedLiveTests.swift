@@ -9514,3 +9514,44 @@ func controlsViewSliderCheckThatFailsWithoutAWriteIsStateC(_ change: String, _ e
     #expect(sliderWrites(fixture).isEmpty)
     #expect(fixture.currentPluginViewTitle == "편집기")
 }
+
+@Test(arguments: ["Stereo Out", "Renamed Output", "Aux 1", "replacement", "ambiguous"])
+func outputStripParameterIsWrittenAndReadBackWithoutSelectingATrack(_ scenario: String) async throws {
+    let fixture = LiveFixture(track: 1, trackDisplayName: scenario, trackSelected: false,
+        pluginWindowPresent: false, openWindowOnSlotPress: true,
+        onSliderAttributeRead: { builder, _, _, writes in
+            guard writes == 0 else { return }
+            if scenario == "replacement" {
+                let replacement = builder.element(150_500)
+                builder.setAttribute(replacement, kAXRoleAttribute as String, kAXLayoutItemRole as String)
+                builder.setChildren(replacement, builder.makeAXRuntime().children(builder.element(1201)))
+                builder.setChildren(builder.element(1003), [builder.element(1200), replacement])
+            } else if scenario == "ambiguous" {
+                builder.setAttribute(builder.element(150_000), kAXValueAttribute as String, scenario)
+            }
+        })
+    let b = fixture.builder
+    b.setChildren(b.element(1002), [b.element(1100)])
+    let document = URL(fileURLWithPath: expectedPath).absoluteString
+    b.setAttribute(b.element(1001), kAXDocumentAttribute as String, document)
+    let held = AXMixerStripBinding.Binding(window: b.element(1001), mixer: b.element(1003),
+                                          strip: b.element(1201), document: document)
+    var params = thresholdParams()
+    params.removeValue(forKey: "track")
+    params["mixer_strip_index"] = "1"
+    params["expected_track_name"] = scenario
+    let request = params
+    let result = await AXMixerStripBinding.$current.withValue(held) {
+        await runLive(fixture: fixture, params: request)
+    }
+    if scenario == "replacement" || scenario == "ambiguous" {
+        #expect(result["state"] as? String == "C")
+        #expect(fixture.sliderWriteCount.value == 0)
+    } else {
+        #expect(result["state"] as? String == "A", "\(result)")
+        #expect(result["observed_normalized"] as? Double == 60)
+        #expect(fixture.sliderWriteCount.value == 1)
+    }
+    let header = b.elementID(b.element(1100))
+    #expect(!fixture.axActions.value.contains { $0.element == header })
+}

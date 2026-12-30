@@ -23,7 +23,7 @@ extension OSCChannel {
         }
         if let refusal = await preflight(operation, params, write: false, project: false) { return refusal }
         let project = await host.project()
-        guard let selected = await selectTrack(index: track, expectedName: nil) else {
+        guard let selected = await selectTrack(index: track, expectedName: params["expected_track_name"]) else {
             return refuse(operation, selectionRefusal ?? "the surface could not be proved to have track \(track) selected")
         }
         await showPage(3)

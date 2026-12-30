@@ -234,6 +234,9 @@ actor TargetRegistry {
                     && binding.projectEpoch == projectEpoch
                     && binding.topologyGeneration == topologyGeneration
                     && binding.physicalMixerStrip?.matches(physicalMixerStrip) == true
+                    // A fresh read after a rename must issue the new name, even
+                    // when Logic kept the physical strip. Reordering alone is fine.
+                    && binding.descriptor.trackName.utf8.elementsEqual(descriptor.trackName.utf8)
             }
             return
             binding.physicalTrack == nil && binding.physicalMixerStrip == nil && binding.kind == kind

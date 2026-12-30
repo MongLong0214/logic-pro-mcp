@@ -199,13 +199,17 @@ extension AccessibilityChannel {
         return result.with(message: text)
     }
 
+    private static func pluginPosition(_ params: [String: String]) -> String? {
+        AXMixerStripBinding.current == nil ? params["track"] : params["mixer_strip_index"]
+    }
+
     private static func inventoryReply(
         params: [String: String],
         runtime: AXLogicProElements.Runtime,
         revealMixer: MixerRevealAction
     ) async -> ChannelResult {
         let operation = "logic_plugins.get_inventory"
-        guard let trackRaw = params["track"] ?? params["track_index"] ?? params["index"],
+        guard let trackRaw = pluginPosition(params) ?? params["track_index"] ?? params["index"],
               let track = Int(trackRaw), track >= 0 else {
             return .error(HonestContract.encodeV2StateC(
                 error: .invalidParams,
@@ -218,6 +222,7 @@ extension AccessibilityChannel {
             ))
         }
 
+        let positionKey = AXMixerStripBinding.current == nil ? "track" : "mixer_strip_index"
         let fetchedAt = ISO8601DateFormatter.cacheFormatter.string(from: Date())
         let revealRequested: Bool
         switch params["reveal_mixer"] {
@@ -233,7 +238,9 @@ extension AccessibilityChannel {
         // strip cannot be located — there is nothing to enumerate, so this is
         // State B `readback_unavailable` rather than a fabricated empty chain.
         let ensuredMixer: (mixer: AXUIElement?, result: MixerRevealResult)
-        if let observed = mixerWithoutRevealForInventory(
+        if let held = AXMixerStripBinding.current {
+            ensuredMixer = (held.mixer, .alreadyVisible)
+        } else if let observed = mixerWithoutRevealForInventory(
             runtime: runtime, revealRequested: revealRequested
         ) {
             ensuredMixer = observed
@@ -250,7 +257,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "ax_subtree_unreadable",
@@ -270,7 +277,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": reveal.windowUnavailable ? "logic_window_unavailable" : "mixer_not_visible",
@@ -299,13 +306,13 @@ extension AccessibilityChannel {
         }
         var bindingRefusal: String?
         var failingHeader: Int?
-        guard let target = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime,
+        guard let target = AXPluginTrackBinding.resolvePluginTarget(track: track, mixer: mixer, runtime: runtime,
             onRefusal:{ bindingRefusal = $0 }, onRefusalHeaderIndex:{ failingHeader = $0 }) else {
             return .success(HonestContract.encodeV2StateB(
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "ax_subtree_unreadable",
@@ -317,6 +324,9 @@ extension AccessibilityChannel {
                 ]
             ))
         }
+        if let refusal = pluginReferenceBindingGuard(params: params, target: target, operation: operation, identity: [:]) {
+            return refusal
+        }
         let projectBefore = AXPluginTrackBinding.projectObservation(target, runtime: runtime)
 
         guard let slots = AXLogicProElements.audioPluginInsertSlots(in: target.strip, runtime: runtime.ax) else {
@@ -324,7 +334,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "ax_subtree_unreadable",
@@ -345,7 +355,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "insert_section_not_enumerable",
@@ -370,7 +380,7 @@ extension AccessibilityChannel {
                 reason: .readbackUnavailable,
                 extras: [
                     "operation": operation,
-                    "track": track,
+                    positionKey: track,
                     "plugins_source": "ax",
                     "plugins_fetched_at": fetchedAt,
                     "plugins_unknown_reason": "occupied_insert_name_unreadable",
@@ -397,6 +407,15 @@ extension AccessibilityChannel {
             "mixer_strip_index": target.mixerStripIndex,
             "plugins": built.items,
         ]
+        if AXMixerStripBinding.current != nil {
+            guard AXPluginTrackBinding.isStable(target, runtime: runtime) else {
+                return .error(HonestContract.encodeV2StateC(error: .staleTargetReference,
+                    extras: ["operation": operation, "write_attempted": false]))
+            }
+            extras.removeValue(forKey: "track")
+            extras.removeValue(forKey: "track_name")
+            extras["mixer_strip_name"] = target.trackName
+        }
         if let before = projectBefore,
            let after = AXPluginTrackBinding.projectObservation(target, runtime: runtime),
            before == after {
@@ -2498,7 +2517,7 @@ extension AccessibilityChannel {
     ) async -> ChannelResult {
 
         // Step 1 — schema / params (presence, type, range, unit).
-        guard let trackRaw = params["track"], let track = Int(trackRaw), track >= 0 else {
+        guard let trackRaw = pluginPosition(params), let track = Int(trackRaw), track >= 0 else {
             return .error(invalidParamsStateC(operation, "missing or invalid 'track' (Int >= 0)"))
         }
         guard let insertRaw = params["insert"], let insert = Int(insertRaw), insert >= 0 else {
@@ -2527,7 +2546,7 @@ extension AccessibilityChannel {
         let mode = params["mode"] ?? ""
 
         var preResolutionIdentity = selector.preResolutionIdentity
-        preResolutionIdentity["track_index"] = track
+        preResolutionIdentity[AXMixerStripBinding.current == nil ? "track_index" : "mixer_strip_index"] = track
 
         // Steps 2-3 — mode + project path gate (precedence: path-mismatch wins
         // over a later unsupported-param, AC23).
@@ -2549,7 +2568,7 @@ extension AccessibilityChannel {
         // `stale_target_reference` instead of a wrong-target write during the
         // state-cache latency window. Absent (explicit-index path) it is a no-op,
         // so the default/flag-off behaviour is byte-invariant.
-        if let guardResult = targetTrackNameGuard(
+        if AXMixerStripBinding.current == nil, let guardResult = targetTrackNameGuard(
             operation: operation,
             track: track,
             expectedTrackName: params["expected_track_name"],
@@ -2962,7 +2981,7 @@ extension AccessibilityChannel {
             return VerifiedPluginCatalog.canonicalPluginID(from: identity) ?? identity
         }
         let expectedBuild = requestedValue == nil ? params["expected_build_fingerprint"] : resolvedPluginIdentity.flatMap(MeasuredControl.lookup)?.build
-        guard let trackRaw = params["track"], let track = Int(trackRaw), track >= 0,
+        guard let trackRaw = pluginPosition(params), let track = Int(trackRaw), track >= 0,
               let insertRaw = params["insert"], let insert = Int(insertRaw), insert >= 0,
               let pluginAlias = params["plugin"]?.trimmingCharacters(in: .whitespacesAndNewlines),
               !pluginAlias.isEmpty,
@@ -3066,7 +3085,7 @@ extension AccessibilityChannel {
         let operation = "logic_plugins.get_channel_eq_state_verified"
         let pluginID = "logic.stock.effect.channel_eq"
         guard params["value"] == nil, params["mode"] == nil, params["confirmation"] == nil,
-              let trackRaw = params["track"], let track = Int(trackRaw), track >= 0,
+              let trackRaw = pluginPosition(params), let track = Int(trackRaw), track >= 0,
               let insertRaw = params["insert"], let insert = Int(insertRaw), insert >= 0,
               let alias = params["plugin"], VerifiedPluginCatalog.canonicalPluginID(from: alias) == pluginID,
               let expectedPath = params["project_expected_path"], !expectedPath.isEmpty,
@@ -3123,7 +3142,7 @@ extension AccessibilityChannel {
     ) async -> ChannelResult {
         let operation = "logic_plugins.get_param_verified"
         guard params["value"] == nil, params["mode"] == nil,
-              let trackRaw = params["track"], let track = Int(trackRaw), track >= 0,
+              let trackRaw = pluginPosition(params), let track = Int(trackRaw), track >= 0,
               let insertRaw = params["insert"], let insert = Int(insertRaw), insert >= 0,
               let pluginAlias = params["plugin"], let suppliedParam = params["param"], !suppliedParam.isEmpty,
               let expectedPath = params["project_expected_path"], !expectedPath.isEmpty,
@@ -3696,14 +3715,15 @@ extension AccessibilityChannel {
 
         // Acquire identity before selection can yield to a changed Arrange order. A reference's
         // name must authorize this independently read binding, not a later replacement target.
-        let mixerLookup = AXLogicProElements.mixerAreaLookup(runtime: runtime)
+        let mixerLookup = AXMixerStripBinding.current.map { AXLogicProElements.MixerAreaLookup.found($0.mixer) }
+            ?? AXLogicProElements.mixerAreaLookup(runtime: runtime)
         guard let mixer = mixerLookup.mixer else {
             return .error(incompleteInventoryStateC(
                 operation, requestedIdentity,
                 mixerLookup.childrenUnread ? "the mixer's children did not read" : "mixer area was not locatable"
             ))
         }
-        guard let target = AXPluginTrackBinding.resolve(track: track, mixer: mixer, runtime: runtime) else {
+        guard let target = AXPluginTrackBinding.resolvePluginTarget(track: track, mixer: mixer, runtime: runtime) else {
             return .error(incompleteInventoryStateC(operation, requestedIdentity,
                 pluginTrackBindingFailureDetail(mixer: mixer, runtime: runtime)))
         }
@@ -3722,13 +3742,13 @@ extension AccessibilityChannel {
         // may move during selection, so never use the ordinal to reacquire it.
         let identity = requestedIdentity.merging([
             "acquired_mixer_strip_index": target.mixerStripIndex,
-            "strip_binding_source": "ax_unique_track_and_strip_name",
+            "strip_binding_source": AXMixerStripBinding.current == nil ? "ax_unique_track_and_strip_name" : "ax_physical_mixer_strip",
         ]) { _, observed in observed }
 
         // Step 6 — track verified select. Drive the AX-native selection ladder,
         // then confirm the target header reads back as selected (a write that the
         // AX API accepted vacuously must not be trusted — v3.0.9 lesson).
-        if !access.isRead && !access.usesHostManifest {
+        if AXMixerStripBinding.current == nil && !access.isRead && !access.usesHostManifest {
         guard AXLogicProElements.selectTrackViaAX(at: track, runtime: runtime, heldHeader: target.header,
                 permittingWrite: pluginOperationIsCurrent) else {
             return .error(trackSelectionFailedStateC(operation, identity, "AX track selection write failed for track \(track)"))
@@ -3902,7 +3922,9 @@ extension AccessibilityChannel {
         }
         func acquisitionAllowed() -> Bool {
             guard pluginOperationIsCurrent() else { return false }
-            guard let contextIsCurrent = access.readContextIsCurrent else { return true }
+            guard let contextIsCurrent = access.readContextIsCurrent else {
+                return AXMixerStripBinding.current == nil || retainedTargetIsCurrent()
+            }
             guard !readContextEnded else { return false }
             guard contextIsCurrent() else {
                 endReadContext(.acquisitionProject)
@@ -9012,7 +9034,7 @@ extension AccessibilityChannel {
 
     private static func resolvedIdentity(track: Int, insert: Int, pluginID: String) -> [String: Any] {
         [
-            "track_index": track,
+            AXMixerStripBinding.current == nil ? "track_index" : "mixer_strip_index": track,
             "insert": insert,
             "plugin_id": pluginID,
         ]

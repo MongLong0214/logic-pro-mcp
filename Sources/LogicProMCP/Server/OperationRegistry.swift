@@ -818,7 +818,7 @@ enum OperationRegistry {
             Mutability.readOnly,
             DeadlineClass.short,
             VerificationPolicy.none,
-            TargetPolicy.none,
+            TargetPolicy.acceptsStableTarget,
             ["index", "track", "track_index", "reveal_mixer"]
         ),
         (
