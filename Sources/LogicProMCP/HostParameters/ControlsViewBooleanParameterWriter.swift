@@ -456,6 +456,30 @@ enum ControlsViewBooleanParameterWriter {
         let refusal: String?
     }
 
+    /// What a plug-in window shows to a caller while Logic is behind another application (LB-226).
+    struct BehindLook: Equatable {
+        let view: PluginWindowView
+        /// The switch rows of a window that was opened in front answer as buttons without a value there.
+        let switchesReadable: Bool
+    }
+
+    static func behindLook(at window: AXUIElement, runtime: AXHelpers.Runtime) -> BehindLook? {
+        guard case let .success(.some(view)) = observedView(in: window, windowRefresher: { window }, runtime: runtime) else { return nil }
+        guard view == .controls else { return BehindLook(view: view, switchesReadable: true) }
+        guard case let .success(tables) = AXLogicProElements.pluginEditorCensus(in: window, role: kAXTableRole, runtime: runtime),
+              tables.matches.count == 1, let table = tables.matches.first,
+              case let .success(rows) = controlsRows(in: table, runtime: runtime) else { return nil }
+        var buttons = 0, switches = 0
+        for row in rows {
+            for cell in AXHelpers.getChildren(row, runtime: runtime) {
+                let roles = AXHelpers.getChildren(cell, runtime: runtime).map { AXHelpers.getRole($0, runtime: runtime) }
+                if roles.contains(kAXCheckBoxRole as String) { switches += 1 }
+                if roles.contains(kAXStaticTextRole as String), roles.contains(kAXButtonRole as String) { buttons += 1 }
+            }
+        }
+        return BehindLook(view: view, switchesReadable: switches > 0 || buttons == 0)
+    }
+
     /// Identify the entry view from the bound window's measured structure, then
     /// enter the requested view only when necessary. AXPress status and AXTitle
     /// are not confirmation: the requested structure must appear before the
@@ -686,10 +710,11 @@ enum ControlsViewBooleanParameterWriter {
                     if before {
                         let afterStructure = controlsTableEvidence(in: window, runtime: runtime)
                         if case .noTable = afterStructure, witness(.editor) { return .success(.editor) }
+                        noteUnconfirmedBoundView("editor second_structure=\(afterStructure)")
                         // A proven structural change during our view selection
                         // is not a failed attribute read. Wait for a stable view.
-                        if case .controls = afterStructure, witness(.editor) { return .success(nil) }
-                        noteUnconfirmedBoundView("editor second_structure=\(afterStructure)")
+                        // Logic can show the table before its rows (2026-12-28, Tape Delay).
+                        if afterStructure != .noTable, witness(.editor) { return .success(nil) }
                     } else {
                         noteUnconfirmedBoundView("editor header_witness=false")
                     }
@@ -714,6 +739,8 @@ enum ControlsViewBooleanParameterWriter {
                 case .unconfirmed, .rowsUnreadable, .settling:
                     let shape = viewStructureObservation(in: window, waitedMilliseconds: 0, runtime: runtime)
                     noteUnconfirmedBoundView("unconfirmed tables=\(shape.tableCount) rows=\(shape.rowCount)")
+                    // Half a table beside sliders that no longer answer: the same change, seen a moment later.
+                    if witness(.editor) { return .success(nil) }
                 }
             }
             return .failure(error)

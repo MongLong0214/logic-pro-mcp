@@ -63,7 +63,8 @@ extension AccessibilityChannel {
         guard let original, let population, let peerFootprints, let destination, let before, let after else { return false }
         let current = renewal?.pair ?? original
         guard let observation = HeldSelectionAssociation(window: current.strip.window, logic: runtime,
-            expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true) else { return false }
+            expectedProject: nil, requiresProjectReference: false, allowsSelectedChildRailEntry: true,
+            allowsMixerGroupEntry: true, retainedMixerSource: current.strip) else { return false }
         let proof = ChangedSendModeObservation(original: original, current: current, renewal: renewal,
             control: control, footprint: footprint, population: population, peerFootprints: peerFootprints,
             checkedDestination: destination, before: before, after: after, observation: observation)

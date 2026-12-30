@@ -55,11 +55,15 @@ sys.stderr.write("fake gh: no route for " + line + "\\n")
 sys.exit(99)
 '''
 
-CHANGELOG = """# Changelog
+VERIFICATION = """Verified on: Logic Pro 13.0
+Not verified: Logic Pro 12.x"""
+CHANGELOG = f"""# Changelog
 
 ---
 
 ## [Unreleased]
+
+{VERIFICATION}
 
 - A new thing (#1). It does more.
   Continued line.
@@ -68,6 +72,8 @@ CHANGELOG = """# Changelog
 ---
 
 ## [1.2.0] — 2026-01-02
+
+{VERIFICATION}
 
 Intro prose.
 
@@ -79,6 +85,12 @@ Intro prose.
 
 - Oldest.
 """
+
+
+def candidate_file(c, path):
+    if path == P.SERVER_CONFIG:
+        return f'static let serverVersion = "{c.ver}"'
+    return {"CHANGELOG.md": P.changelog_cut(CHANGELOG, c.ver, c.date)}[path]
 
 
 class Fake:
@@ -218,10 +230,17 @@ class CutTests(unittest.TestCase):
         self.assertIn("- No caller-facing changes have landed after the v1.3.0 source candidate.", unreleased)
         self.assertNotIn("A new thing", unreleased)
         dated = out.split("## [1.3.0] — 2026-02-03", 1)[1].split("## [1.2.0]", 1)[0]
+        self.assertTrue(dated.startswith(f"\n\n{VERIFICATION}\n\n- A new thing"))
+        self.assertNotIn(VERIFICATION, unreleased)
         self.assertIn("- A new thing (#1). It does more.\n  Continued line.", dated)
         self.assertIn("- **Bold title (#2).** And the body.", dated)
         self.assertIn("\n---\n\n## [1.3.0]", out)
         self.assertNotIn("\n\n\n", out)
+
+    def test_cut_requires_each_verification_line_in_unreleased(self):
+        for line in VERIFICATION.splitlines():
+            with self.subTest(line=line), self.assertRaisesRegex(P.Stop, line.split(":")[0]):
+                P.changelog_cut(CHANGELOG.replace(line, "", 1), "1.3.0", "2026-02-03")
 
     def test_cutting_twice_refuses_because_only_the_placeholder_is_left(self):
         once = P.changelog_cut(CHANGELOG, "1.3.0", "2026-02-03")
@@ -261,7 +280,7 @@ class CutTests(unittest.TestCase):
                 if path != "CHANGELOG.md":
                     self.assertEqual(Path(tmp, path).read_text(), expected.get(path, text), path)
 
-    def test_current_tree_changes_only_the_25_version_lines_from_3230(self):
+    def test_current_tree_changes_only_declared_version_lines(self):
         # Keep this inventory independent of DECLARATIONS. Compare whole lines
         # by their leading text so unrelated edits above them don't shift the test.
         expected = {
@@ -278,17 +297,21 @@ class CutTests(unittest.TestCase):
             "manifest.json": ['"version":', '"download_url":'],
         }
         old = P.server_version((REPO / P.SERVER_CONFIG).read_text())
-        date = P.previous_release_date((REPO / "CHANGELOG.md").read_text(), old)
+        changelog = (REPO / "CHANGELOG.md").read_text()
+        date = P.previous_release_date(changelog, old)
         c = ctx("v" + P.bump_versions(old)["minor"])
         c.date = date
         paths = P.git(["grep", "-lIF", old, "--", "."], REPO).stdout.splitlines()
         paths += ["Sources/LogicProMCP/Resources/ResourceProvider.swift", "Tests/LogicProMCPTests/ResourceProviderTests.swift"]
-        files = {path: (REPO / path).read_text() for path in paths}
-        files["CHANGELOG.md"] = CHANGELOG
+        # Include the generated listing even when it still names the preceding release.
+        files = {path: (REPO / path).read_text() for path in set(paths).union(expected)}
+        history = changelog[changelog.index(f"## [{old}]"):]
+        files["CHANGELOG.md"] = CHANGELOG.split("## [1.2.0]")[0] + history
         with tempfile.TemporaryDirectory() as tmp:
             self.write_tree(tmp, files)
             changed = P.apply_cut(tmp, c, old, date)
             self.assertEqual(set(changed), set(expected) | {"CHANGELOG.md"})
+            self.assertTrue(Path(tmp, "CHANGELOG.md").read_bytes().endswith(history.encode()))
             # A new declaration outside the table would otherwise leave the diff unchanged.
             declaration = re.compile(r'(?i)(?:^\s*(?:\w+\s+)*"?\w*version"?\s*[:=]|--version |/releases/download/v)')
             for path in files:
@@ -302,10 +325,23 @@ class CutTests(unittest.TestCase):
                 after = Path(tmp, path).read_text().splitlines()
                 self.assertEqual(len(before), len(after), path)
                 edits = [(a.strip(), b) for a, b in zip(before, after) if a != b]
+                if path == "Sources/LogicProMCPListing/Listing.swift":
+                    stamps = [line.strip() for line in after if line.strip().startswith('"lastModified":')]
+                    self.assertTrue(stamps)
+                    self.assertEqual(set(stamps), {f'"lastModified": "{date}T00:00:00Z",'})
+                    edits = [(a, b) for a, b in edits if not a.startswith('"lastModified":')]
                 self.assertEqual(len(edits), len(prefixes), path)
                 for (a, b), prefix in zip(edits, prefixes):
                     self.assertTrue(a.startswith(prefix), (path, a))
                     self.assertIn(c.ver, b)
+
+    def test_cut_refuses_a_prior_listing_with_mismatched_stamps(self):
+        files = self.small_tree("1.2.0", "2026-01-02")
+        files[P.LISTING] = files[P.LISTING].replace('"version": "1.2.0"', '"version": "1.1.0"')
+        with tempfile.TemporaryDirectory() as tmp:
+            self.write_tree(tmp, files)
+            with self.assertRaisesRegex(P.Stop, "lastModified"):
+                P.apply_cut(tmp, ctx(), "1.2.0", "2026-01-02")
 
     def test_a_duplicated_server_version_row_is_refused(self):
         row = self.PUBLISHED_ROW + self.PUBLISHED_PARAGRAPH
@@ -591,6 +627,16 @@ class HoldAndTagTests(unittest.TestCase):
         self.assertIn(f"exit 137: {FailureCauseTests.KILLED}", detail)
         self.assertTrue(detail.endswith("END"), detail)
 
+    def test_the_whole_output_of_release_sh_is_kept(self):
+        """v3.23.0: the stage reported the last line of stdout, and the refusal that ended it was on stderr."""
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"LPM_WORK_DIR": tmp}), \
+                mock.patch.object(P, "run", return_value=cp(1, "356 labels agree\n", "inventory: blank entry\n")):
+            c = ctx()
+            self.assertEqual(P.release_sh(c, 42, {}).returncode, 1)
+            kept = (c.work / "release.sh.log").read_text(encoding="utf-8")
+        self.assertIn("356 labels agree", kept)
+        self.assertIn("inventory: blank entry", kept)
+
     def test_a_tag_for_another_sha_is_refused(self):
         (status, detail), _ = self.run_stage(cp(0), remote=("t" * 40, "c" * 40))
         self.assertEqual(status, "failed")
@@ -651,7 +697,11 @@ esac
         (tmp / "work/Scripts/release-verify-candidate.py").write_text(self.STUB_VERIFIER)
         (tmp / "work/Scripts/release-qualify.sh").write_text(f'#!/bin/sh\ntouch "{tmp}/qualified"\nexit {qualifier_exit}\n')
         (tmp / "work/Scripts/qualification_summary.py").write_text(
-            "import hashlib, sys\nassert '--results' in sys.argv\n"
+            "import hashlib, sys\n"
+            "if sys.argv[1] == 'claims':\n    print('tracks.mute,tracks.solo')\n    sys.exit()\n"
+            "if sys.argv[1] == 'pack':\n    assert '--sha256' in sys.argv\n    print('packed')\n    sys.exit()\n"
+            "if sys.argv[1] == 'notes':\n    assert '--summary' in sys.argv\n    sys.exit()\n"
+            "assert '--results' in sys.argv\n"
             "if sys.argv[1] == 'build':\n    open(sys.argv[sys.argv.index('--out') + 1], 'w').write('{}')\n"
             "else:\n    print(hashlib.sha256(b'{}').hexdigest())\n")
         (tmp / "work/Package.resolved").write_text("{}")
@@ -688,6 +738,33 @@ esac
         self.assertEqual(self.tags(tmp), [])
         self.assertEqual(git("tag", "--list").stdout.split(), [])
 
+    def test_pending_locale_qualifies_same_binary_once_before_tag(self):
+        tmp, git = self.sandbox(qualifier_exit=0)
+        scripts = tmp / "work/Scripts"
+        summary = scripts / "qualification_summary.py"
+        summary.write_text("import os, sys\nif sys.argv[1] == 'build' and not os.path.exists('peer'):\n"
+                           "    print('ko-KR')\n    sys.exit(75)\n"
+                           + summary.read_text())
+        (scripts / "release_pipeline.py").write_text(
+            "import pathlib\ndef qualify_peer(locale, binary):\n"
+            "    assert locale == 'ko-KR' and pathlib.Path(binary).read_bytes() == b'binary'\n"
+            "    pathlib.Path('peer').touch()\n    return 0\n")
+        (scripts / "release-qualify.sh").write_text('mkdir "$LPM_NATIVE_RESULTS"\n')
+        (tmp / "work/.gitignore").write_text(".build/\npeer\n__pycache__/\n")
+        git("add", "-A")
+        git("commit", "-qm", "pending locale")
+        git("push", "-q", "origin", "main")
+        done = self.release(tmp)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertTrue((tmp / "work/peer").exists())
+        self.assertEqual(self.tags(tmp), ["v1.0.0"])
+
+    def test_other_language_restored_on_failure(self):
+        with mock.patch.object(P, "restart_logic") as restart, mock.patch.object(P, "prepare_logic"), \
+                mock.patch.object(P, "close_fixture"), mock.patch.object(P.subprocess, "run", return_value=cp(1)):
+            self.assertEqual(P.qualify_peer("ko-KR", "candidate"), 1)
+            self.assertEqual(restart.call_args_list, [mock.call("ko-KR"), mock.call("en-US")])
+
     def test_a_passing_qualification_tags_in_the_same_invocation(self):
         tmp, git = self.sandbox(qualifier_exit=0)
         done = self.release(tmp)
@@ -696,6 +773,20 @@ esac
         message = git("for-each-ref", "--format=%(contents)", "refs/tags/v1.0.0").stdout
         self.assertIn("Native-qualified:", message)
         self.assertIn("Qualification-summary-sha256: " + hashlib.sha256(b"{}").hexdigest(), message)
+
+        self.assertIn("Qualification-summary-data: packed", message)
+
+    def test_rejected_push_removes_only_new_tag_and_preserves_summary(self):
+        tmp, git = self.sandbox(qualifier_exit=0)
+        hook = tmp / "origin.git/hooks/pre-receive"
+        hook.write_text("#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        self.assertNotEqual(self.release(tmp).returncode, 0)
+        self.assertFalse(git("tag", "--list").stdout)
+        digest = hashlib.sha256(b"{}").hexdigest()
+        self.assertEqual((tmp / "work/.build/qualification-summary" / (digest + ".json")).read_bytes(), b"{}")
+        hook.unlink()
+        self.assertEqual(self.release(tmp).returncode, 0)
 
     def test_a_hold_stops_after_qualification_and_before_the_tag(self):
         tmp, git = self.sandbox(qualifier_exit=0)
@@ -983,6 +1074,18 @@ class LandTests(unittest.TestCase):
                 self.assertIn(reason, caught.exception.detail)
                 self.assertIn(world.head, caught.exception.detail)
                 self.assertEqual(world.merges(), [])
+
+    def test_native_wait_and_cancelled_build(self):
+        detail = dict(headSha="a", status="in_progress", jobs=[
+            dict(name="native-logic-e2e", conclusion="success")])
+        self.assertIsNone(P.native_state(detail, "a", None))
+        detail.update(status="completed", conclusion="failure")
+        detail["jobs"][0]["conclusion"] = "failure"
+        detail["jobs"].append(dict(name="release-build", conclusion="cancelled"))
+        self.assertEqual(P.native_state(detail, "a", None), "upstream")
+        detail["jobs"][1]["conclusion"] = "success"
+        with self.assertRaises(P.Stop):
+            P.native_state(detail, "a", None)
 
     def test_failed_native_is_not_retried_as_an_unrelated_ci_failure(self):
         world = World(self, [], ci_status="completed", ci_conclusion="failure")
@@ -1646,12 +1749,25 @@ class StageStateTests(unittest.TestCase):
                 mock.patch.object(P, "fetch"), mock.patch.object(P, "main_file", return_value=server):
             self.assertEqual(P.stage_cut(ctx()), ("skipped", "pr#5-open"))
 
+    def test_candidate_requires_each_verification_line_before_dispatch(self):
+        c = ctx()
+        for line in VERIFICATION.splitlines():
+            notes = candidate_file(c, "CHANGELOG.md").replace(line, "", 1)
+            with self.subTest(line=line), mock.patch.object(P, "fetch"), mock.patch.object(P, "main_head"), \
+                    mock.patch.object(P, "remote_tag", return_value=None), \
+                    mock.patch.object(P, "main_file", side_effect=[candidate_file(c, P.SERVER_CONFIG), notes]), \
+                    mock.patch.object(P, "candidate_run") as runs, mock.patch.object(P, "dispatch_and_wait") as dispatch:
+                with self.assertRaisesRegex(P.Stop, line.split(":")[0]):
+                    P.stage_candidate(c)
+                runs.assert_not_called()
+                dispatch.assert_not_called()
+
     def test_candidate_is_done_when_a_dispatch_run_succeeded_for_the_head(self):
         runs = {"workflow_runs": [{"id": 3, "head_sha": "s" * 40, "created_at": "1", "status": "completed", "conclusion": "success"}]}
         with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps(runs)}]), mock.patch.object(P, "fetch"), \
                 mock.patch.object(P, "candidate_reusable", return_value=True), \
                 mock.patch.object(P, "main_head", return_value="s" * 40), mock.patch.object(P, "remote_tag", return_value=None), \
-                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'):
+                mock.patch.object(P, "main_file", side_effect=candidate_file):
             self.assertEqual(P.stage_candidate(ctx())[0], "skipped")
 
     def test_a_successful_run_with_an_unusable_artifact_is_not_reused(self):
@@ -1663,7 +1779,7 @@ class StageStateTests(unittest.TestCase):
         with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps(runs)}]), mock.patch.object(P, "fetch"), \
                 mock.patch.object(P, "candidate_reusable", return_value=False), \
                 mock.patch.object(P, "main_head", return_value=sha), mock.patch.object(P, "remote_tag", return_value=None), \
-                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'):
+                mock.patch.object(P, "main_file", side_effect=candidate_file):
             status, detail = P.stage_candidate(ctx(dry=True))
         self.assertIn("would dispatch", detail)
 
@@ -1693,7 +1809,7 @@ class StageStateTests(unittest.TestCase):
     def test_candidate_dry_run_dispatches_nothing(self):
         with Fake([{"match": "workflows/release.yml/runs", "out": json.dumps({"workflow_runs": []})}]) as fake, mock.patch.object(P, "fetch"), \
                 mock.patch.object(P, "main_head", return_value="s" * 40), mock.patch.object(P, "remote_tag", return_value=None), \
-                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'):
+                mock.patch.object(P, "main_file", side_effect=candidate_file):
             status, detail = P.stage_candidate(ctx(dry=True))
             self.assertEqual(status, "skipped")
             self.assertIn("would dispatch", detail)
@@ -1708,7 +1824,7 @@ class StageStateTests(unittest.TestCase):
 
         with mock.patch.object(P, "fetch"), mock.patch.object(P, "main_head", return_value=sha), \
                 mock.patch.object(P, "remote_tag", return_value=None), mock.patch.object(P, "candidate_run", return_value=None), \
-                mock.patch.object(P, "main_file", return_value='static let serverVersion = "1.3.0"'), mock.patch.object(P, "sync_checkout"), \
+                mock.patch.object(P, "main_file", side_effect=candidate_file), mock.patch.object(P, "sync_checkout"), \
                 mock.patch.object(P, "dispatch_and_wait", dispatch):
             with self.assertRaises(P.Stop) as caught:
                 P.stage_candidate(ctx())
@@ -1957,6 +2073,18 @@ class DocsTests(unittest.TestCase):
             Path(tmp, "README.md").write_text(readme)
             with mock.patch.object(CHECK, "REPO", tmp):
                 self.assertEqual(CHECK.main(), 0)
+
+    def test_check_requires_each_verification_line_even_with_matching_readme(self):
+        for line in VERIFICATION.splitlines():
+            unreleased, dated = CHANGELOG.split("## [1.2.0]")
+            notes = unreleased + "## [1.2.0]" + dated.replace(line, "", 1)
+            readme = N.apply("<!-- release-notes:begin 1.1.0 -->\n<!-- release-notes:end -->\n", notes, "1.2.0")
+            with self.subTest(line=line), tempfile.TemporaryDirectory() as tmp, \
+                    mock.patch.object(CHECK, "REPO", tmp), contextlib.redirect_stderr(io.StringIO()) as error:
+                Path(tmp, "README.md").write_text(readme)
+                Path(tmp, "CHANGELOG.md").write_text(notes)
+                self.assertEqual(CHECK.main(), 1)
+                self.assertIn(line.split(":")[0], error.getvalue())
 
     def test_the_repository_readme_matches_its_generator(self):
         self.assertEqual(CHECK.main(), 0)

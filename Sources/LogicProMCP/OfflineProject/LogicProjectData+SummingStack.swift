@@ -47,6 +47,7 @@ extension LogicProjectData {
         func unused(_ c: RoutedChannel) -> Bool { c.own.starts(with: SummingStack.placeholder) }
 
         // where every member outputs, when it is one place and not a bus still on its placeholder
+        let sentTo = Set(sendsByOwner().values.flatMap { $0 }.map { "Bus \($0.bus)" })
         var target = "Output 1-2"
         if Set(feeders.map(\.destination)).count == 1,
            let shared = chans.first(where: { $0.own == feeders[0].destination && $0.own.contains { $0 != 0 } }),
@@ -55,15 +56,14 @@ extension LogicProjectData {
             if target.hasPrefix("Bus ") {
                 let onBus = Set(chans.filter { $0.inUse && $0.destination == shared.own }.map(\.owner))
                 let fed = chans.filter { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == shared.own }
-                if onBus == Set(feeders.map(\.owner)), fed.count == 1 {
-                    return try makeMainTrack(ofAux: fed[0], bus: shared.label, members: ordered, rows: rows)
+                if onBus == Set(feeders.map(\.owner)), fed.count == 1, !sentTo.contains(shared.label) {
+                    return try makeMainTrack(ofAux: fed[0], name: name, bus: shared.label, members: ordered, rows: rows)
                 }
             }
         }
 
         // the lowest bus nothing outputs to, is fed from or sends to
         let routed = Set(chans.flatMap { [$0.destination, $0.input] })
-        let sentTo = Set(sendsByOwner().values.flatMap { $0 }.map { "Bus \($0.bus)" })
         let buses = chans.filter { $0.label.hasPrefix("Bus ") && $0.own.contains { $0 != 0 } }
             .compactMap { c in Int(c.label.dropFirst(4)).map { (number: $0, channel: c) } }.sorted { $0.number < $1.number }
         guard let bus = buses.first(where: { !routed.contains($0.channel.own) && !sentTo.contains($0.channel.label) })?.channel else {
@@ -71,7 +71,7 @@ extension LogicProjectData {
         }
 
         let colour = trackObjects().first { $0.objectID == ordered[0] }?.colour ?? Int(TrackAdd.defaultColour)
-        let aux = try addSummingAux(name: name, members: ordered, colour: UInt8(colour))
+        let aux = try addAux(name: name, members: ordered, colour: UInt8(colour))
         if unused(bus), let owner = routedChannels().first(where: { $0.label == bus.label })?.owner {
             let own = Self.freshUUID()
             for r in records where isMixerRecord(r) && r.owner == owner {
@@ -83,8 +83,55 @@ extension LogicProjectData {
         try setOutput(aux, to: target)
     }
 
-    /// The aux track that heads the stack, its members' rows one level deeper. Returns its strip's label.
-    private mutating func addSummingAux(name: String, members: [Int], colour: UInt8) throws -> String {
+    /// Only a never-used bus with its original placeholder can acquire a new return.
+    /// Logic's send-ours and route-output-ours saves add a mixer row but no Arrange row.
+    mutating func prepareReturn(for label: String) throws {
+        guard label.hasPrefix("Bus ") else { return }
+        let channels = routedChannels()
+        let hits = channels.filter { $0.label == label }
+        guard hits.count == 1, let bus = hits.first, bus.own.starts(with: SummingStack.placeholder) else { return }
+        guard let number = Int(label.dropFirst(4)), (1...256).contains(number),
+              bus.own == SummingStack.placeholder + [5, 0, UInt8(number - 1), 0, 0, 0, 0],
+              channels.filter({ $0.own == bus.own }).count == 1 else {
+            throw Failure.outOfRange("the bus placeholder does not uniquely identify this bus")
+        }
+        // An existing bound return needs no allocation proof. The original
+        // route writer still checks the bus and the receiving Aux.
+        if channels.contains(where: { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == bus.own }) { return }
+        guard fileFormat == 2514,
+              channels.allSatisfy({ $0.isClass7 && $0.destination != bus.own && $0.input != bus.own }),
+              !sendsByOwner().values.joined().contains(where: { $0.bus == number }),
+              records.filter(isChannelCountRecord).count == 1,
+              deviceInputs() != nil else {
+            throw Failure.outOfRange("the bus is not proved unused on a Logic 13 mixer")
+        }
+        let auxes = channels.filter { $0.label.hasPrefix("Aux ") }
+        guard let last = auxes.last, let n = Int(last.label.dropFirst(4)),
+              auxes.enumerated().allSatisfy({ $0.element.label == "Aux \($0.offset + 1)" }) else {
+            throw Failure.outOfRange("the mixer has no unambiguous Aux order")
+        }
+        let free = auxes.first { !$0.inUse }
+        if let free {
+            guard stubSize(free.owner) == TrackAdd.bareStub,
+                  !records.contains(where: { $0.tag == Send.tag && $0.owner == free.owner }),
+                  !trackObjects().contains(where: { $0.uuid == free.own }) else {
+                throw Failure.outOfRange("the unused Aux is not an empty strip")
+            }
+        }
+        let name = free?.label ?? "Aux \(n + 1)"
+        let uuid = Self.freshUUID()
+        for r in records where isMixerRecord(r) && r.owner == bus.owner {
+            bytes.replaceSubrange((r.end - 48)..<(r.end - 32), with: uuid)
+        }
+        let made = try addAux(name: name, members: [], colour: 5)
+        guard made == name else { throw Failure.outOfRange("the new return has the wrong strip") }
+        try setFader(made, decibels: 0)
+        try setInput(made, from: label)
+        try setOutput(made, to: "Output 1-2")
+    }
+
+    /// No members means a mixer-only bus return. A stack also needs a selected Arrange header.
+    private mutating func addAux(name: String, members: [Int], colour: UInt8) throws -> String {
         let hdr = Self.recordHeader, encoded = try Self.trackNameBytes(name)
         let chans = routedChannels(), byOwner = Dictionary(chans.map { ($0.owner, $0) }, uniquingKeysWith: { a, _ in a })
         let objectIDs = Set(trackObjects().map(\.objectID)), owners = boundOwners(chans)
@@ -95,10 +142,10 @@ extension LogicProjectData {
         guard let top = objectIDs.max() else { throw Failure.outOfRange("the project has no track objects") }
         let auxes = objectIDs.filter(isAux)
         let patternAux = auxes.max { owners[$0]! < owners[$1]! }
-        let tableAt = try indexTable(), seqs = sequenceTriples()
+        let tableAt = try indexTable(), seqs = indexedSequences(sequenceTriples(), table: records[tableAt])
         let table = Array(bytes[records[tableAt].payload..<records[tableAt].end])
         let candidates = [patternAux ?? top] + auxes.sorted(by: >) + objectIDs.sorted(by: >)
-        guard let like = candidates.first(where: { soundEntry(table, seqs, $0) }) else {
+        guard let like = try candidates.first(where: { try soundEntry(table, seqs, $0) }) else {
             throw Failure.outOfRange("no track object with an index-table entry to clone")
         }
         let run = try arrangeRun()
@@ -132,7 +179,8 @@ extension LogicProjectData {
         Self.put32(&body, TrackAdd.parentAt, 0)
         let plain = name.range(of: #"^(Audio|Inst|Aux) [0-9]+$"#, options: .regularExpression) != nil
         body[Env.stateAt] = plain ? 0 : Env.namedBit
-        body[Rows.objectSelectedAt] = 1
+        body[Rows.objectSelectedAt] = members.isEmpty ? 0 : 1
+        if members.isEmpty { Self.put16(&body, TrackAdd.stampStepAt, TrackAdd.freshStep) }
         Self.put32(&body, TrackAdd.stampAt, stamp + Self.u16(p, TrackAdd.stampStepAt))
         body[Env.colourAt] = colour
         Self.put16(&body, TrackAdd.iconAt, SummingStack.icon)
@@ -152,7 +200,7 @@ extension LogicProjectData {
             ?? runRows.first(where: { rowID($0) == members.last }) { header = r }
         header[hdr + Rows.typeAt] = TrackAdd.audioRowType
         Self.put32(&header, hdr + SummingStack.rowWordAt, 0)
-        let newRows = try Self.stackRows(runRows, header: header, objectID: objectID, members: Set(members))
+        let newRows = members.isEmpty ? runRows : try Self.stackRows(runRows, header: header, objectID: objectID, members: Set(members))
 
         // the mixer-order row
         let flat = try flatRun(run)
@@ -206,7 +254,7 @@ extension LogicProjectData {
                 continue
             }
             var chunk = raw(i)
-            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt, v) }
+            if let v = plan.decremented[i] { Self.put16(&chunk, hdr + TrackAdd.seqIndexAt + (try sequenceShift(r)), v) }
             if i == plan.tableAt {
                 chunk = Array(chunk[..<hdr]) + plan.table
                 Self.put32(&chunk, 28, plan.table.count)
@@ -242,9 +290,11 @@ extension LogicProjectData {
         next = try LogicProjectData(bytes: OfflinePlugins.syncKeyFlags(next.bytes))
         let shown = OfflinePlugins.shownSlots(OfflinePlugins.records(next.bytes))
         next = try LogicProjectData(bytes: OfflinePlugins.showSlots(next.bytes, shown))
-        try next.syncSongRowCount()
-        try next.syncRegionTracks()
-        try next.selectTrack(objectID, flagged: true)
+        if !members.isEmpty {
+            try next.syncSongRowCount()
+            try next.syncRegionTracks()
+            try next.selectTrack(objectID, flagged: true)
+        }
         try next.syncIndexPlaces()
         self = next
         guard let made = routedChannels().first(where: { $0.owner == owner })?.label else {
@@ -278,7 +328,7 @@ extension LogicProjectData {
 
     /// `stack_reuse`: the aux only the members feed becomes the main track; no channel, route or
     /// sequence changes. Measured with the aux's own track, if any, at the top level and holding nothing.
-    private mutating func makeMainTrack(ofAux aux: RoutedChannel, bus: String, members: [Int], rows: [ArrangeRow]) throws {
+    private mutating func makeMainTrack(ofAux aux: RoutedChannel, name: String, bus: String, members: [Int], rows: [ArrangeRow]) throws {
         let hdr = Self.recordHeader, header = try trackObject(forChannel: aux.label).objectID
         let table = records[try indexTable()]
         guard Self.tableEntries(Array(bytes[table.payload..<table.end])).contains(where: { $0.id == header }) else {
@@ -310,6 +360,7 @@ extension LogicProjectData {
         next.renumberTrackRuns()
         try next.syncSongRowCount()
         try next.syncRegionTracks()
+        try next.renameTrack(aux.label, to: name)
         try next.selectTrack(header, flagged: true)
         self = next
     }

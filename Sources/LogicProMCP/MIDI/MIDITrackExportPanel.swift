@@ -7,6 +7,7 @@ import CoreGraphics
 @MainActor final class MIDIExportUI {
     nonisolated init() {}
     var panel: String?
+    var unfinished: String?
 }
 
 enum MIDIExportContext {
@@ -17,39 +18,6 @@ enum MIDIExportContext {
 /// The caller owns acquisition and supplies the original project window.
 @MainActor
 final class MIDITrackExportPanel {
-    struct Keyboard {
-        var post: @MainActor (CGKeyCode, CGEventFlags) -> Bool
-
-        static let production = Keyboard(post: { key, flags in
-            let keys = CGEventChannel.Runtime.production
-            guard keys.canPostEvents(), keys.isLogicFrontmost(),
-                  let pid = keys.logicProPID(), keys.focusedApplicationPID() == pid else { return false }
-            guard key == 36, flags.isEmpty else { return false }
-            // This AppKit Save-panel route did not receive postToPid even
-            // when that API returned true. Use the foreground event route only
-            // after the caller checks the exact owned panel's keyboard focus.
-            guard let source = CGEventSource(stateID: .hidSystemState) else { return false }
-            var events: [CGEvent] = []
-            for spec in CGEventChannel.keyEventSequence(keyCode: key, flags: flags) {
-                let event: CGEvent?
-                switch spec.kind {
-                case .keyDown, .keyUp:
-                    event = LayoutKeyResolver.keyEvent(source: source, usKeyCode: spec.keyCode, keyDown: spec.kind == .keyDown)
-                case .flagsChanged:
-                    event = CGEvent(source: source); event?.type = .flagsChanged
-                }
-                guard let event else { return false }
-                event.flags = spec.flags; events.append(event)
-            }
-            guard keys.isLogicFrontmost(), keys.focusedApplicationPID() == pid else { return false }
-            return InputGuard.production.postingKey {
-                guard keys.focusedApplicationPID() == pid, keys.isLogicFrontmost() else { return false }
-                for event in events { event.post(tap: .cghidEventTap) }
-                return true
-            }
-        })
-    }
-
     enum Failure: Error, Equatable {
         case unavailable(String)
     }
@@ -62,12 +30,12 @@ final class MIDITrackExportPanel {
     private let window: AXUIElement
     private let document: String
     private let runtime: AXLogicProElements.Runtime
-    private let keyboard: Keyboard
     private let permittingAction: @MainActor () -> Bool
     private let sleep: @MainActor (UInt64) async throws -> Void
     private let permittingCleanup: @MainActor () -> Bool
     private let now: @MainActor () -> ContinuousClock.Instant
     private let fallbackDeadline: ContinuousClock.Instant
+    private let lastFolder: @MainActor () -> URL?
     // Leave three seconds for Cancel, then five for track revalidation,
     // temporary-name restoration, publication and the terminal response.
     private var requestDeadline: ContinuousClock.Instant {
@@ -80,16 +48,43 @@ final class MIDITrackExportPanel {
     private var started = false
 
     init(window: AXUIElement, document: String, runtime: AXLogicProElements.Runtime = .production,
-         keyboard: Keyboard = .production, permittingAction: @escaping @MainActor () -> Bool,
+         permittingAction: @escaping @MainActor () -> Bool,
          permittingCleanup: (@MainActor () -> Bool)? = nil,
          now: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
          deadline: ContinuousClock.Instant? = nil,
+         lastFolder: (@MainActor () -> URL?)? = nil,
          sleep: @escaping @MainActor (UInt64) async throws -> Void = { try await Task.sleep(nanoseconds: $0) }) {
         self.now = now
         self.fallbackDeadline = deadline ?? now().advanced(by: .seconds(DeadlineClass.long.seconds))
         self.window = window; self.document = document; self.runtime = runtime
         self.permittingCleanup = permittingCleanup ?? permittingAction
-        self.keyboard = keyboard; self.permittingAction = permittingAction; self.sleep = sleep
+        self.permittingAction = permittingAction; self.sleep = sleep
+        self.lastFolder = lastFolder ?? { Self.lastSaveFolder(of: runtime.logicProPID()) }
+    }
+
+    /// The folder macOS opens an application's next save panel with: the one it saved to last.
+    private static func lastSaveFolder(of pid: pid_t?) -> URL? {
+        guard let bundle = pid.flatMap(ProcessUtils.bundleIDForPID) else { return nil }
+        CFPreferencesAppSynchronize(bundle as CFString)
+        guard let bookmark = CFPreferencesCopyAppValue("NSOSPLastRootDirectory" as CFString, bundle as CFString) as? Data else { return nil }
+        var stale = false
+        return try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
+                        relativeTo: nil, bookmarkDataIsStale: &stale)
+    }
+
+    /// The folder the panel stands in. On 13.0.1 it cannot be moved without a key: setting AXURL of its location
+    /// answers 0 and does nothing (12-29). It shows only the folder's name, so that name has to be the name of the
+    /// folder used last or of the project's own. A folder that macOS translates is taken from the record alone.
+    private func shownFolder(in panel: AXUIElement) throws -> URL? {
+        guard let popup = try unique(identifier: "where popup", role: "AXPopUpButton", in: panel, optional: true),
+              let shown = try string(kAXValueAttribute as String, of: popup), !shown.isEmpty else { return nil }
+        let last = lastFolder()?.standardizedFileURL
+        let project = URL(string: document)?.deletingLastPathComponent().standardizedFileURL
+        let name = shown.precomposedStringWithCanonicalMapping
+        if let folder = [last, project].compactMap({ $0 })
+            .first(where: { $0.lastPathComponent.precomposedStringWithCanonicalMapping == name }) { return folder }
+        guard let last, FileManager.default.fileExists(atPath: last.appendingPathComponent(".localized").path) else { return nil }
+        return last
     }
 
     func exportAll(to destination: URL) async throws {
@@ -97,6 +92,7 @@ final class MIDITrackExportPanel {
         started = true
         guard destination.isFileURL, destination.pathExtension == "mid",
               ExportTemporaryFiles.isManagedTemporaryExportFile(destination.path),
+              access(destination.deletingLastPathComponent().path, W_OK | X_OK) == 0,
               !FileManager.default.fileExists(atPath: destination.path) else {
             throw Failure.unavailable("destination_not_new_managed_temporary_file")
         }
@@ -108,12 +104,16 @@ final class MIDITrackExportPanel {
             throw Failure.unavailable("preexisting_dialog_or_unreadable_modal_state")
         }
         let originalWindows = try windows(app)
-        // The innermost column can have no selected entry. Give that empty
-        // private folder a unique subfolder. A MIDI file-type filter may
-        // hide text files but must still allow directory navigation.
-        let marker = destination.deletingLastPathComponent().appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try FileManager.default.createDirectory(at: marker, withIntermediateDirectories: false)
-        defer { _ = rmdir(marker.path) }
+        let directory = destination.deletingLastPathComponent()
+        var initial = stat()
+        guard lstat(directory.path, &initial) == 0, initial.st_mode & S_IFMT == S_IFDIR,
+              initial.st_uid == geteuid(), initial.st_mode & 0o077 == 0 else {
+            throw Failure.unavailable("private_directory_unverified")
+        }
+        let token = "LPM-" + UUID().uuidString
+        let basename = token + ".mid"
+        var source = directory.appendingPathComponent(basename)
+        var delivered = false
         var ownedPanel: AXUIElement?
         var ownedSheet: AXUIElement?
         var pressed = false
@@ -122,128 +122,128 @@ final class MIDITrackExportPanel {
         do {
             // A descendant census of AXMenuBar visits unrelated commands and
             // their dynamic submenus. Read only the three sibling lists.
-            let leaf: AXUIElement
-            switch AXLogicProElements.menuItemRead(labelPath: [AXLocalePolicy.fileMenuBar,
-                    AXLocalePolicy.exportMenuItem, AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem], runtime: runtime) {
-            case .found(let item): leaf = item
-            case .absent: throw Failure.unavailable("file_export_all_midi_missing")
-            case .unreadable(let key, let status): throw Failure.unavailable("file_export_all_midi:\(key):\(status)")
-            }
-            try act(leaf, action: kAXPressAction as String, beforeAction: {
-                guard AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem.matches(
-                    try self.string(kAXTitleAttribute as String, of: leaf), mode: .exactStrict),
-                    try self.mainWindow(in: app).map({ CFEqual($0, self.window) }) == true,
-                    try self.sameWindows(app, originalWindows) else { throw Failure.unavailable("menu_scope_changed") }
-            })
-            pressed = true
-            let panel = try await wait("save_panel") {
-                let candidates = try self.windows(app).filter { candidate in
-                    !originalWindows.contains(where: { CFEqual($0, candidate) })
+            func exportItem() throws -> AXUIElement {
+                switch AXLogicProElements.menuItemRead(labelPath: [AXLocalePolicy.fileMenuBar,
+                        AXLocalePolicy.exportMenuItem, AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem], runtime: runtime) {
+                case .found(let item): return item
+                case .absent: throw Failure.unavailable("file_export_all_midi_missing")
+                case .unreadable(let key, let status): throw Failure.unavailable("file_export_all_midi:\(key):\(status)")
                 }
-                guard candidates.count <= 1 else { throw Failure.unavailable("ambiguous_new_windows:" + candidates.map { self.message($0) }.joined(separator: " | ")) }
-                guard let panel = candidates.first else { return nil }
-                guard AXHelpers.getIdentifier(panel, runtime: self.runtime.ax) == "save-panel",
-                      AXHelpers.getRole(panel, runtime: self.runtime.ax) == kAXWindowRole as String else {
-                    throw Failure.unavailable("unexpected_new_window:" + self.message(panel))
+            }
+            func openPanel() async throws -> (panel: AXUIElement, name: AXUIElement) {
+                var leaf = try exportItem()
+                // LB-82: a closed menu can still show the item disabled, as in a project just opened. Opening the menu
+                // brings the mark up to date and can replace the submenu's items (LB-149), so the item is looked up again.
+                if AccessibilityChannel.menuItemShownEnabled(leaf, runtime: runtime) == false {
+                    guard await AccessibilityChannel.refreshMenu(of: leaf, runtime) else { throw Failure.unavailable("file_menu_stayed_open") }
+                    leaf = try exportItem()
                 }
-                return panel
-            }
-            ownedPanel = panel
-            MIDIExportContext.ui?.panel = "unconfirmed"
-            stage = "save_panel_ready"
-            try assertOwned(panel, app: app)
-            guard try sheet(in: panel) == nil else { throw Failure.unavailable("unexpected_sheet") }
-            let filename = try await wait("filename") {
-                try self.assertOwned(panel, app: app)
-                return try self.unique(identifier: "saveAsNameTextField", role: "AXTextField", in: panel, optional: true)
-            }
-            try assertKeyboardFocus(panel, app: app)
-            guard try sheet(in: panel) == nil else { throw Failure.unavailable("unexpected_sheet") }
-            // Logic 13 Save panels open Go to Folder on a selected-text edit.
-            // Never follow an uncertain edit with another opening gesture.
-            stage = "go_to_folder"
-            _ = AXHelpers.setAttribute(filename, kAXSelectedTextAttribute, "/" as CFString, runtime: runtime.ax)
-            let go = try await wait("go_to_folder") {
-                try self.assertOwned(panel, app: app)
-                guard let candidate = try self.sheet(in: panel),
-                      try self.string("AXIdentifier", of: candidate) == "GoToWindow" else { return nil }
-                return candidate
-            }
-            ownedSheet = go
-            let path = try await wait("folder_field") {
-                try self.unique(identifier: "PathTextField", role: "AXTextField", in: go, optional: true)
-            }
-            let directory = destination.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
-            try assertOwned(panel, app: app)
-            _ = AXHelpers.setAttribute(path, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
-            try await setValue(directory + "/", on: path)
-            _ = try await wait("folder_focus") {
-                try self.assertOwned(panel, app: app)
-                guard let current = try self.sheet(in: panel), CFEqual(current, go) else {
-                    throw Failure.unavailable("owned_go_to_folder_lost")
+                try act(leaf, action: kAXPressAction as String, beforeAction: {
+                    guard AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem.matches(
+                        try self.string(kAXTitleAttribute as String, of: leaf), mode: .exactStrict),
+                        try self.mainWindow(in: app).map({ CFEqual($0, self.window) }) == true,
+                        try self.sameWindows(app, originalWindows) else { throw Failure.unavailable("menu_scope_changed") }
+                })
+                pressed = true
+                let panel = try await wait("save_panel") {
+                    let candidates = try self.windows(app).filter { candidate in
+                        !originalWindows.contains(where: { CFEqual($0, candidate) })
+                    }
+                    guard candidates.count <= 1 else { throw Failure.unavailable("ambiguous_new_windows:" + candidates.map { self.message($0) }.joined(separator: " | ")) }
+                    guard let panel = candidates.first else { return nil }
+                    guard AXHelpers.getIdentifier(panel, runtime: self.runtime.ax) == "save-panel",
+                          AXHelpers.getRole(panel, runtime: self.runtime.ax) == kAXWindowRole as String else {
+                        throw Failure.unavailable("unexpected_new_window:" + self.message(panel))
+                    }
+                    return panel
                 }
-                return PanelKey.hasFocus(path, runtime: self.runtime) ? path : nil
+                ownedPanel = panel
+                MIDIExportContext.ui?.panel = "unconfirmed"
+                stage = "save_panel_ready"
+                try assertOwned(panel, app: app)
+                guard try sheet(in: panel) == nil else { throw Failure.unavailable("unexpected_sheet") }
+                let filename = try await wait("filename") {
+                    try self.assertOwned(panel, app: app)
+                    return try self.unique(identifier: "saveAsNameTextField", role: "AXTextField", in: panel, optional: true)
+                }
+                return (panel, filename)
             }
-            try assertKeyboardFocus(panel, app: app, sheet: go)
-            guard let currentGo = try sheet(in: panel), CFEqual(currentGo, go),
-                  CFEqual(try required(identifier: "PathTextField", role: "AXTextField", in: go), path),
-                  try string("AXValue", of: path)?.utf8.elementsEqual((directory + "/").utf8) == true,
-                  PanelKey.hasFocus(path, runtime: runtime) else { throw Failure.unavailable("owned_folder_field_lost") }
-            guard now() < cutoff, keyboard.post(36, []) else { throw Failure.unavailable("go_to_folder_return_refused") }
-            stage = "directory_navigation"
-            _ = try await wait("directory_navigation", allowingRetiringElement: true) { () throws -> AXUIElement? in
-                try self.assertOwned(panel, app: app)
-                return try self.sheet(in: panel) == nil ? panel : nil
+            /// The folder the file will be saved in, once it is known; nil when it does not become known.
+            func standingFolder(of panel: AXUIElement, within limit: Duration) async throws -> URL? {
+                var place: URL?
+                do {
+                    _ = try await wait("save_folder_unknown", allowingRetiringElement: true, limit: limit) {
+                        try self.assertOwned(panel, app: app)
+                        place = try self.shownFolder(in: panel)
+                        return place == nil ? nil : panel
+                    }
+                } catch Failure.unavailable("save_folder_unknown") { return nil }
+                return place
             }
-            ownedSheet = nil
-            stage = "destination_selection"
-            // GoToWindow can retire while the previous listing is still on
-            // screen. Let navigation finish before editing the basename.
-            let name = try await wait("destination_selection", allowingRetiringElement: true) {
+            // The file is saved where the panel stands, under a name of its own, and moved from there.
+            var opened = try await openPanel()
+            var found = try await standingFolder(of: opened.panel, within: .seconds(2))
+            if found == nil {
+                // LB-248: Logic opens this panel in the folder of its last export, and an import has put its own
+                // folder in macOS's record since. Closing the panel records the folder it stood in, so the second
+                // one can be told. Nothing has been written yet.
+                try await close(opened.panel, sheet: nil, app: app, original: originalWindows)
+                guard try sameWindows(app, originalWindows) else { throw Failure.unavailable("save_folder_unknown") }
+                ownedPanel = nil
+                pressed = false
+                opened = try await openPanel()
+                found = try await standingFolder(of: opened.panel, within: .seconds(4))
+            }
+            let (panel, name) = opened
+            guard let place = found else { throw Failure.unavailable("save_folder_unknown") }
+            var standing = stat()
+            guard stat(place.path, &standing) == 0, standing.st_mode & S_IFMT == S_IFDIR,
+                  access(place.path, W_OK | X_OK) == 0 else { throw Failure.unavailable("save_folder_not_writable") }
+            source = place.appendingPathComponent(basename)
+            try await setValue(basename, on: name)
+            let save = try await wait("save_button_unavailable", allowingRetiringElement: true, limit: .seconds(10)) {
                 try self.assertOwned(panel, app: app)
                 guard try self.sheet(in: panel) == nil else { throw Failure.unavailable("unexpected_sheet") }
-                guard try self.directorySelected(marker, in: panel) else { return nil }
-                self.destinationGap = "filename_control_missing"
-                return try self.unique(identifier: "saveAsNameTextField", role: "AXTextField", in: panel, optional: true)
-            }
-            try await setValue(destination.lastPathComponent, on: name)
-            let save = try await wait("destination_selection", allowingRetiringElement: true) {
-                try self.assertOwned(panel, app: app)
-                guard try self.sheet(in: panel) == nil else { throw Failure.unavailable("unexpected_sheet") }
-                self.destinationGap = "save_button_missing"
                 guard let button = try self.unique(identifier: "OKButton", role: "AXButton", in: panel, optional: true) else { return nil }
-                self.destinationGap = "save_button_disabled_or_unreadable"
                 guard AXHelpers.getAttribute(button, kAXEnabledAttribute as String, runtime: self.runtime.ax) == true else { return nil }
                 return button
             }
             stage = "save"
-            // Repeat the scope and folder checks after the final field write.
+            // Renew the exact controls after the final field write.
             try assertOwned(panel, app: app)
-            guard try directorySelected(marker, in: panel),
+            guard try sheet(in: panel) == nil,
                   !FileManager.default.fileExists(atPath: destination.path) else { throw Failure.unavailable("destination_changed") }
             try assertOwned(panel, app: app)
             try act(save, action: kAXPressAction as String, panel: panel, app: app, beforeAction: {
                 // The Save capability read can outlive the earlier folder and
                 // filename proof. Renew the exact controls and destination
                 // after that read, not just the enclosing panel's identity.
-                guard try self.sheet(in: panel) == nil,
+                var live = stat()
+                guard try self.sameWindows(app, originalWindows + [panel]), try self.sheet(in: panel) == nil,
+                      try self.shownFolder(in: panel) == place, stat(place.path, &live) == 0,
+                      live.st_dev == standing.st_dev, live.st_ino == standing.st_ino,
+                      !FileManager.default.fileExists(atPath: source.path),
                       let currentName = try self.unique(identifier: "saveAsNameTextField", role: kAXTextFieldRole as String, in: panel),
                       let currentSave = try self.unique(identifier: "OKButton", role: kAXButtonRole as String, in: panel),
                       CFEqual(currentName, name), CFEqual(currentSave, save),
-                      try self.directorySelected(marker, in: panel),
-                      try self.string(kAXValueAttribute as String, of: currentName)?.utf8.elementsEqual(destination.lastPathComponent.utf8) == true,
+                      try self.string(kAXValueAttribute as String, of: currentName)?.utf8.elementsEqual(basename.utf8) == true,
                       !FileManager.default.fileExists(atPath: destination.path) else {
                     throw Failure.unavailable("destination_changed")
                 }
                 try self.assertOwned(panel, app: app)
             })
             stage = "save_panel_closed"
+            var incoming = Artifact()
             var artifact = Artifact()
             var asking: (window: AXUIElement, since: ContinuousClock.Instant)?
             while now() < cutoff {
                 try Task.checkCancellation()
                 _ = try currentApp()
-                let ready = try artifact.observe(destination)
+                if !delivered, let proof = ExportStaging.identity(source.path), try incoming.observe(source) {
+                    try ExportCapture.move(source.path, to: destination.path, token: token, revision: proof)
+                    delivered = true
+                }
+                let ready = delivered ? try artifact.observe(destination) : false
                 let current = try windows(app)
                 let visible = current.contains { CFEqual($0, panel) }
                 MIDIExportContext.ui?.panel = visible ? "still_open" : "closed"
@@ -301,6 +301,13 @@ final class MIDITrackExportPanel {
             _ = try currentApp()
             guard try artifact.observe(destination) else { throw MIDITrackFileExport.Failure.unreadableArtifact }
         } catch {
+            if stage == "save_panel_closed", !delivered {
+                // The name was made for this export, so the file under it is ours. Logic can still write it later.
+                var left = stat()
+                if lstat(source.path, &left) != 0 || left.st_mode & S_IFMT != S_IFREG || unlink(source.path) != 0 {
+                    MIDIExportContext.ui?.unfinished = source.path
+                }
+            }
             if pressed && !cleanupAttempted {
                 await Task { @MainActor [ownedPanel, ownedSheet, stage] in
                     self.closing = true
@@ -320,9 +327,7 @@ final class MIDITrackExportPanel {
                     // the first read of the surface it created.
                     var sheet = ownedSheet
                     if sheet == nil, let pending = try? self.sheet(in: panel) {
-                        if stage == "go_to_folder", AXHelpers.getIdentifier(pending, runtime: self.runtime.ax) == "GoToWindow" {
-                            sheet = pending
-                        } else if stage == "save_panel_closed" {
+                        if stage == "save_panel_closed" {
                             sheet = pending
                         }
                     }
@@ -430,15 +435,6 @@ final class MIDITrackExportPanel {
         }
     }
 
-    private func assertKeyboardFocus(_ panel: AXUIElement, app: AXUIElement, sheet: AXUIElement? = nil) throws {
-        let raw: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(app, kAXFocusedWindowAttribute as String, runtime: runtime.ax)
-        guard case .success(.some(let value)) = raw, CFGetTypeID(value) == AXUIElementGetTypeID(),
-              CFEqual(value, panel) || sheet.map({ CFEqual(value, $0) }) == true else {
-            throw Failure.unavailable("owned_save_panel_not_keyboard_focused")
-        }
-        try assertOwned(panel, app: app)
-    }
-
     private func windows(_ app: AXUIElement) throws -> [AXUIElement] {
         guard case .success(.elements(let values)) = AXHelpers.getAXUIElementArrayRead(app, kAXWindowsAttribute as String, runtime: runtime.ax) else {
             throw Failure.unavailable("windows_unreadable")
@@ -496,13 +492,12 @@ final class MIDITrackExportPanel {
         try check()
         if let choice = try sheet(in: panel) {
             guard let owned, CFEqual(choice, owned) else { return }
-            let go = try string("AXIdentifier", of: choice) == "GoToWindow"
             let cancelRole: AXUIElement? = AXHelpers.getAttribute(choice, kAXCancelButtonAttribute as String, runtime: runtime.ax)
             let buttons = try descendants(choice).filter { node in
                 guard try string("AXRole", of: node) == "AXButton" else { return false }
                 let id = try string("AXIdentifier", of: node)
                 if cancelRole.map({ CFEqual($0, node) }) == true { return true }
-                if id == "CancelButton" || (go && id == "CloseButton") { return true }
+                if id == "CancelButton" { return true }
                 return AXLocalePolicy.cancelButton.matches(try string("AXTitle", of: node), mode: .exactStrict)
             }
             guard buttons.count == 1, let button = buttons.first else { return }
@@ -525,17 +520,13 @@ final class MIDITrackExportPanel {
         }
     }
 
-    private func descendants(_ root: AXUIElement, stopAtLists: Bool = false) throws -> [AXUIElement] {
+    private func descendants(_ root: AXUIElement) throws -> [AXUIElement] {
         var nodes: [AXUIElement] = []
         var seen: [CFHashCode: [AXUIElement]] = [:]
         func visit(_ element: AXUIElement, depth: Int) throws {
             try Task.checkCancellation()
             guard depth < 24, nodes.count < 10_000, now() < cutoff else {
                 throw Failure.unavailable("panel_tree_limit:\(nodes.count):\(depth)")
-            }
-            if !CFEqual(element, root) {
-                let role = try string(kAXRoleAttribute as String, of: element)
-                if stopAtLists, let role, Self.listingRoles.contains(role) { return }
             }
             for child in try children(element) {
                 let hash = CFHash(child)
@@ -549,10 +540,7 @@ final class MIDITrackExportPanel {
     }
 
     private func unique(identifier: String, role: String, in root: AXUIElement, optional: Bool = false) throws -> AXUIElement? {
-        let nodes: [AXUIElement]
-        if identifier == "PathTextField" { nodes = try descendants(root) }
-        else { nodes = try controls(root) }
-        let matches = try nodes.filter {
+        let matches = try controls(root).filter {
             guard try string(kAXRoleAttribute as String, of: $0) == role else { return false }
             return try string(kAXIdentifierAttribute as String, of: $0) == identifier
         }
@@ -571,134 +559,6 @@ final class MIDITrackExportPanel {
         let direct = try children(panel)
         let splits = try direct.filter { try string("AXRole", of: $0) == "AXSplitGroup" }
         return try direct + splits.flatMap { try children($0) }
-    }
-
-    private static let listingRoles: Set<String> = ["AXList", "AXOutline", "AXTable", "AXGrid", "AXCollection"]
-    private var destinationGap = "browser_unavailable"
-
-    // The save panel's "where popup" names the current directory even when
-    // its listing is empty. This basename witness is specific to exportAll:
-    // the registered mkdtemp directory was just entered by its absolute path.
-    // An explicit different location vetoes a stale browser listing.
-    private func locationMatches(_ directory: URL, in panel: AXUIElement) throws -> Bool? {
-        guard let popup = try unique(identifier: "where popup", role: "AXPopUpButton", in: panel, optional: true)
-        else { return nil }
-        let name = try string("AXValue", of: popup)
-        if let name, !name.isEmpty, !name.utf8.elementsEqual(directory.lastPathComponent.utf8) { return false }
-
-        let read: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
-            popup, kAXURLAttribute as String, runtime: runtime.ax)
-        switch read {
-        case .success(.some(let raw)):
-            let url = (raw as? URL) ?? (raw as? String).flatMap { URL(string: $0) }
-            guard let url, url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { return false }
-            var relationship = FileManager.URLRelationship.other
-            do {
-                try FileManager.default.getRelationship(&relationship, ofDirectoryAt: url, toItemAt: directory)
-                return relationship == .same
-            } catch { return false }
-        case .failure(let error) where !error.isDefinitiveAbsence:
-            throw AttributeReadError(attribute: "AXURL", status: error.raw)
-        default:
-            return name?.isEmpty == false ? true : nil
-        }
-    }
-
-    private func directorySelected(_ marker: URL, in panel: AXUIElement) throws -> Bool {
-        let destination = marker.deletingLastPathComponent()
-        if let matches = try locationMatches(destination, in: panel) {
-            destinationGap = "destination_location_conflict"
-            return matches && FileManager.default.fileExists(atPath: marker.path)
-        }
-        let direct = try children(panel)
-        destinationGap = "browser_unavailable"
-        var browsers: [AXUIElement] = []
-        for node in direct {
-            if try string("AXRole", of: node) == "AXSplitGroup" {
-                for child in try children(node) {
-                    if try string("AXRole", of: child) == "AXSplitGroup" { browsers.append(child) }
-                }
-            }
-        }
-        var lists: [AXUIElement] = []
-        if browsers.isEmpty {
-            if let column = try unique(identifier: "ColumnView", role: "AXBrowser", in: panel, optional: true) {
-                browsers = [column]
-            } else {
-                // An icon or list view may itself be the split's child.
-                // Only its marker can prove the path, never a sidebar selection.
-                lists = try controls(panel).filter {
-                    guard let role = try string("AXRole", of: $0) else { return false }
-                    return Self.listingRoles.contains(role)
-                }
-                guard !lists.isEmpty else { return false }
-            }
-        }
-        for browser in browsers {
-            for node in try descendants(browser, stopAtLists: true) {
-                if let role = try string("AXRole", of: node), Self.listingRoles.contains(role) { lists.append(node) }
-            }
-        }
-        guard !lists.isEmpty else { destinationGap = "file_listing_unavailable"; return false }
-        var selectedDirectories: [URL] = []
-        for list in lists {
-            let selected: [AXUIElement]
-            switch AXHelpers.getAXUIElementArrayRead(list, kAXSelectedChildrenAttribute as String, runtime: runtime.ax) {
-            case .success(.elements(let values)): selected = values
-            case .success(.absent): continue
-            case .failure(let error) where error.isDefinitiveAbsence: continue
-            default: throw Failure.unavailable("directory_selection_unreadable")
-            }
-            for group in selected {
-                for field in try [group] + descendants(group) where try string(kAXRoleAttribute as String, of: field) == kAXTextFieldRole as String {
-                    let raw: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(field, kAXURLAttribute as String, runtime: runtime.ax)
-                    guard case .success(.some(let value)) = raw, CFGetTypeID(value) == CFURLGetTypeID(),
-                          let url = value as? URL, url.isFileURL,
-                          url.host == nil || url.host == "" || url.host == "localhost" else {
-                        throw Failure.unavailable("selected_directory_url_unreadable")
-                    }
-                    selectedDirectories.append(url)
-                }
-            }
-        }
-        // Path spelling is not directory ancestry: Foundation may standardize
-        // /private/var to /var while leaving an ancestor spelled /private.
-        // Ask the filesystem about the actual selected directories, including
-        // AppKit's file-reference URLs. Every selected column must remain an
-        // ancestor or the destination itself; a deeper selection refuses.
-        var sawDestination = false
-        destinationGap = "selected_directory_conflict"
-        for selected in selectedDirectories {
-            var relationship = FileManager.URLRelationship.other
-            do {
-                try FileManager.default.getRelationship(&relationship, ofDirectoryAt: selected, toItemAt: destination)
-            } catch { return false }
-            switch relationship {
-            case .same: sawDestination = true
-            case .contains: break
-            case .other: return false
-            @unknown default: return false
-            }
-        }
-        if sawDestination && !browsers.isEmpty { return true }
-        // List and icon views can publish the file URL on the cell
-        // itself. A selected directory must never contradict this proof.
-        destinationGap = "destination_marker_not_listed"
-        for list in lists.reversed() {
-            if let count = AXHelpers.getChildCount(list, runtime: runtime.ax), count > 32 { continue }
-            let entries = try children(list)
-            guard entries.count <= 32 else { continue }
-            for entry in entries {
-                for field in try [entry] + descendants(entry) {
-                    guard let url: NSURL = AXHelpers.getAttribute(field, kAXURLAttribute as String, runtime: runtime.ax),
-                          url.isFileURL, url.host == nil || url.host == "" || url.host == "localhost" else { continue }
-                    let path = (url.filePathURL ?? url as URL).path
-                    if URL(fileURLWithPath: path).resolvingSymlinksInPath().path == marker.resolvingSymlinksInPath().path,
-                       FileManager.default.fileExists(atPath: marker.path) { return true }
-                }
-            }
-        }
-        return false
     }
 
     private func string(_ attribute: String, of element: AXUIElement) throws -> String? {
@@ -740,25 +600,26 @@ final class MIDITrackExportPanel {
         if let panel, let app { try assertOwned(panel, app: app) }
         else { _ = try currentApp() }
         try beforeAction?()
+        if AXHelpers.controlLookupStopped { throw CancellationError() }
         guard now() < cutoff else { throw Failure.unavailable("request_deadline_reserve") }
         _ = AXHelpers.performAction(element, action, runtime: runtime.ax)
     }
 
-    private func wait(_ stage: String, allowingRetiringElement: Bool = false,
+    private func wait(_ stage: String, allowingRetiringElement: Bool = false, limit: Duration? = nil,
                       _ read: @MainActor () throws -> AXUIElement?) async throws -> AXUIElement {
-        while now() < cutoff {
+        let end = limit.map { min(cutoff, now().advanced(by: $0)) }
+        while now() < end ?? cutoff {
             try Task.checkCancellation(); _ = try currentApp()
             do {
                 if let found = try read() { return found }
             } catch let error as AttributeReadError where allowingRetiringElement && error.status == AXError.invalidUIElement.rawValue {
-                if stage == "destination_selection" { destinationGap = "destination_controls_retiring" }
                 // A closing surface can remain in one children snapshot while
                 // AppKit retires it. Reacquire read-only under the same custody;
                 // never repeat Return, Save, or another action.
             }
             try await pause()
         }
-        if stage == "destination_selection" { throw Failure.unavailable(destinationGap) }
+        if limit != nil { throw Failure.unavailable(stage) }
         throw Failure.unavailable("panel_transition_not_observed:\(stage)")
     }
 }

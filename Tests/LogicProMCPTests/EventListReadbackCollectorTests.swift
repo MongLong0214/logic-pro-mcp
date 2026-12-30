@@ -393,6 +393,303 @@ import Testing
     /// resolve went ambiguous. The labels are what separate them.
     private static let decoyHeaderTitles = ["L", "M", "Position", "Marker", "Color", "Note"]
 
+    @Test func minimalScrollingNeedsAtMostFortySelectionsPerThousandRowPass() throws {
+        let f = Self.fixture(rowCount: 1_000)
+        let b = f.builder
+        let rows = f.rows
+        let table = f.table
+        let width = 29
+        let counter = SelectionCounter()
+        let positions = rows.indices.map { "1 1 1 \($0 + 1)" }
+        for index in rows.indices {
+            b.setAttribute(f.rowFields[index].position, kAXDescriptionAttribute as String, positions[index])
+        }
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(width)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { node, key, value in
+            guard node == table, key == kAXSelectedRowsAttribute as String,
+                  let row = (value as? [AXUIElement])?.first, let index = rows.firstIndex(of: row),
+                  let visible = b.attributeValue(table, "AXVisibleRows") as? [AXUIElement],
+                  let first = visible.first, let start = rows.firstIndex(of: first) else { return false }
+            // Logic scrolls only far enough to put the target at the nearest edge.
+            let newStart = min(index, max(start, index - width + 1))
+            counter.selectedIndices.append(index)
+            b.setAttribute(table, key, value)
+            b.setAttribute(table, "AXVisibleRows", Array(rows[newStart..<(newStart + width)]))
+            return true
+        }, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(result.rows.compactMap { $0[AXColumnID(id: "Position")]?.valueDescription } == positions)
+        #expect(result.verificationRows == result.rows)
+        let indices = counter.selectedIndices
+        let turn = try #require(indices.firstIndex(of: 999))
+        #expect(indices.first == 57)
+        #expect(turn + 1 <= 40)
+        #expect(indices.count - turn - 1 <= 40)
+        #expect(indices.dropFirst(turn + 1).first == 942)
+        #expect(indices.last == 0)
+        #expect(attempt.rowSelectionRestored)
+    }
+
+    @Test func delayedCenteredPageRecoversFirstSkippedRowWithoutReselecting() throws {
+        let f = Self.fixture(rowCount: 9)
+        let b = f.builder
+        let rows = f.rows
+        let table = f.table
+        let counter = SelectionCounter()
+        let probe = Probe()
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(3)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueHandler: { node, key in
+            guard node == table, key == "AXVisibleRows", probe.pending else { return nil }
+            probe.pending = false
+            return .some(Array(rows.prefix(3)) as NSArray)
+        }, childrenResultHandler: { node in
+            if counter.selectedIndices == [5], node == rows[0] { probe.violations += 1 }
+            return nil
+        }, setAttributeHandler: { node, key, value in
+            guard node == table, key == kAXSelectedRowsAttribute as String,
+                  let row = (value as? [AXUIElement])?.first, let index = rows.firstIndex(of: row) else { return false }
+            probe.pending = counter.selectedIndices.isEmpty
+            counter.selectedIndices.append(index)
+            let start = max(0, min(index - 1, rows.count - 3))
+            b.setAttribute(table, key, value)
+            b.setAttribute(table, "AXVisibleRows", Array(rows[start..<(start + 3)]))
+            return true
+        }, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(Array(counter.selectedIndices.prefix(2)) == [5, 3])
+        #expect(probe.violations == 0)
+        #expect(result.rows.count == rows.count)
+        #expect(result.verificationRows == result.rows)
+        #expect(attempt.rowSelectionRestored)
+    }
+
+    @Test func measuredVirtualPagesReadEveryOccurrenceTwiceWithoutRescanningHiddenCells() throws {
+        let f = Self.fixture(rowCount: 4)
+        let b = f.builder
+        let rows = f.rows
+        let table = f.table
+        let cells = rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime())[3] }
+        let controls = cells.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(2)))
+        let probe = Probe()
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            guard let i = cells.firstIndex(of: element) else { return nil }
+            if (i >= 2) == probe.armed {
+                probe.reads += 1
+                return nil
+            }
+            probe.violations += 1
+            // Undrawn rows borrow the drawn Status controls on either side of a turn.
+            return .success(controls[(probe.armed ? 2 : 0) + i % 2])
+        }, setAttributeHandler: { element, key, value in
+            guard element == table, key == kAXSelectedRowsAttribute as String,
+                  let row = (value as? [AXUIElement])?.first, let index = rows.firstIndex(of: row) else { return false }
+            probe.armed = index >= 2
+            b.setAttribute(table, key, value)
+            b.setAttribute(table, "AXVisibleRows", Array(rows[(probe.armed ? 2..<4 : 0..<2)]))
+            return true
+        }, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(result.rows.count == 4)
+        #expect(result.verificationRows.count == 4)
+        #expect(probe.violations == 0)
+        #expect(probe.reads >= 8)
+        #expect(attempt.rowSelectionRestored)
+    }
+
+    @Test(arguments: [false, true])
+    func pageTurnDiscardsSharedControlsUntilSettled(permanent: Bool) throws {
+        let f = Self.fixture(rowCount: 4)
+        let b = f.builder
+        let rows = f.rows
+        let table = f.table
+        let cells = rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
+        let shared = AXHelpers.getChildren(cells[2][3], runtime: b.makeAXRuntime())
+        let pitch = f.rowFields[2].number
+        b.setAttribute(pitch, kAXValueAttribute as String, 61)
+        let probe = Probe()
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(2)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { node in
+            guard probe.writes == 1, node == cells[3][3] else { return nil }
+            probe.reads += 1
+            // The earlier row was already sampled with stale pitch on both discarded reads.
+            if probe.reads == 2 { b.setAttribute(pitch, kAXValueAttribute as String, 60) }
+            if permanent || probe.reads <= 2 { return .success(shared) }
+            return nil
+        }, setAttributeHandler: { node, key, value in
+            guard node == table, key == kAXSelectedRowsAttribute as String,
+                  let selected = (value as? [AXUIElement])?.first else { return false }
+            probe.writes += 1
+            b.setAttribute(table, key, value)
+            b.setAttribute(table, "AXVisibleRows", rows.suffix(2).contains(selected) ? Array(rows.suffix(2)) : Array(rows.prefix(2)))
+            return true
+        }, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if permanent {
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+            #expect(probe.reads == 5)
+            #expect(probe.writes == 2)
+        } else {
+            let result = try attempt.result.get()
+            try #require(result.rows.count == 4)
+            #expect(result.rows[2][AXColumnID(id: "Num")]?.sliderValue == 60)
+            #expect(result.verificationRows == result.rows)
+            // The settled page also opens the second pass.
+            #expect(probe.reads == 4)
+        }
+        #expect(attempt.rowSelectionRestored)
+    }
+
+    @Test(arguments: ["missing", "emptyFlag"])
+    func drawnCellGetsOneRedrawWithoutSelecting(_ fault: String) throws {
+        let f = Self.fixture()
+        let b = f.builder
+        let probe = Probe()
+        let cells = AXHelpers.getChildren(f.rows[1], runtime: b.makeAXRuntime())
+        let empty = b.element(6060)
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(f.table, "AXVisibleRows", f.rows)
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { node in
+            guard node == cells[fault == "missing" ? 2 : 0] else { return nil }
+            probe.reads += 1
+            guard probe.reads == 1 else { return nil }
+            return .success(fault == "missing" ? [] : [empty])
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(result.rows.count == 2)
+        #expect(result.verificationRows == result.rows)
+        #expect(probe.reads == 3)
+        #expect(!attempt.rowSelectionWriteAttempted)
+    }
+
+    @Test(arguments: ["reused", "missing", "emptyFlag"])
+    func malformedDrawnCellCannotAuthorizePaging(_ fault: String) {
+        let f = Self.fixture(rowCount: 3)
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(f.table, "AXVisibleRows", Array(f.rows.prefix(2)))
+        let cells = f.rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
+        switch fault {
+        case "reused": b.setChildren(cells[1][3], AXHelpers.getChildren(cells[0][3], runtime: b.makeAXRuntime()))
+        case "missing": b.setChildren(cells[1][3], [])
+        default: b.setChildren(cells[1][0], [b.element(6060)])
+        }
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: b.makeLogicRuntime(appElement: f.app))
+        #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        #expect(!attempt.rowSelectionWriteAttempted)
+    }
+
+    @Test(arguments: [false, true])
+    func selectedVisibleRowGetsOneMaterializationRetry(stalled: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let position = AXHelpers.getChildren(f.rows[1], runtime: b.makeAXRuntime())[2]
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { node, key in
+            guard node == f.table, key == "AXVisibleRows" else { return nil }
+            return .some((probe.writes == 1 ? f.rows : [f.rows[0]]) as NSArray)
+        }, childrenResultHandler: { node in
+            guard node == position, probe.writes == 1 else { return nil }
+            probe.reads += 1
+            return stalled || probe.reads == 1 ? .success([]) : nil
+        })
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if stalled {
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+            #expect(probe.reads == 2)
+        } else {
+            let result = try attempt.result.get()
+            #expect(result.rows.count == 2)
+            #expect(result.rows == result.verificationRows)
+        }
+        #expect(attempt.rowSelectionRestored)
+        #expect(probe.writes == 2)
+    }
+
+    @Test(arguments: [false, true])
+    func viewportMovementRetriesSharedControlButNotAXFailure(alias: Bool) throws {
+        let f = Self.fixture(rowCount: 3)
+        let b = f.builder
+        let probe = Probe()
+        let rows = f.rows
+        let table = f.table
+        let cells = rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime())[3] }
+        let shared = AXHelpers.getChildren(cells[0], runtime: b.makeAXRuntime())
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(2)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { node in
+            guard node == cells[1], !probe.armed else { return nil }
+            probe.armed = true
+            b.setAttribute(table, "AXVisibleRows", rows)
+            if alias { return .success(shared) }
+            return .failure(.init(raw: AXError.cannotComplete.rawValue))
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if alias {
+            let result = try attempt.result.get()
+            #expect(result.rows.count == 3)
+            #expect(result.verificationRows == result.rows)
+        } else {
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+        }
+        #expect(!attempt.rowSelectionWriteAttempted)
+    }
+
+    @Test(arguments: [false, true])
+    func viewportMovementDiscardsWindowAndStopsAfterFiveAttempts(repeated: Bool) throws {
+        let f = Self.fixture(rowCount: 3)
+        let b = f.builder
+        let probe = Probe()
+        let rows = f.rows
+        let table = f.table
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setAttribute(table, "AXVisibleRows", Array(rows.prefix(2)))
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { node in
+            guard node == rows[1] else { return nil }
+            probe.reads += 1
+            if probe.reads == 1 || repeated {
+                b.setAttribute(table, "AXVisibleRows", probe.reads.isMultiple(of: 2) ? Array(rows.prefix(2)) : rows)
+            }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        if repeated {
+            #expect(throws: EventListReadbackCollectorError.contextChanged) { try attempt.result.get() }
+            #expect(probe.reads == 5)
+        } else {
+            let result = try attempt.result.get()
+            #expect(result.rows.count == 3)
+            #expect(result.verificationRows == result.rows)
+            #expect(probe.reads == 3)
+        }
+        #expect(!attempt.rowSelectionWriteAttempted)
+    }
+
+    @Test func paneMetadataDoesNotWalkEventDataForEveryField() throws {
+        let f = Self.fixture(rowCount: 2)
+        let b = f.builder
+        b.setAttribute(f.eventTab, kAXValueAttribute as String, 1)
+        b.setChildren(f.table, f.rows)
+        let probe = Probe()
+        let runtime = b.makeLogicRuntime(appElement: f.app, childrenResultHandler: { element in
+            if CFEqual(element, f.table) { probe.reads += 1 }
+            return nil
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        let attempt = EventListReadbackCollector.observeHarvestedNoteTable(runtime: runtime)
+        let result = try attempt.result.get()
+        #expect(result.rows.count == 2)
+        #expect(result.verificationRows.count == 2)
+        #expect(probe.reads == 0)
+    }
+
     @Test func aSiblingListWithSixColumnsIsNotTheEventTable() throws {
         let fixture = Self.fixture(decoyHeaderTitles: Self.decoyHeaderTitles)
         let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)
@@ -558,9 +855,9 @@ import Testing
         #expect(counter.selectedIndices == [1, 0])
     }
 
-    @Test(arguments: [96, 1_000])
-    func publicPartialObserverHarvestsVirtualizedWindowsAcrossTwoIndependentPasses(total: Int) throws {
-        let fixture = Self.fixture(rowCount: total, hollowRows: Set(32..<total))
+    @Test(arguments: [96, 1_000], [32, 15])
+    func publicPartialObserverHarvestsVirtualizedWindowsAcrossTwoIndependentPasses(total: Int, width: Int) throws {
+        let fixture = Self.fixture(rowCount: total, hollowRows: Set(width..<total))
         let counter = SelectionCounter()
         let builder = fixture.builder
         let table = fixture.table
@@ -570,7 +867,7 @@ import Testing
 
         // Adjacent occurrences straddle page boundaries, including rows 31 and 32.
         let positions = rows.indices.map { "1 1 1 \(($0 + 1) / 2 + 1)" }
-        for rowIndex in 0..<32 {
+        for rowIndex in 0..<width {
             builder.setAttribute(fields[rowIndex].position, kAXDescriptionAttribute as String, positions[rowIndex])
             builder.setAttribute(fields[rowIndex].number, kAXValueAttribute as String, 60 + ((rowIndex + 1) / 2 % 12))
             builder.setAttribute(fields[rowIndex].value, kAXValueDescriptionAttribute as String, "100")
@@ -589,8 +886,8 @@ import Testing
                     if let selectedRow = selected?.first,
                        let index = rows.firstIndex(where: { $0 == selectedRow }) {
                         counter.selectedIndices.append(index)
-                        let start = (index / 32) * 32
-                        let visible = start..<min(start + 32, rows.count)
+                        let start = (index / width) * width
+                        let visible = start..<min(start + width, rows.count)
                         for rowIndex in rows.indices {
                             if visible.contains(rowIndex) {
                                 builder.setAttribute(fields[rowIndex].position, kAXDescriptionAttribute as String, positions[rowIndex])
@@ -630,7 +927,7 @@ import Testing
         #expect(observation.rows[31] == observation.rows[32])
         // The second pass starts on the last page and wraps to the beginning.
         // The final selection restores the original row, even for a short last page.
-        let pages = Array(stride(from: 0, to: total, by: 32))
+        let pages = Array(stride(from: 0, to: total, by: width))
         let expected = Array(pages.dropFirst()) + Array(pages.dropLast()) + [0]
         #expect(counter.writes == expected.count)
         #expect(counter.selectedIndices == expected)
@@ -896,7 +1193,10 @@ import Testing
             b.setAttribute(f.table, "AXVisibleRows", visible)
         }
         let probe = Probe()
-        let runtime = Self.materializingRuntime(f, probe: probe, childrenResultHandler: { element in
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard mode == "offscreen", element == f.table, key == "AXVisibleRows", probe.writes == 1 else { return nil }
+            return .some(f.rows as NSArray)
+        }, childrenResultHandler: { element in
             guard CFEqual(element, cell), probe.writes == 0 else { return nil }
             return .failure(.init(raw: (mode == "timeout" ? AXError.cannotComplete : .failure).rawValue))
         })
@@ -926,6 +1226,7 @@ import Testing
         let probe = Probe()
         let runtime = Self.materializingRuntime(f, probe: probe, failRestore: true, attributeValueHandler: { element, key in
             guard CFEqual(element, f.table), key == "AXVisibleRows" else { return nil }
+            if probe.writes == 1 { return .some(f.rows as NSArray) }
             if probe.writes < 2 { return .some([f.rows[0]] as NSArray) }
             if expected == "unknown" { return .some(nil) }
             return .some([f.rows[expected == "changed" ? 1 : 0]] as NSArray)
@@ -945,6 +1246,7 @@ import Testing
         let probe = Probe()
         let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
             guard CFEqual(element, f.table), key == "AXVisibleRows" else { return nil }
+            if probe.writes == 1 { return .some(f.rows as NSArray) }
             if probe.writes == 0 { return .some([f.rows[0]] as NSArray) }
             if expected == "unknown" { return .some(nil) }
             return .some([f.rows[expected == "changed" ? 1 : 0]] as NSArray)
@@ -961,6 +1263,7 @@ import Testing
         let probe = Probe()
         let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
             if CFEqual(element, f.table), key == "AXVisibleRows" {
+                if probe.writes == 1 { return .some(f.rows as NSArray) }
                 return .some([f.rows[probe.writes == 0 ? 0 : 1]] as NSArray)
             }
             if CFEqual(element, f.rowFields[0].number), key == kAXValueAttribute as String {
@@ -1465,6 +1768,148 @@ import Testing
         #expect(!(try #require(body["canonical_notes_complete"] as? Bool)))
     }
 
+    @Test func unreadProjectRetainsRawRowsAndObservationOnlyReference() async throws {
+        let fixture = try Self.arrangeFixture()
+        let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)
+        let read = try await SelectedMIDIRegion.readCurrent(cache: StateCache(), runtime: runtime)
+        let body = try #require(sharedJSONObject(SelectedRegionEventListReader.responseJSON(read)))
+        #expect(try #require(body["success"] as? Bool))
+        #expect((body["raw_rows"] as? [Any])?.count == 2)
+        #expect(body["region_ref_scope"] as? String == "observation_only")
+        #expect(body["canonical_notes_unavailable"] as? String == "project_identity_unread")
+        #expect(!read.canonicalNotesComplete)
+    }
+
+    @Test func verifiedMoveToEmptyLaneSurvivesPeerHandleRecreationOnly() {
+        let old: AXUIElement = AXUIElementCreateApplication(171001)
+        let newPeer: AXUIElement = AXUIElementCreateApplication(171002)
+        let take: AXUIElement = AXUIElementCreateApplication(171003)
+        let peer = RegionInfo(name: "Control", trackIndex: 3, startBar: 3, endBar: 4, kind: "midi")
+        let moved = RegionInfo(name: "Take", trackIndex: 2, startBar: 1, endBar: 2, kind: "midi")
+        let before = [(old, peer)]
+        let after = [(newPeer, peer), (take, moved)]
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: after, track: 2) == 1)
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: after, track: 3) == nil)
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: [(newPeer, peer), (old, moved)], track: 2) == nil)
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: [(take, peer), (take, moved)], track: 2) == nil)
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: [(old, moved), (take, moved)], track: 2) == nil)
+        var changed = peer
+        changed.endBar = 5
+        #expect(SelectedMIDIRegion.relocatedAddition(before: before, after: [(newPeer, changed), (take, moved)], track: 2) == nil)
+    }
+
+    @Test func movedRecordingRequiresOriginalHeaderEvenWithExactItemDelta() throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        let runtime = b.makeLogicRuntime(appElement: f.app)
+        let window = try #require(AXLogicProElements.mainWindow(runtime: runtime))
+        let header = b.element(5001)
+        let destination = AXTrackBinding.Binding(window: window, header: header,
+            document: "file:///Fixture.logicx", runtime: runtime)
+        let lane = b.element(5003)
+        b.setChildren(lane, [])
+        b.setAttribute(lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        let before = try #require(SelectedMIDIRegion.recordingBaseline(
+            .init(epoch: 1, path: "/Fixture.logicx"), runtime: runtime))
+        let note = SMFWriter.NoteEvent(pitch: 60, offsetTicks: 0, durationTicks: 96, velocity: 100, channel: 0)
+        let intent = try RecordedMIDIIntent.fixture([note], before: before)
+        let region = RegionInfo(name: "Region 1", trackIndex: 0, startBar: 1, endBar: 2, kind: "midi")
+        b.setChildren(lane, [b.element(5004)])
+        let replacement = b.element(5098)
+        b.setNamedContainer(replacement, role: kAXLayoutItemRole, description: "Piano",
+                            x: 10, y: 100, width: 80, height: 40)
+        let cache = StateCache()
+        b.setChildren(b.element(5000), [replacement])
+        #expect(SelectedMIDIRegion.bindRecording(intent, cache: cache, region: region,
+                                                  movedTo: destination, runtime: runtime) == nil)
+        b.setChildren(b.element(5000), [header])
+        #expect(SelectedMIDIRegion.bindRecording(intent, cache: cache, region: region,
+                                                  movedTo: destination, runtime: runtime) == intent.id)
+    }
+
+    static func recordingImportFixture() throws -> (runtime: AXLogicProElements.Runtime, publish: @Sendable () -> Void) {
+        let f = try arrangeFixture()
+        let b = f.builder
+        let lane = b.element(5003)
+        b.setChildren(lane, [])
+        b.setAttribute(lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        return (b.makeLogicRuntime(appElement: f.app), {
+            let item = b.element(5004)
+            b.setChildren(b.element(5003), [item])
+            b.setAttribute(b.element(5003), kAXSelectedChildrenAttribute as String, [item])
+        })
+    }
+
+    @Test func recordingDeltaRequiresOneNewPhysicalItemAndEveryOriginal() {
+        let old: AXUIElement = AXUIElementCreateApplication(171001)
+        let added: AXUIElement = AXUIElementCreateApplication(171002)
+        let replacement: AXUIElement = AXUIElementCreateApplication(171003)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old], after: [added, old]) == 0)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old], after: [replacement, added]) == nil)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old], after: [old, old]) == nil)
+        #expect(SelectedMIDIRegion.recordingAddition(before: [old, old], after: [old, old, added]) == nil)
+    }
+
+    @Test func retainedRefRequiresSameCacheProjectBoundsAndPhysicalItem() async throws {
+        let fixture = try Self.arrangeFixture()
+        let builder = fixture.builder
+        let runtime = builder.makeLogicRuntime(appElement: fixture.app)
+        let project = ProjectInfo(name: "Fixture", filePath: "/Fixture.logicx")
+        let cache = StateCache()
+        await cache.updateProject(project)
+        let read = try await SelectedMIDIRegion.readCurrent(cache: cache, runtime: runtime)
+        #expect(read.reusable)
+        let token = try #require(read.binding?.boundRegion.targetRef.rawValue)
+        let exact = try await SelectedMIDIRegion.readCurrent(cache: cache, reference: token, runtime: runtime)
+        #expect(exact.binding == read.binding)
+        #expect(!exact.canonicalNotesComplete)
+        func expectStale(_ source: StateCache) async throws {
+            do {
+                _ = try await SelectedMIDIRegion.readCurrent(cache: source, reference: token, runtime: runtime)
+                Issue.record("Reused a stale region")
+            } catch {
+                let json = SelectedRegionEventListReader.refusalJSON(error)
+                #expect(sharedJSONObject(json)?["reason"] as? String == "stale_region_ref")
+            }
+        }
+        let other = StateCache()
+        await other.updateProject(project)
+        try await expectStale(other)
+        builder.setAttribute(builder.element(5004), kAXHelpAttribute as String,
+                             "Region starts at 2 bars and ends at 3 bars, MIDI region.")
+        try await expectStale(cache)
+        let replacement = builder.element(5100)
+        builder.setNamedContainer(replacement, role: kAXLayoutItemRole, description: "Region 1",
+                                  x: 10, y: 100, width: 80, height: 40)
+        builder.setAttribute(replacement, kAXHelpAttribute as String, "Region starts at 1 bars and ends at 2 bars, MIDI region.")
+        builder.setAttribute(replacement, kAXSelectedAttribute as String, true)
+        builder.setChildren(builder.element(5003), [replacement])
+        builder.setAttribute(builder.element(5003), kAXSelectedChildrenAttribute as String, [replacement])
+        try await expectStale(cache)
+        await cache.updateProject(ProjectInfo(name: "Other", filePath: "/Other.logicx"))
+        try await expectStale(cache)
+    }
+
+    /// LB-245, Logic 13.0.1, 2026-12-30: for some moments after a zoom the arrangement does not answer whole.
+    @Test func aReferenceIsReadOnceTheArrangementHasSettled() async throws {
+        let fixture = try Self.arrangeFixture()
+        let builder = fixture.builder
+        let runtime = builder.makeLogicRuntime(appElement: fixture.app)
+        let cache = StateCache()
+        await cache.updateProject(ProjectInfo(name: "Fixture", filePath: "/Fixture.logicx"))
+        let read = try await SelectedMIDIRegion.readCurrent(cache: cache, runtime: runtime)
+        let token = try #require(read.binding?.boundRegion.targetRef.rawValue)
+        let lane = builder.element(5003), item = builder.element(5004)
+        builder.setAttribute(lane, kAXSelectedChildrenAttribute as String, [AXUIElement]())
+        async let settled: Void = {
+            try? await Task.sleep(for: .milliseconds(250))
+            builder.setAttribute(lane, kAXSelectedChildrenAttribute as String, [item])
+        }()
+        let late = try await SelectedMIDIRegion.readCurrent(cache: cache, reference: token, runtime: runtime)
+        await settled
+        #expect(late.binding == read.binding)
+    }
+
     @Test func productionReaderIssuesOnlyObservationScopedReferences() throws {
         let fixture = try Self.arrangeFixture()
         let runtime = fixture.builder.makeLogicRuntime(appElement: fixture.app)
@@ -1525,6 +1970,48 @@ import Testing
             }
             #expect(b.setCalls.isEmpty)
         }
+    }
+
+    @Test(arguments: [false, true])
+    func nativeLaneParentFailureRequiresCompleteForwardOwnership(hidden: Bool) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let lane = b.element(5003)
+        if hidden { b.setAttribute(b.element(5010), kAXValueAttribute as String, 0) }
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueResultHandler: { node, key in
+            guard CFEqual(node, lane), key == kAXParentAttribute as String else { return nil }
+            return .failure(.init(raw: AXError.failure.rawValue))
+        })
+        if hidden {
+            #expect(throws: SelectedRegionEventListReader.Refusal.regionBindingUnavailable) {
+                _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            }
+            #expect(probe.writes == 0)
+        } else {
+            let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+            #expect(result.rawRows.count == 2)
+            #expect(result.rowSelectionRestored)
+            #expect(probe.writes == 2)
+        }
+    }
+
+    @Test(arguments: ["absent", "foreign", "timeout"])
+    func laneInContentWithoutReciprocalParentCannotAuthorizePaging(_ fault: String) throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let lane = b.element(5003)
+        let foreign = b.element(5087)
+        let runtime = b.makeLogicRuntime(appElement: f.app, attributeValueResultHandler: { node, key in
+            guard CFEqual(node, lane), key == kAXParentAttribute as String else { return nil }
+            if fault == "timeout" { return .failure(.init(raw: AXError.cannotComplete.rawValue)) }
+            if fault == "foreign" { return .success(foreign) }
+            return .success(nil)
+        }, setAttributeHandler: nil, performActionHandler: nil)
+        #expect(throws: SelectedRegionEventListReader.Refusal.regionBindingUnavailable) {
+            _ = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        }
+        #expect(b.setCalls.isEmpty)
     }
 
     @Test(arguments: [false, true])
@@ -2243,6 +2730,84 @@ import Testing
         }
         #expect(throws: EventListReadbackCollectorError.contextChanged) { try Self.collect(f, runtime: runtime) }
         #expect(b.setCalls.isEmpty)
+    }
+
+    @Test func transformReadPagesAndReturnsToTheSelectedEvent() async throws {
+        let f = try Self.arrangeFixture()
+        let b = f.builder
+        b.setAttribute(f.table, "AXVisibleRows", [f.rows[0]])
+        b.setAttribute(f.table, kAXSelectedRowsAttribute as String, [f.rows[0]])
+        let runtime = b.makeLogicRuntime(appElement: f.app, setAttributeHandler: { node, key, value in
+            guard node == f.table, key == kAXSelectedRowsAttribute as String else { return false }
+            b.setAttribute(node, key, value)
+            b.setAttribute(node, "AXVisibleRows", value)
+            return true
+        }, performActionHandler: nil)
+        let cache = StateCache()
+        await cache.updateProject(ProjectInfo(name: "Fixture", filePath: "/Fixture.logicx"))
+        let read = try await SelectedMIDIRegion.readCurrent(cache: cache, restoringViewport: true, runtime: runtime)
+        #expect(read.rawRows.count == 2)
+        #expect(read.soleSelectedIndex == 0)
+        #expect(read.rowSelectionWriteAttempted)
+        #expect(read.rowSelectionRestored)
+        #expect(read.visibleRowsAfterRead == .unchanged)
+    }
+
+    @Test func editViewRequiresOriginalSelectionFocusAndViewport() {
+        let f = Self.fixture(rowCount: 2)
+        typealias View = EventListReadbackCollector.EditView
+        func view(_ selected: Int, _ focused: Int, _ visible: Int) -> View {
+            View(window: f.app, table: f.table, focus: f.rows[focused],
+                 selected: [f.rows[selected]], visible: [f.rows[visible]], rows: f.rows)
+        }
+        let original = view(0, 0, 0)
+        #expect(original.matches(view(0, 0, 0)))
+        #expect(!original.matches(view(1, 0, 0)))
+        #expect(!original.matches(view(0, 1, 0)))
+        #expect(!original.matches(view(0, 0, 1)))
+        // Drawn anew (13.0.1, 2026-12-28): other elements at the same places are the same view.
+        let new = [f.builder.element(91_001), f.builder.element(91_002)]
+        func redrawn(_ selected: Int, _ focused: Int, _ visible: Int, rows: [AXUIElement]) -> View {
+            View(window: f.app, table: f.table, focus: rows[focused],
+                 selected: [rows[selected]], visible: [rows[visible]], rows: rows)
+        }
+        #expect(original.matches(redrawn(0, 0, 0, rows: new)))
+        #expect(!original.matches(redrawn(1, 0, 0, rows: new)))
+        #expect(!original.matches(redrawn(0, 1, 0, rows: new)))
+        #expect(!original.matches(redrawn(0, 0, 1, rows: new)))
+        #expect(!original.matches(redrawn(0, 0, 0, rows: new + [f.builder.element(91_003)])))
+
+        // An undo that selected the edited row gives the first row back; anything else is left alone.
+        let firstRow = original.selectionToRestore(in: redrawn(1, 0, 0, rows: new), afterEditing: 1) ?? []
+        #expect(firstRow.count == 1 && firstRow.allSatisfy { CFEqual($0, new[0]) })
+        #expect(original.selectionToRestore(in: redrawn(1, 0, 0, rows: new), afterEditing: 0) == nil)
+        #expect(original.selectionToRestore(in: redrawn(1, 0, 1, rows: new), afterEditing: 1) == nil)
+        #expect(original.selectionToRestore(in: redrawn(0, 0, 0, rows: new), afterEditing: 0) == nil)
+        let none = View(window: f.app, table: f.table, focus: f.rows[0], selected: [], visible: [f.rows[0]], rows: f.rows)
+        #expect(none.selectionToRestore(in: view(1, 0, 0), afterEditing: 1)?.count == 0)
+    }
+
+    @Test func boundVirtualNotesCanPageWithoutInferringMissingFlagValues() throws {
+        let f = try Self.arrangeFixture(hollow: true)
+        let b = f.builder
+        let cells = f.rows.map { AXHelpers.getChildren($0, runtime: b.makeAXRuntime()) }
+        let flags = cells.flatMap { $0.prefix(2) }
+        b.setChildren(f.table, f.rows)
+        for row in f.rows { b.setRole(row, kAXRowRole as String) }
+        for cell in flags + [cells[1][2]] { b.setRole(cell, kAXCellRole as String) }
+        let probe = Probe()
+        let runtime = Self.materializingRuntime(f, probe: probe, attributeValueHandler: { element, key in
+            guard element == f.table, key == "AXVisibleRows" else { return nil }
+            return .some((probe.writes == 0 ? [f.rows[0]] : f.rows) as NSArray)
+        }, childrenResultHandler: { element in
+            guard flags.contains(element) || (element == cells[1][2] && probe.writes == 0) else { return nil }
+            return .failure(.init(raw: AXError.failure.rawValue))
+        })
+        let result = try SelectedRegionEventListReader.readProduction(runtime: runtime)
+        #expect(result.rowSelectionRestored)
+        #expect(probe.writes == 2)
+        #expect(result.rawRows.count == 2)
+        #expect(result.rawRows.allSatisfy { $0.count == 6 })
     }
 
     @Test func nativeFlagFailureCannotMaskDriftBetweenPasses() throws {

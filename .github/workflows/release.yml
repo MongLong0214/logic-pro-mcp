@@ -411,10 +411,14 @@ jobs:
           TAG: ${{ needs.resolve-candidate.outputs.version }}
         run: |
           set -euo pipefail
+          git fetch --no-tags origin "refs/tags/$TAG:refs/tags/$TAG"
+          test "$(git rev-parse "refs/tags/$TAG^{}")" = "$SOURCE_SHA"
+          NATIVE_SUMMARY="$(git for-each-ref --format='%(contents)' "refs/tags/$TAG" | sed -n 's/^Qualification-summary-data: //p')"
+          export NATIVE_SUMMARY
           chmod 0755 candidate/LogicProMCP
           python3 Scripts/release-verify-candidate.py package \
             --directory candidate --version "$TAG" --source-sha "$SOURCE_SHA" \
-            --expected-manifest-sha "$MANIFEST_SHA"
+            --expected-manifest-sha "$MANIFEST_SHA" --accepted-summary-sha "$SUMMARY_SHA" --summary-out QUALIFICATION-SUMMARY.json
           mkdir expected existing
           assets=(LogicProMCP LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb RELEASE-METADATA.json SHA256SUMS.txt)
           for asset in "${assets[@]}"; do cp "candidate/$asset" "expected/$asset"; done
@@ -424,19 +428,12 @@ jobs:
             -F owner=MongLong0214 -F name=logic-pro-mcp -F tag="$TAG" > release-query.json
           exists="$(python3 -c 'import json; print("yes" if json.load(open("release-query.json"))["data"]["repository"]["release"] else "no")')"
           if [ "$exists" = no ]; then
-            # Users decide what to install from these notes (#1678, 2026-12-04): the CHANGELOG section of this
-            # version must say which Logic Pro version it was verified on and which it was not.
-            version="${TAG#v}"
-            awk -v v="$version" 'index($0, "## [" v "]") == 1 {on = 1; next} on && /^## \[/ {exit} on' CHANGELOG.md > release-notes.md
-            if ! grep -Eq '^Verified on: Logic Pro [0-9]+' release-notes.md || ! grep -q '^Not verified: ' release-notes.md; then
-              echo "::error::CHANGELOG.md [$version] must contain a line 'Verified on: Logic Pro <version> (build ...)' and a line 'Not verified: <versions>' (#1678)."
-              exit 1
-            fi
+            python3 Scripts/qualification_summary.py notes --summary QUALIFICATION-SUMMARY.json > release-notes.md
             create_args=(--repo "$GITHUB_REPOSITORY" --verify-tag --notes-file release-notes.md --generate-notes)
             if [[ "$TAG" == *-* ]]; then create_args+=(--prerelease); fi
-            gh release create "$TAG" "${create_args[@]}"
+            gh release create "$TAG" "${create_args[@]}" --draft
           fi
-          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets > release-assets.json
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets,isDraft > release-assets.json
           asset_count="$(python3 -c 'import json; print(len(json.load(open("release-assets.json"))["assets"]))')"
           if [ "$asset_count" -gt 0 ]; then
             gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir existing
@@ -449,11 +446,20 @@ jobs:
               rm "$1/QUALIFICATION-SUMMARY.json"
             fi
           }
+          draft="$(python3 -c 'import json; print(int(json.load(open("release-assets.json"))["isDraft"]))')"
+          have_summary=0
+          if [ -e existing/QUALIFICATION-SUMMARY.json ]; then have_summary=1; fi
           check_summary existing
           if ! python3 Scripts/release-verify-candidate.py assets \
               --expected-directory expected --actual-directory existing --allow-missing-actual; then
             echo "::error::unexpected release asset or existing release asset differs"
             exit 1
+          fi
+          if [ "$draft" = 0 ]; then
+            test "$have_summary" = 1
+            python3 Scripts/release-verify-candidate.py assets --expected-directory expected --actual-directory existing
+          elif [ "$have_summary" = 0 ]; then
+            gh release upload "$TAG" QUALIFICATION-SUMMARY.json --repo "$GITHUB_REPOSITORY"
           fi
           for asset in "${assets[@]}"; do
             if [ ! -e "existing/$asset" ]; then
@@ -462,9 +468,13 @@ jobs:
           done
           mkdir published
           gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir published
+          test -f published/QUALIFICATION-SUMMARY.json
           check_summary published
           python3 Scripts/release-verify-candidate.py assets \
             --expected-directory expected --actual-directory published
+          if [ "$draft" = 1 ]; then
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false
+          fi
 
   verify-published:
     if: github.event_name == 'push'
@@ -488,9 +498,13 @@ jobs:
           run-id: ${{ needs.resolve-candidate.outputs.run-id }}
       - name: Public assets match the validated candidate
         env:
+          SUMMARY_SHA: ${{ needs.resolve-candidate.outputs.summary-sha256 }}
           TAG: ${{ needs.resolve-candidate.outputs.version }}
         run: |
           set -euo pipefail
+          curl -fsSL --retry 5 --retry-delay 5 --retry-all-errors -o QUALIFICATION-SUMMARY.json \
+            "https://github.com/${GITHUB_REPOSITORY}/releases/download/$TAG/QUALIFICATION-SUMMARY.json"
+          echo "$SUMMARY_SHA  QUALIFICATION-SUMMARY.json" | sha256sum --check -
           mkdir verified published
           assets=(LogicProMCP LogicProMCP-macOS-universal.tar.gz LogicProMCP-macOS-arm64.tar.gz LogicProMCP.mcpb RELEASE-METADATA.json SHA256SUMS.txt)
           for asset in "${assets[@]}"; do

@@ -10,6 +10,7 @@ import argparse
 import json
 import re
 import shutil
+import sys
 import subprocess
 import tempfile
 import time
@@ -186,7 +187,43 @@ def capture(path):
     return [s["children"] for s in data if norm(s.get("in")) in words("mixerNamedElement") and s["item"]["Role"] == "AXLayoutItem"]
 
 
+def unchanged_stack_refusal(reply, before, after):
+    return (reply.get("state") == "C" and reply.get("write_attempted") is False
+            and reply.get("safe_to_retry") is True and before == after and bool(before)
+            and all(h["selected"] is not None and h["children"] and all(c[0] for c in h["children"])
+                    for h in before))
+
+
+def residual_folder(reply, names, visible):
+    stack = reply.get("stack") or {}
+    return (reply.get("reason") == "created_stack_mismatch" and reply.get("state") == "C"
+            and reply.get("write_attempted") is True and stack.get("kind") == "folder"
+            and stack.get("collapsed") is True and stack.get("header_index") == 2
+            and stack.get("members") == names[2:4] and bool(stack.get("header"))
+            and stack["header"] not in names and visible == names[:2]+[stack["header"]]+names[4:])
+
+
+def stack_routes(it, stage):
+    rows = [{key: strip[key] for key in ("name", "input", "output", "sends")} for strip in it.strips()]
+    it.note(stack_routes=stage, rows=rows)
+    return rows
+
+
 def check(directory):
+    names = list("abcdef")
+    mismatch = dict(reason="created_stack_mismatch", state="C", write_attempted=True,
+                    stack=dict(kind="folder", collapsed=True, header_index=2, header="X", members=list("cd")))
+    assert residual_folder(mismatch, names, list("abXef"))
+    assert not residual_folder(mismatch, names, list("abXfe"))
+    assert not residual_folder(dict(mismatch, write_attempted=False), names, list("abXef"))
+    assert not residual_folder(dict(mismatch, stack=dict(mismatch["stack"], members=list("dc"))), names, list("abXef"))
+    rail = [dict(selected=True, children=[["AXTextField", "Probe track 1", None]])]
+    refusal = dict(state="C", write_attempted=False, safe_to_retry=True)
+    assert unchanged_stack_refusal(refusal, rail, rail)
+    assert not unchanged_stack_refusal(dict(refusal, write_attempted=True), rail, rail)
+    assert not unchanged_stack_refusal(dict(refusal, safe_to_retry=False), rail, rail)
+    assert not unchanged_stack_refusal(refusal, rail, [])
+    assert not unchanged_stack_refusal(refusal, [], [])
     baseline = None
     for locale in ("en-US", "it-IT"):
         compact = capture(ROOT / f"Tests/Fixtures/AX/logic-13-strip-{locale}.json")
@@ -247,20 +284,65 @@ def owned(it):
     return it.window()
 
 
-def setup(it):
+def mixer_evidence(it):
+    mixer = area(it)
+    items = [e for e in it.ax.children(mixer) if it.get(e, "AXRole") == "AXLayoutItem"]
+    selected = it.get(mixer, "AXSelectedChildren")
+
+    # Preserve the AX error. The ordinary children() helper maps both an
+    # empty group and a failed AXChildren read to [].
+    def describe(e, depth):
+        role = it.get(e, "AXRole")
+        row = dict(role=role)
+        if depth == 0:
+            row.update(description=it.get(e, "AXDescription"), value=it.get(e, "AXValue"))
+        elif role in ("AXGroup", "AXRadioGroup"):
+            status, children = it.ax.f["AXUIElementCopyAttributeValue"](e, "AXChildren", None)
+            row.update(status=status, children=[describe(c, depth-1) for c in children or []])
+        return row
+
+    siblings = it.ax.children(it.get(mixer, "AXParent"))
+    toolbar = [describe(e, 2) for e in siblings if e != mixer]
+    return dict(toolbar=toolbar, owner_verified=mixer in siblings,
+                headers=it.read_tracks_selected(), strips=it.read_strip_names(),
+                selected=None if selected is None else [items.index(e) if e in items else -1 for e in selected])
+
+
+def select_fixture_track(it, index):
+    from probe_2012_all_view import selection_reader
+    select_mode(it, "mixerPresentationTracks")
+    tracks = it.read_tracks()
+    names = it.read_strip_names()
+    require(names[:len(tracks)] == tracks and tracks[index],
+            f"ambiguous setup selection {index}: {tracks} / {names}")
+    choose = selection_reader(it, "Tracks", names, tracks)
+    require(choose(index) == [index], f"setup selection failed {index}")
+
+
+def setup(it, *, add_tracks=("audio", "instrument")):
     def call(op, **params):
         owned(it)
+        if op == "tracks.rename":
+            select_fixture_track(it, params["index"])
+            it.note(rename_target=params, rail=it.read_tracks(), mixer=mixer_evidence(it))
         reply, failed = it.call(op, params)
-        require(not failed and reply.get("success") is not False, f"{op} failed, see records.jsonl")
+        if failed or reply.get("success") is False:
+            it.note(failed_setup=op, rail=it.read_tracks(), selected=it.read_tracks_selected())
+            if op == "tracks.rename":
+                it.note(rename_refusal=mixer_evidence(it))
+            raise RuntimeError(f"{op} {params} failed: {reply}")
         return reply
 
-    for kind in ("audio", "instrument"):
+    for kind in add_tracks:
         count = len(it.read_tracks())
         call("tracks.create_" + kind)
         require(len(it.read_tracks()) == count + 1, "missing new track")
-    # A new instrument track takes the name of its patch, which the fixture may have already.
-    for n in range(len(it.read_tracks())):
-        call("tracks.rename", index=n, name=f"Probe track {n+1}")
+    # A new instrument can inherit an existing label. Require the physical
+    # strip and its header to land together before asking Logic to rename.
+    with it.mixer_for_read():
+        it.note(before_renames=mixer_evidence(it))
+        for n in range(len(it.read_tracks())):
+            call("tracks.rename", index=n, name=f"Probe track {n+1}")
     names = it.read_tracks()
     require(len(names) >= 4 and all(names) and len(set(names)) == len(names), f"need unique track names: {names}")
     for n, track in enumerate((0, 0, 1)):
@@ -272,12 +354,39 @@ def setup(it):
                 "need a fresh allocation preview")
         call(op, **params, confirmed=True, allow_create_aux=True, idempotency_key=plan["idempotency_key"],
              confirmed_plan_hash=plan["confirmed_plan_hash"])
-    count = len(it.read_tracks())
-    call("tracks.stack", action="create", kind="folder", indices=[2, 3])
-    require(len(it.read_tracks()) in (count-1, count+1), "no stack membership change")
+    def rail(stage):
+        owned(it)
+        headers = [dict(selected=it.get(h, "AXSelected"),
+                        children=[[it.get(c, key) for key in ("AXRole", "AXDescription", "AXValue")]
+                                  for c in it.ax.children(h)]) for h in it.headers()]
+        it.note(stack_rail=stage, headers=headers)
+        return headers
+
+    with it.mixer_for_read():
+        select_mode(it, "mixerPresentationTracks")
+        prior_routes = stack_routes(it, "before")
+    before = rail("before")
+    stack, failed = it.call("tracks.stack", dict(action="create", kind="folder", indices=[2, 3]))
+    after = rail("after")
+    stack_ok = not failed and stack.get("success") is not False
+    if stack_ok:
+        require(len(it.read_tracks()) in (len(names)-1, len(names)+1), "no stack membership change")
+    elif residual_folder(stack, names, it.read_tracks()) and not it.overlays():
+        # Never repeat the creation or accept its receipt. Prove the
+        # disposable fixture independently before any further setup write.
+        from probe_2012_all_view import verify_folder
+        with it.mixer_for_read():
+            verify_folder(it, prior_routes)
+        it.stack_mismatch = stack
+        print("Stack command failed, verified residual folder", stack, file=sys.stderr, flush=True)
+    else:
+        require(unchanged_stack_refusal(stack, before, after) and it.read_tracks() == names
+                and not it.overlays(), f"unsafe stack refusal: {stack}")
+        print("Stack refusal", stack, file=sys.stderr, flush=True)
     count = len(it.read_tracks())
     call("tracks.create_external_midi")
     require(len(it.read_tracks()) == count + 1, "missing external MIDI track")
+    return stack_ok
 
 
 def area(it):
@@ -448,9 +557,15 @@ def live(args):
         if not args.dump_only:
             require(locale == "en-US", "use --dump-only outside en-US")
             it.start()
-            setup(it)
+            stack_ok = setup(it)
         with it.mixer_for_read():
-            return sweep(it, args.dump_only)
+            result = sweep(it, args.dump_only)
+            return result or int(not args.dump_only and not stack_ok)
+    except Exception as exc:
+        from probe_menu_interruptions import failure, window_reading
+        it.apart = False
+        print(failure(exc), json.dumps(window_reading(it), default=str), file=sys.stderr)
+        raise
     finally:
         if it.server:
             it.server.stdin.close()

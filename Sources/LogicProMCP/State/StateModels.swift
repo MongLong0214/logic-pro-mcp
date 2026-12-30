@@ -110,6 +110,7 @@ struct TrackState: Sendable, Codable, Identifiable {
     /// What Logic writes on the fader, without `dB`: `-6.0`, `0.7`, `-∞`. Nil when it was not read.
     var levelDB: String? = nil
     var pan: Double = 0.0      // -1.0 (L) to 1.0 (R)
+    var panObserved: Bool? = nil
     var automationMode: AutomationMode = .off
     /// Never populated. Logic exposes no colour observable to read it from: measured 2026-09-09
     /// over 1406 elements to depth 16, including the palette opened via View > Colors, there is no
@@ -147,7 +148,7 @@ struct TrackState: Sendable, Codable, Identifiable {
     enum CodingKeys: String, CodingKey {
         case id, name, type, isMuted, isSoloed, isArmed, isInputMonitoring, isSelected
         case levelDB = "level_db"
-        case pan, automationMode, color, placeholder
+        case pan, panObserved, automationMode, color, placeholder
         case isStackHeader = "is_stack_header"
         case stackCollapsed = "stack_collapsed"
     }
@@ -167,6 +168,7 @@ extension TrackState {
         isSelected = try container.decode(Bool.self, forKey: .isSelected)
         levelDB = try container.decodeIfPresent(String.self, forKey: .levelDB)
         pan = try container.decode(Double.self, forKey: .pan)
+        panObserved = try container.decodeIfPresent(Bool.self, forKey: .panObserved)
         automationMode = try container.decode(AutomationMode.self, forKey: .automationMode)
         color = try container.decodeIfPresent(String.self, forKey: .color)
         isStackHeader = try container.decodeIfPresent(Bool.self, forKey: .isStackHeader)
@@ -227,6 +229,12 @@ struct ChannelStripState: Sendable, Codable {
     /// the destination, but that was read for one bus in two languages and is not read here, so
     /// this is occupancy and not a send list, and `sends` above stays absent.
     var sendSlots: [SendSlotObservation]?
+    // Request-only physical evidence, never inferred from decoded send slots.
+    var assignedSendControls: [AXLogicProElements.AssignedSendMenuControl] = []
+    var sendEvidence: AccessibilityChannel.SendEvidence? = nil
+    /// Levels of a strip with several Sends, by ordinal, each read from the knob on that Send's row. Published with
+    /// `send_slots`; the slots themselves stay without them, because strips are compared by those.
+    var sendRowLevels: [Int: SendSlotObservation] = [:]
     var input: String?
     /// The existing input-slot reader's result. Nil means not read (including legacy/MCU data),
     /// not absence. A source is the slot's display bytes, never a bus/port/aux identity.
@@ -263,6 +271,22 @@ struct ChannelStripState: Sendable, Codable {
 }
 
 /// Optional own-strip fixed label, not a bus number, track identity or namespace census.
+extension ChannelStripState {
+    func addingRowLevel(to slot: SendSlotObservation) -> SendSlotObservation {
+        guard slot.levelRaw == nil, slot.levelDescription == nil, let level = sendRowLevels[slot.ordinal] else { return slot }
+        var slot = slot
+        slot.levelRaw = level.levelRaw
+        slot.levelDescription = level.levelDescription
+        return slot
+    }
+
+    var withRowLevels: Self {
+        var strip = self
+        strip.sendSlots = sendSlots?.map(addingRowLevel)
+        return strip
+    }
+}
+
 struct StripTypeLabelObservation: Sendable, Codable, Equatable {
     let label: String
     let source: String

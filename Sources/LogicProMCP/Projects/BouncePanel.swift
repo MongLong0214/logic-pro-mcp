@@ -122,12 +122,13 @@ struct BouncePanel {
                 confirm, opens: { panel.identifier($0) == "save-panel" && !title.isEmpty && panel.title($0) == title },
                 stage: "save_panel_missing", hint: "Logic did not open the panel for folder and name."
             )
-            let name = ((file as NSString).lastPathComponent as NSString).deletingPathExtension
-            try panel.go(to: (file as NSString).deletingLastPathComponent, in: save)
+            let name = try panel.reserve(file)
             try panel.setName(name, in: save)
-            try panel.press(save, project: request.projectPath, marker: marker, name: name) { try beforePress(settings) }
+            try panel.press(save, project: request.projectPath, name: name) { try beforePress(settings) }
         } catch let refusal as ExportPanel.Refusal {
             throw panel.closing(refusal)
+        } catch {
+            throw panel.closing(.init(stage: "output_folder_not_writable", hint: error.localizedDescription))
         }
     }
 
@@ -140,8 +141,27 @@ struct BouncePanel {
         func isPCM(_ box: AXUIElement) -> Bool {
             AXLocalePolicy.elementMatches(box, AXLocalePolicy.bounceUncompressedDestination, runtime: ax)
         }
-        let rows = destinations(in: window)
-        guard rows.filter(isPCM).count == 1, rows.allSatisfy({ set($0, to: isPCM($0)) }) else { throw notTaken("destination") }
+        // A destination press can replace the checkbox rows. Renew the
+        // complete set and read it back before accepting a single PCM output.
+        let count = destinations(in: window).count
+        func current() -> [(AXUIElement, Bool)]? {
+            let rows = destinations(in: window)
+            guard rows.count == count, rows.filter(isPCM).count == 1 else { return nil }
+            var changes: [(AXUIElement, Bool)] = []
+            for box in rows {
+                guard let on = panel.isOn(box) else { return nil }
+                let wanted = isPCM(box)
+                if on != wanted { changes.append((box, wanted)) }
+            }
+            return changes.sorted { $0.1 && !$1.1 }
+        }
+        for _ in 0..<count {
+            guard let changes = current() else { throw notTaken("destination") }
+            guard let (box, _) = changes.first else { break }
+            guard !AXHelpers.controlLookupStopped, AXHelpers.performAction(box, kAXPressAction as String, runtime: ax),
+                  panel.wait(2, { current().map { $0.count < changes.count } == true }) else { throw notTaken("destination") }
+        }
+        guard current()?.isEmpty == true else { throw notTaken("destination") }
         let add = controls(kAXCheckBoxRole as String, in: window).filter {
             AXLocalePolicy.elementMatches($0, AXLocalePolicy.bounceAddToProjectSetting, runtime: ax)
         }

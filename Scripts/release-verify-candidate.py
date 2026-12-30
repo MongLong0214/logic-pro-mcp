@@ -207,6 +207,8 @@ def parse_tag(text, version, peeled_sha, *, historical=False):
     }
     if not historical or any(line.startswith("Qualification-summary-sha256:") for line in lines):
         fields["Qualification-summary-sha256"] = SHA256
+    if any(line.startswith("Qualification-summary-data:") for line in lines):
+        fields["Qualification-summary-data"] = re.compile(r"[A-Za-z0-9+/]+=*")
     values = {}
     for line in lines[1:]:
         if not line:
@@ -220,6 +222,14 @@ def parse_tag(text, version, peeled_sha, *, historical=False):
             require(matcher.fullmatch(value) is not None, f"malformed tag binding: {key}")
         values[key] = value
     require(set(values) == set(fields), "tag is missing one or more canonical bindings")
+    if "Qualification-summary-data" in values:
+        from qualification_summary import unpack
+        try:
+            raw = unpack(values["Qualification-summary-data"])
+        except ValueError as error:
+            raise VerificationError("invalid embedded summary") from error
+        require(hashlib.sha256(raw).hexdigest() == values.get("Qualification-summary-sha256"),
+                "embedded summary differs from pinned tag")
     run_id = canonical_decimal(values["Candidate-run-id"], "candidate run id")
     attempt = canonical_decimal(values["Candidate-run-attempt"], "candidate run attempt")
     artifact_id = canonical_decimal(values["Candidate-artifact-id"], "candidate artifact id")
@@ -398,12 +408,14 @@ def verify_payloads(files, digests, version, source_sha, *, legacy=False):
         verify_bundle(files["LogicProMCP.mcpb"], loose_binary, version)
 
 
-def verify_summary(data, binding, binary_digest):
+def verify_summary(data, binding, binary_digest, files=None):
     require(hashlib.sha256(data).hexdigest() == binding["summary_sha256"],
             "qualification summary differs from pinned tag")
     from qualification_summary import validate
     try:
-        validate(json.loads(data, object_pairs_hook=strict_object), binary_digest, binding["source_sha"])
+        summary = json.loads(data, object_pairs_hook=strict_object)
+        validate(summary, binary_digest, binding["source_sha"], binding.get("version"), files)
+        return summary
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise VerificationError(f"invalid qualification summary: {error}") from error
 
@@ -433,6 +445,8 @@ def command_public(args):
     # still changes the reconstructed manifest and cannot satisfy the pinned tag.
     legacy = "LogicProMCP.mcpb" not in names
     assets = [name for name in PUBLIC_ASSETS if not (legacy and name == "LogicProMCP.mcpb")]
+    if tuple(map(int, VERSION.fullmatch(args.version).groups()[:3])) >= (3, 24, 0):
+        require(binding["summary_sha256"] and not legacy, "native qualification and desktop bundle required")
     if binding["summary_sha256"]:
         assets.append(SUMMARY)
     require(names == set(assets), "public download inventory mismatch")
@@ -440,10 +454,20 @@ def command_public(args):
     manifest = "".join(f"{digests[name]}  {name}\n" for name in assets if name != SUMMARY)
     require(hashlib.sha256(manifest.encode()).hexdigest() == binding["manifest_sha256"],
             "public downloads differ from the pinned tag manifest")
+    proof = {}
     if binding["summary_sha256"]:
-        verify_summary(files[SUMMARY], binding, digests["LogicProMCP"])
+        summary = verify_summary(files[SUMMARY], binding, digests["LogicProMCP"], digests)
+        if summary["schema"] == 3:
+            proof = dict(accepted_manifests=summary["accepted_manifests"], claimed=summary["claimed"],
+                         summary_sha256=binding["summary_sha256"], logic_version=summary["logic_version"],
+                         axes=[f"desktop/{locale}/core/cold/empty" for locale in sorted(summary["projections"])],
+                         not_qualified=summary["not_qualified"], locale_exceptions=summary["locale_exceptions"],
+                         waivers={k: v["waivers"] for k, v in summary["projections"].items()},
+                         not_qualified_by_matrix=["creator", "full", "warm", "medium", "large",
+                                                  "benchmark", "memory_plateau"])
     verify_payloads(files, digests, args.version, binding["source_sha"], legacy=legacy)
     print(json.dumps({
+        **proof,
         "tag_object": oid,
         "version": args.version,
         "source_sha": binding["source_sha"],
@@ -470,6 +494,18 @@ def command_package(args):
                 "expected manifest digest is malformed")
         require(manifest_digest == args.expected_manifest_sha, "outer manifest digest mismatch")
     verify_payloads(files, digests, args.version, args.source_sha)
+    if args.accepted_summary_sha is not None:
+        from qualification_summary import check_release, unpack
+        try:
+            data = unpack(os.environ.get("NATIVE_SUMMARY", ""))
+            binding = dict(summary_sha256=args.accepted_summary_sha, source_sha=args.source_sha, version=args.version)
+            summary = verify_summary(data, binding, digests["LogicProMCP"], digests)
+            check_release(summary, args.version)
+            if args.summary_out:
+                with Path(args.summary_out).open("xb") as output:
+                    output.write(data)
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as error:
+            raise VerificationError(f"native qualification refused: {error}") from error
     print(json.dumps({
         "manifest_sha256": manifest_digest,
         "source_sha": args.source_sha,
@@ -570,10 +606,13 @@ def parser():
     package.add_argument("--version", required=True)
     package.add_argument("--source-sha", required=True)
     package.add_argument("--expected-manifest-sha")
+    package.add_argument("--accepted-summary-sha")
+    package.add_argument("--summary-out")
     package.set_defaults(handler=command_package)
     public = commands.add_parser(
         "public", help="verify downloaded bytes against an independently trusted annotated tag",
-        description="Check release file integrity only. This does not verify a native test run or a signature.")
+        description=("Verify tag-pinned files and, from 3.24, both native qualification axes. "
+                     "Private observations are not replayed."))
     public.add_argument("--directory", required=True, help="directory containing only the downloaded assets")
     public.add_argument("--version", required=True)
     public.add_argument("--tag-object", required=True, help="independently pinned Git tag object ID")

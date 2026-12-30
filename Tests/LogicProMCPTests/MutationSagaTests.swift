@@ -358,6 +358,37 @@ struct MutationSagaTests {
     }
 
     @Test
+    func verifiedNamePrefixResumesWithoutRepeatingWrites() async throws {
+        let registry = TargetRegistry()
+        let a = await bind(registry, index: 0, name: "Bass")
+        let b = await bind(registry, index: 1, name: "Keys")
+        let executor = MockSagaExecutor(states: [a: .string("Bass"), b: .string("Keys")],
+            behaviors: [.applyStateA, .applyStateA])
+        let plan = SagaPlan(steps: [
+            step(.tracksRename, target: a, value: .string("Sub Bass")),
+            step(.tracksRename, target: b, value: .string("Piano"))
+        ], idempotencyKey: "names", canonicalPlanID: "plan", canonicalDigest: "digest",
+           canonicalStepIDs: ["a", "b"])
+        let first = MutationSaga(targetRegistry: registry, enabled: true, routeAvailable: { _ in true })
+        let prefix = await first.execute(plan, executor: executor, pauseBeforeNext: { true })
+        let interrupted = SagaWire.interruptedPrefix(plan: plan, prefix: prefix)
+        let refusal = try #require(decodedJSONObject(interrupted.body))
+        let residual = try #require(refusal["step_status"] as? [[String: String]])
+        #expect(residual == [["id": "a", "status": "residual"], ["id": "b", "status": "not_run"]])
+        #expect(refusal["final_disposition"] as? String == "stopped_with_residuals")
+        let receipt = SagaWire.storedOutcome(plan: plan, outcome: prefix)
+        let body = try #require(decodedJSONObject(receipt.body))
+        let rows = try #require(body["step_status"] as? [[String: String]])
+        #expect(rows == [["id": "a", "status": "done"], ["id": "b", "status": "not_run"]])
+        #expect(await executor.runCount() == 1)
+        let next = MutationSaga(targetRegistry: registry, enabled: true, routeAvailable: { _ in true })
+        let result = await next.execute(plan, executor: executor, verifiedPrefix: prefix)
+        #expect(result.complete)
+        #expect(result.journal.map(\.stepIndex) == [0, 1])
+        #expect(await executor.runCount() == 2)
+    }
+
+    @Test
     func testTwoStepPlanCompletesWithEvidence() async throws {
         let registry = TargetRegistry()
         let renameTarget = await bind(registry, index: 0, name: "Bass")

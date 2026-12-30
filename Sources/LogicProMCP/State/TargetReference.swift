@@ -119,24 +119,40 @@ actor TargetRegistry {
     private var topologyGeneration: UInt64 = 0
     private var bindings: [TargetReference: TargetBinding] = [:]
     private var currentProjectDescriptor: TargetDescriptor?
+    // Comparison only. A topology change still revokes all binding authority.
+    private var descriptorBeforeTopologyChange: TargetDescriptor?
     private var polledDocument: AccessibilityChannel.RailDocument?
+    private var epochReason = "initial"
+    var projectLifetime: (epoch: UInt64, reason: String) { (projectEpoch, epochReason) }
 
     /// Only a committed rail observation can change this owner. A title edit
     /// within the same window is not a new project lifetime.
     func acceptRail(_ document: AccessibilityChannel.RailDocument, ifCurrent snapshot: TargetRegistrySnapshot) {
         guard currentSnapshot == snapshot else { return }
         if let previous = polledDocument {
-            if !previous.sameWindow(as: document) || previous.path != document.path { bumpProjectEpoch() }
-        } else if let path = currentProjectDescriptor?.projectFilePath, path != document.path {
-            bumpProjectEpoch()
+            if !previous.sameWindow(as: document) {
+                #if FAULT_TEST_SEAM
+                let transition = "rail_window_\(CFHash(previous.window))_to_\(CFHash(document.window))"
+                OperationTraceContext.traceMenuProbe(transition + "_same_path_\(previous.path == document.path)")
+                #endif
+                bumpProjectEpoch(reason: "rail_window_changed")
+            } else if previous.path != document.path {
+                bumpProjectEpoch(reason: "rail_path_changed")
+            }
+        } else if let path = (currentProjectDescriptor ?? descriptorBeforeTopologyChange)?.projectFilePath,
+                  path != document.path {
+            bumpProjectEpoch(reason: "rail_path_changed")
         }
         polledDocument = document
+        descriptorBeforeTopologyChange = nil
         currentProjectDescriptor = ProjectReferenceIssuance.descriptor(
             name: document.name, filePath: document.path, epoch: projectEpoch)
     }
 
     func observedClosure() {
-        if polledDocument != nil || currentProjectDescriptor != nil || !bindings.isEmpty { bumpProjectEpoch() }
+        if polledDocument != nil || currentProjectDescriptor != nil || descriptorBeforeTopologyChange != nil || !bindings.isEmpty {
+            bumpProjectEpoch(reason: "observed_closure")
+        }
     }
 
     init(serverSessionID: UUID = UUID()) {
@@ -165,11 +181,16 @@ actor TargetRegistry {
         let observed = ProjectReferenceIssuance.descriptor(
             name: project.name, filePath: project.filePath, epoch: projectEpoch
         )
-        if observed == nil || observed != currentProjectDescriptor {
-            bumpProjectEpoch()
+        let previous = currentProjectDescriptor ?? descriptorBeforeTopologyChange
+        if observed == nil || observed != previous {
+            bumpProjectEpoch(reason: observed == nil ? "project_unidentified" :
+                (previous == nil ? "project_first_observed" : "project_descriptor_changed"))
             currentProjectDescriptor = ProjectReferenceIssuance.descriptor(
                 name: project.name, filePath: project.filePath, epoch: projectEpoch
             )
+        } else {
+            currentProjectDescriptor = observed
+            descriptorBeforeTopologyChange = nil
         }
         return currentSnapshot
     }
@@ -183,6 +204,7 @@ actor TargetRegistry {
         physicalMixerStrip: AXMixerStripBinding.Binding? = nil
     ) -> TargetReference {
         if kind == .project, currentProjectDescriptor != descriptor {
+            descriptorBeforeTopologyChange = nil
             currentProjectDescriptor = descriptor
             bindings = bindings.filter { $0.value.kind != .project }
         }
@@ -402,7 +424,11 @@ actor TargetRegistry {
         for reference in retired { bindings.removeValue(forKey: reference) }
     }
 
-    func bumpProjectEpoch() {
+    func bumpProjectEpoch(reason: String = "project_command") {
+        // Every reference issued before is stale from here on; the reason says why, without names or paths.
+        if !bindings.isEmpty { Log.info("Project references expired: \(reason) count=\(bindings.count)", subsystem: "project") }
+        epochReason = reason
+        descriptorBeforeTopologyChange = nil
         polledDocument = nil
         projectEpoch += 1
         bindings.removeAll(keepingCapacity: true)
@@ -412,6 +438,9 @@ actor TargetRegistry {
     func bumpTopologyGeneration() {
         topologyGeneration += 1
         bindings.removeAll(keepingCapacity: true)
+        // Creating a return must not make the next same-document observation
+        // look like a project switch and invalidate its own removal receipt.
+        if let currentProjectDescriptor { descriptorBeforeTopologyChange = currentProjectDescriptor }
         currentProjectDescriptor = nil
     }
 

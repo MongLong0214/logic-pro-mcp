@@ -13,6 +13,20 @@ private actor FakeSendSurface: OSCSurfaceLink {
     var sendNorm: [[Double]]
     private let sendCount: [Int]
     var sent: [String] = []
+    private var bindingReads = 0
+    private var editOnRead: Int?
+    func moveSend(onRead read: Int) { editOnRead = read }
+    func readSend() -> Double {
+        if editOnRead == bindingReads + 1 {
+            sendNorm[0][0] = 0.25
+            push()
+        }
+        return sendNorm[0][0]
+    }
+    func boundTrack(until limit: Int) -> Int? {
+        bindingReads += 1
+        return bindingReads <= limit ? 0 : nil
+    }
     private var lastSent: [String: [OSCArgument]] = [:]
     private var cache: [String: OSCEcho] = [:]
     private var seq: UInt64 = 0
@@ -41,6 +55,10 @@ private actor FakeSendSurface: OSCSurfaceLink {
 
     func headerNames() -> [Int: String] { Dictionary(uniqueKeysWithValues: tracks.enumerated().map { ($0, $1) }) }
     func selectedTrack() -> Int { selected }
+    func emitMixer() {
+        emit("/3/trkvolval", [.string("-6.0")])
+        emit("/3/trkpanval", [.string("-32")])
+    }
     func emitTransport(playing: Bool, bar: String) {
         emit("/1/play", [.float(playing ? 1 : 0)])
         emit("/1/bar", [.string(bar)])
@@ -261,6 +279,78 @@ struct Issue1906OSCInventorySendTests {
         #expect(ResourceHandlers.oscStripEcho(echo, trackIndex: 5, name: nil) == nil)
     }
 
+    @Test("old, fractional or ambiguous strip identities cannot bind fresh controls")
+    func uncertainIdentity() {
+        let name = ["value": "Bass", "stale": false] as [String: Any]
+        let number = ["value": 2.0, "stale": false] as [String: Any]
+        let row = ["name": name, "track_number": number]
+        for bad in [["last_value": 2.0, "stale": true], ["value": 2.5, "stale": false]] as [[String: Any]] {
+            let echo = ["selected_strip": ["name": name, "track_number": bad]]
+            #expect(ResourceHandlers.oscStripEcho(echo, trackIndex: 1, name: "Bass") == nil)
+        }
+        #expect(ResourceHandlers.oscStripEcho(["bank": [row, row]], trackIndex: 1, name: "Bass") == nil)
+        #expect(ResourceHandlers.oscStripEcho(["selected_strip": row], trackIndex: 1, name: nil) == nil)
+        #expect(ResourceHandlers.oscStripEcho(["selected_strip": ["track_number": number]], trackIndex: 1, name: "Bass") == nil)
+    }
+
+    @Test("a text track number binds, but a strip change retires earlier levels even when they are young")
+    func changeStrip() async throws {
+        let surface = UDPOSCSurface(resolveLogicPorts: { _, _ in [54101] })
+        surface.adoptHostIP("192.0.2.1")
+        func push(_ address: String, _ value: String) {
+            let data = OSCCodec.encode(OSCMessage(address: address, arguments: [.string(value)]))
+            surface.ingest(data, from: "192.0.2.1", port: 54101)
+        }
+        push("/3/track#", "1")
+        push("/3/trackname", "Bass")
+        push("/3/sendname1", "Bus 1")
+        push("/3/sendval1", "-3 dB")
+        push("/3/sendlevel1", "0.5")
+        push("/3/sendval2", "-9 dB")
+        push("/3/sendname1", "Bus 2")
+        let changed = await surface.resourceValues(OSCChannel.echoAddresses)
+        #expect(changed?["/3/sendval1"] == nil)
+        #expect(changed?["/3/sendlevel1"] == nil)
+        #expect(changed?["/3/sendval2"] != nil)
+        push("/3/sendval1", "-6 dB")
+        push("/1/play", "1")
+        push("/3/track#", "2")
+        let partial = await surface.resourceValues(OSCChannel.echoAddresses)
+        #expect(partial?["/3/trackname"] == nil)
+        push("/3/trackname", "Keys")
+        let values = await surface.resourceValues(OSCChannel.echoAddresses)
+        #expect(values?["/3/sendval1"] == nil)
+        #expect(values?["/1/play"] != nil)
+        let echo = OSCChannel.echoSnapshot(try #require(values), maxAgeMs: 5000, now: Date())
+        #expect(ResourceHandlers.oscStripEcho(echo, trackIndex: 1, name: "Keys") != nil)
+        #expect(ResourceHandlers.oscStripEcho(echo, trackIndex: 0, name: "Bass") == nil)
+        await surface.stop()
+        let disconnected = await surface.resourceValues(OSCChannel.echoAddresses)
+        let disconnectedIsEmpty = try #require(disconnected?.isEmpty)
+        #expect(disconnectedIsEmpty)
+    }
+
+    @Test("the page walker and the inventory require whole positive track numbers")
+    func surfaceNumbers() {
+        #expect(OSCChannel.trackNumber(.string("2")) == 2)
+        #expect(OSCChannel.trackNumber(.float(2)) == 2)
+        for bad in [OSCArgument.float(1.5), .float(.infinity), .bool(true), .string("1 dB"), .int(0)] {
+            #expect(OSCChannel.trackNumber(bad) == nil)
+        }
+    }
+
+    @Test("feedback from a future clock reading cannot be current")
+    func clockRollback() throws {
+        let now = Date()
+        let play = OSCEcho(sequence: 1, arguments: [.float(1)], receivedAt: now.addingTimeInterval(2))
+        let snapshot = OSCChannel.echoSnapshot(["/1/play": play], maxAgeMs: 5000, now: now)
+        let transport = try #require(snapshot["transport"] as? [String: Any])
+        let entry = try #require(transport["playing"] as? [String: Any])
+        #expect(entry["value"] is NSNull)
+        let entryStale = try #require(entry["stale"] as? Bool)
+        #expect(entryStale)
+    }
+
     @Test("a surface Logic is not connected to publishes no echo")
     func noEchoWhenDisconnected() async {
         let fake = FakeSendSurface(tracks: ["Bass"], selected: 0, inserts: [[]])
@@ -427,4 +517,81 @@ struct Issue1906OSCSetupFrontmostTests {
         #expect(!restored)
         #expect(workspace.activations == [finder.pid])
     }
+}
+
+private func sendChannel(_ fake: FakeSendSurface, matching: Bool, validReads: Int = .max) -> OSCChannel {
+    OSCChannel(link: fake, host: .init(
+        enabled: { true }, trackNames: { await fake.headerNames() }, boundStrip: { nil },
+        boundSends: {
+            let norm = await fake.readSend()
+            let slot = SendSlotObservation(ordinal: 2, state: .occupiedUnknownDestination, levelRaw: norm,
+                                           levelDescription: FakeSendSurface.db(norm), destinationDisplay: matching ? "Bus 1" : "Bus 2")
+            return ("Keys", [slot], await fake.boundTrack(until: validReads))
+        }, frontDocumentPath: { projectPath }, enable: {}, pageSettleMs: 0, echoTimeoutMs: 40))
+}
+
+@Test("A manual send edit before the first or next probe cannot be overwritten or rolled back", arguments: [3, 4, 5])
+func issue1906SendExternalEdit(_ read: Int) async {
+    let fake = FakeSendSurface(tracks: ["Keys"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
+    await fake.moveSend(onRead: read)
+    let result = await sendChannel(fake, matching: true).execute(operation: "mixer.set_send_level_verified",
+        params: ["ordinal": "2", "level_db": "-6", "expected_current": "-27"])
+    let writes = await fake.sent.filter { $0 == "/3/sendlevel1" }
+    #expect(!result.isSuccess)
+    #expect(writes.count == (read == 3 ? 0 : 1))
+    #expect(await fake.sendNorm[0][0] == 0.25)
+}
+
+@Test("An unassociated namesake, lost binding or Saga observer leaves the send to AX", arguments: [0, 2, 3, Int.max])
+func issue1906SendBinding(_ validReads: Int) async {
+    let fake = FakeSendSurface(tracks: ["Keys"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
+    let channel = sendChannel(fake, matching: true, validReads: validReads)
+    let params = ["ordinal": "2", "level_db": "-6", "expected_current": "-27"]
+    let result: ChannelResult
+    if validReads == .max {
+        result = await AccessibilityChannel.$sendLevelChangeObserver.withValue({ _ in }) {
+            await channel.execute(operation: "mixer.set_send_level_verified", params: params)
+        }
+    } else {
+        result = await channel.execute(operation: "mixer.set_send_level_verified", params: params)
+    }
+    let writes = await fake.sent.filter { $0 == "/3/sendlevel1" }
+    if validReads == 3 {
+        #expect(writes.count == 1)
+        #expect(!result.isSuccess)
+        if case .notSent = result { Issue.record("AX must not replay a started write") }
+    } else {
+        #expect(writes.isEmpty)
+        guard case .notSent = result else { Issue.record("Expected AX fallback"); return }
+    }
+}
+
+@Test(arguments: [true, false])
+func issue1906SendNeedsMatchingDestination(matching: Bool) async {
+    let fake = FakeSendSurface(tracks: ["Keys"], selected: 0, inserts: [[]], sends: [["Bus 1"]])
+    let channel = sendChannel(fake, matching: matching)
+    let result = await channel.execute(operation: "mixer.set_send_level_verified",
+                                       params: ["ordinal": "2", "level_db": "-6", "expected_current": "-27"])
+    let writes = await fake.sent.filter { $0 == "/3/sendlevel1" }
+    #expect(matching ? !writes.isEmpty : writes.isEmpty)
+    #expect(matching ? result.isSuccess : !result.isSuccess)
+    if matching {
+        #expect(envelope(result)["level_db"] as? String == "-6.0")
+        #expect(envelope(result)["state"] as? String == "A")
+    }
+}
+
+@Test func issue1906HiddenHeaderNeedsFreshMatchingMixerEcho() async throws {
+    let fake = FakeSendSurface(tracks: ["Keys", "Bass"], selected: 0, inserts: [[], []])
+    let channel = makeChannel(fake)
+    try await channel.start()
+    _ = await fake.send("/3", [])
+    await fake.emitMixer()
+    let volume = await channel.selectedMixerReading(track: 0, pan: false, since: .distantPast)
+    let pan = await channel.selectedMixerReading(track: 0, pan: true, since: .distantPast)
+    let wrong = await channel.selectedMixerReading(track: 1, pan: false, since: .distantPast)
+    let old = await channel.selectedMixerReading(track: 0, pan: true, since: Date())
+    #expect(volume == -6)
+    #expect(pan == -0.5)
+    #expect(wrong == nil && old == nil)
 }

@@ -8,6 +8,7 @@ import Foundation
 actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     let id: ChannelID = .accessibility
     private let runtime: Runtime
+    private var tempoGeneration: TempoGeneration?
     nonisolated var guardsControlWrites: Bool { runtime.observesWriteEffects }
     /// Accessibility reads block their thread until Logic answers. On a queue of its own this actor never holds a
     /// Swift concurrency thread that the protocol handlers need (#1906).
@@ -51,6 +52,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         counted: Bool, _ work: @Sendable (isolated AccessibilityChannel) async throws -> T
     ) async rethrows -> T {
         if counted { waitingOperations.leave() }
+        // Every operation enters here, so its own deadline is applied here.
+        let holder = OperationTraceContext.current
+        holder?.beginActorHold()
+        defer { holder?.endActorHold() }
         return try await work(self)
     }
 
@@ -295,8 +300,12 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     }
                 },
                 setCycleRange: {
-                    AccessibilityChannel.defaultSetCycleRange(
-                        params: $0, runtime: logicRuntime, runFallback: runCycleRangeFallback)
+                    // Keep the old wire name for a typed refusal. An unsupported
+                    // operation must never drive the Set Locators dialog.
+                    let spec = OperationRegistry.spec(tool: "logic_transport", command: "set_cycle_range")
+                    return AccessibilityChannel.defaultSetCycleRange(
+                        params: $0, runtime: logicRuntime, allowWrite: spec != nil && spec?.availability != .unsupported,
+                        runFallback: runCycleRangeFallback)
                 },
                 tracks: { AccessibilityChannel.defaultGetTracks(runtime: logicRuntime) },
                 trackStates: { AccessibilityChannel.defaultGetTrackStates(runtime: logicRuntime) },
@@ -482,6 +491,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     ) async throws -> SessionPopulationObservation.FreshPopulation {
         try SessionPopulationObservation.requireOwnedAcquisition()
         defer { readFocusScope?.retain(nil) }
+        let acquisitionStart = ContinuousClock.now
         let regionSelection = request.allowUINavigation && request.domains.contains(.associations)
             ? InspectionRegionSelection(runtime: runtime.logicRuntime) : nil
         var navigation: OwnedMixerObservationNavigation?
@@ -494,6 +504,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         var hiddenViewAssociationPairs: [HeldSelectionAssociation.Pair] = []
         var routingEffects = SessionPopulationObservation.UIEffects()
         var exposedMixerEndEffects = SessionPopulationObservation.UIEffects()
+        // Where the Mixer went while undrawn strips were shown. Kept apart from the other effects: only the
+        // last check of the layout says whether it came back.
+        var drawEffects = SessionPopulationObservation.UIEffects()
+        var routingScope: HeldSelectionAssociation?
         var associationFocusPreparation: Bool?
         if request.allowUINavigation, (request.domains.contains(.routing) || request.domains.contains(.strips)),
            !request.domains.contains(.associations),
@@ -503,14 +517,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             readFocusScope?.retainPassiveRouting(in: window, logic: runtime.logicRuntime,
                 includingHeader: request.domains == [.routing])
         }
-        if request.allowUINavigation, request.domains.contains(.associations),
+        var entryEffects = SessionPopulationObservation.UIEffects()
+        if request.allowUINavigation || request.inspectionReport, request.domains.contains(.associations),
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
-           let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
+           let candidate = HeldSelectionAssociation.enteringSelection(window: window, logic: runtime.logicRuntime,
                 expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
-                allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: request.scope == .wholeProject) {
+                mayMove: { request.allowUINavigation && !stop() }, effects: &entryEffects) {
             association = candidate
             readFocusScope?.retainAssociation(candidate)
         }
+        let originalMixerLayout = request.allowUINavigation ? association?.mixerLayout() : nil
         if !request.allowUINavigation, request.needsTracks, !request.needsStrips,
            case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime) {
             readFocusScope?.retainPassiveMixer(in: window, logic: runtime.logicRuntime)
@@ -539,7 +555,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // An eligible association already holds the exposed Mixer and its
             // original physical path. A second whole-window discovery is not a
             // reveal prerequisite; later population and custody checks remain.
-            if association == nil { await navigation?.reveal(stoppingWhen: stop) }
+            if association == nil, let navigation {
+                await navigation.reveal(stoppingWhen: stop)
+                if navigation.effects.navigationPerformed, navigation.effects.reason == nil,
+                   request.domains.contains(.associations), !stop(), await navigationReferenceIsCurrent(),
+                   let candidate = HeldSelectionAssociation(window: window, logic: runtime.logicRuntime,
+                       expectedProject: navigationProject, requiresProjectReference: request.projectRef != nil,
+                       allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true) {
+                    association = candidate
+                    readFocusScope?.retainAssociation(candidate)
+                }
+            }
         }
         if request.allowUINavigation, request.needsTracks, runtime.canPostEvents(),
            let mouse = runtime.observationMouseRuntime,
@@ -617,12 +643,21 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             return effects
         }
         do {
-            if request.scope == .selection, let association {
+            // Logic fills the slots of a strip when it first draws the strip (LB-204). Before any slot is read,
+            // visit both ends of the Mixer once if a hidden strip shows no route.
+            if request.allowUINavigation, request.domains.contains(.strips) || request.domains.contains(.routing),
+               let target = association.map({ MixerDrawTarget($0) }) ?? MixerDrawTarget(runtime: runtime.logicRuntime) {
+                Self.noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
+                    referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
+            }
+            if request.allowUINavigation, request.scope == .selection, let association {
                 associationFocusPreparation = await association.prepareSelectedChildFocusForPopulation(
                     mouse: runtime.observationMouseRuntime,
                     canPostEvents: runtime.canPostEvents,
                     referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop)
             }
+            var independentStripReadback = false
+            var independentBoundary: StateCache.CaptureBoundary?
             var sharedAcquisitionPerformed = false
             var sharedPairs: [HeldSelectionAssociation.Pair] = []
             var sharedSelected: [AXMixerStripBinding.Binding]?
@@ -679,11 +714,15 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     // reader bookends the excursion before any rows are published.
                     sharedAcquisitionPerformed = true
                     sharedPairs = await association.observe(referenceIsCurrent: navigationReferenceIsCurrent,
-                        stoppingWhen: stop, allHeldHeaders: true, populationReadDuration: firstReadDuration)
+                        stoppingWhen: stop, allHeldHeaders: true, challengePopulation: population,
+                        populationReadDuration: firstReadDuration)
                     if association.effects.reason == nil {
                         sharedSelected = await navigation.observeWholeStripSelection(readFocusScope: readFocusScope,
                             stoppingBeforeAXRead: stopBeforeAXRead ?? stop, stoppingWhen: stop)
                     }
+                }
+                if sharedAcquisitionPerformed, association?.effects.reason != nil {
+                    independentBoundary = await associationReadbackBoundary()
                 }
                 population = try finishBookend(sharedAcquisitionPerformed)
             }
@@ -693,7 +732,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     population.uiEffects = mergedEffects(population.uiEffects, effects)
                 }
                 if population.uiEffects.reason != nil || (population.uiEffects.navigationPerformed && population.uiEffects.restoration != "restored") {
-                    population.stable = false
+                    independentStripReadback = population.stable && sharedPairs.isEmpty
+                        && navigation?.effects.navigationPerformed != true
+                        && association?.permitsIndependentStripReadback() == true
+                    population.stable = independentStripReadback
                 }
                 if population.stable {
                     let pairs = sharedPairs.filter { pair in
@@ -708,11 +750,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                        await navigationReferenceIsCurrent(), !stop() {
                         population.selectionAssociations = pairs
                         population.ownedMixerSelectedPopulation = sharedSelected
-                        if !pairs.isEmpty { population.associationReadbackBoundary = await associationReadbackBoundary() }
+                        if independentStripReadback {
+                            population.associationReadbackBoundary = independentBoundary
+                        } else if !pairs.isEmpty {
+                            population.associationReadbackBoundary = await associationReadbackBoundary()
+                        }
                     } else { population.stable = false }
                 }
             }
             let populationReadDuration = populationReadStarted.duration(to: .now)
+            var associationDuration = Duration.zero
             if association != nil, originalPresentation == nil {
                 // These fresh independent bookends precede every association
                 // selection. Retain them instead of another full view discovery.
@@ -760,6 +807,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 let inputRestorationGeometry = association?.observedMixerViewportGeometry()
                 var checked: [SessionPopulationObservation.HeldCheckedOutput] = []
                 var checkedInputs: [SessionPopulationObservation.HeldCheckedInput] = []
+                var formats: [RoutingFormat] = []
                 var renewals: [OriginalHeaderSourceRenewal] = []
                 var renewedSlots: [AXMixerInputSlotBinding] = []
                 // Only the selected capture's actual association may supply
@@ -767,7 +815,42 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 var routingReadScope = request.scope == .selection ? association : nil
                 let focusedOriginalHeaderBaseline = association?.originalHeaderFocusBaseline(
                     observedPairs: population.selectionAssociations)
-                stripReads: for strip in population.strips ?? [] {
+                let rows = population.strips ?? []
+                // A whole-project read follows its strips over the redraws that its own menus cause.
+                let census = request.scope == .wholeProject ? association.flatMap { RoutingCensus($0, rows: rows) } : nil
+                let selectedRow = census?.selectedRow()
+                let menusStarted = ContinuousClock.now
+                var checkedRows: [Int] = [], uncheckedMenus = 0
+                var inputProofs: [(row: Int, slot: AXMixerInputSlotBinding, byHeader: Bool)] = []
+                var formatRows: [(row: Int, value: String)] = []
+                if census != nil {
+                    formatRows = rows.enumerated().compactMap { row, strip in
+                        strip.physicalBinding.flatMap { RoutingFormat($0, runtime: runtime.logicRuntime.ax) }
+                            .map { (row: row, value: $0.value) }
+                    }
+                }
+                func renewCensus(_ census: RoutingCensus) -> Bool {
+                    let current = census.renew(observingScope: { readFocusScope?.retainAssociation($0) })
+                    routingScope = census.scope
+                    return current
+                }
+                // The menus of buses, sends and the selected strip come first, the others while time is left.
+                // A bus input whose strip has a header comes last: only the renewal by that header keeps it, and
+                // the next input menu could retire the renewed strip again.
+                func hasHeaderedBusInput(_ row: Int) -> Bool {
+                    guard census != nil, let owner = rows[row].physicalBinding,
+                          rows[row].input.map({ RoutingGraphPublication.classifyOutputLabel($0).0 == .bus }) == true else { return false }
+                    return population.selectionAssociations.filter { $0.strip.matches(owner) }.count == 1
+                }
+                let headered = rows.indices.filter { hasHeaderedBusInput($0) }
+                let others = rows.indices.filter { !headered.contains($0) }
+                var jobs = others.map { (row: $0, optional: false) }
+                if census != nil {
+                    jobs += others.map { (row: $0, optional: true) }
+                    jobs += headered.map { (row: $0, optional: false) }
+                }
+                stripReads: for job in jobs {
+                    let strip = rows[job.row]
                     guard !stop(), await navigationReferenceIsCurrent() else {
                         try SessionPopulationObservation.requireOwnedAcquisition()
                         throw SessionPopulationObservation.AcquisitionError.ownershipLost
@@ -793,38 +876,103 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             candidates.append((false, slot.ordinal, false))
                         }
                     }
+                    if census != nil {
+                        let outputNamesBus = strip.output.map { RoutingGraphPublication.classifyOutputLabel($0).0 == .bus } == true
+                        candidates = candidates.filter { candidate in
+                            let first = headered.contains(job.row) || (candidate.input ? !candidate.nonBusInput
+                                : candidate.ordinal != nil || outputNamesBus || job.row == selectedRow)
+                            return first != job.optional
+                        }
+                        if job.optional, menusStarted.duration(to: .now) > Self.optionalRoutingMenuBudget {
+                            uncheckedMenus += candidates.count
+                            continue
+                        }
+                    }
                     guard !candidates.isEmpty else { continue }
                     guard let originalOwner = strip.physicalBinding,
                           population.strips?.filter({ $0.physicalBinding?.matches(originalOwner) == true }).count == 1 else { continue }
                     let pairs = population.selectionAssociations.filter { $0.strip.matches(originalOwner) }
+                    if census == nil, request.scope != .selection || pairs.count == 1,
+                       let format = RoutingFormat(originalOwner, runtime: runtime.logicRuntime.ax) {
+                        formats.append(format)
+                    }
                     var heldOwner = originalOwner
                     var heldPair = pairs.count == 1 && population.selectionAssociations.filter { candidatePair in
                         pairs.first.map { candidatePair.track.matches($0.track) } ?? false
                     }.count == 1 ? pairs.first : nil
-                    for candidate in candidates {
+                    var waiting = candidates, tries = 0
+                    while let candidate = waiting.first {
+                        var again = false
+                        defer { if again { tries += 1 } else { waiting.removeFirst(); tries = 0 } }
                         guard !stop(), await navigationReferenceIsCurrent() else {
                             try SessionPopulationObservation.requireOwnedAcquisition()
                             throw SessionPopulationObservation.AcquisitionError.ownershipLost
                         }
+                        if let census {
+                            func slotReads() -> Bool {
+                                let strip = census.owners[job.row].strip, ax = runtime.logicRuntime.ax
+                                if let ordinal = candidate.ordinal {
+                                    return AXLogicProElements.assignedSendMenuControl(in: strip, ordinal: ordinal, runtime: ax) != nil
+                                }
+                                return candidate.input
+                                    ? AXLogicProElements.inputSlotReading(in: strip, runtime: ax) == .source(rows[job.row].input ?? "")
+                                    : AXLogicProElements.outputSlotReading(in: strip, runtime: ax) == .destination(rows[job.row].output ?? "")
+                            }
+                            var ready = renewCensus(census)
+                            if ready, !slotReads() {
+                                // An earlier menu made Logic replace this strip outside the view.
+                                if !job.optional {
+                                    Self.noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
+                                        referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
+                                }
+                                ready = !job.optional && renewCensus(census) && slotReads()
+                            }
+                            guard ready else {
+                                uncheckedMenus += 1
+                                Log.info("Routing menu not opened: strip=\(job.row) input=\(candidate.input) send=\(candidate.ordinal ?? -1), strip not current or its slot unread", subsystem: "ax")
+                                continue
+                            }
+                            heldOwner = census.owners[job.row]
+                        }
                         let owner = heldOwner
-                        let pair = heldPair
+                        // A strip with a header keeps the renewal by that header as its input's authority. A strip
+                        // without one is followed by its place.
+                        let pair: HeldSelectionAssociation.Pair? = census == nil ? heldPair : heldPair.map {
+                            HeldSelectionAssociation.Pair(track: $0.track, strip: owner, source: $0.source)
+                        }
                         let ownerFocusBaseline = focusedOriginalHeaderBaseline.flatMap {
                             CFEqual($0.focus, owner.strip) ? $0 : nil
                         }
-                        let capturedPeerHeaders = request.scope == .selection && pair != nil
-                            ? population.selectionAssociations.map(\.track) : nil
-                        // A selection request qualifies only its captured pairs,
-                        // not the unselected challenge or other raw physical rows.
-                        // Whole-project outputs retain their broader observation;
-                        // an unpaired input still cannot renew through a header.
-                        if request.domains.contains(.associations), pair == nil,
-                           request.scope == .selection || candidate.input { continue }
+                        // Renewal of one All-view input needs that original pair
+                        // and its inverse. The population walk already collected
+                        // peers. Repeating discovery per popup can exhaust the lease.
+                        let capturedPeerHeaders: [AXTrackBinding.Binding]?
+                        if request.scope == .selection, pair != nil {
+                            capturedPeerHeaders = population.selectionAssociations.map(\.track)
+                        } else if population.mixerPresentation?.mode == "all", let pair {
+                            capturedPeerHeaders = [pair.track]
+                        } else { capturedPeerHeaders = nil }
+                        if census == nil, request.domains.contains(.associations), pair == nil {
+                            if request.scope == .selection { continue }
+                            // A Mixer-only Aux has no Arrange header. Read its held input
+                            // directly, with no header renewal or positional fallback.
+                            if candidate.input {
+                                guard let type = strip.typeLabelBinding, type.owner.matches(owner),
+                                      let label = strip.typeLabelObservation, label.observesAux,
+                                      type.label.utf8.elementsEqual(label.label.utf8) else { continue }
+                            }
+                        }
                         // Neutral output acquisition is limited to this capture's
                         // actual unique header/source pair, including whole-project
                         // requests. A No Output caption grants no recovery custody.
                         if !candidate.input, candidate.ordinal == nil, pair == nil,
                            strip.output.flatMap(OutputAssignment.observed(slotLabel:)) == .noOutput { continue }
-                        let readingScope = routingReadScope
+                        let readingScope = candidate.input && pair != nil ? routingReadScope : census?.scope ?? routingReadScope
+                        let menuStarted = ContinuousClock.now
+                        let renewedFocus: @Sendable (HeldSelectionAssociation) -> Void = { held in
+                            held.nominateRoutingCandidates(from: original)
+                            readFocusScope?.retainAssociation(held)
+                        }
                         let read = await AXMixerStripBinding.$current.withValue(owner) {
                             if candidate.input {
                                 return await AXMixerStripBinding.$outputAssociation.withValue(pair) {
@@ -832,7 +980,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                         return await Self.getCheckedInputObservation(runtime: runtime.logicRuntime,
                                             restoringMixerGeometry: inputRestorationGeometry,
                                             observingPopupFocus: { readFocusScope?.retainRoutingPopupFocus($0) },
-                                            observingRenewedFocus: { readFocusScope?.retainAssociation($0) },
+                                            observingRenewedFocus: renewedFocus,
                                             observingPeerHeaders: capturedPeerHeaders,
                                             readingOriginalScope: readingScope,
                                             recoveringRetiredFocusFrom: ownerFocusBaseline)
@@ -840,7 +988,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                     return await Self.getInputBusObservation(runtime: runtime.logicRuntime,
                                         restoringMixerGeometry: inputRestorationGeometry,
                                         observingPopupFocus: { readFocusScope?.retainRoutingPopupFocus($0) },
-                                        observingRenewedFocus: { readFocusScope?.retainAssociation($0) },
+                                        observingRenewedFocus: renewedFocus,
                                         observingPeerHeaders: capturedPeerHeaders,
                                         readingOriginalScope: readingScope,
                                         recoveringRetiredFocusFrom: ownerFocusBaseline)
@@ -892,13 +1040,47 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                 break stripReads
                             }
                         }
+                        if census != nil {
+                            let took = menuStarted.duration(to: .now).components
+                            Log.info("Routing menu: strip=\(job.row) input=\(candidate.input) send=\(candidate.ordinal ?? -1) paired=\(pair != nil) ms=\(took.seconds * 1000 + took.attoseconds / 1_000_000_000_000_000)", subsystem: "ax")
+                        }
+                        if let census, candidate.input ? read.inputSlot == nil : read.assignment == nil {
+                            let why = ["error", "hint", "acquisition_checkpoint", "what_was_observed"]
+                                .compactMap { key in receipt?[key].map { "\(key)=\($0)" } }.joined(separator: ", ")
+                            Log.info("Routing menu not read: strip=\(job.row) input=\(candidate.input) send=\(candidate.ordinal ?? -1), \(why)", subsystem: "ax")
+                            // The menu before made Logic draw the strips anew, up to 0.6 s later (LB-209), and that took
+                            // this strip away from its open menu. Nothing was chosen: read the new strip once more.
+                            if tries == 0, !job.optional, !stop() {
+                                again = true
+                                var seen: AXUIElement?
+                                for _ in 0..<5 {
+                                    try? await Task.sleep(for: .milliseconds(200))
+                                    guard renewCensus(census) else { continue }
+                                    let now = census.owners[job.row].strip
+                                    if let seen, CFEqual(seen, now) { break }
+                                    seen = now
+                                }
+                                continue
+                            }
+                            uncheckedMenus += 1
+                        }
                         if candidate.input {
                             let input = read.inputAssignment ?? read.assignment.flatMap { assignment -> InputAssignment? in
                                 guard case .bus(let number) = assignment,
                                       OutputAssignment.busNumbers.contains(number) else { return nil }
                                 return .bus(number)
                             }
-                            if let input {
+                            if let census {
+                                guard let input, let slot = read.inputSlot else { continue }
+                                if let renewal = read.inputRenewal {
+                                    guard census.adopt(renewal.observation) else { uncheckedMenus += 1; continue }
+                                    routingScope = census.scope
+                                    renewals.append(renewal)
+                                    population.uiEffects = mergedEffects(population.uiEffects, renewal.observation.effects)
+                                }
+                                checkedInputs.append(.init(receiver: read.inputRenewal?.pair.strip ?? owner, assignment: input))
+                                inputProofs.append((row: job.row, slot: slot, byHeader: pair != nil))
+                            } else if let input {
                                 if let renewal = read.inputRenewal, let slot = read.inputSlot {
                                     if routingReadScope != nil { routingReadScope = renewal.observation }
                                     renewals.append(renewal)
@@ -910,19 +1092,102 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                     heldOwner = renewal.pair.strip
                                     heldPair = renewal.pair
                                     population.uiEffects = mergedEffects(population.uiEffects, renewal.observation.effects)
-                                } else {
+                                } else if let slot = read.inputSlot, slot.owner.matches(owner) {
                                     checkedInputs.append(.init(receiver: owner, assignment: input))
-                                    if let slot = strip.inputSlotBinding { renewedSlots.append(slot) }
+                                    renewedSlots.append(slot)
                                 }
                             }
                         } else if let assignment = read.assignment {
+                            checkedRows.append(job.row)
                             checked.append(.init(source: owner, assignment: assignment, sendOrdinal: candidate.ordinal,
                                 sendNonRoutingChecks: read.sendNonRoutingChecks, sendMode: read.sendMode,
-                                observedBusNumbers: read.observedBusNumbers, sendControl: read.sendControl))
+                                observedBusNumbers: read.observedBusNumbers, allocationCandidates: read.allocationCandidates,
+                                sendControl: read.sendControl))
                         }
                     }
                 }
+                if let census {
+                    population.uncheckedRoutingMenus = uncheckedMenus
+                    guard population.stable, population.uiEffects.attempted.contains("routing_popup") else { return population }
+                    var held = renewCensus(census)
+                    if held, Self.routesFaded(since: rows, strips: census.owners.map(\.strip), in: census.scope.mixer,
+                                              runtime: runtime.logicRuntime.ax) {
+                        Self.noteDraw(await Self.drawHiddenRoutes(.init(census.scope), runtime: runtime.logicRuntime,
+                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
+                        held = renewCensus(census)
+                    }
+                    let boundary = await associationReadbackBoundary()
+                    let current = try await readExposedSessionPopulation(request: request, fileReader: fileReader,
+                        stoppingBeforeAXRead: stopBeforeAXRead ?? stop, stoppingWhen: stop)
+                    let now = current.strips ?? []
+                    let owners = now.compactMap(\.physicalBinding)
+                    // The read can itself meet a redraw. It is then followed once more, or refused.
+                    held = held && renewCensus(census) && owners.count == now.count && owners.count == census.owners.count
+                        && zip(owners, census.owners).allSatisfy { $0.matches($1) }
+                    let encoder = JSONEncoder(); encoder.outputFormatting = [.sortedKeys]
+                    let before = try? encoder.encode(rows)
+                    let valuesAgree = before != nil && before == (try? encoder.encode(now))
+                    // An input proved through its header stays with exactly that strip and control. Only our own
+                    // next input menu may have retired the strip: two receivers of one bus both have a header, and
+                    // each menu draws the other strip again. That fact then follows its place, for a name no other
+                    // strip has and with every value as captured. Retired by anything else, it is dropped and counted.
+                    func staysPut(_ i: Int) -> Bool { owners[inputProofs[i].row].matches(checkedInputs[i].receiver) }
+                    let kept = held ? checkedInputs.indices.filter { i in
+                        let name = rows[inputProofs[i].row].name
+                        return !inputProofs[i].byHeader || staysPut(i)
+                            || (i < checkedInputs.count - 1 && name != nil && rows.filter { $0.name == name }.count == 1)
+                    } : []
+                    let slotsAgree = kept.allSatisfy {
+                        !inputProofs[$0].byHeader || !staysPut($0)
+                            || now[inputProofs[$0].row].inputSlotBinding?.matches(inputProofs[$0].slot) == true
+                    }
+                    let surviving = renewals.filter { renewal in owners.contains { $0.matches(renewal.pair.strip) } }
+                    guard current.stable, held, valuesAgree, slotsAgree,
+                          surviving.allSatisfy({ $0.permits(runtime: runtime.logicRuntime) }), current.project?.filePath == population.project?.filePath,
+                          await navigationReferenceIsCurrent(), !stop() else {
+                        Log.info("Routing population refused: stable=\(current.stable),strips=\(held),values=\(valuesAgree),slots=\(slotsAgree),rows=\(rows.count)/\(now.count),fields=\(Self.changedStripFields(rows, now))", subsystem: "ax")
+                        population.stable = false
+                        population.uiEffects.reason = "routing_population_moved"
+                        return population
+                    }
+                    let ax = runtime.logicRuntime.ax
+                    var restored = current
+                    restored.uiEffects = population.uiEffects
+                    restored.uncheckedRoutingMenus = uncheckedMenus + checkedInputs.count - kept.count
+                    // Any other fact stays with the strip at its place: names, order and every value are as captured.
+                    restored.checkedInputs = kept.map {
+                        .init(receiver: owners[inputProofs[$0].row], assignment: checkedInputs[$0].assignment)
+                    }
+                    restored.checkedOutputs = zip(checked, checkedRows).map { fact, row in
+                        .init(source: owners[row], assignment: fact.assignment, sendOrdinal: fact.sendOrdinal,
+                              sendNonRoutingChecks: fact.sendNonRoutingChecks, sendMode: fact.sendMode,
+                              observedBusNumbers: fact.observedBusNumbers, allocationCandidates: fact.allocationCandidates,
+                              sendControl: fact.sendControl.flatMap {
+                                  AXLogicProElements.assignedSendMenuControl(in: owners[row].strip, ordinal: $0.ordinal, runtime: ax)
+                              })
+                    }
+                    restored.routingFormats = formatRows.compactMap { entry in
+                        RoutingFormat(owners[entry.row], runtime: ax).flatMap { $0.value == entry.value ? $0 : nil }
+                    }
+                    restored.selectionAssociations = population.selectionAssociations.compactMap { pair in
+                        // A track keeps its strip only while that strip lives or its header named the new one.
+                        let candidate = renewals.last { $0.originalTrack.matches(pair.track) }?.pair ?? pair
+                        return owners.filter { $0.matches(candidate.strip) }.count == 1 ? candidate : nil
+                    }
+                    routingPresentationRenewal = surviving.count == 1 ? surviving.first : nil
+                    restored.associationReadbackBoundary = boundary
+                    return restored
+                }
                 if population.stable, !checked.isEmpty || !checkedInputs.isEmpty {
+                    // The menus above can have made Logic draw the strips anew: one outside the view then shows no
+                    // route any more, and the reading below would take that for a change (LB-204).
+                    if request.allowUINavigation, let target = MixerDrawTarget(runtime: runtime.logicRuntime),
+                       let strips = AXLogicProElements.mixerChannelStripsIfCompletelyRead(
+                           in: target.mixer, runtime: runtime.logicRuntime.ax)?.strips,
+                       Self.routesFaded(since: population.strips ?? [], strips: strips, in: target.mixer, runtime: runtime.logicRuntime.ax) {
+                        Self.noteDraw(await Self.drawHiddenRoutes(target, runtime: runtime.logicRuntime,
+                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop), in: &drawEffects)
+                    }
                     let boundary = renewals.isEmpty
                         ? population.associationReadbackBoundary : await associationReadbackBoundary()
                     var current = try await readExposedSessionPopulation(request: request, fileReader: fileReader,
@@ -995,12 +1260,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         // the new row; a still-current owner's changed slot refuses.
                         return renewals.contains { $0.pair.strip.matches(slot.owner) }
                     }
+                    let survivingFormats = formats.filter { format in
+                        !stop() && current.strips?.filter { $0.physicalBinding?.matches(format.owner) == true }.count == 1
+                            && format.stillMatches(runtime: runtime.logicRuntime.ax)
+                    }
                     if current.stable, valuesAgree, ownersAgree, slotsAgree,
                        survivingRenewals.allSatisfy({ $0.permits(runtime: runtime.logicRuntime) }),
                        current.project?.filePath == population.project?.filePath,
                        await navigationReferenceIsCurrent(), !stop() {
                         var restored = current
                         restored.uiEffects = population.uiEffects
+                        restored.routingFormats = survivingFormats
                         restored.checkedOutputs = checked.filter { reading in
                             current.strips?.filter { $0.physicalBinding?.matches(reading.source) == true }.count == 1
                         }
@@ -1031,7 +1301,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                                       let new = try? JSONSerialization.jsonObject(with: newData) as? [String: Any] else { continue }
                                 let keys = Set(old.keys).union(new.keys).filter {
                                     (old[$0] as? NSObject)?.isEqual(new[$0]) != true
-                                }.sorted()
+                                }.sorted().map { key in
+                                    let shown = [old, new].map { $0[key] == nil ? "none" : ($0[key] as? String).map(Self.isGenericSlotCaption) == true ? "generic" : "read" }
+                                    return "\(key)(\(shown[0])>\(shown[1]))"
+                                }
                                 changedFields.append("\(index):\(keys.joined(separator: ","))")
                             }
                         }
@@ -1044,23 +1317,49 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             }
             if !sharedAcquisitionPerformed, let association, associationFocusPreparation != false,
                !stackNavigationPerformed || associationCapturedAfterStackExposure,
-               navigation?.effects.navigationPerformed != true, population.stable,
+               navigation?.effects.reason == nil, population.stable,
                association.effects.reason == nil {
-                population.selectionAssociations = await association.observe(
-                    referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop,
-                    allHeldHeaders: request.scope == .wholeProject,
-                    narrowChallengeHeaders: (population.tracks ?? []).filter { $0.isStackHeader == false }
-                        .compactMap(\.physicalBinding),
-                    challengePopulation: population,
-                    populationReadDuration: populationReadDuration)
+                let associationStart = ContinuousClock.now
+                if request.scope == .wholeProject, !stackNavigationPerformed, !mixerNavigationPerformed,
+                   request.nameAssociationsOnly || Set(request.domains).subtracting([.routing]) == Set([.tracks, .strips, .associations]),
+                   !stop(), await navigationReferenceIsCurrent(), let pairs = association.orderedPairs(population),
+                   await navigationReferenceIsCurrent(), !stop() {
+                    population.selectionAssociations = pairs
+                } else if request.inspectionReport, !request.allowUINavigation || request.scope == .wholeProject,
+                          !stop(), await navigationReferenceIsCurrent(),
+                          let anchors = association.reportPairs(population, navigating: request.allowUINavigation, anchorsOnly: true),
+                          await navigationReferenceIsCurrent(), !stop() {
+                    if request.allowUINavigation && anchors.count < (population.tracks?.count ?? 0) {
+                        population.selectionAssociations = await association.completeReport(population, passive: anchors,
+                            referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop,
+                            populationReadDuration: populationReadDuration)
+                    } else { population.selectionAssociations = anchors }
+                } else if request.allowUINavigation {
+                    population.selectionAssociations = await association.observe(
+                        referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop,
+                        allHeldHeaders: request.scope == .wholeProject,
+                        narrowChallengeHeaders: (population.tracks ?? []).filter { $0.isStackHeader == false }
+                            .compactMap(\.physicalBinding),
+                        challengePopulation: population,
+                        populationReadDuration: populationReadDuration)
+                }
+                associationDuration = associationStart.duration(to: .now)
                 population.uiEffects = association.effects
-                if association.effects.reason != nil { population.stable = false }
-                // A refused association is already unstable and cannot publish
-                // any rows. Its own cleanup has run; reacquire a population only
-                // to reconcile a successful pair, not to consume the remaining
-                // deadline after a verified refusal.
+                if association.effects.reason != nil {
+                    // A failed optional probe or scroll inverse supplies no
+                    // associations. Only an unchanged, independently re-read
+                    // All population can still supply physical strip refs.
+                    independentStripReadback = request.scope == .wholeProject
+                        && population.mixerPresentation?.mode == "all"
+                        && !stackNavigationPerformed && !mixerNavigationPerformed
+                        && association.permitsIndependentStripReadback()
+                    population.stable = independentStripReadback
+                    population.selectionAssociations = []
+                }
+                // Reacquire after navigation before publishing any physical reference.
                 if association.effects.navigationPerformed, population.stable {
-                    let boundary = association.effects.restoration == "restored" && association.effects.reason == nil
+                    let boundary = independentStripReadback
+                        || (association.effects.restoration == "restored" && association.effects.reason == nil)
                         ? await associationReadbackBoundary() : nil
                     let current = try? await readExposedSessionPopulation(request: request, fileReader: fileReader,
                         exposure: associationCapturedAfterStackExposure ? stackNavigation?.exposure : nil,
@@ -1072,8 +1371,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     }
                     func difference() -> String? {
                         guard let current, current.stable else { return "restored_read" }
-                        if association.hasPassiveMixerGroup {
-                            return association.restoredIdentityDifference(population, current)
+                        if association.hasPassiveMixerGroup || population.mixerPresentation?.mode == "all" {
+                            if let field = association.restoredIdentityDifference(population, current) { return field }
+                            if association.hasPassiveMixerGroup && !independentStripReadback { return nil }
                         }
                         guard sameValues(population.project, current.project) else { return "project" }
                         guard sameValues(population.tracks, current.tracks) else { return "track_values" }
@@ -1088,7 +1388,9 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         population.selectionAssociations = []
                         population.stable = false
                         population.uiEffects.reason = "association_population_moved"
-                    } else if population.stable, association.permitsRead(), await navigationReferenceIsCurrent(), !stop(),
+                    } else if population.stable, association.permitsRead(),
+                              !independentStripReadback || association.permitsIndependentStripReadback(),
+                              await navigationReferenceIsCurrent(), !stop(),
                               var restoredPopulation = current {
                         // Return the new native rows, not the earlier observation
                         // accepted against a later cache boundary. All physical
@@ -1176,7 +1478,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             // Compose only after the original selection observation has restored
             // and reconciled its rows. No pair is inferred for an unobserved strip.
             var selectedMixerPopulation: [AXMixerStripBinding.Binding]?
-            if !sharedAcquisitionPerformed, request.allowUINavigation, request.scope == .wholeProject,
+            if !sharedAcquisitionPerformed, !independentStripReadback, request.allowUINavigation, request.scope == .wholeProject,
                request.needsTracks, request.domains.contains(.strips), population.stable {
                 if associationCapturedAfterStackExposure, let heldFocus = exposedHeaderFocus, let association,
                    association.effects.restoration == "restored", association.effects.reason == nil,
@@ -1232,13 +1534,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     population.ownedMixerSelectedPopulation = selected
                 } else { population.stable = false }
             }
-            population = try await collectRouting(population)
+            let routingStart = ContinuousClock.now
+            if !independentStripReadback { population = try await collectRouting(population) }
+            let routingDuration = routingStart.duration(to: .now)
             let disclosureExposures = request.domains.contains(.hierarchy) && population.stable
                 ? stackNavigation?.capturedDisclosureExposures(in: population.tracks) ?? [] : []
             let stackEffects = await stackNavigation?.restore(stoppingWhen: stop) ?? .init()
             if let navigation {
                 population.uiEffects = mergedEffects(population.uiEffects, await navigation.restore(stoppingWhen: stop))
-                if population.uiEffects.navigationPerformed && population.uiEffects.restoration != "restored" {
+                if population.uiEffects.navigationPerformed && population.uiEffects.restoration != "restored",
+                   !independentStripReadback || navigation.effects.navigationPerformed {
                     population.stable = false
                 }
                 // A temporary reveal is not the state the user approves. Bookend the
@@ -1272,6 +1577,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 population.uiEffects.reason = "navigation_baseline_unavailable"
             }
             population.uiEffects = mergedEffects(stackEffects, population.uiEffects)
+            // A wrong owner stops before any navigation. Merging restoration
+            // receipts must not discard that refusal or mask a cleanup error.
+            if association?.effects.reason == "association_wrong_owner", population.uiEffects.reason == nil {
+                population.uiEffects.reason = "association_wrong_owner"
+            }
             var restoredAssociationPopulation: SessionPopulationObservation.FreshPopulation?
             if stackEffects.navigationPerformed {
                 population.hasCapturedTrackExposure = true
@@ -1300,7 +1610,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         window: association.window, logic: runtime.logicRuntime,
                         expectedProject: navigationProject,
                         requiresProjectReference: request.projectRef != nil,
-                        allowsSelectedChildRailEntry: true),
+                        allowsSelectedChildRailEntry: true, allowsMixerGroupEntry: true),
                    restoredTracks.count == renewed.headers.count,
                    zip(restoredTracks, renewed.headers).allSatisfy({ row, header in
                         row.physicalBinding.map {
@@ -1352,10 +1662,67 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             if population.stable, stackEffects.restoration == "restored" {
                 population.disclosureExposures = disclosureExposures
             }
-            if regionSelection?.restore(runtime: runtime.logicRuntime, effects: &population.uiEffects) == false {
-                population.stable = false
+            let cleanupStart = ContinuousClock.now
+            let regionsRestored = regionSelection?.restore(runtime: runtime.logicRuntime, effects: &population.uiEffects)
+            if regionsRestored == false {
+                let regionOnly = population.uiEffects.reason == "region_selection_not_restored"
+                let currentDocument = regionOnly ? regionSelection?.current(runtime.logicRuntime) : false
+                if currentDocument != true || request.scope != .wholeProject
+                    || (!request.nameAssociationsOnly && Set(request.domains) != Set([.tracks, .strips, .associations])) {
+                    population.stable = false
+                }
+            }
+            if drawEffects.navigationPerformed {
+                var drawn = drawEffects
+                if population.stable, association != nil, originalMixerLayout != nil {
+                    // settleMixerScroll below compares with the first layout and reports what is left.
+                    drawn.restoration = "restored"
+                    drawn.changed.removeAll { $0 == "mixer_horizontal_viewport" }
+                    drawn.mixerOriginBefore = nil; drawn.mixerOriginAfter = nil
+                }
+                population.uiEffects = mergedEffects(population.uiEffects, drawn)
+                population.uiEffects.mixerOriginBefore = population.uiEffects.mixerOriginBefore ?? drawn.mixerOriginBefore
+                population.uiEffects.mixerOriginAfter = population.uiEffects.mixerOriginAfter ?? drawn.mixerOriginAfter
+            }
+            if population.stable, population.uiEffects.navigationPerformed, let association, let originalMixerLayout {
+                var firstStripIsAudio = false
+                if let source = population.strips?.first?.inputObservation?.source,
+                   case .physical = InputAssignment.classifiedMenuTitle(source) { firstStripIsAudio = true }
+                // Scroll To > Audio was the last thing the visit did; it would only land there again.
+                if let landed = drawEffects.mixerOriginAfter, let first = association.mixerLayout()?.strips.first,
+                   landed == [Double(first.minX), Double(first.minY)] { firstStripIsAudio = false }
+                // A routing menu retires the strips the first association holds; its successor still reads them.
+                if await !(routingScope ?? association).settleMixerScroll(from: originalMixerLayout, firstStripIsAudio: firstStripIsAudio,
+                    effects: &population.uiEffects, referenceIsCurrent: navigationReferenceIsCurrent, stoppingWhen: stop) {
+                    population.stable = false
+                }
+            }
+            if request.domains.contains(.associations) {
+                func ms(_ d: Duration) -> Int64 { d.components.seconds * 1000 + d.components.attoseconds / 1_000_000_000_000_000 }
+                let setup = acquisitionStart.duration(to: populationReadStarted)
+                let readback = populationReadStarted.duration(to: cleanupStart) - populationReadDuration - associationDuration
+                let orderedCount = population.selectionAssociations.filter {
+                    $0.source == "held_name_order" || $0.source == "held_unique_order_selected_child"
+                }.count
+                let selectedBefore = regionSelection?.before.regions.filter { $0.selected }.count
+                Log.info("association_timing tracks=\(population.tracks?.count ?? 0) pairs=\(population.selectionAssociations.count)"
+                    + " ordered=\(orderedCount) selection_writes=\(association?.selectionWrites ?? 0)"
+                    + " selected_regions_before=\(selectedBefore ?? -1) setup_ms=\(ms(setup))"
+                    + " population_ms=\(ms(populationReadDuration)) association_ms=\(ms(associationDuration))"
+                    + " routing_ms=\(ms(routingDuration)) readback_restore_ms=\(ms(readback - routingDuration)) region_ms=\(ms(cleanupStart.duration(to: .now)))", subsystem: "ax")
+            }
+            // Population renewal replaces the samples after selection and Select All.
+            // Carry the per-header refusal only onto the final held population.
+            if population.stable, let association, let tracks = population.tracks {
+                func retained(_ i: Int) -> Bool {
+                    tracks.indices.contains(i) && association.headers.indices.contains(i)
+                        && tracks[i].physicalBinding.map { CFEqual($0.header, association.headers[i]) } == true
+                }
+                population.unresolvedSharedHeaders = association.unresolvedSharedHeaders.filter(retained)
+                population.unchangedSelectionHeaders = association.unchangedSelectionHeaders.filter(retained)
             }
             try SessionPopulationObservation.requireOwnedAcquisition()
+            population.uiEffects = mergedEffects(population.uiEffects, entryEffects)
             return population
         } catch {
             Log.info("Population acquisition failed: \(error)", subsystem: "ax")
@@ -1367,7 +1734,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             let mixer = await navigation?.restore(stoppingWhen: stop) ?? .init()
             var effects = mergedEffects(routingEffects,
                 mergedEffects(exposedMixerEndEffects,
-                    mergedEffects(association?.effects ?? .init(), mergedEffects(stack, mixer))))
+                    mergedEffects(association?.effects ?? .init(), mergedEffects(stack, mergedEffects(mixer, drawEffects)))))
+            effects = mergedEffects(effects, entryEffects)
             regionSelection?.restore(runtime: runtime.logicRuntime, effects: &effects)
             throw SessionPopulationObservation.NavigationAcquisitionError(cause: error, effects: effects)
         }
@@ -1432,6 +1800,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 mixerOwners: lookup.binding?.owners ?? []))
     }
 
+    private static func isGenericSlotCaption(_ name: String) -> Bool {
+        [AXLocalePolicy.audioPluginSlotLabel, AXLocalePolicy.unassignedInputSlotLabel,
+         AXLocalePolicy.outputPopupOutputSubmenuTitle, AXLocalePolicy.sendButtonPlaceholder].contains { $0.matches(name, mode: .exact) }
+    }
+
     /// Only unknown, unrequested routing displays may gain information. Callers
     /// retain complete native custody and corroborate the result with a second
     /// fresh read; this comparison grants no binding or mutation authority.
@@ -1461,6 +1834,18 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                let newOutput = new.output, OutputAssignment.observed(slotLabel: newOutput) != nil {
                 comparable.output = old.output
                 comparable.outputObservation = old.outputObservation
+            }
+            // The same strip outside the view names its inserts only once Logic draws it (LB-204). A row with a slot's
+            // generic caption may get any value or go; every named insert stays, in its order.
+            if comparable.input != new.input || comparable.output != new.output {
+                var rest = new.plugins[...]
+                let named = old.plugins.filter { !isGenericSlotCaption($0.name) }
+                if named.count < old.plugins.count, named.allSatisfy({ insert in
+                    guard let at = rest.firstIndex(where: { $0.name.utf8.elementsEqual(insert.name.utf8) && $0.isBypassed == insert.isBypassed })
+                    else { return false }
+                    rest = rest[(at + 1)...]
+                    return true
+                }) { comparable.plugins = old.plugins }
             }
             guard (try? encoder.encode(comparable)) == oldBytes else { return false }
             refined = true
@@ -1747,7 +2132,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             // Default and explicit strip requests retain the full chain.
                             readingPlugins: request.domains.contains(.strips),
                             readingRouting: request.domains.contains(.strips) || request.domains.contains(.routing),
-                            readingScalarHelp: false, stoppingWhen: stop)
+                            readingScalarHelp: false, namesOnly: request.nameAssociationsOnly,
+                            batchingRouting: request.domains.contains(.routing), stoppingWhen: stop)
                     }
                 }
             }
@@ -2049,7 +2435,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                             uiLocale: sameBytes(before.uiLocale, after.uiLocale) ? before.uiLocale : nil,
                             mixerOwners: before.mixerOwners) : nil,
                     hiddenTracksShown: stable ? before.hiddenView?.shown : nil,
-                    populationEndSource: stable ? endSource : nil, trackGap: trackGap,
+                    populationEndSource: stable ? endSource : nil,
+                    savedArrangeTypes: stable && savedOrderMatches ? saved?.types : nil,
+                    savedArrangeDigest: stable && savedOrderMatches ? saved?.sourceDigest : nil,
+                    audioOrder: stable && savedOrderMatches && saved?.audioOrder == true,
+                    organizeEvidence: stable && savedOrderMatches ? saved?.evidence : nil, trackGap: trackGap,
                     selectedTrackMembershipObserved: stable && before.selectedTracks != nil
                 )
                 return candidate
@@ -2060,8 +2450,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                let tracks = first.tracks, !tracks.isEmpty, tracks.allSatisfy({ $0.isStackHeader == false }),
                let strips = first.strips, !strips.isEmpty, strips.allSatisfy({ $0.physicalBinding != nil }),
                tracks.allSatisfy({ $0.physicalBinding != nil }) {
-                preparingBookend(firstReadStarted.duration(to: .now), finishBookend)
-                return first
+                // A track and return can share a label. Finish both reads first so
+                // completeReport can challenge each matching strip from a stable baseline.
+                let labels = Dictionary(grouping: strips.compactMap(\.name), by: { $0 })
+                let sharedCandidate = Dictionary(grouping: tracks, by: \.name).contains { name, owners in
+                    owners.count > 1 && labels[name]?.count == 1
+                }
+                if !request.inspectionReport || (!sharedCandidate && tracks.allSatisfy({ (labels[$0.name]?.count ?? 0) < 2 })) {
+                    preparingBookend(firstReadStarted.duration(to: .now), finishBookend)
+                    return first
+                }
             }
             let candidate = try finishBookend(false)
             if candidate.stable { return candidate }
@@ -2146,8 +2544,16 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     nonisolated func protectSurfaceChain(_ field: ControlSelection.Field, operation: String, params: [String: String],
                                          write: @escaping @Sendable () async -> ChannelResult) async -> ChannelResult {
         await admitted { actor in
-            await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime, surface: true,
-                                           operation: operation, isolation: actor, write: write)
+            // Fixed-strip writes never press Select. Keep the original AX group
+            // isolation without requiring a second, unrelated view to be visible.
+            guard field == .volume || field == .pan || field == .sendLevel else {
+                return await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime,
+                    surface: true, operation: operation, isolation: actor, write: write)
+            }
+            return await ControlSelection.protect(field, params: params, runtime: actor.runtime.logicRuntime,
+                                                  surface: false, operation: operation, isolation: actor) {
+                await ControlSelection.$covered.withValue(field) { await write() }
+            }
         }
     }
 
@@ -2236,7 +2642,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         let matches = controls.filter {
             guard AXHelpers.getRole($0, runtime: ax) == kAXCheckBoxRole as String,
                   let description = AXHelpers.getDescription($0, runtime: ax) else { return false }
-            return AXLocalePolicy.trackRecordEnableCheckbox.matches(description, mode: .exact)
+            return UIFlow.arm.matches(description, mode: .exact)
                 || AXLocalePolicy.trackRecordEnableRecording.matches(description, mode: .exact)
                 || AXLocalePolicy.trackRecordButton.matches(description, mode: .exact)
         }
@@ -2317,8 +2723,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     static func performTrackWrite(operation: String, params: [String: String], runtime: Runtime) async -> ChannelResult {
         func write() async -> ChannelResult {
             switch operation {
-            case "track.set_mute": return runtime.setTrackToggle(params, AXLocalePolicy.trackMuteButton.canonical)
-            case "track.set_solo": return runtime.setTrackToggle(params, AXLocalePolicy.trackSoloButton.canonical)
+            case "track.set_mute": return runtime.setTrackToggle(params, UIFlow.mute.canonical)
+            case "track.set_solo": return runtime.setTrackToggle(params, UIFlow.solo.canonical)
             case "track.set_arm": return runtime.setTrackToggle(params, AXLocalePolicy.trackRecordButton.canonical)
             case "track.set_automation":
                 if ControlSelection.covered == .automation {
@@ -2350,16 +2756,35 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         }
         if ControlSelection.covered == .automation && operation == "track.set_automation" { return await write() }
         if ["track.set_arm", "track.set_mute", "track.set_solo"].contains(operation) {
+            if ControlSelection.backgroundTrackWrite(runtime.logicRuntime) {
+                if textEditorFocusedRefusal(runtime: runtime.logicRuntime) != nil { return await write() }
+                let result = await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime,
+                    controlLoan: true) { await write() }
+                guard HonestContract.stateCErrorCode(result.message) == "element_not_found",
+                      decodedJSONObject(result.message)?["write_attempted"] as? Bool == false else { return result }
+                let header = await write()
+                return header.with(message: HonestContract.addExtras(
+                    ["mixer_unread": "Mixer could not be shown with readable strips"], into: header.message))
+            }
             // Most toggles need no Mixer. Borrow it only when the track could not be selected alone,
             // a refusal that always comes before the key.
             let first = await write()
             guard !ControlSelection.directedToggle, !first.isSuccess,
-                  decodedJSONObject(first.message)?["selection_error"] as? String == "selection_not_exclusive",
-                  textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil,
-                  ControlSelection.toggleOrigin?.sameRows(checkSelection: true) != false,
-                  case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime),
-                  case .notFound = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime.logicRuntime)
+                  decodedJSONObject(first.message)?["selection_error"] as? String == "selection_not_exclusive"
             else { return first }
+            func stopped(_ reason: String) -> ChannelResult {
+                Log.info("Toggle selection fallback stopped at \(reason)", subsystem: "ax")
+                return first
+            }
+            guard textEditorFocusedRefusal(runtime: runtime.logicRuntime) == nil else { return stopped("editor focus") }
+            guard ControlSelection.toggleOrigin?.sameRows(checkSelection: true) != false else { return stopped("original rows or selection") }
+            guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime.logicRuntime)
+            else { return stopped("arrange window") }
+            switch AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime.logicRuntime) {
+            case .found: return stopped("Mixer present")
+            case .childrenUnread: return stopped("Mixer children unread")
+            case .notFound: break
+            }
             if let router = ControlSelection.toggleRouter, let index = params["index"].flatMap(Int.init),
                let prior = ControlSelection.toggleOrigin?.rail ?? ToggleSelection(runtime: runtime.logicRuntime),
                prior.headers.indices.contains(index),
@@ -2370,8 +2795,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 if original != index { ControlSelection.regions?.capture(runtime.logicRuntime) }
                 let selected = await select(index)
                 let temporary = prior.headers.indices.map { $0 == index }
-                guard channelResultIsVerified(selected), prior.current(runtime: runtime.logicRuntime) == temporary
-                else { return first }
+                guard channelResultIsVerified(selected) else { return stopped("track.select verification") }
+                guard prior.current(runtime: runtime.logicRuntime) == temporary else { return stopped("selection after track.select") }
                 let result = await ControlSelection.$pressedTrack.withValue(index) { await write() }
                 guard original != index else { return result }
                 var restored = false
@@ -2387,11 +2812,11 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 // an Undo group even when the rail was already a singleton.
                 guard runtime.observesWriteEffects else { return await write() }
                 guard let field = ControlSelection.fields[operation],
-                      ControlSelection.Mixer.read(runtime.logicRuntime) != nil else { return first }
+                      ControlSelection.Mixer.read(runtime.logicRuntime) != nil else { return stopped("borrowed Mixer read") }
                 return await ControlSelection.protect(field, params: params, runtime: runtime.logicRuntime,
                                                       operation: operation, write: write)
             }
-            return HonestContract.stateCErrorCode(second.message) == "element_not_found" ? first : second
+            return HonestContract.stateCErrorCode(second.message) == "element_not_found" ? stopped("Mixer element lookup") : second
         }
         if operation == "track.stack" && params["action"] != "create" {
             return await write()
@@ -2399,7 +2824,142 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         return await trackMixerWrite(operation: operation, runtime: runtime.logicRuntime, write: write)
     }
 
+    // A report can nominate a physical target. Before routing, challenge that
+    // exact child (or return to it from a different, exclusively selected header).
+    // The challenge uses Accessibility selection only, so another app may stay in front.
+    static func proveMixerTarget(_ pair: HeldSelectionAssociation.Pair,
+                                 runtime: AXLogicProElements.Runtime) async
+        -> (pair: HeldSelectionAssociation.Pair?, effects: SessionPopulationObservation.UIEffects) {
+        var entry = SessionPopulationObservation.UIEffects()
+        func refused(_ reason: String) -> (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) {
+            var effects = entry
+            effects.reason = reason
+            return (nil, effects)
+        }
+        guard let held = HeldSelectionAssociation.enteringSelection(window: pair.strip.window, logic: runtime,
+            expectedProject: nil, requiresProjectReference: false, retainedMixerSource: pair.strip,
+            mayMove: { OperationTraceContext.canPrepareMenu }, effects: &entry)
+        else { return refused("track_mixer_view_not_held") }
+        guard let i = pair.track.currentIndex(in: held), let j = pair.strip.currentIndex(in: held)
+        else { return refused("target_not_in_view") }
+        guard case .observed(let child) = AXMixerStripBinding.selectedChildRead(of: held.mixer,
+                census: held.strips, runtime: runtime.ax, permittingRead: { held.permitsRead() })
+        else { return refused("mixer_selection_unreadable") }
+        guard CFEqual(child, pair.strip.strip) == (i == held.originalIndex)
+        else { return refused("mixer_and_track_selection_differ") }
+        guard OperationTraceContext.canPrepareMenu else { return refused("operation_ended") }
+        var names: [String] = [], labels: [String] = []
+        for header in held.headers {
+            guard case .success(let name?) = AXValueExtractors.extractTrackNameResult(from: header, runtime: runtime.ax),
+                  !name.isEmpty else { return refused("track_name_unreadable") }
+            names.append(name)
+        }
+        for strip in held.strips {
+            guard case .success(let label?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime.ax)
+            else { return refused("strip_name_unreadable") }
+            labels.append(label)
+        }
+        let original = names[held.originalIndex]
+        guard let start = held.strips.firstIndex(where: { CFEqual($0, child) }),
+              labels[start].utf8.elementsEqual(original.utf8),
+              names.filter({ $0 == original }).count == 1 || labels.filter({ $0 == original }).count > 1
+        else { return refused("selected_strip_name_differs") }
+        var candidates: [Int: Set<Int>] = [:]
+        var fallback = Set<Int>()
+        if i != held.originalIndex { candidates[j] = [i] }
+        else {
+            for slot in labels.indices where slot != j {
+                let owners = Set(names.indices.filter { $0 != i && names[$0].utf8.elementsEqual(labels[slot].utf8) })
+                guard !owners.isEmpty else { continue }
+                candidates[slot] = owners
+                if owners.count != 1 || labels.filter({ $0 == labels[slot] }).count != 1 { fallback.insert(slot) }
+            }
+        }
+        let regions = ControlSelection.RegionLoan()
+        guard !candidates.isEmpty else { return refused("no_other_strip_to_compare") }
+        guard regions.observe(runtime)?.document == held.document,
+              case .observed(let current) = AXMixerStripBinding.selectedChildRead(of: held.mixer,
+                census: held.strips, runtime: runtime.ax, permittingRead: { held.permitsRead() }),
+              CFEqual(current, child), held.permitsRead(), OperationTraceContext.canPrepareMenu else { return refused("region_selection_or_mixer_changed") }
+        regions.capture(runtime)
+        let cancelled = SagaAbandonFlag()
+        let plan = candidates, deferred = fallback
+        // The setter can move Logic synchronously. Fence each forward setter
+        // against the parent, but let its landing and inverse finish under the gate.
+        held.permitsForwardProof = { !cancelled.value && OperationTraceContext.canPrepareMenu }
+        OperationTraceContext.current?.reserveMenuCleanup?()
+        var result: (HeldSelectionAssociation.Pair?, SessionPopulationObservation.UIEffects) = await withTaskCancellationHandler {
+            await OwnedTrackStackObservationNavigation.duringInterruptedInverse {
+                await OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                    let pairs = await held.observe(referenceIsCurrent: {
+                        (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil
+                    }, stoppingWhen: { false }, allHeldHeaders: true, reportCandidates: plan, inversePeers: deferred)
+                    var effects = held.effects
+                    if effects.navigationPerformed {
+                        guard effects.restoration == "restored", held.permitsRead(),
+                              (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil,
+                              !regions.finish().values.contains(false), regions.selectionMatchesStrictRead(),
+                              held.permitsRead() else {
+                            effects.restoration = "not_restored"
+                            effects.reason = effects.reason ?? "selection_restoration_unverified"
+                            return (Optional<HeldSelectionAssociation.Pair>.none, effects)
+                        }
+                    }
+                    let match = pairs.first { $0.track.matches(pair.track) && $0.strip.matches(pair.strip) }
+                    return (match, effects)
+                }
+            }
+        } onCancel: { cancelled.set(true) }
+        result.1.attempted += entry.attempted
+        result.1.changed += entry.changed
+        result.1.navigationPerformed = result.1.navigationPerformed || entry.navigationPerformed
+        guard OperationTraceContext.canPrepareMenu, result.1.reason == nil, result.1.restoration == "restored",
+              pair.track.currentIndex(in: held) == i, pair.strip.currentIndex(in: held) == j,
+              held.permitsRead() else { return (nil, result.1) }
+        return result
+    }
+
+    static func reportingMixerFocus(_ proof: SessionPopulationObservation.UIEffects, in result: ChannelResult) -> ChannelResult {
+        guard proof.attempted.contains("mixer_focus_reacquisition"),
+              var body = decodedJSONObject(result.message) else { return result }
+        var effects = body["ui_effects"] as? [String: Any] ?? ["restoration": proof.restoration]
+        effects["navigation_performed"] = true
+        for (key, names) in [("attempted", proof.attempted), ("changed", proof.changed)] {
+            let existing = effects[key] as? [String] ?? []
+            effects[key] = names.filter { !existing.contains($0) } + existing
+        }
+        body["ui_effects"] = effects
+        return result.with(message: HonestContract.jsonString(body))
+    }
+
     private func executeIsolated(operation: String, params: [String: String]) async -> ChannelResult {
+        if operation.hasPrefix("mixer.set_"), let pair = AXMixerStripBinding.outputAssociation,
+           ["held_name_order", "held_shared_channel", "held_unique_order_selected_child"].contains(pair.source) {
+            guard AXMixerStripBinding.current?.matches(pair.strip) == true else {
+                return .error(HonestContract.encodeStateC(error: .staleSnapshot, hint: "The physical strip changed.",
+                    extras: ["operation": operation, "write_attempted": false]))
+            }
+            let proof = await Self.proveMixerTarget(pair, runtime: runtime.logicRuntime)
+            guard let proven = proof.pair, OperationTraceContext.canPrepareMenu else {
+                let effects = proof.effects
+                return .error(HonestContract.encodeStateC(error: OperationTraceContext.canPrepareMenu
+                    ? .staleSnapshot : OperationTraceContext.menuChoiceError,
+                    hint: "Stopped before routing. Check the Mixer selection and restoration receipt.",
+                    extras: ["operation": operation, "write_attempted": false,
+                        "safe_to_retry": effects.restoration != "not_restored",
+                        "ui_effects": ["navigation_performed": effects.navigationPerformed,
+                            "restoration": effects.restoration, "reason": effects.reason as Any? ?? NSNull(),
+                            "attempted": effects.attempted, "changed": effects.changed] as [String: Any]]))
+            }
+            let result = await AXMixerStripBinding.$outputAssociation.withValue(proven) {
+                await self.executeBound(operation: operation, params: params)
+            }
+            return Self.reportingMixerFocus(proof.effects, in: result)
+        }
+        return await executeBound(operation: operation, params: params)
+    }
+
+    private func executeBound(operation: String, params: [String: String]) async -> ChannelResult {
         switch operation {
         // MARK: - Transport reads
         case "transport.get_state":
@@ -2824,8 +3384,17 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             return await runtime.deleteMarker(["index": String(index)])
 
         // MARK: - Project
+        case "project.set_tempo_event":
+            guard let json = params["edit"],
+                  let edit = try? JSONDecoder().decode(TempoMapAX.Edit.self, from: Data(json.utf8)),
+                  edit.index != nil else {
+                return .error(HonestContract.encodeStateC(error: .invalidParams, hint: "Invalid Tempo List edit.",
+                    extras: ["verified": false, "write_attempted": false]))
+            }
+            return Self.accessTempoMap(runtime: runtime.logicRuntime, retained: &tempoGeneration, edit: edit,
+                permittingRead: { runtime.isTrusted() && runtime.isLogicProRunning() })
         case "project.get_tempo_map":
-            return Self.defaultGetTempoMap(runtime: runtime.logicRuntime,
+            return Self.accessTempoMap(runtime: runtime.logicRuntime, retained: &tempoGeneration, edit: nil,
                 permittingRead: { !Task.isCancelled && runtime.isTrusted() && runtime.isLogicProRunning() })
         case "project.get_info":
             // v3.1.8 (Issue #7) — AppleScript-primary fallback removed
@@ -2883,8 +3452,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
             return before?.reportingChange(to: pluginSelection(), in: result) ?? result
         case "plugin.set_eq_band_verified":
-            return await AccessibilityChannel.defaultSetEQBandVerified(
+            let before = pluginSelection()
+            let result = await AccessibilityChannel.defaultSetEQBandVerified(
                 params: params, runtime: runtime.logicRuntime, frontDocumentPath: runtime.frontDocumentPath ?? { nil })
+            return before?.reportingChange(to: pluginSelection(), in: result) ?? result
         case "plugin.insert_verified":
             return await AccessibilityChannel.defaultInsertVerified(
                 params: params, runtime: runtime.logicRuntime,
@@ -2902,15 +3473,37 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
     }
 
     nonisolated func healthCheck() async -> ChannelHealth {
+        await connectionHealth(probe: false)
+    }
+
+    // Creating an AX reference is local. Require an actual reply for diagnostics,
+    // without adding a round trip to every route or using a failed probe to select MCU.
+    nonisolated func connectionHealth(probe: Bool) async -> ChannelHealth {
         guard runtime.isTrusted() else {
             return .unavailable("Accessibility not trusted — add this process in System Preferences")
         }
         guard runtime.isLogicProRunning() else {
             return .unavailable("Logic Pro is not running")
         }
-        // Quick smoke test: can we reach the app root?
-        guard runtime.appRoot() != nil else {
+        guard let app = runtime.appRoot() else {
             return .unavailable("Cannot access Logic Pro AX element")
+        }
+        if probe && runtime.observesWriteEffects {
+            func readRole() -> Result<String?, AXHelpers.AXStatusError> {
+                AXHelpers.getAttributeResult(app, kAXRoleAttribute as String, runtime: runtime.logicRuntime.ax)
+            }
+            let timing = AXHelpers.readTiming
+            let start = timing.now()
+            var role = readRole()
+            // Confirm a transient redraw once. Never double a full messaging wait.
+            if case .failure(let error) = role, error.raw == AXError.cannotComplete.rawValue,
+               start.duration(to: timing.now()) < AXHelpers.ReadFailures.slow {
+                timing.pauseBeforeReread()
+                role = readRole()
+            }
+            guard case .success(let value) = role, value == kAXApplicationRole as String else {
+                return .unavailable("Could not verify Logic Pro's Accessibility application role.")
+            }
         }
         return .healthy(detail: "AX connected to Logic Pro")
     }

@@ -83,14 +83,18 @@ enum MIDIKeyCommandSetup {
         }
     }
 
-    static func catalogMatches(_ mapping: [String: UInt8]) -> Bool {
-        MIDIKeyCommandBindingCatalog.disagreements(with: mapping).isEmpty
+    static func catalogMatches(_ mapping: [String: UInt8], checkingSplit: Bool = false) -> Bool {
+        let splitMapped = mapping[MIDIKeyCommandBindingCatalog.split.operation] != nil
+        return MIDIKeyCommandBindingCatalog.disagreements(
+            with: mapping, includingSplit: checkingSplit || splitMapped
+        ).isEmpty
     }
 
     static func run(
         consent: Bool,
         mode: Mode,
         runtime: Runtime,
+        checkingSplit: Bool = false,
         mapping: [String: UInt8] = MIDIKeyCommandsChannel.mappingTable
     ) async -> Outcome {
         guard consent else { return .consentRequired }
@@ -107,8 +111,9 @@ enum MIDIKeyCommandSetup {
 
         var writeAttempted = false
         var learnedBindingPersisted = false
-        let targets = mode == .check ? MIDIKeyCommandBindingCatalog.checkEntries : [entry]
-        guard catalogMatches(mapping) else {
+        let catalog = MIDIKeyCommandBindingCatalog.checkEntries + (checkingSplit ? [MIDIKeyCommandBindingCatalog.split] : [])
+        let targets = mode == .check ? catalog : [entry]
+        guard catalogMatches(mapping, checkingSplit: checkingSplit) else {
             return .failed(stage: "catalog_mapping", cleanupConfirmed: true, writeAttempted: false)
         }
         let checkResult = await runtime.inspect(targets)

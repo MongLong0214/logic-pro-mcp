@@ -119,6 +119,9 @@ extension AccessibilityChannel {
             return .success(HonestContract.encodeStateA(extras: extras))
         }
         func cleanup() -> Bool {
+            OperationTraceContext.$dismissingOwnedMenu.withValue(true) { closeOwnedPopup() }
+        }
+        func closeOwnedPopup() -> Bool {
             cleanupNeeded = false
             // A global Logic-menu cleaner could cancel a menu the user opened after our baseline.
             // Retain the unique newly observed menu; never guess a target or post global Escape.
@@ -176,10 +179,13 @@ extension AccessibilityChannel {
             guard initial.scope.selected.count == 1 else {
                 return await refusal(.readbackUnavailable, "single_region_required")
             }
+            // AXPress can return after the deadline with the popup already visible.
+            // Reserve dismissal before borrowing UI, never extend choice admission.
+            OperationTraceContext.current?.reserveMenuCleanup?()
             var section = try regionSection(initial.nodes, runtime.ax)
             for level in [InspectorLevel.region, .quantize] {
                 guard let control = section.closedButton(level) else { continue }
-                guard noLogicPopup(runtime), try canPressRegionButton(control, runtime.ax), !Task.isCancelled else {
+                guard noLogicPopup(runtime), try canPressRegionButton(control, runtime.ax), OperationTraceContext.canPrepareMenu else {
                     return await refusal(.readbackUnavailable, "region_inspector_unavailable")
                 }
                 opened.append((initial.scope.window, level))
@@ -237,31 +243,46 @@ extension AccessibilityChannel {
             guard watch != nil, quantizePopupAbsenceCertified(target, runtime) else {
                 return await refusal(.readbackUnavailable, "preexisting_or_unread_popup")
             }
+            guard OperationTraceContext.canPrepareMenu else {
+                let error = OperationTraceContext.menuChoiceError
+                return await refusal(error, error.rawValue)
+            }
             written = true; cleanupNeeded = true
             ownedPopup = target
             // Logic can answer AXPress with cannotComplete even when the menu opens. Observe the
             // new menu, not the action's return code, and retain that exact menu for the leaf.
             extras["popup_press_returned"] = AXHelpers.performAction(target.value, kAXPressAction as String, runtime: runtime.ax)
             var menus: [AXUIElement] = []
-            let openDeadline = Date().addingTimeInterval(Double(timing.menuOpenTimeoutMs) / 1000)
-            repeat {
-                if let number = quantizePopupNumber(runtime) {
-                    if popupNumber == nil {
-                        popupNumber = number
-                        extras["quantize_popup_window"] = number
-                    }
-                    guard number == popupNumber else { break }
-                    menus = try quantizeMenus(target, runtime)
-                    if !menus.isEmpty { break }
+            /// False when another popup stands where the first one was seen.
+            func observeOpenedMenu() throws -> Bool {
+                guard let number = quantizePopupNumber(runtime) else { return true }
+                if popupNumber == nil {
+                    popupNumber = number
+                    extras["quantize_popup_window"] = number
                 }
-                if Task.isCancelled { break }
+                guard number == popupNumber else { return false }
+                menus = try OperationTraceContext.$dismissingOwnedMenu.withValue(true) {
+                    try quantizeMenus(target, runtime)
+                }
+                return true
+            }
+            let openDeadline = Date().addingTimeInterval(Double(timing.menuOpenTimeoutMs) / 1000)
+            var same = true
+            repeat {
+                same = try observeOpenedMenu()
+                if !same || !menus.isEmpty || Task.isCancelled { break }
                 await quantizePause(timing)
             } while Date() < openDeadline
+            // The menu can appear during the last pause. Without this look nobody owned it, and it
+            // stayed open in front of Logic (13.0.1, 2026-12-28: a pause that outlasted the deadline).
+            if same, menus.isEmpty { _ = try observeOpenedMenu() }
             extras["menus_opened"] = menus.count
-            if Task.isCancelled {
+            guard OperationTraceContext.canPrepareMenu else {
                 if menus.count == 1 { ownedMenu = menus[0] }
                 _ = cleanup()
-                return await refusal(.readbackUnavailable, "cancelled")
+                written = false
+                let error = OperationTraceContext.menuChoiceError
+                return await refusal(error, error.rawValue)
             }
             guard menus.count == 1, let menu = menus.first else {
                 _ = cleanup(); return await refusal(.elementNotFound, "menu_unavailable")
@@ -291,8 +312,11 @@ extension AccessibilityChannel {
                   try quantizeBool(item, kAXEnabledAttribute as String, runtime.ax, stage: "item_enabled") else {
                 _ = cleanup(); return await refusal(.elementNotFound, "grid_item_changed_or_disabled")
             }
-            guard !Task.isCancelled else {
-                _ = cleanup(); return await refusal(.readbackUnavailable, "cancelled")
+            guard OperationTraceContext.admitMenuChoice() else {
+                _ = cleanup()
+                written = false
+                let error = OperationTraceContext.menuChoiceError
+                return await refusal(error, error.rawValue)
             }
             extras["item_press_returned"] = AXHelpers.performAction(item, kAXPressAction as String, runtime: runtime.ax)
             let closeDeadline = Date().addingTimeInterval(Double(timing.menuCloseTimeoutMs) / 1000)
@@ -475,16 +499,57 @@ extension AccessibilityChannel {
         var matches: [(AXUIElement, AXUIElement, [AXUIElement])] = []
         for group in try children(lists[0], "AXGroup") {
             for header in try children(group, "AXGroup") {
-                let contents = try quantizeChildren(header, ax)
+                // The scrolling Inspector wraps each section in its full-width
+                // title. Keep Track controls out of the Region disclosure's scope.
+                let direct = try quantizeChildren(header, ax)
+                for scroll in direct where try role(scroll) == "AXScrollArea" {
+                    let rows = try quantizeChildren(scroll, ax)
+                    for (index, title) in rows.enumerated() where try role(title) == "AXButton" {
+                        guard let text = try description(title), let split = text.range(of: ", "),
+                              AXLocalePolicy.regionHelpKeyword.matches(String(text[..<split.lowerBound])),
+                              !text[split.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                        let nested = try quantizeChildren(title, ax)
+                        for disclosure in nested where try role(disclosure) == "AXButton" {
+                            guard let label = try description(disclosure),
+                                  label == String(text[..<split.lowerBound]) else { continue }
+                            // Logic 13 draws the controls beside the expanded
+                            // title. Never search into the Track section.
+                            let following = rows.dropFirst(index + 1)
+                            let ends = try following.indices.filter { i in
+                                guard try role(rows[i]) == "AXButton", let name = try description(rows[i]),
+                                      let separator = name.range(of: ", ") else { return false }
+                                let heading = String(name[..<separator.lowerBound])
+                                return try children(rows[i], "AXButton").contains(where: { child in
+                                    try description(child) == heading
+                                })
+                            }
+                            guard following.isEmpty || ends.count == 1 else { throw quantizeFailure("region_boundary") }
+                            let controls = following.prefix(upTo: ends.first ?? following.endIndex)
+                            matches.append((group, disclosure, nested + Array(controls)))
+                        }
+                    }
+                }
+                let contents = direct
                 for button in contents where try role(button) == "AXButton" {
                     guard let label = try description(button), AXLocalePolicy.regionHelpKeyword.matches(label) else { continue }
-                    guard try contents.contains(where: { text in
+                    // The full-width title can be a second button ("Region, <name>").
+                    // Only the separate, exactly labelled disclosure may be pressed.
+                    let titles = try contents.filter { element in
+                        guard try role(element) == "AXButton", let title = try description(element),
+                              title.hasPrefix(label + ", ") else { return false }
+                        return !title.dropFirst(label.count + 2).trimmingCharacters(in: .whitespaces).isEmpty
+                    }
+                    guard titles.count <= 1 else { throw quantizeFailure("region_title") }
+                    let staticHeading = try contents.contains(where: { text in
                         guard try role(text) == "AXStaticText",
                               let value = try quantizeString(text, "AXValue", ax, stage: "region_heading") else { return false }
                         return value.trimmingCharacters(in: .whitespacesAndNewlines)
                             .range(of: label, options: [.anchored, .caseInsensitive]) != nil
-                    }) else { continue }
-                    matches.append((group, button, contents))
+                    })
+                    guard staticHeading || !titles.isEmpty else { continue }
+                    matches.append((group, button, contents.filter { element in
+                        !titles.contains(where: { CFEqual(element, $0) })
+                    }))
                 }
             }
         }
@@ -624,6 +689,9 @@ extension AccessibilityChannel {
             if role == kAXMenuRole as String { return }
             guard !nodes.contains(where: { CFEqual($0, node) }) else { throw quantizeFailure("census_bound") }
             nodes.append(node)
+            // Neither the arrangement nor the Inspector lies in a table. With the Event List open its
+            // cells answer AXChildren with -25200, and quantize refused for them (13.0.1, 2026-12-28).
+            if AXHelpers.contentTableRoles.contains(role) { return }
             // Text-field editor children are not arrangement/inspector authority; their lazy AX
             // children are not used to infer a complete region set or discover the grid button.
             if role == kAXTextFieldRole as String { return }
@@ -699,12 +767,24 @@ extension AccessibilityChannel {
         for item in try quantizeChildren(menu, ax) {
             if seen.contains(where: { CFEqual($0, item) }) { continue }
             seen.append(item)
-            guard try quantizeString(item, "AXRole", ax, stage: "item_role") == "AXMenuItem",
-                  let title = try quantizeString(item, "AXTitle", ax, stage: "item_title"),
-                  // French Logic draws `Swing A 1/16` and keeps a no-break space in the identifier (13.0, 2026-12-25).
-                  let identifier = try quantizeString(item, "AXIdentifier", ax, stage: "item_identifier"),
+            let role = try quantizeString(item, "AXRole", ax, stage: "item_role")
+            let name = try quantizeString(item, "AXTitle", ax, stage: "item_title")
+            let id = try quantizeString(item, "AXIdentifier", ax, stage: "item_identifier")
+            // Logic 13.0.1 draws separators between the groups: no title, no identifier, not enabled.
+            if role == "AXMenuItem", name == "", (id ?? "").isEmpty,
+               try !quantizeBool(item, kAXEnabledAttribute as String, ax, stage: "item_separator") { continue }
+            // French Logic draws Swing titles with a normal space but uses NBSP in the identifier.
+            // The commands after the grids ("Make Groove Template") are translated and keep their English
+            // identifier (13.0.1 ko, ja). They are no grid: no number, not marked, and not the one that is wanted.
+            if role == "AXMenuItem", let title = name, !title.isEmpty, let identifier = id, !identifier.isEmpty,
+               !identifier.contains(where: \.isNumber), !title.contains(where: \.isNumber),
+               AXLocalePolicy.plain(identifier) != AXLocalePolicy.plain(title), !label.matches(title, mode: .exact),
+               try quantizeString(item, "AXMenuItemMarkChar", ax, stage: "item_mark") ?? "" == "" { continue }
+            guard role == "AXMenuItem", let title = name, let identifier = id,
                   AXLocalePolicy.plain(identifier) == AXLocalePolicy.plain(title) else {
-                throw quantizeFailure("grid_item_identity")
+                throw quantizeFailure("grid_item_identity", status:
+                    "index=\(seen.count - 1) role=\(role ?? "nil") title=\(String(reflecting: name))"
+                    + " identifier=\(String(reflecting: id))")
             }
             if let mark = try quantizeString(item, "AXMenuItemMarkChar", ax, stage: "item_mark"), !mark.isEmpty {
                 marked.append(title)

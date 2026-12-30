@@ -1,0 +1,10 @@
+{
+ "source": "logic_edit quantize, recipe run of 2026-12-30",
+ "locale": "ko-KR",
+ "reply": {
+  "operation": "edit.quantize",
+  "quantize_refusal": "inventory_unavailable",
+  "read_stage": "grid_item_identity",
+  "read_status": "index=41 role=AXMenuItem title=Optional(\"그루브 템플릿 만들기\") identifier=Optional(\"Make Groove Template\")"
+ }
+}

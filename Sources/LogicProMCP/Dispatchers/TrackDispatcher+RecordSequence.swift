@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 import MCP
 
@@ -309,6 +310,7 @@ extension TrackDispatcher {
         // bar > 1, so the first note lands at the requested bar inside a
         // region that spans bar 1 → bar+length. The region is cosmetically
         // longer than the notes, but note timing is exact with zero drift.
+        let intent: RecordedMIDIIntent?
         do {
             let data = try SMFWriter.generate(
                 events: events,
@@ -316,6 +318,7 @@ extension TrackDispatcher {
                 tempo: tempo,
                 timeSignature: (4, 4)
             )
+            intent = RecordedMIDIIntent(events: events, bar: bar, data: data, project: await cache.currentProjectIdentity())
             try data.write(to: tempFile.fileURL, options: .atomic)
         } catch {
             return toolTextResult("record_sequence: SMF generation failed: \(error)", isError: true)
@@ -587,6 +590,7 @@ extension TrackDispatcher {
             let audibilityDowngrade = reason == HonestContract.UncertainReason.importedAsGMDevice.rawValue
             if audibilityDowngrade, let relocationTarget, let relocationBaseline {
                 return await relocateImport(
+                    intent: intent,
                     importDetail: inner,
                     target: relocationTarget,
                     baseline: relocationBaseline,
@@ -636,6 +640,7 @@ extension TrackDispatcher {
         // named a target gets the take there, not a success on another track.
         if let relocationTarget, let relocationBaseline {
             return await relocateImport(
+                intent: intent,
                 importDetail: importMessageJSON(importResult.message) ?? [:],
                 target: relocationTarget,
                 baseline: relocationBaseline,
@@ -734,6 +739,7 @@ extension TrackDispatcher {
         }
 
         return await verifyRecordSequenceImport(
+            intent: intent, cache: cache,
             createdTrack: createdTrack,
             targetTrackName: trackNameAt(createdTrack),
             requestedBar: bar,
@@ -765,6 +771,7 @@ extension TrackDispatcher {
     /// the region off that External MIDI lane at the same bars (measured on 13.0). The lane is never deleted
     /// here; the result names it so the caller can remove it with a corroborated `tracks.delete`.
     private static func relocateImport(
+        intent: RecordedMIDIIntent?,
         importDetail: [String: Any],
         target: (index: Int, expectedName: String),
         baseline: [RecordSequenceRelocationTrackObservation],
@@ -932,6 +939,9 @@ extension TrackDispatcher {
             payload["cleanup_hint"] = "Track \(gmLane) (\"\(laneName)\") is empty now. Remove it with logic_tracks delete and "
                 + (laneName != gmLaneName || renewed.filter { $0.name == gmLaneName }.count == 1 ? "{ index: \(gmLane), expected_name: \"\(laneName)\" }." : "a name of its own first: logic_tracks rename { index: \(gmLane), name: ... }; another track has the same name.")
         }
+        payload.merge(RecordedMIDIIntent.referenceFields(intent, project: await cache.currentProjectIdentity(),
+                                                        cache: cache, region: moved,
+                                                        movedTo: renewed[target.index].physicalBinding)) { _, new in new }
         return jsonToolTextResult(payload)
     }
 
@@ -1128,6 +1138,7 @@ extension TrackDispatcher {
     }
 
     private static func verifyRecordSequenceImport(
+        intent: RecordedMIDIIntent?, cache: StateCache,
         createdTrack: Int,
         targetTrackName: String?,
         requestedBar: Int,
@@ -1191,7 +1202,11 @@ extension TrackDispatcher {
                     base: base,
                     verifySource: verifySource
                 ) {
-                case .verified(let payload):
+                case .verified(var payload):
+                    let name = payload["region_name"] as? String
+                    let region = regions.first(where: { $0.trackIndex == createdTrack && $0.name == name })
+                    payload.merge(RecordedMIDIIntent.referenceFields(intent, project: await cache.currentProjectIdentity(),
+                                                                    cache: cache, region: region)) { _, new in new }
                     return jsonToolTextResult(payload)
                 case .failed(let payload):
                     if (complete || !sawComplete), shouldPreferRecordSequenceFailure(candidate: payload, over: bestFailure) {
@@ -1411,4 +1426,60 @@ extension TrackDispatcher {
         let message: String
     }
 
+}
+
+/// Only the writer can commit an artifact. Neither AX observations nor public parameters
+/// can be used to construct a commitment after the import.
+struct RecordedMIDIIntent: Sendable {
+    let id = "seq_" + UUID().uuidString
+    let notes: [MIDINoteEvent]
+    let digest: String
+    let artifact: Data
+    let artifactDigest: Data
+    let before: SelectedMIDIRegion.RecordingBaseline
+
+    // The Arrange result is independent of the optional note-comparison reference.
+    static func referenceFields(_ intent: Self?, project: StateCache.ProjectIdentity?, cache: StateCache,
+                                region: RegionInfo?, movedTo: AXTrackBinding.Binding? = nil) -> [String: Any] {
+        guard let intent else { return ["sequence_ref_unavailable": "pre_write_identity_or_inventory_unavailable"] }
+        guard let project else { return ["sequence_ref_unavailable": "post_write_project_identity_unread"] }
+        guard !SelectedMIDIRegion.projectChanged(intent.before.project, project) else {
+            return ["sequence_ref_unavailable": "project_changed"]
+        }
+        guard let region, let token = SelectedMIDIRegion.bindRecording(intent, cache: cache, region: region, movedTo: movedTo) else {
+            return ["sequence_ref_unavailable": "unique_physical_region_delta_unproven"]
+        }
+        return ["sequence_ref": token]
+    }
+
+    static func notes(_ events: [SMFWriter.NoteEvent], bar: Int) -> [MIDINoteEvent] {
+        events.map { event in
+            MIDINoteEvent(pitch: event.pitch, startTicks: (Int64(bar) - 1) * 1920 + Int64(event.offsetTicks),
+                          durationTicks: Int64(event.durationTicks), velocity: event.velocity, channel: event.channel + 1)
+        }
+    }
+
+    fileprivate init?(events: [SMFWriter.NoteEvent], bar: Int, data: Data, project: StateCache.ProjectIdentity?) {
+        guard let project else {
+            Log.info("MIDI recording missing pre-write project identity", subsystem: "midi")
+            return nil
+        }
+        guard let baseline = SelectedMIDIRegion.recordingBaseline(project) else { return nil }
+        self.init(events: events, bar: bar, data: data, before: baseline)
+    }
+
+    #if FAULT_TEST_SEAM
+    static func fixture(_ events: [SMFWriter.NoteEvent], before: SelectedMIDIRegion.RecordingBaseline) throws -> Self {
+        let data = try SMFWriter.generate(events: events, bar: 1, tempo: 120, timeSignature: (4, 4))
+        return Self(events: events, bar: 1, data: data, before: before)
+    }
+    #endif
+
+    private init(events: [SMFWriter.NoteEvent], bar: Int, data: Data, before: SelectedMIDIRegion.RecordingBaseline) {
+        self.before = before
+        notes = Self.notes(events, bar: bar)
+        digest = midiRegionNoteDigest(notes, ppq: 480)
+        artifact = data
+        artifactDigest = Data(SHA256.hash(data: data))
+    }
 }

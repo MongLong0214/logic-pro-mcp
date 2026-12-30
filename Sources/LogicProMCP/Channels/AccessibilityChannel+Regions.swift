@@ -27,7 +27,7 @@ extension AccessibilityChannel {
 
     static func defaultGetRegions(runtime: AXLogicProElements.Runtime = .production) -> ChannelResult {
         let inventory = AXHelpers.deadlineSearch {
-            enumerateRegionItems(runtime: runtime.stopping(when: { AXHelpers.walkStopped }))
+            enumerateRegionItems(runtime: runtime.stopping(when: { AXHelpers.walkStopped }), requiringCompleteTraversal: true)
         }
         if AXHelpers.requestDeadlineReached {
             return .error(HonestContract.encodeStateC(error: .operationTimeout,
@@ -54,7 +54,7 @@ extension AccessibilityChannel {
             // window whose every track header is visible, so the count of region items dropped for
             // being outside the window is required too — the first version of this rule checked only
             // the headers and would have called that arrangement completely read.
-            let complete = result.coversWholeArrangement
+            let complete = result.coversWholePopulation
             return encodeResult(RegionInventoryPayload(
                 regions: regions,
                 complete: complete,

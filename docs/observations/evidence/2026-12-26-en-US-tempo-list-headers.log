@@ -1,0 +1,6 @@
+panes {'listEditors': 1, 'mixer': 1, 'library': 0}
+before ["AXWindow", "T.logicx - Tracks", "tables", [[5, 4, null, ["L", "M", "Position", "Status", "Ch", "Num", "Val", "Length/Info"]]], "count labels", [["AXStaticText", "Number of Items", "4 Events"]]]
+tempo list open ["AXHelpTag", null, "tables", [], "count labels", []]
+tempo list open ["AXWindow", "T.logicx - Tempo", "tables", [[4, 1, null, ["Position", "Tempo", "SMPTE Position"]]], "count labels", [["AXStaticText", "Number of Items", "1 Event"]]]
+tempo list open ["AXWindow", "T.logicx - Tracks", "tables", [[5, 4, null, ["L", "M", "Position", "Status", "Ch", "Num", "Val", "Length/Info"]]], "count labels", [["AXStaticText", "Number of Items", "4 Events"]]]
+RESULT 1/1

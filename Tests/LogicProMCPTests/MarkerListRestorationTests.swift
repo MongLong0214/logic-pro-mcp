@@ -190,6 +190,22 @@ import Testing
         #expect(Self.body(result)["marker_list_closed"] == nil)
     }
 
+    /// #2048: create_marker opens the list, names the marker with a command of its own and reads the list again.
+    @Test func aStepLeavesTheListOfItsCallerOpenAndTheCallerClosesIt() async {
+        let screen = Screen(listOpen: false)
+        let runtime = screen.runtime
+        screen.openList(runtime)
+        let step = await AccessibilityChannel.withMarkerListRestored(runtime: runtime) { .success(#"{"success":true}"#) }
+        #expect(Self.body(step)["marker_list_closed"] == nil)
+        #expect(screen.presses == 0)
+        #expect(screen.windowCount == 2)
+        let released = Self.body(await AccessibilityChannel.releaseMarkerList(runtime: runtime))
+        let closedReported = released["marker_list_closed"] as? Bool ?? false
+        #expect(closedReported, "\(released)")
+        #expect(screen.presses == 1)
+        #expect(screen.windowCount == 1)
+    }
+
     @Test func aListThatWillNotCloseIsReportedAsStillOpen() async {
         let screen = Screen(listOpen: false)
         screen.closePressable = false

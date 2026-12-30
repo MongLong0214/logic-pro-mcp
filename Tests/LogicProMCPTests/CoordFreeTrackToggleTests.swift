@@ -981,6 +981,18 @@ struct CoordFreeTrackToggleTests {
         }
     }
 
+    @Test("setup_arm_key keeps a key that is assigned already, and an override wins")
+    func armSetupChord() {
+        let shipped = ArmKeyAssignment.chord(15, .maskControl), code = AccessibilityChannel.defaultArmKeyCode
+        let configured = AccessibilityChannel.ArmChordResolution.resolved(code: code, flags: AccessibilityChannel.defaultArmModifiers)
+        #expect(AccessibilityChannel.armChordForSetup(shipped, environment: [:]) == .resolved(code: 15, flags: .maskControl))
+        #expect(AccessibilityChannel.armChordForSetup(.unassigned, environment: [:]) == configured)
+        #expect(AccessibilityChannel.armChordForSetup(.unreadable, environment: [:]) == configured)
+        #expect(AccessibilityChannel.armChordForSetup(.chord(15, []), environment: [:]) == configured, "a bare key is never posted")
+        #expect(AccessibilityChannel.armChordForSetup(shipped, environment: [AccessibilityChannel.armKeyCodeEnvVar: "3"])
+            == .resolved(code: 3, flags: AccessibilityChannel.defaultArmModifiers))
+    }
+
     @Test("arm: Logic's key command table is read as Logic writes it")
     func armKeyAssignmentReadsLogicsTable() {
         func table(_ modifier: Int, _ flags: Int, _ key: Int) -> [String: Any] {
@@ -1344,14 +1356,11 @@ struct CoordFreeTrackToggleTests {
     /// `.partialRestore`, never a clean flip.
     @Test("#413 arm-setup verify: prior track selection cannot be restored → .partialRestore")
     func armSetupVerifySelectionRestoreFailureIsPartialRestore() throws {
-        // Track 0 is the sole selection, so the drive confirms exclusivity trivially
-        // and the arm flip + arm restore both succeed. The ONLY per-header
-        // AXSelected write in the whole flow is `restoreTrackSelection` (the drive's
-        // selection path uses the group's AXSelectedChildren) — corrupt that write
-        // so the prior selection reads back wrong and cannot be confirmed restored.
-        let f = makeToggleFixture()
+        // Track 1 was selected. The drive selects track 0, the arm flip and its return succeed, and then Logic takes no
+        // write that would select track 1 again.
+        let f = makeToggleFixture(trackCount: 2, selected: [1])
         let arm = f.arm[0]
-        let header0 = f.headers[0]
+        let header0 = f.headers[0], header1 = f.headers[1]
         let key = KeyMouseRecorder()
         key.onFlaggedKey = { code, _ in
             guard code == 14 else { return }
@@ -1362,12 +1371,12 @@ struct CoordFreeTrackToggleTests {
             appElement: f.app,
             attributeValueHandler: nil,
             setAttributeHandler: { element, attribute, value in
-                if element == header0, attribute == kAXSelectedAttribute as String {
-                    // The restore tries to re-select track 0 (true); store the
-                    // opposite so its read-back never matches the captured prior.
-                    f.builder.setAttribute(header0, kAXSelectedAttribute as String, false)
-                    return true
+                if attribute == kAXSelectedChildrenAttribute as String, let rows = value as? [AXUIElement] {
+                    guard rows == [header0] else { return false }
+                    f.builder.setAttribute(header0, kAXSelectedAttribute as String, true)
+                    f.builder.setAttribute(header1, kAXSelectedAttribute as String, false)
                 }
+                if attribute == kAXSelectedAttribute as String, element == header1 { return false }
                 f.builder.setAttribute(element, attribute, value)
                 return true
             },

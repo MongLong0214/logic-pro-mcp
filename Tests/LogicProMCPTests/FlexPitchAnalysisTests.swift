@@ -1,0 +1,463 @@
+import AppKit
+import AVFoundation
+import Foundation
+import Testing
+@testable import LogicProMCP
+
+@Suite struct FlexPitchAnalysisTests {
+    @Test func flexHeaderExcludesClosingOutput() {
+        let rows = [88, 104, 92, 96, 80]
+        #expect(FlexPitchLive.headerIndex(rows, object: 96, row: 4, headerCount: 4) == 3)
+        #expect(FlexPitchLive.headerIndex(rows, object: 96, row: 1, headerCount: 4) == nil)
+        #expect(FlexPitchLive.headerIndex(rows, object: 80, row: 5, headerCount: 4) == nil)
+        #expect(FlexPitchLive.headerIndex(rows, object: 96, row: 4, headerCount: 3) == nil)
+        #expect(FlexPitchLive.headerIndex([96, 96, 80], object: 96, row: 1, headerCount: 2) == nil)
+    }
+
+    @Test func editorBindsByTrackNameNotLaneLabel() {
+        // Measured 13.0.1: header "Track 4 “Audio 3”", editor lane "Track 1 “Audio 1”", legend "Audio 3".
+        let headers = ["Track 1 “Audio 1”", "Track 2 “Audio 2”", "Track 4 “Audio 3”"]
+        #expect(FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: ["Audio 3", "All regions selected (1)"]))
+        // Counterexamples: the edited region lies on another track, no or two legends, a twin name among headers.
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: ["Audio 1"]))
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: []))
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers, legends: ["Audio 3", "Audio 3"]))
+        #expect(!FlexPitchLive.editorBinds(header: headers[2], others: headers + ["Track 5 “Audio 3”"], legends: ["Audio 3"]))
+        #expect(!FlexPitchLive.editorBinds(header: "Track 4", others: ["Track 4"], legends: ["Track 4"]))
+    }
+
+    @Test func flexRenderUsesObservedBounceOrigin() {
+        func offset(_ origin: String?) -> Int? {
+            FlexPitchTone.renderOffset(start: 103200, origin: origin, barTicks: 3840, bpm: 120)
+        }
+        #expect(offset("2 1 1 1") == 7200)
+        #expect(offset("1 1 1 1") == 103200)
+        #expect(offset("3 1 1 1") == nil)
+        #expect(offset("2 2 1 1") == nil)
+        #expect(offset("2 ? 1 1") == nil)
+        #expect(offset(nil) == nil)
+    }
+
+    private func tone(_ hz: Double, rate: Double = 48000) -> [Float] {
+        (0..<Int(rate / 2)).map { Float(0.25 * sin(2 * Double.pi * hz * Double($0) / rate)) }
+    }
+
+    @Test func isolatedToneOnly() throws {
+        for rate in [44100.0, 48000.0] {
+            for hz in [220.0, 440, 659.255] {
+                let reading = try #require(FlexPitchTone.measure(tone(hz, rate: rate), rate: rate))
+                #expect(abs(reading.hz - hz) < 0.1)
+            }
+        }
+        let a = tone(440), b = tone(554)
+        var fixture = tone(220)
+        for harmonic in 2...6 {
+            let part = tone(220 * Double(harmonic))
+            let amplitude = Float(pow(Double(harmonic), -1.3))
+            for i in fixture.indices { fixture[i] += part[i] * amplitude }
+        }
+        let measured = try #require(FlexPitchTone.measure(fixture, rate: 48000))
+        #expect(abs(measured.hz - 220) < 0.1)
+        // Changed from the fixed-signal rule: a voice an octave above shares the
+        // period, so it reads as the one note at the lower fundamental.
+        #expect(try #require(FlexPitchTone.measure(zip(a, tone(880)).map(+), rate: 48000)).hz.distance(to: 440) < 0.5)
+        var seed: UInt32 = 1
+        let noise = a.map { _ -> Float in
+            seed = seed &* 1664525 &+ 1013904223
+            return Float(seed) / Float(UInt32.max) - 0.5
+        }
+        for bad in [noise, tone(0), a.map { $0 / 1000 }, zip(a, b).map(+), a + b,
+                    Array(a.prefix(1000)), zip(a, noise).map({ $0 + 0.3 * $1 })] {
+            #expect(FlexPitchTone.measure(bad, rate: 48000) == nil)
+        }
+    }
+
+    @Test func readsGeneralMonophonicNotesWithoutOctaveErrors() throws {
+        func sine(_ hz: Double, _ t: Double, phase: Double = 0) -> Double { sin(2 * Double.pi * hz * t + phase) }
+        func make(_ f: (Double) -> Double) -> [Float] {
+            (0..<24000).map { (i: Int) -> Float in Float(0.25 * f(Double(i) / 48000)) }
+        }
+        func partials(_ f0: Double, _ hs: [Int]) -> [Float] {
+            let raw = make { (t: Double) -> Double in
+                var sum = 0.0
+                for h in hs.map(Double.init) { sum += sine(f0 * h, t, phase: 0.3 * h) / h }
+                return sum
+            }
+            let peak: Float = raw.map(abs).max() ?? 1
+            return raw.map { (v: Float) -> Float in v / peak * 0.25 }
+        }
+        func hz(_ samples: [Float]) -> Double? { FlexPitchTone.measure(samples, rate: 48000)?.hz }
+        for pitch in [82.4, 110, 220, 440, 659.255, 880, 998] {
+            let reading = try #require(FlexPitchTone.measure(make { sine(pitch, $0) }, rate: 48000))
+            #expect(abs(reading.hz - pitch) < 0.1 && reading.minimumFit > 0.99)
+        }
+        for pitch in [110.0, 220, 440] {
+            let saw = make { (t: Double) -> Double in 2 * (pitch * t).truncatingRemainder(dividingBy: 1) - 1 }
+            let read = try #require(hz(saw))
+            #expect(abs(read - pitch) < 0.5)
+        }
+        for set in [[1, 2, 3], [1, 2]] {
+            let read = try #require(hz(partials(220, set)))
+            #expect(abs(read - 220) < 0.1)
+        }
+        // A period without energy of its own: a chord (just and tempered fifth, fourth, thirds, also of rich
+        // voices) or a note without its fundamental. Neither may be read as a low note.
+        for other in [660.0, 659.255, 586.67, 550, 554.365, 528, 466.16] {
+            #expect(hz(make { (t: Double) -> Double in 0.8 * sine(440, t) + 0.8 * sine(other, t) }) == nil)
+        }
+        #expect(hz(partials(220, [2, 3, 4, 6, 8, 9])) == nil)
+        #expect(hz(partials(220, [2, 3, 4, 5])) == nil)
+        // Vibrato of 0.3% (5 cents) is one pitch; 2% and a glide are not.
+        func swept(_ pitch: (Double) -> Double) -> [Float] {
+            var phase = 0.0
+            return make { (t: Double) -> Double in
+                phase += 2 * Double.pi * pitch(t) / 48000
+                return sin(phase)
+            }
+        }
+        #expect(hz(swept { 220 * (1 + 0.003 * sine(5.5, $0)) }) != nil)
+        #expect(hz(swept { 220 * (1 + 0.02 * sine(5.5, $0)) }) == nil)
+        #expect(hz(swept { 220 * pow(2, $0 / 6) }) == nil)
+        // A splice near the end is no other note; one in the middle, or one that takes a third, is no single note.
+        func spliced(at: Double, for length: Double) -> [Float] {
+            var seed: UInt32 = 7
+            return make { (t: Double) -> Double in
+                seed = seed &* 1664525 &+ 1013904223
+                return t >= at && t < at + length ? Double(seed) / Double(UInt32.max) * 2 - 1 : sine(246.8, t)
+            }
+        }
+        let shifted = try #require(hz(spliced(at: 0.43, for: 0.02)))
+        #expect(abs(shifted - 246.8) < 0.2)
+        #expect(hz(spliced(at: 0.24, for: 0.02)) == nil)
+        #expect(hz(spliced(at: 0.33, for: 0.17)) == nil)
+        // Clipping and pitches outside the range.
+        #expect(hz(make { (t: Double) -> Double in max(-0.3, min(0.3, 3.6 * sine(220, t))) * 4 / 3 }) == nil)
+        #expect(hz(make { sine(1100, $0) }) == nil)
+        #expect(hz(make { sine(70, $0) }) == nil)
+    }
+
+    @Test func comparesRenderedPitchSeparatelyFromDominantBin() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        func write(_ hz: Double) throws -> String {
+            let url = root.appendingPathComponent("\(hz).wav")
+            let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 48000, channels: 1))
+            let file = try AVAudioFile(forWriting: url, settings: format.settings)
+            let samples = tone(hz)
+            let buffer = try #require(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: UInt32(samples.count)))
+            buffer.frameLength = buffer.frameCapacity
+            let channels = try #require(buffer.floatChannelData)
+            channels[0].update(from: samples, count: samples.count)
+            try file.write(from: buffer)
+            return url.path
+        }
+        let before = try write(440), after = try write(493.8833)
+        let result = AudioDispatcher.handle(command: "compare_spectra", params: [
+            "before_path": .string(before), "after_path": .string(after), "comparison_mode": .string("dominant_peak")
+        ])
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        let f0 = try #require(body["isolatedTone"] as? [String: Any])
+        let delta = try #require(f0["deltaSemitones"] as? Double)
+        #expect(abs(delta - 2) < 0.01)
+        #expect(body["dominantPeakComparison"] != nil)
+        let high = try write(2000)
+        let unsupported = AudioDispatcher.handle(command: "compare_spectra", params: [
+            "before_path": .string(before), "after_path": .string(high), "comparison_mode": .string("dominant_peak")
+        ])
+        let report = try #require(sharedJSONObject(sharedToolText(unsupported)))
+        #expect(report["dominantPeakComparison"] != nil)
+        #expect(report["isolatedTone"] == nil)
+        #expect(report["isolatedToneUnread"] as? String != nil)
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    typealias Fixture = Issue884OfflineTimelineTests
+
+    @Test func exactSavedReferencesAndInverse() throws {
+        var data = try Fixture.flexed()
+        let region = try data.regionEntry("#1")
+        let before = data.flexSnapshot(region)
+        let refs = before.compactMap { $0["saved_note_ref"] as? String }
+        #expect(Set(refs).count == 3)
+        #expect(before[1]["source_frame"] as? Int == 31024)
+        let beforeSavedAnalysisComplete = try #require(before[1]["saved_analysis_complete"] as? Bool)
+        #expect(beforeSavedAnalysisComplete)
+        #expect(data.flexSnapshot(region).compactMap { $0["saved_note_ref"] as? String } == refs)
+        let original = data.bytes
+        try Fixture.apply(["field": "flex_notes", "region": "#1", "note": 2, "change": ["pitch_by": 2]], to: &data)
+        let after = data.flexSnapshot(region)
+        #expect(after[1]["pitch"] as? Double == 63.3)
+        #expect(Set(refs).isDisjoint(with: after.compactMap { $0["saved_note_ref"] as? String }))
+        try Fixture.apply(["field": "flex_notes", "region": "#1", "note": 2, "change": ["pitch_by": -2]], to: &data)
+        #expect(data.bytes == original)
+    }
+
+    @Test func damagedAnalysisCannotRetargetAnOrdinal() throws {
+        let data = try Fixture.flexed()
+        let region = try data.regionEntry("#1")
+        let notes = try Fixture.flex(data)
+        for (offset, value) in [(notes[1].at, notes[0].frame), (notes[1].at, notes[0].frame + 33),
+                                (notes[1].at + 40, Int(Float.nan.bitPattern)), (notes[1].at + 32, Int(Float.infinity.bitPattern)),
+                                (notes[2].at + 80 + 6, 0)] {
+            var bad = data
+            LogicProjectData.put32(&bad.bytes, offset, value)
+            let rows = bad.flexSnapshot(region)
+            #expect(rows.allSatisfy { $0["saved_note_ref"] == nil && $0["partial_reason"] != nil })
+            #expect(JSONSerialization.isValidJSONObject(rows))
+            let before = bad.bytes
+            #expect(throws: LogicProjectData.Failure.self) {
+                try Fixture.apply(["field": "flex_notes", "region": "#1", "note": 2, "change": ["pitch_by": 1]], to: &bad)
+            }
+            #expect(bad.bytes == before)
+        }
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func changedRegionOrReanalysisInvalidatesSavedObservation() throws {
+        let data = try Fixture.flexed()
+        let region = try data.regionEntry("#1")
+        let old = try #require(data.flexSnapshot(region).first?["saved_note_ref"] as? String)
+        var moved = data
+        try moved.moveRegion("#1", toTick: 42000)
+        #expect(try moved.flexSnapshot(moved.regionEntry("#1")).first?["saved_note_ref"] as? String != old)
+        var replaced = data
+        let other = try Fixture.flex(data)[2]
+        LogicProjectData.put32(&replaced.bytes, other.at + 40, Fixture.bits(64.1))
+        #expect(replaced.flexSnapshot(region).first?["saved_note_ref"] as? String != old)
+        var fraction = data
+        fraction.bytes[other.at + 10] ^= 1
+        #expect(fraction.flexState() != data.flexState())
+    }
+
+    @Test func cancelledEditLeavesOriginalAlone() async throws {
+        let original = try Fixture.flexed()
+        let task = Task {
+            var copy = original
+            withUnsafeCurrentTask { $0?.cancel() }
+            do {
+                try Fixture.apply(["field": "flex_notes", "region": "#1", "note": 2, "change": ["pitch_by": 2]], to: &copy)
+                return false
+            } catch { return copy.bytes == original.bytes }
+        }
+        #expect(await task.value)
+    }
+
+    @Test func unrelatedEditCannotPassScalarReadback() throws {
+        let data = try Fixture.flexed()
+        let notes = try Fixture.flex(data)
+        var other = data
+        try Fixture.apply(["field": "flex_notes", "region": "#1", "note": 3, "change": ["pitch_by": 1]], to: &other)
+        #expect(throws: LogicProjectData.Failure.self) {
+            try data.checkFlexReadback(other, region: data.regionEntry("#1"), before: notes,
+                                       chosen: [notes[1]], changes: [.pitchBy(1)])
+        }
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func resaveLosingEndTimingCannotVerifyAnEdit() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let original = try Fixture.flexed()
+        let source = try Base.makeProject(in: dir, bytes: original.bytes)
+        let target = dir.appendingPathComponent("Shift.logicx")
+        let anchor = try Fixture.flex(original)[2].at + LogicProjectData.FlexLayout.block
+        let logic = Base.FakeLogic()
+        logic.resave = { bytes in
+            var changed = bytes
+            changed[anchor + 10] ^= 1
+            return changed
+        }
+        let request = try OfflineProjectEditor.parse([
+            "source": source.path, "destination": target.path,
+            "edits": [["field": "flex_notes", "region": "#1", "note": 2, "change": ["pitch_by": 2]]]
+        ])
+        let result = await OfflineProjectEditor.run(request, session: logic.session())
+        #expect(!result.success)
+        let editWriteAttempted = try #require(result.json["write_attempted"] as? Bool)
+        #expect(editWriteAttempted)
+        let editVerified = try #require(result.json["verified"] as? Bool)
+        #expect(!editVerified)
+        #expect(logic.log == ["open", "save", "close"])
+        #expect(try OfflineProjectEditor.load(source).bytes == original.bytes)
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func unreachableInverseAndEmptyAnalysis() throws {
+        var d = try Fixture.flexed()
+        let original = d.bytes
+        #expect(throws: LogicProjectData.Failure.self) {
+            try Fixture.apply(["field":"flex_notes", "region":"#1", "note":3, "change":["pitch_by":63.75]], to: &d)
+        }
+        #expect(d.bytes == original)
+        for note in try Fixture.flex(d) {
+            LogicProjectData.put32(&d.bytes, note.at + 40, Int(Float.nan.bitPattern))
+        }
+        let rows = try #require(OfflineProjectEditor.snapshot(d)["regions"] as? [[String: Any]])
+        #expect(rows[0]["flex_analysis_status"] as? String == "partial")
+        #expect(rows[0]["flex_partial_reason"] as? String == "no_readable_saved_notes")
+    }
+
+    @Test func unsupportedReferencesNeverBecomeBulkEdits() throws {
+        for key in ["saved_note_ref", "note_ref", "region_ref", "unknown_ref"] {
+            let edit: [String: Any] = ["field":"flex_notes", "region":"#1", key:"stale", "change":["pitch_by":2]]
+            #expect(throws: LogicProjectData.Failure.self) {
+                _ = try OfflineProjectEditor.parse(["source":"/tmp/no-source.logicx", "destination":"/tmp/copy.logicx", "edits":[edit]])
+            }
+        }
+    }
+
+    @Test func renderProofRequiresBothAbsolutePitches() {
+        #expect(FlexPitchProof.matches(440, 493.8833, pitch: 69, delta: 2))
+        #expect(!FlexPitchProof.matches(440, 440, pitch: 69, delta: 2))
+        #expect(!FlexPitchProof.matches(880, 987.7666, pitch: 69, delta: 2))
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func wrongRegionLengthIsPartial() throws {
+        let fixture = try Fixture.flexed()
+        let region = try fixture.regionEntry("#1")
+        var d = fixture
+        let snapshotSavedAnalysisComplete = try #require(d.flexSnapshot(region).first?["saved_analysis_complete"] as? Bool)
+        #expect(snapshotSavedAnalysisComplete)
+        let anchor = try Fixture.flex(d)[2].at + 80
+        LogicProjectData.put32(&d.bytes, anchor, 882000)
+        let row = try #require(d.flexSnapshot(region).first)
+        #expect(row["partial_reason"] as? String == "flex_end_outside_region")
+        #expect(row["saved_note_ref"] == nil)
+    }
+
+    @Test func ordinalAndUnsupportedSelectorsAreRefused() throws {
+        let edit: [String: Any] = ["field":"flex_notes", "region":"#1", "note":2, "change":["pitch_by":1]]
+        #expect(throws: LogicProjectData.Failure.self) {
+            _ = try OfflineProjectEditor.parse(["confirmed":true, "source":"/tmp/test.logicx", "destination":"/tmp/result.logicx", "edits":[edit]])
+        }
+        #expect(throws: LogicProjectData.Failure.self) {
+            _ = try TimelineEdit.parse(field:"flex_notes", ["region":"#1", "saved_note_ref":"old", "change":["pitch_by":1]])
+        }
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func cancellationAfterWriteClosesAndKeepsCopy() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let original = try Fixture.flexed()
+        let source = try Base.makeProject(in: dir, bytes: original.bytes)
+        let target = dir.appendingPathComponent("Interrupted.logicx")
+        let request = try OfflineProjectEditor.parse([
+            "source": source.path, "destination": target.path,
+            "edits": [["field":"flex_notes", "region":"#1", "note":2, "change":["pitch_by":2]]]
+        ])
+        let logic = Base.FakeLogic()
+        let task = Task {
+            var session = logic.session()
+            let open = session.open
+            session.open = { path in
+                let opened = await open(path)
+                withUnsafeCurrentTask { $0?.cancel() }
+                return opened
+            }
+            let result = await OfflineProjectEditor.run(request, session: session)
+            return !result.success && result.json["error"] as? String == "timeout" &&
+                (result.json["copy_retained"] as? Bool ?? false) && result.json["path"] as? String == target.path
+        }
+        #expect(await task.value)
+        #expect(logic.log == ["open", "close"])
+        #expect(try OfflineProjectEditor.load(target).bytes != original.bytes)
+        #expect(try OfflineProjectEditor.load(source).bytes == original.bytes)
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func savedTargetNeedsNoEditorAndCannotFollowReplacement() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let original = try Fixture.flexed()
+        let source = try Base.makeProject(in: dir, bytes: original.bytes)
+        let target = dir.appendingPathComponent("Saved.logicx")
+        let params: [String: Any] = [
+            "confirmed": true, "source": source.path, "destination": target.path,
+            "edits": [["field":"flex_notes", "region":"#1", "note":2, "change":["pitch_by":2]]]
+        ]
+        let reading = OfflineProjectEditor.read(path: source.path)
+        #expect(reading.success)
+        let request = try OfflineProjectEditor.parse(params)
+        let logic = Base.FakeLogic()
+        var session = logic.session()
+        session.watchOpen = {
+            let watch = OfflineProjectEditor.Session.OpenWatch(logic: .current, keyboardOwner: { nil })
+            return { watch?.finish() }
+        }
+        let result = await OfflineProjectEditor.run(request, session: session)
+        #expect(result.json["front_taken_ms"] is NSNull)
+        #expect(logic.log == ["open", "save", "close", "open", "save", "close"])
+        #expect(result.success)
+        let saved = try #require(result.json["saved_values_verified"] as? Bool)
+        #expect(saved)
+        #expect(result.json["flex_render_unread"] != nil)
+        let replacement = try OfflineProjectEditor.load(target)
+        try Data(replacement.bytes).write(to: OfflineProjectEditor.projectDataURL(source), options: .atomic)
+        #expect(throws: LogicProjectData.Failure.self) {
+            _ = try OfflineProjectEditor.parse(params)
+        }
+        let other = dir.appendingPathComponent("Stale.logicx")
+        let pending = OfflineProjectEditor.Request(source: source.path, destination: other.path, owned: false,
+                        operations: request.operations, flexSource: request.flexSource)
+        let stopped = await OfflineProjectEditor.run(pending, session: logic.session())
+        #expect(!stopped.success)
+        #expect(!FileManager.default.fileExists(atPath: other.path))
+    }
+}
+
+extension FlexPitchAnalysisTests {
+    @Test func missingAudioRegionCannotAuthorizeNotes() throws {
+        var data = try Fixture.flexed()
+        let r = try data.regionEntry("#1")
+        LogicProjectData.put32(&data.bytes, r.entryHead + LogicProjectData.Audio.entryOrdinalAt, 12345)
+        let notes = try Fixture.flex(data)
+        #expect(data.flexAnalysisIssue(r, notes: notes) == "missing_audio_region")
+        let before = data.bytes
+        #expect(throws: LogicProjectData.Failure.self) {
+            try Fixture.apply(["field":"flex_notes","region":"#1","note":1,"change":["pitch_by":1]], to: &data)
+        }
+        #expect(data.bytes == before)
+    }
+
+    @Test func splitThenShiftNewOrdinal() async throws {
+        typealias Base = Issue1906OfflineEditorTests
+        typealias Audio = Issue1906OfflineRegionsTests
+        let (dir, scratch) = try Base.tempDir()
+        defer { scratch.remove() }
+        let data = try Fixture.installing([(Fixture.one, 57), (Fixture.two, 61), (Fixture.three, 64),
+                                           (Fixture.end, 0)], in: LogicProjectData(bytes: Audio.audioProjectBytes()))
+        let source = try Base.makeProject(in: dir, bytes: data.bytes)
+        let media = source.appendingPathComponent("Media/Audio Files")
+        try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true)
+        var wav = Audio.wav(frames: 88200)
+        for i in 0..<88200 {
+            let word = Int16(8000 * sin(2 * Double.pi * 329.63 * Double(i) / 44100))
+            wav[44 + 2*i] = UInt8(truncatingIfNeeded: word)
+            wav[45 + 2*i] = UInt8(truncatingIfNeeded: word >> 8)
+        }
+        try Data(wav).write(to: media.appendingPathComponent("tone.wav"))
+        let dst = dir.appendingPathComponent("Split.logicx")
+        let edits = [Fixture.timing("flex_split", 3, ["tick":41500]),
+                     Fixture.timing("flex_notes", 4, ["change":["pitch_by":2]])]
+        _ = OfflineProjectEditor.read(path: source.path)
+        let req = try OfflineProjectEditor.parse(["confirmed":true, "source":source.path, "destination":dst.path, "edits":edits])
+        let result = await OfflineProjectEditor.run(req, session: Base.FakeLogic().session())
+        #expect(result.success, "\(result.json)")
+        let notes = try Fixture.flex(OfflineProjectEditor.load(dst))
+        #expect(notes.count == 4)
+        #expect(notes.last?.shift == 2)
+    }
+}

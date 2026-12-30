@@ -575,6 +575,18 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(!axOps.isEmpty, "rename's legacy index path must stay open")
 }
 
+/// 13.0.1, 12-29: a cleanup plan read right after its own renames asked for the same renames again.
+@Test(arguments: [true, false]) func aVerifiedRenameByIndexNamesTheCachedTrack(verified: Bool) async throws {
+    let router = ChannelRouter(), cache = StateCache()
+    let answer = verified ? HonestContract.encodeStateA(extras: ["observed": "New Name"])
+        : HonestContract.encodeStateB(reason: .readbackUnavailable, extras: [:])
+    await router.register(MockChannel(id: .accessibility, successEnvelope: answer))
+    await cache.updateTracks([TrackState(id: 0, name: "Drums", type: .audio), TrackState(id: 1, name: "Bass", type: .audio)])
+    _ = await TrackDispatcher.handle(command: "rename", params: ["index": .int(1), "name": .string("New Name")],
+                                     router: router, cache: cache, liveTrackNames: liveHeaders([0: "Drums", 1: "Bass"]))
+    #expect(await cache.getTracks().map(\.name) == ["Drums", verified ? "New Name" : "Bass"])
+}
+
 @Test func testSeedOpRejectsExpectedNameCombinedWithTargetRef() async throws {
     // Documented choice: `expected_name` + `target_ref` is rejected outright
     // rather than cross-checked. The ref path already carries its own live

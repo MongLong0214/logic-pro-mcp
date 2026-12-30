@@ -105,6 +105,10 @@ struct MixerDispatcher: OperationTraceDispatching {
         liveTrackNames: (@Sendable () -> [Int: String]?)? = nil,
         verifiedGate: VerifiedOpGate = .shared
     ) async -> CallTool.Result {
+        if ["set_output_verified", "set_send_output_verified", "set_input_bus_verified", "set_side_chain_verified"].contains(command),
+           let receipt = params["inverse_id"], receipt.stringValue?.isEmpty != false {
+            return toolInvalidParamsResult("inverse_id must be a nonempty string")
+        }
         // Refuse before target resolution or Aux journal replay, even alongside a valid level_db.
         if levelExamples[command] != nil,
            let key = ["value", "volume", "level"].first(where: { params[$0] != nil }) {
@@ -128,7 +132,9 @@ struct MixerDispatcher: OperationTraceDispatching {
             }
         }
         if command == "ensure_aux_bus_verified" || command == "remove_aux_bus_verified" {
-            return await auxRequest(command, params, sagaJournal, projectEpoch: await targetRegistry?.currentProjectEpoch ?? 0, dispatch)
+            let lifetime = await targetRegistry?.projectLifetime
+            return await auxRequest(command, params, sagaJournal, projectEpoch: lifetime?.epoch ?? 0,
+                                    epochReason: lifetime?.reason, dispatch)
         }
         let result = await dispatch()
         return command == "set_send_output_verified" ? withSendStaleGuidance(result) : result
@@ -136,7 +142,8 @@ struct MixerDispatcher: OperationTraceDispatching {
 
     // Replay precedes target resolution: the write itself may have invalidated the original mix_ ref.
     static func auxRequest(_ command: String, _ params: [String: Value], _ journal: SagaJournal?,
-                           projectEpoch: UInt64 = 0, _ dispatch: () async -> CallTool.Result) async -> CallTool.Result {
+                           projectEpoch: UInt64 = 0, epochReason: String? = nil,
+                           _ dispatch: () async -> CallTool.Result) async -> CallTool.Result {
         let session = await journal?.auxSession(for: projectEpoch)
         if journal != nil && session == nil {
             return toolStateCResult(.staleSnapshot, hint: "The project changed. Preview again.", extras: ["write_attempted": false])
@@ -171,7 +178,8 @@ struct MixerDispatcher: OperationTraceDispatching {
         if removing, case .completed(let creation)? = await journal.record(for: receipt),
            let original = creation.auxReceipt, original.session != session {
             return toolStateCResult(.staleSnapshot, hint: "This receipt belongs to an earlier project.",
-                                    extras: ["write_attempted": false])
+                                    extras: ["write_attempted": false, "project_epoch": projectEpoch,
+                                             "project_epoch_reason": epochReason ?? "unavailable"])
         }
         guard let data = try? encoder.encode(params) else { return toolInvalidParamsResult("Invalid Aux request.") }
         let plan = SagaPlan(steps: [], idempotencyKey: key, canonicalPlanID: command,
@@ -276,11 +284,18 @@ struct MixerDispatcher: OperationTraceDispatching {
                 guard let physical = resolved.binding?.physicalMixerStrip, let reference = resolved.reference else {
                     return TargetRefResolver.staleTargetReferenceResult(params["target_ref"]?.stringValue, operation: operation)
                 }
+                let pair: AccessibilityChannel.HeldSelectionAssociation.Pair?
+                if let targetRegistry {
+                    pair = await cache.retainedMixerAssociation(reference: reference, source: physical,
+                        snapshot: await targetRegistry.currentSnapshot)
+                } else { pair = nil }
                 let traceID = await startTraceIfEnabled(command: command)
                 let result = await withWriteBoundaryArmed(traceID) {
                     await AXMixerStripBinding.$current.withValue(physical) {
-                        await routedTextResult(router, operation: operation, params: ["ordinal": String(ordinal),
-                            "level_db": desired, "expected_current": expected])
+                        await AXMixerStripBinding.$outputAssociation.withValue(pair) {
+                            await routedTextResult(router, operation: operation, params: ["ordinal": String(ordinal),
+                                "level_db": desired, "expected_current": expected])
+                        }
                     }
                 }
                 return await finalizeTrace(TargetRefResolver.addEvidence(reference,
@@ -379,7 +394,8 @@ struct MixerDispatcher: OperationTraceDispatching {
             }
         case "set_send_output_verified":
             let operation = "mixer.set_send_output_verified"
-            let allowed = ["target_ref", "project_ref", "ordinal", "destination", "expected_current", "replace_existing", "allow_create_aux"]
+            let inverse = params["inverse_id"].map { ["inverse_id": $0.stringValue ?? ""] } ?? [:]
+            let allowed = ["inverse_id", "target_ref", "project_ref", "ordinal", "destination", "expected_current", "replace_existing", "allow_create_aux"]
             func isOutputSink(_ assignment: OutputAssignment) -> Bool {
                 switch assignment { case .stereoOutput, .physical, .bus: true; default: false }
             }
@@ -529,6 +545,7 @@ struct MixerDispatcher: OperationTraceDispatching {
                                 "destination": removing ? "no_send" : destination?.token ?? "",
                                 "expected_current": creating ? "no_send" : expected?.token ?? "",
                                 "replace_existing": creating ? "false" : "true"]
+                                .merging(inverse) { first, _ in first }
                                 .merging(createAux ? ["allow_create_aux": "true"] : [:]) { first, _ in first })
                         }
                     }
@@ -538,7 +555,8 @@ struct MixerDispatcher: OperationTraceDispatching {
             }
         case "set_input_bus_verified":
             let operation = "mixer.set_input_bus_verified"
-            let allowed = ["target_ref", "project_ref", "destination", "expected_current", "replace_existing"]
+            let inverse = params["inverse_id"].map { ["inverse_id": $0.stringValue ?? ""] } ?? [:]
+            let allowed = ["inverse_id", "target_ref", "project_ref", "destination", "expected_current", "replace_existing"]
             guard params.keys.allSatisfy({ allowed.contains($0) }),
                   params["target_ref"]?.stringValue?.isEmpty == false,
                   case .value(true) = strictBoolParam(params, "replace_existing"),
@@ -569,7 +587,7 @@ struct MixerDispatcher: OperationTraceDispatching {
                         await AXMixerStripBinding.$outputAssociation.withValue(pair) {
                             await routedTextResult(router, operation: operation, params: [
                                 "destination": OutputAssignment.bus(destination).token,
-                                "expected_current": OutputAssignment.bus(expected).token, "replace_existing": "true"])
+                                "expected_current": OutputAssignment.bus(expected).token, "replace_existing": "true"].merging(inverse) { first, _ in first })
                         }
                     }
                 }
@@ -792,6 +810,7 @@ struct MixerDispatcher: OperationTraceDispatching {
                 }
                 routedParams["expected_current"] = expected.token
             }
+            if let id = params["inverse_id"] { routedParams["inverse_id"] = id.stringValue ?? "" }
             routedParams["index"] = String(index)
             let outputAssociation: AccessibilityChannel.HeldSelectionAssociation.Pair?
             if let trackAssociation {
@@ -1074,6 +1093,11 @@ struct MixerDispatcher: OperationTraceDispatching {
             }
             var asked = ["slot": String(slot), "plugin_name": pluginName]
             if writing {
+                if let ref = target.reference { asked["target_ref"] = ref.rawValue }
+                if let id = params["inverse_id"] {
+                    guard let token = id.stringValue, !token.isEmpty else { return toolInvalidParamsResult("Invalid inverse_id") }
+                    asked["inverse_id"] = token
+                }
                 for field in ["source", "expected_current"] {
                     guard let raw = params[field] else {
                         if field == "source" { return toolInvalidParamsResult("set_side_chain_verified requires 'source': \(SideChainSource.shape)") }

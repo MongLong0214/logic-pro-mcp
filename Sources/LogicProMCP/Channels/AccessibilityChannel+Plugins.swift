@@ -37,6 +37,16 @@ extension AccessibilityChannel {
     /// description. A plug-in not listed here is read back under its full name.
     static let slotDisplayNames: [String: [String]] = [
         "Pitch Correction": ["PitchCor"],
+        // Measured in the insert slot of a stereo strip, one stock effect after the other (13.0.1 en, 2026-12-29).
+        "Linear Phase EQ": ["Linear EQ"], "Single Band EQ": ["Single EQ"], "Adaptive Limiter": ["AdLimit"],
+        "Multipressor": ["Multipr"], "Delay Designer": ["Delay D"], "Microphaser": ["McrPhas"], "Modulation Delay": ["ModDel"],
+        "Ringshifter": ["Ringshift"], "Rotor Cabinet": ["Rotor"], "Scanner Vibrato": ["ScanVib"], "Clip Distortion": ["ClipDist"],
+        "EVOC 20 Filterbank": ["EVOC FB"], "Spectral Gate": ["SpecGate"], "Direction Mixer": ["DirMix"],
+        "Stereo Spread": ["Spread"], "Pitch Shifter": ["PShft"], "Vocal Transformer": ["VocalTrf"],
+        "Distortion II": ["Dist II"], "Phase Distortion": ["PhaseDist"], "Test Oscillator": ["TestOsc"], "Beat Breaker": ["Beat Break"],
+        "Correlation Meter": ["Correlatio"], "Level Meter": ["Level Mtr"], "Loudness Meter": ["Loudness"],
+        "Amp Designer": ["Amp"], "Bass Amp Designer": ["Bass Amp"],
+        "Vintage Console EQ": ["Cnsl EQ"], "Vintage Graphic EQ": ["Graph EQ"], "Vintage Tube EQ": ["Tube EQ"],
         // #1417 — measured on Logic 13.0 (ko-KR): a Sample Delay slot reads back "SmpleDly".
         "Sample Delay": ["SmpleDly"],
         // #1430: measured in the insert slots on a mono-to-stereo track.
@@ -62,6 +72,14 @@ extension AccessibilityChannel {
             aliases: [entry.displayName] + (slotDisplayNames[entry.displayName] ?? []),
             menuPaths: insertPaths(bases)
         )
+    }
+
+    // The insert itself can occupy Logic through the ordinary two-second
+    // grace. Reserve bounded time for the chain census before admitting the
+    // leaf. The choice still uses the original admission deadline.
+    static func admitPluginInsertChoice() -> Bool {
+        OperationTraceContext.current?.reserveMenuCleanup?()
+        return OperationTraceContext.admitMenuChoice()
     }
 
     static func defaultInsertPlugin(
@@ -196,8 +214,8 @@ extension AccessibilityChannel {
             if case .unmeasured(let build) = host {
                 return .error(HonestContract.encodeStateC(
                     error: .elementNotFound,
-                    hint: "refusing insert_plugin: the next slot is Logic 13's trailing row, measured only on "
-                        + "build \(trailingRowMeasuredBuild); this Logic is build \(build), where it is unmeasured.",
+                    hint: "The trailing insert row is unmeasured on build \(build). A press could replace "
+                        + "an existing insert. Run Scripts/livekit/measure_trailing_row.py on a disposable fixture.",
                     extras: ["track": track, "slot": requestedSlot ?? NSNull(),
                              "trailing_row_unmeasured_build": build, "write_attempted": false]
                 ))
@@ -270,12 +288,14 @@ extension AccessibilityChannel {
                   census.unreadableChildren == 0, census.strips.indices.contains(position) else { return nil }
             return census.strips
         }
-        let population = PluginDrawing.read(mixer, runtime: runtime)
+        func populationDiffers(_ why: String) { Log.info("Insert population differs: \(why)", subsystem: "ax") }
+        let population = PluginDrawing.read(mixer, runtime: runtime, onRefusal: populationDiffers)
         func samePopulation(_ current: [AXUIElement]) -> Bool {
             guard let population else { return current.elementsEqual(strips, by: { CFEqual($0, $1) }) }
             guard CFEqual(population.window, window),
                   population.drawing.elements.elementsEqual(strips, by: { CFEqual($0, $1) }),
-                  let next = population.after(position: position, slot: slotIndex, runtime: runtime),
+                  let next = population.after(position: position, slot: slotIndex, runtime: runtime,
+                                              onRefusal: populationDiffers),
                   next.drawing.elements.elementsEqual(current, by: { CFEqual($0, $1) }),
                   let name = next.chains[position][slotIndex]?.name else { return false }
             return spec.matches(name)
@@ -338,6 +358,10 @@ extension AccessibilityChannel {
                 extras: ["track": track, "expected_input_bus": expectedBus, "write_attempted": false]
             ))
         }
+        guard findAudioPluginRootMenu(in: app, runtime: runtime.ax) == nil else {
+            return .error(HonestContract.encodeStateC(error: .unsupportedState,
+                hint: "A plug-in menu is already open.", extras: ["write_attempted": false]))
+        }
         guard let fresh = currentSlot(), fresh.isEmpty, CFEqual(fresh.element, targetSlot.element),
               ownsMixer(), pluginOperationIsCurrent() else {
             var details: [String: Any] = ["track": track, "slot": slotIndex, "write_attempted": false]
@@ -348,9 +372,9 @@ extension AccessibilityChannel {
             ))
         }
         _ = AXHelpers.performAction(targetSlot.element, kAXPressAction, runtime: runtime.ax)
-        guard ownsMixer(), pluginOperationIsCurrent() else {
+        guard ownsMixer() else {
             return .error(HonestContract.encodeStateC(
-                error: .elementNotFound, hint: "Lost the Mixer document or operation before plug-in selection",
+                error: .elementNotFound, hint: "Lost the Mixer document before plug-in selection",
                 extras: ["track": track, "slot": slotIndex, "write_attempted": false]
             ))
         }
@@ -364,18 +388,28 @@ extension AccessibilityChannel {
             }
             return pluginOperationIsCurrent()
         }
+        var acquired: AXUIElement?
         let selection: MenuSelectionOutcome
-        if !maySelect() {
-            selection = .noPathWalked([])
-        } else if let selectPlugin {
-            selection = await selectPlugin(spec, app, configuration, runtime.ax)
+        if let selectPlugin {
+            selection = maySelect() && admitPluginInsertChoice()
+                ? await selectPlugin(spec, app, configuration, runtime.ax) : .noPathWalked([])
         } else {
             selection = await selectLivePluginFromOpenMenu(
                 spec: spec, app: app, configuration: configuration, runtime: runtime.ax,
-                beforeSelection: maySelect)
+                acquired: { acquired = $0 }, beforeSelection: maySelect)
         }
         if selection.succeeded { selectionPressed = true }
         guard selection.succeeded else {
+            if !OperationTraceContext.canPrepareMenu {
+                // A global popup sweep could dismiss a replacement opened by the user.
+                if let acquired, ownsMixer(), let live = findAudioPluginRootMenu(in: app, runtime: runtime.ax),
+                   CFEqual(live, acquired) {
+                    _ = AXHelpers.performAction(acquired, kAXCancelAction, runtime: runtime.ax)
+                }
+                return .error(HonestContract.encodeStateC(error: OperationTraceContext.menuChoiceError,
+                    hint: "Stopped before selecting the plug-in.",
+                    extras: ["track": track, "slot": slotIndex, "write_attempted": false]))
+            }
             // #1016 — the slot press opened a menu, and this refusal leaves it on screen unless it
             // is closed here. A blind Escape said nothing about whether it worked, and an open Logic
             // popup menu stops Logic answering AppleEvents, so the next call failed for a reason
@@ -582,6 +616,9 @@ extension AccessibilityChannel {
         let names: [String]
         let drawing: AuxBus.Drawing
         let chains: [[Int: Insert]]
+        /// Strips outside the view with a slot that Logic has not filled: it does so when it first draws the strip, and
+        /// empties it again when it draws the strips anew (LB-204). They count by their name and place only.
+        let undrawn: Set<Int>
 
         static func read(_ mixer: AXUIElement, runtime: AXLogicProElements.Runtime,
                          onRefusal: ((String) -> Void)? = nil) -> Self? {
@@ -601,10 +638,21 @@ extension AccessibilityChannel {
                 else { return fail("names[\(i)]_unreadable") }
                 names.append(name)
             }
-            guard let drawing = AccessibilityChannel.auxDrawing(runtime: runtime.ax, onRefusal: onRefusal, strips: elements)
+            let view = AXLogicProElements.elementFrame(mixer, runtime: runtime.ax)
+            func isUndrawn(_ strip: AXUIElement, _ route: AuxBus.Strip) -> Bool {
+                if AuxPeers.placeholder(route) { return true }
+                guard let view, let frame = AXLogicProElements.elementFrame(strip, runtime: runtime.ax),
+                      frame.minX < view.minX || frame.maxX > view.maxX else { return false }
+                if case .destination(let label) = route.output, isGenericOutputCaption(label) { return true }
+                return route.input == .unreadable || route.output == .unreadable
+            }
+            guard let drawing = AccessibilityChannel.auxDrawing(runtime: runtime.ax, isUndrawn: isUndrawn,
+                                                                onRefusal: onRefusal, strips: elements)
             else { return nil }
             var chains: [[Int: Insert]] = []
+            let undrawn = Set(drawing.elements.indices.filter { isUndrawn(drawing.elements[$0], drawing.routes[$0]) })
             for (i, strip) in drawing.elements.enumerated() {
+                if undrawn.contains(i) { chains.append([:]); continue }
                 guard let slots = AccessibilityChannel.verifiedInsertSlots(in: strip, runtime: runtime.ax)
                 else { return fail("chains[\(i)]_unreadable") }
                 var chain: [Int: Insert] = [:]
@@ -621,24 +669,26 @@ extension AccessibilityChannel {
             else { return fail("window.mixer") }
             guard AccessibilityChannel.document(of: window, runtime: runtime) == project else { return fail("project") }
             return Self(window: window, mixer: mixer, project: project, headers: headers, names: names,
-                        drawing: drawing, chains: chains)
+                        drawing: drawing, chains: chains, undrawn: undrawn)
         }
 
         /// The caller separately verifies the exact requested name or empty row.
         func after(position: Int, slot: Int, removing: Bool = false, runtime: AXLogicProElements.Runtime,
                    onRefusal: ((String) -> Void)? = nil) -> Self? {
             func fail(_ why: String) -> Self? { onRefusal?(why); return nil }
-            guard chains.indices.contains(position) else { return fail("position") }
+            guard chains.indices.contains(position), !undrawn.contains(position) else { return fail("position") }
             guard let next = Self.read(mixer, runtime: runtime, onRefusal: onRefusal) else { return nil }
             guard CFEqual(next.window, window) else { return fail("window") }
             guard project.utf8.elementsEqual(next.project.utf8) else { return fail("project") }
             guard next.headers.elementsEqual(headers, by: { CFEqual($0, $1) }) else { return fail("headers") }
             guard next.names.elementsEqual(names, by: { $0.utf8.elementsEqual($1.utf8) }) else { return fail("names") }
             guard next.drawing.routes.count == drawing.routes.count else { return fail("routes.count") }
+            guard !next.undrawn.contains(position) else { return fail("routes[\(position)].undrawn") }
+            let unknown = undrawn.union(next.undrawn)
             for (i, route) in drawing.routes.enumerated() {
                 let after = next.drawing.routes[i]
                 guard route.name?.utf8.elementsEqual((after.name ?? "").utf8) == true else { return fail("routes[\(i)].name") }
-                if route != after { return fail("routes[\(i)]." + (route.changes(to: after).first ?? "content")) }
+                if route != after, !unknown.contains(i) { return fail("routes[\(i)]." + (route.changes(to: after).first ?? "content")) }
             }
             guard next.drawing.follows(drawing) else { return fail("elements_moved") }
             var expected = chains
@@ -649,7 +699,7 @@ extension AccessibilityChannel {
                 else { return fail("chains[\(position)][\(slot)]") }
                 expected[position][slot] = mounted
             }
-            for i in expected.indices where expected[i] != next.chains[i] { return fail("chains[\(i)]") }
+            for i in expected.indices where !unknown.contains(i) && expected[i] != next.chains[i] { return fail("chains[\(i)]") }
             return next
         }
     }
@@ -732,21 +782,55 @@ extension AccessibilityChannel {
         return strips.map { AXPluginInstanceIdentity.nameForComparison($0, runtime: runtime.ax) } == names
     }
 
-    /// The build the trailing row was measured on (Logic Pro 13.0, ko). It is a measured fact, not
-    /// the declaration: a Logic update re-measures it and moves this constant.
-    static let trailingRowMeasuredBuild = "7801"
+    /// An append into the clipped row could replace an occupied insert. The original
+    /// live measurement stays pinned even when the locale reference build advances.
+    struct TrailingRowReceipt: Decodable {
+        let version, build, measurement, measuredAt: String
+        struct Slot: Decodable, Equatable {
+            let name: String
+            let x, y, width, height: Double
+            let bypassValue: Bool
+        }
+        let before, after: [Slot]
+
+        /// The rows as before with one more under them. A strip that grows by a row can move them all up together.
+        private var appended: Bool {
+            guard after.count == before.count + 1, let first = before.first, let moved = after.first else { return false }
+            let shift = first.y - moved.y
+            return zip(before, after).allSatisfy { old, new in
+                (old.name, old.x, old.width, old.height, old.bypassValue) == (new.name, new.x, new.width, new.height, new.bypassValue)
+                    && old.y - new.y == shift
+            }
+        }
+
+        static var url: URL {
+            FileManager.default.homeDirectoryForCurrentUser
+                .appendingPathComponent("Library/Application Support/LogicProMCP/trailing-row.json")
+        }
+
+        func covers(version: String, build: String, now: Date = Date()) -> Bool {
+            guard self.version == version, self.build == build, !build.isEmpty, build != "unknown",
+                  measurement == "trailing-row-append", !before.isEmpty,
+                  before.allSatisfy({ !$0.name.isEmpty && $0.name != "ChromaVerb" }),
+                  appended, after.last?.name == "ChromaVerb",
+                  zip(after, after.dropFirst()).allSatisfy({ $0.0.y < $0.1.y }),
+                  let date = ISO8601DateFormatter().date(from: measuredAt) else { return false }
+            return date <= now
+        }
+    }
 
     enum TrailingRowHost: Equatable { case measured, unmeasured(String), older }
 
-    /// `measured`: the build the row was measured on. `unmeasured`: another Logic 13 build, where the
-    /// write is refused visibly. `older` (or unreadable): older Logic's short button mounted into a
-    /// different slot, so the ordinary path.
     static func trailingRowHost(_ runtime: AXLogicProElements.Runtime) -> TrailingRowHost? {
         guard let pid = runtime.logicProPID(), let host = runtime.observeHost(pid),
-              let version = host.logicVersion, let build = host.logicBuild,
-              let major = version.split(separator: ".").first.flatMap({ Int($0) }) else { return nil }
-        if major < 13 { return .older }
-        return version == "13.0" && build == trailingRowMeasuredBuild ? .measured : .unmeasured(build)
+              let version = host.logicVersion, LogicProSupport.major(version) != nil else { return nil }
+        guard LogicProSupport.usesLogic13Behavior(version) else { return .older }
+        let build = host.logicBuild ?? "unknown"
+        if [("13.0", "7801"), ("13.0.1", "7801.111.1")].contains(where: { $0 == (version, build) }) { return .measured }
+        if let data = try? Data(contentsOf: TrailingRowReceipt.url),
+           let receipt = try? JSONDecoder().decode(TrailingRowReceipt.self, from: data),
+           receipt.covers(version: version, build: build) { return .measured }
+        return .unmeasured(build)
     }
 
     /// The configuration actually pressed, or "" when nothing was.
@@ -829,11 +913,13 @@ extension AccessibilityChannel {
         app: AXUIElement,
         configuration: String?,
         runtime: AXHelpers.Runtime,
+        acquired: (AXUIElement) -> Void,
         beforeSelection: () -> Bool
     ) async -> MenuSelectionOutcome {
         guard let rootMenu = await pollMenu({ findAudioPluginRootMenu(in: app, runtime: runtime) }) else {
             return .rootMenuNotFound
         }
+        acquired(rootMenu)
         var attempts: [MenuPathOutcome] = []
         for path in spec.menuPaths {
             let outcome = await pressMenuPath(
@@ -922,20 +1008,8 @@ extension AccessibilityChannel {
         beforeSelection: () -> Bool
     ) async -> MenuPathOutcome {
         guard !path.isEmpty else { return .segmentMissing("") }
-        var menu = rootMenu
-        for segment in path.dropLast() {
-            guard let item = menuItem(named: segment, in: menu, runtime: runtime) else {
-                return .segmentMissing(segment)
-            }
-            // The whole tree is in AX once the root is open, so a category is read and never pressed:
-            // an entry without a submenu is a plug-in, and pressing it would insert it.
-            guard let submenu = AXHelpers.getChildren(item, runtime: runtime).first(where: {
-                (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuRole as String)
-            }) else {
-                return .submenuNeverAppeared(segment)
-            }
-            menu = submenu
-        }
+        var failure = MenuPathOutcome.segmentMissing(path[0])
+        guard let menu = pluginFormatMenu(path.dropLast(), in: rootMenu, runtime: runtime, failure: &failure) else { return failure }
         let preferred = path[path.count - 1]
         let offered = AXHelpers.getChildren(menu, runtime: runtime)
             .filter { (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuItemRole as String) }
@@ -944,10 +1018,43 @@ extension AccessibilityChannel {
               let leaf = menuItem(named: wanted, in: menu, runtime: runtime) else {
             return .leafMissing(wanted: preferred, offered: offered)
         }
-        guard beforeSelection(), pluginOperationIsCurrent() else { return .pressRefused(leaf: wanted) }
+        guard beforeSelection(), pluginOperationIsCurrent(), admitPluginInsertChoice() else {
+            return .pressRefused(leaf: wanted)
+        }
         // AX can answer an error to a press Logic carried out. The strip says what happened.
         _ = AXHelpers.performAction(leaf, kAXPressAction, runtime: runtime)
         return .pressed(leaf: wanted)
+    }
+
+    /// The menu at the end of `path`. The whole tree is in AX once the root is open, so a category is read and never pressed:
+    /// an entry without a submenu is a plug-in, and pressing it would insert it.
+    ///
+    /// Measured on 13.0.1 (12-29): the root also lists the plug-ins used last under their own names, so after `Distortion` was
+    /// inserted the first `Distortion` is that effect and the category follows; and `EQ` holds the three vintage equalizers
+    /// inside `Vintage EQ Collection`. So every entry of a name is followed, and the last name is also looked for one menu deeper.
+    static func pluginFormatMenu(
+        _ path: ArraySlice<String>, in menu: AXUIElement, runtime: AXHelpers.Runtime, failure: inout MenuPathOutcome
+    ) -> AXUIElement? {
+        guard let segment = path.first else { return menu }
+        func entries(_ menu: AXUIElement) -> [(title: String?, submenu: AXUIElement?)] {
+            AXHelpers.getChildren(menu, runtime: runtime)
+                .filter { (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuItemRole as String) }
+                .map { item in
+                    (AXHelpers.getTitle(item, runtime: runtime), AXHelpers.getChildren(item, runtime: runtime).first {
+                        (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuRole as String)
+                    })
+                }
+        }
+        let here = entries(menu), named = here.filter { $0.title == segment }
+        for submenu in named.compactMap(\.submenu) {
+            if let found = pluginFormatMenu(path.dropFirst(), in: submenu, runtime: runtime, failure: &failure) { return found }
+        }
+        if named.isEmpty { failure = .segmentMissing(segment) } else if named.allSatisfy({ $0.submenu == nil }) {
+            failure = .submenuNeverAppeared(segment)
+        }
+        guard path.count == 1, named.isEmpty else { return nil }
+        let deeper = here.compactMap(\.submenu).flatMap(entries).filter { $0.title == segment }.compactMap(\.submenu)
+        return deeper.count == 1 ? deeper[0] : nil
     }
 
     static func menuItem(

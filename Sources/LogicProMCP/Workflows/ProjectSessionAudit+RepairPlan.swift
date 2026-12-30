@@ -5,6 +5,8 @@ import MCP
 extension ProjectSessionAudit {
     static let sessionRepairPlanSchema = "logic_pro_mcp_session_repair_plan.v2"
 
+    static let maximumApprovedNames = 128
+
     struct ApprovedName: Sendable {
         let target: String
         let name: String
@@ -13,7 +15,7 @@ extension ProjectSessionAudit {
     /// Names are explicit approved values, not inferred roles or a second naming policy.
     static func parseApprovedNames(_ value: Value?, policy: IntentPolicy) -> [ApprovedName]? {
         guard let value else { return [] }
-        guard case .array(let entries) = value, entries.count <= 32 else { return nil }
+        guard case .array(let entries) = value, entries.count <= maximumApprovedNames else { return nil }
         let handles = Set(policy.targets.map(\.handle))
         var seen = Set<String>()
         var result: [ApprovedName] = []
@@ -146,6 +148,11 @@ extension ProjectSessionAudit {
         if !policy.inputs.isEmpty, localInputStep == nil, matchingInputID == nil { reasons.insert("input_goal_verification_unavailable") }
         reasons.formUnion(naming.reasons.values)
         if !snapshotCurrent { reasons.insert("snapshot_changed") }
+        if request.inspectionReport, policy.receivers.values.contains(.new) {
+            for name in ApprovedSessionRepair.unreadAllocationRows(capture.channelStrips) {
+                reasons.insert("bus_availability_unread: " + name)
+            }
+        }
         if !viewOnly && !capturedLocalTask && request.scope != .wholeProject { reasons.insert("whole_project_scope_required") }
         let gate = assessmentGate(policy: policy, capture: capture, graph: graph)
         if !viewOnly && !capturedLocalTask, let gate { reasons.insert(gate.reason.rawValue) }
@@ -212,7 +219,11 @@ extension ProjectSessionAudit {
         // Steps that create a receiving aux come before the outputs that need one
         // (destination before source), and each bus gets at most one.
         var auxSteps: [Value] = []
-        var inventory: [Value] = []
+        var inventory = ApprovedSessionRepair.creationInventory(policy: policy, names: names, source: capture, request: request)
+        let coupledCreation = !inventory.isEmpty
+        if coupledCreation, !policy.sends.isEmpty, !options.allowReplaceSend {
+            reasons.insert("replace_send_not_allowed")
+        }
         var auxStepForBus: [Int: String] = [:]
         // A question per bus whose receiver the policy does not settle, or settles against what
         // was observed. Each offers only answers that settle it on a rebuild (#1090 supplementary
@@ -291,6 +302,13 @@ extension ProjectSessionAudit {
         // onto its bus needs changing (#1090 supplementary review S001).
         for bus in policy.receivers.keys.sorted() {
             guard let intent = policy.receivers[bus] else { continue }
+            if coupledCreation {
+                // Logic creates the receiver with the source assignment. The native
+                // preview must prove this exact bus free before crossing the leaf.
+                if observedReceiver(bus) == .present { receiverQuestion(bus, observed: .present) }
+                if !options.allowCreateAux { reasons.insert("create_aux_not_allowed") }
+                continue
+            }
             let observed = observedReceiver(bus)
             switch (observed, intent) {
             case (.unverified, _):
@@ -451,6 +469,8 @@ extension ProjectSessionAudit {
         }
         // Standalone approved receiver creation is topology work too, even with no source assignment.
         let topologyIDs = (Array(auxStepForBus.values) + routingIDs).sorted()
+        let canVerifyGoals = ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
+            names: names, source: capture, request: request)
         // Matching names still require the same opted-in execution lifecycle for fresh verification.
         if !names.isEmpty, !FeatureFlags.adr004MutationSaga { reasons.insert("mutation_saga_unavailable") }
         for desired in names {
@@ -479,8 +499,7 @@ extension ProjectSessionAudit {
             } else { blocked.insert("target_not_in_snapshot") }
             // A registered rename alone cannot prove this richer footprint.
             // Only the finite retained producer-bound adapter can qualify it.
-            if !ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
-                names: names, source: capture, request: request) {
+            if !canVerifyGoals {
                 blocked.insert("naming_preservation_adapter_unavailable")
             }
             if OperationRegistry.spec(tool: "logic_tracks", command: "rename") == nil {
@@ -515,12 +534,16 @@ extension ProjectSessionAudit {
         if let localOutputStep, !names.isEmpty {
             // The coupled name is independently owned before output actuation.
             // Its explicit dependency is also bound by this canonical digest.
-            steps.removeAll { $0.objectValue?["kind"] == .string("local_output") }
+            steps.removeAll { $0 == localOutputStep }
             steps.append(localOutputStep)
         }
         if let localSendStep, !names.isEmpty {
             steps.removeAll { $0.objectValue?["kind"] == .string("local_send_output") }
             steps.append(localSendStep)
+            if coupledCreation, let localOutputStep {
+                steps.removeAll { $0 == localOutputStep }
+                steps.append(localOutputStep)
+            }
         }
         if let localInputStep, !names.isEmpty {
             steps.removeAll { $0.objectValue?["kind"] == .string("input_assignment") }
@@ -533,8 +556,7 @@ extension ProjectSessionAudit {
             // A readable rail is not proof of the whole project. Preserve that scope in the
             // proposed inverse; no live locale/footprint/adapter is invented by this draft.
             var blocked = Set<String>()
-            if !ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
-                names: names, source: capture, request: request) {
+            if !canVerifyGoals {
                 blocked.formUnion(["sort_coupled_footprint_unavailable", "sort_preservation_adapter_unavailable"])
             }
             let locale = capture.freshPopulation?.presentationObservation?.uiLocale
@@ -606,7 +628,8 @@ extension ProjectSessionAudit {
                 blocked.insert("workspace_focus_restoration_unavailable")
             }
             if observation?.mixerVisible == true, !desired,
-               capture.freshPopulation?.presentationBinding?.mixerFocusWouldBeRetired == true {
+               capture.freshPopulation?.presentationBinding?.mixerFocusWouldBeRetired == true,
+               capture.freshPopulation?.presentationBinding?.survivingFocus == nil {
                 blocked.insert("mixer_focus_would_be_retired")
             }
             if observation?.isPlaying == nil || observation?.isRecording == nil {
@@ -621,6 +644,7 @@ extension ProjectSessionAudit {
             let dependencies = steps.compactMap { $0.objectValue?["id"]?.stringValue }.sorted()
             steps.append(.object([
                 "id": .string("mixer_visibility"), "kind": .string("mixer_visibility"),
+                "focus_handoff": .bool(!desired && capture.freshPopulation?.presentationBinding?.survivingFocus != nil),
                 "target_ref": policy.projectRef.map { .string($0.rawValue) } ?? .null,
                 "before": .object(["visible": observation?.mixerVisible.map(Value.bool) ?? .null]),
                 "after": .object(["visible": .bool(desired)]),
@@ -631,8 +655,7 @@ extension ProjectSessionAudit {
         }
         // Sampled compliance is not a provider. The retained adapter owns its finite scope
         // and required captured footprint; execution repeats freshness/registry/AX checks.
-        if reasons.isEmpty, !ApprovedSessionRepair.canVerifyCapturedGoals(policy: policy, policyValue: policyValue,
-            names: names, source: capture, request: request) {
+        if reasons.isEmpty, !canVerifyGoals {
             reasons.insert("retained_goal_verification_unavailable")
         }
         // Preview is this canonical step array; no independently generated preview can drift.
@@ -675,10 +698,11 @@ extension ProjectSessionAudit {
         target: TargetReference, policy: IntentPolicy, capture: SessionPopulationObservation.Capture,
         request: SessionPopulationObservation.Request, snapshotCurrent: Bool
     ) -> Value {
-        guard snapshotCurrent, request.domains.contains(.strips), request.domains.contains(.associations),
+        guard snapshotCurrent, request.domains.contains(.strips) || (request.nameAssociationsOnly && capture.freshPopulation?.savedArrangeTypes != nil),
+                  request.domains.contains(.associations),
               capture.referencesEnabled, !capture.referencesStale, capture.before == capture.after,
               !capture.before.axOccluded, capture.requestedProjectMatches != false,
-              let fresh = capture.freshPopulation, fresh.stable, fresh.uiEffects.restoration == "restored",
+              let fresh = capture.freshPopulation, fresh.stable, fresh.namingSelectionPreserved,
               case .issued(let project)? = capture.projectIssuance, policy.projectRef == project,
               let issued = capture.issued, case .located(let index) = locate(target, in: issued),
               let path = capture.project.filePath else { return .null }

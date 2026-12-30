@@ -317,6 +317,21 @@ struct RegionEditCommandTests {
         }
     }
 
+    @Test func keyPreparationMustEstablishTheTracksAreaFromNoFocus() throws {
+        let p = project()
+        p.focusError = .noValue
+        p.b.setAttribute(p.app, kAXFocusedWindowAttribute, p.window)
+        p.b.setAttribute(p.window, kAXTitleAttribute, "Session.logicx - Tracks")
+        let logic = AXLogicProElements.Runtime(logicProPID: { 4242 }, ax: p.runtime.ax, onScreenWindowList: { [] })
+        let process = ProcessUtils.Runtime(
+            logicProPID: { 4242 }, fallbackLogicProPID: { 4242 }, logicProRunning: { true }, activateLogicPro: { false },
+            logicIsFrontmost: { true }, logicProBundleURL: { nil })
+        #expect(AccessibilityChannel.syntheticKeyFocusRefusal(runtime: logic, preparingTracksFor: process) == nil)
+        let focus: AXUIElement? = AXHelpers.getAttribute(p.app, kAXFocusedUIElementAttribute, runtime: logic.ax)
+        let recipient = try #require(focus)
+        #expect(CFEqual(recipient, p.tracksArea))
+    }
+
     /// Old: after Cut the region that had the focus was gone, and Undo and every edit command refused from then on.
     @Test func afterTheFocusedRegionIsGoneTheTracksAreaGetsTheFocus() async {
         let p = project(); p.focusError = .failure; p.effect = { _ in p.regions.append(p.make("Lead", 1, 10, 12, false)) }
@@ -381,11 +396,24 @@ struct RegionEditCommandTests {
     }
 
     /// Old: `[.midiKeyCommands, .cgEvent]` behind or instead of the menu item.
-    @Test func eachCommandHasOneRouteAndNoKeystroke() {
+    @Test func eachCommandHasOneRouteAndNoKeystroke() async throws {
         for operation in RegionEditCommand.allCases.map({ "edit." + $0.rawValue }) + ["edit.undo", "edit.redo"] {
             #expect(ChannelRouter.routingTable[operation] == [.accessibility], "\(operation)")
             #expect(CGEventChannel.keyMap[operation] == nil)
-            #expect(MIDIKeyCommandsChannel.mappingTable[operation] == nil, "\(operation)")
+            if operation == "edit.split" {
+                // #1516 reserves CC 35 for the separately verified Split Learn path.
+                #expect(MIDIKeyCommandsChannel.mappingTable[operation] == 35)
+                let transport = MockKeyCmdTransport()
+                let channel = MIDIKeyCommandsChannel(transport: transport)
+                let result = await channel.execute(operation: operation, params: [:])
+                #expect(!result.isSuccess)
+                let body = try #require(sharedJSONObject(result.message))
+                let attempted = try #require(body["write_attempted"] as? Bool)
+                #expect(!attempted)
+                #expect(await transport.sentBytes.isEmpty)
+            } else {
+                #expect(MIDIKeyCommandsChannel.mappingTable[operation] == nil, "\(operation)")
+            }
         }
     }
 }

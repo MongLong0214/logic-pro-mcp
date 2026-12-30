@@ -16,6 +16,33 @@ import Testing
 struct Issue1565ReadPhaseTimingTests {
     private static let ms: UInt64 = 1_000_000
 
+    /// #971: the limit counts from the entry, holds for every deadline check inside, ends with the
+    /// holding, and never moves an earlier deadline later.
+    @Test("an operation holds the actor no longer than its own deadline", arguments: [900.0, 0.0])
+    func theHoldIsBoundedByTheOperation(outer: Double) async {
+        let seen = Seen()
+        let channel = AccessibilityChannel(runtime: makeRuntime(mixerStates: { _ in (nil, false) }, tracks: {
+            seen.record(AXHelpers.requestDeadlineReached)
+            Thread.sleep(forTimeInterval: 0.08)
+            seen.record(AXHelpers.requestDeadlineReached)
+            return .success("[]")
+        }))
+        let end = ContinuousClock.now.advanced(by: .seconds(outer))
+        let context = OperationTraceContext(mutationGateAcquired: true, deadline: end, actorHoldSeconds: 0.04)
+        await OperationTraceContext.$current.withValue(context) {
+            _ = await channel.execute(operation: "track.get_tracks", params: [:])
+        }
+        #expect(seen.values == [outer == 0, true])
+        #expect(context.deadline == end)
+    }
+
+    private final class Seen: @unchecked Sendable {
+        private let lock = NSLock()
+        private var stored: [Bool] = []
+        func record(_ value: Bool) { lock.withLock { stored.append(value) } }
+        var values: [Bool] { lock.withLock { stored } }
+    }
+
     @Test("a timed-out read names the phase it reached and the operation running during its wait")
     func timedOutReadNamesPhaseAndHolder() async throws {
         let mixerEntered = Flag()
@@ -674,6 +701,7 @@ private actor TransportStub: Channel {
 private func makeRuntime(
     mixerStates: @escaping @Sendable (@escaping @Sendable () -> Bool) -> (states: [ChannelStripState]?, yielded: Bool),
     trackStatesStopping: (@Sendable (@escaping @Sendable () -> Bool) -> (states: [TrackState]?, yielded: Bool))? = nil,
+    tracks: @escaping @Sendable () -> ChannelResult = { .success("[]") },
     selectTrack: @escaping @Sendable ([String: String]) async -> ChannelResult = { _ in .success("{}") }
 ) -> AccessibilityChannel.Runtime {
     AccessibilityChannel.Runtime(
@@ -684,7 +712,7 @@ private func makeRuntime(
         toggleTransportButton: { _ in .success("{}") },
         setTempo: { _ in .success("{}") },
         setCycleRange: { _ in .success("{}") },
-        tracks: { .success("[]") },
+        tracks: tracks,
         trackStates: { nil },
         trackStatesStopping: trackStatesStopping,
         selectedTrack: { .success("{}") },

@@ -178,6 +178,8 @@ struct Issue1906OSCEmptySlotTests {
         #expect(result.isSuccess, "\(result.message)")
         #expect(envelope(result)["state"] as? String == "A")
         #expect(await link.bypassPresses() == ["/3/insertbypass/11/1"])
+        // The write left its target's track selected and says so.
+        #expect(envelope(result)["observed_track_selection"] as? [String: [Int]] == ["before": [2], "after": [3]], "\(result.message)")
     }
 
     @Test("a bypass press is not made from a remembered state the Mixer contradicts or cannot show", arguments: [[1: true], nil] as [[Int: Bool]?])

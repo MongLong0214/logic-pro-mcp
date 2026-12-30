@@ -189,6 +189,47 @@ struct Issue1906OfflineTrackCreateTests {
         #expect(d == original)
     }
 
+    @Test func externalMIDIDeviceAndChannelSurviveReparse() throws {
+        var examples = [Self.addProjectBytes(midi: true)]
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        for path in ["astra/donors-1906/unedited.logicx", "impl-logic13/R11/fixture/QualFixtureR11.logicx"] {
+            let file = home.appendingPathComponent(".hermes/cache/logic-cto/\(path)/Alternatives/000/ProjectData")
+            if FileManager.default.fileExists(atPath: file.path) { examples.append(Array(try Data(contentsOf: file))) }
+        }
+        for bytes in examples {
+            var data = try LogicProjectData(bytes: bytes)
+            let op = OfflineProjectEditor.Operation.trackCreate(kind: "external_midi", after: "Audio 1", name: "Keys!")
+            try op.apply(to: &data)
+            let saved = try LogicProjectData(bytes: data.bytes)
+            let run = try saved.arrangeRun()
+            #expect(saved.rowObject(saved.records[run[1]]) == 104)
+            let flat = try saved.flatRun(run)
+            #expect(flat.prefix(16).map { saved.rowObject(saved.records[$0]) } == Array(stride(from: 104, through: 164, by: 4)))
+            let request = try OfflineProjectEditor.requested([op], from: LogicProjectData(bytes: bytes))
+            let expected = OfflineProjectEditor.resaveExpectation(after: OfflineProjectEditor.state(saved),
+                                                                  requested: request.values, touched: request.touched)
+            #expect(expected["external_midi:104"] == "Logic Pro Virtual Out|1|Keys!")
+            let extra = try #require(saved.sequenceTriples().first { $0.slot == 36 })
+            let q = saved.records[extra.start]
+            let shift = try saved.sequenceShift(q)
+            #expect(LogicProjectData.s16(saved.bytes, q.payload + 242 + shift) == -5)
+            #expect(throws: Failure.self) { try op.apply(to: &data) }
+            #expect(data == saved)
+            let device = try #require(saved.records.first { $0.tag == "ivnE" && LogicProjectData.u32(saved.bytes, $0.payload) == 496 })
+            var damaged = saved.bytes
+            damaged[device.payload + 160] = 0
+            let changed = try LogicProjectData(bytes: damaged)
+            #expect(OfflineProjectEditor.state(changed)["external_midi:104"] == nil)
+        }
+    }
+
+    @Test func drummerRequiresOpenLogic() throws {
+        var data = try LogicProjectData(bytes: Self.addProjectBytes())
+        let op = OfflineProjectEditor.Operation.trackCreate(kind: "drummer", after: "Audio 1", name: "Kit")
+        let reason = try #require(Self.reason { try op.apply(to: &data) })
+        #expect(reason.contains("tracks.create_drummer"))
+    }
+
     // MARK: - Add and stack on a full synthetic stream
 
     static func rec(_ tag: String, owner: Int = 0, key: Int = 0xFFFF, ver: Int, slot: Int = 0, _ payload: [UInt8]) -> [UInt8] {
@@ -202,17 +243,18 @@ struct Issue1906OfflineTrackCreateTests {
 
     /// `projectBytes`' layout (Output on 553: uuid(551) would repeat Inst 1's uuid(295); channels in owner order, as Logic keeps them) plus what an add reads: a free used `Audio 3` strip, a free `Sub 2`,
     /// a sequence triple per track, the index table and the `gnoS` object and slot runs.
-    static func addProjectBytes(freeAudio: Bool = true, freeSub: Bool = true, firstEndLength: Int = 16) -> [UInt8] {
+    static func addProjectBytes(freeAudio: Bool = true, freeSub: Bool = true, firstEndLength: Int = 16, midi: Bool = false) -> [UInt8] {
         var gnos = [UInt8](repeating: 0, count: 920)
         LogicProjectData.put32(&gnos, 94, 40)
         gnos[210] = 1; LogicProjectData.put32(&gnos, 214, 1)
         gnos[910] = 1; LogicProjectData.put32(&gnos, 914, 1)
-        let ids = [40, 44, 48, 52, 80]
+        let ids = [40, 44, 48, 52, 80] + (midi ? Array(stride(from: 100, through: 232, by: 4)) : [])
+        let lastSlot = midi ? 40 : 32
         func word(_ v: Int) -> [UInt8] { (0..<4).map { UInt8((v >> (8 * $0)) & 0xFF) } }
-        for id in ids { gnos += word(0x14) + word(id) + Edit.uuid(id) }
-        for s in stride(from: 0, through: 32, by: 4) { gnos += word(0x17) + word(s) + Edit.uuid(500 + s) }
+        for id in ids { gnos += word(0x14) + word(id) + (id == 100 ? [UInt8](repeating: 0, count: 16) : Edit.uuid(id)) }
+        for s in stride(from: 0, through: lastSlot, by: 4) { gnos += word(0x17) + word(s) + Edit.uuid(500 + s) }
         for id in ids { gnos += word(0x14) + word(id) + Array(Edit.uuid(id)[0..<8]) }
-        for s in stride(from: 0, through: 32, by: 4) { gnos += word(0x17) + word(s) + Array(Edit.uuid(500 + s)[0..<8]) }
+        for s in stride(from: 0, through: lastSlot, by: 4) { gnos += word(0x17) + word(s) + Array(Edit.uuid(500 + s)[0..<8]) }
         var body = rec("gnoS", owner: 0, ver: 3, gnos)
         body += rec("nCuA", ver: 1, Edit.countRecord(inputs: 8))
         body += rec("OCuA", owner: 1, ver: 7, Edit.channel("Audio 1", own: 1, dest: 553, input: 700))
@@ -241,9 +283,19 @@ struct Issue1906OfflineTrackCreateTests {
             o[86] = 0x42
             body += rec("ivnE", ver: 12, slot: id, o)
         }
+        if midi {
+            for i in 0..<32 {
+                var object = ExternalMIDIDonor.inactive
+                LogicProjectData.put32(&object, 10, 104 + 4 * i)
+                LogicProjectData.put32(&object, 52, 104 + 4 * i)
+                object[214] = UInt8(i % 16)
+                body += object
+            }
+            body += rec("ivnE", ver: 12, slot: 232, trackObject("Aux", id: 232, bound: 999, kind: 0))
+        }
         var song = [UInt8](repeating: 0, count: 300)
         LogicProjectData.put32(&song, 300 + 36 - 269 - 36, 5 * 60)
-        body += rec("qeSM", ver: 1, song)
+        body += rec("qeSM", ver: 1, slot: midi ? 4 : 0, song)
         body += rec("karT", ver: 1, [])
         let arrange: [(Int, Int, UInt8)] = [(40, 0, 0x07), (52, 0, 0x07), (44, 1, 0x85), (48, 1, 0x07), (80, 0, 0x07)]
         for (k, a) in arrange.enumerated() {
@@ -253,6 +305,7 @@ struct Issue1906OfflineTrackCreateTests {
         }
         body += rec("karT", ver: 1, [])
         var events = [UInt8](repeating: 0, count: 80 + 16)
+        if midi { events[0] = 0x20; events[32] = 36 }
         events[16] = 48; events[20] = 4
         body += rec("qSvE", ver: 1, events)
         for (k, t) in slots.enumerated() {
@@ -273,17 +326,136 @@ struct Issue1906OfflineTrackCreateTests {
             LogicProjectData.put16(&e, 32, t.slot)
             table += e
         }
-        body += rec("qSvE", ver: 1, table + [UInt8](repeating: 0, count: 16))
+        if !midi { body += rec("qSvE", ver: 1, table + [UInt8](repeating: 0, count: 16)) }
         body += rec("karT", ver: 1, [])
+        if midi {
+            var root = [UInt8](repeating: 0, count: 325)
+            LogicProjectData.put32(&root, 56, 360)
+            body += rec("qeSM", ver: 5, slot: 8, root)
+        }
         for (k, id) in [40, 44, 48, 52, 80, 84].enumerated() {
             body += rec("karT", key: k, ver: 1, row(object: id, depth: 0, type: 0x07, uuid: 200 + k))
         }
         body += rec("karT", ver: 1, [])
+        if midi {
+            body += rec("qSvE", ver: 1, slot: 8, table + [UInt8](repeating: 0, count: 16))
+            var extra = [UInt8](repeating: 0, count: 345)
+            LogicProjectData.put32(&extra, 8, 8)
+            LogicProjectData.put16(&extra, 234, 48)
+            LogicProjectData.put16(&extra, 242, -4)
+            body += rec("qeSM", ver: 5, slot: 36, extra)
+            body += rec("karT", ver: 6, slot: 36, [])
+            body += rec("qSvE", owner: 8, ver: 1, slot: 36, [UInt8](repeating: 0, count: 16))
+            var at = 0
+            while at < body.count {
+                let tag = String(decoding: body[at..<(at + 4)], as: UTF8.self)
+                if ["qeSM", "karT", "qSvE"].contains(tag) { body[at + 6] = 23 }
+                at += 36 + LogicProjectData.u32(body, at + 28)
+            }
+        }
         var head = [UInt8](repeating: 0, count: 24)
         head.replaceSubrange(0..<4, with: LogicProjectData.signature)
         head[4] = UInt8(2514 & 0xFF); head[5] = UInt8(2514 >> 8)
         LogicProjectData.put32(&head, 0x10, body.count)
         return head + body
+    }
+
+    @Test("An insertion before occupied places 254 and 255 cannot alias their indices")
+    func overflowingSuffix() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let table = d.records[try d.indexTable()]
+        for i in 2...3 {
+            d.bytes[table.payload + 80 * i + 20] = UInt8(252 + i)
+            let triple = try #require(d.sequenceTriples().first(where: { $0.slot == Self.slots[i].slot }))
+            LogicProjectData.put16(&d.bytes, d.records[triple.start].payload + 242, -(252 + i))
+        }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try d.planSequence(like: 40, objectID: 100) }
+    }
+
+    @Test("A refused mixer sync identifies the conflicting object and slot")
+    func conflictingMixerSlotDiagnostic() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let table = d.records[try d.indexTable()]
+        d.bytes[table.payload + 80 + 32] = 20
+        let why = Self.reason { try d.syncIndexPlaces() }
+        #expect(why == "object 44 shares sequence slot 20 with object 40")
+    }
+
+    @Test("A sequence slot belongs to the index table's record group")
+    func sequenceSlotGroup() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let table = d.records[try d.indexTable()]
+        d.bytes[table.start + 6] = 0x17
+        for triple in d.sequenceTriples() {
+            for i in triple.start...triple.end { d.bytes[d.records[i].start + 6] = 0x17 }
+        }
+        let first = try #require(d.sequenceTriples().first { $0.slot == 20 })
+        let header = d.records[first.start]
+        var foreign = Array(d.bytes[header.start..<d.records[first.end].end])
+        foreign[6] = 0x0e
+        foreign[d.records[first.end].start - header.start + 6] = 0x0e
+        var bytes = d.bytes
+        bytes.insert(contentsOf: foreign, at: header.start)
+        LogicProjectData.put32(&bytes, 16, bytes.count - 24)
+        var loaded = try LogicProjectData(bytes: bytes)
+        try loaded.syncIndexPlaces()
+        #expect(loaded.bytes == bytes)
+        bytes[header.start + 6] = 0x17
+        bytes[d.records[first.end].start + 6] = 0x17
+        var duplicate = try LogicProjectData(bytes: bytes)
+        #expect(throws: Failure.self) { try duplicate.syncIndexPlaces() }
+    }
+
+    @Test("A table entry cannot share a sequence with another object")
+    func ambiguousSequence() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let table = d.records[try d.indexTable()]
+        d.bytes[table.payload + 80 + 32] = 20
+        #expect(throws: LogicProjectData.Failure.self) { try d.syncIndexPlaces() }
+    }
+
+    @Test("Delete refuses empty or unsupported MIDI placements and unresolved song entries")
+    func rawPlacements() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let run = try d.arrangeRun()
+        for i in run { d.bytes[d.records[i].payload + 14] = 0 }
+        let triples = d.sequenceTriples()
+        let song = d.records[try #require(triples.first).end]
+        let region = d.records[try #require(triples.first(where: { $0.slot == 20 })).end]
+        let inst = d.records[try #require(triples.first(where: { $0.slot == 24 })).start]
+        // Measured 309-byte English automation header for the top-level instrument.
+        d.bytes[inst.payload + 16] = 11
+        d.bytes.replaceSubrange((inst.payload + 18)..<(inst.payload + 29), with: "*Automation".utf8)
+        LogicProjectData.put32(&d.bytes, inst.start + 28, 309)
+        d.bytes.removeSubrange((inst.payload + 309)..<inst.end)
+        LogicProjectData.put32(&d.bytes, 16, d.bytes.count - 24)
+        d = try LogicProjectData(bytes: d.bytes)
+        d.bytes[song.payload] = 0x20
+        for line in 1...4 { d.bytes[song.payload + 16 * line + 7] = 0x88 }
+        d.bytes[song.payload + 32] = 20
+        d.bytes[song.payload + 80] = 0xf1
+        d.bytes.replaceSubrange(region.payload..<region.end, with: [0xf1] + [UInt8](repeating: 0, count: 15))
+        var control = d
+        try control.deleteTrack("Inst 1") // the placement belongs to Audio 2
+        var conflict = d
+        conflict.bytes[song.payload + 20] = 3 // Audio 2's object, Inst 1's row
+        let unchanged = conflict.bytes
+        #expect(throws: Failure.self) { try conflict.deleteTrack("Inst 1") }
+        #expect(conflict.bytes == unchanged)
+        d.bytes[song.payload + 16] = 44
+        d.bytes[song.payload + 20] = 3
+        for event: UInt8 in [0xf1, 0x60] {
+            d.bytes[region.payload] = event
+            #expect(d.regions().isEmpty)
+            let before = d.bytes
+            #expect(throws: Failure.self) { try d.deleteTrack("Inst 1") }
+            #expect(d.bytes == before)
+        }
+        d.bytes[song.payload + 16] = 48
+        d.bytes[song.payload + 32] = 99
+        #expect(throws: Failure.self) { try d.deleteTrack("Inst 1") }
+        d.bytes[song.payload] = 0x28
+        #expect(throws: Failure.self) { try d.deleteTrack("Inst 1") }
     }
 
     @Test("malformed: a place of 255 refuses instead of trapping")
@@ -323,6 +495,52 @@ struct Issue1906OfflineTrackCreateTests {
         let g = try #require(d.records.first { $0.tag == "gnoS" })
         let p = Array(d.bytes[g.payload..<g.end])
         return LogicProjectData.registryRun(p, kind, stride).map { LogicProjectData.u32(p, $0 + 4) }
+    }
+
+    @Test("R11 automation names shift the object, kind, index and fresh word", arguments: ["*오토메이션", "*Automation"])
+    func localizedSequenceClone(_ name: String) throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        let text = Array(name.utf8)
+        let shift = text.count + (text.count & 1) - 12
+        for t in d.sequenceTriples() where t.slot >= 20 {
+            let p = d.records[t.start].payload
+            let object = LogicProjectData.u16(d.bytes, p + 234)
+            let index = LogicProjectData.s16(d.bytes, p + 242)
+            LogicProjectData.put16(&d.bytes, p + 16, text.count)
+            d.bytes.replaceSubrange((p + 18)..<(p + 18 + text.count), with: text)
+            d.bytes[p + 39] = 0
+            d.bytes[p + 39 + shift] = 9
+            LogicProjectData.put16(&d.bytes, p + 234, 0)
+            LogicProjectData.put16(&d.bytes, p + 242, 0)
+            LogicProjectData.put16(&d.bytes, p + 234 + shift, object)
+            LogicProjectData.put16(&d.bytes, p + 242 + shift, index)
+        }
+        try d.createTrack(.audio, after: "Audio 1", name: "Vox")
+        let entries = try Self.indexEntries(d)
+        #expect(entries[88]?.index == 4)
+        #expect(entries[52]?.index == 5)
+        for (object, entry) in entries {
+            let triple = try #require(d.sequenceTriples().first(where: { $0.slot == entry.slot }))
+            let p = d.records[triple.start].payload
+            #expect(LogicProjectData.u16(d.bytes, p + 234 + shift) == object)
+            #expect(LogicProjectData.s16(d.bytes, p + 242 + shift) == -entry.index)
+            if object == 88 {
+                #expect(LogicProjectData.u32(d.bytes, p + 300 + shift) == 382)
+                #expect(try d.goneTripleKind(object) == 9)
+            }
+        }
+    }
+
+    @Test("A truncated automation name cannot authorize cloning at the old fixed offsets")
+    func malformedSequenceName() throws {
+        var d = try LogicProjectData(bytes: Self.addProjectBytes())
+        for t in d.sequenceTriples() where t.slot >= 20 {
+            let p = d.records[t.start].payload
+            LogicProjectData.put16(&d.bytes, p + 16, 65535)
+        }
+        let why = Self.reason { try d.createTrack(.audio, after: "Audio 1", name: "Vox") }
+        let mentionsIndexEntry = try #require(why?.contains("index-table entry"))
+        #expect(mentionsIndexEntry)
     }
 
     @Test("create audio: parse, add, reparse; object, rows, stub bound, sequence, registry, selection")
@@ -509,6 +727,20 @@ struct Issue1906OfflineTrackCreateTests {
     }
 
     /// Runs `script` under the oracle Python with `args`; the written project's bytes.
+    /// logicxkit finds the sequence of an index-table entry by its slot alone and takes the first. Logic numbers slots per
+    /// record group, and three of the saves use slot 12 in two groups: the table's own group comes first here.
+    static let sameGroup = """
+    import sys, logicxkit.logic.services.stream.sequence as S
+    import logicxkit.logic.services.arrange.stack_create, logicxkit.logic.services.arrange.stack_summing, logicxkit.logic.services.arrange.addtrack_pattern
+    found = S.sequences
+    def sequences(records):
+        group = records[S.index_table(records)].raw[6:10]
+        return sorted(found(records), key=lambda t: records[t.start].raw[6:10] != group)
+    for module in list(sys.modules.values()):
+        if getattr(module, 'sequences', None) is found: module.sequences = sequences
+
+    """
+
     static func logicxkit(_ script: String, _ input: [UInt8], _ args: [String]) throws -> [UInt8] {
         let (dir, scratch) = try Issue1906OfflineEditorTests.tempDir()
         defer { scratch.remove() }
@@ -516,7 +748,7 @@ struct Issue1906OfflineTrackCreateTests {
         try Data(input).write(to: inURL)
         let p = Process()
         p.executableURL = URL(fileURLWithPath: try #require(Edit.oracleSource))
-        p.arguments = ["-I", "-c", script, inURL.path, outURL.path] + args
+        p.arguments = ["-I", "-c", sameGroup + script, inURL.path, outURL.path] + args
         try p.run()
         p.waitUntilExit()
         try #require(p.terminationStatus == 0)
@@ -531,7 +763,16 @@ struct Issue1906OfflineTrackCreateTests {
     /// `default_inst_records` writes before the slot's closing word, or at the archive's end). Every
     /// other byte must match, and the files must be the same length.
     static func sameButMinted(_ ours: LogicProjectData, _ theirs: [UInt8], newObject id: Int, newOwner: Int? = nil, minted extra: [[UInt8]] = []) -> Bool {
-        guard ours.bytes.count == theirs.count else { return false }
+        guard ours.bytes.count == theirs.count else {
+            let other = (try? LogicProjectData(bytes: theirs).records) ?? []
+            let sizes = { (records: [LogicProjectData.Record]) in Dictionary(grouping: records) { "\($0.tag) owner \($0.owner)" }.mapValues { $0.map(\.payloadSize) } }
+            let a = sizes(ours.records), b = sizes(other)
+            for key in Set(a.keys).union(b.keys).sorted() where a[key] != b[key] {
+                let x = a[key] ?? [], y = b[key] ?? [], at = zip(x, y).enumerated().first { $0.element.0 != $0.element.1 }?.offset ?? min(x.count, y.count)
+                print("differs at \(key): ours \(x.count) records, theirs \(y.count), from \(at): \(x.dropFirst(at).prefix(4)) and \(y.dropFirst(at).prefix(4))")
+            }
+            return false
+        }
         var minted = extra
         for o in ours.trackObjects() where o.objectID == id { minted.append(o.uuid) }
         for r in ours.records where r.tag == "karT" && r.payloadSize >= 40 && ours.rowObject(r) == id {
@@ -549,7 +790,23 @@ struct Issue1906OfflineTrackCreateTests {
         for r in ours.records where r.tag == "UCuA" && r.owner == newOwner && r.payloadSize >= 20 {
             for k in (r.end - 20)..<r.end { masked[k] = true }
         }
-        return ours.bytes.indices.allSatisfy { ours.bytes[$0] == theirs[$0] || masked[$0] }
+        // logicxkit takes a sequence's object, place, kind and fresh word at fixed offsets. Logic puts the four after
+        // the padded title (`sequenceObjectOffset`), so with a longer title its writes land beside them.
+        typealias A = LogicProjectData.TrackAdd
+        let fields = [(A.seqObjectAt, 2), (A.seqIndexAt, 2), (A.seqKindAt, 1), (A.seqFreshAt, 4)]
+        for r in ours.records where r.tag == "qeSM" {
+            guard let shift = try? ours.sequenceShift(r), shift != 0 else { continue }
+            for (at, size) in fields {
+                for base in [r.payload + at, r.payload + at + shift] { for k in base..<(base + size) where k < r.end { masked[k] = true } }
+            }
+        }
+        let open = ours.bytes.indices.filter { ours.bytes[$0] != theirs[$0] && !masked[$0] }
+        // Name the places: the whole files in a failure message say nothing.
+        for at in open.prefix(24) {
+            guard let r = ours.records.last(where: { $0.start <= at }) else { continue }
+            print("differs at \(r.tag) owner \(r.owner) size \(r.payloadSize) payload+\(at - r.payload): ours \(ours.bytes[at]) theirs \(theirs[at])")
+        }
+        return open.isEmpty
     }
 
     static let metaArgument = """
@@ -629,6 +886,15 @@ struct Issue1906OfflineTrackCreateTests {
                         && chans.filter { $0.inUse && $0.label.hasPrefix("Aux ") && $0.input == a.input }.count == 1
                 }
                 guard let aux = fed.first else { return }
+                // Ours gives the Aux the stack's name; logicxkit leaves the name it had.
+                try original.renameTrack(aux.label, to: "Sum")
+                // A bus that Sends also feed keeps its Aux, and our stack gets a new one; logicxkit takes it. Without them:
+                let bus = original.routing(of: aux).input
+                let gone = Set(original.sendsByOwner().values.joined().filter { "Bus \($0.bus)" == bus }.map(\.record.start))
+                var bytes = Array(original.bytes[0..<LogicProjectData.bodyStart])
+                for r in original.records where !gone.contains(r.start) { bytes += original.bytes[r.start..<r.end] }
+                LogicProjectData.put32(&bytes, 16, bytes.count - LogicProjectData.bodyStart)
+                original = try LogicProjectData(bytes: OfflinePlugins.syncKeyFlags(bytes))
                 for l in labels { try original.setOutput(l, to: original.routing(of: aux).input) }
             }
             var ours = original

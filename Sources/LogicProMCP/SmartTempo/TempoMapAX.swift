@@ -40,6 +40,8 @@ enum TempoMapAX {
     enum ReadRefusal: Error, Equatable, Sendable, CustomStringConvertible {
         case unmeasuredLocale(String)
         case tempoListWindowUnavailable
+        case windowDiscoveryFailed(candidates: Int, census: [String])
+        case headerUnavailable
         case tempoListWindowCustodyLost
         case tempoListMenuUnavailable
         case tempoListMenuDisabled
@@ -68,6 +70,13 @@ enum TempoMapAX {
                 return "Tempo List is unmeasured for Logic UI locale '\(locale)'; only en-US and ko-KR are allowed."
             case .tempoListWindowUnavailable:
                 return "Tempo List window is unavailable."
+            case let .windowDiscoveryFailed(candidates, census):
+                if candidates > 1 {
+                    return "tempo_list_ambiguous candidates=\(candidates). " + census.joined(separator: ", ")
+                }
+                return "Tempo List window discovery found candidates=\(candidates). " + census.joined(separator: ", ")
+            case .headerUnavailable:
+                return "Tempo List AXHeader or its ordered column labels could not be verified."
             case .tempoListWindowCustodyLost:
                 return "The chosen Tempo List window no longer belongs to the held current project."
             case .tempoListMenuUnavailable:
@@ -163,17 +172,17 @@ enum TempoMapAX {
             case let .actionUnconfirmed(error):
                 return "Tempo action was not confirmed (\(error.diagnosticLabel)). Its effect is uncertain."
             case .tempoControlUnavailable:
-                return "The Tempo List control could not be resolved for a whole BPM step."
+                return "The Tempo List control could not be resolved for the requested digit step."
             case .axWriteFailed:
                 return "Tempo List control action failed before a new value could be observed."
             case let .readFailed(refusal):
-                return "Tempo List read failed after a write: \(refusal.description)"
+                return "Tempo List read failed: \(refusal.description)"
             case let .movedAway(previous, observed, target):
                 return "Tempo write moved away from \(target): \(previous) became \(observed)."
             case let .crossedTarget(previous, observed, target):
-                return "Tempo write crossed \(target): \(previous) became \(observed), so the measured integer walk is no longer authorized."
+                return "Tempo write crossed \(target): \(previous) became \(observed), so the measured walk is no longer authorized."
             case let .unmeasuredStep(previous, observed, target):
-                return "Tempo write observed an unmeasured transition while targeting \(target): \(previous) became \(observed), not one BPM."
+                return "Tempo write observed an unmeasured transition while targeting \(target): \(previous) became \(observed), outside the expected step."
             case let .unattributedChange(previous, observed, target):
                 return "Tempo write toward \(target) read \(previous) unchanged twice before \(observed) appeared. That change may be a late render or another edit, so its effect is uncertain."
             case let .attemptBudgetExhausted(observed, target, budget):
@@ -245,8 +254,7 @@ enum TempoMapAX {
         static let system = Clock(now: { Date() }, sleep: { usleep($0) })
     }
 
-    /// The measured writer has only observed whole-BPM steps. Fractional target values therefore
-    /// refuse rather than guessing that an unmeasured stepping rule can land on them.
+    /// The index-only path retains its whole-BPM restriction.
     private static let supportedTempoDecimalPlaces = 0
     /// A practical cap even inside Logic's bounded tempo range; this is a mutation safety limit,
     /// not evidence that all valid distances can be driven in one request.
@@ -304,7 +312,7 @@ enum TempoMapAX {
         permittingWindow: (AXUIElement) -> Bool = { _ in true }
     ) throws -> Snapshot {
         try requireMeasuredLocale(runtime: runtime, localeIdentifier: localeIdentifier)
-        guard let window = try findTempoListWindow(runtime: runtime) else {
+        guard let window = try findTempoListWindow(runtime: runtime, reportCensus: true) else {
             throw ReadRefusal.tempoListWindowUnavailable
         }
         // Validate the actual unique structural candidate; never hide a foreign
@@ -345,7 +353,12 @@ enum TempoMapAX {
         /// One answer from one complete reading; nil while the list is not there or still being built.
         var failure: Error = WriteFailure.tempoControlUnavailable
         func answer() throws -> Bool {
-            do { return try only() != nil } catch let several as WriteFailure { throw several } catch {
+            do { return try only() != nil } catch let several as WriteFailure { throw several }
+            catch let refusal as ReadRefusal {
+                if case .windowDiscoveryFailed = refusal { throw refusal }
+                failure = refusal
+                return false
+            } catch {
                 failure = error
                 return false
             }
@@ -373,10 +386,9 @@ enum TempoMapAX {
 
     /// Sets one existing event by row index and verifies the result.
     ///
-    /// The only measured write sequence is integer BPM: `118 → set 120 → 119`, then `119 → set
-    /// 120 → 120`. Fractional targets refuse. Every loop observation starts again from `window`; it
-    /// never reads a cached row/group after Logic has re-rendered it, and every loop is bounded by
-    /// both an iteration cap and a wall-clock deadline.
+    /// The original index-only path accepts whole BPM and walks one unit at a time.
+    /// A caller holding the expected inventory can use the measured digit controls.
+    /// Resolve each row afresh for both the forward and compensating walks.
     /// Task cancellation stops before the next forward write or success return. An already accepted
     /// owned step is still reconciled through the bounded rollback; cancellation never suppresses
     /// compensation for a write this request proved it made.
@@ -385,13 +397,15 @@ enum TempoMapAX {
     /// both the forward walk and any rollback. It replaces the overall convergence interval and
     /// each per-write settle interval together; otherwise the production 0.5 s settle cap remains
     /// a hidden third race even after a test pushes the overall deadline out. With the override
-    /// absent, production retains its 3 s overall and 0.5 s per-write bounds.
+    /// absent, both paths retain the 0.5 s per-write bound.
     static func setExistingTempo(
         at index: Int,
         to target: Double,
         in window: AXUIElement,
         localeIdentifier: String? = nil,
         convergenceDeadlineOverride: TimeInterval? = nil,
+        expectedEvents: [Event]? = nil,
+        permitsAction: (Snapshot) -> Bool = { _ in true },
         clock: Clock = .system,
         runtime: AXLogicProElements.Runtime = .production
     ) -> WriteOutcome {
@@ -411,7 +425,8 @@ enum TempoMapAX {
             )
         }
 
-        guard isSupportedTempoTarget(target) else {
+        let digitWalk = expectedEvents != nil
+        guard digitWalk ? TransportDispatcher.supportedTempoRange.contains(target) : isSupportedTempoTarget(target) else {
             return .refused(
                 failure: .invalidTarget(target),
                 forward: .none,
@@ -438,6 +453,9 @@ enum TempoMapAX {
                     forward: .none,
                     rollback: .notNeeded(writes: 0, finalObserved: nil)
                 )
+            }
+            if let expectedEvents, snapshot.events != expectedEvents {
+                throw ReadRefusal.eventContentChanged
             }
             initial = snapshot.events[index]
             initialPositionMatches = positionMatchCount(
@@ -478,7 +496,7 @@ enum TempoMapAX {
             )
         }
 
-        guard isSupportedTempoTarget(initial.tempo) else {
+        guard digitWalk ? reachable(target, from: initial.tempo) : isSupportedTempoTarget(initial.tempo) else {
             return .refused(
                 failure: .unsupportedStartingTempo(initial.tempo),
                 forward: .none,
@@ -499,6 +517,8 @@ enum TempoMapAX {
             runtime: runtime,
             deadline: clock.now().addingTimeInterval(convergenceDeadlineOverride ?? convergenceDeadline),
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
+            digitWalk: digitWalk,
+            permitsAction: permitsAction,
             observesCancellation: true,
             clock: clock
         )
@@ -530,6 +550,8 @@ enum TempoMapAX {
                     runtime: runtime,
                     convergenceDeadlineOverride: convergenceDeadlineOverride,
                     clock: clock,
+                    digitWalk: digitWalk,
+                    permitsAction: permitsAction,
                     fallbackObserved: receipt.finalObserved
                 )
             }
@@ -644,6 +666,33 @@ enum TempoMapAX {
         )
     }
 
+    // LB-191: the Tracks window's Event List has the same table and count witnesses.
+    // Read AXHeader in display order, including on fresh inventories after a row rebuild.
+    private static func hasTempoColumns(_ table: AXUIElement, runtime: AXHelpers.Runtime) throws -> Bool {
+        guard let header: AXUIElement = try attribute(table, kAXHeaderAttribute as String,
+                site: "Tempo List AXHeader", runtime: runtime) else { throw ReadRefusal.headerUnavailable }
+        let columns: [AXUIElement]
+        switch AXHelpers.childrenResult(header, runtime: runtime) {
+        case .success(let children): columns = children
+        case .failure(let error): throw axReadFailed(site: "Tempo List AXHeader children", status: error)
+        }
+        guard !columns.isEmpty else { throw ReadRefusal.headerUnavailable }
+        let expected = AXLocalePolicy.tempoListColumns
+        guard columns.count == expected.count else { return false }
+        var matches = true
+        for (column, label) in zip(columns, expected) {
+            var text: String? = try attribute(column, kAXTitleAttribute as String,
+                site: "Tempo List AXHeader title", runtime: runtime)
+            if text?.isEmpty != false {
+                text = try attribute(column, kAXDescriptionAttribute as String,
+                    site: "Tempo List AXHeader description", runtime: runtime)
+            }
+            guard let text, !text.isEmpty else { throw ReadRefusal.headerUnavailable }
+            if !label.matches(text, mode: .exactStrict) { matches = false }
+        }
+        return matches
+    }
+
     private static func tempoListTable(
         in window: AXUIElement,
         runtime: AXHelpers.Runtime
@@ -664,6 +713,7 @@ enum TempoMapAX {
         guard census.candidates == 1, let table = census.element else {
             throw ReadRefusal.tableAmbiguous(count: census.candidates)
         }
+        guard try hasTempoColumns(table, runtime: runtime) else { throw ReadRefusal.headerUnavailable }
         return table
     }
 
@@ -875,12 +925,14 @@ enum TempoMapAX {
         case unresolved(WriteFailure, receipt: ForwardWriteReceipt)
     }
 
-    /// A segmented group can acknowledge AXValue while its tempo stays put. The measured
-    /// whole-BPM control is the fourth slider. Bind all seven ordered segments afresh on
-    /// each forward and inverse step. A malformed row must never fall back to another write.
-    private static func tempoControl(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
-        guard let segments = tempoSegments(group, runtime: runtime), segments.count == 7 else { return nil }
-        return segments[3]
+    // The last four sliders move units through thousandths. The preceding slider
+    // moves ten BPM (2026-12-12-tempo-list-control-readback, LB-132).
+    private static func tempoControl(_ group: AXUIElement, step: Int, tempo: Double,
+                                     digitWalk: Bool, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        guard let segments = tempoSegments(group, runtime: runtime),
+              segments.count == (digitWalk ? String(Int(tempo)).count + 4 : 7),
+              let offset = [1, 10, 100, 1000, 10000].firstIndex(of: abs(step)) else { return nil }
+        return segments[segments.count - 1 - offset]
     }
 
     static func tempoSegments(_ group: AXUIElement, runtime: AXHelpers.Runtime) -> [AXUIElement]? {
@@ -906,10 +958,12 @@ enum TempoMapAX {
         runtime: AXLogicProElements.Runtime,
         deadline: Date,
         postWriteSettleInterval: TimeInterval,
+        digitWalk: Bool,
+        permitsAction: (Snapshot) -> Bool,
         observesCancellation: Bool,
         clock: Clock
     ) -> Convergence {
-        guard let budget = attemptBudget(from: initial.tempo, to: target) else {
+        guard let budget = digitWalk ? maximumConvergenceWrites : attemptBudget(from: initial.tempo, to: target) else {
             return .failure(
                 .invalidTarget(target),
                 receipt: ForwardWriteReceipt(
@@ -1026,8 +1080,29 @@ enum TempoMapAX {
                     receipt: receipt(finalObserved: current.tempo)
                 )
             }
-            guard let control = tempoControl(fresh.tempoGroups[index], runtime: runtime.ax) else {
+            let step = digitWalk
+                ? AccessibilityChannel.tempoStep(from: ticks(current.tempo) / 10, to: ticks(target) / 10)
+                : (target > current.tempo ? 1000 : -1000)
+            guard let step, let control = tempoControl(fresh.tempoGroups[index], step: step,
+                    tempo: current.tempo, digitWalk: digitWalk, runtime: runtime.ax) else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            }
+            let expected = Double(ticks(current.tempo) + 10 * step) / 10_000
+            guard permitsAction(fresh.snapshot) else {
+                return .failure(.readFailed(.tempoListWindowCustodyLost), receipt: receipt(finalObserved: current.tempo))
+            }
+            let boundControl: AXUIElement
+            if digitWalk {
+                guard let final = try? inventory(in: window, runtime: runtime.ax),
+                      final.snapshot == fresh.snapshot,
+                      let slider = tempoControl(final.tempoGroups[index], step: step, tempo: current.tempo,
+                                                digitWalk: true, runtime: runtime.ax),
+                      CFEqual(slider, control) else {
+                    return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+                }
+                boundControl = slider
+            } else {
+                boundControl = control
             }
             guard clock.now() < deadline else {
                 return .failure(
@@ -1038,9 +1113,14 @@ enum TempoMapAX {
             guard !observesCancellation || !Task.isCancelled else {
                 return .failure(.cancelled, receipt: receipt(finalObserved: current.tempo))
             }
-            attempts += 1
             let action = target > current.tempo ? kAXIncrementAction : kAXDecrementAction
-            let acknowledgement = AXHelpers.performActionResult(control, action, runtime: runtime.ax)
+            let previousAttempts = attempts
+            let acknowledgement = AXHelpers.performActionResult(boundControl, action, runtime: runtime.ax,
+                onAdmission: { attempts += 1 })
+            guard attempts > previousAttempts else {
+                return .failure(.deadlineExceeded(observed: current.tempo, target: target),
+                                receipt: receipt(finalObserved: current.tempo))
+            }
             switch acknowledgement {
             case .success:
                 acceptedWrites += 1
@@ -1053,6 +1133,7 @@ enum TempoMapAX {
                 break
             }
             let next: Event
+            let settleDeadline = min(deadline, clock.now().addingTimeInterval(postWriteSettleInterval))
             switch settleEvent(
                 at: index,
                 expectedPosition: initial.position,
@@ -1062,7 +1143,8 @@ enum TempoMapAX {
                 in: window,
                 localeIdentifier: localeIdentifier,
                 runtime: runtime,
-                deadline: min(deadline, clock.now().addingTimeInterval(postWriteSettleInterval)),
+                deadline: settleDeadline,
+                digitWalk: digitWalk,
                 clock: clock
             ) {
             case let .success(observed, late):
@@ -1072,7 +1154,7 @@ enum TempoMapAX {
                 if late {
                     // The old value was corroborated first, so this one can be a late render or
                     // another edit. It may finish the walk but never authorizes another action.
-                    guard observed.tempo == target, distance(current.tempo, observed.tempo) == 1,
+                    guard !digitWalk, observed.tempo == target, observed.tempo == expected,
                           !observesCancellation || !Task.isCancelled else {
                         return .unresolved(
                             .unattributedChange(previous: current.tempo, observed: observed.tempo, target: target),
@@ -1086,8 +1168,6 @@ enum TempoMapAX {
                 if case .failure(let error) = acknowledgement {
                     return .unresolved(.actionUnconfirmed(error), receipt: receipt(finalObserved: nil))
                 }
-                // Even the expected one-BPM value can belong to an external edit.
-                let expected = current.tempo + (target > current.tempo ? 1 : -1)
                 if lastObserved != current.tempo && lastObserved != expected {
                     return .unresolved(
                         .unmeasuredStep(previous: current.tempo, observed: lastObserved, target: target),
@@ -1096,7 +1176,7 @@ enum TempoMapAX {
                 }
                 return .unresolved(failure, receipt: receipt(finalObserved: lastObserved))
             }
-            guard distance(current.tempo, next.tempo) == 1 else {
+            guard digitWalk ? next.tempo == expected : distance(current.tempo, next.tempo) == 1 else {
                 return .failure(
                     .unmeasuredStep(
                         previous: current.tempo,
@@ -1159,11 +1239,13 @@ enum TempoMapAX {
         localeIdentifier: String?,
         runtime: AXLogicProElements.Runtime,
         deadline: Date,
+        digitWalk: Bool,
         clock: Clock
     ) -> SettleOutcome {
         var corroborationCandidate: Event?
         var lastObservedTempo = current.tempo
         var late = false
+        var firstPoll = true
         while clock.now() < deadline {
             do {
                 let reread = try read(
@@ -1233,7 +1315,13 @@ enum TempoMapAX {
                     lastObserved: lastObservedTempo
                 )
             }
-            if clock.now() < deadline { clock.sleep(postWriteSettlePollMicros) }
+            // LB-132 saw stale or rebuilding rows for up to 89 ms. Pay that delay
+            // only if the first read didn't show a change. A changed row still
+            // needs a second independent inventory at the normal poll interval.
+            let rebuilding = corroborationCandidate == nil || corroborationCandidate?.tempo == current.tempo
+            let delay: useconds_t = digitWalk && firstPoll && rebuilding ? 90_000 : postWriteSettlePollMicros
+            firstPoll = false
+            if clock.now() < deadline { clock.sleep(delay) }
         }
         // An unchanged reading at the deadline can still be a late render, so it never proves no effect.
         return .failure(
@@ -1251,6 +1339,8 @@ enum TempoMapAX {
         runtime: AXLogicProElements.Runtime,
         convergenceDeadlineOverride: TimeInterval?,
         clock: Clock,
+        digitWalk: Bool,
+        permitsAction: (Snapshot) -> Bool,
         fallbackObserved: Double?
     ) -> RollbackOutcome {
         let current: Event
@@ -1340,6 +1430,8 @@ enum TempoMapAX {
             postWriteSettleInterval: convergenceDeadlineOverride ?? postWriteSettleDeadline,
             // Forward cancellation has already won. Compensation remains bounded by the same
             // deadline/budget and must observe its real result instead of being skipped.
+            digitWalk: digitWalk,
+            permitsAction: permitsAction,
             observesCancellation: false,
             clock: clock
         ) {
@@ -1421,19 +1513,26 @@ enum TempoMapAX {
     }
 
     private static func findTempoListWindow(
-        runtime: AXLogicProElements.Runtime
+        runtime: AXLogicProElements.Runtime,
+        reportCensus: Bool = false
     ) throws -> AXUIElement? {
-        guard let app = AXLogicProElements.appRoot(runtime: runtime) else { return nil }
+        guard let app = AXLogicProElements.appRoot(runtime: runtime) else {
+            if reportCensus { throw ReadRefusal.windowDiscoveryFailed(candidates: 0, census: ["app root unavailable"]) }
+            return nil
+        }
         guard let windows: [AXUIElement] = try attribute(
             app,
             kAXWindowsAttribute as String,
             site: "Tempo List window discovery AXWindows",
             runtime: runtime.ax
         ) else {
+            if reportCensus { throw ReadRefusal.windowDiscoveryFailed(candidates: 0, census: ["AXWindows unavailable"]) }
             return nil
         }
         var candidates: [AXUIElement] = []
-        for window in windows {
+        var census: [String] = []
+        for (index, window) in windows.enumerated() {
+            if AXHelpers.windowRoleReadsAsHelpTag(window, runtime: runtime.ax) { continue }
             let tables: AXHelpers.Census
             switch AXHelpers.censusDescendantResult(
                 of: window,
@@ -1446,6 +1545,7 @@ enum TempoMapAX {
             case let .failure(error):
                 throw axReadFailed(site: "Tempo List window table census", status: error)
             }
+            if reportCensus { census.append("window[\(index)] tables=\(tables.candidates)") }
             guard tables.candidates == 1 else { continue }
 
             let counts = try localizedCensus(
@@ -1454,9 +1554,171 @@ enum TempoMapAX {
                 site: "Tempo List window item-count census",
                 runtime: runtime.ax
             )
-            guard counts.candidates == 1 else { continue }
-            candidates.append(window)
+            if reportCensus { census[census.count - 1] += " countLabels=\(counts.candidates)" }
+            guard counts.candidates == 1, let table = tables.element else { continue }
+            let isTempo = try hasTempoColumns(table, runtime: runtime.ax)
+            if reportCensus { census[census.count - 1] += " tempoColumns=\(isTempo)" }
+            if isTempo { candidates.append(window) }
+        }
+        if candidates.count > 1 || (reportCensus && candidates.isEmpty) {
+            throw ReadRefusal.windowDiscoveryFailed(candidates: candidates.count, census: census)
         }
         return candidates.count == 1 ? candidates[0] : nil
+    }
+}
+
+extension TempoMapAX {
+    // List values have four places, but the finest measured action changes ten ticks.
+    private static func ticks(_ value: Double) -> Int { Int((value * 10_000).rounded()) }
+
+    private static func reachable(_ value: Double, from initial: Double) -> Bool {
+        TransportDispatcher.supportedTempoRange.contains(value) &&
+            Double(ticks(value)) / 10_000 == value &&
+            Double(ticks(initial)) / 10_000 == initial &&
+            ticks(value) % 10 == ticks(initial) % 10
+    }
+
+    struct Edit: Codable, Sendable {
+        let path: String
+        let generation: String
+        let position: String
+        let events: [Event]
+        let bpm: Double
+        let confirmed: Bool
+
+        var index: Int? {
+            let positions = events.map { event in
+                event.position.split(whereSeparator: { $0.isWhitespace }).map({ Int($0) })
+            }
+            guard confirmed, !generation.isEmpty, path.hasPrefix("/"), path.hasSuffix(".logicx"),
+                  positions.allSatisfy({ $0.count == 4 && !$0.contains(nil) }),
+                  Set(positions).count == events.count,
+                  let index = events.firstIndex(where: { $0.position == position }),
+                  bpm.isFinite, TransportDispatcher.supportedTempoRange.contains(events[index].tempo)
+            else { return nil }
+            return index
+        }
+    }
+
+    static func apply(_ edit: Edit, runtime: AXLogicProElements.Runtime,
+                      holding: (AXUIElement) -> Bool) throws -> ChannelResult {
+        try requireMeasuredLocale(runtime: runtime, localeIdentifier: nil)
+        guard let window = try findTempoListWindow(runtime: runtime), holding(window) else {
+            throw ReadRefusal.tempoListWindowUnavailable
+        }
+        return try apply(edit, in: window, runtime: runtime, clean: {
+            guard AccessibilityChannel.observeTempoModal(runtime: runtime).refusalLabel == nil,
+                  let current = try? findTempoListWindow(runtime: runtime),
+                  CFEqual(current, window) else { return false }
+            return holding(window)
+        })
+    }
+
+    static func apply(_ edit: Edit, in window: AXUIElement, runtime: AXLogicProElements.Runtime,
+                      localeIdentifier: String? = nil, clock: Clock = .system,
+                      clean: () -> Bool) throws -> ChannelResult {
+        guard let index = edit.index else { throw ReadRefusal.eventContentChanged }
+        let before = edit.events
+        let target = edit.bpm
+        let initial = before[index].tempo
+        // Only subsequent SMPTE positions are derived from this change.
+        func matches(_ rows: [Event], tempo: Double) -> Bool {
+            guard rows.count == before.count else { return false }
+            return rows.indices.allSatisfy { i in
+                rows[i].position == before[i].position &&
+                    rows[i].tempo == (i == index ? tempo : before[i].tempo) &&
+                    (i > index || rows[i].smpte == before[i].smpte)
+            }
+        }
+        func reread() throws -> [Event] {
+            let rows = try read(in: window, localeIdentifier: localeIdentifier, runtime: runtime).events
+            guard clean() else { throw ReadRefusal.tempoListWindowCustodyLost }
+            return rows
+        }
+        guard try reread() == before else { throw ReadRefusal.eventContentChanged }
+        guard reachable(target, from: initial) else {
+            let offset = ticks(initial) % 10
+            let first = 50_000 + offset
+            let last = first + (9_900_000 - first) / 10 * 10
+            let clamped = min(max(target, Double(first) / 10_000), Double(last) / 10_000)
+            let lower = first + (Int((clamped * 10_000).rounded(.down)) - first) / 10 * 10
+            let neighbours: [Double]
+            if target != clamped {
+                neighbours = [clamped]
+            } else {
+                neighbours = [lower, lower + 10].map { Double($0) / 10_000 }
+            }
+            return .error(HonestContract.encodeStateC(error: .invalidParams,
+                hint: "The Tempo List moves by 0.001 BPM at finest within 5–990 BPM. The fourth decimal is preserved.",
+                extras: ["requested": target, "initial": initial, "reachable_neighbors": neighbours,
+                         "verified": false, "write_attempted": false]))
+        }
+        // A long request must not start an edit that cannot possibly fit its action budget.
+        var value = ticks(initial) / 10
+        var required = 0
+        while let step = AccessibilityChannel.tempoStep(from: value, to: ticks(target) / 10) {
+            required += 1
+            value += step
+        }
+        if required > maximumConvergenceWrites {
+            return .error(HonestContract.encodeStateC(error: .unsupportedState,
+                hint: "The measured digit path requires \(required) actions. The safety limit is 64 per walk.",
+                extras: ["requested": target, "initial": initial, "verified": false, "write_attempted": false]))
+        }
+        func permits(_ snapshot: Snapshot) -> Bool {
+            matches(snapshot.events, tempo: snapshot.events[index].tempo) && clean()
+        }
+        let outcome = setExistingTempo(at: index, to: target, in: window, localeIdentifier: localeIdentifier,
+            expectedEvents: before, permitsAction: permits, clock: clock, runtime: runtime)
+
+        // No thrown error after dispatch may reach the preflight/no-write handler.
+        func failure(_ hint: String, attempts: Int, rollback: String) -> ChannelResult {
+            .error(HonestContract.encodeStateC(error: .axWriteFailed, hint: hint,
+                extras: ["operation": "project.set_tempo_event", "verified": false, "write_attempted": attempts > 0,
+                         "attempts": attempts, "safe_to_retry": false, "rollback": rollback]))
+        }
+        switch outcome {
+        case .alreadyAtTarget:
+            guard !Task.isCancelled, (try? reread()) == before else {
+                return failure("Tempo changed before verification.", attempts: 0, rollback: "not_needed")
+            }
+            return .success(HonestContract.encodeStateA(extras: ["requested": target, "observed": initial,
+                "unchanged": true, "write_attempted": false, "attempts": 0]))
+        case let .unresolved(reason, receipt):
+            return failure(reason.description, attempts: receipt.attempts, rollback: "unresolved")
+        case let .refused(reason, receipt, rollback):
+            let status: String
+            switch rollback {
+            case .notNeeded: status = "not_needed"
+            case .failed: status = "failed"
+            case .restored: status = (try? reread()) == before ? "restored" : "unverified"
+            }
+            return failure(reason.description, attempts: receipt.attempts, rollback: status)
+        case let .converged(_, _, writes):
+            guard let rows = try? reread(), matches(rows, tempo: target), !Task.isCancelled else {
+                // A transient custody failure can clear. Only the original project and
+                // exact last owned value may authorize compensation.
+                let compensation = rollbackToInitialTempo(at: index, initial: before[index],
+                    expectedUnrelatedEvents: unrelatedEventWitnesses(in: before, excluding: index),
+                    in: window, localeIdentifier: localeIdentifier, runtime: runtime,
+                    convergenceDeadlineOverride: nil, clock: clock, digitWalk: true,
+                    permitsAction: permits, fallbackObserved: target)
+                if case .restored = compensation, (try? reread()) == before {
+                    return failure("Final verification failed. The original map was restored.", attempts: writes,
+                                   rollback: "restored")
+                }
+                return failure("Could not confirm the committed Tempo List.", attempts: writes, rollback: "unresolved")
+            }
+            let inverse = Edit(path: edit.path, generation: edit.generation, position: edit.position, events: rows, bpm: initial, confirmed: true)
+            guard let bytes = try? JSONEncoder().encode(inverse),
+                  let params = try? JSONSerialization.jsonObject(with: bytes) else {
+                return failure("Could not encode the inverse.", attempts: writes, rollback: "unresolved")
+            }
+            return .success(HonestContract.encodeStateA(extras: [
+                "operation": "project.set_tempo_event", "write_attempted": true, "attempts": writes,
+                "initial": initial, "requested": target, "observed": rows[index].tempo,
+                "position": edit.position, "coverage": "partial", "inverse": params,
+            ]))
+        }
     }
 }

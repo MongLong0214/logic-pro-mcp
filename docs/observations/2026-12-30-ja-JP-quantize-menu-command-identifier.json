@@ -1,0 +1,53 @@
+{
+ "id": "2026-12-30-ja-JP-quantize-menu-command-identifier",
+ "date": "2026-12-30",
+ "schema": 3,
+ "subject": "Identifier of the command under the grids of the quantize menu in ja-JP",
+ "question": "Do the title and the identifier of every item of the quantize menu agree?",
+ "verdict": "works",
+ "issues": [
+  1697
+ ],
+ "surface": "inspector.region",
+ "host": {
+  "app": "Logic Pro",
+  "version": "13.0.1",
+  "build": "7801.111.1",
+  "locale": "ja-JP",
+  "os": "macOS 26.3 (25D125)"
+ },
+ "reverify": {
+  "kind": "harness",
+  "command": "python3 Scripts/livekit/recipe_runner.py --binary <server> --only edit.quantize with Logic in ja-JP",
+  "expected": "Quantize is applied and read back; the item under the grids is passed over."
+ },
+ "depends": [
+  "Sources/LogicProMCP/Channels/AccessibilityChannel+Quantize.swift"
+ ],
+ "evidence": [
+  "evidence/2026-12-30-ja-JP-quantize-menu-command-identifier.json"
+ ],
+ "method": "The server opened the quantize menu of the Region inspector on a disposable project, read every item and stopped at the first whose title and identifier differ. The menu was closed again without a choice.",
+ "observations": [
+  {
+   "what": "item 41",
+   "read_status": "index=41 role=AXMenuItem title=Optional(\"グルーブテンプレートを作成\") identifier=Optional(\"Make Groove Template\")"
+  }
+ ],
+ "conclusion": "The command under the grids is translated and keeps the English identifier. It is no grid.",
+ "limits": [
+  "Only the first differing item was reported. Items after it were not read in this run."
+ ],
+ "supersedes": null,
+ "canon": [
+  {
+   "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/ja/Make%20Groove%20Template#value",
+   "value": "グルーブテンプレートを作成",
+   "used_for": "The title of the item whose identifier stays English.",
+   "binding": {
+    "kind": "record",
+    "field": "observations"
+   }
+  }
+ ]
+}

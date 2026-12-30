@@ -88,3 +88,28 @@ func publicEditableReferences(
         return note.reference
     }
 }
+
+extension LogicProjectData {
+    /// Check the parsed result independently of its byte offsets. The existing
+    /// offline editor also compares flexState on each of Logic's two saves.
+    func checkFlexReadback(_ next: Self, region: RegionEntry, before: [FlexNote],
+                           chosen: [FlexNote], changes: [TimelineEdit.FlexChange]) throws {
+        let after = next.flexNotes(entryHead: region.entryHead, regionStart: region.start)
+        let selected = Set(chosen.map(\.at))
+        let failure = Failure.outOfRange("Flex Pitch readback lost the note or changed another note")
+        guard before.count == after.count, next.flexAnalysisIssue(region, notes: after) == nil else { throw failure }
+        for (a, b) in zip(before, after) {
+            guard selected.contains(a.at) else {
+                guard a == b else { throw failure }
+                continue
+            }
+            guard a.frame == b.frame, a.frames == b.frames, a.tick == b.tick,
+                  a.detected == b.detected, a.at == b.at else { throw failure }
+            if changes.count == 1, case let .pitchBy(delta) = changes[0] {
+                guard abs(b.pitch - a.pitch - delta) < 0.0001, a.correction == b.correction,
+                      a.gain == b.gain, a.vibrato == b.vibrato, a.formant == b.formant,
+                      a.driftIn == b.driftIn, a.driftOut == b.driftOut else { throw failure }
+            }
+        }
+    }
+}

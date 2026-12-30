@@ -64,9 +64,28 @@ def names(score):
 def every(names):return [n for n in (names['mix'], *names['parts'].values(), *names['without'].values(), names['silence'], names['empty']) if n]
 
 
+def capture_pair(reopen, plan, out, *, deterministic):
+    """Two serial openings of the same revision. Each host supplies both exported scores."""
+    from copy import deepcopy
+    from Scripts.score_bounces.plan import render, check, digest as plan_digest
+    from Scripts.score_bounces.verify import compare_runs
+
+    check(type(deterministic) is bool, "missing_repeat_mode")
+    frozen = deepcopy(plan)
+    folders = [Path(out) / name for name in ("first", "second")]
+    runs = []
+    for folder in folders:
+        with reopen() as host:
+            runs.append(render(host, frozen, folder))
+        check(plan_digest(plan) == plan_digest(frozen), "changed_plan")
+    repeat = compare_runs(*runs, deterministic=deterministic, directories=folders)
+    return dict(runs=runs, repeat=repeat)
+
+
 def bounced(record):
-    """The same record for Logic's bounces: it bounces everything but the score without its notes, which would be a project of its own."""
-    return dict(record, names=dict(record['names'], empty=None))
+    """Both independently captured silence controls are mandatory in Logic."""
+    require(record['names']['empty'] == 'No Notes', 'missing_empty_target')
+    return dict(record, live=True)
 
 
 def make(build, out, release=None, encoding=None):
@@ -102,10 +121,15 @@ def judge(root, record, *, slack=0):
     Logic ends the file where its rounded tempi end). No file is levelled or moved in time."""
     label, bars, out, x = record['names'], record['bars'], [], {}
     want = bars[-1]; first = None
+    if record.get('live'):
+        slack = 0
     for n in every(label):
         path = Path(root) / (n + '.wav')
         if not path.exists():out.append('missing:' + n); continue
         i = sf.info(str(path)); shape = (i.samplerate, i.channels, i.subtype, i.frames)
+        if record.get('live') and (i.format != 'WAV' or i.subtype != 'PCM_24'):
+            out.append('format:' + n)
+            continue
         if i.samplerate != RATE or i.channels != 2 or i.subtype not in ('PCM_24', 'FLOAT'):out.append('format:' + n); continue
         if i.frames < want - slack:out.append('truncated:' + n); continue
         if i.frames > want + slack:out.append('extra_tail:' + n); continue
@@ -130,6 +154,9 @@ def same(a, b, record):
     """Files whose decoded samples differ between two folders, with the largest difference in dBFS: a reopened project must give none."""
     out = {}
     for n in every(record['names']):
+        if not all((Path(p)/(n+'.wav')).is_file() for p in (a,b)):
+            out[n] = 'missing'
+            continue
         x, y = (sf.read(str(Path(p) / (n + '.wav')), always_2d=True)[0] for p in (a, b))
         if x.shape != y.shape:out[n] = 'length'
         elif not np.array_equal(x, y):out[n] = round(20 * math.log10(float(np.abs(x - y).max())), 1)

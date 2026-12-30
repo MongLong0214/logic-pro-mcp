@@ -12,6 +12,7 @@ actor StateCache {
     private struct RetainedSessionReport: Sendable {
         let id: String
         let json: String
+        let colors: [(String, SavedTrackColor.Reading)]
         let projectEpoch: UInt64
         let projectPath: String?
         let hasDocument: Bool
@@ -36,6 +37,35 @@ actor StateCache {
         let strips: [ChannelStripState]
     }
     private var sessionReports: [RetainedSessionReport] = []
+    // Retain only recent removal causes, never discarded captures or their contents.
+    private var removedReportIDs: [(id: String, reason: String)] = []
+
+    private func rememberRemoval(_ id: String, _ reason: String) {
+        if removedReportIDs.count == Self.sessionCaptureLimit * 4 { removedReportIDs.removeFirst() }
+        removedReportIDs.append((id, reason))
+    }
+
+    private func pruneReports(at now: ContinuousClock.Instant, checkDocument: Bool = true) {
+        var retained: [RetainedSessionReport] = []
+        for report in sessionReports {
+            if report.expiresAt <= now { rememberRemoval(report.id, "expired") }
+            else if report.projectEpoch != projectEpoch ||
+                (checkDocument && (report.projectPath != project.filePath || report.hasDocument != hasDocument)) {
+                rememberRemoval(report.id, "no_longer_current")
+            } else { retained.append(report) }
+        }
+        sessionReports = retained
+    }
+
+    func organizeSnapshotFailure(_ id: String) -> String {
+        pruneReports(at: sessionCaptureNow())
+        guard Self.sessionReportHasBoundPath(project.filePath) else { return "unbound" }
+        if let report = sessionReports.first(where: { $0.id == id }) {
+            return report.capture == nil || report.request == nil ? "unbound" : "no_longer_current"
+        }
+        return removedReportIDs.last(where: { $0.id == id })?.reason ?? "unknown"
+    }
+
     private let sessionCaptureNow: @Sendable () -> ContinuousClock.Instant
 
     init(sessionCaptureNow: @escaping @Sendable () -> ContinuousClock.Instant = { .now }) {
@@ -52,36 +82,68 @@ actor StateCache {
                              capture: SessionPopulationObservation.Capture? = nil,
                              request: SessionPopulationObservation.Request? = nil,
                              stoppingWhen stop: @Sendable () -> Bool = { false }) -> Bool {
-        guard !Task.isCancelled, !stop() else { return false }
+        storeSessionReport(id: id, json: json, capturedEpoch: capturedEpoch, capturedPath: capturedPath,
+                           capture: capture, request: request, stoppingWhen: stop) == .retained
+    }
+
+    enum ReportStorage: String, Sendable {
+        case retained, cancelled, ownershipLost, unboundPath, reportTooLarge, epochChanged, pathChanged
+        case captureIDMismatch, captureEpochMismatch, capturePathMismatch, contentEncodingFailed, combinedSizeExceeded
+    }
+
+    func savedColorBinding(_ ref: String, snapshotID: String? = nil) -> SavedTrackColor.Reading? {
         let now = sessionCaptureNow()
-        sessionReports.removeAll { $0.expiresAt <= now || $0.projectEpoch != projectEpoch }
-        guard Self.sessionReportHasBoundPath(capturedPath),
-              json.utf8.count <= Self.sessionCaptureByteLimit,
-              capturedEpoch == projectEpoch, capturedPath == project.filePath else { return false }
-        // Native values preserve provenance fields deliberately omitted by Codable (for
-        // example TrackState.liveIdentityBacked). Encoding here only measures bounded storage.
-        if let capture {
-            guard capture.captureID == id, capture.projectEpoch == capturedEpoch,
-                  capture.project.filePath == capturedPath,
-                  let data = try? JSONEncoder().encode(InspectionContent(
-                    project: capture.project, tracks: capture.tracks, strips: capture.channelStrips)),
-                  data.count + json.utf8.count <= Self.sessionCaptureByteLimit else { return false }
+        for report in sessionReports.reversed() where report.expiresAt > now && report.projectEpoch == projectEpoch
+            && report.projectPath == project.filePath && report.hasDocument == hasDocument {
+            if let snapshotID, report.id != snapshotID { continue }
+            let matches = report.colors.filter { $0.0 == ref }
+            if !matches.isEmpty { return matches.count == 1 ? matches[0].1 : nil }
         }
-        guard !Task.isCancelled, !stop() else { return false }
-        if sessionReports.count == Self.sessionCaptureLimit { sessionReports.removeFirst() }
+        return nil
+    }
+
+    func storeSessionReport(id: String, json: String, capturedEpoch: UInt64, capturedPath: String?,
+                            capture: SessionPopulationObservation.Capture? = nil,
+                            request: SessionPopulationObservation.Request? = nil,
+                            colors: [(String, SavedTrackColor.Reading)] = [],
+                            stoppingWhen stop: @Sendable () -> Bool = { false }) -> ReportStorage {
+        guard !Task.isCancelled else { return .cancelled }
+        guard !stop() else { return .ownershipLost }
+        let now = sessionCaptureNow()
+        pruneReports(at: now, checkDocument: false)
+        guard Self.sessionReportHasBoundPath(capturedPath) else { return .unboundPath }
+        let reportBytes = json.utf8.count
+        guard reportBytes <= Self.sessionCaptureByteLimit else { return .reportTooLarge }
+        guard capturedEpoch == projectEpoch else { return .epochChanged }
+        guard capturedPath == project.filePath else { return .pathChanged }
+        // Encoding only measures bounded storage. Keep the original native provenance.
+        if let capture {
+            guard capture.captureID == id else { return .captureIDMismatch }
+            guard capture.projectEpoch == capturedEpoch else { return .captureEpochMismatch }
+            guard capture.project.filePath == capturedPath else { return .capturePathMismatch }
+            guard let data = try? JSONEncoder().encode(InspectionContent(
+                project: capture.project, tracks: capture.tracks, strips: capture.channelStrips)) else {
+                return .contentEncodingFailed
+            }
+            guard data.count + reportBytes <= Self.sessionCaptureByteLimit else { return .combinedSizeExceeded }
+        }
+        guard !Task.isCancelled else { return .cancelled }
+        guard !stop() else { return .ownershipLost }
+        if sessionReports.count == Self.sessionCaptureLimit {
+            let evicted = sessionReports.removeFirst()
+            rememberRemoval(evicted.id, "evicted")
+        }
         sessionReports.append(RetainedSessionReport(
-            id: id, json: json, projectEpoch: capturedEpoch, projectPath: capturedPath,
+            id: id, json: json, colors: colors, projectEpoch: capturedEpoch, projectPath: capturedPath,
             hasDocument: hasDocument, capture: capture, request: request,
             expiresAt: now.advanced(by: Self.sessionCaptureLifetime)
         ))
-        return true
+        return .retained
     }
 
     func retainedSessionReport(id: String) -> String? {
         let now = sessionCaptureNow()
-        sessionReports.removeAll {
-            $0.expiresAt <= now || $0.projectEpoch != projectEpoch || $0.projectPath != project.filePath || $0.hasDocument != hasDocument
-        }
+        pruneReports(at: now)
         return sessionReports.first { $0.id == id }?.json
     }
 
@@ -92,26 +154,27 @@ actor StateCache {
         return RetainedInspection(capture: capture, request: request, expiresAt: report.expiresAt)
     }
 
-    /// Recover an actual prior own-gesture pair for this exact issued physical
+    /// Recover a unique held or restored pair for this exact issued physical
     /// source. This is a historical tether, never current membership or write
     /// permission; the scalar operation must independently renew both ends.
     func retainedMixerAssociation(reference: TargetReference, source: AXMixerStripBinding.Binding,
                                   snapshot: TargetRegistrySnapshot) -> AccessibilityChannel.HeldSelectionAssociation.Pair? {
         let now = sessionCaptureNow()
-        sessionReports.removeAll {
-            $0.expiresAt <= now || $0.projectEpoch != projectEpoch || $0.projectPath != project.filePath || $0.hasDocument != hasDocument
-        }
+        pruneReports(at: now)
         var result: AccessibilityChannel.HeldSelectionAssociation.Pair?
         for report in sessionReports {
             guard let capture = report.capture, capture.targetSnapshot == snapshot,
                   capture.before == capture.after, capture.referencesEnabled, !capture.referencesStale,
                   let population = capture.freshPopulation, population.stable,
-                  population.uiEffects.restoration == "restored" else { continue }
+                  population.namingSelectionPreserved else { continue }
             let rows = capture.channelStrips.indices.filter {
                 capture.mixerReference(at: $0) == reference && capture.channelStrips[$0].physicalBinding?.matches(source) == true
             }
             guard rows.count == 1 else { continue }
             let pairs = population.selectionAssociations.filter { $0.strip.matches(source) }
+            // Reading the routing makes Logic draw strips anew and leaves few pairs in that capture (#291, 5 of 31):
+            // a report without a pair for this strip says nothing about it.
+            if pairs.isEmpty { continue }
             guard pairs.count == 1, let pair = pairs.first,
                   population.selectionAssociations.filter({ $0.track.matches(pair.track) }).count == 1 else { return nil }
             if let result, !result.track.matches(pair.track) { return nil }
@@ -121,26 +184,25 @@ actor StateCache {
     }
 
     /// An Arrange reference cannot address a Mixer ordinal. Retain only the
-    /// actual issued header's unique own-gesture physical pair; the writer
+    /// actual issued header's unique physical pair; the writer
     /// still revalidates current CF membership before every action.
     func retainedTrackMixerAssociation(reference: TargetReference, track: AXTrackBinding.Binding,
                                        snapshot: TargetRegistrySnapshot) -> AccessibilityChannel.HeldSelectionAssociation.Pair? {
         let now = sessionCaptureNow()
-        sessionReports.removeAll {
-            $0.expiresAt <= now || $0.projectEpoch != projectEpoch || $0.projectPath != project.filePath || $0.hasDocument != hasDocument
-        }
+        pruneReports(at: now)
         var result: AccessibilityChannel.HeldSelectionAssociation.Pair?
         for report in sessionReports {
             guard let capture = report.capture, capture.targetSnapshot == snapshot,
                   capture.before == capture.after, capture.referencesEnabled, !capture.referencesStale,
                   let issued = capture.issued, let population = capture.freshPopulation, population.stable,
-                  population.uiEffects.restoration == "restored" else { continue }
+                  population.namingSelectionPreserved else { continue }
             let tracks = TrackReferenceIssuance.liveInventory(capture.tracks)
             let rows = tracks.indices.filter {
                 $0 < issued.byRow.count && issued.byRow[$0] == reference && tracks[$0].physicalBinding?.matches(track) == true
             }
             guard rows.count == 1 else { continue }
             let pairs = population.selectionAssociations.filter { $0.track.matches(track) }
+            if pairs.isEmpty { continue }
             guard pairs.count == 1, let pair = pairs.first,
                   population.selectionAssociations.filter({ $0.strip.matches(pair.strip) }).count == 1,
                   capture.channelStrips.indices.filter({
@@ -153,8 +215,31 @@ actor StateCache {
     }
 
     func inspectionIsCurrent(_ capture: SessionPopulationObservation.Capture) -> Bool {
-        SessionPopulationObservation.captureMovementReason(capture: capture) == nil &&
-            capture.after == captureBoundary(watching: SessionPopulationObservation.watchedSections)
+        let now = captureBoundary(watching: SessionPopulationObservation.watchedSections)
+        let prior = capture.after
+        guard SessionPopulationObservation.captureMovementReason(capture: capture) == nil,
+              now.hasDocument == prior.hasDocument, now.axOccluded == prior.axOccluded,
+              now.occlusionRevision == prior.occlusionRevision else { return false }
+        var current = true
+        // Report every section that moved; the first one must not hide the next.
+        for section in SessionPopulationObservation.watchedSections where now.versions[section] != prior.versions[section] {
+            guard let start = prior.versions[section], start.projectEpoch == now.versions[section]?.projectEpoch,
+                  start.sectionRevision >= lastContentChange[section, default: 0],
+                  section != .tracks || start.sectionRevision >= lastTrackSelectionChange
+                      || Self.sameSelection(capture.tracks, tracks) else {
+                if section == .tracks {
+                    let delta = Self.trackDifference(capture.tracks, tracks)
+                    Log.info("Inspection changed section=tracks writer=\(trackRevisionWriter) content_revision=\(lastTrackContentChange) selection_revision=\(lastTrackSelectionChange) delta=\(delta)", subsystem: "poller")
+                } else if section == .mixer {
+                    Log.info("Inspection changed section=mixer delta=\(Self.stripDifference(capture.channelStrips, channelStrips))", subsystem: "poller")
+                } else {
+                    Log.info("Inspection changed section=\(section.rawValue)", subsystem: "poller")
+                }
+                current = false
+                continue
+            }
+        }
+        return current
     }
 
     func retainRepairPlan(_ plan: ProjectSessionAudit.CanonicalRepairPlan, snapshotID: String) -> Bool {
@@ -458,6 +543,30 @@ actor StateCache {
         )
     }
 
+    struct PopulationConflict: Error {
+        let sections: [String]
+    }
+
+    func acceptOwnedPopulation(_ population: SessionPopulationObservation.FreshPopulation,
+        started: CaptureBoundary, request: SessionPopulationObservation.Request,
+        stoppingWhen stop: @Sendable () -> Bool) throws -> SessionPopulationObservation.AcceptedPopulation {
+        let boundary = population.associationReadbackBoundary ?? started
+        // An independent read after restoring selection can renew the selection
+        // boundary, but cannot erase a concurrent edit from the original walk.
+        if let tracks = started.versions[.tracks], tracks.sectionRevision < lastTrackContentChange {
+            Log.info("Inspection refused: tracks changed during the reading, writer=\(trackContentWriter)", subsystem: "poller")
+            throw PopulationConflict(sections: ["tracks"])
+        }
+        if let accepted = acceptFreshPopulation(population, ifCurrent: boundary, request: request, stoppingWhen: stop) {
+            return accepted
+        }
+        try SessionPopulationObservation.requireOwnedAcquisition()
+        let current = captureBoundary(watching: request.acquisitionSections)
+        let changed = request.acquisitionSections.filter { current.versions[$0] != boundary.versions[$0] }
+        guard !changed.isEmpty else { throw SessionPopulationObservation.AcquisitionError.ownershipLost }
+        throw PopulationConflict(sections: changed.map(\.rawValue))
+    }
+
     /// Accept this request's native values atomically against the boundary it started with.
     /// Failed domains may preserve the ordinary cache, but never borrow its rows into this report.
     func acceptFreshPopulation(
@@ -471,8 +580,19 @@ actor StateCache {
         let sections = population.strips == nil
             ? request?.acquisitionSections ?? SessionPopulationObservation.watchedSections
             : SessionPopulationObservation.watchedSections
-        guard !stop(), captureBoundary(watching: sections) == before else {
-            let current = captureBoundary(watching: sections)
+        let current = captureBoundary(watching: sections)
+        var expected = before.versions
+        if let start = expected[.tracks], let end = current.versions[.tracks],
+           start.projectEpoch == end.projectEpoch, start.sectionRevision >= lastTrackContentChange,
+           start.sectionRevision >= lastTrackSelectionChange
+               || Self.sameSelection(population.hasCapturedTrackExposure ? population.restoredTracks : population.tracks, tracks)
+               || (request?.allowUINavigation == true
+               && population.uiEffects.navigationPerformed
+               && population.uiEffects.attempted.contains(where: { ["track_selection", "mixer_selection"].contains($0) })) {
+            expected[.tracks] = end
+        }
+        guard !stop(), current.versions == expected, current.hasDocument == before.hasDocument,
+              current.occlusionRevision == before.occlusionRevision, current.axOccluded == before.axOccluded else {
             let changed = sections.filter { current.versions[$0] != before.versions[$0] }.map(\.rawValue)
             Log.info("Fresh population acceptance unavailable: changed_sections=\(changed), document_changed=\(current.hasDocument != before.hasDocument), occlusion_changed=\(current.occlusionRevision != before.occlusionRevision || current.axOccluded != before.axOccluded), stable=\(population.stable)", subsystem: "poller")
             return nil
@@ -482,7 +602,7 @@ actor StateCache {
             updateDocumentState(true)
             if let freshTracks = population.hasCapturedTrackExposure ? population.restoredTracks : population.tracks {
                 // A completely read empty rail is positive evidence, unlike an empty failed poll.
-                tracks = freshTracks
+                tracks = freshTracks.map { keepingPolledType($0) }
                 tracksFetchedAt = population.endedAt
                 tracksProjectIdentity = currentProjectIdentity()
                 consecutiveEmptyPolls = 0
@@ -629,7 +749,115 @@ actor StateCache {
         }
     }
 
-    private func advanceSectionRevision(_ section: CacheSectionID) {
+    // Ordinary CAS and retained captures still see every revision. A fresh AX
+    // walk can outlive equal polls and its own MCU Select echoes, never an edit
+    // (including a rename followed by a rename back).
+    // CAS still advances on an equal poll. Retained plans care about intervening
+    // content changes, including a change followed by a return to the same value.
+    private var lastContentChange: [CacheSectionID: UInt64] = [:]
+    private var lastTrackContentChange: UInt64 { lastContentChange[.tracks, default: 0] }
+    private var lastTrackSelectionChange: UInt64 = 0
+
+    /// The surface repeats a selection when Logic gets round to it, seconds after a command put it back.
+    /// An echo that names what the reading itself saw is no change of the session.
+    private static func sameSelection(_ read: [TrackState]?, _ cached: [TrackState]) -> Bool {
+        guard let read else { return false }
+        return read.map(\.isSelected) == cached.map(\.isSelected)
+    }
+
+    private static func sameTrackContent(_ a: TrackState, _ b: TrackState) -> Bool {
+        guard a.id == b.id, a.name.utf8.elementsEqual(b.name.utf8), a.type == b.type,
+              a.isMuted == b.isMuted, a.isSoloed == b.isSoloed, a.isArmed == b.isArmed,
+              a.isInputMonitoring == b.isInputMonitoring, a.hideButtonReadback == b.hideButtonReadback,
+              a.levelDB == b.levelDB, a.pan == b.pan, a.panObserved == b.panObserved,
+              a.automationMode == b.automationMode, a.color == b.color, a.placeholder == b.placeholder,
+              a.liveIdentityBacked == b.liveIdentityBacked, a.isStackHeader == b.isStackHeader,
+              a.stackCollapsed == b.stackCollapsed else { return false }
+        switch (a.physicalBinding, b.physicalBinding) {
+        case (nil, nil): return true
+        case (.some(let lhs), .some(let rhs)): return lhs.matches(rhs)
+        default: return false
+        }
+    }
+
+    /// An inspection asks for no type, because that Help read moves the focus. Its `.unknown`
+    /// is not a reading, so the type the poll read from this same named header stays. Otherwise
+    /// the next poll, reading that type again, would count as an edit of the project.
+    private func keepingPolledType(_ row: TrackState) -> TrackState {
+        guard row.type == .unknown, let header = row.physicalBinding,
+              let polled = tracks.first(where: { $0.physicalBinding?.matches(header) == true }),
+              polled.name.utf8.elementsEqual(row.name.utf8) else { return row }
+        var kept = row
+        kept.type = polled.type
+        return kept
+    }
+
+    private var trackRevisionWriter = "initial"
+    /// Who last changed more than the selection, and what. A Select echo after it must not take its place.
+    private var trackContentWriter = "initial"
+
+    /// Every differing row, grouped by its fields: the first row alone hid the others.
+    private static func trackDifference(_ old: [TrackState], _ new: [TrackState]) -> String {
+        guard old.count == new.count else { return "count \(old.count)->\(new.count)" }
+        var rowsByFields: [String: [Int]] = [:]
+        for (i, rows) in zip(old, new).enumerated() {
+            let (a, b) = rows
+            var fields: [String] = []
+            if a.id != b.id { fields.append("id") }
+            if !a.name.utf8.elementsEqual(b.name.utf8) { fields.append("name") }
+            if a.type != b.type { fields.append("type") }
+            if a.isMuted != b.isMuted || a.isSoloed != b.isSoloed || a.isArmed != b.isArmed
+                || a.isInputMonitoring != b.isInputMonitoring { fields.append("buttons") }
+            if a.hideButtonReadback != b.hideButtonReadback { fields.append("hide") }
+            if a.levelDB != b.levelDB { fields.append("level") }
+            if a.pan != b.pan || a.panObserved != b.panObserved { fields.append("pan") }
+            if a.automationMode != b.automationMode { fields.append("automation") }
+            if a.color != b.color { fields.append("color") }
+            if a.isStackHeader != b.isStackHeader || a.stackCollapsed != b.stackCollapsed { fields.append("stack") }
+            if a.isSelected != b.isSelected { fields.append("selection") }
+            if a.selectionReadback != b.selectionReadback { fields.append("selectionReadback") }
+            if a.placeholder != b.placeholder || a.liveIdentityBacked != b.liveIdentityBacked { fields.append("identity") }
+            if let lhs = a.physicalBinding, let rhs = b.physicalBinding {
+                if !lhs.matches(rhs) { fields.append("binding_changed") }
+            } else if (a.physicalBinding == nil) != (b.physicalBinding == nil) {
+                fields.append(b.physicalBinding == nil ? "binding_lost" : "binding_added")
+            }
+            if !fields.isEmpty { rowsByFields[fields.joined(separator: "+"), default: []].append(i) }
+        }
+        guard !rowsByFields.isEmpty else { return "currently_equal" }
+        return rowsByFields.sorted { $0.key < $1.key }.map { "\($0.key) rows=\($0.value)" }.joined(separator: "; ")
+    }
+
+    private static func stripDifference(_ old: [ChannelStripState], _ new: [ChannelStripState]) -> String {
+        guard old.count == new.count else { return "count \(old.count)->\(new.count)" }
+        var rowsByFields: [String: [Int]] = [:]
+        for (i, rows) in zip(old, new).enumerated() {
+            let (a, b) = rows
+            var fields: [String] = []
+            if a.name != b.name { fields.append("name") }
+            if a.levelDB != b.levelDB || a.volumeReadback != b.volumeReadback { fields.append("volume") }
+            if a.pan != b.pan || a.panReadback != b.panReadback { fields.append("pan") }
+            if a.panModeObservation != b.panModeObservation { fields.append("pan_mode") }
+            if a.input != b.input || a.inputObservation != b.inputObservation { fields.append("input") }
+            if a.output != b.output || a.outputObservation != b.outputObservation { fields.append("output") }
+            if a.sendEvidence != b.sendEvidence { fields.append("sends") }
+            if a.pluginsSource != b.pluginsSource || a.pluginsFullyObserved != b.pluginsFullyObserved
+                || a.plugins.count != b.plugins.count { fields.append("plugins") }
+            if a.physicalBinding.map({ held in b.physicalBinding?.matches(held) == true }) ?? (b.physicalBinding == nil) == false {
+                fields.append("binding")
+            }
+            if !fields.isEmpty { rowsByFields[fields.joined(separator: "+"), default: []].append(i) }
+        }
+        guard !rowsByFields.isEmpty else { return "currently_equal" }
+        return rowsByFields.sorted { $0.key < $1.key }.map { "\($0.key) rows=\($0.value)" }.joined(separator: "; ")
+    }
+
+    private func advanceSectionRevision(_ section: CacheSectionID, writer: String = #function) {
+        if section == .tracks {
+            trackRevisionWriter = writer
+            trackContentWriter = writer
+        }
+        lastContentChange[section] = sectionRevision(section) &+ 1
         sectionRevisions[section, default: 0] += 1
     }
 
@@ -678,6 +906,10 @@ actor StateCache {
     }
 
     func updateTracks(_ newTracks: [TrackState]) {
+        updateTracks(newTracks, writer: #function)
+    }
+
+    private func updateTracks(_ newTracks: [TrackState], writer: String) {
         // v3.1.1 (P1-3) — debounce empty-list overwrites caused by a modal
         // dialog briefly occluding the arrange window. While `hasDocument`
         // is true and the prior cache was non-empty, the first two empty
@@ -696,10 +928,17 @@ actor StateCache {
         } else if !newTracks.isEmpty {
             consecutiveEmptyPolls = 0
         }
+        let equalPoll = tracks.count == newTracks.count && zip(tracks, newTracks).allSatisfy {
+            Self.sameTrackContent($0, $1) && $0.isSelected == $1.isSelected && $0.selectionReadback == $1.selectionReadback
+        }
+        if equalPoll {
+            sectionRevisions[.tracks, default: 0] += 1
+        } else {
+            advanceSectionRevision(.tracks, writer: "\(writer) change=\(Self.trackDifference(tracks, newTracks))")
+        }
         tracks = newTracks
         tracksFetchedAt = Date()
         tracksProjectIdentity = currentProjectIdentity()
-        advanceSectionRevision(.tracks)
     }
 
     /// Applies `newTracks` only if the tracks section has not moved on since
@@ -707,7 +946,7 @@ actor StateCache {
     @discardableResult
     func updateTracks(_ newTracks: [TrackState], ifCurrent observed: SectionVersion) -> Bool {
         guard accepts(observed, for: .tracks) else { return false }
-        updateTracks(newTracks)
+        updateTracks(newTracks, writer: #function)
         return true
     }
 
@@ -728,7 +967,7 @@ actor StateCache {
     func applyTracks(_ newTracks: [TrackState], ifCurrent observed: SectionVersion) -> Bool {
         guard accepts(observed, for: .tracks) else { return false }
         let before = sectionRevisions[.tracks, default: 0]
-        updateTracks(newTracks)
+        updateTracks(newTracks, writer: #function)
         return sectionRevisions[.tracks, default: 0] != before
     }
 
@@ -778,7 +1017,7 @@ actor StateCache {
         updateDocumentState(true)
         updateAXOccluded(false)
         let before = sectionRevisions[.tracks, default: 0]
-        updateTracks(newTracks)
+        updateTracks(newTracks, writer: #function)
         return sectionRevisions[.tracks, default: 0] != before
     }
 
@@ -797,8 +1036,24 @@ actor StateCache {
     func updateTrack(at index: Int, mutator: (inout TrackState) -> Void) {
         ensureTrackExists(at: index)
         guard tracks.indices.contains(index) else { return }
+        let old = tracks[index]
         mutator(&tracks[index])
-        advanceSectionRevision(.tracks)
+        if Self.sameTrackContent(old, tracks[index]) {
+            sectionRevisions[.tracks, default: 0] += 1
+            if old.isSelected != tracks[index].isSelected || old.selectionReadback != tracks[index].selectionReadback {
+                trackRevisionWriter = #function
+                lastTrackSelectionChange = sectionRevision(.tracks)
+            }
+        } else {
+            advanceSectionRevision(.tracks, writer: "\(#function) index=\(index) change=\(Self.trackDifference([old], [tracks[index]]))")
+        }
+    }
+
+    /// The control surface shows outputs and Aux strips behind the last track. Once a poll has read the
+    /// track list, a lamp of such a strip may not lengthen it: the next poll would take the invented rows
+    /// away again, and both count as a changed session.
+    func surfaceMayWriteTrack(at index: Int) -> Bool {
+        tracks.indices.contains(index) || !tracks.contains(where: \.liveIdentityBacked)
     }
 
     /// Applies the track mutation only if the tracks section has not moved on
@@ -820,11 +1075,16 @@ actor StateCache {
     func selectOnly(trackAt index: Int) {
         ensureTrackExists(at: index)
         guard tracks.indices.contains(index) else { return }
+        let unchanged = tracks.indices.allSatisfy { tracks[$0].isSelected == ($0 == index) && tracks[$0].selectionReadback == nil }
         for i in tracks.indices {
             tracks[i].isSelected = (i == index)
             tracks[i].selectionReadback = nil
         }
-        advanceSectionRevision(.tracks)
+        sectionRevisions[.tracks, default: 0] += 1
+        if !unchanged {
+            trackRevisionWriter = #function
+            lastTrackSelectionChange = sectionRevision(.tracks)
+        }
     }
 
     /// Applies the selection only if the tracks section has not moved on since
@@ -837,9 +1097,26 @@ actor StateCache {
     }
 
     func updateChannelStrips(_ strips: [ChannelStripState]) {
+        let equal = channelStrips.count == strips.count && zip(channelStrips, strips).allSatisfy { a, b in
+            guard a.volumeReadback == b.volumeReadback, a.panReadback == b.panReadback,
+                  a.sendEvidence == b.sendEvidence, a.sendRowLevels == b.sendRowLevels, a.pluginsFullyObserved == b.pluginsFullyObserved,
+                  a.physicalBinding.map({ owner in b.physicalBinding?.matches(owner) == true }) ?? (b.physicalBinding == nil),
+                  a.assignedSendControls.count == b.assignedSendControls.count,
+                  zip(a.assignedSendControls, b.assignedSendControls).allSatisfy({ $0.matches($1) }),
+                  a.typeLabelBinding.map({ owner in b.typeLabelBinding?.matches(owner) == true }) ?? (b.typeLabelBinding == nil),
+                  a.inputSlotBinding.map({ owner in b.inputSlotBinding?.matches(owner) == true }) ?? (b.inputSlotBinding == nil)
+            else { return false }
+            return true
+        }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let unchanged = equal && (try? encoder.encode(strips)).map { bytes in
+            bytes == (try? encoder.encode(channelStrips))
+        } == true
         channelStrips = strips
         mixerFetchedAt = Date()
-        advanceSectionRevision(.mixer)
+        if unchanged { sectionRevisions[.mixer, default: 0] += 1 }
+        else { advanceSectionRevision(.mixer) }
     }
 
     /// Applies `strips` only if the mixer has not changed since `observed` was
@@ -918,9 +1195,13 @@ actor StateCache {
             advanceProjectEpoch()
             clearProjectDependentState()
         }
+        let equal = project.name.utf8.elementsEqual(info.name.utf8) && project.filePath == info.filePath
+            && project.tempo == info.tempo && project.timeSignature == info.timeSignature
+            && project.sampleRate == info.sampleRate && project.bitDepth == info.bitDepth && project.trackCount == info.trackCount
         project = info
         projectFetchedAt = Date()
-        advanceSectionRevision(.project)
+        if equal { sectionRevisions[.project, default: 0] += 1 }
+        else { advanceSectionRevision(.project) }
     }
 
     /// Applies `info` only if the project section has not changed since

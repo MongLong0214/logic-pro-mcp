@@ -9,7 +9,7 @@ An operation with a row in the recipe table that the gate cannot read itself is 
 `Scripts/livekit/recipe_runner.py`, which the same qualification runs on the same binary.
 Nothing listed here is reported as qualified.
 
-Listed operations: 121
+Listed operations: 123
 
 ## By reason
 
@@ -18,10 +18,10 @@ Listed operations: 121
 | `consent_probe_only` | 3 |
 | `env_precondition` | 1 |
 | `needs_fixture_value_check` | 2 |
-| `readback_not_compared` | 22 |
+| `readback_not_compared` | 21 |
 | `readback_not_independent` | 1 |
-| `semantic_validator_unavailable` | 11 |
-| `unknown_param_probe_only` | 80 |
+| `semantic_validator_unavailable` | 12 |
+| `unknown_param_probe_only` | 82 |
 | `unsupported_by_contract` | 1 |
 
 ## Operations
@@ -34,7 +34,6 @@ Listed operations: 121
 | `tracks.scan_plugin_presets` | `env_precondition` | requires an open plug-in window with a Setting dropdown and has no target identity (needs product P5) |
 | `midi.read_selected_region_events` | `needs_fixture_value_check` | credit needs the fixture-bound value check: raw_rows.count == N and the Event List count text == N (measured M4: empty rows next to '0개의 이벤트'); no fixture is built yet (DESIGN 3/4) |
 | `plugins.get_inventory` | `needs_fixture_value_check` | credit needs the fixture-bound value check: the SI track's inventory is State A and complete; the response is otherwise never compared with logic://mixer, and no fixture is built yet (DESIGN 3/4) |
-| `audio.analyze_file` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `audio.analyze_spectrum` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `audio.compare_spectra` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `audio.recommend_compressor` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
@@ -57,6 +56,7 @@ Listed operations: 121
 | `tracks.resolve_path` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `tracks.scan_library` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `system.health` | `readback_not_independent` | the readback is a second read of the SAME producer (logic://system/health), so equality is an echo, not an independent observation (SemanticOracleTable.bespokeOperationIDs) |
+| `midi.read_region_events` | `semantic_validator_unavailable` | The scoped Event List read is partial. Independent fixture verification of region ownership, timing and traversal is still required. |
 | `mixer.get_input_bus_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs a fixture Aux; logic13_strip_parent_unreadable: under strip focus the passive Mixer witness cannot be built because the focused strip's AXParent reads -25212 (R4/L32-strip-pm); no new witness shape in v3.19.0 (CTO decision); with track-group focus it refuses 'no exact held selection scope', whose failing checkpoint is not yet named (D1 not built), although the Mixer route it needs does move the selection (R5/M4-write-S1-1..3) |
 | `mixer.get_output_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); the product's own strip listing does supply a physical mix_ target_ref on Logic 13 (inspect_session strips: six strips, each audio strip with an observed output) and the read answered with it (current_output stereo_output), but the sweep's classifier of the listing's output label does not recognise the Korean label of the Stereo Output slot, so the gate sent no target_ref and the read refused with invalid_params; even with a target_ref the oracle's best status here is protocolSmoke |
 | `mixer.get_send_bypass_verified` | `semantic_validator_unavailable` | the oracle declares an independent-readback deferral (best status is protocolSmoke); needs an occupied send; readback_unavailable 3/3 on Logic 13 (P10); logic13_strip_parent_unreadable: under strip focus the passive Mixer witness cannot be built because the focused strip's AXParent reads -25212 (R4/L32-strip-pm); no new witness shape in v3.19.0 (CTO decision) |
@@ -134,11 +134,13 @@ Listed operations: 121
 | `project.quit` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs Logic quit, which the standing rules forbid during the gate (owner decision, DESIGN 9) |
 | `project.save` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a saved fixture project and a host mtime readback (DESIGN 6a) |
 | `project.save_as` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the fixture builder (DESIGN 3 F2) and a host filesystem readback |
+| `project.set_tempo_event` | `unknown_param_probe_only` | The gate only probes unknown parameters. Editing an existing Tempo List event needs an independent map readback and a verified inverse. |
 | `system.dialog_respond` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; it answers whatever dialog is open, so a recipe needs a dialog the drive itself raises (#1696) |
 | `system.saga_cancel` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a running saga and its journal as the readback (DESIGN 6a) |
 | `system.saga_execute` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; the only 'probe' is the invalid_params refusal for missing params that also seeds the trace store; no saga step ever runs (DESIGN 6a) |
 | `tracks.record_sequence` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; the fixture builder's first live call (DESIGN 3 F9); leaves a layer-101 display-mode menu unless closed; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `tracks.set_automation` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs a Mackie Control surface (owner decision, DESIGN 9) |
+| `tracks.set_color_verified` | `unknown_param_probe_only` | needs a disposable project with a save |
 | `tracks.set_instrument` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs the Library panel open (needs product P3) and a fixture SI track; its track-selection step is the select ladder (selectTrackViaAX, analysis-select/REPORT.md sibling table), which cannot move the selection on Logic 13 (R5/M4-railwrite-S1), so it is blocked with tracks.select |
 | `tracks.sort_verified` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; strict-param validation rejects it before the handler is looked up, so the handler never ran; needs fixture tracks in a known order and logic://tracks plus host headers as the readback (DESIGN 6a) |
 | `tracks.stack` | `unknown_param_probe_only` | only the unknown-parameter zero-write probe ran; its row in the recipe table is kept out of the gate because the command does not always get the exact track selection through the Mixer (selection_not_exact in 5 of 6 live runs on Logic 13.0, 2026-12-23) |

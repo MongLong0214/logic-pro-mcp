@@ -344,7 +344,8 @@ enum OperationHandlerRegistry {
                     // read the live AX surface, never the cache mirror.
                     sagaLiveReadback: dependencies.sagaLiveReadback,
                     // #412: the shared lifecycle deadline for the saga abandon race.
-                    sagaLifecycleDeadline: dependencies.sagaLifecycleDeadline
+                    sagaLifecycleDeadline: dependencies.sagaLifecycleDeadline,
+                    armKeyAssignment: ArmKeyAssignment.production
                 )
             }
         case .logicPlugins:

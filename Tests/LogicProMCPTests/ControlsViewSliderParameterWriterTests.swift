@@ -279,8 +279,8 @@ struct ControlsViewSliderParameterWriterTests {
         for (entry, keys, plugin) in [(chroma, chromaKeys, "chromaverb"), (tape, tapeKeys, "tape_delay")] {
             for key in keys {
                 let param = try #require(entry.parameters.first { $0.id == key })
-                let measured = try #require(param.provenance.inferenceReason?.contains("measured live 2026-12-28 fr-FR Logic 13.0 7801: \(plugin) \(key)"))
-                #expect(measured)
+                let reason = param.provenance.inferenceReason ?? ""
+                #expect(reason.contains("measured live 2026-12-28 fr-FR Logic 13.0 7801: \(plugin) \(key)"))
             }
         }
     }

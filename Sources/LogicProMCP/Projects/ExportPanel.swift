@@ -3,9 +3,8 @@ import Foundation
 
 /// Logic's bounce and track export panels, driven on their own elements.
 ///
-/// Measured on Logic 13.0: a panel opens on the folder that was used last, whichever project that
-/// belonged to, so an open panel proves nothing about the place. `press` therefore reads project, folder
-/// and name back in one step, and only then presses, once. A step that fails ends the run.
+/// LB-195: Save in the remembered folder under an unpredictable basename.
+/// Only the issuing process's matching open files can be delivered.
 struct ExportPanel: @unchecked Sendable {
     struct Refusal: Error, Equatable {
         let stage: String
@@ -13,15 +12,16 @@ struct ExportPanel: @unchecked Sendable {
     }
 
     let runtime: AXLogicProElements.Runtime
-    /// Sends one key to the open panel of that title, only while that panel is Logic's front window.
-    var key: (PanelKey, _ title: String) -> Bool = { PanelKey.send($0, to: $1) }
+    var capturePID: pid_t?
+    var observeCapture: ((ExportCapture) -> Void)?
     var pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     var now: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
 
     /// How to tell the windows this run opened from the user's: one rule per press that opens a window.
     private final class Opened {
         var rules: [(AXUIElement) -> Bool] = []
-        var folder: (field: AXUIElement, path: String)?
+        var capture: ExportCapture?
+        var stemFolder: String?
     }
     private let opened = Opened()
 
@@ -31,7 +31,6 @@ struct ExportPanel: @unchecked Sendable {
         static let confirm = "OKButton"
         static let cancel = "CancelButton"
         static let folderPath = "PathTextField"
-        static let closeSheet = "CloseButton"
     }
 
     // MARK: Reading Logic
@@ -133,7 +132,8 @@ struct ExportPanel: @unchecked Sendable {
     /// Presses a File menu item once and returns the window `isWanted` recognises.
     func open(_ path: [AXLocalePolicy.LabelSet], isWanted: @escaping (AXUIElement) -> Bool) throws -> AXUIElement {
         opened.rules = []
-        opened.folder = nil
+        opened.capture = nil
+        opened.stemFolder = nil
         guard let item = AXLogicProElements.menuItem(labelPath: path, runtime: runtime) else {
             throw Refusal(stage: "menu_item_missing", hint: "\(path.last?.canonical ?? "") was not found in Logic's File menu.")
         }
@@ -172,6 +172,7 @@ struct ExportPanel: @unchecked Sendable {
             throw Refusal(stage: "dialogs_unreadable", hint: "Logic's windows could not be read.")
         }
         let isNew: (AXUIElement) -> Bool = { window in !before.contains { CFEqual($0, window) } && isWanted(window) }
+        guard !AXHelpers.controlLookupStopped else { throw Refusal(stage: "cancelled", hint: "Cancelled before opening the panel.") }
         AXHelpers.performAction(control, kAXPressAction as String, runtime: runtime.ax)
         var found: AXUIElement?
         _ = wait(10) {
@@ -185,49 +186,23 @@ struct ExportPanel: @unchecked Sendable {
         return found
     }
 
-    // MARK: Folder, name, press
+    var capture: ExportCapture? { opened.capture }
 
-    /// Takes the panel to `folder` through its own Go to Folder sheet. No attribute of the panel sets the
-    /// folder, and a path written into the name field becomes the file's name.
-    func go(to folder: String, in panel: AXUIElement) throws {
-        try requireAlone(panel)
-        guard !children(panel).contains(where: { role($0) == kAXSheetRole as String }) else {
-            throw Refusal(stage: "dialog_beside", hint: "A sheet was already open on the panel.")
+    func reserve(_ target: String, stems: Bool = false) throws -> String {
+        guard let pid = capturePID ?? runtime.logicProPID() else {
+            throw Refusal(stage: "logic_unreadable", hint: "Logic’s process could not be identified.")
         }
-        let name = title(panel)
-        // Save panels accept the same AX edit as save_as. The stem folder
-        // chooser has no filename field. Never follow an uncertain edit with a key.
-        if let filename = element(Identifier.name, in: panel) {
-            AXHelpers.setAttribute(filename, kAXSelectedTextAttribute, "/" as CFString, runtime: runtime.ax)
-        } else {
-            guard identifier(panel) == "open-panel", key(.goToFolder, name) else {
-                throw Refusal(stage: "folder_key_withheld", hint: "Could not open Go to Folder on the front panel.")
-            }
-        }
-        guard wait(4, { folderField(in: panel) != nil }), let field = folderField(in: panel) else {
-            throw Refusal(stage: "folder_sheet_missing", hint: "The panel did not open its Go to Folder sheet.")
-        }
-        try requireAlone(panel)
-        let wanted = folder.hasSuffix("/") ? folder : folder + "/"
-        opened.folder = (field, wanted)
-        AXHelpers.setAttribute(field, kAXFocusedAttribute as String, kCFBooleanTrue, runtime: runtime.ax)
-        AXHelpers.setAttribute(field, kAXValueAttribute as String, wanted as CFString, runtime: runtime.ax)
-        guard wait(2, { text(field) == wanted }) else {
-            throw Refusal(stage: "folder_not_written", hint: "The Go to Folder sheet did not take \(folder).")
-        }
-        try requireAlone(panel)
-        guard wait(1, { PanelKey.hasFocus(field, runtime: runtime) }),
-              let current = folderField(in: panel), CFEqual(current, field), text(current) == wanted,
-              PanelKey.hasFocus(current, runtime: runtime), key(.confirm, name) else {
-            throw Refusal(stage: "folder_key_withheld", hint: "Return was not sent: the Go to Folder sheet did not have the focus.")
-        }
-        guard wait(4, { folderField(in: panel) == nil }) else {
-            throw Refusal(stage: "folder_sheet_stays", hint: "The Go to Folder sheet did not close.")
-        }
+        let capture = try ExportCapture(pid: pid)
+        opened.capture = capture
+        observeCapture?(capture)
+        return capture.token
     }
 
     func setName(_ name: String, in panel: AXUIElement) throws {
         try requireAlone(panel)
+        guard sheets(in: panel)?.isEmpty == true else {
+            throw Refusal(stage: "unexpected_sheet", hint: "A sheet is attached to Save. It was left open.")
+        }
         guard let field = element(Identifier.name, in: panel) else {
             throw Refusal(stage: "name_field_missing", hint: "The panel has no name field.")
         }
@@ -237,25 +212,18 @@ struct ExportPanel: @unchecked Sendable {
         }
     }
 
-    /// The one press. The panel must show the folder of `marker` by its full path: the path pop-up shows only
-    /// the last name, which can exist elsewhere. Either the folder is the innermost one selected in the
-    /// browser, or the browser lists `marker`, a file this request wrote there.
     func press(
-        _ panel: AXUIElement, project: String, marker: String, name: String?, beforePress: () throws -> Void
+        _ panel: AXUIElement, project: String, name: String?, folder: String? = nil, beforePress: () throws -> Void
     ) throws {
         func confirmIsOn() -> Bool {
             element(Identifier.confirm, in: panel).flatMap {
                 AXHelpers.getAttribute($0, kAXEnabledAttribute as String, runtime: runtime.ax)
             } == true
         }
-        // The panel takes a moment after its folder sheet. The checks that count follow, once each.
-        _ = wait(5) { confirmIsOn() && owns(project, panel) && shows(marker, in: panel) }
+        _ = wait(5) { confirmIsOn() && owns(project, panel) }
         try requireAlone(panel)
         guard owns(project, panel) else {
             throw Refusal(stage: "project_changed", hint: "Another project came to the front.")
-        }
-        guard shows(marker, in: panel) else {
-            throw Refusal(stage: "folder_not_proved", hint: "The panel does not show the folder that was set.")
         }
         if let name {
             guard element(Identifier.name, in: panel).flatMap(text) == name else {
@@ -265,30 +233,78 @@ struct ExportPanel: @unchecked Sendable {
         guard confirmIsOn(), let confirm = element(Identifier.confirm, in: panel) else {
             throw Refusal(stage: "confirm_button_off", hint: "The panel's confirm button is missing or off.")
         }
+        guard sheets(in: panel)?.isEmpty == true else {
+            throw Refusal(stage: "unexpected_sheet", hint: "A sheet is attached to Save. It was left open.")
+        }
         try beforePress()
         try requireAlone(panel)
+        guard !AXHelpers.controlLookupStopped else {
+            throw Refusal(stage: "cancelled", hint: "Cancelled before Save.")
+        }
+        guard sheets(in: panel)?.isEmpty == true else {
+            throw Refusal(stage: "unexpected_sheet", hint: "A sheet is attached to Save. It was left open.")
+        }
+        guard owns(project, panel), confirmIsOn(),
+              let live = element(Identifier.confirm, in: panel), CFEqual(live, confirm),
+              (name.map({ element(Identifier.name, in: panel).flatMap(text) == $0 }) ?? false)
+                || folder.map({ selectedFolder($0, in: panel) == opened.stemFolder && opened.stemFolder != nil }) == true else {
+            throw Refusal(stage: "destination_changed", hint: "The panel, destination or project changed before Save.")
+        }
+        guard !AXHelpers.controlLookupStopped else { throw Refusal(stage: "cancelled", hint: "Cancelled before Save.") }
+        if let folder = opened.stemFolder, capture?.ownsFolder(folder) != true {
+            throw Refusal(stage: "destination_changed", hint: "The selected stem folder was replaced.")
+        }
         AXHelpers.performAction(confirm, kAXPressAction as String, runtime: runtime.ax)
     }
 
-    private func shows(_ marker: String, in panel: AXUIElement) -> Bool {
-        let folder = (marker as NSString).deletingLastPathComponent
-        let browser = splitGroups(in: panel).flatMap { children($0) }.filter { role($0) == kAXSplitGroupRole as String }
-        let lists = browser.flatMap { AXHelpers.findOutsideFileLists(in: $0, maxDepth: 5, runtime: runtime.ax) }.filter {
-            [kAXListRole as String, kAXOutlineRole as String].contains(role($0))
-        }
+    private func selectedFolder(_ token: String, in panel: AXUIElement) -> String? {
+        let lists = splitGroups(in: panel).flatMap { AXHelpers.findOutsideFileLists(in: $0, maxDepth: 6, runtime: runtime.ax) }
+            .filter { [kAXListRole as String, kAXOutlineRole as String].contains(role($0)) }
         let selected = lists.compactMap { list -> [String]? in
             let chosen: [AXUIElement]? = AXHelpers.getAttribute(list, kAXSelectedChildrenAttribute as String, runtime: runtime.ax)
             return chosen.flatMap { $0.isEmpty ? nil : $0.flatMap(paths) }
         }.last
-        if let selected, selected.count == 1, Self.isSame(selected[0], folder) { return true }
-        // A folder of many files answers slowly; its innermost column comes last.
-        let end = now() + 10
-        return lists.reversed().contains { list in
-            children(list).contains { now() < end && paths(of: $0).contains { Self.isSame($0, marker) } }
-        }
+        guard let selected, selected.count == 1, let path = selected.first,
+              (path as NSString).lastPathComponent == token else { return nil }
+        return path
     }
 
-    /// The full paths a browser entry stands for. AppKit gives them as file references.
+    func createFolder(_ token: String, in panel: AXUIElement) throws {
+        try requireAlone(panel)
+        guard !AXHelpers.controlLookupStopped, sheets(in: panel)?.isEmpty == true, let create = element("NewFolderButton", in: panel),
+              AXHelpers.performAction(create, kAXPressAction as String, runtime: runtime.ax),
+              wait(3, { sheets(in: panel)?.count == 1 }), let sheet = sheets(in: panel)?.first else {
+            throw Refusal(stage: "new_folder_unavailable", hint: "The stem chooser did not open New Folder.")
+        }
+        defer {
+            if let current = sheets(in: panel), current.count == 1, CFEqual(current[0], sheet),
+               let cancel = cancelButton(in: sheet),
+               (try? requireAlone(panel)) != nil, let live = sheets(in: panel),
+               live.count == 1, CFEqual(live[0], sheet) {
+                AXHelpers.performAction(cancel, kAXPressAction as String, runtime: runtime.ax)
+                _ = wait(2) { sheets(in: panel)?.isEmpty == true }
+            }
+        }
+        let fields = descendants(of: sheet, depth: 4).filter { role($0) == kAXTextFieldRole as String }
+        guard fields.count == 1, let field = fields.first,
+              let button: AXUIElement = AXHelpers.getAttribute(sheet, kAXDefaultButtonAttribute, runtime: runtime.ax),
+              descendants(of: sheet, depth: 4).contains(where: { CFEqual($0, button) }),
+              AXHelpers.setAttribute(field, kAXValueAttribute as String, token as CFString, runtime: runtime.ax),
+              wait(2, { text(field) == token }) else {
+            throw Refusal(stage: "new_folder_unreadable", hint: "The new folder controls could not be verified.")
+        }
+        try requireAlone(panel)
+        guard let current = sheets(in: panel), current.count == 1, CFEqual(current[0], sheet),
+              text(field) == token, !AXHelpers.controlLookupStopped,
+              AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax),
+              wait(4, { sheets(in: panel)?.isEmpty == true && selectedFolder(token, in: panel) != nil }),
+              let folder = selectedFolder(token, in: panel) else {
+            throw Refusal(stage: "new_folder_unverified", hint: "Could not confirm the new stem folder " + token)
+        }
+        try capture?.bindFolder(folder)
+        opened.stemFolder = folder
+    }
+
     private func paths(of entry: AXUIElement) -> [String] {
         ([entry] + descendants(of: entry, depth: 2)).filter { role($0) == kAXTextFieldRole as String }.compactMap {
             let url: NSURL? = AXHelpers.getAttribute($0, kAXURLAttribute as String, runtime: runtime.ax)
@@ -296,18 +312,30 @@ struct ExportPanel: @unchecked Sendable {
         }
     }
 
-    private static func isSame(_ one: String, _ other: String) -> Bool {
-        URL(fileURLWithPath: one).resolvingSymlinksInPath().path == URL(fileURLWithPath: other).resolvingSymlinksInPath().path
-    }
-
     // MARK: Closing
 
     /// Cancels what this run opened, and nothing while another dialog is open. The refusal says what stays.
     func closing(_ refusal: Refusal) -> Refusal {
-        closeOpened().map { Refusal(stage: refusal.stage, hint: refusal.hint + " " + $0) } ?? refusal
+        let problem = closeOpened()
+        var hint = refusal.hint
+        if let problem { hint += " " + problem }
+        if let folder = opened.stemFolder, problem != nil || capture?.ownsFolder(folder) != true || rmdir(folder) != 0 {
+            hint += " Check the new stem folder " + folder + "."
+        }
+        return Refusal(stage: refusal.stage, hint: hint)
     }
 
     private func openDialogs() -> [AXUIElement]? { AccessibilityChannel.readDialogs(beside: [], runtime: runtime)?.open }
+
+    private func sheets(in panel: AXUIElement) -> [AXUIElement]? {
+        guard case .success(let children) = AXHelpers.childrenResult(panel, runtime: runtime.ax) else { return nil }
+        var result: [AXUIElement] = []
+        for child in children {
+            guard let kind = role(child) else { return nil }
+            if kind == kAXSheetRole as String { result.append(child) }
+        }
+        return result
+    }
 
     /// Nil once no dialog is left, else what is still open.
     private func closeOpened() -> String? {
@@ -319,21 +347,15 @@ struct ExportPanel: @unchecked Sendable {
             if open.isEmpty { return nil }
             let ours = open.filter(isOurs)
             let names = AccessibilityChannel.titles(open, runtime: runtime)
-            guard ours.count == open.count else {
+            guard ours.count == 1, open.count == 1 else {
                 return ours.isEmpty ? "Logic's dialog \(names.joined(separator: ", ")) is not of this export and was left open."
                     : AccessibilityChannel.leftSideBySide(names)
             }
             for window in ours {
-                let sheets = children(window).filter { role($0) == kAXSheetRole as String }
-                let sheet = sheets.first
-                if let sheet {
-                    guard sheets.count == 1, let folder = opened.folder,
-                          let field = folderField(in: window), CFEqual(field, folder.field), text(field) == folder.path else {
-                        let label = title(sheet).isEmpty ? (identifier(sheet) ?? "unidentified sheet") : title(sheet)
-                        return "Logic’s \(label) was left open on the export panel."
-                    }
-                }
-                if let button = sheet.flatMap(closeButton) ?? cancelButton(in: window) {
+                guard let sheets = sheets(in: window) else { return "The panel’s sheets could not be read. It was left open." }
+                guard sheets.isEmpty else { return "A sheet was left open on the export panel." }
+                if let button = cancelButton(in: window), let live = openDialogs(), live.count == 1,
+                   CFEqual(live[0], window), self.sheets(in: window)?.isEmpty == true, isOurs(window) {
                     AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
                 }
             }
@@ -342,12 +364,10 @@ struct ExportPanel: @unchecked Sendable {
         return "A Logic panel may still be open."
     }
 
-    private func closeButton(of sheet: AXUIElement) -> AXUIElement? {
-        cancelButton(in: sheet) ?? descendants(of: sheet, depth: 4).first { identifier($0) == Identifier.closeSheet }
-    }
-
     private func cancelButton(in window: AXUIElement) -> AXUIElement? {
-        element(Identifier.cancel, in: window) ?? descendants(of: window, depth: 2).first {
+        let cancel: AXUIElement? = AXHelpers.getAttribute(window, kAXCancelButtonAttribute, runtime: runtime.ax)
+        if let cancel, role(cancel) == kAXButtonRole as String { return cancel }
+        return element(Identifier.cancel, in: window) ?? descendants(of: window, depth: 2).first {
             role($0) == kAXButtonRole as String && AXLocalePolicy.elementMatches($0, AXLocalePolicy.cancelButton, runtime: runtime.ax)
         }
     }
@@ -391,16 +411,12 @@ struct ExportPanel: @unchecked Sendable {
 
     /// A control of a file panel: a direct child of the panel's split view, never something in its browser.
     func element(_ wanted: String, in panel: AXUIElement) -> AXUIElement? {
-        (children(panel) + splitGroups(in: panel).flatMap { children($0) }).first { identifier($0) == wanted }
+        let matches = (children(panel) + splitGroups(in: panel).flatMap { children($0) }).filter { identifier($0) == wanted }
+        return matches.count == 1 ? matches.first : nil
     }
 
     /// Every control of a file panel outside its browser and sidebar.
     func controls(of panel: AXUIElement) -> [AXUIElement] { splitGroups(in: panel).flatMap { children($0) } }
-
-    private func folderField(in panel: AXUIElement) -> AXUIElement? {
-        children(panel).filter { role($0) == kAXSheetRole as String }
-            .flatMap { descendants(of: $0, depth: 4) }.first { identifier($0) == Identifier.folderPath }
-    }
 
     func wait(_ seconds: TimeInterval, _ isDone: () -> Bool) -> Bool {
         let end = now() + seconds
@@ -412,10 +428,8 @@ struct ExportPanel: @unchecked Sendable {
     }
 }
 
-/// The two keys the file panels need. The script asks only what System Events answers at once. Asking it for
-/// the focus took 11 s beside 2000 files, so `hasFocus` reads that itself, right before Return.
+/// Used only by project Save As, outside the export paths.
 enum PanelKey: String {
-    case goToFolder = "keystroke \"g\" using {command down, shift down}"
     case confirm = "key code 36"
 
     /// Whether Logic's keyboard focus is on the path field of the open Go to Folder sheet.
@@ -443,10 +457,4 @@ enum PanelKey: String {
         """
     }
 
-    static func send(_ key: PanelKey, to title: String) -> Bool {
-        guard case .completed(let output) = BoundedProcessRunner.run(
-            executable: "/usr/bin/osascript", arguments: ["-e", key.script(to: title)], timeout: 8
-        ) else { return false }
-        return output.exitCode == 0 && output.stdout.trimmingCharacters(in: .whitespacesAndNewlines) == "sent"
-    }
 }

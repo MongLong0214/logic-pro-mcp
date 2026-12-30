@@ -296,6 +296,40 @@ struct Issue1906OfflinePluginsTests {
         return P.laneEvents(recs[end].payload).map(\.raw)
     }
 
+    @Test("Unnamed 345-byte sequences keep their insert lanes on the object at +234")
+    func unnamedSequenceLanes() throws {
+        let source = try LogicProjectData(bytes: Self.projectBytes(automation: 2))
+        let seq = try #require(source.records.first { $0.tag == "qeSM" })
+        var payload = [UInt8](repeating: 0, count: 345)
+        LogicProjectData.put32(&payload, 222, 44)
+        LogicProjectData.put32(&payload, 234, 40)
+        var data = try source.replacingPayload(of: seq, with: payload)
+        #expect(P.sequenceEnds(P.records(data.bytes), object: 44).isEmpty)
+        func parameterType(_ project: LogicProjectData) throws -> UInt8 {
+            let events = try #require(project.records.first { $0.tag == "qSvE" })
+            return project.bytes[events.payload + 16]
+        }
+        try data.insertPlugin(channel: "Audio 1", at: 1, plugin: "Chorus")
+        #expect(try parameterType(data) == 0x53)
+        try data.removePlugin(channel: "Audio 1", at: 1)
+        #expect(try parameterType(data) == 0x52)
+    }
+
+    @Test("An unkeyed UCuA contributes no mixer flag or extra storage")
+    func unkeyedFlags() throws {
+        let channel = Edit.record("OCuA", owner: 1, ver: 7, Self.channelPayload("Audio 1", own: 1, width: 1))
+        let sentinel = Edit.record("UCuA", owner: 1, key: 0xFFFF, ver: 5, [0, 0])
+        let input = Self.file(channel + Self.reference(owner: 1) + sentinel)
+        let output = try P.syncKeyFlags(input)
+        let mixer = try #require(P.records(output).first)
+        #expect(output.count == input.count)
+        #expect(mixer.p16(26) == 16)
+        #expect(mixer.p32(132 + 4 * 10) == 1)
+        #expect(output.suffix(sentinel.count).elementsEqual(sentinel))
+        #expect(try P.keyFlagCount([0xFFFE, 0xFFFF]) == 0xFFFF)
+        #expect(throws: LogicProjectData.Failure.self) { try P.keyFlagCount([0x10000]) }
+    }
+
     @Test("automation: a channel's lanes move with its slots and go with a removed plug-in")
     func lanesFollowSlots() throws {
         let automated = try LogicProjectData(bytes: Self.projectBytes(automation: 2))

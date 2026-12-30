@@ -124,3 +124,21 @@ def verify_reopen(expected, readback):
         "audio_regions", "external_midi", "frozen", "hidden", "missing_media"
     )), "unverified_playback")
     return True
+
+
+def verify_package(package, sealed, samples, expected, readback, exchange, marked,
+                   helper_slots, before_cleanup, after_cleanup, reopened):
+    """Join the closed package seal, staged marker cleanup and disconnected playback reads."""
+    from .exchange import verify_exchange
+    from .package import check_samples, fingerprint
+
+    require(fingerprint(package) == sealed, "package_changed")
+    require(readback.get("project") == str(Path(package).resolve(strict=True)), "project_identity")
+    check_samples(package, samples)
+    result = verify_exchange(exchange, marked, helper_slots, before_cleanup=before_cleanup,
+                             after_cleanup=after_cleanup, reopened=reopened)
+    verify_reopen(expected, readback)
+    require(result["reopened"] == readback["score"], "score_changed")
+    require(_same_value(reopened.native_markers, readback["markers"]), "marker_mismatch")
+    require(fingerprint(package) == sealed, "package_changed")
+    return dict(result, package=sealed)

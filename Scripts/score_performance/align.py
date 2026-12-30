@@ -253,9 +253,12 @@ def align_project(data, baseline, mix, parts, rate, tool):
         played = [Note(uid, n["start_frame"], n["end_frame"], n["key"], n["velocity"], "project")
                   for uid,n in notes.items() if n["part"] == part]
         try:
-            spans = {}
+            spans, assignments = {}, {}
             coverage.update(validate_coverage(clock, baseline["epoch"], [part], [row], {part:played},
-                                              analysis_ends=spans))
+                                              analysis_ends=spans, attack_frames=assignments))
+            insist(assignments.keys() == {n.uid for n in played}, "incomplete_assignments", part=part)
+            for uid, frame in assignments.items():
+                notes[uid]["attack_frame"] = frame
             for uid, end in spans.items():
                 notes[uid]["analysis_end_frame"] = end
         except InvalidScore as exc:

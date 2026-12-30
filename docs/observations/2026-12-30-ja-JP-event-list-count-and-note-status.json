@@ -1,0 +1,63 @@
+{
+ "id": "2026-12-30-ja-JP-event-list-count-and-note-status",
+ "date": "2026-12-30",
+ "schema": 3,
+ "subject": "Event List count text and the Status of a note in ja-JP",
+ "question": "Which words does the Event List use for the number of events and for a note?",
+ "verdict": "works",
+ "issues": [
+  302
+ ],
+ "surface": "editor.event_list",
+ "host": {
+  "app": "Logic Pro",
+  "version": "13.0.1",
+  "build": "7801.111.1",
+  "locale": "ja-JP",
+  "os": "macOS 26.3 (25D125)"
+ },
+ "reverify": {
+  "kind": "harness",
+  "command": "python3 Scripts/livekit/recipe_runner.py --binary <server> --only midi.read_region_events with Logic in Japanese",
+  "expected": "The count text ends with the name of the Event tab after a counter, and the Status of a note row is ノート."
+ },
+ "depends": [
+  "Sources/LogicProMCP/Accessibility/AXLocalePolicy.swift",
+  "Sources/LogicProMCP/MIDIReadback/MIDIReadbackAssessment.swift"
+ ],
+ "evidence": [
+  "evidence/2026-12-30-ja-JP-event-list-count-and-note-status.json"
+ ],
+ "method": "The server read the Event List of one selected region on a disposable copy of the qualification project. Nothing in the list was edited for the reading.",
+ "observations": [
+  {
+   "what": "count text",
+   "value": "3個のイベント"
+  },
+  {
+   "what": "Status of the rows",
+   "values": [
+    "コントロール",
+    "ノート",
+    "ノート"
+   ]
+  }
+ ],
+ "conclusion": "The count text is Logic's own format \"%ld個のイベント\": the digits, a counter and the name of the Event tab. A note row says the singular, which in Japanese is the word of the filter button.",
+ "limits": [
+  "One region of three events. German, Spanish, French, Italian, Portuguese and Chinese were read in the same way on Logic 13.0 on 2026-12-25 and 26 and are not part of this record.",
+  "Counts above 999 were not read in Japanese."
+ ],
+ "supersedes": null,
+ "canon": [
+  {
+   "ref": "logic-canon://stringsdict/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.stringsdict/ja/%25ld%20Event%28s%29%23Dict%2FEvents#other",
+   "value": "%ld個のイベント",
+   "used_for": "The format behind the count text that was read.",
+   "binding": {
+    "kind": "record",
+    "field": "conclusion"
+   }
+  }
+ ]
+}

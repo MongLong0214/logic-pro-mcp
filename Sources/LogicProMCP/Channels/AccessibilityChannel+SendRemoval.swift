@@ -48,8 +48,7 @@ extension AccessibilityChannel {
                   renewal.original.matches(source.pair.strip), renewal.originalTrack.matches(source.pair.track),
                   renewal.observation.effects.restoration == "restored", renewal.permits(runtime: runtime),
                   current.ordinal == control.ordinal,
-                  slots.count == 2, slots.filter({ $0.state == .occupiedUnknownDestination }).count == 1,
-                  slots.filter({ $0.state == .observedEmpty }).count == 1,
+                  AccessibilityChannel.singletonSend(in: slots)?.ordinal == current.ordinal,
                   Self.protectedSlots(slots, ordinal: control.ordinal)
                     == Self.protectedSlots(footprint, ordinal: control.ordinal) else { return nil }
             let continued = Self(source: renewal, control: current, footprint: slots,
@@ -151,19 +150,94 @@ extension AccessibilityChannel {
     /// row and leaves every other strip unchanged, the same as the single-row case. Pressing the first
     /// row inserted a Send above and padded every strip to three rows. A strip with an occupied Send,
     /// or with any row that did not read as empty, has no such row.
-    static func soleEmptySend(in strip: AXUIElement, runtime: AXHelpers.Runtime)
+    static func soleEmptySend(in strip: AXUIElement, ordinal: Int? = nil, runtime: AXHelpers.Runtime)
         -> AXLogicProElements.EmptySendMenuControl? {
         var controls: [AXLogicProElements.EmptySendMenuControl] = []
         guard let slots = AXLogicProElements.sendSlotObservations(in: strip, runtime: runtime,
             observingEmptySlot: { controls.append($0) }), !slots.isEmpty,
+              ordinal == nil || slots.last?.ordinal == ordinal,
               slots.allSatisfy({ $0.state == .observedEmpty }), controls.count == slots.count else { return nil }
         return controls[controls.count - 1]
     }
 
-    /// A complete singleton occupied→empty transition under one owned leaf.
+    /// Padding may grow independently of the one occupied row. Every row
+    /// still needs a unique census ordinal and a positive state.
+    static func singletonSend(in slots: [SendSlotObservation]) -> SendSlotObservation? {
+        guard slots.indices.allSatisfy({ slots[$0].ordinal == $0 }),
+              slots.allSatisfy({ $0.state == .observedEmpty || $0.state == .occupiedUnknownDestination }) else { return nil }
+        let occupied = slots.filter { $0.state == .occupiedUnknownDestination }
+        return occupied.count == 1 ? occupied[0] : nil
+    }
+
+    /// Keep the native menu control unchanged (its level is nil for a cluster).
+    /// Every sample pairs the knobs again, including after a pre-fader side switch.
+    final class SendRows {
+        let slots: [SendSlotObservation]
+        let controls: [AXLogicProElements.AssignedSendMenuControl]
+        let knobs: [Int: AXUIElement]
+
+        init?(_ strip: AXUIElement, runtime: AXHelpers.Runtime) {
+            guard let read = AXLogicProElements.sendLevelCensus(in: strip, runtime: runtime),
+                  read.slots.indices.allSatisfy({ read.slots[$0].ordinal == $0 }) else { return nil }
+            for slot in read.slots where slot.state != .observedEmpty {
+                guard slot.state == .occupiedUnknownDestination, slot.destinationDisplay != nil,
+                      slot.bypassed != nil, slot.levelRaw?.isFinite == true, read.knobs[slot.ordinal] != nil,
+                      read.controls.filter({ $0.ordinal == slot.ordinal }).count == 1 else { return nil }
+            }
+            slots = read.slots
+            controls = read.controls
+            knobs = read.knobs
+        }
+
+        func agrees(with unpaired: [SendSlotObservation]?) -> Bool {
+            guard let unpaired, unpaired.count == slots.count else { return false }
+            return zip(slots, unpaired).allSatisfy { paired, original in
+                var projected = paired
+                if original.levelRaw == nil {
+                    projected.levelRaw = nil
+                    projected.levelDescription = nil
+                }
+                return projected == original
+            }
+        }
+
+        func target(_ ordinal: Int) -> AXLogicProElements.AssignedSendMenuControl? {
+            guard let control = controls.first(where: { $0.ordinal == ordinal }),
+                  controls.filter({ CFEqual($0.list, control.list) }).count == 1 else { return nil }
+            return control
+        }
+
+        // The ordinal alone cannot distinguish equal Sends across a redraw.
+        static func distinguishable(_ slots: [SendSlotObservation], ordinal: Int) -> Bool {
+            guard slots.indices.contains(ordinal), slots[ordinal].state == .occupiedUnknownDestination else { return false }
+            return slots.allSatisfy { slot in
+                let target = slots[ordinal]
+                return slot.ordinal == ordinal || slot.destinationDisplay != target.destinationDisplay
+                    || slot.bypassed != target.bypassed || slot.levelRaw != target.levelRaw
+            }
+        }
+
+        /// Only the named Send is gone: the others keep every value and their order. Empty rows count for nothing. Logic
+        /// keeps one where a Send was, and takes such rows away together with the next one (13.0.1, 12-29).
+        static func removed(_ ordinal: Int, from before: [SendSlotObservation], to after: [SendSlotObservation]) -> Bool {
+            guard distinguishable(before, ordinal: ordinal) else { return false }
+            func others(_ slots: [SendSlotObservation], without removed: Int?) -> [SendSlotObservation] {
+                slots.filter { $0.state != .observedEmpty && $0.ordinal != removed }.enumerated().map { place, slot in
+                    var slot = slot
+                    slot.ordinal = place
+                    return slot
+                }
+            }
+            return others(before, without: ordinal) == others(after, without: nil)
+        }
+    }
+
+    /// A singleton becomes empty. With neighbours, prove just the named deletion.
     /// No old slot ordinal is rebound and no inverse is inferred from this receipt.
-    static func finishSendRemoval(original: AXMixerStripBinding.Binding, before: [SendSlotObservation],
-        checkedBefore: OutputAssignment, nonRoutingChecks: [String],
+    static func finishSendRemoval(original: AXMixerStripBinding.Binding,
+        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?,
+        focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil, formats: RouteFormats?, before: [SendSlotObservation],
+        removingOrdinal: Int?, checkedBefore: OutputAssignment, nonRoutingChecks: [String],
         population: [AXUIElement], extras initial: [String: Any], runtime: AXLogicProElements.Runtime)
         async -> CheckedOutputReading {
         var extras = initial
@@ -171,12 +245,13 @@ extension AccessibilityChannel {
             extras["hint"] = hint
             return .init(result: .success(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: extras)), assignment: nil)
         }
-        guard before.count == 2, before.filter({ $0.state == .observedEmpty }).count == 1,
-              before.filter({ $0.state == .occupiedUnknownDestination }).count == 1,
-              let occupiedBefore = before.first(where: { $0.state == .occupiedUnknownDestination }),
+        let originalSlot: SendSlotObservation?
+        if let removingOrdinal { originalSlot = before.first { $0.ordinal == removingOrdinal } }
+        else { originalSlot = singletonSend(in: before) }
+        guard let occupiedBefore = originalSlot, occupiedBefore.state == .occupiedUnknownDestination,
               let pair = AXMixerStripBinding.outputAssociation, pair.strip.matches(original),
               let census = removalCensus(original, runtime: runtime) else {
-            return uncertain("Removal has no complete singleton footprint and retained-original-header renewal authority.")
+            return uncertain("Removal has no complete Send footprint and retained-original-header renewal authority.")
         }
         let originalCount = census.filter { CFEqual($0, original.strip) }.count
         guard originalCount <= 1, originalCount == 0 || original.currentIndex(runtime: runtime) != nil else {
@@ -187,34 +262,56 @@ extension AccessibilityChannel {
         // a surviving source must still be that exact original CF/path.
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false,
-            sourceDisposition: originalCount == 1 ? .survivingOriginal : .retiredOriginal)
-        extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
-            "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
-            "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]
+            sourceDisposition: originalCount == 1 ? .survivingOriginal : .retiredOriginal,
+            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [],
+            recoveringRetiredFocusFrom: originalCount == 0 ? focusBaseline?.stillFocused(runtime: runtime) : nil)
+        extras["ui_effects"] = uiEffects(of: renewal.effects, mixerBefore: mixerBefore)
         guard let source = renewal.source, source.permits(runtime: runtime),
-              originalCount == 0 || source.pair.strip.matches(original),
-              let empty = soleEmptySend(in: source.pair.strip.strip, runtime: runtime.ax) else {
-            return uncertain("Removed source did not independently renew to exactly one completely observed empty send.")
+              originalCount == 0 || source.pair.strip.matches(original) else {
+            return uncertain("Removal lost the original source during renewal.")
         }
-        let expected = population.map { CFEqual($0, original.strip) ? source.pair.strip.strip : $0 }
+        let strip = source.pair.strip.strip
+        let expected = population.map { CFEqual($0, original.strip) ? strip : $0 }
+        let rows = removingOrdinal == nil ? nil : SendRows(strip, runtime: runtime.ax)
+        let empty = removingOrdinal == nil ? soleEmptySend(in: strip, runtime: runtime.ax) : nil
         guard let finalPopulation = removalCensus(original, runtime: runtime),
               finalPopulation.count == expected.count,
-              zip(finalPopulation, expected).allSatisfy({ CFEqual($0, $1) }),
-              let finalEmpty = soleEmptySend(in: source.pair.strip.strip, runtime: runtime.ax),
-              empty.matches(finalEmpty), source.permits(runtime: runtime) else {
-            return uncertain("Empty anchor, complete physical population or original source changed after removal.")
+              zip(finalPopulation, expected).allSatisfy({ CFEqual($0, $1) }) else {
+            return uncertain("The physical population changed during removal.")
         }
-        extras["after"] = ["state": "observed_empty"]
-        extras["changed"] = true; extras["strip_count_after"] = finalPopulation.count
-        extras["source_renewal"] = source.pair.source; extras["reference_reread_required"] = true
-        extras["source_index_after"] = source.index
-        extras["original_source_survived"] = originalCount == 1
-        extras["verify_source"] = "ax_complete_send_census"; extras["snapshot_atomic"] = false
+        func recordRemoval(_ state: String) {
+            extras["after"] = ["state": state]
+            extras["changed"] = true; extras["strip_count_after"] = finalPopulation.count
+            extras["source_renewal"] = source.pair.source; extras["reference_reread_required"] = true
+            extras["source_index_after"] = source.index
+            extras["original_source_survived"] = originalCount == 1
+            extras["verify_source"] = "ax_complete_send_census"; extras["snapshot_atomic"] = false
+        }
+        if let removingOrdinal {
+            guard SendRows.distinguishable(before, ordinal: removingOrdinal) else {
+                return uncertain("The removed Send was indistinguishable from another Send before redraw.")
+            }
+            guard let rows, SendRows.removed(removingOrdinal, from: before, to: rows.slots),
+                  formats?.matches(strip, runtime: runtime.ax, extras: &extras) != false,
+                  SendRows(strip, runtime: runtime.ax)?.slots == rows.slots, source.permits(runtime: runtime) else {
+                return uncertain("The remaining Sends did not retain their values and order on the renewed source.")
+            }
+            recordRemoval("no_send")
+            return .init(result: .success(HonestContract.encodeStateA(extras: extras)), assignment: nil)
+        }
+        guard let empty, let finalEmpty = soleEmptySend(in: strip, runtime: runtime.ax),
+              empty.matches(finalEmpty), source.permits(runtime: runtime) else {
+            return uncertain("Empty anchor or original source changed after removal.")
+        }
+        recordRemoval("observed_empty")
         let proof = RemovedSendObservation(source: source, empty: finalEmpty,
             before: occupiedBefore,
             checkedDestination: checkedBefore, nonRoutingChecks: nonRoutingChecks, population: finalPopulation)
         guard proof.permits(runtime: runtime) else {
             return uncertain("The removal proof lost its current native empty binding before publication.")
+        }
+        guard formats?.matches(source.pair.strip.strip, runtime: runtime.ax, extras: &extras) != false else {
+            return uncertain("The renewed Send source format could not be verified. Stop dependent writes.")
         }
         sendRemovalObserver?(proof)
         return .init(result: .success(HonestContract.encodeStateA(extras: extras)), assignment: nil,
@@ -230,7 +327,9 @@ extension AccessibilityChannel {
     /// complete singleton after-census supplies its new control/ordinal; none
     /// of the new send's level, bypass or mode is inferred from the empty slot.
     static func finishFreshSendCreation(original: AXMixerStripBinding.Binding,
-        population: [AXUIElement], peerSlots: [[SendSlotObservation]], extras initial: [String: Any],
+        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?,
+        focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil,
+        population: [AXUIElement], peerSlots: [[SendSlotObservation]], formats: RouteFormats? = nil, extras initial: [String: Any],
         runtime: AXLogicProElements.Runtime, timing: OutputAssignmentTiming?) async -> CheckedOutputReading {
         var extras = initial
         func uncertain(_ hint: String) -> CheckedOutputReading {
@@ -255,19 +354,17 @@ extension AccessibilityChannel {
             strip: surviving == 1 ? original.strip : census[index], document: original.document)
         let renewal = await renewSourceThroughOriginalHeader(pair, original: original, runtime: runtime,
             selectedHeaderRequired: false, sourceDisposition: surviving == 0 ? .retiredOriginal : .survivingOriginal,
-            prioritizingMixerStrip: hint)
-        extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
-            "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
-            "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]
+            restoringMixerGeometry: mixerBefore, observingPeerHeaders: [], prioritizingMixerStrip: hint,
+            recoveringRetiredFocusFrom: surviving == 0 ? focusBaseline?.stillFocused(runtime: runtime) : nil)
+        extras["ui_effects"] = uiEffects(of: renewal.effects, mixerBefore: mixerBefore)
         guard let source = renewal.source, source.permits(runtime: runtime) else {
             return uncertain("Fresh creation failed exact original-header source renewal or restoration.")
         }
         func occupied() -> (AXLogicProElements.AssignedSendMenuControl, [SendSlotObservation])? {
             var controls: [AXLogicProElements.AssignedSendMenuControl] = []
             guard let slots = AXLogicProElements.sendSlotObservations(in: source.pair.strip.strip,
-                runtime: runtime.ax, observingAssignedGroup: { controls.append($0) }), slots.count == 2,
-                  slots.filter({ $0.state == .observedEmpty }).count == 1, controls.count == 1,
-                  let slot = slots.first(where: { $0.state == .occupiedUnknownDestination }),
+                runtime: runtime.ax, observingAssignedGroup: { controls.append($0) }), controls.count == 1,
+                  let slot = singletonSend(in: slots),
                   slot.ordinal == controls[0].ordinal, slot.bypassed != nil, slot.levelRaw?.isFinite == true,
                   let knob = controls[0].level else { return nil }
             let raw: Result<AnyObject?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(knob,
@@ -297,11 +394,11 @@ extension AccessibilityChannel {
         }
         let after = await AXMixerStripBinding.$current.withValue(source.pair.strip) {
             await getOutputObservation(runtime: runtime, sendOrdinal: control.ordinal, timing: timing,
-                observingSendMode: sendCreationObserver != nil)
+                observingSendMode: sendCreationObserver != nil, readingOriginalScope: source.observation)
         }
         guard after.assignment == .stereoOutput, let checks = after.sendNonRoutingChecks, !checks.isEmpty,
               populationAndPeersHeld(),
-              let (final, finalSlots) = occupied(), control.matches(final), slots == finalSlots,
+              let (final, finalSlots) = occupied(), control.ordinal == final.ordinal, slots == finalSlots,
               source.permits(runtime: runtime) else {
             return uncertain("Fresh creation lost its independent checked Stereo destination or native protected after-state.")
         }
@@ -316,6 +413,9 @@ extension AccessibilityChannel {
         extras["source_renewal"] = source.pair.source; extras["reference_reread_required"] = true
         extras["source_index_after"] = source.index; extras["verify_source"] = "ax_send_menu_checkmark"
         extras["snapshot_atomic"] = false
+        guard formats?.matches(source.pair.strip.strip, runtime: runtime.ax, extras: &extras) != false else {
+            return uncertain("The renewed Send source format could not be verified. Stop dependent writes.")
+        }
         if let observer = sendCreationObserver {
             guard let mode = after.sendMode else {
                 return uncertain("Fresh creation has no complete native default-mode evidence for compensation.")
@@ -332,11 +432,16 @@ extension AccessibilityChannel {
             }
             observer(proof)
         }
+        extras["inverse"] = RoutingInverse(command: "set_send_output_verified", owner: source.pair.strip,
+            before: nil, after: .stereoOutput, control: final.list, sendOrdinal: final.ordinal,
+            inverseState: .init(footprint: finalSlots, nonRoutingChecks: checks), runtime: runtime.ax).issue()
         return .init(result: .success(HonestContract.encodeStateA(extras: extras)), assignment: .stereoOutput,
             sendNonRoutingChecks: checks)
     }
 
     static func finishSendRestoration(_ removed: RemovedSendObservation, original: AXMixerStripBinding.Binding,
+        mixerBefore: HeldSelectionAssociation.MixerViewportGeometry?,
+        focusBaseline: HeldSelectionAssociation.OriginalHeaderFocusBaseline? = nil, formats: RouteFormats?,
         population: [AXUIElement], extras initial: [String: Any], runtime: AXLogicProElements.Runtime,
         timing: OutputAssignmentTiming?) async -> CheckedOutputReading {
         var extras = initial
@@ -352,19 +457,17 @@ extension AccessibilityChannel {
             return uncertain("Explicit inverse has no observed original-source retirement and native renewal authority.")
         }
         let renewal = await renewSourceThroughOriginalHeader(removed.source.pair, original: original,
-            runtime: runtime, selectedHeaderRequired: false)
-        extras["ui_effects"] = ["navigation_performed": renewal.effects.navigationPerformed,
-            "attempted": renewal.effects.attempted, "changed": renewal.effects.changed,
-            "restoration": renewal.effects.restoration, "reason": renewal.effects.reason as Any? ?? NSNull()]
+            runtime: runtime, selectedHeaderRequired: false, restoringMixerGeometry: mixerBefore, observingPeerHeaders: [],
+            recoveringRetiredFocusFrom: focusBaseline?.stillFocused(runtime: runtime))
+        extras["ui_effects"] = uiEffects(of: renewal.effects, mixerBefore: mixerBefore)
         guard let source = renewal.source, source.permits(runtime: runtime) else {
             return uncertain("Explicit inverse failed its exact original-header renewal or restoration.")
         }
         func restoredControl() -> AXLogicProElements.AssignedSendMenuControl? {
             var controls: [AXLogicProElements.AssignedSendMenuControl] = []
             guard let slots = AXLogicProElements.sendSlotObservations(in: source.pair.strip.strip, runtime: runtime.ax,
-                observingAssignedGroup: { controls.append($0) }), slots.count == 2,
-                  slots.filter({ $0.state == .observedEmpty }).count == 1, controls.count == 1,
-                  let occupied = slots.first(where: { $0.state == .occupiedUnknownDestination }),
+                observingAssignedGroup: { controls.append($0) }), controls.count == 1,
+                  let occupied = singletonSend(in: slots), occupied.ordinal == controls[0].ordinal,
                   occupied.levelRaw == removed.before.levelRaw, occupied.bypassed == removed.before.bypassed else { return nil }
             return controls.first
         }
@@ -372,7 +475,8 @@ extension AccessibilityChannel {
             return uncertain("Restored occupancy or protected level/bypass was not independently observed; no further inverse was attempted.")
         }
         let after = await AXMixerStripBinding.$current.withValue(source.pair.strip) {
-            await getOutputObservation(runtime: runtime, sendOrdinal: control.ordinal, timing: timing)
+            await getOutputObservation(runtime: runtime, sendOrdinal: control.ordinal, timing: timing,
+                readingOriginalScope: source.observation)
         }
         if let data = after.result.message.data(using: .utf8), let receipt = try? JSONSerialization.jsonObject(with: data) {
             extras["after_acquisition"] = receipt
@@ -389,6 +493,9 @@ extension AccessibilityChannel {
         extras["source_renewal"] = source.pair.source; extras["reference_reread_required"] = true
         extras["source_index_after"] = source.index; extras["verify_source"] = "ax_send_menu_checkmark"
         extras["snapshot_atomic"] = false
+        guard formats?.matches(source.pair.strip.strip, runtime: runtime.ax, extras: &extras) != false else {
+            return uncertain("The renewed Send source format could not be verified. Stop dependent writes.")
+        }
         return .init(result: .success(HonestContract.encodeStateA(extras: extras)), assignment: after.assignment,
             sendNonRoutingChecks: after.sendNonRoutingChecks,
             restoredSend: .init(source: source, control: final, population: finalPopulation))
