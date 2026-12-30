@@ -294,7 +294,7 @@ def quiet_frame(raw, i):
 
 
 def click_off(it):
-    """Logic keeps the metronome on from one project to the next, and its click fills the silence around the notes."""
+    """The fixture was saved with the metronome on, and its click fills the silence around the notes."""
     button, = [e for e, _ in it.ax.walk(it.window(), 6) if it.get(e, "AXIdentifier") == "controlBar/metronomeButton"]
     was = it.get(button, "AXValue")
     if was:
@@ -900,6 +900,7 @@ def run(it, work, fixture, passed, errors):
             open_copy(project)
             try:
                 foreground_tracks(it, it.window())
+                click_off(it)
                 call("project.bounce", path=str(project), range="project", output_dir=str(work),
                      filename=name, file_type="wav", bit_depth="24", sample_rate=48000)
                 if inverse_index is not None:
