@@ -293,6 +293,18 @@ def quiet_frame(raw, i):
     return all(abs(int.from_bytes(raw[j:j+3], "little", signed=True)) <= 1 for j in (i, i+3))
 
 
+def click_off(it):
+    """Logic keeps the metronome on from one project to the next, and its click fills the silence around the notes."""
+    button, = [e for e, _ in it.ax.walk(it.window(), 6) if it.get(e, "AXIdentifier") == "controlBar/metronomeButton"]
+    was = it.get(button, "AXValue")
+    if was:
+        it.ax.perform(button, "AXPress")
+        time.sleep(.3)
+    now = it.get(button, "AXValue")
+    it.note(metronome=[was, now])
+    require(now in (0, "0", False), "the metronome stays on")
+
+
 def observe(raw, origin, span, others=()):
     """An independent period estimate from rising zero crossings on the made tones."""
     lo, hi = span
@@ -716,6 +728,7 @@ def run(it, work, fixture, passed, errors):
         before = saved(project)
         open_copy(project)
         foreground_tracks(it, it.window())
+        click_off(it)
         target = work / (name + ".wav")
         require(not target.exists(), f"preexisting bounce {target}")
         started = time.time_ns()
