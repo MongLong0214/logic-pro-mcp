@@ -331,8 +331,7 @@ extension AccessibilityChannel {
             preparedPopulationFocusRestorationPending
         }
 
-        // LB-242, LB-244. Only selection-authorized callers may leave a strip retired before entry,
-        // or give the Mixer the focus that no element has.
+        // LB-242. Only selection-authorized callers may leave a strip retired before entry.
         // The reader still has to qualify the landing from scratch.
         static func enteringSelection(window: AXUIElement, logic: AXLogicProElements.Runtime,
             expectedProject: TargetDescriptor?, requiresProjectReference: Bool,
@@ -347,21 +346,17 @@ extension AccessibilityChannel {
             }
             if let held = read() { return held }
             let ax = logic.ax
-            guard let dead = rejected, mayMove() else { return nil }
-            // LB-244. After the Mixer was opened Logic can have no element in focus and name the window itself.
-            let nowhere = CFEqual(dead, window)
-            guard nowhere || AXHelpers.getRole(dead, runtime: ax) == kAXLayoutItemRole as String,
+            guard let dead = rejected, mayMove(),
+                  AXHelpers.getRole(dead, runtime: ax) == kAXLayoutItemRole as String,
                   let app = AXLogicProElements.appRoot(runtime: logic),
                   let main: AXUIElement = AXHelpers.getAttribute(app, kAXMainWindowAttribute as String, runtime: ax),
                   CFEqual(main, window),
                   let focused: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedWindowAttribute as String, runtime: ax),
-                  CFEqual(focused, window), nowhere || Self.path(dead, to: window, ax: ax) == nil else { return nil }
-            if !nowhere {
-                switch AXHelpers.getNonHelpAttributes(dead, [kAXWindowAttribute as String], runtime: ax)[0] {
-                case .success(nil): break
-                case .failure(let error) where error.isDefinitiveAbsence: break
-                default: return nil
-                }
+                  CFEqual(focused, window), Self.path(dead, to: window, ax: ax) == nil else { return nil }
+            switch AXHelpers.getNonHelpAttributes(dead, [kAXWindowAttribute as String], runtime: ax)[0] {
+            case .success(nil): break
+            case .failure(let error) where error.isDefinitiveAbsence: break
+            default: return nil
             }
             let mixer: AXUIElement
             if let source {

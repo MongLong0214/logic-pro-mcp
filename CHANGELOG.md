@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+- No caller-facing changes have landed after the v3.24.0 source candidate.
+
+---
+
+## [3.24.0] — 2026-12-30
+
 Verified on: Logic Pro 13.0.1 (7801.111.1), macOS 26.3 (25D125), release qualification of the tagged build on one Mac.
 Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27.
 
@@ -40,7 +46,7 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 - `set_send_mode_verified` and `set_send_output_verified` (another destination, or `no_send` to remove it) work on one of several Sends of a strip. The other Sends are compared before and after. No inverse is returned for such a change (#2046).
 - `set_send_output_verified` confirms a Send that is moved to or from a bus which another Send of the strip uses at the same level. It answered State B although the change was right. Reported by @Adopo (#2046).
 - A Send change on the selected track no longer answers State B, with the hint that the retired source did not renew, after the change was made. Logic had drawn the strip again and keyboard focus stood on the old one. Reported by @Adopo (#2046).
-- After a click on a strip that Logic then draws again, `inspect_session` and Mixer commands find the strips again. Before, no track had a strip until another track was selected. The one focus move is reported in `ui_effects` (#2046). The same holds right after the Mixer was opened, when no element of Logic has the focus.
+- After a click on a strip that Logic then draws again, `inspect_session` and Mixer commands find the strips again. Before, no track had a strip until another track was selected. The one focus move is reported in `ui_effects` (#2046).
 - A Send in the bottom slot, below empty ones, is read at its own slot, so its level and mode can be changed. Reported by @Adopo (#2046).
 - Known limit: `ensure_aux_bus_verified` refuses a new Aux with `routing_dependency_unknown`, before it writes, when the session has more strips than the Mixer window shows at once. Logic does not give the routes of strips it has not drawn. Seen with 30 and with 38 tracks; it is worked on for 3.25.0. Reported by @Adopo (#2046).
 - Known limit: the first Send change right after a project was opened can be right and still be answered State B. Seen in 2 of 33 changes on Logic Pro 13.0; `logic://mixer` shows the Send as it is now. Reported by @Adopo (#2046).
