@@ -378,6 +378,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
     var frontPID: pid_t?
     var focusErrors: [AXError] = []
     var missingFocusReads = 0
+    var missingFocusReadTakes: TimeInterval = 0
     /// The Tracks area above the regions. A focus write on it lands unless `tracksGroupTakesFocus` is off.
     var tracksGroup: AXUIElement?
     var tracksGroupTakesFocus = true
@@ -390,6 +391,7 @@ final class Logic13SelectFixture: @unchecked Sendable {
                    attribute == kAXRoleAttribute as String { return .some(nil) }
                 if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String, missingFocusReads > 0 {
                     missingFocusReads -= 1
+                    if missingFocusReadTakes > 0 { Thread.sleep(forTimeInterval: missingFocusReadTakes) }
                     return .some(nil)
                 }
                 if CFEqual(element, app), attribute == kAXFocusedUIElementAttribute as String, !focusErrors.isEmpty { return .some(nil) }
@@ -600,17 +602,22 @@ struct Issue1600TrackSelectLogic13Tests {
     }
 
     @Test func selectionClassifiesTheSecondFocusReading() async {
-        // The second reading has to come within 100 ms of real time. A CI machine that stood still for that
-        // long says nothing about the reading, so it gets three tries.
-        for attempt in 1...3 {
-            let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
-            f.missingFocusReads = 1
-            let result = await f.publicSelect(0)
-            guard channelResultIsVerified(result) || attempt == 3 else { continue }
-            #expect(channelResultIsVerified(result))
-            #expect(await f.verify(0) == .verified)
-            return
-        }
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.missingFocusReads = 1
+        let result = await f.publicSelect(0)
+        #expect(channelResultIsVerified(result), "\(result.message)")
+        #expect(await f.verify(0) == .verified)
+    }
+
+    /// The second reading came only within 100 ms of the first (a CI runner on 12-31 missed that three times in a row, and
+    /// a busy Mac refused the selection for it).
+    @Test func aSlowFirstFocusReadingStillGetsItsSecond() async {
+        let f = Logic13SelectFixture(headers: names, strips: inOrder(names), selected: 2)
+        f.missingFocusReads = 1
+        f.missingFocusReadTakes = 0.15
+        let result = await f.publicSelect(0)
+        #expect(channelResultIsVerified(result), "\(result.message)")
+        #expect(f.missingFocusReads == 0)
     }
 
     @Test(arguments: [0, 8, 60])

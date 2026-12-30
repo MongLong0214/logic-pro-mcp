@@ -729,7 +729,8 @@ struct ControlsViewBooleanParameterWriterTests {
         #expect(!rows.isEmpty)
         var shown = 0
         let result = ControlsViewBooleanParameterWriter.prepareView(
-            .controls, in: fixture.window, confirmationTimeout: 1,
+            // Ends when the rows are there. One second of real time was too short for a slow CI runner (12-31).
+            .controls, in: fixture.window, confirmationTimeout: 60,
             headerBoundUndescribedView: { _ in
                 guard fixture.controlsSelections.value == 1 else { return true }
                 shown += 1
