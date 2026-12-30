@@ -103,6 +103,10 @@ actor StatePoller {
         /// so a test runtime never reaches the live AX API by omission.
         let keyboardFocus: @Sendable () -> AccessibilityChannel.LogicKeyboardFocus
 
+        /// #2069 — the focused text field is a track's name field that still holds the track's own name, so a read
+        /// that ends the edit loses nothing. Asked only while `keyboardFocus` answers `.textEditing`.
+        var unchangedNameField: @Sendable () -> Bool = { false }
+
         /// Source-compatible init: if `sleep` isn't supplied, use
         /// `Task.sleep(nanoseconds:)` so existing callers (mostly tests that
         /// only override `hasVisibleWindow`) keep compiling without change.
@@ -139,6 +143,12 @@ actor StatePoller {
             return copy
         }
 
+        func withUnchangedNameField(_ check: @Sendable @escaping () -> Bool) -> Runtime {
+            var copy = self
+            copy.unchangedNameField = check
+            return copy
+        }
+
         /// The AX project reader supplies a title but cannot provide a trusted
         /// absolute bundle path.  This reader is the same validated
         /// current-document source used by `logic://project/info`; unlike the
@@ -155,6 +165,7 @@ actor StatePoller {
             projectFileReader: .polling(),
             keyboardFocus: { AccessibilityChannel.readLogicKeyboardFocus(runtime: .production) }
         ).withLogicProcessCheck { ProcessUtils.logicProcessPresent() }
+            .withUnchangedNameField { AccessibilityChannel.focusedUnchangedNameField(runtime: .production) != nil }
 
         /// Test-friendly runtime for lifecycle-only coverage. Short-circuits
         /// the poll cycle by reporting no visible window — the real
@@ -367,13 +378,15 @@ actor StatePoller {
         let population: SessionPopulationObservation.FreshPopulation
         if runtime.hasVisibleWindow() {
             let focus = runtime.keyboardFocus
+            // Without navigation nothing is pressed or typed: a name field without new text does not stop the read.
+            let unchanged = request.allowUINavigation ? { false } : runtime.unchangedNameField
+            let editing: @Sendable () -> Bool = { Self.backgroundTickYields(to: focus()) && !unchanged() }
             let readFocusScope = AccessibilityChannel.OwnedTrackStackObservationNavigation.ReadFocusScope()
             let editingStopsRead: @Sendable () -> Bool = {
                 if request.scope == .selection, readFocusScope.hasOnlyAssociationReadFocus {
-                    return !readFocusScope.permits() && Self.backgroundTickYields(to: focus())
+                    return !readFocusScope.permits() && editing()
                 }
-                return Self.backgroundTickYields(to: focus())
-                    && !readFocusScope.permits()
+                return editing() && !readFocusScope.permits()
             }
             // Track-only acquisition omits focus-moving Help. Mixer input/send
             // identities still require their guarded Help witnesses; suppressing

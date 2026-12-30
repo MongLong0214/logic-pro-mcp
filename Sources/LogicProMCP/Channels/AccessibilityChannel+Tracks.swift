@@ -5066,6 +5066,14 @@ extension AccessibilityChannel {
     /// text to lose is ever left. The Tracks group is the first AXGroup above the header group,
     /// found by structure; no label is read. True only once the focus reads as no text editor.
     static func leaveUnchangedNameField(runtime: AXLogicProElements.Runtime) -> Bool {
+        guard let (app, row) = focusedUnchangedNameField(runtime: runtime) else { return false }
+        return focusTracksGroup(above: row, app: app, runtime: runtime)
+    }
+
+    /// Whether the focus is in a track's name field in which nothing was typed: one click on a name puts it there.
+    static func focusedUnchangedNameField(
+        runtime: AXLogicProElements.Runtime
+    ) -> (app: AXUIElement, row: AXUIElement)? {
         guard let app = AXLogicProElements.appRoot(runtime: runtime),
               let field: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
               AXHelpers.getRole(field, runtime: runtime.ax) == kAXTextFieldRole as String,
@@ -5076,8 +5084,8 @@ extension AccessibilityChannel {
               committed.precomposedStringWithCanonicalMapping == value.precomposedStringWithCanonicalMapping,
               let row: AXUIElement = AXHelpers.getAttribute(name, kAXParentAttribute, runtime: runtime.ax),
               AXHelpers.getRole(row, runtime: runtime.ax) == kAXLayoutItemRole as String
-        else { return false }
-        return focusTracksGroup(above: row, app: app, runtime: runtime)
+        else { return nil }
+        return (app, row)
     }
 
     /// The second AXGroup above a header row. A successful AXFocused write alone
