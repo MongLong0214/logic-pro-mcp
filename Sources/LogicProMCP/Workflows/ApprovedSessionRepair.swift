@@ -2803,6 +2803,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         }
     }
 
+    /// Which reading of the Mixer failed, for the answer.
+    private(set) var mixerPrerequisiteCheck = "project_unread"
+
     func unreadMixerPrerequisite() async -> Int? {
         guard let index = Self.mixerPrerequisite(plan.steps, creatingAux: outputTask?.creationBus != nil)
         else { return nil }
@@ -2815,9 +2818,20 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         var restoration = AccessibilityChannel.StackRestoration()
         defer { recordMixerScroll(restoration.scrollEffects) }
         guard let drawing = await AccessibilityChannel.stackDrawing(binding.runtime, owner: binding.window,
-                  restoration: &restoration, stackRead: stack),
-              restoration.restored, drawing.routes.allSatisfy({ $0.complete }), await projectIsCurrent(),
-              AccessibilityChannel.document(of: binding.window, runtime: binding.runtime) == document else { return index }
+                  restoration: &restoration, stackRead: stack) else {
+            mixerPrerequisiteCheck = "mixer_unread strips=\(restoration.unreadStrips.count) " + restoration.refusedChecks
+            return index
+        }
+        guard restoration.restored else { mixerPrerequisiteCheck = restoration.refusedChecks; return index }
+        guard drawing.routes.allSatisfy({ $0.complete }) else {
+            mixerPrerequisiteCheck = "routes_unread=\(drawing.routes.filter { !$0.complete }.count)"
+            return index
+        }
+        guard await projectIsCurrent(),
+              AccessibilityChannel.document(of: binding.window, runtime: binding.runtime) == document else {
+            mixerPrerequisiteCheck = "project_changed"
+            return index
+        }
         // Names, order and routes may change in this plan. The step reads again.
         return nil
     }

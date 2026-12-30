@@ -2827,6 +2827,7 @@ extension AccessibilityChannel {
         // During a presentation change Logic can briefly omit AXFocusedUIElement.
         // Classify the next reading before testing for persistent unnamed Tracks focus.
         // It is one reading, however late: on a busy Mac the first alone can take longer than any limit set here.
+        guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
         var selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
         if selectionFocus == .unreadable(.focusedElement), !AXHelpers.controlLookupStopped {
             try? await Task.sleep(for: .milliseconds(20))

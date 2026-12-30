@@ -639,7 +639,7 @@ extension AccessibilityChannel {
             do {
                 aggregate = try quantizeElements(owner.area, kAXSelectedChildrenAttribute as String, ax, stage: "selected_children")
             } catch let failure as QuantizeReadFailure where clearingForRestore && selected.isEmpty
-                && (failure.status == "absent" || Int(failure.status) != nil) {
+                && (failure.status == "malformed_or_absent" || Int(failure.status) != nil) {
                 // Only between clearing and restoring the retained set. All flags are off,
                 // and both edit authorization and final verification still require the aggregate.
                 continue
@@ -881,10 +881,8 @@ extension AccessibilityChannel {
 
     private static func quantizeElements(_ element: AXUIElement, _ attribute: String, _ ax: AXHelpers.Runtime,
                                          stage: String) throws -> [AXUIElement] {
-        guard let raw = try quantizeRaw(element, attribute, ax, stage: stage) else {
-            throw quantizeFailure(stage, status: stage == "selected_children" ? "absent" : "malformed_or_absent")
-        }
-        guard CFGetTypeID(raw) == CFArrayGetTypeID() else { throw quantizeFailure(stage, status: "malformed_or_absent") }
+        guard let raw = try quantizeRaw(element, attribute, ax, stage: stage),
+              CFGetTypeID(raw) == CFArrayGetTypeID() else { throw quantizeFailure(stage, status: "malformed_or_absent") }
         let array = unsafeDowncast(raw, to: CFArray.self)
         var elements: [AXUIElement] = []
         for index in 0..<CFArrayGetCount(array) {

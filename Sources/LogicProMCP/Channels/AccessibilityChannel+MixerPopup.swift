@@ -450,9 +450,8 @@ extension AccessibilityChannel {
             init?(_ strip: AXUIElement, runtime: AXHelpers.Runtime) {
                 guard case .success(let name?) = AXPluginInstanceIdentity.stripNameResult(strip, runtime: runtime) else { return nil }
                 self.name = name
-                let reading = AXLogicProElements.inputSlotReading(in: strip, runtime: runtime)
-                guard reading != .unreadable else { return nil }
-                input = reading
+                // A strip that was never in view names no input yet. Its name and identifier still say which one it is.
+                input = AXLogicProElements.inputSlotReading(in: strip, runtime: runtime)
                 identifier = AXHelpers.getIdentifier(strip, runtime: runtime)
             }
         }
@@ -558,7 +557,7 @@ extension AccessibilityChannel {
                         guard let fresh = SelectedStrip(strip, runtime: ax) else { return false }
                         // A strip that was never in view shows no input slot until the Mixer has scrolled to it (LB-204).
                         return fresh.name == old.name && fresh.identifier == old.identifier
-                            && (old.input == .noSlot || fresh.input == old.input)
+                            && (old.input == .noSlot || old.input == .unreadable || fresh.input == old.input)
                     }
                     guard matches.count == 1, !wanted.contains(where: { CFEqual($0, matches[0]) }) else { return nil }
                     wanted.append(matches[0])

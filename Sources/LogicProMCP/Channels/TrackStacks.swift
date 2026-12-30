@@ -2131,6 +2131,10 @@ extension AccessibilityChannel {
         }
 
         var restored: Bool { !fields.isEmpty && fields.values.allSatisfy { $0 } }
+        /// What keeps `restored` from being true, as a short code for an answer.
+        var refusedChecks: String {
+            fields.isEmpty ? "view_unread" : fields.filter { !$0.value }.keys.sorted().joined(separator: "+")
+        }
 
         func reporting(_ result: ChannelResult) -> ChannelResult {
             var extras: [String: Any] = fields

@@ -1945,7 +1945,10 @@ struct SystemDispatcher: OperationTraceDispatching {
                             }
                             func rejectIfUnavailable(_ availability: [SagaBeforeStateAvailability]) async -> Bool {
                                 let availabilityIssues = SagaWire.availabilityIssues(availability, plan: plan).map { issue in
-                                    if mixerFailure != nil { return issue.merging(["reason": "receiver_census"]) { _, new in new } }
+                                    if mixerFailure != nil {
+                                        return issue.merging(["reason": "receiver_census",
+                                            "check": approvedSessionRepair?.mixerPrerequisiteCheck ?? ""]) { _, new in new }
+                                    }
                                     return approvedSessionRepair?.beforeStateIssue(issue) ?? issue
                                 }
                                 let expired = deadlineReached()
