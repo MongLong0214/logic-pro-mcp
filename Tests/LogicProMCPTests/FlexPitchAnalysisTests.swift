@@ -527,6 +527,47 @@ extension FlexPitchAnalysisTests {
         #expect(try gain.compare(unbounded, quieter) == nil)
     }
 
+    @Test func monoFringeHasBothTimeAndAmplitudeLimits() throws {
+        let span = 2400..<12000
+        let plan = FlexNoteSound(before: span, after: span, change: .gain(-6))
+        let a = signal(span)
+        func changed(_ index: Int, _ steps: Float) -> FlexNoteSound.Audio {
+            var samples = signal(span, gain: -6).left
+            samples[index] = steps / 8388608
+            return .init(left: samples, right: samples, region: 0)
+        }
+        #expect(try plan.compare(a, changed(12300, 1)) != nil)
+        for b in [changed(2399, 1), changed(12480, 1), changed(12300, 2)] {
+            #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, b) }
+        }
+    }
+
+    @Test func neighbourPhaseMayChangeButAttackLevelPitchAndSilenceAreChecked() throws {
+        let span = 1200..<9600, other = 12000..<21600
+        let plan = FlexNoteSound(before: span, after: span, change: .gain(-6),
+                                 othersBefore: [other], othersAfter: [other])
+        func pair(_ db: Double, delay: Int = 0, gain: Double = 0, pitch: Double = 69,
+                  tail: Float = 0) -> FlexNoteSound.Audio {
+            let range = (other.lowerBound + delay)..<other.upperBound
+            var samples = signal(span, gain: db).left
+            samples.replaceSubrange(range, with: signal(range, gain: gain) { _ in pitch }.left[range])
+            samples[23999] = tail
+            return .init(left: samples, right: samples, region: 0)
+        }
+        let a = pair(0)
+        #expect(try plan.compare(a, pair(-6, delay: 54)) != nil)
+        for (b, reason) in [(pair(-6, delay: 1920), "1920"), (pair(-6, gain: 0.6), "dB"),
+                            (pair(-6, pitch: 69.2), "semitones")] {
+            do {
+                _ = try plan.compare(a, b)
+                Issue.record("Missing neighbour mismatch for \(reason)")
+            } catch let LogicProjectData.Failure.outOfRange(message) {
+                #expect(message.contains("note 2") && message.contains(reason))
+            }
+        }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, pair(-6, tail: 85.0 / 8388608)) }
+    }
+
     @Test func timingRejectsDuplicateAndOccupiedDestination() throws {
         let a = 2400..<12000, b = 50400..<60000
         let moved = signal(b)
@@ -574,6 +615,13 @@ extension FlexPitchAnalysisTests {
         }
         let flat = FlexNoteSound(before: span, after: span, change: .vibrato(from: 1, to: 0))
         #expect(try flat.compare(vibrato, plain) != nil)
+        let residual = signal(span) { 69 + 0.20 * sin(2 * .pi * 5 * $0) }
+        do {
+            _ = try flat.compare(vibrato, residual)
+            Issue.record("Residual vibrato exceeds the pitch tolerance")
+        } catch let LogicProjectData.Failure.outOfRange(message) {
+            #expect(message.contains("note 1") && message.contains("semitones"))
+        }
         let drift = FlexNoteSound(before: span, after: span, change: .drift(start: true, by: 0.6))
         let falling = signal(span) { 69 + 0.6 * (1 - $0 / 0.3) }
         #expect(try drift.compare(plain, falling) != nil)
@@ -623,7 +671,15 @@ extension FlexPitchAnalysisTests {
         ])
         let logic = Base.FakeLogic()
         var session = logic.session()
-        let before = signal(2508..<28800), after = signal(2508..<28800, gain: -6)
+        func bounce(_ db: Double) -> FlexNoteSound.Audio {
+            var samples = signal(65017..<93600) { _ in 64 }.left
+            let second = 33768..<60000
+            samples.replaceSubrange(second, with: signal(second) { _ in 61 }.left[second])
+            let first = 2508..<28800
+            samples.replaceSubrange(first, with: signal(first, gain: db).left[first])
+            return .init(left: samples, right: samples, region: 0)
+        }
+        let before = bounce(0), after = bounce(-6)
         session.flexBounce = { _, start, count in
             guard start == 0, count == 0 else { return nil }
             return .init(hz: nil, audio: logic.log.contains("save") ? after : before)
