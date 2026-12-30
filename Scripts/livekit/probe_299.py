@@ -30,7 +30,7 @@ def windows(it):
         title = it.get(window, "AXTitle") or ""
         row = dict(role=role, title=title, modal=bool(it.get(window, "AXModal")))
         rows.append(row)
-        if (title in ("Control Surface Setup", "컨트롤 서피스 설정")
+        if (title in ("Control Surface Setup", "컨트롤 서피스 설정", "コントロールサーフェス設定")
                 and it.get(window, "AXRole") == "AXWindow" and not it.get(window, "AXDocument")):
             setups.append(window)
         if role in ("AXDialog", "AXSystemDialog", "AXSheet") or row["modal"]:

@@ -22,7 +22,8 @@ private struct MIDIExportPanelFixture {
         let splitLayout = fault == "split"
         let shown = shown ?? destination.deletingLastPathComponent()
         self.shown = shown
-        lastFolder = fault == "project_folder" ? nil : shown
+        lastFolder = ["project_folder", "recorded_on_close"].contains(fault) ? nil : shown
+        recordedOnClose = fault == "recorded_on_close"
         document = fault == "project_folder" ? shown.appendingPathComponent("fixture.logicx", isDirectory: true).absoluteString : "file:///fixture.logicx/"
         app = b.element(0); window = b.element(1); panel = b.element(8)
         let app = app, window = window, panel = panel
@@ -231,14 +232,18 @@ private struct MIDIExportPanelFixture {
 
     /// What macOS keeps as the folder of the last save.
     var lastFolder: URL?
+    /// macOS notes the folder a panel stood in when the panel closes.
+    let recordedOnClose: Bool
 
     func driver(onPoll: @escaping @MainActor (Int) -> Void = { _ in }) -> MIDITrackExportPanel {
         let start = ContinuousClock.now
         var polls = 0
-        let last = lastFolder
+        let last = lastFolder, shown = shown, builder = builder, recordedOnClose = recordedOnClose
         return .init(window: window, document: document, runtime: runtime,
               permittingAction: { true },
-              now: { start.advanced(by: .milliseconds(polls * 100)) }, deadline: start.advanced(by: .seconds(25)), lastFolder: { last },
+              now: { start.advanced(by: .milliseconds(polls * 100)) }, deadline: start.advanced(by: .seconds(25)), lastFolder: {
+                  recordedOnClose && builder.attributeValue(builder.element(11), "presses") != nil ? shown : last
+              },
               sleep: { _ in polls += 1; onPoll(polls) })
     }
 
@@ -272,6 +277,24 @@ private struct MIDIExportPanelFixture {
     #expect(f.pressed == [7, 10])
 }
 
+/// LB-248, native of 3.24.0, 2026-12-30: an export into folder A, then in another project an import, then an export. The
+/// panel stands in A, and the folder macOS remembers is the import's, which is gone.
+@MainActor @Test func midiExportPanelIsOpenedAgainWhenOnlyItsClosingRecordsTheFolder() async throws {
+    let temporary = try ExportTemporaryFiles.temporaryExportFile(), earlier = try ExportTemporaryFiles.temporaryExportFile()
+    defer { ExportTemporaryFiles.cleanupTemporaryExportFile(temporary); ExportTemporaryFiles.cleanupTemporaryExportFile(earlier) }
+    let folder = earlier.fileURL.deletingLastPathComponent()
+    try Data("one".utf8).write(to: folder.appendingPathComponent("one.mid"))
+    let before = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+    let f = MIDIExportPanelFixture(destination: temporary.fileURL, shown: folder, fault: "recorded_on_close")
+    let ui = MIDIExportUI()
+    try await MIDIExportContext.$ui.withValue(ui) { try await f.driver().exportAll(to: temporary.fileURL) }
+    #expect(ui.panel == "closed")
+    #expect(f.pressed == [7, 11, 7, 10])
+    #expect(try Data(contentsOf: temporary.fileURL) == panelSMF)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == before)
+    #expect(try Data(contentsOf: folder.appendingPathComponent("one.mid")) == Data("one".utf8))
+}
+
 @MainActor @Test(arguments: ["wrong_folder", "late_folder", "preexisting", "changed_document", "replaced_panel", "unreadable_identifier", "unreadable_role", "other_focused_window", "late_panel_replaced", "late_name"])
 func midiExportPanelRefusesWrongOwnershipAndDestination(fault: String) async throws {
     let temporary = try ExportTemporaryFiles.temporaryExportFile()
@@ -291,6 +314,8 @@ func midiExportPanelRefusesWrongOwnershipAndDestination(fault: String) async thr
         #expect(changed)
     }
     if fault == "preexisting" || fault == "replaced_panel" { #expect(f.cancelPresses == 0) }
+    // Looked at twice, and still not known: both panels are cancelled and nothing is written.
+    if fault == "wrong_folder" { #expect(f.pressed == [7, 11, 7, 11]) }
 }
 
 /// 13.0.1, 12-29: the panel opens in the folder of the last save and does not leave it. Until then every export waited
