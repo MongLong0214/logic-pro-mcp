@@ -2479,7 +2479,7 @@ extension Issue965HeldSelectionAssociationTests {
             let attempts = try #require(effects["attempted"] as? [String])
             let changes = try #require(effects["changed"] as? [String])
             #expect(attempts.filter { $0 == "mixer_focus_reacquisition" }.count == 1)
-            #expect(changes.contains("keyboard_focus_replacement") == (profile == "dead"))
+            #expect(changes.filter { $0 == "keyboard_focus_replacement" }.count == (profile == "dead" ? 1 : 0))
         }
         if profile == "dead" {
             #expect(rows.count == 2)
