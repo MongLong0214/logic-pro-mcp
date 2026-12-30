@@ -55,7 +55,7 @@ struct ExportByPanelTests {
         #expect(reads == 1 && model.presses == 1)
         #expect(body["state"] as? String == "A")
         #expect(body["metronome"] as? String == state)
-        #expect((body["advice"] != nil) == (state == "on"))
+        #expect((body["advice"] == nil ? "off" : "on") == (state == "on" ? "on" : "off"))
         let refused = ProjectBounce.perform(request, logic: logic)
         #expect(refused.stage == "artifact_exists" && reads == 1 && model.presses == 1)
     }

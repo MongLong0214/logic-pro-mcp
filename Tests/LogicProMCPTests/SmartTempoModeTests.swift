@@ -108,7 +108,7 @@ struct Issue304SmartTempoModeTests {
         f.extraPress = { [weak f] element in
             guard let f, CFEqual(element, cancel) || CFEqual(element, ok) else { return original?(element) ?? false }
             #expect(trial != "other" && trial != "lost")
-            #expect(CFEqual(element, ok) == korean)
+            #expect((CFEqual(element, ok) ? "OK" : "Cancel") == (korean ? "OK" : "Cancel"))
             if trial != "stuck" { b.setChildren(f.window, children) }
             if CFEqual(element, ok) || trial == "changed" { b.setAttribute(f.value, "AXValue", "Off") }
             return true

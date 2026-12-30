@@ -894,7 +894,7 @@ import Testing
             #expect(body["observation"] as? String == reason)
             #expect(body["restore_observation"] as? String == recovery)
             let restored = try #require(body["original_restored"] as? Bool)
-            #expect(restored == (recovery == nil))
+            #expect((restored ? "restored" : "not") == (recovery == nil ? "restored" : "not"))
         }
         try Failure.setter("track.set_mute", 0, "true", .success(HonestContract.encodeStateA(extras: [:])))
     }
