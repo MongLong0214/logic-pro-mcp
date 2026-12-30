@@ -130,51 +130,74 @@ final class MIDITrackExportPanel {
                 case .unreadable(let key, let status): throw Failure.unavailable("file_export_all_midi:\(key):\(status)")
                 }
             }
-            var leaf = try exportItem()
-            // LB-82: a closed menu can still show the item disabled, as in a project just opened. Opening the menu
-            // brings the mark up to date and can replace the submenu's items (LB-149), so the item is looked up again.
-            if AccessibilityChannel.menuItemShownEnabled(leaf, runtime: runtime) == false {
-                guard await AccessibilityChannel.refreshMenu(of: leaf, runtime) else { throw Failure.unavailable("file_menu_stayed_open") }
-                leaf = try exportItem()
-            }
-            try act(leaf, action: kAXPressAction as String, beforeAction: {
-                guard AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem.matches(
-                    try self.string(kAXTitleAttribute as String, of: leaf), mode: .exactStrict),
-                    try self.mainWindow(in: app).map({ CFEqual($0, self.window) }) == true,
-                    try self.sameWindows(app, originalWindows) else { throw Failure.unavailable("menu_scope_changed") }
-            })
-            pressed = true
-            let panel = try await wait("save_panel") {
-                let candidates = try self.windows(app).filter { candidate in
-                    !originalWindows.contains(where: { CFEqual($0, candidate) })
+            func openPanel() async throws -> (panel: AXUIElement, name: AXUIElement) {
+                var leaf = try exportItem()
+                // LB-82: a closed menu can still show the item disabled, as in a project just opened. Opening the menu
+                // brings the mark up to date and can replace the submenu's items (LB-149), so the item is looked up again.
+                if AccessibilityChannel.menuItemShownEnabled(leaf, runtime: runtime) == false {
+                    guard await AccessibilityChannel.refreshMenu(of: leaf, runtime) else { throw Failure.unavailable("file_menu_stayed_open") }
+                    leaf = try exportItem()
                 }
-                guard candidates.count <= 1 else { throw Failure.unavailable("ambiguous_new_windows:" + candidates.map { self.message($0) }.joined(separator: " | ")) }
-                guard let panel = candidates.first else { return nil }
-                guard AXHelpers.getIdentifier(panel, runtime: self.runtime.ax) == "save-panel",
-                      AXHelpers.getRole(panel, runtime: self.runtime.ax) == kAXWindowRole as String else {
-                    throw Failure.unavailable("unexpected_new_window:" + self.message(panel))
+                try act(leaf, action: kAXPressAction as String, beforeAction: {
+                    guard AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem.matches(
+                        try self.string(kAXTitleAttribute as String, of: leaf), mode: .exactStrict),
+                        try self.mainWindow(in: app).map({ CFEqual($0, self.window) }) == true,
+                        try self.sameWindows(app, originalWindows) else { throw Failure.unavailable("menu_scope_changed") }
+                })
+                pressed = true
+                let panel = try await wait("save_panel") {
+                    let candidates = try self.windows(app).filter { candidate in
+                        !originalWindows.contains(where: { CFEqual($0, candidate) })
+                    }
+                    guard candidates.count <= 1 else { throw Failure.unavailable("ambiguous_new_windows:" + candidates.map { self.message($0) }.joined(separator: " | ")) }
+                    guard let panel = candidates.first else { return nil }
+                    guard AXHelpers.getIdentifier(panel, runtime: self.runtime.ax) == "save-panel",
+                          AXHelpers.getRole(panel, runtime: self.runtime.ax) == kAXWindowRole as String else {
+                        throw Failure.unavailable("unexpected_new_window:" + self.message(panel))
+                    }
+                    return panel
                 }
-                return panel
+                ownedPanel = panel
+                MIDIExportContext.ui?.panel = "unconfirmed"
+                stage = "save_panel_ready"
+                try assertOwned(panel, app: app)
+                guard try sheet(in: panel) == nil else { throw Failure.unavailable("unexpected_sheet") }
+                let filename = try await wait("filename") {
+                    try self.assertOwned(panel, app: app)
+                    return try self.unique(identifier: "saveAsNameTextField", role: "AXTextField", in: panel, optional: true)
+                }
+                return (panel, filename)
             }
-            ownedPanel = panel
-            MIDIExportContext.ui?.panel = "unconfirmed"
-            stage = "save_panel_ready"
-            try assertOwned(panel, app: app)
-            guard try sheet(in: panel) == nil else { throw Failure.unavailable("unexpected_sheet") }
-            let filename = try await wait("filename") {
-                try self.assertOwned(panel, app: app)
-                return try self.unique(identifier: "saveAsNameTextField", role: "AXTextField", in: panel, optional: true)
+            /// The folder the file will be saved in, once it is known; nil when it does not become known.
+            func standingFolder(of panel: AXUIElement, within limit: Duration) async throws -> URL? {
+                var place: URL?
+                do {
+                    _ = try await wait("save_folder_unknown", allowingRetiringElement: true, limit: limit) {
+                        try self.assertOwned(panel, app: app)
+                        place = try self.shownFolder(in: panel)
+                        return place == nil ? nil : panel
+                    }
+                } catch Failure.unavailable("save_folder_unknown") { return nil }
+                return place
             }
-            let name = filename
             // The file is saved where the panel stands, under a name of its own, and moved from there.
-            var place: URL?
-            _ = try await wait("save_folder_unknown", allowingRetiringElement: true, limit: .seconds(4)) {
-                try self.assertOwned(panel, app: app)
-                place = try self.shownFolder(in: panel)
-                return place == nil ? nil : panel
+            var opened = try await openPanel()
+            var found = try await standingFolder(of: opened.panel, within: .seconds(2))
+            if found == nil {
+                // LB-248: Logic opens this panel in the folder of its last export, and an import has put its own
+                // folder in macOS's record since. Closing the panel records the folder it stood in, so the second
+                // one can be told. Nothing has been written yet.
+                try await close(opened.panel, sheet: nil, app: app, original: originalWindows)
+                guard try sameWindows(app, originalWindows) else { throw Failure.unavailable("save_folder_unknown") }
+                ownedPanel = nil
+                pressed = false
+                opened = try await openPanel()
+                found = try await standingFolder(of: opened.panel, within: .seconds(4))
             }
+            let (panel, name) = opened
+            guard let place = found else { throw Failure.unavailable("save_folder_unknown") }
             var standing = stat()
-            guard let place, stat(place.path, &standing) == 0, standing.st_mode & S_IFMT == S_IFDIR,
+            guard stat(place.path, &standing) == 0, standing.st_mode & S_IFMT == S_IFDIR,
                   access(place.path, W_OK | X_OK) == 0 else { throw Failure.unavailable("save_folder_not_writable") }
             source = place.appendingPathComponent(basename)
             try await setValue(basename, on: name)
