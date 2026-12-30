@@ -1,7 +1,7 @@
 import ApplicationServices
 import Foundation
 
-/// Plugin operations address Arrange tracks; Mixer ordinals are observations, never identity.
+/// Plug-in operations retain an Arrange header or a physical Mixer strip.
 enum AXPluginTrackBinding {
     struct ProjectObservation: Equatable, Sendable {
         let windowTitle: String
@@ -19,6 +19,7 @@ enum AXPluginTrackBinding {
         /// elements for the same track; global rediscovery must not switch between them mid-write.
         let mixer: AXUIElement
         let strip: AXUIElement
+        var physical: AXMixerStripBinding.Binding? = nil
     }
 
     static func resolve(
@@ -101,6 +102,50 @@ enum AXPluginTrackBinding {
                        window: window, header: headers[track], mixer: mixer, strip: matching[0].1)
     }
 
+    /// Keep the reference's physical receiver for the entire operation. A redraw
+    /// may leave the same name and position on a different element.
+    static func resolvePluginTarget(
+        track: Int, mixer: AXUIElement, runtime: AXLogicProElements.Runtime,
+        onRefusal: ((String) -> Void)? = nil,
+        onRefusalHeaderIndex: ((Int) -> Void)? = nil
+    ) -> Binding? {
+        guard let held = AXMixerStripBinding.current else {
+            return resolve(track: track, mixer: mixer, runtime: runtime, onRefusal: onRefusal,
+                           onRefusalHeaderIndex: onRefusalHeaderIndex)
+        }
+        return physicalTarget(held, index: track, mixer: mixer, runtime: runtime, onRefusal: onRefusal)
+    }
+
+    private static func physicalTarget(
+        _ held: AXMixerStripBinding.Binding, index track: Int, mixer: AXUIElement,
+        runtime: AXLogicProElements.Runtime, onRefusal: ((String) -> Void)? = nil
+    ) -> Binding? {
+        guard CFEqual(held.mixer, mixer), held.currentIndex(runtime: runtime) == track else {
+            onRefusal?("strip_reference_not_current"); return nil
+        }
+        let window = held.window
+        let failures = AXPluginInstanceIdentity.FailedReads()
+        let ax = AXPluginInstanceIdentity.noting(failures, over: runtime.ax)
+        guard let enumeration = AXLogicProElements.stripEnumeration(in: mixer, runtime: ax),
+              enumeration.unreadableChildren == 0, !failures.any else {
+            onRefusal?("mixer_strips_unavailable"); return nil
+        }
+        let names = AXMixerStripBinding.stripLabels(enumeration.strips, runtime: runtime.ax)
+        guard names.count == enumeration.strips.count, names.indices.contains(track),
+              CFEqual(enumeration.strips[track], held.strip) else {
+            onRefusal?("strip_name_unavailable"); return nil
+        }
+        let name = names[track]
+        let title = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !title.isEmpty, names.filter({ $0.trimmingCharacters(in: .whitespacesAndNewlines) == title }).count == 1 else {
+            onRefusal?("strip_name_not_unique"); return nil
+        }
+        // No Arrange selection is needed. The slot's own open control and
+        // the editor title must agree with this unique Mixer strip.
+        return Binding(trackIndex: track, trackName: name, mixerStripIndex: track,
+                       ambiguousEditorTitle: false, window: window, header: held.strip, mixer: mixer, strip: held.strip, physical: held)
+    }
+
     /// The Mixer strip a request means: the one its `mix_` reference holds, else the one whose name
     /// is the name of Arrange track `track`. A strip's position is reported, never used to find it:
     /// All view puts other channels between the tracks and a type filter leaves strips out.
@@ -171,7 +216,13 @@ enum AXPluginTrackBinding {
     static func isStable(
         _ original: Binding, requiringEditorIdentity: Bool = false, runtime: AXLogicProElements.Runtime
     ) -> Bool {
-        guard let fresh = resolve(track: original.trackIndex, mixer: original.mixer, runtime: runtime),
+        let resolved: Binding?
+        if let held = original.physical {
+            resolved = physicalTarget(held, index: original.mixerStripIndex, mixer: original.mixer, runtime: runtime)
+        } else {
+            resolved = resolve(track: original.trackIndex, mixer: original.mixer, runtime: runtime)
+        }
+        guard let fresh = resolved,
               fresh.trackName.utf8.elementsEqual(original.trackName.utf8),
               !requiringEditorIdentity || (!original.ambiguousEditorTitle && !fresh.ambiguousEditorTitle),
               CFEqual(fresh.window, original.window),

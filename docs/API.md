@@ -288,6 +288,18 @@ This is the stock-plugin inventory, parameter-read and verified apply-back surfa
 
 For every `logic_plugins` command, `track` is the zero-based Arrange track-header index, not the Mixer strip ordinal. `get_inventory` reports the observed `track_name` and `mixer_strip_index`; the latter is a read-only diagnostic, not a mutation selector. Aux strips can make these indices differ: if Bass is Arrange track 9 and Mixer strip 11, use `track: 9` for inventory and writes. Clients that previously compensated for the indexing bug by passing 11 must switch to 9. A `plugin_insert_ref` binds the observed Arrange identity, physical insert slot and occupied plugin identity (or a verified empty slot), rather than the Mixer ordinal; unreadable or incomplete inventory does not issue usable insert references.
 
+For inventory by Arrange track, use one of `track`, `index`, `track_index` or a `trk_` reference. For an output, Aux or track strip, use its `mixer_strip_ref` from `project.inspect_session` or `logic://mixer`. Pass it as `target_ref` alone for `get_inventory`. The reply gives `mixer_strip_name`, `mixer_strip_index` and physical insert numbers. Keep the same reference and add `insert` for `get_param_verified`, `get_channel_eq_state_verified`, `set_param_verified` or `set_eq_band_verified`. Never combine a `mix_` reference with a track index. A renamed strip needs a fresh reference.
+
+```json
+[
+  {"command":"get_inventory","params":{"target_ref":"mix_…"}},
+  {"command":"get_param_verified","params":{"target_ref":"mix_…","insert":1,"param":"threshold"}},
+  {"command":"set_param_verified","params":{"target_ref":"mix_…","insert":1,"plugin":"Compressor","param":"threshold","value":40,"unit":"percent","mode":"duplicate_applyback","project_expected_path":"/path/to/project.logicx"}}
+]
+```
+
+Keep the Mixer visible. Accessibility uses the held strip's own insert button to open the editor without selecting a track header. It checks the editor, strip and occupied slot again before writing. The OSC batch commands `get_parameters_verified`, `apply_parameters_verified` and `undo_parameters_verified` still require an Arrange track or insert reference.
+
 Flow:
 
 1. `get_inventory` reads the target track's plugin insert slots.

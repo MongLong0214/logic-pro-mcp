@@ -179,7 +179,20 @@ struct Issue1906TrackRefPluginReadTests {
     }
 
     @Test
-    func trackRefWithoutInsertAndMixerRefAreRefusedWithoutARead() async throws {
+    func inventoryAcceptsTrackReferenceWithoutInsert() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(true) {
+            let (cache, registry) = await session()
+            let ref = try await trackRef(3, cache: cache, registry: registry)
+            let (body, operations) = await call("get_inventory", ["target_ref": .string(ref)],
+                                                cache: cache, registry: registry)
+            #expect(body["state"] as? String == "A")
+            #expect(operations.first?.1["track"] == "3")
+            #expect(operations.first?.1["expected_track_name"] == "Studio Grand")
+        }
+    }
+
+    @Test
+    func trackRefWithoutInsertAndUnboundMixerRefAreRefusedWithoutARead() async throws {
         try await FeatureFlags.withAdr002TargetRefForTests(true) {
             let (cache, registry) = await session()
             let ref = try await trackRef(3, cache: cache, registry: registry)
@@ -198,8 +211,8 @@ struct Issue1906TrackRefPluginReadTests {
                 cache: cache, registry: registry
             )
             #expect(mixerRefusal["error"] as? String == "stale_target_reference")
-            let hint = try #require(mixerRefusal["hint"] as? String)
-            #expect(hint.contains("trk_"))
+            let attempted = try #require(mixerRefusal["write_attempted"] as? Bool)
+            #expect(!attempted)
             #expect(mixerOps.isEmpty)
         }
     }

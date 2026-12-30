@@ -922,7 +922,7 @@ enum SemanticOracleTable {
     // AccessibilityChannel+VerifiedPlugins `defaultGetPluginInventory` success →
     // HC v2 envelope + {track, plugins_source, plugins, complete, ...}.
     // NOTE: unreachable under the current probe, which sends empty params; the
-    // handler requires `track` and answers a typed HC v2 invalid_params State C.
+    // handler requires a track or strip address and answers a typed HC v2 invalid_params State C.
     static let pluginsGetInventory = OperationOracle(
         .pluginsGetInventory,
         strength: .shapeAndDomain,
@@ -938,7 +938,12 @@ enum SemanticOracleTable {
             //      array would false-FAIL every honest State B, since B omits it.
             // Resolved strict rather than loose: pin A, keep the plugins array.
             .valueEquals(key: "state", expected: .string("A")),
-            .numericRange(key: "track", min: 0, max: 10_000),
+            .anyOf([
+                [.numericRange(key: "track", min: 0, max: 10_000)],
+                [.integerMinimum(key: "mixer_strip_index", min: 0), .typedField(key: "mixer_strip_name", type: .string),
+                 .typedField(key: "target_ref", type: .string), .typedField(key: "target_fingerprint", type: .string),
+                 .valueEquals(key: "plugins_source", expected: .string("ax"))],
+            ]),
             .typedField(key: "plugins", type: .array),
         ]
     )
@@ -1179,6 +1184,15 @@ enum SemanticOracleTable {
     // The response protocol is conditional on the existing catalog's read method:
     // checkbox raw values are Boolean; native-slider raw values are finite numbers.
     // This does not independently qualify a native target or a whole-state snapshot.
+    private static func pluginReadPosition(_ identity: [String: Any], reference: String) -> Double? {
+        guard reference.hasPrefix("mix_") else { return identity["track_index"].flatMap(JSONInspector.number) }
+        guard reference.count > 4, identity["track_index"] == nil,
+              identity["strip_binding_source"] as? String == "ax_physical_mixer_strip",
+              let index = identity["mixer_strip_index"].flatMap(JSONInspector.number),
+              identity["acquired_mixer_strip_index"].flatMap(JSONInspector.number) == index else { return nil }
+        return index
+    }
+
     static let pluginsGetParamVerified = OperationOracle(
         custom: .pluginsGetParamVerified,
         reason: "The catalog determines the raw unit and Boolean-versus-number representation; a single fixed numeric constraint would reject supported checkboxes or admit a Boolean slider. This checks the single-parameter response contract, not independent native qualification.",
@@ -1198,7 +1212,7 @@ enum SemanticOracleTable {
               let reference = object["target_ref"] as? String, !reference.isEmpty,
               let fingerprint = object["target_fingerprint"] as? String, !fingerprint.isEmpty,
               let identity = object["target_identity"] as? [String: Any],
-              let track = identity["track_index"].flatMap(JSONInspector.number), track >= 0, track.rounded() == track,
+              let track = pluginReadPosition(identity, reference: reference), track >= 0, track.rounded() == track,
               let insert = identity["insert"].flatMap(JSONInspector.number), insert >= 0, insert.rounded() == insert,
               let pluginID = identity["plugin_id"] as? String,
               let param = object["param"] as? String,
@@ -1337,11 +1351,11 @@ enum SemanticOracleTable {
               object["observation_scope"] as? String == "current_insert_eight_band_raw_and_host_display",
               object["verify_source"] as? String == "ax_plugin_window",
               let reasons = object["partial_reasons"] as? [String], reasons.isEmpty,
-              let reference = object["target_ref"] as? String, reference.hasPrefix("ins_"), reference.count > 4,
+              let reference = object["target_ref"] as? String, reference.hasPrefix("ins_") || reference.hasPrefix("mix_"), reference.count > 4,
               let fingerprint = object["target_fingerprint"] as? String, !fingerprint.isEmpty,
               let identity = object["target_identity"] as? [String: Any],
               identity["plugin_id"] as? String == "logic.stock.effect.channel_eq",
-              let track = identity["track_index"].flatMap(JSONInspector.number), track >= 0, track.rounded() == track,
+              let track = pluginReadPosition(identity, reference: reference), track >= 0, track.rounded() == track,
               let insert = identity["insert"].flatMap(JSONInspector.number), insert >= 0, insert.rounded() == insert,
               let bands = object["bands"] as? [[String: Any]], bands.count == 8 else { return false }
         func field(_ value: Any?, kind: String) -> Bool {

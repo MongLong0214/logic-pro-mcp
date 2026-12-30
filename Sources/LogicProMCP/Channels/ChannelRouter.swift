@@ -499,7 +499,10 @@ actor ChannelRouter {
 
         // An explicit Mackie request must never fall through to a different writer (#862).
         let configuredChain: [ChannelID]
-        if operation == "transport.stop", stopRequiresPlaybackRead {
+        if AXMixerStripBinding.current != nil, operation.hasPrefix("plugin."), params["mixer_strip_index"] != nil {
+            // OSC and MCU select Arrange tracks. Only AX can use the retained strip.
+            configuredChain = defaultChain.filter { $0 == .accessibility }
+        } else if operation == "transport.stop", stopRequiresPlaybackRead {
             configuredChain = defaultChain.filter { $0 == .accessibility }
         } else if operation == "plugin.set_param_verified", params["unit"] == MCUChannel.pluginUnit {
             configuredChain = [.mcu]

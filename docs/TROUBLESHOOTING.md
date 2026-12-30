@@ -241,6 +241,12 @@ Logic 12.2+ does not reliably import the legacy `.plist`. The remaining keycmd-o
 
 Open the mixer and the target plugin/track surface, then retry. Do not proceed with writes when inventory is unavailable.
 
+### A Mixer plug-in is missing or its reference is stale
+
+Show the Mixer and check that the strip has a unique name. After a rename or redraw, read `logic://mixer` or `project.inspect_session` again. Use the fresh `mix_` value as `target_ref` for `get_inventory`, then add the physical `insert` for a parameter read or write. Leave out `track` and `index`.
+
+In a wide Mixer, Logic may report only “audio plug-in” until it has drawn the strip once (LB-204). Scroll the strip into view (for outputs, View → Scroll To → Outputs), then read the inventory again. A previously drawn strip may keep its names offscreen. The command does not scroll the Mixer or infer a plug-in from a generic label.
+
 ### `insert_verified` fails with slot errors
 
 Read `get_inventory`, choose an explicit empty physical slot, and pass the required confirmation metadata. Occupied slots fail closed.
