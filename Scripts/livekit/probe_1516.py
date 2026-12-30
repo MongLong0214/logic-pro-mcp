@@ -627,6 +627,11 @@ def display_menu(it, popup):
         parent = it.get(menus[0], "AXParent") if len(menus) == 1 else None
         it.note(display_menus=len(menus), parent_read=parent is not None, owned=parent == popup)
         if len(menus) > 1 or parent is not None:
+            if parent != popup and parent is not None and parent == it.get(popup, "AXParent"):
+                # Logic 13.0.1 can hang the menu on the group around the popup, "Transport Display".
+                # The caller still finds the wanted mode in it by name or cancels it.
+                it.note(display_parent_role=it.get(parent, "AXRole"), display_parent_is_group_of_popup=True)
+                return menus[0], popup
             if parent != popup:
                 it.note(display_parent_role=it.get(parent, "AXRole") if parent is not None else None,
                         display_parent_description=it.get(parent, "AXDescription") if parent is not None else None,
@@ -688,7 +693,8 @@ def set_display(it, title):
     items = [e for e, _ in it.ax.walk(menu, 2) if it.get(e, "AXRole") == "AXMenuItem"]
     names = [it.get(e, "AXTitle") for e in items]
     it.note(display_choices=names, requested=title)
-    require(display_candidates(it, popup, 20) == [menu] and it.get(menu, "AXParent") == popup,
+    require(any(display_candidates(it, popup, offset) == [menu] for offset in (20, 5, 40, 60))
+            and it.get(menu, "AXParent") in (popup, it.get(popup, "AXParent")),
             "display menu replaced before selection")
     if names.count(title) != 1 or it.get(items[names.index(title)], "AXEnabled") != 1:
         it.note(display_cancel_status=it.ax.perform(menu, "AXCancel"))

@@ -474,7 +474,7 @@ enum ControlBarDisplayMode {
     /// in the popup's AXChildren (measured 2026-11-16, impl-logic13/B14-menuparent.stdout: popup
     /// 1076,56 16x48, menu 1077,98 234x355, AXChildren empty while CG layer 101 was on screen).
     /// An empty child list is therefore not absence. Hit-test just below the popup and accept only
-    /// an AXMenu whose parent is this exact popup. A closed menu's element keeps answering role
+    /// an AXMenu whose parent is this exact popup or the group that holds it. A closed menu's element keeps answering role
     /// AXMenu, so presence is decided by the hit-test, never by re-reading a held element.
     /// nil means unknown, which callers never treat as closed: the hit-test could not read or
     /// answered no element, or a role or parent read on the chain above the hit failed (review 1582
@@ -507,7 +507,15 @@ enum ControlBarDisplayMode {
             if role == kAXMenuRole as String {
                 // A menu whose owner does not read may be this popup's menu: unknown, not absent.
                 guard case .success(let parent?) = parentRead else { return nil }
-                return CFEqual(parent, popup) ? [element] : []
+                if CFEqual(parent, popup) { return [element] }
+                // Logic 13.0.1 can hang the same menu on the group around the popup (LB-243).
+                switch AXHelpers.getAttributeResult(popup, kAXParentAttribute as String, runtime: runtime)
+                    as Result<AXUIElement?, AXHelpers.AXStatusError> {
+                case .success(let group?): return CFEqual(parent, group) ? [element] : []
+                case .success(nil): return []
+                case .failure(let error) where error.isDefinitiveAbsence: return []
+                case .failure: return nil
+                }
             }
             switch parentRead {
             case .success(let parent?): element = parent
