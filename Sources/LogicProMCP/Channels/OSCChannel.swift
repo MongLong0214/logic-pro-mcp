@@ -222,6 +222,7 @@ actor OSCChannel: Channel {
     private var startFailure: String?
     /// Bringing the link up spawns ps, ipconfig and dns-sd; it runs beside the server's startup
     /// so `initialize` is never held behind it. Everything that needs the link awaits it.
+    private var connectionDeadline = 0
     private var linkStart: Task<Void, Never>?
     private var page: Int?
     /// Inverse presses of every selection / focus / parameter-page move this operation made,
@@ -299,6 +300,23 @@ actor OSCChannel: Channel {
         await link.stop()
         started = false
         feedbackPending = false
+    }
+
+    /// Only a routed request waits for discovery. A retained binding can be
+    /// silent until the first page request, so socket ownership also counts.
+    /// Share one window from publication across all callers and retries.
+    func connectionHealthForRequest() async -> ChannelHealth {
+        var health = await healthCheck()
+        while started, !suspended, !health.available, !Task.isCancelled {
+            let remaining = connectionDeadline - (await link.milliseconds())
+            guard remaining > 0 else { break }
+            let delay = min(200, remaining)
+            if let deadline = OperationTraceContext.current?.deadline,
+               ContinuousClock.now.advanced(by: .milliseconds(delay)) >= deadline { break }
+            await link.pause(milliseconds: delay)
+            health = await healthCheck()
+        }
+        return health
     }
 
     func healthCheck() async -> ChannelHealth {
@@ -557,6 +575,7 @@ actor OSCChannel: Channel {
         guard !started else { return }
         do {
             try await link.start()
+            connectionDeadline = await link.milliseconds() + host.surfaceReadyMs
             started = true
             startFailure = nil
         } catch {

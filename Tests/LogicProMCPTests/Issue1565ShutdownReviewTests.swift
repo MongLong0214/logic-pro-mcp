@@ -259,6 +259,8 @@ struct Issue1565ShutdownReviewTests {
         let reply = read(stdout.fileHandleForReading.fileDescriptor) { $0.contains(10) }
         try #require(hasResult(reply) && reply.contains(10))
         if ready {
+            stdin.fileHandleForWriting.write(Issue1565ClientDisconnectTests.demand)
+            _ = read(stdout.fileHandleForReading.fileDescriptor, until: hasResult)
             for _ in 0..<1500 where try !log().contains("StatePoller started") { usleep(20_000) }
             let up = try log()
             try #require(up.contains("StatePoller started"), "the bring-up never ended: \(up)")
@@ -312,12 +314,13 @@ struct Issue1565ShutdownReviewTests {
         #expect(end.log.contains("Disconnect shutdown: clean, exit 0"), "\(end.log)")
     }
 
-    @Test("a signal at the initialize reply exits 0, or 1 with proof that the MIDI client was still being created",
+    @Test("a signal after initialize exits cleanly without creating a MIDI client",
           .enabled(if: hasBinary), arguments: [SIGTERM, SIGHUP])
     func signalDuringStartup(_ signal: Int32) throws {
         let end = try Self.exitOfASpawnedServer(signal, ready: false)
-        let right = Self.earlyExitIsRight(end.status, log: end.log)
-        #expect(right, "status \(end.status): \(end.log)")
+        #expect(end.status == 0, "\(end.log)")
+        #expect(!end.log.contains("MIDIPortManager: creating the MIDI client"))
+        #expect(!end.log.contains("StatePoller started"))
     }
 
     private struct ToolReply: Encodable {
@@ -382,10 +385,11 @@ struct Issue1565ShutdownReviewTests {
         )
         let server = LogicProServer(runtimeOverrides: overrides, pollerRuntime: .fastTest)
         let plan = await server.runtimePlan()
-        let startup = Task {
+        plan.readiness.arm {
             await pauseAt(.beforePorts)
             await plan.bringUp()
         }
+        let startup = Task { _ = await plan.readiness.wait(timeout: 5) }
         try #require(await reached.wait(timeout: 3) == .ready)
         let ledger = ResponseLedger(), output = Pipe()
         let transport = SerializedStdioTransport(output: output.fileHandleForWriting.fileDescriptor,
@@ -429,6 +433,7 @@ struct Issue1565ShutdownReviewTests {
         releaseClient.signal()
         resume.markReady()
         await startup.value
+        await plan.readiness.disarm()?.value
         try #require(await stopped.wait(timeout: 2) == .ready)
         await cleanup.value // Include the normal exit attempt after the watchdog won.
         let history = await events.list
@@ -521,7 +526,9 @@ struct Issue1565ShutdownReviewTests {
         let closedPID = process.processIdentifier
         #expect(Self.hasResult(Self.read(stdout.fileHandleForReading.fileDescriptor,
             stall: { Self.diagnoseStall("closedstderr", pid: closedPID, stderrFD: stderr.read) }, until: Self.hasResult)))
-        // The MIDI ports open behind the first reply and cannot be stopped half way. On a slow Mac that
+        stdin.fileHandleForWriting.write(Issue1565ClientDisconnectTests.demand)
+        _ = Self.read(stdout.fileHandleForReading.fileDescriptor, until: Self.hasResult)
+        // The MIDI ports open on demand and cannot be stopped half way. On a slow Mac that
         // outlasted the 3 s stop limit (CI 2026-12-25: SIGHUP 4 ms after the start, exit 1), so wait for it.
         for _ in 0..<1500 where (try? String(contentsOfFile: logFile, encoding: .utf8))?.contains("StatePoller started") != true {
             usleep(20_000)
@@ -604,6 +611,7 @@ struct Issue1565ShutdownReviewTests {
 
         _ = Self.initialize.withUnsafeBytes { Darwin.write(input[1], $0.baseAddress, $0.count) }
         #expect(Self.hasResult(Self.read(output[0], until: Self.hasResult)), "no initialize reply")
+        _ = await server.startupReadiness.wait(timeout: 5)
         close(input[1]) // stdin EOF while the claim is held
 
         for _ in 0..<30 { try await Task.sleep(nanoseconds: 20_000_000) }

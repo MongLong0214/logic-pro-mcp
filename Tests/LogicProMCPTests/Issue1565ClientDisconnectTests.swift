@@ -5,7 +5,7 @@ import Testing
 
 /// #1565: a stdio server whose client is gone must exit, not live on polling Logic.
 ///
-/// The binary tests spawn the built debug server (the way an MCP client does), send `initialize`,
+/// The binary tests spawn the built debug server (the way an MCP client does), send `initialize` and a tool call,
 /// wait until its bring-up is over, then take the client away in one of three ways and require an exit with
 /// status 0 within 2s. A client that leaves during the bring-up is Issue1565ShutdownReviewTests' case.
 /// Every wait is bounded and every spawned process is killed on the way out. The bound is a count of
@@ -26,6 +26,106 @@ struct Issue1565ClientDisconnectTests {
     private static let initialize = Data((#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":"#
         + #"{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"issue1565","version":"0"}}}"#
         + "\n").utf8)
+
+    static let demand = Data((#"{"jsonrpc":"2.0","method":"notifications/initialized"}"# + "\n"
+        + #"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"logic_system","arguments":{"command":"help"}}}"#
+        + "\n").utf8)
+
+    @Test("an idle client coexists with a reservation and retries in the same session", .enabled(if: hasBinary))
+    func lazyServerReservation() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let environment = ProcessInfo.processInfo.environment.merging(
+            ["TMPDIR": directory.path + "/", "LOG_LEVEL": "info"]) { _, new in new }
+        let server = Process(), holder = Process()
+        let input = Pipe(), output = Pipe(), commands = Pipe(), signals = Pipe()
+        server.executableURL = Self.executable
+        server.standardInput = input
+        server.standardOutput = output
+        server.standardError = FileHandle.nullDevice
+        server.environment = environment
+        try server.run()
+        defer {
+            for child in [holder, server] where child.isRunning { kill(child.processIdentifier, SIGKILL) }
+        }
+        func line(_ pipe: Pipe) throws -> Data {
+            let fd = pipe.fileHandleForReading.fileDescriptor
+            var data = Data(), bytes = [UInt8](repeating: 0, count: 65536)
+            for _ in 0..<250 {
+                var item = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+                guard poll(&item, 1, 200) > 0 else { continue }
+                let count = read(fd, &bytes, bytes.count)
+                if count <= 0 { break }
+                data.append(contentsOf: bytes.prefix(count))
+                if data.contains(10) { return data }
+            }
+            throw CocoaError(.fileReadUnknown)
+        }
+        func request(_ data: Data) throws -> [String: Any] {
+            try input.fileHandleForWriting.write(contentsOf: data)
+            let message = try JSONSerialization.jsonObject(with: line(output)) as? [String: Any]
+            return try #require(message?["result"] as? [String: Any])
+        }
+        _ = try request(Self.initialize)
+        let list = try request(Data((#"{"jsonrpc":"2.0","method":"notifications/initialized"}"# + "\n"
+            + #"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"# + "\n").utf8))
+        #expect(list["tools"] != nil)
+        for name in ["MIDI", "MCU", "KeyCmd", "Scripter"] {
+            let census = VirtualMIDIEndpointRuntime.production.census(named: "LogicProMCP-\(name)-Internal")
+            #expect(census.endpointCount == 0)
+        }
+
+        // A sibling, not the test parent, must own LOCK_EX. Only the server
+        // under test participates in this census, even on a shared CI host.
+        holder.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        holder.arguments = ["-B", "-u", "-c", """
+            import sys
+            from Scripts.verify.live import exclusive
+            rows = [dict(pid=int(sys.argv[1]), comm="LogicProMCP")]
+            assert not exclusive.competing(rows)
+            with exclusive.reserve_logic():
+                print("reserved")
+                input()
+            print("released")
+            input()
+            try:
+                with exclusive.reserve_logic():
+                    raise AssertionError("no shared lock after first use")
+            except BlockingIOError:
+                assert exclusive.competing(rows)
+                print("shared")
+            """, String(server.processIdentifier)]
+        holder.environment = environment
+        holder.standardInput = commands
+        holder.standardOutput = signals
+        try holder.run()
+        try #require(try line(signals) == Data("reserved\n".utf8))
+        func help(_ id: Int) throws -> [String: Any] {
+            try request(Data((#"{"jsonrpc":"2.0","id":\#(id),"method":"tools/call","params":{"name":"logic_system","arguments":{"command":"help"}}}"#
+                + "\n").utf8))
+        }
+        let refusal = try help(3)
+        let content = try #require(refusal["content"] as? [[String: Any]])
+        let text = try #require(content.first?["text"] as? String)
+        let body = try #require(try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any])
+        #expect(body["state"] as? String == "C")
+        #expect(text.contains("Another program has reserved Logic"))
+        let attempted = try #require(body["write_attempted"] as? Bool)
+        let retry = try #require(body["safe_to_retry"] as? Bool)
+        #expect(!attempted && retry)
+        try commands.fileHandleForWriting.write(contentsOf: Data([10]))
+        try #require(try line(signals) == Data("released\n".utf8))
+        let success = try help(4)
+        let helpContent = try #require(success["content"] as? [[String: Any]])
+        let helpText = try #require(helpContent.first?["text"] as? String)
+        #expect(helpText.contains("Logic Pro MCP"))
+        #expect(!(success["isError"] as? Bool ?? false))
+        try commands.fileHandleForWriting.write(contentsOf: Data([10]))
+        #expect(try line(signals) == Data("shared\n".utf8))
+        try input.fileHandleForWriting.close()
+        #expect(Self.hasExited(server, polls: 300))
+    }
 
     /// Reads `fd` until a line containing `"result"` arrives or `polls` 200 ms polls pass.
     private static func readUntilResult(_ fd: Int32, polls: Int = 150) -> String {
@@ -81,6 +181,8 @@ struct Issue1565ClientDisconnectTests {
         let reply = readUntilResult(stdout.fileHandleForReading.fileDescriptor)
         do {
             try #require(reply.contains(#""result""#), "the server never answered initialize")
+            stdin.fileHandleForWriting.write(demand)
+            _ = readUntilResult(stdout.fileHandleForReading.fileDescriptor)
             try waitUntilUp(stderr.path)
         } catch {
             kill(process.processIdentifier, SIGKILL)
@@ -150,6 +252,8 @@ struct Issue1565ClientDisconnectTests {
         let serverPID = try #require(pid_t(pidLine.dropFirst(4)))
         defer { if kill(serverPID, 0) == 0 { kill(serverPID, SIGKILL) } }
         #expect(text.contains(#""result""#), "the server never answered initialize")
+        stdin.fileHandleForWriting.write(Self.demand)
+        _ = Self.readUntilResult(stdout.fileHandleForReading.fileDescriptor)
         try Self.waitUntilUp(stderr.path)
 
         kill(parent.processIdentifier, SIGKILL)

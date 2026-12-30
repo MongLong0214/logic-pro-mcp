@@ -13,6 +13,46 @@ extension ISO8601DateFormatter {
 }
 
 extension ResourceHandlers {
+    /// Catalog routing also validates paths, queries and IDs. On a cold
+    /// session keep the result so a valid request need only be read once.
+    static func catalogRead(uri: String) throws -> ReadResource.Result? {
+        if uri == "logic://stock-plugins" || uri.hasPrefix("logic://stock-plugins/") || uri.hasPrefix("logic://stock-plugins?") {
+            return try readStockPluginResource(uri: uri)
+        }
+
+        if uri == "logic://stock-instruments" || uri.hasPrefix("logic://stock-instruments/") || uri.hasPrefix("logic://stock-instruments?") {
+            return try readStockInstrumentResource(uri: uri)
+        }
+
+        if uri == "logic://session-players" || uri.hasPrefix("logic://session-players/") || uri.hasPrefix("logic://session-players?") {
+            return try readSessionPlayerResource(uri: uri)
+        }
+
+        if uri == "logic://workflow-plans" || uri.hasPrefix("logic://workflow-plans/") || uri.hasPrefix("logic://workflow-plans?") {
+            return try readWorkflowPlanResource(uri: uri)
+        }
+
+        if uri == "logic://workflow-skills" || uri.hasPrefix("logic://workflow-skills/") || uri.hasPrefix("logic://workflow-skills?") {
+            return try readWorkflowSkillResource(uri: uri)
+        }
+
+        return nil
+    }
+
+    static func hasReadRoute(_ uri: String) -> Bool {
+        if uri == "logic://system/operations" || ResourceProvider.resources.contains(where: { $0.uri == uri }) {
+            return true
+        }
+        for root in ["logic://tracks/", "logic://mixer/"] where uri.hasPrefix(root) {
+            var index = uri.dropFirst(root.count)
+            if root == "logic://tracks/", index.hasSuffix("/regions") {
+                index = index.dropLast("/regions".count)
+            }
+            return Int(index) != nil
+        }
+        return false
+    }
+
     /// Handle a ReadResource request by URI.
     /// `fileReader` (v3.1.8): injectable LogicProjectFileReader.Runtime for
     /// project-info, tracks, audit and cleanup-plan. Inert unless given.
@@ -42,25 +82,7 @@ extension ResourceHandlers {
 
         if countsAsAccess { await cache.recordToolAccess() }
 
-        if uri == "logic://stock-plugins" || uri.hasPrefix("logic://stock-plugins/") || uri.hasPrefix("logic://stock-plugins?") {
-            return try readStockPluginResource(uri: uri)
-        }
-
-        if uri == "logic://stock-instruments" || uri.hasPrefix("logic://stock-instruments/") || uri.hasPrefix("logic://stock-instruments?") {
-            return try readStockInstrumentResource(uri: uri)
-        }
-
-        if uri == "logic://session-players" || uri.hasPrefix("logic://session-players/") || uri.hasPrefix("logic://session-players?") {
-            return try readSessionPlayerResource(uri: uri)
-        }
-
-        if uri == "logic://workflow-plans" || uri.hasPrefix("logic://workflow-plans/") || uri.hasPrefix("logic://workflow-plans?") {
-            return try readWorkflowPlanResource(uri: uri)
-        }
-
-        if uri == "logic://workflow-skills" || uri.hasPrefix("logic://workflow-skills/") || uri.hasPrefix("logic://workflow-skills?") {
-            return try readWorkflowSkillResource(uri: uri)
-        }
+        if let result = try catalogRead(uri: uri) { return result }
 
         // hasDocument gate removed (post-hardening): the StatePoller's view
         // of "document open" can flap during normal Logic UI activity (focus

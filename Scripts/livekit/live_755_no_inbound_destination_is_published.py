@@ -31,7 +31,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -116,12 +115,8 @@ enumerator = compile_enumerator()
 before = census(enumerator)
 
 d = E.Driver()
-time.sleep(5)
-# Touch the product so the receipt records a run that drove something, and so the reading below is
-# taken while the MIDI engine is up rather than during startup. A tool call rather than a resource
-# read on purpose: `logic://health` is served from the poller cache, and the framework rightly
-# records that as a cached read presented as live, which invalidates the run.
-d.tool("logic_system", "refresh_cache")
+# The MIDI group is published only when a MIDI route needs it.
+d.tool("logic_midi", "list_ports")
 after = census(enumerator)
 
 ev.falsifiable(

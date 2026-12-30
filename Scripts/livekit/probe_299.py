@@ -72,6 +72,7 @@ def start_surface(it):
     # A retained binding may send nothing until the first page request.
     had_setup = bool(windows(it)[2])
     it.start()
+    it.call("system.help")  # Discovery begins on demand, before watching for Connect.
     pid = it.L.logic_pid()
     require(pid, "no Logic pid")
     port = int(os.environ.get("LOGIC_MCP_OSC_PORT", 9000))

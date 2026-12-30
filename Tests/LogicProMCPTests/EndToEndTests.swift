@@ -1146,7 +1146,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { await rec.record("startChannels"); return .init(started: [.accessibility, .coreMIDI, .mcu], failures: [:], degraded: [:]) },
         startPoller: { await rec.record("startPoller") },
         registerHandlers: { await rec.record("registerHandlers") },
-        serve: { await rec.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await rec.record("serve") },
         stopPoller: { await rec.record("stopPoller") },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
@@ -1166,7 +1166,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { return .init(started: [.coreMIDI], failures: [:], degraded: [.accessibility: "Not trusted"]) },
         startPoller: { await rec.record("startPoller") },
         registerHandlers: { await rec.record("registerHandlers") },
-        serve: { await rec.record("serve") },
+        serve: { ready in _ = await ready.wait(timeout: 5); await rec.record("serve") },
         stopPoller: { await rec.record("stopPoller") },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }
@@ -1176,7 +1176,6 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
 }
 
 @Test func testE2ELifecycleCriticalFailureKeepsServingAndReportsItToToolCalls() async throws {
-    let startup = MutableBox<StartupReadiness?>(nil)
     let rec = ServerStartRecorder()
     let server = LogicProServer(runtimeOverrides: .init(
         startPorts: { await rec.record("startPorts") },
@@ -1186,8 +1185,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         registerHandlers: {},
         // Real stdio waits for EOF even after bring-up fails. End this session
         // after observing the failure while the server is still serving.
-        serve: {
-            let readiness = try #require(startup.value)
+        serve: { readiness in
             guard case .failed = await readiness.wait(timeout: 15) else {
                 Issue.record("expected failed startup while serving")
                 return
@@ -1210,7 +1208,6 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
     ))
     // #1911: a failed bring-up does not end the process. It unwinds what it started right away,
     // the server keeps serving, shutdown stops again (idempotent), and a tool call gets the cause.
-    startup.value = server.startupReadiness
     try await server.start()
     #expect(await rec.snapshot() == [
         "startPorts", "registerChannels", "stopChannels", "stopPorts", "servedFailure", "stopChannels", "stopPorts",
@@ -1229,7 +1226,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { .init(started: [.appleScript], failures: [:], degraded: [.accessibility: "Not trusted", .mcu: "Port busy", .coreMIDI: "No client"]) },
         startPoller: {},
         registerHandlers: {},
-        serve: {},
+        serve: { ready in _ = await ready.wait(timeout: 5) },
         stopPoller: {},
         stopChannels: {},
         stopPorts: {}
@@ -1246,7 +1243,7 @@ func testE2EConcurrentMixedToolsAndResourcesAreSafe() async throws {
         startChannels: { .init(started: [.coreMIDI], failures: [:], degraded: [:]) },
         startPoller: { await rec.record("startPoller") },
         registerHandlers: {},
-        serve: { throw ServeError() },
+        serve: { ready in _ = await ready.wait(timeout: 5); throw ServeError() },
         stopPoller: { await rec.record("stopPoller") },
         stopChannels: { await rec.record("stopChannels") },
         stopPorts: { await rec.record("stopPorts") }

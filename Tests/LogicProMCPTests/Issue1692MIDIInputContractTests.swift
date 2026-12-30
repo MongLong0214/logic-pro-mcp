@@ -324,6 +324,9 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
     /// Runs inside the endpoint census, standing in for a request that expires while it runs.
     var duringCensus: (@Sendable () -> Void)?
     init(answerAfterMs delayMs: Int?, endpoints: Int = 1) { self.delayMs = delayMs; self.endpoints = endpoints }
+    func drawRow() {
+        onReceive?(.sysEx(MCUProtocol.sysExHeader + [0x12, 0] + Array(repeating: 65, count: 56) + [0xF7]))
+    }
     func setDuringCensus(_ hook: @escaping @Sendable () -> Void) { duringCensus = hook }
     func start(onReceive: @escaping @Sendable (MIDIFeedback.Event) -> Void) async throws { self.onReceive = onReceive }
     func endpointCensus() -> VirtualMIDIEndpointCensus {
@@ -344,6 +347,23 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
 }
 
 @Suite("Issue1692 first MCU call waits for Logic's feedback") struct Issue1692MCUFirstFeedbackTests {
+    @Test func handshakeBeforeDisplayDoesNotNeedAnotherQuery() async throws {
+        let surface = AnsweringMCUSurface(answerAfterMs: 0)
+        let cache = StateCache()
+        let mcu = MCUChannel(transport: surface, cache: cache)
+        try await mcu.start()
+        try #require(await mcu.awaitFirstFeedback() != nil)
+        let drawing = Task {
+            try await Task.sleep(for: .milliseconds(50))
+            await surface.drawRow()
+        }
+        _ = await mcu.awaitInitialDisplay(for: "mixer.bank")
+        #expect(await cache.mcuUpperRowSnapshot().sequence > 0)
+        #expect(await surface.queries == 1)
+        try await drawing.value
+        await mcu.stop()
+    }
+
     @Test func aFreshChannelWaitsForTheFirstFeedbackInsteadOfRefusing() async throws {
         let surface = AnsweringMCUSurface(answerAfterMs: 200)
         let mcu = MCUChannel(transport: surface, cache: StateCache())
