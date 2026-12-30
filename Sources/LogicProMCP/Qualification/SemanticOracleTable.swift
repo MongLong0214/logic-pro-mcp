@@ -1520,7 +1520,8 @@ enum SemanticOracleTable {
         strength: .shapeAndDomain,
         constraints: [
             .valueEquals(key: "schema", expected: .string(SessionOrganizePlanner.schema)),
-            .valueEquals(key: "execution_mode", expected: .string("dry_run_only")),
+            // The plan says how it can be applied: on a copy, not at all, or by apply_session_repair.
+            .enumMember(key: "execution_mode", allowed: ["dry_run_only", "no_live_changes", "apply_session_repair"]),
             .valueEquals(key: "write_attempted", expected: .bool(false)),
             .typedField(key: "steps", type: .array),
         ],
