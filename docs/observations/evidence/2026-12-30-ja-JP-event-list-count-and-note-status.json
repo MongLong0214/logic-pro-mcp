@@ -1,0 +1,109 @@
+{
+ "source": "logic_midi read_selected_region_events, recipe run 00w-ja, 2026-12-30 16:40 KST",
+ "locale": "ja-JP",
+ "reply": {
+  "event_list_item_count_text": "3個のイベント",
+  "live_header_titles": [
+   "L",
+   "M",
+   "ポジション",
+   "状況",
+   "Ch",
+   "番号",
+   "値",
+   "長さ/情報"
+  ],
+  "raw_rows": [
+   {
+    "Ch": {
+     "slider_value": 1
+    },
+    "Length/Info": {},
+    "Num": {
+     "slider_value": 110
+    },
+    "Position": {
+     "group_slider_values": [
+      1,
+      1,
+      1,
+      1
+     ],
+     "value_description": "1 1 1 1 "
+    },
+    "Status": {
+     "value_description": "コントロール"
+    },
+    "Val": {
+     "value_description": "0"
+    }
+   },
+   {
+    "Ch": {
+     "slider_value": 1
+    },
+    "Length/Info": {
+     "group_slider_values": [
+      0,
+      0,
+      3,
+      48
+     ],
+     "value_description": "0 0 3 48"
+    },
+    "Num": {
+     "slider_value": 60
+    },
+    "Position": {
+     "group_slider_values": [
+      9,
+      1,
+      1,
+      59
+     ],
+     "value_description": "9 1 1 59 "
+    },
+    "Status": {
+     "value_description": "ノート"
+    },
+    "Val": {
+     "value_description": "100"
+    }
+   },
+   {
+    "Ch": {
+     "slider_value": 1
+    },
+    "Length/Info": {
+     "group_slider_values": [
+      0,
+      0,
+      3,
+      48
+     ],
+     "value_description": "0 0 3 48"
+    },
+    "Num": {
+     "slider_value": 64
+    },
+    "Position": {
+     "group_slider_values": [
+      9,
+      2,
+      1,
+      59
+     ],
+     "value_description": "9 2 1 59 "
+    },
+    "Status": {
+     "value_description": "ノート"
+    },
+    "Val": {
+     "value_description": "90"
+    }
+   }
+  ],
+  "event_list_owner_proven": true,
+  "reason": "timing_and_traversal_unproven"
+ }
+}

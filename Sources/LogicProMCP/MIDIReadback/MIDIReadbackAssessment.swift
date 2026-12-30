@@ -506,9 +506,7 @@ struct SavedEventTiming: Sendable {
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let digits = value.prefix { ($0.isASCII && $0.isNumber) || $0 == "," }
         guard !digits.isEmpty, parseCount(value) == total else { return false }
-        let unit = value.dropFirst(digits.count)
-        guard let suffix = AXLocalePolicy.eventCountSuffix(locale: locale, total: total) else { return false }
-        return unit == suffix
+        return AXLocalePolicy.countsEvents(value.dropFirst(digits.count), locale: locale, total: total)
     }
 
     // L and M describe editing flags. Their absence is reported separately
