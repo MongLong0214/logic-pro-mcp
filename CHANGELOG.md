@@ -96,7 +96,7 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 ### Automation and tempo
 
 - `set_tempo` works in a French Logic, whose Tempo List writes `120,0000` and puts a nonbreaking space in the names of its digit sliders. Every call was refused there since 3.23.0 (#1939). Ran on Logic Pro 13.0 (7801) in fr-FR on macOS 27.0, and on Logic Pro 13.0.1 (7801.111.1) in fr-FR and de-DE on macOS 26.3. By @Adopo.
-- `logic_project set_tempo_event` changes one existing Tempo List event to a new BPM, decimals included. Pass `generation`, `path`, `events`, `position`, `bpm` and `confirmed: true` from a fresh `logic://tempo/map` read. The list is read back and an inverse is returned (#884).
+- `logic_project set_tempo_event` changes one existing Tempo List event to a new BPM, decimals included. Pass `generation`, `path`, `events`, `position`, `bpm` and `confirmed: true` from a fresh `logic://tempo/map` read. The list is read back and an inverse is returned (#884). Both work while Logic runs in English or Korean; in the other languages they are refused with that reason.
 - Tempo List is found even when the Tracks window also shows the Event List.
 - A verified batch of `automation_change`, `automation_delete` and `automation_trim` returns `inverse_edits` in reverse order. Each puts the lane back as it was before that step (#884).
 
