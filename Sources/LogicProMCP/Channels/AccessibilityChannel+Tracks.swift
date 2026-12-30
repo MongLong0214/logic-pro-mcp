@@ -2823,14 +2823,12 @@ extension AccessibilityChannel {
         // track 2 was named "Pending1600", in 3 of 3 trials.
         // During a presentation change Logic can briefly omit AXFocusedUIElement.
         // Classify the next reading before testing for persistent unnamed Tracks focus.
-        let localDeadline = ContinuousClock.now + .milliseconds(100)
-        let focusDeadline = min(localDeadline, OperationTraceContext.current?.deadline ?? localDeadline)
+        // It is one reading, however late: on a busy Mac the first alone can take longer than any limit set here.
         var selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
-        if selectionFocus == .unreadable(.focusedElement), !AXHelpers.controlLookupStopped,
-           ContinuousClock.now + .milliseconds(20) < focusDeadline {
+        if selectionFocus == .unreadable(.focusedElement), !AXHelpers.controlLookupStopped {
             try? await Task.sleep(for: .milliseconds(20))
             guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
-            if ContinuousClock.now < focusDeadline {
+            if OperationTraceContext.current?.deadline.map({ ContinuousClock.now < $0 }) ?? true {
                 selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
             }
         }
