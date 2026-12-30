@@ -1241,7 +1241,7 @@ private final class MarkerWindowReadSequence: @unchecked Sendable {
     let body = decodeAccessibilityJSON(result.message)
     let markers = surface.markers(runtime: runtime)
 
-    #expect(body["state"] as? String == "A")
+    #expect(body["state"] as? String == "A", "\(result.message)")
     #expect(body["observed_name"] as? String == "Zulu Target")
     #expect(body["target_position"] == nil)
     #expect(body["observed_position"] == nil)
