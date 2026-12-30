@@ -269,7 +269,8 @@ enum TrackStackEngine {
 
     /// The fully expanded track list. Each stack's descendants are read by toggling its disclosure
     /// once and back; the rail must read the same afterwards or the read fails.
-    static func readStructure(_ surface: TrackStackSurface, routing: Bool = false) -> Result<TrackStackStructure, Failure> {
+    static func readStructure(_ surface: TrackStackSurface, routing: Bool = false,
+                              refreshingHeaders: Bool = false) -> Result<TrackStackStructure, Failure> {
         guard var rows = surface.rows() else { return .failure(.railUnreadable) }
         if routing {
             if let failure = surface.populationFailure(rows) { return .failure(failure) }
@@ -284,15 +285,15 @@ enum TrackStackEngine {
         } catch {
             return .failure(.railUnreadable)
         }
-        if routing {
+        if routing || (refreshingHeaders && !stacks.isEmpty) {
             if !stacks.isEmpty {
                 guard let settled = surface.rows(), settled.elementsEqual(rows, by: { $0.sameRow($1) }) else {
                     return .failure(.railUnreadable)
                 }
-                if let failure = surface.populationFailure(settled) { return .failure(failure) }
+                if routing, let failure = surface.populationFailure(settled) { return .failure(failure) }
                 rows = settled
             }
-            attachRoutes(surface, to: &rows)
+            if routing { attachRoutes(surface, to: &rows) }
             for i in entries.indices {
                 if let index = entries[i].visibleIndex { entries[i].row = rows[index] }
             }
@@ -1206,6 +1207,7 @@ enum TrackStackEngine {
                   let header = stack["header"] as? String else {
                 return completed == 0 ? made : interrupted(made.message)
             }
+            unread += body["unverified_strips"] as? [String] ?? []
             guard continuing(), let rail = surface.rows(), rail.indices.contains(anchor),
                   let receipt = surface.folders.matching(rail[anchor]), receipt.id.uuidString == body["folder_receipt"] as? String,
                   rail[anchor].stillBound(to: receipt.grouped.entries[receipt.position].row) else {
@@ -1346,13 +1348,8 @@ enum TrackStackEngine {
                           action: action, written: false))
         }
         // A gather among existing stacks also performs the planned move.
-        // Require route evidence for the tracks it moves, never for unrelated rows.
         let moving = held != nil && kind == .folder && !before.stacks.isEmpty
             && positions != Array(positions[0]..<(positions[0] + positions.count))
-        if moving, positions.contains(where: { before.entries[$0].row.route?.complete != true }) {
-            return .finished(stateC(.readbackUnavailable, reason: "move_target_route_unread",
-                hint: "The moving tracks need readable inputs, outputs and sends.", action: action, written: false))
-        }
         let names = positions.map { before.entries[$0].row.name }
         guard before.entries.allSatisfy({ !$0.row.name.isEmpty && $0.row.isStackHeader != nil }) else {
             return .finished(failureResult(.railUnreadable, action: action, written: false, surface: surface))
@@ -1497,11 +1494,17 @@ enum TrackStackEngine {
         if after.entries[firstPosition].visibleIndex == nil {
             checks.difference(node.header, "position", firstPosition, "not visible")
         }
+        var unread: [String] = []
         for (current, index) in zip(survivors, order) {
             let original = before.entries[index]
+            if moving, grouped.contains(index),
+               original.row.route?.complete != true || current.element.row.route?.complete != true {
+                unread.append(original.row.name)
+            }
             checks.survivor(original, current.element, depth: original.depth + (grouped.contains(index) ? 1 : 0),
                             rerouted: rerouted.contains(index), main: main)
         }
+        if moving { body["unverified_strips"] = unread }
         if kind == .folder {
             checks.unread.append("\(node.header): folder has no routing slots")
             if let main {
@@ -1535,11 +1538,6 @@ enum TrackStackEngine {
             return stateC(.readbackMismatch, reason: "created_stack_mismatch",
                           hint: "The created stack differs from the requested result. See failed_checks.",
                           action: action, written: true, residual: after.json, extras: body)
-        }
-        if moving, node.members.contains(where: { after.entries[$0].row.route?.complete != true }) {
-            return stateC(.readbackUnavailable, reason: "move_target_route_unconfirmed",
-                hint: "The gathered tracks’ routes did not read back.", action: action, written: true,
-                residual: after.json, extras: body)
         }
         body["before"] = before.json
         body["after"] = after.json
