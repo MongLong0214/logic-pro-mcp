@@ -12,6 +12,7 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
     var blockRestore = false
     var missEmptyAggregateOnce = false
     var emptyAggregateUnavailable = false
+    var helpMissesWhenEmpty = 0
     var showingMenu = false
     var popupNumber: Int? = 142035
     /// Window lists read after the press that do not show the menu yet.
@@ -145,6 +146,11 @@ final class QuantizeSafetyFixture: @unchecked Sendable {
                    attribute == kAXSelectedChildrenAttribute as String,
                    regions.allSatisfy({ b.attributeValue($0, "AXSelected") as? Bool == false }) {
                     missEmptyAggregateOnce = false
+                    return .failure(.init(raw: -25200))
+                }
+                if helpMissesWhenEmpty > 0, leafPresses == 3, CFEqual(element, regions[0]), attribute == kAXHelpAttribute as String,
+                   regions.allSatisfy({ b.attributeValue($0, "AXSelected") as? Bool == false }) {
+                    helpMissesWhenEmpty -= 1
                     return .failure(.init(raw: -25200))
                 }
                 if let (failed, name) = failingAttribute, CFEqual(failed, element), attribute == name {
@@ -653,6 +659,17 @@ struct Issue1094QuantizeSafetyRegressionTests {
         #expect(f.regions.allSatisfy { f.b.attributeValue($0, "AXSelected") as? Bool == true })
     }
 
+    /// Logic draws the last region anew after its grid changed. One reading that failed then left every region unselected.
+    @Test func batchRestoresWhenARegionReadsLateAfterTheLastGrid() async throws {
+        let f = QuantizeSafetyFixture.batch()
+        f.helpMissesWhenEmpty = 2
+        let obj = try #require(sharedJSONObject(await f.run().message))
+        #expect(f.helpMissesWhenEmpty == 0)
+        #expect(obj["state"] as? String == "A")
+        #expect(obj["region_selection"] as? String == "restored")
+        #expect(f.regions.allSatisfy { f.b.attributeValue($0, "AXSelected") as? Bool == true })
+    }
+
     @Test(arguments: ["all", "already", "second", "restore"])
     func batchReadsEachGridAndRestoresSelection(_ mode: String) async throws {
         let f = QuantizeSafetyFixture.batch()
@@ -666,6 +683,7 @@ struct Issue1094QuantizeSafetyRegressionTests {
         try #require(rows.count == 3)
         #expect(obj["state"] as? String == (["second", "restore"].contains(mode) ? "B" : "A"))
         #expect(obj["region_selection"] as? String == (mode == "restore" ? "not_restored" : "restored"))
+        #expect((obj["region_selection_stopped_at"] is String) == (mode == "restore"))
         #expect(obj["quantize_popup_window"] as? Int == f.popupNumber)
         if mode == "second" {
             #expect(rows[1]["error"] as? String == "grid_readback_mismatch")

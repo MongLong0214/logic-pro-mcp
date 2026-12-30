@@ -129,17 +129,37 @@ extension AccessibilityChannel {
             }
         }
         var borrowed = false
+        // Where the last isolation stopped. The answer names it when the selection does not come back.
+        var stopped = ""
+        func stop(_ stage: String) -> QuantizeInventory? { stopped = stage; return nil }
+        // On the way back Logic may still draw the last region anew. Reading again writes nothing.
+        func settled(_ restoring: Bool, _ read: () throws -> QuantizeInventory) -> QuantizeInventory? {
+            var found: QuantizeInventory?
+            _ = ReadbackPoll.until(bound: 1_000_000, step: 50_000, confirm: false) {
+                do { found = try read(); return true }
+                catch let failure as QuantizeReadFailure {
+                    stopped = failure.stage
+                    // The individual flags can settle before AXSelectedChildren.
+                    return !restoring && failure.stage != "selected_children"
+                } catch { stopped = "inventory"; return !restoring }
+            }
+            return found
+        }
         // Only borrow the retained selection. A newly selected outsider is never cleared.
         func isolate(_ wanted: AXUIElement?, expecting: [AXUIElement]? = nil) -> QuantizeInventory? {
-            guard let live = try? quantizeInventory(runtime), scope.sameArrangement(live.scope),
-                  live.scope.selected.allSatisfy({ item in scope.selected.contains { CFEqual(item, $0) } }) else { return nil }
+            let live = wanted == nil ? settled(true) { try quantizeInventory(runtime) } : try? quantizeInventory(runtime)
+            guard let live else { return nil }
+            guard scope.sameArrangement(live.scope) else { return stop("arrangement_changed") }
+            guard live.scope.selected.allSatisfy({ item in scope.selected.contains { CFEqual(item, $0) } }) else {
+                return stop("other_region_selected")
+            }
             if let expecting {
                 guard quantizeSameSet(live.scope.selected, expecting),
                       (try? selectedRegionsVisible(live.scope, runtime.ax)) == true else { return nil }
             }
             for item in live.scope.selected where wanted.map({ !CFEqual(item, $0) }) ?? true {
                 guard wanted == nil || (!Task.isCancelled && OperationTraceContext.canPrepareMenu),
-                      regionSelectionFlag(item, runtime: runtime.ax) == true else { return nil }
+                      regionSelectionFlag(item, runtime: runtime.ax) == true else { return stop("region_flag") }
                 borrowed = true
                 _ = toggle(item)
             }
@@ -149,18 +169,11 @@ extension AccessibilityChannel {
                 _ = toggle(wanted)
             }
             let desired = wanted.map { [$0] } ?? []
-            guard shows(scope.regions, selected: { quantizeSameSet($0, desired) }) else { return nil }
-            // The individual flags can settle before AXSelectedChildren. Retry only
-            // that readback failure, never a toggle or a changed arrangement.
-            var fresh: QuantizeInventory?
-            _ = ReadbackPoll.until(bound: 1_000_000, step: 50_000, confirm: false) {
-                do { fresh = try quantizeInventory(runtime, clearingForRestore: wanted == nil) }
-                catch let failure as QuantizeReadFailure where failure.stage == "selected_children" { return false }
-                catch { return true }
-                return true
-            }
-            guard let fresh, scope.sameArrangement(fresh.scope),
-                  quantizeSameSet(fresh.scope.selected, desired) else { return nil }
+            guard shows(scope.regions, selected: { quantizeSameSet($0, desired) }) else { return stop("flags_unsettled") }
+            // Retry only a failed reading, never a toggle or a changed arrangement.
+            guard let fresh = settled(wanted == nil, { try quantizeInventory(runtime, clearingForRestore: wanted == nil) }) else { return nil }
+            guard scope.sameArrangement(fresh.scope) else { return stop("arrangement_changed") }
+            guard quantizeSameSet(fresh.scope.selected, desired) else { return stop("selection_changed") }
             return fresh
         }
 
@@ -200,7 +213,12 @@ extension AccessibilityChannel {
         if !borrowed { restored = .unchanged }
         else if isolate(nil) == nil { restored = .notRestored }
         else {
-            restored = restoreRegionSelection(before: before, read: reading, select: { item in
+            stopped = "restore"
+            restored = restoreRegionSelection(before: before, read: {
+                var now: RegionSelectionReading<AXUIElement>?
+                _ = ReadbackPoll.until(bound: 1_000_000, step: 50_000, confirm: false) { now = reading(); return now != nil }
+                return now
+            }, select: { item in
                 guard regionSelectionFlag(item, runtime: runtime.ax) == false else { return false }
                 return toggle(item) && shows([item], selected: { !$0.isEmpty })
             }, settle: { if timing.pollIntervalMs > 0 { usleep(350_000) } })
@@ -209,6 +227,7 @@ extension AccessibilityChannel {
             && (try? scope.matches(quantizeInventory(runtime).scope)) == true)
         extras["regions"] = rows
         extras["region_selection"] = back ? restored.rawValue : "not_restored"
+        if !back { extras["region_selection_stopped_at"] = stopped }
         extras["write_attempted"] = wrote
         if back && !failed { return .success(HonestContract.encodeStateA(extras: extras)) }
         extras["safe_to_retry"] = false
