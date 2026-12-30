@@ -181,8 +181,11 @@ class ObserverTests(TestCase):
     @patch.object(probe.time, "sleep")
     def test_display_menu_waits_for_owner_but_rejects_another_popup(self, _sleep):
         self.tree["mode"] = ["menu"]
+        self.fields.update(mode=dict(AXParent="display"), display=dict(AXRole="AXGroup"))
         self.fields["menu"] = dict(AXRole="AXMenu")
         _sleep.side_effect = lambda _: self.fields["menu"].update(AXParent="mode")
+        self.assertEqual(probe.display_menu(self.it, "mode"), ("menu", "mode"))
+        self.fields["menu"]["AXParent"] = "display"  # the group around the popup (LB-243)
         self.assertEqual(probe.display_menu(self.it, "mode"), ("menu", "mode"))
         self.fields["other"] = dict(AXRole="AXPopUpButton", AXDescription="Display Mode", AXWindow="foreign")
         self.fields["menu"]["AXParent"] = "other"
@@ -191,6 +194,7 @@ class ObserverTests(TestCase):
 
     def test_refresh_requires_unique_live_display_parent_in_pinned_window(self):
         self.tree["mode"] = ["menu"]
+        self.fields["mode"] = dict(AXParent="display")
         self.fields["menu"] = dict(AXRole="AXMenu", AXParent="new")
         self.fields["new"] = dict(AXRole="AXPopUpButton", AXDescription="Display Mode", AXWindow="window")
         self.fields["app"]["AXFocusedWindow"] = "window"
