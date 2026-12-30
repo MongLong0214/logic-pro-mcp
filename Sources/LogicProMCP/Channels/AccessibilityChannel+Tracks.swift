@@ -5771,8 +5771,8 @@ extension AccessibilityChannel {
                     return true
                 })
             guard menu.isSuccess else { return refusal("Ordinary rename could not open its held name field") }
-            if ExactTrackNameAdapter.orderedBatch != nil, let heldApp {
-                _ = ReadbackPoll.until(bound: 300_000, step: 8_000, confirm: false) {
+            if parent || ExactTrackNameAdapter.orderedBatch != nil, let heldApp {
+                _ = ReadbackPoll.until(bound: parent ? 800_000 : 300_000, step: 8_000, confirm: false) {
                     guard ExactTrackNameAdapter.operationPermitted() else { return true }
                     guard let editor: AXUIElement = AXHelpers.getAttribute(heldApp, kAXFocusedUIElementAttribute, runtime: runtime.ax),
                           AXHelpers.getRole(editor, runtime: runtime.ax) == kAXTextFieldRole as String,

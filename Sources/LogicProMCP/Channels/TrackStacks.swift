@@ -772,6 +772,11 @@ enum TrackStackEngine {
                code.range(of: #"^[a-z0-9_]{1,64}$"#, options: .regularExpression) != nil {
                 state += " " + code
             }
+            for key in ["mixer_refusal", "selection_check"] {
+                if let check = body?[key] as? String, check.range(of: #"^[a-z0-9_]{1,64}$"#, options: .regularExpression) != nil {
+                    state += " \(key)=\(check)"
+                }
+            }
             if let restored = body?["selection_restored"] as? Bool { state += " selection_restored=\(restored)" }
             // A setter can fail after the control moved. A later sample is diagnostic only.
             if let row = readHeader() {
@@ -785,6 +790,30 @@ enum TrackStackEngine {
             }
             throw Self("\(operation) \(state) expected=\(value) actual=\(observed)", track)
         }
+    }
+
+    // Flatten can retain a Mixer strip with the old name. Restore controls
+    // before reusing that name, while the new strip is still distinguishable.
+    static func configureReplacement(_ made: ChannelResult, on surface: TrackStackSurface, index: Int, name: String,
+                                     level: String, muted: Bool, solo: Bool, held: (String) throws -> TrackStackRow,
+                                     write: (String, [String: String]) async -> ChannelResult,
+                                     rename: (Int, String) async -> Bool) async throws -> ChannelResult {
+        for (operation, field, value) in [("mixer.set_volume", "level_db", level),
+                                          ("track.set_mute", "enabled", String(muted)),
+                                          ("track.set_solo", "enabled", String(solo))] {
+            let row = try held(operation)
+            if operation == "mixer.set_volume" && row.levelDB == level ||
+                operation == "track.set_mute" && row.muted == muted ||
+                operation == "track.set_solo" && row.soloed == solo { continue }
+            let result = await write(operation, ["index": String(index), field: value])
+            try RebuildFailure.setter(operation, index, value, result) {
+                guard let live = surface.rows(), live.indices.contains(index),
+                      live[index].stillBound(to: row) else { return nil }
+                return live[index]
+            }
+        }
+        _ = try held("before_rename")
+        return await nameCreated(made, on: surface, name: name, rename: rename)
     }
 
     static func replaceFolder(index: Int, indices: [Int], action: String, consent: Bool,
@@ -929,8 +958,25 @@ enum TrackStackEngine {
             let baseline = try readSaved("baseline")
             try checkIdentity(baseline, "baseline")
             replacement = (first, receipt, baseline.reading(first))
+            func held(_ stage: String) throws -> TrackStackRow {
+                guard surface.stopped() else { throw fail("\(stage)_transport") }
+                guard let live = surface.rows() else { throw fail("\(stage)_rows_unread") }
+                guard live.indices.contains(first) else { throw fail("\(stage)_header_missing count=\(live.count)") }
+                guard live[first].stillBound(to: rail[first]) else {
+                    try FailureAt.compare("\(stage)_is_header", first, rail[first].isStackHeader, live[first].isStackHeader)
+                    try FailureAt.compare("\(stage)_collapsed", first, rail[first].collapsed, live[first].collapsed)
+                    guard live[first].name.utf8.elementsEqual(rail[first].name.utf8) else { throw fail("\(stage)_name_changed") }
+                    throw fail("\(stage)_binding_changed")
+                }
+                guard surface.mixerStrips(matching: live) != nil else { throw fail("\(stage)_mixer_mismatch") }
+                try checkMode(stage)
+                return live[first]
+            }
             var renameCheck = "rename_precondition"
-            let named = await nameCreated(made, on: surface, name: node.header) { i, name in
+            let named = try await configureReplacement(made, on: surface, index: first, name: node.header,
+                level: level, muted: muted, solo: solo, held: held, write: { operation, params in
+                    await router.route(operation: operation, params: params)
+                }) { i, name in
                 let selection = await ControlSelection.$selectingForRename.withValue(true) {
                     await router.route(operation: "track.select", params: ["index": String(i)])
                 }
@@ -943,39 +989,14 @@ enum TrackStackEngine {
                 return accepted
             }
             guard channelResultIsVerified(named) else { throw fail(renameCheck) }
-            guard let created = surface.rows() else { throw fail("rename_rows_unread") }
-            guard created.indices.contains(first) else { throw fail("rename_header_missing count=\(created.count)") }
-            try FailureAt.compare("rename_is_header", first, true, created[first].isStackHeader)
-            guard created[first].name == node.header else { throw fail("rename_name_changed") }
-            func held(_ stage: String) throws -> TrackStackRow {
-                guard surface.stopped() else { throw fail("\(stage)_transport") }
-                guard let live = surface.rows() else { throw fail("\(stage)_rows_unread") }
-                guard live.indices.contains(first) else { throw fail("\(stage)_header_missing count=\(live.count)") }
-                guard live[first].stillBound(to: created[first]) else {
-                    try FailureAt.compare("\(stage)_is_header", first, created[first].isStackHeader, live[first].isStackHeader)
-                    try FailureAt.compare("\(stage)_collapsed", first, created[first].collapsed, live[first].collapsed)
-                    guard live[first].name.utf8.elementsEqual(created[first].name.utf8) else { throw fail("\(stage)_name_changed") }
-                    throw fail("\(stage)_binding_changed")
-                }
-                guard surface.mixerStrips(matching: live) != nil else { throw fail("\(stage)_mixer_mismatch") }
-                try checkMode(stage)
-                return live[first]
-            }
-            for (operation, field, value) in [("mixer.set_volume", "level_db", level),
-                                              ("track.set_mute", "enabled", String(muted)),
-                                              ("track.set_solo", "enabled", String(solo))] {
-                let row = try held(operation)
-                if operation == "mixer.set_volume" && row.levelDB == level ||
-                    operation == "track.set_mute" && row.muted == muted ||
-                    operation == "track.set_solo" && row.soloed == solo { continue }
-                let result = await router.route(operation: operation, params: ["index": String(first), field: value])
-                try FailureAt.setter(operation, first, value, result) {
-                    guard let live = surface.rows(), live.indices.contains(first),
-                          live[first].stillBound(to: created[first]) else { return nil }
-                    return live[first]
-                }
-            }
-            _ = try held("color")
+            guard let renamed = surface.rows() else { throw fail("rename_rows_unread") }
+            guard renamed.indices.contains(first) else { throw fail("rename_header_missing count=\(renamed.count)") }
+            try FailureAt.compare("rename_is_header", first, true, renamed[first].isStackHeader)
+            guard renamed[first].name == node.header else { throw fail("rename_name_changed") }
+            guard renamed[first].binding == rail[first].binding else { throw fail("rename_binding_changed") }
+            guard surface.stopped() else { throw fail("color_transport") }
+            guard surface.mixerStrips(matching: renamed) != nil else { throw fail("color_mixer_mismatch") }
+            try checkMode("color")
             guard await save(path) else { throw fail("color_save_failed") }
             let snapshot = try readSaved("color")
             guard let color = snapshot.reading(first).palette_index else { throw fail("color_unread") }
@@ -1184,8 +1205,27 @@ enum TrackStackEngine {
             }) else { return interrupted("order_changed") }
             held = after
         }
-        return .success(HonestContract.encodeStateA(extras: ["action": "move", "passes": plan,
-            "leftover_strips": strips, "unverified_strips": unread, "write_attempted": !plan.isEmpty, "order": order]))
+        // Flatten leaves the gathered rows selected. Return the prior selection
+        // through the verified permutation, while that selection is still ours.
+        var details: [String: Any] = ["action": "move", "passes": plan, "leftover_strips": strips,
+            "unverified_strips": unread, "write_attempted": !plan.isEmpty, "order": order]
+        let prior = order.indices.filter { initial[order[$0]].selected == true }
+        if let last = plan.last, !prior.isEmpty, initial.allSatisfy({ $0.selected != nil }) {
+            let gatheredRows = order.indices.filter { last.contains(order[$0]) }
+            details["selection_restored"] = surface.holds(held, selected: prior)
+                || (surface.holds(held, selected: gatheredRows) && surface.select(rows: prior))
+        }
+        return .success(HonestContract.encodeStateA(extras: details))
+    }
+
+    private static func returnFolderSelection(_ surface: TrackStackSurface, receipt: TrackFolderReceipts.Receipt,
+                                              live: [TrackStackRow], borrowed: [Int]) {
+        let visible = receipt.original.entries.filter { $0.visibleIndex != nil }.map(\.row)
+        let prior = visible.filter { $0.selected == true }
+        let targets = prior.compactMap { old in live.firstIndex { $0.stillBound(to: old) } }
+        guard !prior.isEmpty, visible.allSatisfy({ $0.selected != nil }), targets.count == prior.count,
+              surface.holds(live, selected: borrowed), surface.stopped() else { return }
+        _ = surface.select(rows: targets)
     }
 
     static func nameCreated(_ result: ChannelResult, on surface: TrackStackSurface, name: String,
@@ -1202,6 +1242,16 @@ enum TrackStackEngine {
               let original = stack["header"] as? String, let before = surface.rows(),
               before.indices.contains(index), before[index].isStackHeader == true,
               before[index].name.utf8.elementsEqual(original.utf8), surface.stopped() else { return failed() }
+        // A second folder borrows the first folder's selection, even when
+        // the name editor fails to open. Only restore a surviving held row.
+        defer {
+            if let receipt = surface.folders.matching(before[index]),
+               receipt.id.uuidString == extras["folder_receipt"] as? String,
+               let live = surface.rows(), live.indices.contains(index),
+               live[index].binding == before[index].binding, live[index].isStackHeader == true {
+                returnFolderSelection(surface, receipt: receipt, live: live, borrowed: [index])
+            }
+        }
         let accepted = await TrackRailSession.$selection.withValue(TrackRailSession()) {
             await rename(index, name)
         }
@@ -1277,6 +1327,14 @@ enum TrackStackEngine {
                           hint: "The requested tracks are not members of the same stack (or all top-level); nothing was changed.",
                           action: action, written: false))
         }
+        // A gather among existing stacks also performs the planned move.
+        // Require route evidence for the tracks it moves, never for unrelated rows.
+        let moving = held != nil && kind == .folder && !before.stacks.isEmpty
+            && positions != Array(positions[0]..<(positions[0] + positions.count))
+        if moving, positions.contains(where: { before.entries[$0].row.route?.complete != true }) {
+            return .finished(stateC(.readbackUnavailable, reason: "move_target_route_unread",
+                hint: "The moving tracks need readable inputs, outputs and sends.", action: action, written: false))
+        }
         let names = positions.map { before.entries[$0].row.name }
         guard before.entries.allSatisfy({ !$0.row.name.isEmpty && $0.row.isStackHeader != nil }) else {
             return .finished(failureResult(.railUnreadable, action: action, written: false, surface: surface))
@@ -1300,7 +1358,7 @@ enum TrackStackEngine {
         }
         return .created { current in
             verifyCreated(current, kind: kind, memberNames: names, positions: positions,
-                          before: before, action: action, extras: ["requested_indices": targets])
+                          before: before, action: action, moving: moving, extras: ["requested_indices": targets])
         }
     }
 
@@ -1367,7 +1425,7 @@ enum TrackStackEngine {
     /// `memberNames` as direct members, in order.
     private static func verifyCreated(
         _ surface: TrackStackSurface, kind: TrackStackKind, memberNames: [String], positions: [Int],
-        before: TrackStackStructure, action: String, extras: [String: Any]
+        before: TrackStackStructure, action: String, moving: Bool, extras: [String: Any]
     ) -> ChannelResult {
         let after: TrackStackStructure
         switch readStructure(surface, routing: true) {
@@ -1460,6 +1518,11 @@ enum TrackStackEngine {
                           hint: "The created stack differs from the requested result. See failed_checks.",
                           action: action, written: true, residual: after.json, extras: body)
         }
+        if moving, node.members.contains(where: { after.entries[$0].row.route?.complete != true }) {
+            return stateC(.readbackUnavailable, reason: "move_target_route_unconfirmed",
+                hint: "The gathered tracks’ routes did not read back.", action: action, written: true,
+                residual: after.json, extras: body)
+        }
         body["before"] = before.json
         body["after"] = after.json
         body["reread_required"] = true
@@ -1541,7 +1604,15 @@ enum TrackStackEngine {
             }
         }
         let result = flattenFolder(surface, node: node, index: index, before: before, action: action)
-        guard channelResultIsVerified(result), let restoreOrder else { return result }
+        guard channelResultIsVerified(result) else { return result }
+        if id != nil, let owned, let live = surface.rows() {
+            let members = node.members.map { before.entries[$0].row }
+            let borrowed = members.compactMap { old in live.firstIndex { $0.stillBound(to: old) } }
+            if borrowed.count == members.count {
+                returnFolderSelection(surface, receipt: owned, live: live, borrowed: borrowed)
+            }
+        }
+        guard let restoreOrder else { return result }
         let expected = before.entries.enumerated().filter {
             $0.offset != node.position && ($0.element.visibleIndex != nil || $0.element.parent == node.position)
         }.map { $0.element.row }
