@@ -81,7 +81,8 @@ extension DoctorSnapshot {
             if key == "PostEvent" {
                 let allowed = permissions["Accessibility"] == "granted" ? "\(app) can control Logic, but " : ""
                 let problem = os.hasPrefix("27.") ? "Open macOS 27 issue #1967. " : ""
-                return (key, allowed + "macOS refuses its key presses. Key commands and typing are blocked.", problem + report)
+                let reason = observations["PostEvent reason"].map { " " + $0 } ?? ""
+                return (key, allowed + "macOS refuses its key presses. Key commands and typing are blocked." + reason, problem + report)
             }
             if key == "Automation Logic" || key == "Automation System Events" {
                 let service = key == "Automation Logic" ? "Logic" : "System Events"

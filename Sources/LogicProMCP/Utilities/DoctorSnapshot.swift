@@ -167,6 +167,33 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         return idleServers(pids, path: LogicUseLock.path, output: out.stdout)
     }
 
+    // #2051. Join only the latest PostEvent transaction by its exact ID.
+    // Never retain raw log text, paths or arbitrary subject identifiers.
+    mutating func recordPostEvent(_ log: String) {
+        func field(_ name: String, in row: Substring) -> String? {
+            guard let range = row.range(of: name + "=") else { return nil }
+            return String(row[range.upperBound...].prefix { !$0.isWhitespace && $0 != "," })
+        }
+        let rows = log.split(separator: "\n")
+        guard let request = rows.last(where: { field("service", in: $0) == "kTCCServicePostEvent" }),
+              let id = field("msgID", in: request), !id.isEmpty,
+              id.allSatisfy({ $0.isNumber || $0 == "." }) else { return }
+        let transaction = rows.filter { field("msgID", in: $0) == id }
+        guard let subject = transaction.compactMap({ field("subject", in: $0) }).last,
+              principal != "unknown", DoctorClient(name: (subject as NSString).lastPathComponent).name == principal,
+              let decision = transaction.last(where: { field("authValue", in: $0) != nil }),
+              field("authValue", in: decision) == "0", let raw = field("authReason", in: decision),
+              let reason = UInt8(raw) else { return }
+        observations["PostEvent decision"] = "subject=\(principal), authValue=0, authReason=\(reason)"
+        switch reason {
+        case 2, 3: observations["PostEvent reason"] = "macOS reports a user permission setting."
+        case 4: observations["PostEvent reason"] = "A system process set this permission."
+        case 5, 7: observations["PostEvent reason"] = "A macOS policy blocks key presses."
+        case 6: observations["PostEvent reason"] = "A device management profile blocks key presses."
+        default: observations["PostEvent reason"] = "macOS logged the refusal without a known explanation."
+        }
+    }
+
     static func capture(client: DoctorClient?, status: PermissionChecker.PermissionStatus,
                         executable: String?, progress: DoctorReads?, version: (String) -> SetupDoctor.StaticVersionResult) -> Self {
         let owner = DoctorOwner.read()
@@ -225,6 +252,14 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         }
         progress?.save(result)
         result.observations = DoctorRegistrations.inspect(version: version)
+        if status.accessibility && status.postEventAccessState == .notGranted && result.principal != "unknown",
+           case .completed(let log) = BoundedProcessRunner.run(
+               executable: "/usr/bin/log", arguments: ["show", "--last", "5m", "--style", "compact", "--predicate",
+                   #"subsystem == "com.apple.TCC" AND eventMessage CONTAINS "AUTHREQ""#],
+               timeout: 1.8, outputLimitBytes: 1_048_576),
+           log.exitCode == 0, !log.stdoutTruncated {
+            result.recordPostEvent(log.stdout)
+        }
         return result
     }
 }

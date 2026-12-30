@@ -172,6 +172,23 @@ import Testing
     #expect(result.markdown.contains("5000 ms"))
 }
 
+@Test func doctorPostEventReasonReplay() {
+    let log = """
+    AUTHREQ msgID=12.1, service=kTCCServicePostEvent,
+    AUTHREQ msgID=12.1, subject=com.openai.codex,
+    AUTHREQ msgID=12.10, authValue=0, authReason=2
+    AUTHREQ msgID=12.1, authValue=0, authReason=6
+    """
+    var snapshot = DoctorSnapshot(client: .init(name: "Codex"), principal: "Codex",
+                                  permissions: ["Accessibility": "granted", "PostEvent": "not_granted"])
+    snapshot.recordPostEvent(log.replacingOccurrences(of: "com.openai.codex", with: "/Users/private/Other"))
+    #expect(snapshot.observations.isEmpty)
+    snapshot.recordPostEvent(log)
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.screen.contains("device management profile"))
+    #expect(snapshot.markdown.contains("subject=Codex, authValue=0, authReason=6"))
+}
+
 @Test func doctorClientConsentReplay() {
     var before = PermissionChecker.PermissionStatus(accessibility: true, automationLogicPro: false)
     let refused = PermissionChecker.requesting(before, logic: "logic") { _ in Issue.record("Unexpected prompt"); return nil }
