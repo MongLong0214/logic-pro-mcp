@@ -379,7 +379,7 @@ actor StatePoller {
         if runtime.hasVisibleWindow() {
             let focus = runtime.keyboardFocus
             // Without navigation nothing is pressed or typed: a name field without new text does not stop the read.
-            let unchanged = request.allowUINavigation ? { false } : runtime.unchangedNameField
+            let unchanged: @Sendable () -> Bool = request.allowUINavigation ? { false } : runtime.unchangedNameField
             let editing: @Sendable () -> Bool = { Self.backgroundTickYields(to: focus()) && !unchanged() }
             let readFocusScope = AccessibilityChannel.OwnedTrackStackObservationNavigation.ReadFocusScope()
             let editingStopsRead: @Sendable () -> Bool = {
