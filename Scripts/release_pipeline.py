@@ -61,7 +61,7 @@ ROOT = Path(__file__).resolve().parent.parent
 GH = os.environ.get("LPM_GH_BIN", "gh")
 SEMVER = re.compile(r"^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$")
 STAGES = ["preflight", "cut", "land", "candidate", "qualify-and-tag", "publish-verify",
-          "metadata", "registry", "docs", "site", "verify"]
+          "metadata", "registry", "issues", "docs", "site", "verify"]
 DEVELOPER_DIR = "/Library/Developer/CommandLineTools"
 POLL_LIMIT = int(os.environ.get("LPM_POLL_LIMIT_SECONDS", str(8 * 3600)))
 sleep = time.sleep  # a test seam
@@ -591,6 +591,7 @@ def stage_preflight(ctx):
     latest = latest_stable()
     if latest and vtuple(ctx.version) <= vtuple(latest):
         raise Stop("failed", f"{ctx.version} is not greater than latest stable {latest}")
+    issues_planned(ctx)
     return "done", f"main==origin/main {main_head(ctx)[:8]} latest={latest} no-hold"
 
 
@@ -1553,7 +1554,81 @@ def stage_registry(ctx):
     return "done", f"run {ended['id']}; registry lists {ctx.ver}"
 
 
-# ---------------------------------------------------------------- 9. docs
+# ---------------------------------------------------------------- 9. issues
+
+# The milestone named like the version is the list of what the release finishes. v3.24.0 was public with all 54 issues
+# still open: the list stood in a note, and only three of its 25 had reached the script that closed them.
+
+def milestone(ctx):
+    found = [m for m in gh_json(["api", f"repos/{REPO}/milestones?state=all&per_page=100"]) or [] if m["title"] == ctx.ver]
+    return found[0] if found else None
+
+
+def milestone_open(number):
+    return sorted(gh_json(["api", f"repos/{REPO}/issues?milestone={number}&state=open&per_page=100"]) or [],
+                  key=lambda item: item["number"])
+
+
+def changelog_issues(changelog, version):
+    """The issues that the release's own section of the change log names; [Unreleased] while it has no section yet."""
+    head = (re.search(rf"^## \[{re.escape(version)}\].*$", changelog, re.M)
+            or re.search(r"^## \[Unreleased\].*$", changelog, re.M))
+    if not head:
+        return []
+    rest = changelog[head.end():]
+    end = re.search(r"^## ", rest, re.M)
+    return sorted({int(n) for n in re.findall(r"(?<![\w/])#(\d+)", rest[: end.start()] if end else rest)})
+
+
+def unplanned_issues(ctx):
+    """Open issues that this release changed and that are in no milestone: nobody has decided whether it finishes them."""
+    named = changelog_issues(main_file(ctx, "CHANGELOG.md") or "", ctx.ver)
+    free = {i["number"] for i in gh_json(["api", f"repos/{REPO}/issues?milestone=none&state=open&per_page=100"]) or []
+            if "pull_request" not in i}
+    return [n for n in named if n in free]
+
+
+def issues_planned(ctx):
+    """Refuse a release whose list of finished issues does not exist or leaves one out."""
+    if not milestone(ctx):
+        raise Stop("failed", f"no milestone {ctx.ver}: it is the list of the issues that this release closes")
+    unplanned = unplanned_issues(ctx)
+    if unplanned:
+        raise Stop("failed", f"the change log names {', '.join(f'#{n}' for n in unplanned)}, open and in no milestone: "
+                             f"put each into {ctx.ver} if this release finishes it, otherwise into a later one")
+
+
+def stage_issues(ctx):
+    """Post the prepared answer in every open issue of the milestone and close it; end only when none is open."""
+    found = milestone(ctx)
+    if not found:
+        raise Stop("failed", f"no milestone {ctx.ver}: it is the list of the issues that this release closes")
+    waiting, closed, missing = milestone_open(found["number"]), [], []
+    if ctx.dry:
+        return "skipped", f"dry-run: {len(waiting)} open in milestone {ctx.ver}"
+    for item in waiting:
+        number = item["number"]
+        answer = ctx.work / "answers" / f"{number}.md"
+        text = answer.read_text(encoding="utf-8").strip() if answer.exists() else ""
+        if "pull_request" in item or not text:
+            missing.append(number)
+            continue
+        said = gh_json(["api", f"repos/{REPO}/issues/{number}/comments?per_page=100"]) or []
+        if not any((comment.get("body") or "").replace("\r\n", "\n").strip() == text for comment in said):
+            gh(["issue", "comment", str(number), "-R", REPO, "--body-file", str(answer)])
+        gh(["issue", "close", str(number), "-R", REPO, "--reason", "completed"])
+        closed.append(number)
+    if missing:
+        raise Stop("failed", f"closed {len(closed)}; still open in milestone {ctx.ver}: "
+                             f"{', '.join(f'#{n}' for n in missing)}. Write {ctx.work}/answers/<number>.md for each, "
+                             "or move it to a later milestone")
+    poll("the milestone to be empty", lambda: None if milestone_open(found["number"]) else True, interval=5, limit=60)
+    if found["state"] != "closed":
+        gh(["api", "-X", "PATCH", f"repos/{REPO}/milestones/{found['number']}", "-f", "state=closed"])
+    return "done" if closed else "skipped", f"milestone {ctx.ver} has no open issue; closed now: {len(closed)}"
+
+
+# ---------------------------------------------------------------- 10. docs
 
 ROADMAP_ROW = re.compile(r"^\| (#(\d+))( \((?:closed|open)\))? \|", re.M)
 
@@ -1714,8 +1789,15 @@ def stage_verify(ctx):
             raise Stop("failed", f"{SITE_URL} does not show {ctx.ver}")
         return f"{SITE_URL} shows {ctx.ver}"
 
+    def issues():
+        found = milestone(ctx)
+        left = milestone_open(found["number"]) if found else []
+        if not found or left:
+            raise Stop("failed", f"milestone {ctx.ver}: " + (f"{len(left)} still open" if found else "does not exist"))
+        return f"milestone {ctx.ver} has no open issue"
+
     for name, probe in (("tag", tag), ("release", release), ("formula", formula), ("registry", registry),
-                        ("readme", readme), ("site", site)):
+                        ("issues", issues), ("readme", readme), ("site", site)):
         fact(name, probe)
     failed = False
     for name, status, detail in facts:
@@ -1732,7 +1814,7 @@ def stage_verify(ctx):
 
 FUNCS = {"preflight": stage_preflight, "cut": stage_cut, "land": stage_land, "candidate": stage_candidate,
          "qualify-and-tag": stage_qualify_and_tag, "publish-verify": stage_publish_verify,
-         "metadata": stage_metadata, "registry": stage_registry, "docs": stage_docs, "site": stage_site,
+         "metadata": stage_metadata, "registry": stage_registry, "issues": stage_issues, "docs": stage_docs, "site": stage_site,
          "verify": stage_verify}
 
 

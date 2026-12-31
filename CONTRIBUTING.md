@@ -261,7 +261,7 @@ Scripts/release-pipeline.sh vX.Y.Z [--from STAGE] [--until STAGE] [--dry-run]
 ```
 
 Stages, in order: `preflight`, `cut`, `land`, `candidate`, `qualify-and-tag`, `publish-verify`,
-`metadata`, `registry`, `docs`, `site`, `verify`. Each stage reads the world (git refs, the GitHub API,
+`metadata`, `registry`, `issues`, `docs`, `site`, `verify`. Each stage reads the world (git refs, the GitHub API,
 files on `origin/main`, the public site and registry) to decide whether it is already done, and ends
 with one line, `RESULT stage=<name> status=<done|skipped|held|failed> detail=<short>`. The exit is
 non-zero on `failed` (1) and `held` (3).
@@ -269,6 +269,10 @@ non-zero on `failed` (1) and `held` (3).
 - **Resume.** Run the same command again, or name the stage with `--from`. Finished stages answer
   `skipped`. `--dry-run` does every read and local computation and pushes, opens, dispatches, tags,
   merges and deploys nothing. `land` takes the cut pull request from `release/vX.Y.Z`; `--pr N` names another.
+- **Issues.** The milestone named `X.Y.Z` is the list of the issues that the release closes. `preflight` refuses a
+  version without that milestone, and one whose change log names an open issue that is in no milestone. After
+  publication the `issues` stage posts `$LPM_WORK_DIR/lpm-release-X.Y.Z/answers/<number>.md` in each open issue of the
+  milestone, closes it, and fails while one is left. `verify` looks again.
 - **Cut.** Moves `## [Unreleased]` into `## [X.Y.Z] — date` (refusing an empty one, and leaving the
   placeholder line `Issue425ContractTests` needs), bumps every file that pins the previous version (not a Swift `//` comment that names it as history, and not
   `publishedVersion == "X"` in `VersionConsistencyTests.swift`, which the metadata stage moves after publication),
