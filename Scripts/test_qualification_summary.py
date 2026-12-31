@@ -1,4 +1,5 @@
 import json
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -202,6 +203,7 @@ class PublicEvidenceTests(unittest.TestCase):
         self.commit = candidate.SOURCE
         self.root = self.fixture.temp
         (self.root / "CHANGELOG.md").write_text("## [3.24.0-rc.1]\n- Fixed `logic_tracks mute` and `solo`.\n")
+        self.list_as_not_qualified()
         self.gate = {"tracks.mute": "exercised", "tracks.solo": "exercised", "tracks.arm": "exercised"}
         self.summary = dict(schema=3, source_commit=self.commit, release_version=self.version,
                             binary_sha256=self.binary, logic_version=LOGIC_VERSION, artifacts=self.files,
@@ -217,6 +219,11 @@ class PublicEvidenceTests(unittest.TestCase):
             self.summary["projections"][loc] = axis
         self.ko = self.summary["projections"]["ko-KR"]
         self.refresh()
+
+    def list_as_not_qualified(self, *names):
+        path = self.root / "docs/qualification/not-qualified-logic13.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(dict(entries=[dict(operation=op) for op in names])))
 
     def refresh(self):
         self.summary["accepted_manifests"] = {k: q.axis_digest(v) for k, v in self.summary["projections"].items()}
@@ -256,16 +263,47 @@ class PublicEvidenceTests(unittest.TestCase):
         with patch.object(q, "registry_ops", return_value=set(self.gate)):
             self.assertEqual(q.declared_claims(self.version, self.root), {"tracks.mute", "tracks.arm"})
 
-    def test_release_notes_require_mappings_without_environment_claims(self):
+    def test_release_notes_claim_only_what_the_gate_judges(self):
         with patch.object(q, "registry_ops", return_value=set(self.gate)):
             self.assertEqual(q.declared_claims(self.version, self.root), {"tracks.mute", "tracks.solo"})
             notes = self.root / "CHANGELOG.md"
             notes.write_text(notes.read_text() + "- Fixed arm. <!-- claims: tracks.arm -->\n")
             self.assertIn("tracks.arm", q.declared_claims(self.version, self.root))
-            for line in ["Another fix", "Fixed `tracks.unknown`", "Fix <!-- claims: tracks.unknown -->"]:
+            for line in ["Fixed `tracks.unknown`", "Fix <!-- claims: tracks.unknown -->"]:
                 notes.write_text("## [3.24.0-rc.1]\n- " + line)
                 with self.assertRaises(ValueError):
                     q.declared_claims(self.version, self.root)
+            self.list_as_not_qualified("tracks.arm")
+            notes.write_text("## [3.24.0-rc.1]\n- Fixed `tracks.arm`.\n- Another fix\n")
+            self.assertEqual(q.declared_claims(self.version, self.root), set())
+            notes.write_text("## [3.24.0-rc.1]\n- Fixed `tracks.arm`. <!-- claims: tracks.arm -->\n")
+            self.assertEqual(q.declared_claims(self.version, self.root), {"tracks.arm"})
+
+    def test_release_notes_name_the_commands_that_the_check_does_not_cover(self):
+        (self.root / "CHANGELOG.md").write_text("## [3.24.0-rc.1]\n- Fixed `tracks.arm` and `tracks.mute`.\n")
+        for verdicts in (self.summary["gate"], *(a["verdicts"] for a in self.summary["projections"].values())):
+            verdicts["tracks.arm"] = "recipe_refused"
+        self.refresh()
+        with patch.object(q, "registry_ops", return_value=set(self.gate)):
+            notes = q.release_notes(self.summary, self.root)
+        self.assertIn("not covered by the automatic release check: `tracks.arm`.\n", notes)
+
+    def test_a_claimed_command_that_fails_in_one_language_stops_the_release(self):
+        for locale in q.LOCALES:
+            verdicts = self.summary["projections"][locale]["verdicts"]
+            for verdict in ("recipe_refused", "not run"):
+                with patch.dict(verdicts, {"tracks.mute": verdict}), self.assertRaisesRegex(ValueError, "tracks.mute"):
+                    self.refresh()
+        self.refresh()
+        self.verify()
+
+    def test_the_change_log_of_this_checkout_can_be_released(self):
+        # v3.24.0 stopped at its last step on 2026-12-31, because no earlier run had read the real change log.
+        section = next(name for name in re.findall(r"(?m)^## \[([^\]]+)\]", (q.ROOT / "CHANGELOG.md").read_text())
+                       if name != "Unreleased")
+        listed = {e["operation"] for e in q.read_object(
+            q.ROOT / "docs/qualification/not-qualified-logic13.json")["entries"]}
+        self.assertFalse(q.declared_claims(section) & listed)
 
     def test_matrix_replays_every_operation_and_build(self):
         self.verify()
@@ -352,7 +390,7 @@ class PublicEvidenceTests(unittest.TestCase):
             self.fixture.assert_rejected(args, "incomplete release census")
         self.assertEqual(q.unpack(q.pack(data, digest)), data)
 
-    def test_publish_command_accepts_complete_native_inventory_and_rejects_unmapped_fix(self):
+    def test_publish_command_accepts_complete_native_inventory_and_rejects_undeclared_claim(self):
         import shutil
         import test_release_verify_candidate as candidate
         for item in ("Scripts/qualification_summary.py", "Scripts/release-verify-candidate.py",
@@ -390,10 +428,18 @@ class PublicEvidenceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(output.read_bytes(), data)
             notes = self.root / "CHANGELOG.md"
-            notes.write_text(notes.read_text() + "- Fixed `mixer.set_pan`.\n")
-            self.fixture.assert_rejected(args, "missing declared release claims")
-            notes.write_text(notes.read_text() + "- Another unnamed fix.\n")
-            self.fixture.assert_rejected(args, "operation mapping")
+            path = self.root / "docs/qualification/not-qualified-logic13.json"
+            recipes = {r["op"] for r in q.recipe_runner.read_table()["recipes"]}
+            hidden = next(op for op in listed if op not in recipes)
+            for entries in ([e for e in gaps["entries"] if e["operation"] != hidden],
+                            [*gaps["entries"], dict(operation="tracks.mute", reason="x")]):
+                path.write_text(json.dumps(dict(gaps, entries=entries)))
+                self.fixture.assert_rejected(args, "wrong native exceptions")
+            path.write_text(json.dumps(gaps))
+            before = notes.read_text()
+            for line in ("Fixed `transport.goto_position`.", "Fixed panning. <!-- claims: mixer.set_pan -->"):
+                notes.write_text(before + f"- {line}\n")
+                self.fixture.assert_rejected(args, "missing declared release claims")
 
     def test_private_cycles_atlas_and_waivers_cannot_be_substituted(self):
         path = self.root / "evidence.json"
