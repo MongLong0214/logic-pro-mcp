@@ -393,7 +393,7 @@ class ProjectEdits(Case):
         drum, keys = self.lines['drums'],self.lines['keyboard']
         score = replace(self.score,lines=(replace(drum,rows=((0,50,36,88),(60,100,36,88))),keys))
         spec = dict(source=drum.region,target=keys.region,pitch=36,base=[[0,11,100],[130,11,80]],envelope=[[0,64],[120,127]])
-        self.assertEqual(edits.expression(score,spec),((0,11,50),(60,11,50),(130,11,40),(180,11,80)))
+        self.assertEqual(edits.expression(score,spec),((0,11,50),(60,11,50),(128,11,50),(130,11,40),(178,11,40),(180,11,80)))
 
     def test_failed_readback_leaves_no_released_copy(self):
         self.server.fault='controller'

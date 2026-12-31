@@ -7,7 +7,7 @@ import re
 import time
 from Scripts import ui_flows
 from ..score_project.populated import writable
-from .logic import untitled_tracks, Q, axb, check_lock, ensure, one, wait, sha, note, private
+from .logic import untitled_tracks, Q, axb, check_lock, ensure, one, quoted, wait, sha, note, private
 
 
 def bank_entry(s, k, bank):
@@ -153,7 +153,7 @@ def fader_readback(s, strip):
 def verify_strip(s, k, name, levels=None):
     focus_ok(s, k)
     header = headers(s)[k]
-    ensure("‘" + name + "’" in header, "header " + header + " vs " + name)
+    ensure(quoted(header) == name, "header " + header + " vs " + name)
     details = list(deep(s, inspector(s)))
     names = texts(s, details)
     ensure(name in names and k in names, "independent strip labels " + str(names[:7]))
@@ -638,7 +638,7 @@ def readings(s, w, key, voice):
     if patch in s.desc(strip):
         plug = verify_strip(s, key, voice)
     else:
-        ensure("‘" + voice + "’" in headers(s)[key], "changed header")
+        ensure(quoted(headers(s)[key]) == voice, "changed header")
         details = list(deep(s, inspector(s)))
         labels = texts(s, details)
         ensure(key in labels and voice in labels, "missing track and exact program")

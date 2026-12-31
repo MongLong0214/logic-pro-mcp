@@ -254,15 +254,16 @@ def remove_empty(s, *, isolated=()):
 
 
 def read_headers(s):
+    from .logic import quoted
     s.project()
     headers = []
     for row in s.rows()[0]:
         arrows = s.find(row, "DisclosureTriangle")
         require(len(arrows) <= 1, "ambiguous_stack")
         title = s.v(row, "Description") or ""
-        match = re.search("‘([^’]+)’", title)
-        require(match, "unreadable_track_header")
-        headers.append((match.group(1), bool(arrows)))
+        name = quoted(title)
+        require(name, "unreadable_track_header")
+        headers.append((name, bool(arrows)))
     isolated = s.meta.get("isolated", ())
     if isolated:
         s.mapping()
@@ -302,6 +303,8 @@ def choose_tracks(s, members):
         if len(enabled) == 1 or attempt == 2:
             break
         time.sleep(0.8)
+    if len(enabled) != 1:
+        s.log("edit menu", [(s.v(e, "Title"), s.v(e, "Enabled")) for e in s.kids(root)])
     command = one(enabled, "track selection by region")
     s.press(command, draft(s))
     actual = {k for k, (_, region) in s.mapping().items() if s.v(region, "Selected")}

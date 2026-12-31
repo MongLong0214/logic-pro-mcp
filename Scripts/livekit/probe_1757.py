@@ -1,10 +1,12 @@
 """Run under the score-rebuild coordinator, Logic idle. Only generated instruments and MIDI."""
 import argparse
-from dataclasses import replace
+from dataclasses import asdict, replace
 import contextlib
+import shutil
 import signal
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 from recipe_runner import Live
@@ -13,7 +15,7 @@ scripts = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(scripts.parent), str(scripts), str(scripts/'song_rebuild')]
 from Scripts.test_song_rebuild_edits import build
 from Scripts.score_rebuild import midi, runner, unattended
-from Scripts.score_rebuild.storage import digest, private_dir, put_json, read_json, require
+from Scripts.score_rebuild.storage import digest, key, private_dir, put_json, read_json, require
 import edits
 import live_project_edits as live
 import live_revisions as host
@@ -23,7 +25,11 @@ import soundfile as sf
 
 
 def fixture(folder):
+    # As the song tools build a supplied performance: no summing stacks (precheck.py refuses them).
     score = build(folder)
+    score = replace(score,lines=tuple(replace(l,stack='') for l in score.lines))
+    (folder/'Score/performance.json').unlink()
+    put_json(folder/'Score/performance.json',dict(score=asdict(score),measurements=dict(performance=key(asdict(score)))))
     put_json(folder/'settings.json',runner.revision())
     put_json(folder/'preview.json',dict(forecast=dict(premaster=False)))
     return score
@@ -42,7 +48,7 @@ def measure(binary, root, passed):
     score = fixture(base)
     original = digest(base/'Arrangement.mid')
     before = bounce(base)
-    package, = before.glob('*.logicx')
+    package, = before.glob('* - Instrumental Rebuild v01.logicx')
     identity = project_edits.sha(package)
     bass, drums, keys = (next(l for l in score.lines if l.role==r) for r in ('bass','drums','keyboard'))
     def note(line, row, **target):
@@ -146,7 +152,7 @@ def lone(line, gap, *, pitch=None, after=0):
     require(False,'no_lone_note')
 
 
-def measure_song(source):
+def measure_song(source, only=()):
     """A pitch, a velocity and a kick with its ducking in a song that was rebuilt from a recording. source: its build, which stays as it is."""
     def measure(binary, root, passed):
         base = root/'Original'
@@ -159,7 +165,7 @@ def measure_song(source):
         put_json(base/'settings.json',runner.revision())
         score = unattended.read_score(base)
         before = bounce(base)
-        package, = before.glob('*.logicx')
+        package, = before.glob('* - Instrumental Rebuild v01.logicx')
         identity = project_edits.sha(package)
         by = {l.role:l for l in score.lines}
         bass, drums, target = by['bass'], by['drums'], by['synth']
@@ -172,6 +178,7 @@ def measure_song(source):
             ('song_pitch',bass,low,(*low[:2],low[2]+2,low[3]),dict(pitch=low[2]+2),{}),
             ('song_velocity',target,soft,(*soft[:3],44 if soft[3]>64 else 110),dict(velocity=44 if soft[3]>64 else 110),{}),
             ('song_kick',drums,kick,(kick[0]+240,kick[1]+240,*kick[2:]),dict(beat=at['beat']+.25),dict(ducking=[curve]))]
+        cases = [c for c in cases if not only or c[0] in only]
         server = project_edits.Server(binary)
         direct = {}
         try:
@@ -227,8 +234,15 @@ def main(measure, points, *, short_path=False, limit=570):
         out = private_dir(args.out.resolve())
         scratch = workspace() if short_path else tempfile.TemporaryDirectory(dir=out)
         with scratch as tmp, contextlib.redirect_stdout(sys.stderr):
-            measure(args.binary,Path(tmp),passed)
+            try:
+                measure(args.binary,Path(tmp),passed)
+            except BaseException:
+                # The work folder goes away. What each session logged and exported says why it stopped.
+                for i, file in enumerate(sorted(p for n in ('session.jsonl','saved.mid','reopened.mid','Arrangement.mid') for p in Path(tmp).rglob(n))):
+                    shutil.copyfile(file, out/f'{i:02}-{file.parent.name[-12:]}-{file.name}')
+                raise
     except Exception as exc:
+        traceback.print_exc()
         reason = type(exc).__name__+' '+str(exc).splitlines()[0][:180] if str(exc) else type(exc).__name__
     finally:
         signal.alarm(0)
@@ -241,8 +255,9 @@ def main(measure, points, *, short_path=False, limit=570):
 if __name__=='__main__':
     song = argparse.ArgumentParser(add_help=False)
     song.add_argument('--song',type=Path)
+    song.add_argument('--only',nargs='+',default=())
     known, sys.argv[1:] = song.parse_known_args()
     if known.song:
-        sys.exit(main(measure_song(known.song.resolve()),['song_pitch','song_velocity','song_kick','song_original'],short_path=True,limit=5400))
+        sys.exit(main(measure_song(known.song.resolve(),known.only),[*(known.only or ('song_pitch','song_velocity','song_kick')),'song_original'],short_path=True,limit=5400))
     sys.exit(main(measure,['stale_target','missing_marker','conflicting_edit','repeat','note','velocity','instrument','chorus','original','ducking'],
                   short_path=True, limit=3300))   # eight sessions in Logic, each with one bounce per part

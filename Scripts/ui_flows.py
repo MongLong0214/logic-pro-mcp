@@ -720,6 +720,7 @@ InputAssignment mixer.set_input_bus_verified heldInput.control root item
 InsertBypass plugin.set_bypass_verified element
 MarkerNaming nav.rename_marker control
 Markers nav.open_marker_list retained
+Markers nav.create_marker,nav.rename_marker $0
 ModalReconcile track.create_drummer choice
 ModalReconcile system.dialog_respond createButton deleteButton classifiedButton.element cancel
 OutputAssignment mixer.set_output_verified native.root
@@ -799,7 +800,7 @@ EventListReadbackCollector midi.transform_region control
 EventListReadbackCollector midi.read_track_notes,midi.read_selected_region_events eventTab tab button acquisition.menu
 EventListReadbackCollector midi.read_track_notes,midi.read_selected_region_events,midi.read_region_events,midi.transform_region table
 OSCEditorWindowWatch view.toggle_plugin_windows button
-BouncePanel project.bounce confirm save popup items[0] menu box
+BouncePanel project.bounce segment bar confirm save popup items[0] menu box
 ExportPanel project.export_run create cancel app window menu list control filename field confirm button
 StemExport project.export_run window
 OwnedAuxLifecycle mixer.remove_aux_bus_verified ownedMenu.menu bindings[0].mixer options edit finalDelete
