@@ -2090,17 +2090,15 @@ actor MCUChannel: Channel {
                   AccessibilityChannel.levelBetweenSteps(level, on: .fader, extras: [:]) == nil else { return declined() }
             target = level
         }
-        var attempted = false
-        // The row under which the strip was proved, kept while our own steps let Logic write over the one cell.
-        var provenRow: [String] = []
-        func identified() async -> Bool {
+        // `proven` is the row under which the strip was proved, given once a step of ours can have let Logic write over its cell.
+        func identified(_ proven: [String]?) async -> Bool {
             if await lcdIdentity(track: track, strip: strip) == .match { return true }
-            guard attempted else { return false }
-            return MCULCDIdentity.onlyCellChanged(from: provenRow,
+            guard let proven else { return false }
+            return MCULCDIdentity.onlyCellChanged(from: proven,
                                                   to: Self.bankWindowStrips(await cache.mcuUpperRowSnapshot().row), strip: strip)
         }
-        func read(since: Date) async -> Double? {
-            guard !Task.isCancelled, await reader.readSelectedTrack() == track, await identified(),
+        func read(since: Date, under proven: [String]? = nil) async -> Double? {
+            guard !Task.isCancelled, await reader.readSelectedTrack() == track, await identified(proven),
                   let value = await reader.mixerReading(track, pan, since), flipped == false,
                   selectedStrips == [strip], let motor = motors[strip],
                   motor.at.duration(to: .now) < .seconds(5) else { return nil }
@@ -2112,15 +2110,16 @@ actor MCUChannel: Channel {
         }
         var since = Date.distantPast
         guard let start = await read(since: since), let initial = motors[strip] else { return declined() }
-        provenRow = Self.bankWindowStrips(await cache.mcuUpperRowSnapshot().row)
+        let provenRow = Self.bankWindowStrips(await cache.mcuUpperRowSnapshot().row)
         var current = start
         var raw = initial.raw
+        var attempted = false
         var fields: [String: Any] = ["operation": op, "track": track, "strip": strip, "lcd_identity": "match",
                                      "verify_source": "mcu_and_ax", "write_attempted": false]
         // Walk from the echoed position. Bisect when a fader step crosses the
         // requested display value. A missing echo ends the walk immediately.
         var low = 0, high = 16383
-        while low <= high, let held = await read(since: since), held == current, motors[strip]?.raw == raw {
+        while low <= high, let held = await read(since: since, under: attempted ? provenRow : nil), held == current, motors[strip]?.raw == raw {
             if held == target {
                 fields["changed"] = start != held
                 fields["motor_position"] = raw
@@ -2144,7 +2143,7 @@ actor MCUChannel: Channel {
             // The selected-strip route cannot bank without invalidating its motor and LED proof.
             // A cache-only match or a matching name on another bank must decline before sending.
             guard binding?.read() == binding?.before, let names = binding?.names ?? stripNames() else { break }
-            if !stripMatches(position, names: names, counted: false) { guard await identified() else { break } }
+            if !stripMatches(position, names: names, counted: false) { guard attempted, await identified(provenRow) else { break } }
             guard ChannelRouter.mcuUsePermitted, await sendCommand(packet) else { break }
             attempted = true
             fields["write_attempted"] = true
@@ -2153,7 +2152,7 @@ actor MCUChannel: Channel {
             for _ in 0..<40 {
                 await sleep(.milliseconds(10))
                 guard let motor = motors[strip], motor.raw == next, pan || motor.at > mark,
-                      let value = await read(since: since), !pan || value != current else { continue }
+                      let value = await read(since: since, under: provenRow), !pan || value != current else { continue }
                 landed = value
                 break
             }
