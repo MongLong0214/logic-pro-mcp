@@ -400,6 +400,9 @@ extension AXLogicProElements {
             return (try? mixerPopulationAreaLookup(in: window, runtime: runtime,
                 requiresCompleteAbsence: true))?.lookup ?? .childrenUnread
         }
+        // The Mixer of Logic 13 stands three levels below the window. Found there, neither the track area nor the
+        // strips' controls are walked (#1688).
+        if let binding = try? shallowOwnedMixerPopulationAreaBinding(in: window, runtime: runtime) { return .found(binding.mixer) }
         // Preserve the ordinary reader's historical ID-first behavior. Request acquisition
         // uses the same candidate walk below with per-read cancellation checks instead.
         if let mixer = AXHelpers.findDescendant(

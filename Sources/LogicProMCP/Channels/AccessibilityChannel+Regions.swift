@@ -364,37 +364,22 @@ extension AccessibilityChannel {
     static func trackContent(
         in window: AXUIElement, runtime: AXLogicProElements.Runtime
     ) -> Result<AXUIElement, RegionEnumerationError> {
-        let candidates = AXHelpers.findAllDescendants(
-            of: window, role: kAXGroupRole, maxDepth: 14, outsideContentTables: true, runtime: runtime.ax
-        )
-        var contentGroup: AXUIElement? = nil
-        var genericContentGroup: AXUIElement? = nil
-        var groupDescSamples: [String] = []
-        for g in candidates {
-            if AXHelpers.walkStopped { break }
-            let desc = AXHelpers.getDescription(g, runtime: runtime.ax) ?? ""
-            if !desc.isEmpty { groupDescSamples.append(desc) }
-            if isExplicitTrackContentDescription(desc) {
-                contentGroup = g
-                break
-            }
-            if genericContentGroup == nil, isGenericContentDescription(desc) {
-                genericContentGroup = g
-            }
+        let read = AXHelpers.landmark(in: window, role: kAXGroupRole as String, maxDepth: 14, runtime: runtime.ax) { _, description in
+            guard let description else { return .none }
+            if isExplicitTrackContentDescription(description) { return .exact }
+            if AXLogicProElements.isMixerLandmark(description) { return .foreign }
+            return isGenericContentDescription(description) ? .possible : .none
         }
         guard !AXHelpers.walkStopped else {
             return .failure(RegionEnumerationError("Region inventory interrupted before it could be read"))
         }
-        if contentGroup == nil {
-            contentGroup = genericContentGroup
-        }
-        guard let content = contentGroup else {
-            let detailed = groupDescSamples.prefix(20).map { s -> String in
+        guard let content = read.element else {
+            let detailed = read.descriptions.prefix(20).map { s -> String in
                 let bytes = s.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: ",")
                 return "'\(s)'(\(s.unicodeScalars.count)=\(bytes))"
             }.joined(separator: " | ")
             return .failure(RegionEnumerationError(
-                "Track Content group not found (scanned \(candidates.count) AXGroups; landmarks: \(detailed)). Recovery hint: ensure the Tracks arrange area is visible and not replaced by a modal, editor, or plugin window."
+                "Track Content group not found (scanned \(read.visited) AXGroups\(read.failure.map { "; an element answered AX status " + $0.diagnosticLabel } ?? ""); landmarks: \(detailed)). Recovery hint: ensure the Tracks arrange area is visible and not replaced by a modal, editor, or plugin window."
             ))
         }
         return .success(content)
@@ -423,6 +408,11 @@ extension AccessibilityChannel {
             }
         } else {
             headers = AXLogicProElements.allTrackHeaders(runtime: runtime)
+        }
+        // The rail was searched in the whole window meanwhile; a content group that died of it is fetched again (LB-251).
+        var content = content
+        if !AXHelpers.answers(content, runtime: runtime.ax), case .success(let fresh) = trackContent(in: window, runtime: runtime) {
+            content = fresh
         }
         var hasClosedStack = false
         let stackVisibilityGaps = headers.filter { header in

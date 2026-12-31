@@ -1997,7 +1997,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         func sameHiddenView(_ lhs: HiddenView?, _ rhs: HiddenView?) -> Bool {
             switch (lhs, rhs) {
             case (nil, nil): return true
-            case (.some(let a), .some(let b)): return CFEqual(a.control, b.control) && a.shown == b.shown
+            case (.some(let a), .some(let b)): return (CFEqual(a.control, b.control) || isDead(a.control)) && a.shown == b.shown
             default: return false
             }
         }
@@ -2095,6 +2095,12 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             try SessionPopulationObservation.requireOwnedAcquisition()
             if stopBeforeAXRead() { throw SessionPopulationObservation.AcquisitionError.textEditing }
         }
+        var trackFailure: AXLogicProElements.TrackRailFailure?
+        func observeTrackFailure(_ failure: AXLogicProElements.TrackRailFailure) {
+            let earlier = trackFailure?.failedReads ?? 0
+            trackFailure = failure
+            trackFailure?.failedReads = earlier + 1
+        }
         func read(in window: AXUIElement) throws -> Read {
             try check()
             let title = AXHelpers.getTitle(window, runtime: logic.ax)
@@ -2109,7 +2115,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             var tracks: [TrackState]?
             if wantsTracks,
                case .read(let observed) = AXLogicProElements.allTrackHeadersRead(in: window, runtime: logic,
-                   observingExposure: exposure) {
+                   observingExposure: exposure, observingFailure: observeTrackFailure) {
                 headers = observed
                 exposure?.observeHeaders(observed)
                 tracks = Self.readTrackStates(from: observed, in: window, runtime: logic, exposure: exposure,
@@ -2170,6 +2176,18 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 return a.count == b.count && zip(a, b).allSatisfy { CFEqual($0, $1) }
             default: return false
             }
+        }
+        /// Rows that Logic drew anew between two readings (LB-251): the earlier element is dead and the later one stands in
+        /// its place. Their values are compared on their own. A living element that is another one is a change.
+        func isDead(_ element: AXUIElement) -> Bool {
+            let role: Result<String?, AXHelpers.AXStatusError> = AXHelpers.getAttributeResult(
+                element, kAXRoleAttribute as String, runtime: logic.ax)
+            guard case .failure(let error) = role else { return false }
+            return error.raw == AXError.invalidUIElement.rawValue
+        }
+        func sameRows(_ lhs: [AXUIElement]?, _ rhs: [AXUIElement]?) -> Bool {
+            guard let lhs, let rhs else { return lhs == nil && rhs == nil }
+            return lhs.count == rhs.count && zip(lhs, rhs).allSatisfy { CFEqual($0, $1) || isDead($0) }
         }
         func sameBytes(_ lhs: String?, _ rhs: String?) -> Bool {
             switch (lhs, rhs) {
@@ -2365,14 +2383,14 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                         && sameBytes(before.document, after.document)),
                     ("final_scope", sameBytes(after.title, finalTitle)
                         && sameBytes(after.document, finalDocument)),
-                    ("headers", sameElements(before.headers, after.headers)),
+                    ("headers", sameRows(before.headers, after.headers)),
                     ("hidden_before_after", sameHiddenView(before.hiddenView, after.hiddenView)),
                     ("hidden_after_final", sameHiddenView(after.hiddenView, finalHiddenView)),
                     ("hidden_final_deciding", sameHiddenView(finalHiddenView, decidingHiddenView)),
                     ("selected_before_after", sameSelectedTracks(before.selectedTracks, after.selectedTracks)),
                     ("selected_after_final", sameSelectedTracks(after.selectedTracks, finalSelectedTracks)),
                     ("final_header_state", !wantsTracks || after.tracks == nil
-                        || (sameElements(after.headers, currentHeaders) && sameStackExposure)),
+                        || (sameRows(after.headers, currentHeaders) && sameStackExposure)),
                     ("mixer", !wantsStrips
                         || sameElements(before.mixer.map { [$0] }, after.mixer.map { [$0] })),
                     ("strips", sameElements(before.stripElements, after.stripElements)),
@@ -2434,8 +2452,10 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 } else if path == nil || dirty { trackGap = .save }
                 else if before.tracks?.contains(where: { $0.isStackHeader == true }) == true { trackGap = .flat }
                 else { trackGap = .order }
-                let candidate = SessionPopulationObservation.FreshPopulation(
-                    project: project, tracks: sharedRead ? afterTracks : beforeTracks, strips: sharedRead ? afterStrips : beforeStrips,
+                // The rows of the later reading, when Logic replaced those of the earlier one: a dead row binds nothing.
+                let replaced = !sameElements(before.headers, after.headers)
+                var candidate = SessionPopulationObservation.FreshPopulation(
+                    project: project, tracks: sharedRead || replaced ? afterTracks : beforeTracks, strips: sharedRead ? afterStrips : beforeStrips,
                     fileTrackCount: metadata?.trackCount, beganAt: beganAt, endedAt: Date(), stable: stable,
                     mixerPresentation: before.presentation?.presentation,
                     presentationObservation: .init(mixerVisible: mixerStable ? before.mixerVisible : nil,
@@ -2457,6 +2477,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                     organizeEvidence: stable && savedOrderMatches ? saved?.evidence : nil, trackGap: trackGap,
                     selectedTrackMembershipObserved: stable && before.selectedTracks != nil
                 )
+                if wantsTracks, candidate.tracks == nil { candidate.trackReadFailure = trackFailure }
                 return candidate
             }
             if let preparingBookend, first.hiddenTracksShown == true,

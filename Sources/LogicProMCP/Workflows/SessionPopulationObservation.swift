@@ -23,6 +23,8 @@ enum SessionPopulationObservation {
         let endedAt: Date
         var stable: Bool
         var uiEffects: UIEffects = .init()
+        /// Why `tracks` is nil although they were asked for.
+        var trackReadFailure: AXLogicProElements.TrackRailFailure? = nil
         var mixerPresentation: MixerPresentation? = nil
         var presentationObservation: PresentationObservation? = nil
         var hostObservation: ProcessUtils.LogicHostObservation? = nil
@@ -952,8 +954,10 @@ enum SessionPopulationObservation {
         let ambiguousTrackIndices: [Int]
         let collapsedStackRows: [Int]
         var nextStep: String? = nil
+        var readFailure: AXLogicProElements.TrackRailFailure? = nil
 
         enum CodingKeys: String, CodingKey {
+            case readFailure = "read_failure"
             case coverage
             case reasons
             case witnesses
@@ -1472,7 +1476,8 @@ enum SessionPopulationObservation {
             rows: rows,
             ambiguousTrackIndices: ambiguousTrackIndices,
             collapsedStackRows: collapsedStackRows,
-            nextStep: tracksCoverage == .partial ? capture.freshPopulation?.trackGap?.rawValue : nil
+            nextStep: tracksCoverage == .partial ? capture.freshPopulation?.trackGap?.rawValue : nil,
+            readFailure: tracksReasons == [.freshTrackReadUnavailable] ? capture.freshPopulation?.trackReadFailure : nil
         )
 
         // `mixerDataSource` is the sole producer of these three labels, and `logic://mixer`

@@ -94,8 +94,24 @@ struct Issue965FreshPopulationAcquisitionTests {
         var counts: [Int] { lock.withLock { titleReads } }
     }
 
+    /// Elements that Logic replaced: they answer invalidUIElement from then on (LB-251).
+    private final class Dead: @unchecked Sendable {
+        private let lock = NSLock()
+        private var elements: [AXUIElement] = []
+        func add(_ element: AXUIElement) { lock.withLock { elements.append(element) } }
+        func holds(_ element: AXUIElement) -> Bool { lock.withLock { elements.contains { CFEqual($0, element) } } }
+    }
+
+    private final class Counter: @unchecked Sendable {
+        private let lock = NSLock()
+        private var count = 0
+        var value: Int { lock.withLock { count } }
+        func next() { lock.withLock { count += 1 } }
+    }
+
     private struct Fixture {
         let builder = FakeAXRuntimeBuilder()
+        let dead = Dead()
         let reads = Reads()
         let events = Reads()
         let app: AXUIElement
@@ -144,6 +160,7 @@ struct Issue965FreshPopulationAcquisitionTests {
                     attributeValueHandler: { element, attribute in
                         reads.record(attribute)
                         observingAttribute?(element, attribute)
+                        if dead.holds(element) { return .some(nil) }
                         if let read = readingAttribute?(element, attribute) {
                             switch read {
                             case .success(let value): return .some(value)
@@ -152,13 +169,17 @@ struct Issue965FreshPopulationAcquisitionTests {
                         }
                         return nil
                     },
-                    attributeValueResultHandler: readingAttribute,
+                    attributeValueResultHandler: { element, attribute in
+                        dead.holds(element) ? .failure(.init(raw: AXError.invalidUIElement.rawValue))
+                            : readingAttribute?(element, attribute)
+                    },
                     childrenHandler: { element in
                         observingLegacyChildren?(element)
                         return nil
                     },
                     childrenResultHandler: { element in
                         observingChildren?(element)
+                        if dead.holds(element) { return .failure(.init(raw: AXError.invalidUIElement.rawValue)) }
                         return unreadableRail && CFEqual(element, rail)
                             ? .failure(.init(raw: AXError.cannotComplete.rawValue)) : nil
                     },
@@ -5542,7 +5563,13 @@ struct Issue965FreshPopulationAcquisitionTests {
             )
         }
 
-        if mode == "solo_blink" {
+        if mode == "no_solo_blink" {
+            // d3ef6dd93: both frames of a blinking mute mean off, with and without a Solo.
+            #expect(population.stable)
+            #expect(muteReads.count == 2)
+            let muted = try #require(population.tracks?.first?.isMuted as Bool?)
+            #expect(!muted)
+        } else if mode == "solo_blink" {
             #expect(population.stable)
             #expect(muteReads.count == 2, "the first exact physical bookend should stabilize")
             let track = try #require(population.tracks?.first)
@@ -5551,7 +5578,7 @@ struct Issue965FreshPopulationAcquisitionTests {
             #expect(soloed)
         } else {
             #expect(!population.stable,
-                "without corroborated Solo, or when true Mute changes, the strict bookend must still refuse")
+                "when a true Mute changes, the strict bookend must still refuse")
             #expect(muteReads.count == 6, "all three strict retries must observe the disagreement")
         }
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
@@ -5909,6 +5936,91 @@ struct Issue965FreshPopulationAcquisitionTests {
         let reasons = try #require(plan["track_coverage_reasons"] as? [String])
         #expect(reasons == section["reasons"] as? [String])
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    }
+
+    /// #2075: with the Mixer in the window, the search for the track rail goes on through it, and Logic replaces the rail
+    /// meanwhile (LB-251). "always" replaces it at every walk through the Mixer, "once" at the first one, "renamed" gives the
+    /// new row another name each time, "never_readable" leaves a rail that answers nothing.
+    @Test(arguments: ["once", "always", "renamed", "never_readable"])
+    func railReplacedByTheWalkThroughTheMixerIsReadAgain(_ way: String) async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(false) {
+            let fixture = Fixture(), b = fixture.builder, generation = Counter()
+            let mixer = b.element(965_990)
+            b.setRole(mixer, kAXGroupRole as String)
+            b.setChildren(mixer, [])
+            @Sendable func draw(_ number: Int) {
+                let rail = number == 0 ? fixture.rail : b.element(966_000 + number)
+                let row = number == 0 ? fixture.header : b.element(967_000 + number)
+                b.setRole(rail, kAXGroupRole as String)
+                b.setAttribute(rail, kAXDescriptionAttribute as String, AXLocalePolicy.trackHeadersDescription.canonical)
+                b.setRole(row, kAXLayoutItemRole as String)
+                b.setAttribute(row, kAXTitleAttribute as String, way == "renamed" ? " Track \(number) " : " Fresh track ")
+                b.setAttribute(row, kAXSelectedAttribute as String, false)
+                b.setChildren(row, [])
+                b.setChildren(rail, [row])
+                b.setChildren(fixture.window, [rail, mixer])
+                if way == "never_readable" { fixture.dead.add(row) }
+            }
+            draw(0)
+            let result = try await inspect(fixture: fixture, domains: ["tracks"], readingAttribute: { element, attribute in
+                guard CFEqual(element, mixer), attribute == kAXRoleAttribute as String else { return nil }
+                if way == "once", generation.value > 0 { return nil }
+                let old = generation.value
+                fixture.dead.add(old == 0 ? fixture.rail : b.element(966_000 + old))
+                fixture.dead.add(old == 0 ? fixture.header : b.element(967_000 + old))
+                generation.next()
+                draw(old + 1)
+                return nil
+            })
+            let body = try #require(sharedJSONObject(sharedToolText(result)))
+            let tracks = try #require(body["tracks"] as? [String: Any])
+            let rows = try #require(tracks["rows"] as? [[String: Any]])
+            #expect(generation.value > 0)
+            switch way {
+            case "never_readable":
+                #expect(tracks["coverage"] as? String == "unavailable")
+                #expect(rows.isEmpty)
+                let failure = try #require(tracks["read_failure"] as? [String: Any])
+                #expect(failure["element"] as? String == "track_row")
+                #expect(failure["ax_status"] as? String == "-25202")
+                let failed = try #require(failure["failed_reads"] as? Int)
+                #expect(failed >= 3)
+            case "renamed":
+                #expect(tracks["coverage"] as? String == "unstable", "rows whose values changed are no population")
+            default:
+                #expect(rows.map { $0["name"] as? String } == [" Fresh track "])
+                #expect(tracks["coverage"] as? String == "partial")
+                #expect(tracks["read_failure"] == nil)
+            }
+            #expect(b.setCalls.isEmpty)
+            #expect(b.actionCalls.isEmpty)
+        }
+    }
+
+    /// #2075: the rows go between two readings of the rail's children, with no Mixer in the window.
+    @Test func rowsReplacedBetweenTwoReadingsOfTheRailAreOnePopulation() async throws {
+        try await FeatureFlags.withAdr002TargetRefForTests(false) {
+            let fixture = Fixture(), b = fixture.builder, titles = Counter()
+            let next = b.element(967_500)
+            b.setRole(next, kAXLayoutItemRole as String)
+            b.setAttribute(next, kAXTitleAttribute as String, " Fresh track ")
+            b.setAttribute(next, kAXSelectedAttribute as String, false)
+            b.setChildren(next, [])
+            let result = try await inspect(fixture: fixture, domains: ["tracks"], readingAttribute: { element, attribute in
+                guard CFEqual(element, fixture.header), attribute == kAXTitleAttribute as String else { return nil }
+                titles.next()
+                return nil
+            }, observeHost: { _ in
+                // The host is read after the rows of the first reading and before those of the second.
+                if titles.value > 0 { fixture.dead.add(fixture.header); b.setChildren(fixture.rail, [next]) }
+                return nil
+            })
+            let body = try #require(sharedJSONObject(sharedToolText(result)))
+            let tracks = try #require(body["tracks"] as? [String: Any])
+            #expect(fixture.dead.holds(fixture.header))
+            #expect((tracks["rows"] as? [[String: Any]])?.map { $0["name"] as? String } == [" Fresh track "])
+            #expect(tracks["coverage"] as? String == "partial")
+        }
     }
 
     @Test func failedRequestedReadsDoNotBorrowOlderRows() async throws {
