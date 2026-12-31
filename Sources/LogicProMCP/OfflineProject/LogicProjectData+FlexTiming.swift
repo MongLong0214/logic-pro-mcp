@@ -4,8 +4,9 @@ import Foundation
 /// (24 single edits, each saved, undone and saved again).
 ///
 /// A block's tick is where its source frame sounds, and between two blocks the audio is stretched
-/// evenly. Logic's ordinary drag also moves the next note. To edit just one note, pin the
-/// ends on either side of a changed start using the 04 anchor Logic writes on a last-note move.
+/// evenly. Logic's ordinary drag also moves the next note. To edit just one note, pin the ends on
+/// either side of a changed start with a plain (00) block. The 04 block that Logic writes when the
+/// last note is dragged has no sound: with it a bounce kept the old end, with 00 the end moved (#305).
 extension LogicProjectData {
     enum FlexTimingEdit: Equatable {
         case move(by: Int), start(by: Int), end(by: Int)
@@ -32,16 +33,20 @@ extension LogicProjectData {
         while at + F.block <= bytes.count, bytes[at + 7] == F.mark { blocks.append(Array(bytes[at..<(at + F.block)])); at += F.block }
         func isNote(_ b: [UInt8]) -> Bool { b[5] & F.note != 0 && Self.u32(b, F.length) > 0 }
         func kind(_ b: [UInt8]) -> UInt8 { b[6] & ~FlexKind.selected }
+        // An 04 has no effect on the sound, so no place may be measured from it.
+        blocks.removeAll { !isNote($0) && kind($0) == FlexKind.noteEnd }
         let notes = blocks.indices.filter { isNote(blocks[$0]) }
         guard !notes.isEmpty else {
             throw Failure.outOfRange("region \(which) has no analysed Flex Pitch notes; turn on Flex Pitch for its track in Logic, wait for the analysis and save")
         }
         guard number >= 1, number <= notes.count else { throw Failure.outOfRange("region \(which) has no Flex Pitch note \(number); it has \(notes.count)") }
         let k = notes[number - 1], place = blocks.map(Self.flexPosition), frame = blocks.map { Self.u32($0, F.frame) }
-        // Only lists Logic was seen to edit: notes, a note's end (04), the region's end last (03, or 00 once it was moved).
+        // Only lists whose sound was measured: notes, a note's end (00), the region's end last (03, or 00 once it was moved).
         guard blocks.indices.allSatisfy({ i in
             isNote(blocks[i]) ? kind(blocks[i]) == FlexKind.plain
-                : i == blocks.count - 1 ? [FlexKind.end, FlexKind.plain].contains(kind(blocks[i])) : kind(blocks[i]) == FlexKind.noteEnd
+                : i == blocks.count - 1 ? [FlexKind.end, FlexKind.plain].contains(kind(blocks[i]))
+                : i > 0 && isNote(blocks[i - 1]) && kind(blocks[i]) == FlexKind.plain
+                    && frame[i] == frame[i - 1] + Self.u32(blocks[i - 1], F.length)
         }), !isNote(blocks[blocks.count - 1]), zip(place, place.dropFirst()).allSatisfy({ $0 < $1 }), zip(frame, frame.dropFirst()).allSatisfy({ $0 < $1 }) else {
             throw Failure.outOfRange("region \(which) holds flex markers that are not Flex Pitch notes; their timing is not edited")
         }
@@ -61,14 +66,13 @@ extension LogicProjectData {
         func anchor(_ source: Int, _ position: Int) -> [UInt8] {
             var mark = [UInt8](repeating: 0, count: F.block)
             Self.put32(&mark, F.frame, source)
-            mark[6] = FlexKind.noteEnd
             mark[7] = F.mark
             for line in 1..<F.blockLines { mark[16 * line + 7] = 0x88 }
             Self.setFlexPosition(&mark, position)
             return mark
         }
         func pinEnd(_ p: Int, after start: Int) throws {
-            if kind(blocks[next]) == FlexKind.noteEnd {
+            if next < last, !isNote(blocks[next]) {
                 try check(p, after: start, before: place[next + 1], "the end")
                 Self.setFlexPosition(&blocks[next], p)
             } else {

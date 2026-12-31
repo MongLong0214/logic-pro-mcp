@@ -843,13 +843,13 @@ struct Issue884OfflineTimelineTests {
         let field: String, note: Int, key: String, value: Int, marks: [Mark]
     }
 
-    // Same distances as the editor drags, with independent 04 ends to protect both neighbours.
-    static let firstEnd = Mark(26460, 1152, 0, 0, 4)
+    // Same distances as the editor drags, with plain end markers to protect both neighbours.
+    static let firstEnd = Mark(26460, 1152, 0, 0, 0)
     static let timings: [Timing] = [
-        Timing(field: "flex_move", note: 2, key: "by_ticks", value: -107, marks: [one, firstEnd, Mark(31024, 1243, 0xB46B, 24101), Mark(55125, 2293, 0, 0, 4), three, end]),
-        Timing(field: "flex_move", note: 3, key: "by_ticks", value: 95, marks: [one, two, Mark(55125, 2400, 0, 0, 4), Mark(59734, 2695, 0xA9F8, 26261), Mark(85995, 3839, 0, 0, 4), end]),
-        Timing(field: "flex_resize", note: 2, key: "start_by_ticks", value: 134, marks: [one, firstEnd, Mark(31024, 1484, 0xB46B, 24101), Mark(55125, 2400, 0, 0, 4), three, end]),
-        Timing(field: "flex_resize", note: 2, key: "end_by_ticks", value: -162, marks: [one, two, Mark(55125, 2238, 0, 0, 4), three, end]),
+        Timing(field: "flex_move", note: 2, key: "by_ticks", value: -107, marks: [one, firstEnd, Mark(31024, 1243, 0xB46B, 24101), Mark(55125, 2293, 0, 0, 0), three, end]),
+        Timing(field: "flex_move", note: 3, key: "by_ticks", value: 95, marks: [one, two, Mark(55125, 2400, 0, 0, 0), Mark(59734, 2695, 0xA9F8, 26261), Mark(85995, 3839, 0, 0, 0), end]),
+        Timing(field: "flex_resize", note: 2, key: "start_by_ticks", value: 134, marks: [one, firstEnd, Mark(31024, 1484, 0xB46B, 24101), Mark(55125, 2400, 0, 0, 0), three, end]),
+        Timing(field: "flex_resize", note: 2, key: "end_by_ticks", value: -162, marks: [one, two, Mark(55125, 2238, 0, 0, 0), three, end]),
         Timing(field: "flex_resize", note: 3, key: "end_by_ticks", value: -160, marks: [one, two, three, Mark(88200, 3680, 0, 0, 0)]),
     ]
 
@@ -880,7 +880,7 @@ struct Issue884OfflineTimelineTests {
                 let start = field == "end_by_ticks" ? 0 : offset
                 let end = field == "start_by_ticks" ? 0 : offset
                 #expect(try Self.marks(d) == [Mark(2304, 100 + start, 0x4F69, 24156),
-                                              Mark(26460, 1152 + end, 0, 0, 4), Self.two, Self.three, Self.end])
+                                              Mark(26460, 1152 + end, 0, 0, 0), Self.two, Self.three, Self.end])
             }
         }
     }
@@ -921,7 +921,18 @@ struct Issue884OfflineTimelineTests {
         // Moved, moved again and moved back is where it was; the mark behind the last note stays.
         d = try Self.timed()
         for by in [40, 40, -80] { try Self.apply(Self.timing("flex_move", 3, ["by_ticks": by]), to: &d) }
-        #expect(try Self.marks(d) == [Self.one, Self.two, Mark(55125, 2400, 0, 0, 4), Self.three, Mark(85995, 3744, 0, 0, 4), Self.end])
+        #expect(try Self.marks(d) == [Self.one, Self.two, Mark(55125, 2400, 0, 0, 0), Self.three, Mark(85995, 3744, 0, 0, 0), Self.end])
+        // Logic's own 04 does not sound: it goes, and the end moves with the region's end mark, as Logic moves it.
+        d = try Self.timed()
+        try Self.apply(Self.timing("flex_move", 3, ["by_ticks": 40]), to: &d)
+        let mark = try #require(try Self.flex(d).last).at + 80
+        let moved = try Self.marks(d)
+        #expect(moved[4].frame == 85995 && d.bytes[mark + 6] == 0)
+        d.bytes[mark + 6] = 4
+        try Self.apply(Self.timing("flex_resize", 3, ["end_by_ticks": -20]), to: &d)
+        #expect(try Self.marks(d) == Array(moved[..<4]) + [Mark(88200, 3820, 0, 0, 0)])
+        let region = try #require(d.regions().first { $0.kind == .audio })
+        #expect(d.flexAnalysisIssue(region, notes: d.flexNotes(entryHead: region.entryHead, regionStart: region.start)) != "unsupported_flex_marker")
     }
 
     @Test("the pitch of a stretch of audio is measured: steady, with vibrato, on both sides of a slide, not in noise")

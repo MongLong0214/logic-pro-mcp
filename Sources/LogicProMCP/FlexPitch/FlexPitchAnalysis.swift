@@ -57,7 +57,8 @@ extension LogicProjectData {
                 previousEnd = frame + note.frames
                 seen += 1
                 lastWasNote = true
-            } else if kind == 4, lastWasNote, frame == previousEnd {
+            } else if kind == 4 || kind == 0, lastWasNote, frame == previousEnd,
+                      at + F.block + 8 <= limit, bytes[at + F.block + 7] == F.mark {
                 lastWasNote = false
             } else {
                 let next = at + F.block

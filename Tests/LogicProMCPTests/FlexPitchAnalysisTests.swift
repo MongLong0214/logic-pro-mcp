@@ -536,8 +536,9 @@ extension FlexPitchAnalysisTests {
             samples[index] = steps / 8388608
             return .init(left: samples, right: samples, region: 0)
         }
-        #expect(try plan.compare(a, changed(12300, 1)) != nil)
-        for b in [changed(2399, 1), changed(12480, 1), changed(12300, 2)] {
+        // 83 steps (-100 dBFS) is what Logic left beside a redrawn edge; one 16-bit step is the limit.
+        #expect(try plan.compare(a, changed(12300, 83)) != nil)
+        for b in [changed(2399, 1), changed(12480, 2), changed(12300, 257)] {
             #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, b) }
         }
     }
@@ -622,6 +623,14 @@ extension FlexPitchAnalysisTests {
         } catch let LogicProjectData.Failure.outOfRange(message) {
             #expect(message.contains("note 1") && message.contains("semitones"))
         }
+        // Logic's own curve runs 7.5 ms late (#305): that much is allowed, 25 ms is not.
+        func lagged(_ late: Double) -> FlexNoteSound.Audio {
+            signal(span) { 69 + 0.5 * sin(2 * .pi * 5.5 * $0) - 0.5 * sin(2 * .pi * 5.5 * ($0 - late)) }
+        }
+        let wide = signal(span) { 69 + 0.5 * sin(2 * .pi * 5.5 * $0) }
+        #expect(try flat.compare(wide, lagged(0.0075)) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try flat.compare(wide, lagged(0.025)) }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try flat.compare(wide, wide) }
         let drift = FlexNoteSound(before: span, after: span, change: .drift(start: true, by: 0.6))
         let falling = signal(span) { 69 + 0.6 * (1 - $0 / 0.3) }
         #expect(try drift.compare(plain, falling) != nil)

@@ -96,8 +96,8 @@ struct FlexNoteSound {
     }
 
     // One 24-bit quantization step per channel.
-    private static func quietFrame(_ left: Float, _ right: Float) -> Bool {
-        max(abs(left), abs(right)) <= 1.0 / 8388608
+    private static func quietFrame(_ left: Float, _ right: Float, steps: Float = 1) -> Bool {
+        max(abs(left), abs(right)) <= steps / 8388608
     }
 
     // One millisecond of stereo silence separates islands. A zero crossing
@@ -216,7 +216,9 @@ struct FlexNoteSound {
             case 2: guard Self.quietFrame(a.left[i], a.right[i]) else { throw mismatch }
             case 0:
                 guard mask[i] & 4 != 0, a.left[i] == a.right[i], b.left[i] == b.right[i],
-                      Self.quietFrame(a.left[i], a.right[i]), Self.quietFrame(b.left[i], b.right[i]) else {
+                      // Logic draws a note's edge anew: 13 frames of -100 dBFS came 161 frames before an attack (#305).
+                      // Where the edge itself may lie, less than one 16-bit step is no other sound.
+                      Self.quietFrame(a.left[i], a.right[i], steps: 256), Self.quietFrame(b.left[i], b.right[i], steps: 256) else {
                     throw LogicProjectData.Failure.outOfRange("Flex PCM changed outside notes at frame \(i)")
                 }
             default: break
@@ -265,8 +267,20 @@ struct FlexNoteSound {
                 let ratio = min(from, to) / max(from, to)
                 let mean = source.reduce(0, +) / Double(source.count)
                 guard source.contains(where: { abs(($0 - mean) * (1 - ratio)) > 0.15 }) else { return nil }
-                let errors = zip(source, target).map { p, q in abs(q - mean - (p - mean) * ratio) }
-                try check(targetNumber, errors.max() ?? 0, 0.15, "semitones from requested vibrato")
+                // Logic scales its own pitch curve, which was measured 7.5 ms behind the sound (#305): the
+                // change may lie as far off in time as an edge may, 480 frames, and must fit everywhere then.
+                let last = source.count - 1
+                func error(late: Double) -> Double {
+                    target.indices.map { i in
+                        let x = min(max(Double(i) - late / 240, 0), Double(last))
+                        let j = min(Int(x), last - 1)
+                        let curve = source[j] + (x - Double(j)) * (source[j + 1] - source[j])
+                        return abs(target[i] - (source[i] - (curve - mean) * (1 - ratio)))
+                    }.max() ?? 0
+                }
+                guard last > 0 else { return nil }
+                let left = stride(from: -480.0, through: 480, by: 60).map(error(late:)).min() ?? 0
+                try check(targetNumber, left, 0.15, "semitones from requested vibrato")
             } else if case let .drift(start, by) = change {
                 // Test the signed excursion at the requested end and its
                 // return to the unaffected end without fitting a curve.
