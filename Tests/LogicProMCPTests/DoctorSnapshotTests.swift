@@ -172,6 +172,18 @@ import Testing
     #expect(result.markdown.contains("5000 ms"))
 }
 
+/// The real lsof on a real file in the temporary folder, whose path goes through the link /var.
+@Test func doctorFindsAnIdleServerByItsOpenFile() throws {
+    let path = FileManager.default.temporaryDirectory.appendingPathComponent("doctor-idle-\(UUID().uuidString).lock").path
+    defer { try? FileManager.default.removeItem(atPath: path) }
+    #expect(DoctorSnapshot.idleServers([getpid()], path: path).isEmpty)
+    let use = LogicUseLock(path: path)
+    #expect(DoctorSnapshot.idleServers([getpid()], path: path) == [getpid()])
+    let active = try #require(use.activeReference())
+    #expect(DoctorSnapshot.idleServers([getpid()], path: path).isEmpty)
+    try active.close()
+}
+
 @Test func doctorPostEventReasonReplay() {
     let log = """
     AUTHREQ msgID=12.1, service=kTCCServicePostEvent,

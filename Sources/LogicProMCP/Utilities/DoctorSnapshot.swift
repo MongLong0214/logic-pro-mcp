@@ -160,11 +160,14 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         return idle.subtracting(active)
     }
 
-    private static func idleServers(_ pids: Set<pid_t>) -> Set<pid_t> {
-        guard !pids.isEmpty, case .completed(let out) = BoundedProcessRunner.run(
+    static func idleServers(_ pids: Set<pid_t>, path: String = LogicUseLock.path) -> Set<pid_t> {
+        // The temporary folder is reached through /var, and lsof prints the file's own path, /private/var.
+        guard !pids.isEmpty, let resolved = realpath(path, nil) else { return [] }
+        defer { free(resolved) }
+        guard case .completed(let out) = BoundedProcessRunner.run(
             executable: "/usr/sbin/lsof", arguments: ["-nP", "-F0pfln", "-p", pids.map { String($0) }.joined(separator: ",")],
             timeout: 1), out.exitCode == 0, out.stderr.isEmpty, !out.stdoutTruncated, !out.stderrTruncated else { return [] }
-        return idleServers(pids, path: LogicUseLock.path, output: out.stdout)
+        return idleServers(pids, path: String(cString: resolved), output: out.stdout)
     }
 
     // #2051. Join only the latest PostEvent transaction by its exact ID.
