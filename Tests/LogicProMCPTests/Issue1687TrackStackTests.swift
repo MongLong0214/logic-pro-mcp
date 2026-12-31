@@ -964,6 +964,25 @@ import Testing
         #expect(logic.visible.map(\.name) == ["Room"])
     }
 
+    @Test func replacementWithALevelIsNamedTwice() async throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1, 2, 3])
+        // The old folder's strip is still in the Mixer: neither strip can be selected by the name both carry.
+        let interim = try #require(TrackStackEngine.interimName(besides: ["Room", "Room", "Lvl100", "Lvl101 b"]))
+        #expect(interim == "Lvl102")
+        #expect(interim.utf8.count <= 6)
+        #expect(TrackStackEngine.interimName(besides: (100..<200).map { "Lvl\($0)" }) == nil)
+        func rename(_ i: Int, _ name: String) async -> Bool { logic.visible[i].name = name; return true }
+        let named = try await TrackStackEngine.configureReplacement(made, on: logic, index: 0, name: interim,
+            muted: false, solo: false, held: { _ in try #require(logic.rows()?.first) }, select: { _ in true },
+            write: { _, _ in .error("no control differs") }, rename: rename)
+        #expect(channelResultIsVerified(named))
+        #expect(logic.visible.map(\.name) == [interim])
+        let final = await TrackStackEngine.nameCreated(named, on: logic, name: "Room", rename: rename)
+        #expect(channelResultIsVerified(final))
+        #expect(logic.visible.map(\.name) == ["Room"])
+    }
+
     @Test func replacementReportsAmbiguousMuteStrip() throws {
         let result = ChannelResult.error(HonestContract.encodeStateC(error: .selectionNotExclusive,
             hint: "No strip", extras: ["mixer_refusal": "no_strip_selected_target", "selection_restored": true]))

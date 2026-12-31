@@ -802,9 +802,14 @@ enum TrackStackEngine {
         }
     }
 
+    // A name for the time in which a new folder gets its level: short enough for the display of a control surface, and on no
+    // other strip.
+    static func interimName(besides taken: [String]) -> String? {
+        (0..<100).lazy.map { "Lvl\(100 + $0)" }.first { name in !taken.contains { $0.hasPrefix(name) } }
+    }
+
     // Flatten can retain a Mixer strip with the old name. Restore mute and solo before reusing that name, while the
-    // new strip is still distinguishable. The level comes after the name: the surface finds a strip by the name on its
-    // display, and on 12-31 the walk of a new folder's fader stopped after its first step until the folder had its name.
+    // new strip is still distinguishable.
     static func configureReplacement(_ made: ChannelResult, on surface: TrackStackSurface, index: Int, name: String,
                                      muted: Bool, solo: Bool, held: (String) throws -> TrackStackRow,
                                      select: (Int) async -> Bool,
@@ -994,10 +999,7 @@ enum TrackStackEngine {
                     channelResultIsVerified(await router.route(operation: "track.select", params: ["index": String(i)]))
                 }
             }
-            let named = try await configureReplacement(made, on: surface, index: first, name: node.header,
-                muted: muted, solo: solo, held: held, select: select, write: { operation, params in
-                    await router.route(operation: operation, params: params)
-                }) { i, name in
+            func rename(_ i: Int, _ name: String) async -> Bool {
                 renameCheck = "rename_selection_unverified"
                 guard await select(i) else { return false }
                 let accepted = await ControlSelection.$pressedTrack.withValue(i) {
@@ -1006,22 +1008,37 @@ enum TrackStackEngine {
                 renameCheck = accepted ? "rename_readback" : "rename_write_unverified"
                 return accepted
             }
+            // While both strips carry the old name neither can be selected by it, and the surface finds a strip only by a
+            // name on its display. So a folder with a level of its own gets that level under a name nobody else has.
+            let levelled = try held("level").levelDB == level
+            guard let interim = levelled ? node.header : interimName(besides: (surface.mixerNames() ?? []) + rail.map(\.name))
+            else { throw fail("interim_name_unavailable") }
+            var named = try await configureReplacement(made, on: surface, index: first, name: interim,
+                muted: muted, solo: solo, held: held, select: select, write: { operation, params in
+                    await router.route(operation: operation, params: params)
+                }, rename: rename)
+            if !levelled {
+                guard channelResultIsVerified(named) else { throw fail(renameCheck) }
+                guard let interimRows = surface.rows(), interimRows.indices.contains(first),
+                      interimRows[first].name == interim, interimRows[first].binding == rail[first].binding
+                else { throw fail("interim_name_unread") }
+                guard await select(first) else { throw fail("level_selection_unverified") }
+                let written = await router.route(operation: "mixer.set_volume",
+                                                 params: ["index": String(first), "level_db": level])
+                try FailureAt.setter("mixer.set_volume", first, level, written) {
+                    guard let live = surface.rows(), live.indices.contains(first),
+                          live[first].binding == interimRows[first].binding else { return nil }
+                    return live[first]
+                }
+                named = await nameCreated(named, on: surface, name: node.header, rename: rename)
+            }
             guard channelResultIsVerified(named) else { throw fail(renameCheck) }
             guard let renamed = surface.rows() else { throw fail("rename_rows_unread") }
             guard renamed.indices.contains(first) else { throw fail("rename_header_missing count=\(renamed.count)") }
             try FailureAt.compare("rename_is_header", first, true, renamed[first].isStackHeader)
             guard renamed[first].name == node.header else { throw fail("rename_name_changed") }
             guard renamed[first].binding == rail[first].binding else { throw fail("rename_binding_changed") }
-            if renamed[first].levelDB != level {
-                guard await select(first) else { throw fail("level_selection_unverified") }
-                let written = await router.route(operation: "mixer.set_volume",
-                                                 params: ["index": String(first), "level_db": level])
-                try FailureAt.setter("mixer.set_volume", first, level, written) {
-                    guard let live = surface.rows(), live.indices.contains(first),
-                          live[first].binding == renamed[first].binding else { return nil }
-                    return live[first]
-                }
-            }
+            guard renamed[first].levelDB == level else { throw fail("level_changed_by_name") }
             guard surface.stopped() else { throw fail("color_transport") }
             guard surface.mixerStrips(matching: renamed) != nil else { throw fail("color_mixer_mismatch") }
             try checkMode("color")
