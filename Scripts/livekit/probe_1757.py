@@ -5,6 +5,7 @@ import contextlib
 import signal
 import sys
 import tempfile
+import traceback
 from pathlib import Path
 
 from recipe_runner import Live
@@ -42,7 +43,7 @@ def measure(binary, root, passed):
     score = fixture(base)
     original = digest(base/'Arrangement.mid')
     before = bounce(base)
-    package, = before.glob('*.logicx')
+    package, = before.glob('* - Instrumental Rebuild v01.logicx')
     identity = project_edits.sha(package)
     bass, drums, keys = (next(l for l in score.lines if l.role==r) for r in ('bass','drums','keyboard'))
     def note(line, row, **target):
@@ -159,7 +160,7 @@ def measure_song(source):
         put_json(base/'settings.json',runner.revision())
         score = unattended.read_score(base)
         before = bounce(base)
-        package, = before.glob('*.logicx')
+        package, = before.glob('* - Instrumental Rebuild v01.logicx')
         identity = project_edits.sha(package)
         by = {l.role:l for l in score.lines}
         bass, drums, target = by['bass'], by['drums'], by['synth']
@@ -229,6 +230,7 @@ def main(measure, points, *, short_path=False, limit=570):
         with scratch as tmp, contextlib.redirect_stdout(sys.stderr):
             measure(args.binary,Path(tmp),passed)
     except Exception as exc:
+        traceback.print_exc()
         reason = type(exc).__name__+' '+str(exc).splitlines()[0][:180] if str(exc) else type(exc).__name__
     finally:
         signal.alarm(0)

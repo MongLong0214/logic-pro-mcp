@@ -279,12 +279,18 @@ def cleanup_package(session, path):
             and not session.package.exists() and path.is_dir() and path.resolve() == path)
 
 
+def quoted(text):
+    """The name Logic puts in quotes in a track header or a question, in the quotes of any of its languages."""
+    hit = re.search(r"[‘“„「«]\s*(.+?)\s*[’”“」»][^’”“」»]*$", text or "")
+    return hit and hit.group(1)
+
+
 def matches(path, labels, prior=()):
     if not path or path.suffix != ".logicx" or base not in path.parents or path != path.resolve():
         return False
     if any(p and Path(p).stem.casefold() == path.stem.casefold() for p in prior):
         return False
-    hit = [m for t in labels for m in re.findall("‘([^’]*)’", t) if "저장" in t]
+    hit = [quoted(t) for t in labels if quoted(t) and ("저장" in t or not re.search("[가-힣]", t.replace(quoted(t), "")))]
     return len(hit) == 1 and hit[0] in (path.name, path.stem)
 
 

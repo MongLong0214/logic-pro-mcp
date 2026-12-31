@@ -25,7 +25,7 @@ class UiFlowsTests(unittest.TestCase):
 
     def test_version_command_is_scoped_to_its_parent(self):
         from unittest.mock import patch
-        labels = {"Legacy Algorithms": "Legacy", "Version 5": "V5"}
+        labels = dict({name: name for name in probe.LEGACY}, **{"Legacy Algorithms": "Legacy", "Version 5": "V5"})
         with patch.object(ui_flows, "_strings", return_value=labels):
             expected = probe.predict(ui_flows.registry()["commands"], "en-US", probe.PATCH_HOST)
         self.assertEqual(expected[183][1][-1], "Legacy")
@@ -741,6 +741,20 @@ class UiFlowsTests(unittest.TestCase):
         plan = data["locales"]["ko-KR"]["track_focus"]["preferred"][0]
         self.assertEqual(plan["state"], "failed")
         self.assertEqual(plan["evidence"]["observed"], 0)
+
+    def test_slider_that_moves_one_step_per_write_is_walked_to_its_target(self):
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        with TemporaryDirectory() as out:
+            it, at = Mock(out=Path(out)), [240.0]
+            it.get.return_value = 1
+            def step(element, name, target):
+                at[0] += 1 if target > at[0] else -1
+                return 0
+            it.ax.set.side_effect = step
+            with patch.object(probe, "owned"), patch.object(probe, "capabilities", return_value={"settable": True}):
+                self.assertEqual(probe.attempt(it, {}, "gain", "AXValue", lambda: "slider", 250.0, lambda: at[0]), 250.0)
+            self.assertEqual(it.ax.set.call_count, 10)
 
     def test_zero_ax_status_without_a_state_change_is_a_failed_observation(self):
         from tempfile import TemporaryDirectory
