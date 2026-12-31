@@ -691,6 +691,12 @@ class UiFlowsTests(unittest.TestCase):
                     self.assertIsNotNone(plan["evidence"])
                     if plan["state"] == "unmeasured":
                         self.assertTrue(plan["reason"].strip())
+        # A repair run holds one control only and has the last word on it.
+        repair = dict(snapshots[0], evidence=[dict(a, verified=True, observed=1, attempted=True)
+                      for a in snapshots[0]["evidence"] if (a["control"], a["path"]) == ("cycle", "AXPress")])
+        ui_flows.publish(data, [*snapshots, repair])
+        cycle_again = data["locales"][repair["locale"]]["cycle"]
+        self.assertEqual({p["path"]: p["state"] for p in cycle_again["preferred"]}["AXPress"], "measured")
         with self.assertRaises(ValueError):
             ui_flows.publish(data, [snapshots[0], snapshots[0]])
         snapshots[-1]["evidence"].pop()
@@ -699,6 +705,26 @@ class UiFlowsTests(unittest.TestCase):
         cycle["fallback"]["reason"] = ""
         with self.assertRaises(ValueError):
             ui_flows.validate(data)
+
+    def test_reasons_and_readings_of_logic_13(self):
+        from unittest.mock import Mock
+        for key in ("track.select", "track.set_mute"):
+            self.assertFalse(probe.can_reverse(key, "MCU", {"operation": key}, {}))
+            self.assertIn("does not use MCU", probe.why_not(key, "MCU", {"operation": key}))
+        reasons = {probe.why_not(k, "x", s) for k, s in (
+            ("bounce.773", {}), ("a", {"operation": "no.such"}), ("b", {"operation": "project.save"}),
+            ("c", {"operation": "edit.cut"}))}
+        self.assertEqual(len(reasons), 4)
+        automation = {"op": "navigate.toggle_view", "read": "automation_visible"}
+        self.assertTrue(probe.recipe_verified(automation, {"differs": True}, False, True))
+        self.assertFalse(probe.recipe_verified(automation, {"differs": True}, True, True))
+        zoom = {"op": "navigate.set_zoom", "read": "zoom"}
+        self.assertTrue(probe.recipe_verified(zoom, {"differs": True}, 169143, 1673278))
+        it = Mock()
+        it.get.side_effect = lambda e, k: e[k]
+        master = {"AXValue": 240.0, "AXValueDescription": "0.0 dB"}
+        self.assertTrue(probe.twice_shown(it, [master, dict(master)]))
+        self.assertFalse(probe.twice_shown(it, [master, dict(master, AXValueDescription="3.0 dB")]))
 
     def test_swallowed_press_cannot_be_promoted_by_later_success(self):
         data = ui_flows.generate(retain=False)
