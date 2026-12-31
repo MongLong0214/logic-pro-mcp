@@ -654,7 +654,7 @@ extension AccessibilityChannel {
                 } : nil),
            CFEqual(scope.mixer, whole.mixer), scope.document == project,
            scope.strips.elementsEqual(elements, by: { CFEqual($0, $1) }),
-           let geometry = scope.observedMixerViewportGeometry(),
+           let geometry = scope.wholeMixerGeometry(),
            geometry.frames.count == elements.count,
            missing.contains(where: { geometry.frames[$0].minX < view.minX || geometry.frames[$0].maxX > view.maxX }) {
             let recovered = await scope.recoverMixerReadability(restoring: geometry, drawingAll: true, allowHorizontalMove: true,

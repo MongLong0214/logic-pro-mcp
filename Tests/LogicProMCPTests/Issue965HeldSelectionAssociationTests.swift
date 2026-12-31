@@ -2259,7 +2259,10 @@ struct Issue965HeldSelectionAssociationTests {
             competingRoot, horizontal, thumb, otherAxis) = nodes
         let held = try #require(AccessibilityChannel.HeldSelectionAssociation(window: f.window,
             logic: f.logic(), expectedProject: nil, requiresProjectReference: false))
-        let geometry = try #require(held.observedMixerViewportGeometry())
+        // A selection in a short Mixer does not look at that bar: only the reading of the whole Mixer does.
+        if fault.hasSuffix("_gutter") { #expect(try #require(held.observedMixerViewportGeometry()).horizontal == nil) }
+        let geometry = try #require(fault.hasSuffix("_gutter") ? held.wholeMixerGeometry() : held.observedMixerViewportGeometry())
+        if fault.hasSuffix("_gutter") { #expect(geometry.horizontal != nil) }
         f.routingReadResult = { element, attribute in
             if nativeViewport, (CFEqual(element, horizontal) || mixedViewport && CFEqual(element, otherAxis)),
                attribute == kAXValueAttribute as String {
