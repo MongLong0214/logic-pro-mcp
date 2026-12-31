@@ -850,10 +850,12 @@ class Qualification(Host):
             return unique([g for g in self.find(sheet, "Group")
                            if (self.value(g, "Description") or "").startswith("MIDI,")], "MIDI")
         radio = self.one(midi(), "RadioButton", "소프트웨어 악기")
-        if not self.flag(radio):
+        chosen = lambda: self.value(midi(), "Description") == ui("MIDI, 소프트웨어 악기, 선택됨")
+        # Each kind keeps its own radio button on; Logic opens the sheet with the kind chosen last.
+        if not chosen():
             self.current(w)
             self.press(radio)
-        wait(lambda: self.value(midi(), "Description") == ui("MIDI, 소프트웨어 악기, 선택됨"), "software instrument")
+        wait(chosen, "software instrument")
         self.one(sheet, "PopUpButton", "기본 패치")
         self.one(sheet, "PopUpButton", "Stereo Output")
         # The one inner number of these windows that differs between the two (navigated censuses of 2026-12-12).

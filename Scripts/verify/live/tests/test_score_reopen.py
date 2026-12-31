@@ -878,18 +878,20 @@ class DriverTests(unittest.TestCase):
         job.existing, job.existing_documents = [], set()
         job.ax.elements.return_value = dict(status=0, elements=[22])
         docs = Mock(side_effect=[job.project.as_uri(), "file:///different.logicx"])
-        state = {"sheet": True, "saved": False}
+        # The sheet opens with Audio chosen: the MIDI group is not selected, its own radio button still reads 1.
+        state = {"sheet": True, "saved": False, "midi": "MIDI, 소프트웨어 악기"}
         def value(w, key):
             if key == "Document":
                 return docs() if state["saved"] else None
             return {"Title": "무제 7 - 트랙", "Main": 1, "Role": "AXWindow",
                     "Subrole": "AXStandardWindow", "Value": 1,
-                    "Description": "MIDI, 소프트웨어 악기, 선택됨"}.get(key)
+                    "Description": state["midi"]}.get(key)
         job.value = value
         group_role = "Group"  # AX role suffix
         job.find = lambda w, role, *a, **kw: [55] if role == group_role or state["sheet"] else []
         job.one = lambda w, role, *a, **kw: 66 if role == "Button" else 55
-        job.press.side_effect = lambda button: state.update(sheet=False)
+        job.press.side_effect = lambda button: state.update(
+            {"sheet": False} if button == 66 else {"midi": "MIDI, 소프트웨어 악기, 선택됨"})
         job.panel = lambda path, *a, **kw: state.update(saved=path == job.project)
         with patch.object(live.time, "sleep"):
             job.new_project()
