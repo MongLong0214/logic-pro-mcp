@@ -113,12 +113,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--plugins", help="comma-separated effect names, e.g. Phat FX,Step FX")
+    parser.add_argument("--plugins", help="comma-separated effect names, e.g. Phat_FX,Step_FX")
     options = parser.parse_args()
     sys.argv[1:] = ["--binary", options.binary, "--out", options.out]
     units = set(installed())
     defaults = ["Phat FX", "Step FX", "Delay Designer", *sorted(units)]
-    plugins = list(dict.fromkeys(n.strip() for n in options.plugins.split(",") if n.strip())) if options.plugins else defaults
+    plugins = list(dict.fromkeys(n.strip().replace("_", " ") for n in options.plugins.split(",") if n.strip())) if options.plugins else defaults
     if not plugins:
         parser.error("provide at least one effect")
     points = [f"read {name}" for name in plugins]

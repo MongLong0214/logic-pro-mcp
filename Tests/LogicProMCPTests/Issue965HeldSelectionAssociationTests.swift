@@ -2136,7 +2136,8 @@ struct Issue965HeldSelectionAssociationTests {
             f.builder.setRole(owner, kAXGroupRole as String)
             f.builder.setFrame(f.window, x: 0, y: 30, width: 1000, height: 800)
             f.builder.setFrame(owner, x: 0, y: 300, width: 1000, height: 530)
-            f.builder.setFrame(f.mixer, x: 0, y: 300, width: 2000, height: 600)
+            // A bar that is always shown stands in a gutter below the strips (13.0.1).
+            f.builder.setFrame(f.mixer, x: 0, y: 300, width: 2000, height: fault.hasSuffix("_gutter") ? 514 : 600)
             f.builder.setChildren(owner, [f.mixer, controls])
             f.builder.setChildren(f.window, [f.rail, owner, f.builder.element(1_965_720)])
             f.builder.setRole(horizontal, kAXScrollBarRole as String)
@@ -2172,6 +2173,10 @@ struct Issue965HeldSelectionAssociationTests {
                 f.builder.setChildren(otherAxis, [otherThumb]); f.builder.setChildren(otherThumb, [])
             }
             f.routingFocusHit = { _, point in
+                // Its thumb is a button there; only its edge reads as the bar.
+                if fault.hasSuffix("_gutter") {
+                    return .success(point.y < 813 ? f.mixer : point.y < 817 ? horizontal : controls)
+                }
                 if probe.leafPresses == 1 && fault.contains("_estimate") { return .success(nil) }
                 if probe.viewportWrites == 1 && fault.hasSuffix("_estimate_fade") {
                     probe.injected = true
@@ -2512,7 +2517,7 @@ struct Issue965HeldSelectionAssociationTests {
                 #expect(probe.injected)
             }
             if recovered { #expect(held.observedMixerViewportGeometry()?.frames == geometry.frames) }
-        } else if nativeViewport && !["native_hidden_horizontal", "native_hidden_vertical",
+        } else if nativeViewport && !["native_hidden_horizontal", "native_hidden_horizontal_gutter", "native_hidden_vertical",
             "native_hidden_horizontal_initial_observation", "native_hidden_vertical_initial_observation",
             "native_hidden_horizontal_initial_observation_stop_reference",
             "native_hidden_horizontal_initial_observation_exposed", "native_hidden_vertical_initial_observation_exposed",
@@ -2557,7 +2562,7 @@ struct Issue965HeldSelectionAssociationTests {
                       "native_hidden_horizontal_transient_estimate_miss", "native_hidden_horizontal_transient_estimate_fade",
                       "native_hidden_horizontal_transient_estimate_other_file",
                       "native_hidden_horizontal_transient_off_one", "native_hidden_horizontal_transient_late_reference_project",
-                      "native_hidden_horizontal", "native_hidden_horizontal_vertical", "native_hidden_horizontal_foreign",
+                      "native_hidden_horizontal", "native_hidden_horizontal_gutter", "native_hidden_horizontal_vertical", "native_hidden_horizontal_foreign",
                       "native_hidden_horizontal_boolean", "native_hidden_horizontal_ack_only", "native_hidden_horizontal_late_document",
                       "native_hidden_horizontal_late_reference_project", "native_hidden_horizontal_late_reference_control",
                       "native_hidden_horizontal_late_reference_value",

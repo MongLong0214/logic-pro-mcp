@@ -865,6 +865,11 @@ struct Issue967AuxBusTests {
         #expect(peers.shownRoute(missing, on: element) == shown)
         #expect(peers.shownRoute(edge, on: element) == edge)
         #expect(peers.shownRoute(missing, on: FakeAXRuntimeBuilder().element(968)) == missing)
+        // The change of the view gave the strip another element: one strip of that name is enough, two are not.
+        peers.holdNames([shown, shown])
+        #expect(peers.shownRoute(missing, on: FakeAXRuntimeBuilder().element(968)) == missing)
+        peers.holdNames([shown])
+        #expect(peers.shownRoute(missing, on: FakeAXRuntimeBuilder().element(968)) == shown)
         var changed = shown
         changed.output = .destination("Bus 3")
         peers.observeDrawn(changed, at: 1, element: element, original: missing)

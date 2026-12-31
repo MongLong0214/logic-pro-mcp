@@ -2829,7 +2829,8 @@ extension AccessibilityChannel {
         // It is one reading, however late: on a busy Mac the first alone can take longer than any limit set here.
         guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
         var selectionFocus = readLogicKeyboardFocus(runtime: runtime, allowEmptyProjectFocus: runtime.usesMixerSelection)
-        if selectionFocus == .unreadable(.focusedElement), !AXHelpers.controlLookupStopped {
+        if selectionFocus == .unreadable(.focusedElement) {
+            guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
             try? await Task.sleep(for: .milliseconds(20))
             guard !AXHelpers.controlLookupStopped else { return trackLookupInterrupted("track.select") }
             if OperationTraceContext.current?.deadline.map({ ContinuousClock.now < $0 }) ?? true {
@@ -4609,8 +4610,14 @@ extension AccessibilityChannel {
         case .element(let element):
             let focus = readLogicKeyboardFocus(of: element, runtime: runtime)
             if case .textEditing(let role, _) = focus, let witness = SessionPopulationObservation.EditingFocus.current {
-                let parent: AXUIElement? = AXHelpers.getAttribute(element, kAXParentAttribute as String, runtime: runtime.ax)
-                witness.record(role: role, parent: parent.flatMap { AXHelpers.getRole($0, runtime: runtime.ax) })
+                // Logic's editor of a name is a text field inside the name's own text field. The place is what holds both.
+                var place: AXUIElement? = AXHelpers.getAttribute(element, kAXParentAttribute as String, runtime: runtime.ax)
+                var placeRole = place.flatMap { AXHelpers.getRole($0, runtime: runtime.ax) }
+                if placeRole == kAXTextFieldRole as String, let name = place {
+                    place = AXHelpers.getAttribute(name, kAXParentAttribute as String, runtime: runtime.ax)
+                    placeRole = place.flatMap { AXHelpers.getRole($0, runtime: runtime.ax) }
+                }
+                witness.record(role: role, parent: placeRole)
             }
             return focus
         case .absent: return .noFocus

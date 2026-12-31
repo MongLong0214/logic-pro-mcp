@@ -3487,6 +3487,9 @@ extension AccessibilityChannel {
                     // Hand off only the newly proved passive focus witness before
                     // guarded Help reads. This is not assignment/publication authority.
                     observingRenewedFocus(source.observation)
+                    #if DEBUG
+                    LanguageTrace.compared("input slot: description with description")
+                    #endif
                     if let control = routingControlAfterMenu(ownerCurrent: {
                         source.permits(runtime: runtime)
                     }, resolve: {

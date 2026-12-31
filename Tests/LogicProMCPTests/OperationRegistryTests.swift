@@ -626,7 +626,8 @@ struct OperationRegistryTests {
             #expect(spec.mutability == entry.mutability)
             #expect(spec.confirmation == (id == .systemClearTraces || id == .pluginsApplyParametersVerified ? .l2 : .none))
             #expect(spec.target == (
-                id == .pluginsGetHostParameterManifest || id == .pluginsGetParamVerified
+                id == .pluginsGetInventory
+                    || id == .pluginsGetHostParameterManifest || id == .pluginsGetParamVerified
                     || id == .pluginsGetChannelEQStateVerified || id == .pluginsPlanParameterChanges
                     || id == .pluginsSetParamVerified || id == .pluginsGetParametersVerified
                     || id == .pluginsApplyParametersVerified || id == .pluginsUndoParametersVerified

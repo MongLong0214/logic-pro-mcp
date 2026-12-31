@@ -253,6 +253,7 @@ class PublicEvidenceTests(unittest.TestCase):
         notes = q.release_notes(self.summary, self.root)
         self.assertIn("Verified on: Logic Pro " + LOGIC_VERSION, notes)
         self.assertIn("Not verified: ", notes)
+        self.assertIn("/releases/download/v" + self.version.removeprefix("v") + "/" + q.NAME, notes)
         self.assertIn("Fixed", notes)
         del self.summary["projections"]["ko-KR"]
         with self.assertRaises(ValueError):

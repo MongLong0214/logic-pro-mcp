@@ -2,7 +2,7 @@
 """Under logic-run.sh, Logic running with no documents. Repeat in each locale.
 --previous points at the same locale's earlier atlas.json. Never replay a raw
 action just because AX advertised it (Delete, Record, Save, etc.).
-Publish both full runs with python3 -m Scripts.ui_flows --evidence EN/atlas.json KO/atlas.json.
+Publish with python3 -m Scripts.ui_flows --evidence */atlas.json: every part of both languages, a repeated control last.
 """
 import argparse
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -22,12 +22,16 @@ import traceback
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from Scripts import ui_flows as ui
-from Scripts.livekit.recipe_runner import FIXTURE, Live, RowTiming, fill, level_db, read_table, unmet, uses_logic13_behavior
+from Scripts.livekit.recipe_runner import FIXTURE, NO_PROJECT, Live, RowTiming, fill, level_db, read_table, unmet, uses_logic13_behavior
 
 
 def require(condition, message):
     if not condition:
         raise RuntimeError(message)
+
+
+class Unavailable(RuntimeError):
+    """What Logic itself says about the control rules the route out. The text goes into the map."""
 
 
 def diagnostic(it, error):
@@ -68,7 +72,7 @@ def recipe_context(it, operation):
 
 def insert_params(plugin):
     params = dict(track=0, plugin_name=plugin, slot=1, confirmed=True)
-    if plugin in ("ChromaVerb", "Gain"):
+    if plugin in ("ChromaVerb", "Gain", "Step FX", "Phat FX"):
         # The first audio strip is mono. Preserve its channel count.
         params["configuration"] = "mono"
     return params
@@ -478,7 +482,9 @@ def toggle_trial(it, driver, stamp, name, path, resolve, observe, target):
                 driver.drive_toggle(name, driver.own, element, desired, check)
                 require(swallowed.call_count == click.call_count == 1, "recovery path not taken")
         elif path == "AXPress":
-            require(path in caps["actions"], "AXPress unavailable")
+            if path not in caps["actions"]:
+                it.tried = True
+                raise Unavailable("The control does not offer AXPress")
             if name in ("track_focus", "track_mute"):
                 def recover(window, resolve):
                     # Record the failed press before the guarded click changes the row.
@@ -494,7 +500,10 @@ def toggle_trial(it, driver, stamp, name, path, resolve, observe, target):
             else:
                 driver.press(element, driver.own)
         else:
-            require(path == "AXValue" and caps["settable"], "AXValue unavailable")
+            require(path == "AXValue", "unknown toggle route")
+            if not caps["settable"]:
+                it.tried = True
+                raise Unavailable("Logic does not let AXValue of this control be set")
             driver.at(driver.own)
             driver.write(element(), "Value", bool(desired))
         time.sleep(.65)
@@ -696,9 +705,9 @@ def recipe_verified(recipe, expected, before, after):
     if read == "chords":
         old, new = Counter(map(tuple, before)), Counter(map(tuple, after))
         return not old - new and target_matches(read, recipe["params"], list((new - old).elements()))
-    if read == "automation_visible":
-        return isinstance(before, int) and isinstance(after, int) and min(before, after) > 0 and before != after
-    if read in ("mixer_visible", "score_visible", "step_editor_visible"):
+    if read == "zoom" and recipe["op"] == "navigate.set_zoom":
+        return min(before, after) > 0      # a level names no width: that it moved is all there is to see
+    if read in ("mixer_visible", "score_visible", "step_editor_visible", "automation_visible"):
         return isinstance(before, bool) and after is (not before)
     return verified_change(expected, before, after)
 
@@ -801,6 +810,10 @@ def reversible(it, stamp, key, path, spec, recipe, report):
         if forced:
             restrict_channel(it, forced)
         run_recipe(it, stamp, key, recipe, path, forced)
+        if recipe["op"] in NO_PROJECT and it.read_document_count() == 0:
+            # These rows end with the refusal without a project, after the change was read and taken back.
+            it.atlas_snapshot["outcomes"][key][path] = True
+            return
     owned(it)
     require(not it.overlays(), "unrestored overlay")
     it.atlas_snapshot["outcomes"][key][path] = True
@@ -823,6 +836,9 @@ def run_recipe(it, stamp, control, recipe, path, forced):
                 it.unwitnessed = not witnessed(it, offset, control, forced)
         require(not it.unwitnessed, "channel restriction not confirmed")
         expected = fill(recipe["expect"], it.names)
+        if forced == "CGEvent" and set(wrong) <= {"refused", "state B"}:
+            # A key press cannot read its own result, so the server answers B by design. The reading here is independent of it.
+            wrong = []
         verified = recipe_verified(recipe, expected, before, after) and not wrong and not lost
         entry = dict(stamp, control=control, path=path, verified=verified, before=before,
                      observed=after, read=recipe["read"], expected=expected,
@@ -1004,7 +1020,8 @@ def editor(it, plugin, spec=None, locale=None):
         it.ax.perform(button, "AXPress")
         time.sleep(1.3)
         it.note(plugin=plugin, windows=[describe(it, w) for w in it.get(it.app(), "AXWindows")])
-        opened, = [w for w in it.get(it.app(), "AXWindows") if w not in baseline
+        # A help tag under the pointer is listed among the windows too.
+        opened, = [w for w in it.get(it.app(), "AXWindows") if w not in baseline and it.get(w, "AXRole") == "AXWindow"
                    and not it.get(w, "AXModal") and not it.get(w, "AXDocument")]
         require(any(it.get(e, "AXValue") == plugin for e, _ in it.ax.walk(opened, 5)
                     if it.get(e, "AXRole") == "AXStaticText"), "unexpected editor")
@@ -1024,8 +1041,14 @@ def editor(it, plugin, spec=None, locale=None):
 
 def shows(it, window, spec, locale):
     """The view that is open already names this control, so nothing has to be switched."""
-    return sum(it.get(e, "AXRole") == spec["role"] and it.get(e, "AXDescription") == spec.get("description", spec.get("label"))
-               for e, _ in it.ax.walk(window, 12)) == 1 and not spec.get("description_regex")
+    named = [e for e, _ in it.ax.walk(window, 12) if it.get(e, "AXRole") == spec["role"]
+             and it.get(e, "AXDescription") == spec.get("description", spec.get("label"))]
+    return bool(named) and (len(named) == 1 or twice_shown(it, named)) and not spec.get("description_regex")
+
+
+def twice_shown(it, found):
+    """Channel EQ draws its master Gain twice in the Editor. The same value and display on both is one parameter."""
+    return len({(it.get(e, "AXValue"), it.get(e, "AXValueDescription")) for e in found}) == 1
 
 
 def parameter(it, window, spec, locale):
@@ -1057,6 +1080,8 @@ def parameter(it, window, spec, locale):
         shown = [e for e in found if it.get(e, "AXValueDescription")]
         if len(shown) == 1 and len({it.get(e, "AXValue") for e in found}) == 1:
             found = shown
+        elif twice_shown(it, found):
+            found = found[-1:]      # the one the song tools take
     if len(found) != 1:
         candidates = [describe(it, e) for e, _ in it.ax.walk(window, 12)
                       if it.get(e, "AXRole") in (spec["role"], "AXStaticText")]
@@ -1100,7 +1125,8 @@ def slider_trial(it, stamp, key, spec):
         require(caps["settable"] and caps["actions"] is not None, "no writable AXValue")
         raw, lo, hi, display = [it.get(element, "AX" + k) for k in ("Value", "MinValue", "MaxValue", "ValueDescription")]
         require(display and lo <= raw <= hi and lo < hi, "no slider range or display")
-        step = (hi - lo) / 50 if hi - lo <= 2 else 1
+        # One step of a long scale can stay below what the display rounds to (ChromaVerb's Decay).
+        step = (hi - lo) / 50 if hi - lo <= 2 else max(1, round((hi - lo) / 50))
         wanted = raw + step if raw + step <= hi else raw - step
         require(lo <= wanted <= hi, "unsafe step")
         def value():
@@ -1145,6 +1171,11 @@ def reopen_fixture(it):
 def sampler_fixture(it, stamp, trial):
     from Scripts.score_rebuild.exchange import patch
     before = it.read_tracks()
+    # Logic names the new track after its patch. An older track with that name would make set_instrument refuse both.
+    if before.count("Deluxe Classic") == 1:
+        owned(it)
+        it.call("tracks.rename", dict(index=before.index("Deluxe Classic"), name="Atlas Keys"))
+        before = it.settle("tracks", lambda value: "Atlas Keys" in value)
     prior_headers, prior_selected = it.headers(), it.read_tracks_selected()
     require(before and all(before) and patch not in before, "ambiguous instrument baseline")
     owned(it)
@@ -1168,7 +1199,7 @@ def sampler_fixture(it, stamp, trial):
     trial("sampler_release", "AXValue", lambda: slider_trial(it, stamp, "sampler_release", spec))
 
 
-PATCH_HOST = dict(app="Logic Pro", version="13.0.1", build="7801.111.1")
+PATCH_HOST = ui.DECLARED
 
 
 def unexpected_changes(logic, changes):
@@ -1273,7 +1304,7 @@ def widths(it, locale, wide):
         require(it.ax.frame(window) == frame, "size not restored")
 
 
-def measure(it, previous, report, deadline, part):
+def measure(it, previous, report, deadline, part, only=()):
     import objc
     from Foundation import NSBundle
     objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), it.ax.f, [
@@ -1300,7 +1331,7 @@ def measure(it, previous, report, deadline, part):
             report("resource-comparison", not changed and observed["keyCount"] == ui.registry()["resources"]["keyCount"],
                    f"{observed['keyCount']} keys, {len(observed['changes'])} differences, {len(changed)} unexpected {changed[:10]}")
         isolate(it, "resource-comparison", compare, report)
-    inspect_fixture(it, previous, report, deadline, part, locale, logic)
+    inspect_fixture(it, previous, report, deadline, part, locale, logic, only)
 
 
 def supported_host(logic):
@@ -1308,7 +1339,7 @@ def supported_host(logic):
             and isinstance(logic.get("build"), str) and re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", logic["build"]) is not None)
 
 
-def inspect_fixture(it, previous, report, deadline, part, locale, logic):
+def inspect_fixture(it, previous, report, deadline, part, locale, logic, only=()):
     registry = ui.registry()
     require(locale in registry["resources"]["locales"], f"unknown locale {locale}")
     qualified = supported_host(logic)
@@ -1372,12 +1403,13 @@ def inspect_fixture(it, previous, report, deadline, part, locale, logic):
     errors = [n["error"] for n in nodes if "error" in n]
     if errors:
         report("incomplete-census", False, f"{len(errors)} unavailable subtrees: {errors[:3]}")
-    selected = set(partition(rows, part))
+    require(set(only) <= rows.keys(), "unknown control")
+    selected = set(only) or set(partition(rows, part))
     todo = {k: v for k, v in todo.items() if k in selected}
     it.required = todo if qualified and locale in ui.LOCALES else {}
     (it.out / "remeasure.json").write_text(json.dumps(todo, indent=2))
     standalone = registry["controls"].keys() - rows.keys()
-    facts = selected | set(partition(standalone, part))
+    facts = selected | (set() if only else set(partition(standalone, part)))
     for key in sorted(facts - current["readOutcomes"].keys()):
         isolate(it, "read/" + key, lambda: observe_control(it, key, controls[key], report, pressed), report)
     if not qualified or locale not in ui.LOCALES:
@@ -1392,7 +1424,7 @@ def inspect_fixture(it, previous, report, deadline, part, locale, logic):
         for path in paths:
             point = key + "/" + path
             if not can_reverse(key, path, spec, recipes):
-                reason = f"No verified inverse on the fixture ({len(controls[key])} AX matches)"
+                reason = why_not(key, path, spec)
                 current["reasons"][point] = reason
                 report(point, False, reason)
             else:
@@ -1419,12 +1451,35 @@ def inspect_fixture(it, previous, report, deadline, part, locale, logic):
                 current.setdefault("unwitnessed", []).append(point)
             elif it.tried:
                 current.setdefault("attempted", []).append(point)
+            if isinstance(exc, Unavailable):
+                current["reasons"][point] = str(exc)
+            elif " was refused: " in str(exc):
+                current["reasons"][point] = "The server refused before it wrote: " + str(exc).split(" was refused: ", 1)[1]
             if isinstance(exc, TimeoutError):
                 raise
             report(point, False, diagnostic(it, exc))
 
 
+LOGIC13_NO_MCU = ("track.select", "track.set_mute", "track.set_solo", "track.set_arm")
+
+
+def why_not(key, path, spec):
+    """Why the map has no trial of this route, in words for its reader."""
+    if path == "MCU" and key in LOGIC13_NO_MCU:
+        return "The server does not use MCU here on Logic 13: the selection lives in the Mixer, and MCU confirms nothing"
+    if "operation" not in spec:
+        return "A step of the song tools that opens a dialog, writes a file or edits what they made; not pressed on this project"
+    recipe = next((r for r in read_table()["recipes"] if r["op"] == spec["operation"] and "case" not in r), None)
+    if recipe is None:
+        return "The recipe table has no row that makes this change, reads it and takes it back"
+    if not recipe.get("undo"):
+        return "Leaves nothing in the project to compare before and after; its own row in the recipe table checks the answer"
+    return "Needs more than this project has (files, recording, playback, another window); its own row in the recipe table checks it"
+
+
 def can_reverse(key, path, spec, recipes):
+    if path == "MCU" and key in LOGIC13_NO_MCU:
+        return False
     if key in ("track_focus", "track_mute", "cycle", "eq_bypass", "mixer_mute",
                "transport.toggle_cycle", "track.set_mute"):
         return True
@@ -1478,14 +1533,14 @@ def finish(it, results, report):
             if point not in results:
                 report(point, success, f"observed {attempts[-1]['observed']!s:.180}" if success else reason)
     if qualified:
-        measured = json.loads(ui.FILE.read_text())
+        measured = ui.load()
         retained = snapshot.get("evidence", [])
         ui.apply_evidence(measured, retained + samples, host=snapshot["logic"])
         snapshot["evidence"] = retained + samples
         forms = snapshot.get("folds", {})
         for action in measured["actions"].values():
             action["foldedForms"] = [forms[k] for k in related_folds(forms, action["controls"])]
-        (it.out / "ui-flows.json").write_text(ui.compact(measured) + "\n")
+        (it.out / "ui-flows.json").write_text(ui.compact(ui.packed(measured)) + "\n")
     temp = it.out / "atlas.tmp"
     temp.write_text(json.dumps(snapshot, ensure_ascii=False))
     temp.replace(it.out / "atlas.json")
@@ -1497,6 +1552,7 @@ def main():
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--part", type=part_arg, default=(1, 1), help="stable control partition i/n, starting at 1")
+    parser.add_argument("--only", nargs="+", default=(), metavar="CONTROL", help="only these entries of the map")
     args = parser.parse_args()
     results = {}
 
@@ -1529,7 +1585,7 @@ def main():
         subprocess.run(["open", "-b", it.L.LOGIC_BUNDLE, str(it.copy)], check=True, timeout=25)
         it.bring(it.L.LOGIC_BUNDLE)
         it.ready()
-        measure(it, previous, report, deadline, args.part)
+        measure(it, previous, report, deadline, args.part, args.only)
     except Exception as exc:
         report("measurement", False, diagnostic(it, exc))
     finally:

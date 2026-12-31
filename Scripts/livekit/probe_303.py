@@ -19,6 +19,15 @@ NAME = "Lane302Test"
 OP = "midi.transform_region"
 POINTS = ("preview", "stale-plan", "velocity", "duplicate", "complete-difference", "apply-collateral", "saved-copy", "no-replay",
           "preserved-user-edit", "interruption", "recovery", "scale-velocity", "transpose", "second-region", "cleanup")
+# Note edits of a closed copy, chained: the range of pitches, the change, and the same change on the note counter.
+OFFLINE = (
+    ("move", (48, 51), {"move_ticks": 1000}, lambda n: (n[0]+1000, *n[1:])),
+    ("length", (52, 55), {"length_ticks": 720}, lambda n: (n[0], 720, *n[2:])),
+    ("quantize", (56, 59), {"quantize_ticks": 240}, lambda n: (38400 + (n[0]-38400+120)//240*240, *n[1:])),
+    ("delete", (60, 63), {"delete": True}, lambda n: None),
+    ("batch", (48, 55), {"velocity_by": -10}, lambda n: (*n[:3], n[3]-10, n[4])),
+)
+OFFLINE_POINTS = (*(row[0] for row in OFFLINE), "refused", "original", "event-list", "cleanup")
 
 
 def note_record(data, count):
@@ -52,11 +61,11 @@ def fixture(path):
     path.write_bytes(data)
 
 
-def saved(path):
+def saved(path, count=4):
     data = path.read_bytes()
-    start = note_record(data, 4)
+    start = note_record(data, count)
     return Counter((struct.unpack_from("<I", data, i+4)[0], struct.unpack_from("<I", data, i+28)[0],
-                    data[i+12], data[i+11], data[i] & 15) for i in range(start, start+128, 32))
+                    data[i+12], data[i+11], data[i] & 15) for i in range(start, start+count*32, 32))
 
 
 def change(before, pitch, old, new):
@@ -65,6 +74,56 @@ def change(before, pitch, old, new):
     after[key] -= 1
     after[(*key[:3], new, key[4])] += 1
     return +after
+
+
+def edited(notes, pitches, change):
+    after = Counter()
+    for note, number in notes.items():
+        new = change(note) if pitches[0] <= note[2] <= pitches[1] else note
+        if new:
+            after[new] += number
+    return after
+
+
+def labels(notes, start=7680):
+    """The Event List's words for saved notes: 4/4, sixteenths, 960 ticks a beat; the region starts at bar 3."""
+    def clock(ticks, first):
+        return " ".join(str(n+first) for n in (ticks//3840, ticks//960 % 4, ticks//240 % 4, ticks % 240))
+    found = Counter()
+    for (tick, length, pitch, velocity, channel), number in notes.items():
+        found[clock(start+tick-38400, 1), clock(length, 0), pitch, velocity, channel+1] += number
+    return found
+
+
+def offline(it, source, results):
+    """Each edit makes a copy that Logic opens and saves twice; the oracle reads the file that Logic saved."""
+    data = "Alternatives/000/ProjectData"
+    original = (source / data).read_bytes()
+    notes, current = saved(source / data, 1000), source
+
+    def edit(name, pitches, change):
+        target = source.parent / (name + ".logicx")
+        it.pinned_document = str(target)
+        reply, failed = it.call("project.offline_edit", dict(source=str(current), destination=str(target), confirmed=True, edits=[
+            dict(field="notes", region=NAME, pitch_from=pitches[0], pitch_to=pitches[1], change=change)]))
+        return target, reply, failed
+
+    for name, pitches, change, same in OFFLINE:
+        target, reply, failed = edit(name, pitches, change)
+        wanted = edited(notes, pitches, same)
+        if failed or reply.get("state") != "A":
+            raise RuntimeError(f"{name} {reply.get('error')} {reply.get('hint')}")
+        actual = saved(target / data, sum(wanted.values()))
+        touched = sum(number for note, number in notes.items() if pitches[0] <= note[2] <= pitches[1])
+        it.note(offline=name, touched=touched, notes=sum(actual.values()))
+        results[name] = (wanted != notes and actual == wanted, f"{touched} notes, not in the file: {list((wanted-actual).items())[:3]}")
+        if actual != wanted:
+            raise RuntimeError(f"{name} left other notes")
+        notes, current = wanted, target
+    target, reply, failed = edit("refused", (48, 48), {"move_ticks": 7680})
+    results["refused"] = (failed and reply.get("write_attempted") is False and not target.exists(), str(reply))
+    results["original"] = ((source / data).read_bytes() == original, "the source changed")
+    return current, notes
 
 
 def choose(it, pitch, occurrence=0):
@@ -292,6 +351,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--offline", action="store_true", help="note edits of a closed copy instead of transform_region")
     args = parser.parse_args()
     out = args.out.resolve()
     out.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -299,28 +359,42 @@ def main():
     it = Live(args.binary, out, False)
     it.copy = out / "Observation.logicx"
     it.pinned_document = str(it.copy)
-    results = dict.fromkeys(POINTS)
+    results = dict.fromkeys(OFFLINE_POINTS if args.offline else POINTS)
     problem = "not reached"
 
     def timeout(*_):
         raise ProbeDeadline("probe deadline")
 
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(500)
+    signal.alarm(900 if args.offline else 500)
     opened = False
     try:
         if document_count():
             raise RuntimeError("a document is already open")
         shutil.copytree(FIXTURE, it.copy)
         path = it.copy / "Alternatives/000/ProjectData"
-        fixture(path)
+        if args.offline:
+            control_notes(path)
+            it.start()
+            it.copy, notes = offline(it, it.copy, results)
+            it.pinned_document = str(it.copy)
+        else:
+            fixture(path)
         opened = True
         subprocess.run(["open", "-b", "com.apple.logic10", str(it.copy)], check=True, timeout=30)
         it.bring("com.apple.logic10")
         it.ready()
-        it.start()
-        it.call("navigate.capture_markers")
-        measure(it, path, results)
+        if args.offline:
+            it.apart = False
+            it.fit_rail()
+            it.learn()
+            open_events(it, NAME)
+            seen, wanted = live_events(it, sum(notes.values())), labels(notes)
+            results["event-list"] = (seen == wanted, f"not shown: {list((wanted-seen).items())[:3]} instead: {list((seen-wanted).items())[:3]}")
+        else:
+            it.start()
+            it.call("navigate.capture_markers")
+            measure(it, path, results)
     except Exception as exc:
         problem = diagnostic(it, exc) if opened and not isinstance(exc, TimeoutError) else location(exc)
     finally:
@@ -341,8 +415,11 @@ def main():
                                 + json.dumps(str(it.copy)) + ') saving no'], check=True, timeout=20)
                 if document_count() != 0:
                     raise RuntimeError("could not confirm closure")
-            if it.copy.exists():
-                shutil.rmtree(it.copy)
+            copies = list(out.glob("*.logicx"))
+            if copies and document_count():
+                raise RuntimeError("a document is still open")
+            for copy in copies:
+                shutil.rmtree(copy)
             results["cleanup"] = (True, "")
         except Exception as exc:
             results["cleanup"] = (False, location(exc))

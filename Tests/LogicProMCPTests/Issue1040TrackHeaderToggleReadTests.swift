@@ -569,14 +569,14 @@ struct Issue1040MCUMuteLEDTests {
         return AXValueExtractors.extractTrackState(from: header, index: 3, runtime: b.makeAXRuntime())
     }
 
-    /// Track 3's Mute checkbox reads 0 (the solo silences it without muting it) or -1 (what the
-    /// walks in de, en, it, pt and zh_CN read on the silenced track at least once), and 1 as the
-    /// control: a Mute the header did read on still reaches `logic://tracks` and the audit.
+    /// Track 3's Mute checkbox reads 0 or -1: a track silenced by a solo blinks between the two, and
+    /// neither is its own mute (LB-199). 1 is the control: a Mute the header did read on still reaches
+    /// `logic://tracks` and the audit. 2 is no reading.
     ///
     /// Kills: the LED write restored (`$0.isMuted = button.on`), red on the 0 and -1 cases; and the
-    /// LED filling only an unread Mute (`$0.isMuted = $0.isMuted ?? button.on`), red on -1.
+    /// LED filling only an unread Mute (`$0.isMuted = $0.isMuted ?? button.on`), red on 2.
     @Test("the Mute LED lit by another track's solo leaves the header's reading as it was",
-          arguments: [0, -1, 1])
+          arguments: [0, -1, 1, 2])
     func soloInducedMuteLEDIsNotPublished(_ muteValue: Int) async throws {
         let cache = StateCache()
         let parser = MCUFeedbackParser(cache: cache)
@@ -604,7 +604,7 @@ struct Issue1040MCUMuteLEDTests {
             let muted = try #require(row3["isMuted"] as? Bool)
             #expect(muted)
             #expect(report.evidence.tracks.mutedIndices == [3])
-        case 0:
+        case 0, -1:
             let muted = try #require(row3["isMuted"] as? Bool, "\(row3)")
             #expect(!muted, "\(row3)")
             #expect(report.evidence.tracks.mutedIndices == [])

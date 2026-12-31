@@ -136,13 +136,83 @@ def measure(binary, root, passed):
     passed.add('ducking')
 
 
+def lone(line, gap, *, pitch=None, after=0):
+    """A note of this line whose own time, and gap ticks on either side, no other note of the same key touches."""
+    rows = sorted(line.rows)
+    for n in rows:
+        if n[0] >= after and pitch in (None, n[2]) and not any(
+                m != n and abs(m[2]-n[2]) <= 2 and m[0] < n[1]+gap and m[1] > n[0]-gap for m in rows):
+            return n
+    require(False,'no_lone_note')
+
+
+def measure_song(source):
+    """A pitch, a velocity and a kick with its ducking in a song that was rebuilt from a recording. source: its build, which stays as it is."""
+    def measure(binary, root, passed):
+        base = root/'Original'
+        kept = digest(source/'Arrangement.mid')
+        edits.copy(source,base)
+        for name in ('Score/performance.json','Arrangement.mid'):
+            private_dir((base/name).parent)
+            (base/name).write_bytes((source/name).read_bytes())
+        (base/'settings.json').unlink()
+        put_json(base/'settings.json',runner.revision())
+        score = unattended.read_score(base)
+        before = bounce(base)
+        package, = before.glob('*.logicx')
+        identity = project_edits.sha(package)
+        by = {l.role:l for l in score.lines}
+        bass, drums, target = by['bass'], by['drums'], by['synth']
+        half = score.clock.bars[len(score.clock.tempi)//2]
+        low, soft = lone(bass,0,after=half), lone(target,0,after=half)
+        kick = lone(drums,480,pitch=36,after=half)
+        at = live.where(score,drums,kick)
+        curve = dict(source=drums.region,pitch=36,target=target.region,envelope=[[0,64],[120,127]])
+        cases = [
+            ('song_pitch',bass,low,(*low[:2],low[2]+2,low[3]),dict(pitch=low[2]+2),{}),
+            ('song_velocity',target,soft,(*soft[:3],44 if soft[3]>64 else 110),dict(velocity=44 if soft[3]>64 else 110),{}),
+            ('song_kick',drums,kick,(kick[0]+240,kick[1]+240,*kick[2:]),dict(beat=at['beat']+.25),dict(ducking=[curve]))]
+        server = project_edits.Server(binary)
+        direct = {}
+        try:
+            for name,line,row,_,change,more in cases:
+                direct[name] = private_dir(base/'Direct'/name)/package.name
+                project_edits.make(server,package,dict(edits=[dict(live.where(score,line,row),set=change)],**more),direct[name])
+        finally:
+            server.close()
+        for name,line,row,wanted,_,more in cases:
+            print(name,line.name,row,wanted,flush=True)
+            expected = replace(score,lines=tuple(replace(l,rows=tuple(sorted(wanted if l is line and n==row else n for n in l.rows)))
+                                                 for l in score.lines))
+            if more:
+                # The gain curve needs a project of its own: Logic hears the kick and the curve in the new revision.
+                folder = project_edits.sync(direct[name])
+                run = bounce(folder)
+                cc = {t for t,c,_ in next(l.cc for l in unattended.read_score(folder).lines if l.region==target.region) if c==11}
+                require(wanted[0] in cc and row[0] not in cc,'kick_curve')
+                made = unattended.read_score(folder)
+                require([l.rows for l in made.lines]==[l.rows for l in expected.lines],'wrong_requested_events')
+            else:
+                run = live.reopen(base,direct[name],expected)
+                folder = project_edits.sync(direct[name],run/'reopened.mid')
+                require(unattended.read_score(folder)==expected,'wrong_requested_events')
+            changed,faults = host.heard(base,folder,before,run,(target.name,) if more else ())
+            print(name,changed,faults,flush=True)
+            require(not faults,','.join(faults))
+            passed.add(name)
+        require(digest(source/'Arrangement.mid')==kept==digest(base/'Arrangement.mid') and project_edits.sha(package)==identity,'source_changed')
+        passed.add('song_original')
+    measure.__module__ = __name__
+    return measure
+
+
 def workspace():
     # The folder chooser verifies the full Users breadcrumb. Keep its depth
     # independent of the coordinator's evidence path.
     return tempfile.TemporaryDirectory(prefix="q", dir=Path.home())
 
 
-def main(measure, points, *, short_path=False):
+def main(measure, points, *, short_path=False, limit=570):
     parser = argparse.ArgumentParser(description=sys.modules[measure.__module__].__doc__)
     parser.add_argument('--binary',required=True)
     parser.add_argument('--out',required=True,type=Path)
@@ -152,7 +222,7 @@ def main(measure, points, *, short_path=False):
     def timeout(*_):
         raise TimeoutError('time_limit')
     signal.signal(signal.SIGALRM,timeout)
-    signal.alarm(570)
+    signal.alarm(limit)
     try:
         out = private_dir(args.out.resolve())
         scratch = workspace() if short_path else tempfile.TemporaryDirectory(dir=out)
@@ -169,4 +239,10 @@ def main(measure, points, *, short_path=False):
 
 
 if __name__=='__main__':
-    sys.exit(main(measure,['stale_target','missing_marker','conflicting_edit','repeat','note','velocity','instrument','chorus','original','ducking'], short_path=True))
+    song = argparse.ArgumentParser(add_help=False)
+    song.add_argument('--song',type=Path)
+    known, sys.argv[1:] = song.parse_known_args()
+    if known.song:
+        sys.exit(main(measure_song(known.song.resolve()),['song_pitch','song_velocity','song_kick','song_original'],short_path=True,limit=5400))
+    sys.exit(main(measure,['stale_target','missing_marker','conflicting_edit','repeat','note','velocity','instrument','chorus','original','ducking'],
+                  short_path=True, limit=3300))   # eight sessions in Logic, each with one bounce per part

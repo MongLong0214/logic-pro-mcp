@@ -19,6 +19,7 @@ from livekit import recipe_runner
 manifest = importlib.import_module("ci-test-shard-manifest")
 ROOT = Path(__file__).resolve().parent.parent
 NAME = "QUALIFICATION-SUMMARY.json"
+SITE = "https://github.com/MongLong0214/logic-pro-mcp"
 LOGIC_PLIST = "/Applications/Logic Pro.app/Contents/Info.plist"
 
 
@@ -306,8 +307,11 @@ def release_notes(summary, root=ROOT):
     require(body and re.fullmatch(r"[0-9.]+ \([0-9A-Za-z.]+\)", summary["logic_version"]), "invalid coverage")
     named, _ = named_operations(summary["release_version"], root, set(summary["gate"]))
     uncovered = ", ".join(f"`{op}`" for op in sorted(named & set(summary["not_qualified"])))
+    tag = "v" + summary["release_version"].removeprefix("v")
     return (f"Verified on: Logic Pro {summary['logic_version']}, English and Korean on the qualification Mac.\n"
             "Not verified: other Logic Pro builds, languages and macOS configurations.\n"
+            f"Result of the check: [{NAME}]({SITE}/releases/download/{tag}/{NAME}). "
+            f"[Check the files yourself]({SITE}/blob/{tag}/README.md#verify-the-downloaded-release).\n"
             + (f"Named below but not covered by the automatic release check: {uncovered}.\n" if uncovered else "")
             + "\n" + body + "\n")
 

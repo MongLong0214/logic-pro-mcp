@@ -483,6 +483,11 @@
       "detail": "the oracle declares an independent-readback deferral (best status is protocolSmoke): the dialog is read once from AX and no logic:// resource publishes the open dialog independently (#1696)"
     },
     {
+      "operation": "system.doctor",
+      "reason": "readback_not_compared",
+      "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"
+    },
+    {
       "operation": "system.get_trace",
       "reason": "readback_not_compared",
       "detail": "the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared"

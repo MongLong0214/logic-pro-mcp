@@ -188,6 +188,7 @@ struct OperationCatalogTests {
         .systemGetTrace: ["trace_id"],
         .systemClearTraces: ["confirmed"],
         .systemDoctor: ["report"],
+        .systemPermissions: ["request"],
         .systemExportSupportBundle: ["dir"],
         .systemHelp: ["category"],
         .systemSagaPreflight: ["idempotency_key", "steps"],

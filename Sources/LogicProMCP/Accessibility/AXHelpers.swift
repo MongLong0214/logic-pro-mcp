@@ -72,6 +72,8 @@ enum AXHelpers {
         let helpReadsAreGuarded: Bool
         /// Injected AX fixtures have no WindowServer unless supplied by the test.
         var popupWindowsClear: @Sendable (AXUIElement) -> Bool
+        /// The cell of a table by column and row. An injected runtime has none unless the test supplies it.
+        var tableCell: @Sendable (AXUIElement, Int, Int) -> Result<AXUIElement?, AXStatusError>
         /// One Escape to the only pop-up menu of the element's process, for a menu that took AXCancel and stayed open.
         var escapePopup: @Sendable (AXUIElement) -> Void
 
@@ -95,8 +97,10 @@ enum AXHelpers {
             attributeValuesResult: (@Sendable (AXUIElement, [String]) -> Result<[AnyObject], AXStatusError>)? = nil,
             helpReadsAreGuarded: Bool = false,
             popupWindowsClear: @escaping @Sendable (AXUIElement) -> Bool = { _ in true },
-            escapePopup: @escaping @Sendable (AXUIElement) -> Void = { _ in }
+            escapePopup: @escaping @Sendable (AXUIElement) -> Void = { _ in },
+            tableCell: @escaping @Sendable (AXUIElement, Int, Int) -> Result<AXUIElement?, AXStatusError> = { _, _, _ in .success(nil) }
         ) {
+            self.tableCell = tableCell
             self.axApp = axApp
             self.attributeValue = attributeValue
             self.attributeIsSettable = attributeIsSettable
@@ -186,7 +190,8 @@ enum AXHelpers {
                 performActionResult: performActionResult, elementAtPosition: elementAtPosition,
                 attributeValuesResult: attributeValuesResult, helpReadsAreGuarded: base.helpReadsAreGuarded,
                 popupWindowsClear: { !stop() && base.popupWindowsClear($0) },
-                escapePopup: { if !stop() { base.escapePopup($0) } })
+                escapePopup: { if !stop() { base.escapePopup($0) } },
+                tableCell: { stop() ? .success(nil) : base.tableCell($0, $1, $2) })
         }
 
         static let production = Runtime(
@@ -203,6 +208,9 @@ enum AXHelpers {
                 var value: AnyObject?
                 let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
                 guard result == .success else { return nil }
+                #if DEBUG
+                LanguageTrace.read(element, attribute, value)
+                #endif
                 return value
             },
             attributeIsSettable: { element, attribute in
@@ -270,6 +278,9 @@ enum AXHelpers {
                 guard status == .success else {
                     return .failure(AXStatusError(raw: status.rawValue))
                 }
+                #if DEBUG
+                LanguageTrace.read(element, attribute, value)
+                #endif
                 return .success(value)
             },
             performActionResult: { element, action in
@@ -296,6 +307,9 @@ enum AXHelpers {
                 let status = AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &values)
                 guard status == .success else { return .failure(AXStatusError(raw: status.rawValue)) }
                 guard let values else { return .failure(AXStatusError(raw: AXError.cannotComplete.rawValue)) }
+                #if DEBUG
+                LanguageTrace.read(element, attributes, values as [AnyObject])
+                #endif
                 return .success(values as [AnyObject])
             },
             popupWindowsClear: { owner in
@@ -308,8 +322,25 @@ enum AXHelpers {
                 var pid: pid_t = 0
                 guard AXUIElementGetPid(owner, &pid) == .success, pid > 0 else { return }
                 AccessibilityChannel.PopupWatch.escape(pid)
+            },
+            tableCell: { table, column, row in
+                var value: AnyObject?
+                let status = AXUIElementCopyParameterizedAttributeValue(
+                    table, kAXCellForColumnAndRowParameterizedAttribute as CFString, [column, row] as CFArray, &value)
+                guard status == .success else { return .failure(AXStatusError(raw: status.rawValue)) }
+                guard let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return .success(nil) }
+                return .success((value as! AXUIElement))
             }
         )
+    }
+
+    /// The cell of a table by column and row, which needs no row element. A table without an answer has no value.
+    static func cell(
+        ofTable table: AXUIElement, column: Int, row: Int, runtime: Runtime = .production
+    ) -> Result<AXUIElement, AXStatusError> {
+        runtime.tableCell(table, column, row).flatMap {
+            $0.map(Result.success) ?? .failure(AXStatusError(raw: AXError.noValue.rawValue))
+        }
     }
 
     /// Create an AXUIElement reference for a running application by PID.

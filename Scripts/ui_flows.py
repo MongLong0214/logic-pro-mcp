@@ -35,6 +35,31 @@ def census_host(host):
     return {"measured_host": "{app} {version} ({build})".format(**host)}
 
 
+def packed(data):
+    """The map as its file holds it: the measured host once, as a record, and not again in every piece of evidence."""
+    data = json.loads(json.dumps(data))
+    if "evidence_host" in data:
+        for sample in recorded(data):
+            if sample.pop("logic") != data["evidence_host"]:
+                raise ValueError("mixed Logic builds in evidence")
+        data["evidence_host"] = census_host(data["evidence_host"])
+    return data
+
+
+def load(file=None):
+    data = json.loads((file or FILE).read_text())
+    if "evidence_host" in data:
+        app, version, build = re.fullmatch(r"(.+) (\S+) \((\S+)\)", data["evidence_host"]["measured_host"]).groups()
+        data["evidence_host"] = dict(app=app, version=version, build=build)
+        for sample in recorded(data):
+            sample["logic"] = data["evidence_host"]
+    return data
+
+
+def recorded(data):
+    return [p["evidence"] for rows in data["locales"].values() for row in rows.values() for p in plans(row) if p["evidence"]]
+
+
 def changed(previous, current):
     return sorted(k for k in previous.keys() | current.keys()
                   if k not in previous or k not in current or previous[k] != current[k])
@@ -113,18 +138,25 @@ def apply_evidence(data, samples, host=None):
 
 
 def publish(data, snapshots):
-    """Combine two complete probe runs, including paths with no safe trial."""
-    if len(snapshots) != 2 or {s["locale"] for s in snapshots} != set(LOCALES):
-        raise ValueError("need one English and one Korean atlas")
+    """Combine the parts of an English and a Korean run, including paths with no safe trial. A later part replaces
+    what an earlier one said about the same path."""
+    if {s["locale"] for s in snapshots} != set(LOCALES):
+        raise ValueError("need English and Korean parts")
     host = snapshots[0]["logic"]
     samples = []
-    for snapshot in snapshots:
-        locale = snapshot["locale"]
-        expected = {(locale, k, p["path"]) for k, row in data["locales"][locale].items() for p in plans(row)}
-        actual = {(a["locale"], a["control"], a["path"]) for a in snapshot["evidence"]}
-        if snapshot["logic"] != host or actual != expected:
-            raise ValueError(f"incomplete or mixed atlas for {locale}")
-        samples.extend(snapshot["evidence"])
+    for locale in LOCALES:
+        latest = {}
+        for snapshot in (s for s in snapshots if s["locale"] == locale):
+            if snapshot["logic"] != host or any(a["locale"] != locale for a in snapshot["evidence"]):
+                raise ValueError(f"mixed atlas for {locale}")
+            part = {}
+            for sample in snapshot["evidence"]:
+                part.setdefault((sample["control"], sample["path"]), []).append(sample)
+            latest.update(part)
+        expected = {(k, p["path"]) for k, row in data["locales"][locale].items() for p in plans(row)}
+        if latest.keys() != expected:
+            raise ValueError(f"incomplete atlas for {locale}: {sorted(latest.keys() ^ expected)[:5]}")
+        samples.extend(sample for part in latest.values() for sample in part)
     apply_evidence(data, samples, host)
 
 
@@ -196,7 +228,7 @@ def validate(data):
 
 @lru_cache(maxsize=1)
 def registry():
-    data = json.loads(FILE.read_text())
+    data = load()
     validate(data)
     return data
 
@@ -751,7 +783,7 @@ RegionRename region.rename editor focused
 RegionRender edit.bounce_in_place child button target menu
 RegionSelectionRestore edit.select_all $0 item
 Regions region.select_last item element
-SelectionAssociation track.select headers[index] actionBoundary.child selected root view leaf before.control live.control rail mixer control originalFocus
+SelectionAssociation track.select headers[index] actionBoundary.child child selected root view leaf before.control live.control current.control rail mixer control originalFocus
 SideChain mixer.set_side_chain_verified target button close first.items[chosen[0]] saved had fields[0] editor
 SliderSteps mixer.set_volume,mixer.set_pan,mixer.set_send_level_verified slider
 TrackCommands track.create_audio,track.create_instrument,track.duplicate,track.delete window item
@@ -1124,7 +1156,8 @@ def cite_keys(row):
         ref = canon.CanonRef.parse(uri)
         matches = [v for locale, values in row["labels"].items() if CODES[locale] == ref.locale
                    for v in values if canon.short_digest(v) == pinned_digest(uri)]
-        if len(matches) != 1:
+        # With and without a no-break space it is one text to the index.
+        if len(set(map(canon.normalize, matches))) != 1:
             raise ValueError(f"expected one pinned label for {uri}")
         value = matches[0]
         # JSON escapes embedded newlines. Preserve the complete row address for
@@ -1186,7 +1219,27 @@ def replay_resources(data):
                     parameters.setdefault((unit, labels["en-US"][0]), []).append(pid)
             else:
                 vectors[tuple(labels[l][0] for l in census_areas.CODES)] = keys
+    # A label the map has not seen yet: the policy's own texts, each held against the pinned digest of its language.
+    labels = json.loads((ROOT / "docs/locale/ui-labels.json").read_text())["labels"]
+    for name in refs.keys() - data["controls"].keys():
+        if refs[name] and name in labels:
+            values[name] = pinned_labels(refs[name], [labels[name]["canonical"], *labels[name]["variants"]])
     return refs, values, vectors, parameters, resources, data["resources"]["keyCount"]
+
+
+def pinned_labels(uris, names):
+    from Scripts import logic_canon as canon
+    from Scripts.observations import census_areas
+    result = {}
+    for locale, code in census_areas.CODES.items():
+        digests = set()
+        for ref in map(canon.CanonRef.parse, uris):
+            try:
+                digests.add(pinned_digest(str(canon.CanonRef(ref.source, ref.unit, code, ref.key, ref.field))))
+            except (KeyError, ValueError):
+                pass        # this language does not ship the row
+        result[locale] = sorted({v for v in names if canon.short_digest(v) in digests})
+    return result
 
 
 @lru_cache(maxsize=1)
@@ -1197,7 +1250,7 @@ def installed():
     if logic_canon.load_manifest()["logic"] != DECLARED:
         raise ValueError("atlas and canon build differ")
     if DECLARED != LOGIC or logic_canon.app_build(logic_canon.DEFAULT_APP) != LOGIC:
-        return replay_resources(json.loads(FILE.read_text()))
+        return replay_resources(load())
     corpus = Corpus()
     if corpus.manifest["logic"] != LOGIC:
         raise ValueError("atlas and installed resource build differ")
@@ -1575,7 +1628,7 @@ def generate(*, retain=True):
     data["resources"]["digest"] = resource_digest(data)
     data["server"] = server_section(data)
     if retain and FILE.exists():
-        saved = json.loads(FILE.read_text())
+        saved = load()
         if "evidence_host" in saved:
             validate(saved)
             samples = []
@@ -1606,10 +1659,10 @@ def compact(value, depth=0):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evidence", nargs=2, type=Path, metavar=("EN_ATLAS", "KO_ATLAS"))
+    parser.add_argument("--evidence", nargs="+", type=Path, metavar="ATLAS")
     args = parser.parse_args()
     data = generate(retain=not args.evidence)
     if args.evidence:
         publish(data, [json.loads(p.read_text()) for p in args.evidence])
-    FILE.write_text(compact(data) + "\n")
-    NATIVE.write_text(native(json.loads(FILE.read_text())))
+    FILE.write_text(compact(packed(data)) + "\n")
+    NATIVE.write_text(native(load()))

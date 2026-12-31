@@ -891,6 +891,9 @@ extension AXLogicProElements {
     /// manufactured number can look exactly like a genuine drop while the selection merely
     /// moved. A failed parse is never published as zero.
     static func parseMarkerListItemCount(_ text: String) -> Int? {
+        #if DEBUG
+        LanguageTrace.parses("markerListItemCount", text)
+        #endif
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let first = trimmed.first, first.isASCII, first.isNumber else { return nil }
         let leadingDigits = trimmed.prefix { $0.isASCII && $0.isNumber }
@@ -1100,6 +1103,9 @@ extension AXLogicProElements {
     /// 컴포넌트를 노출하므로 1-3 컴포넌트는 비-position 셀(예: tempo)일 가능성으로
     /// nil 반환한다. 호출자는 `\(index+1).1.1.1` fallback을 사용한다.
     static func parseMarkerListPosition(_ raw: String) -> String? {
+        #if DEBUG
+        LanguageTrace.parses("markerListPosition", raw)
+        #endif
         // 끝의 마침표/콤마는 Logic UI rendering artifact — 반복 strip.
         var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while let last = trimmed.last, last == "." || last == "," {

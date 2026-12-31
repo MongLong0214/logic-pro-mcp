@@ -189,6 +189,9 @@ enum AuxBus {
 
     // Only the outgoing bus head is a number. A receiver name can itself contain digits.
     static func sendNumber(_ label: String) -> Int? {
+        #if DEBUG
+        LanguageTrace.parses("sendNumber", label)
+        #endif
         guard label.contains("→") else { return number(label) }
         let parts = label.components(separatedBy: "→")
         guard parts.count == 2, !parts[1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,

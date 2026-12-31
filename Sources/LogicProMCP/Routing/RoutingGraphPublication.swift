@@ -417,6 +417,9 @@ enum RoutingGraphPublication {
     /// number (`Bus 3`, `バス3`, `Output 3-4`), so a label that merely starts with the word — an
     /// I/O-label rename such as `Busy`, a bare `Output` — stays `unclassified`.
     static func classifyOutputLabel(_ label: String) -> (RoutingOutputClassification, busNumber: Int?) {
+        #if DEBUG
+        LanguageTrace.parses("classifyOutputLabel", label)
+        #endif
         let candidate = label.trimmingCharacters(in: .whitespacesAndNewlines)
         if AXLocalePolicy.noOutputLabel.matches(candidate, mode: .exact) {
             return (.noOutput, nil)

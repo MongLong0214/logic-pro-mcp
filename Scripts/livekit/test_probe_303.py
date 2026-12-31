@@ -29,6 +29,13 @@ class Probe303Tests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 probe.note_record(bad, 4)
 
+    def test_offline_edits_and_event_list_words(self):
+        notes = Counter({(38400+294, 300, 57, 100, 0): 2, (38406, 300, 49, 100, 0): 2, (38412, 300, 60, 100, 0): 2})
+        for name, pitches, _, same in probe.OFFLINE:
+            notes = probe.edited(notes, pitches, same)
+        self.assertEqual(notes, Counter({(38400+240, 300, 57, 100, 0): 2, (39406, 300, 49, 90, 0): 2}))
+        self.assertEqual(probe.labels(notes), Counter({("3 1 2 1", "0 0 1 60", 57, 100, 1): 2, ("3 2 1 47", "0 0 1 60", 49, 90, 1): 2}))
+
     def test_nonempty_session_never_copies_or_deletes_existing_project(self):
         from unittest.mock import patch
         with tempfile.TemporaryDirectory() as root:

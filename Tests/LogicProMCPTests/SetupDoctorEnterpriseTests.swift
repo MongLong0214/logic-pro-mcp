@@ -22,7 +22,7 @@ private func enterpriseRuntime(
             if executable == "/usr/bin/xattr" { return .completed(.init(exitCode: 1, stdout: "", stderr: "No such xattr")) }
             if executable == "/usr/bin/lipo" { return .completed(.init(exitCode: 0, stdout: "arm64\n", stderr: "")) }
             if executable == "/usr/bin/strings", arguments.count == 2 {
-                return .completed(.init(exitCode: 0, stdout: "\(ServerConfig.serverVersion)\n", stderr: ""))
+                return .completed(.init(exitCode: 0, stdout: "\(ServerConfig.versionMarker)\n", stderr: ""))
             }
             if executable == "/opt/homebrew/bin/brew" || executable == "/usr/local/bin/brew",
                arguments == ["list", "--versions", "logic-pro-mcp"] {

@@ -31,6 +31,8 @@ _SHARD = P.script_module("ci-test-shard-manifest.py")
 # Stages that drive Logic take the real live lock, at a path no other process uses.
 os.environ["LPM_LIVE_LOCK"] = str(Path(tempfile.mkdtemp()) / "LIVE.lock")
 os.environ.pop("LPM_LIVE_LOCK_INHERITED", None)
+# So is the reservation that a server holds while it uses Logic: a real one made these tests red, and they refused a real one.
+P.script_module("observations/live_lock.py").exclusive.logic_path = lambda: os.environ["LPM_LIVE_LOCK"] + ".logic"
 SPEC = importlib.util.spec_from_file_location("check_readme_notes", SCRIPTS / "check-readme-release-notes.py")
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
@@ -270,6 +272,10 @@ class CutTests(unittest.TestCase):
                 out = git("show", f"{corrected}:{path}").replace("2026-12-26T00:00:00Z", "2026-12-22T00:00:00Z")
                 if out != originals[path]:
                     expected[path] = out
+        # Since 3.25.0 the version stands a second time in this file, as the text that the doctor finds in the executable.
+        for tree, version in ((originals, "3.22.1"), (expected, "3.23.0")):
+            tree[P.SERVER_CONFIG] = tree[P.SERVER_CONFIG].replace(
+                'VERSION=\\(serverVersion)"', f'VERSION={version}"')
         with tempfile.TemporaryDirectory() as tmp:
             self.write_tree(tmp, originals)
             c = ctx("v3.23.0")
@@ -287,7 +293,7 @@ class CutTests(unittest.TestCase):
             "README.md": ["| Server version |", "`v"],
             "Scripts/build_mcpb.py": ["python3 Scripts/build_mcpb.py"],
             "Scripts/install.sh": ["VERSION="],
-            "Sources/LogicProMCP/Server/ServerConfig.swift": ["static let serverVersion"],
+            "Sources/LogicProMCP/Server/ServerConfig.swift": ["static let serverVersion", "static let versionMarker"],
             "Sources/LogicProMCPListing/Listing.swift": ['"version":'],
             "Tests/LogicProMCPTests/LogicProServerTransportTests.swift": [
                 "#expect(snapshot.startupBanner", "#expect(banner", "#expect(snapshot.startupBanner"],

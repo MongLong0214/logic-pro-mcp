@@ -647,6 +647,11 @@ private struct DoctorCapabilityEnvelope: Encodable {
     #expect(SetupDoctor.SemanticVersion("v") == nil)
     #expect(SetupDoctor.staticVersion(fromStringsOutput: "3.40.1\n\(ServerConfig.versionMarker)\n") == .version(ServerConfig.serverVersion))
     #expect(SetupDoctor.staticVersion(fromStringsOutput: "3.40.1\n3.9.0\n") == .indeterminate(["3.40.1", "3.9.0"]))
+    // Live on 12-31: the doctor of 3.24.0 took Logic's "13.0.1" in the file for the server's version and called every server old.
+    #expect(SetupDoctor.staticVersion(fromStringsOutput: "13.0\n13.0.1\n") == .indeterminate(["13.0.1"]))
+    #expect(ServerConfig.versionMarker == "LOGIC_PRO_MCP_VERSION=\(ServerConfig.serverVersion)")
+    #expect(SetupDoctor.cellarVersion("/opt/homebrew/Cellar/logic-pro-mcp/3.23.0/bin/LogicProMCP") == "3.23.0")
+    #expect(SetupDoctor.cellarVersion("/usr/local/bin/NotThere") == nil)
 }
 
 @Test func doctorV4CheckRegistryIDsAreUniqueAndAnchored() throws {
