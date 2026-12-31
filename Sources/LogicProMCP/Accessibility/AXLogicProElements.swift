@@ -1265,12 +1265,20 @@ enum AXLogicProElements {
         _ window: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> Bool {
-        let groups = AXHelpers.findAllDescendants(
-            of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime
-        )
-        return groups.contains { group in
-            isTrackHeadersGroup(group, runtime: runtime)
-        }
+        trackHeadersLandmark(in: window, runtime: runtime) != nil
+    }
+
+    /// The rail's group, judged where it is met; the Mixer is not entered.
+    static func trackHeadersLandmark(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
+        AXHelpers.landmark(in: window, role: kAXGroupRole as String, maxDepth: 8, runtime: runtime) { group, description in
+            if isTrackHeadersGroup(group, runtime: runtime) { return .exact }
+            return isMixerLandmark(description) ? .foreign : .none
+        }.element
+    }
+
+    /// The group around Logic's Mixer. No track area is inside it.
+    static func isMixerLandmark(_ description: String?) -> Bool {
+        AXLocalePolicy.mixerNamedElement.containsNormalized(description)
     }
 
     /// Logic exposes the arrange track-header rail as an AXGroup with writable
