@@ -362,12 +362,12 @@ enum TempoMapAX {
                   let segments = tempoSegments(group, runtime: runtime.ax) else { return nil }
             return (segments, pass.snapshot.events[0].tempo)
         }
-        /// The list as it is now, read again while its rows are being replaced.
+        /// The list as it is now, read again while a reading of it fails or its digits are gone.
         func current() -> (segments: [AXUIElement], tempo: Double)? {
             var found: (segments: [AXUIElement], tempo: Double)?
             _ = ReadbackPoll.until(bound: 1_000_000, step: 20_000, confirm: false) {
-                do { found = try only() } catch { return !rowsWereReplaced(error) }
-                return true
+                do { found = try only() } catch { return error is WriteFailure }
+                return found != nil
             }
             return found
         }

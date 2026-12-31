@@ -41,7 +41,7 @@ def reader(pause):
                           ms=round((time.monotonic() - start) * 1000 / max(turns, 1), 1))))
 
 
-def session(binary, setter, out, times, tally):
+def session(binary, setter, out, times, tally, tab=False):
     from probe_304 import read, owned, require
     from recipe_runner import FIXTURE, Live, wait_for
     out.mkdir(parents=True)
@@ -76,6 +76,18 @@ def session(binary, setter, out, times, tally):
                     it.get(e, "AXRole")
             dead += not it.ax.children(row)
         print(out.name, f"rows dead after a walk through the windows {dead}/10", flush=True)
+        if tab:
+            # The same list as a tab of the List Editors, in the Tracks window.
+            it.ax.perform(it.get(window, "AXCloseButton"), "AXPress")
+            time.sleep(.6)
+            window = it.window()
+            if it.get(it.pane("listEditors"), "AXValue") != 1:
+                it.ax.perform(it.pane("listEditors"), "AXPress")
+                time.sleep(1)
+            choice, = [e for e, _ in it.ax.walk(window, 6) if it.get(e, "AXRole") == "AXRadioButton" and any(
+                it.L.matches(it.get(e, k) or "", "tempoSliderContainsLabel") for k in ("AXTitle", "AXDescription"))]
+            it.ax.perform(choice, "AXPress")
+            time.sleep(1)
         it.binary = str(binary)
         it.start()
 
@@ -91,7 +103,7 @@ def session(binary, setter, out, times, tally):
             return [e["tempo"] for e in read(it, window)]
 
         require(listed() == [120], ("start", listed()))
-        for pause in (None, *PAUSES):
+        for pause in ((None,) if tab else (None, *PAUSES)):
             beside = pause is not None and subprocess.Popen(
                 [sys.executable, "-B", str(HERE / "probe_2074.py"), "--reader", str(pause)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -156,6 +168,7 @@ def main():
     parser.add_argument("--control", type=Path)
     parser.add_argument("--before", type=Path, help="the server before the change, measured beside it, judged by nobody")
     parser.add_argument("--times", type=int, default=10)
+    parser.add_argument("--tab", action="store_true", help="the list as a tab of the Tracks window, without a second reader")
     args = parser.parse_args()
     results = []
     for name, binary in (("control", args.control), ("before", args.before), ("candidate", args.binary)):
@@ -163,7 +176,7 @@ def main():
             continue
         tally = {}
         try:
-            session(binary, args.binary, args.out.resolve() / name, args.times, tally)
+            session(binary, args.binary, args.out.resolve() / name, args.times, tally, args.tab)
         except Exception as error:
             print(name, "stopped", repr(error), flush=True)
             if name != "before":
