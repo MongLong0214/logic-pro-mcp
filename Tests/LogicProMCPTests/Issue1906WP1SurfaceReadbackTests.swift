@@ -33,6 +33,20 @@ private func wp1Decode(_ s: String) -> [String: Any] {
     #expect(MCULCDIdentity.verdict(trackName: "Snare", cells: cells, strip: 1) == .match)
 }
 
+@Test func wp1LCDParameterNameOverOneCellKeepsTheRow() {
+    // After a step of its fader Logic wrote "Volume" over the name of a new folder (2026-12-31).
+    let held = ["Lvl100", "Deluxe", "Studio", "", "", "", "", ""]
+    func row(_ i: Int, _ cell: String) -> [String] { var r = held; r[i] = cell; return r }
+    #expect(MCULCDIdentity.onlyCellChanged(from: held, to: row(0, "Volume"), strip: 0))
+    #expect(MCULCDIdentity.onlyCellChanged(from: held, to: held, strip: 0))
+    // Another bank, another strip's cell, an empty cell, or nothing beside it to hold on to.
+    #expect(!MCULCDIdentity.onlyCellChanged(from: held, to: ["Volume", "Studio", "Grand", "", "", "", "", ""], strip: 0))
+    #expect(!MCULCDIdentity.onlyCellChanged(from: held, to: row(1, "Volume"), strip: 0))
+    #expect(!MCULCDIdentity.onlyCellChanged(from: held, to: row(0, ""), strip: 0))
+    #expect(!MCULCDIdentity.onlyCellChanged(from: ["Lvl100", "", "", "", "", "", "", ""],
+                                            to: ["Volume", "", "", "", "", "", "", ""], strip: 0))
+}
+
 @Test func wp1LCDSevenCharacterTruncationMatches() {
     // A name longer than the cell is drawn cut to it.
     let cells = ["Audio 1", "Lead Vo", "", "", "", "", "", ""]

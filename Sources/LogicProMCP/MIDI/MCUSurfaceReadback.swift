@@ -45,6 +45,16 @@ enum MCULCDIdentity: Equatable, Sendable {
         return others.isEmpty ? .match : .ambiguous
     }
 
+    /// Whether only the cell of `strip` differs between two rows, with another name beside it to hold on to. After a
+    /// fader of a new folder was moved, Logic writes "Volume" over its name for a while (live 2026-12-31). The other
+    /// seven cells then still say that the surface shows the same strips.
+    static func onlyCellChanged(from held: [String], to row: [String], strip: Int) -> Bool {
+        let blank = { (cell: String) in cell.allSatisfy { $0 == " " } }
+        guard held.count == row.count, held.indices.contains(strip), !blank(row[strip]) else { return false }
+        let others = held.indices.filter { $0 != strip }
+        return others.contains { !blank(held[$0]) } && others.allSatisfy { held[$0] == row[$0] }
+    }
+
     /// The MCU LCD is 7-bit ASCII. Logic drops characters it cannot draw, so a Korean
     /// default name "오디오 1" reaches the cell as "1" (live 2026-12-19). Identity compares
     /// against the name as the LCD can carry it; a name with nothing drawable is unavailable.
