@@ -591,7 +591,7 @@ def _score_label(english, locale):
             name, = [v for v, row in entry["provenance"].items() if row["locale"] == locale]
         return name
     for table, keys in (
-            ("Bounce", {"8-bit":"424.title", "16-bit":"443.title", "24-bit":"408.title",
+            ("Bounce", {"8-bit":"424.title", "16-bit":"443.title", "24-bit":"408.title", "44.1 kHz":"446.title",
                         "32-bit float":"300763.title", "Interleaved":"461.title", "None":"425.title",
                         "Offline":"bvc-ZG-Qju.title", "Off":"300631.title", "Uncompressed":"300667.label",
                         "Burn to CD / DVD":"300673.label"}),

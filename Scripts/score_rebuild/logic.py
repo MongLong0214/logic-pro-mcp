@@ -1733,7 +1733,7 @@ class Session(UI):
         required = {
             "773": "WAVE",
             "812": depths[depth],
-            "837": "44.1kHz",
+            "837": ui_flows.label('44.1kHz', '44.1 kHz', self.locale),
             "894": ui_flows.label('인터리브', 'Interleaved', self.locale),
             "746": ui_flows.label('없음', 'None', self.locale),
             "295": ui_flows.label('오프라인', 'Offline', self.locale),
