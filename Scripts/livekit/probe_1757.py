@@ -142,7 +142,7 @@ def workspace():
     return tempfile.TemporaryDirectory(prefix="q", dir=Path.home())
 
 
-def main(measure, points, *, short_path=False):
+def main(measure, points, *, short_path=False, limit=570):
     parser = argparse.ArgumentParser(description=sys.modules[measure.__module__].__doc__)
     parser.add_argument('--binary',required=True)
     parser.add_argument('--out',required=True,type=Path)
@@ -152,7 +152,7 @@ def main(measure, points, *, short_path=False):
     def timeout(*_):
         raise TimeoutError('time_limit')
     signal.signal(signal.SIGALRM,timeout)
-    signal.alarm(570)
+    signal.alarm(limit)
     try:
         out = private_dir(args.out.resolve())
         scratch = workspace() if short_path else tempfile.TemporaryDirectory(dir=out)
@@ -169,4 +169,5 @@ def main(measure, points, *, short_path=False):
 
 
 if __name__=='__main__':
-    sys.exit(main(measure,['stale_target','missing_marker','conflicting_edit','repeat','note','velocity','instrument','chorus','original','ducking'], short_path=True))
+    sys.exit(main(measure,['stale_target','missing_marker','conflicting_edit','repeat','note','velocity','instrument','chorus','original','ducking'],
+                  short_path=True, limit=3300))   # eight sessions in Logic, each with one bounce per part
