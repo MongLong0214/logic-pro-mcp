@@ -1476,6 +1476,13 @@ echo REACHED_THE_END_OF_THE_TAIL
             [(None, "success")], attempt="3",
             release_jobs=((1, 1, "failure"), (2, 2, "success")), artifact_attempts=(2,), receipt_id=42)
         self.assertEqual(result.returncode, 0, result.stderr)
+        # GitHub has not written attempt 4's entry yet, and attempt 3's is itself carried over from 2:
+        # the artifact is attempt 2's (run 52889406954 failed here on 2026-12-31).
+        result = self.run_native_consumer(
+            [(None, "success")], attempt="4",
+            release_jobs=((1, 1, "failure"), (2, 2, "success"), (3, 2, "success")),
+            artifact_attempts=(2,), receipt_id=42)
+        self.assertEqual(result.returncode, 0, result.stderr)
         # No earlier success, missing artifact, duplicate artifact, or a current artifact: refused.
         result = self.run_native_consumer(
             [(None, "success")], release_jobs=((1, 1, "failure"),), artifact_attempts=(1,), receipt_id=41)
@@ -1528,6 +1535,8 @@ echo REACHED_THE_END_OF_THE_TAIL
         self.assertNotEqual(select(2, (1, 1, "failure"), (2, 1, "success")).returncode, 0)
         self.assertEqual(select(2, (1, 1, "success")).stdout.strip(), "1")
         self.assertNotEqual(select(2, (1, 1, "failure")).returncode, 0)
+        # No entry for attempt 4 yet; attempt 3's is carried over from 2, which made the artifact.
+        self.assertEqual(select(4, (1, 1, "failure"), (2, 2, "success"), (3, 2, "success")).stdout.strip(), "2")
 
     def test_combined_status_rejects_a_wrong_top_level_sha(self):
         workflow = read(".github/workflows/ci.yml")

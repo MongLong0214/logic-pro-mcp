@@ -428,16 +428,16 @@ if here and when(here[0].get("started_at")) >= run_started:
 def earlier(job):
     return (isinstance(job.get("run_attempt"), int) and not isinstance(job["run_attempt"], bool)
             and 0 < job["run_attempt"] < current and job.get("conclusion") == "success")
-if here:
-    origin = [job["run_attempt"] for job in jobs if earlier(job)
-              and job.get("started_at") == here[0].get("started_at")
-              and job.get("completed_at") == here[0].get("completed_at")]
-else:
-    # No entry for this attempt: release-build did not run, so the latest earlier success is carried over.
-    origin = [job["run_attempt"] for job in jobs if earlier(job)]
+# GitHub writes the entry of a carried-over job some seconds after the attempt starts. Until then the
+# latest earlier success stands for it; that entry may itself be carried over, so its times decide.
+before = [job for job in jobs if earlier(job)]
+same = here[0] if here else max(before, key=lambda job: job["run_attempt"], default=None)
+origin = [job["run_attempt"] for job in before
+          if job.get("started_at") == same.get("started_at")
+          and job.get("completed_at") == same.get("completed_at")]
 if not origin:
     raise SystemExit("carried-over release-build has no earlier successful attempt that ran it")
-print(min(origin) if here else max(origin))
+print(min(origin))
 PY
 }
 validate_artifacts() {
