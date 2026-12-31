@@ -740,10 +740,7 @@ enum TempoMapAX {
         // The tempo comes last: its group is what a write goes on from.
         let tempoGroup = try group(in: cell(1), row: index, cellIndex: 1, runtime: runtime)
         let tempoDescription = try description(of: tempoGroup, row: index, cell: 1, runtime: runtime)
-        // French Logic writes a decimal comma here. The supported range stops at 990, so no digits are
-        // grouped and a comma can only be the decimal separator; a second separator still fails the parse.
-        guard let tempo = Double(tempoDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-                  .replacingOccurrences(of: ",", with: ".")),
+        guard let tempo = shownTempo(tempoDescription),
               tempo.isFinite,
               TransportDispatcher.supportedTempoRange.contains(tempo) else {
             throw ReadRefusal.invalidTempo(row: index, description: tempoDescription)
