@@ -863,6 +863,14 @@ struct Issue967AuxBusTests {
         peers.observeDrawn(shown, at: 1, element: element, original: missing)
         #expect(peers.rows[1]?.baseline.inputBus == 7)
         #expect(peers.shownRoute(missing, on: element) == shown)
+        // The main strip of a new folder says its old name until it is drawn. Another strip's name is no new name.
+        let old = AuxBus.Strip(name: "Sub 1", input: .unreadable, output: .destination("output"), sends: empty)
+        var folder = AccessibilityChannel.AuxPeers()
+        folder.observeDrawn(shown, at: 2, element: element, original: old, names: ["Sub 1", "A"])
+        #expect(folder.valid && folder.rows[2]?.baseline == shown)
+        folder = AccessibilityChannel.AuxPeers()
+        folder.observeDrawn(shown, at: 2, element: element, original: old, names: ["Sub 1", "Peer"])
+        #expect(!folder.valid)
         // A strip at the edge first lacks its input only, and out of the view its output too.
         var fading = AccessibilityChannel.AuxPeers()
         let half = AuxBus.Strip(name: "Peer", input: .unreadable, output: shown.output, sends: empty)

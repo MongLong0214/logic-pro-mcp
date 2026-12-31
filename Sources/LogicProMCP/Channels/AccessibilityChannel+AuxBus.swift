@@ -322,9 +322,13 @@ extension AccessibilityChannel {
         // Only this incomplete reading on the same native element, or less, may recur on the way back.
         var clippedBefore: [Int: AuxBus.Strip] = [:]
 
-        mutating func observeDrawn(_ row: AuxBus.Strip, at index: Int, element: AXUIElement, original: AuxBus.Strip) {
+        /// A strip renamed out of view keeps its old name until Logic draws it (13.0.1: the main strip of a new folder).
+        /// `names`: those of the whole Mixer before the scroll. A name that none of them had is no other strip's.
+        mutating func observeDrawn(_ row: AuxBus.Strip, at index: Int, element: AXUIElement, original: AuxBus.Strip,
+                                   names: Set<String>? = nil) {
             guard row != original, !Self.lostDrawing(row, of: original) else { return }
-            guard row.name == original.name, row.identifier == original.identifier,
+            let renamed = Self.placeholder(original) && row.name.map { !$0.isEmpty && names?.contains($0) == false } == true
+            guard row.name == original.name || renamed, row.identifier == original.identifier,
                   original.input == .unreadable || row.input == original.input,
                   Self.genericOutput(original) || row.output == original.output,
                   row.sameSends(as: original), rows[index].map({ $0.baseline == row }) ?? true else {
@@ -638,6 +642,7 @@ extension AccessibilityChannel {
             return refuse(.readbackUnavailable, "The Mixer population or send rows did not read consistently.")
         }
         var drawn = AuxPeers()
+        let names = Set(initial.compactMap(\.name))
         // An unrelated unread send must not suppress a visit to a clipped input.
         let missing = AuxPeers.undrawnRoutes(initial)
         if !missing.isEmpty,
@@ -662,7 +667,7 @@ extension AccessibilityChannel {
                             // Only what stands in the view can have been drawn by this scroll.
                             guard AXLogicProElements.elementFrame(elements[i], runtime: ax)?.intersects(view) == true else { continue }
                             drawn.observeDrawn(routing(of: elements[i], runtime: ax), at: i,
-                                               element: elements[i], original: initial[i])
+                                               element: elements[i], original: initial[i], names: names)
                             if drawn.rows[i] == nil { pending = true }
                         }
                         return pending ? nil : true
@@ -675,7 +680,7 @@ extension AccessibilityChannel {
             }
             // `routes` below reads every strip again and refuses one that differs from its drawn reading.
             for i in missing where drawn.rows[i] == nil {
-                drawn.observeDrawn(routing(of: live[i], runtime: ax), at: i, element: live[i], original: initial[i])
+                drawn.observeDrawn(routing(of: live[i], runtime: ax), at: i, element: live[i], original: initial[i], names: names)
             }
             guard var fresh = drawn.routes(live, ax), AuxBus.uniformRows(fresh) else {
                 return refuse(.staleSnapshot, "A Mixer strip changed while reading offscreen strips.")
