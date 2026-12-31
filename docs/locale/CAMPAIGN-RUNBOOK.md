@@ -97,6 +97,12 @@ python3 Scripts/check-locale-labels-json.py
 python3 Scripts/check-observation-ratchets.py
 python3 Scripts/check-observation-records.py
 
+# 3b. which rows of the command table need a live run in which language: one English run of a debug build, then
+#     offline. Written to pairs.json.live.json; what stays open and why to pairs.json.open.json.
+LPM_LANGUAGE_TRACE=/abs/trace.jsonl python3 Scripts/livekit/recipe_runner.py --binary <debug LogicProMCP> --out <dir>
+python3 Scripts/language_pairs.py /abs/trace.jsonl /abs/pairs.json
+LPM_LANGUAGE_PAIRS=/abs/pairs.json swift test --filter LanguageLockstepTests
+
 # 4. the derived cells rest on the canon, which is pinned to ITS Logic; re-ingest when you can
 python3 Scripts/logic_canon.py build      # needs the new Logic installed
 ```

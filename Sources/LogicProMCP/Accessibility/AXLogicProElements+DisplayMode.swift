@@ -163,6 +163,9 @@ enum ControlBarDisplayMode {
                 lease, observation: observation, window: window, popup: popup, runtime: runtime,
                 currentOwner: currentOwner, settledReason: "display_mode_already_beats")
         }
+        #if DEBUG
+        LanguageTrace.compared("display mode: pop-up with its menu")
+        #endif
         let originals = observation.items.filter { $0.title == original }
         let beats = observation.items.filter {
             AXLocalePolicy.beatsDisplayModeItem.matches($0.title, mode: .exact)

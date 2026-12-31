@@ -62,7 +62,10 @@ enum AXLocalePolicy {
     }
 
     static func matchesFlexToggleHelp(_ help: String) -> Bool {
-        help.hasPrefix("Flex 보기/가리기") || help.hasPrefix("Show/Hide Flex")
+        #if DEBUG
+        LanguageTrace.parses("flexToggleHelp", help)
+        #endif
+        return help.hasPrefix("Flex 보기/가리기") || help.hasPrefix("Show/Hide Flex")
     }
 
     /// Control-Shift-E as recorded by Logic's Learn under the two-set Korean input source.
@@ -187,6 +190,14 @@ enum AXLocalePolicy {
 
         func matches(_ text: String?, mode: MatchMode = .exact) -> Bool {
             guard let text else { return false }
+            let answer = isMatch(text, mode)
+            #if DEBUG
+            LanguageTrace.decided(canonical, variants, "\(mode)", text, answer)
+            #endif
+            return answer
+        }
+
+        private func isMatch(_ text: String, _ mode: MatchMode) -> Bool {
 
             // `.exactStrict` compares the verbatim string (no trim) so it
             // preserves the historical `desc == label` semantics exactly. All
@@ -299,7 +310,11 @@ enum AXLocalePolicy {
             guard let text else { return false }
             let normalized = LabelSet.normalize(text)
             guard !normalized.isEmpty else { return false }
-            return labels.contains { LabelSet.normalize($0) == normalized }
+            let answer = labels.contains { LabelSet.normalize($0) == normalized }
+            #if DEBUG
+            LanguageTrace.decided(canonical, variants, "containsNormalized", text, answer)
+            #endif
+            return answer
         }
 
         static func normalize(_ text: String) -> String {
@@ -314,6 +329,14 @@ enum AXLocalePolicy {
         /// (measured 2026-12-27 with `sample`: 1,872 of 3,852 samples on 37 strips), so the answer
         /// for a sentence is kept. Nothing here depends on Logic's state: same labels, same text, same answer.
         func containsAny(in haystack: String) -> Bool {
+            let answer = isAnyIn(haystack)
+            #if DEBUG
+            LanguageTrace.decided(canonical, variants, "containsAny", haystack, answer)
+            #endif
+            return answer
+        }
+
+        private func isAnyIn(_ haystack: String) -> Bool {
             let question = Question(labels: labels, text: haystack)
             if let known = Self.answers.withLock({ $0[question] }) { return known }
             let answer = labels.contains { haystack.range(of: $0, options: [.caseInsensitive]) != nil }
@@ -341,9 +364,13 @@ enum AXLocalePolicy {
         /// said `Prefix`.
         func hasPrefixAny(_ haystack: String) -> Bool {
             let text = haystack.trimmingCharacters(in: .whitespacesAndNewlines)
-            return labels.contains { label in
+            let answer = labels.contains { label in
                 text.range(of: label, options: [.caseInsensitive, .anchored]) != nil
             }
+            #if DEBUG
+            LanguageTrace.decided(canonical, variants, "hasPrefixAny", haystack, answer)
+            #endif
+            return answer
         }
     }
 
@@ -1957,6 +1984,9 @@ enum AXLocalePolicy {
     /// Every such ending is dropped: a region that is itself named "Pad, muted" gets a second one. Two regions
     /// that differ only here come out equal, and the callers refuse a name that is not unique at its place.
     static func regionNameWithoutMute(_ description: String) -> String {
+        #if DEBUG
+        LanguageTrace.parses("regionNameWithoutMute", description)
+        #endif
         let words = mutedRegionDescription.labels.compactMap { $0.components(separatedBy: "%@").last }
         var name = description
         while let tail = words.first(where: { name.hasSuffix($0) && name.count > $0.count }) { name.removeLast(tail.count) }
@@ -2108,6 +2138,9 @@ enum AXLocalePolicy {
 
     /// ChordsKit Localizable.strings (Logic 13): es/it/fr use fixed Do with the same accidental suffix.
     static func chordNoteSymbol(_ title: String) -> String {
+        #if DEBUG
+        LanguageTrace.parses("chordNoteSymbol", title)
+        #endif
         let suffix = title.hasSuffix("♯") || title.hasSuffix("♭") ? String(title.suffix(1)) : ""
         switch title.dropLast(suffix.count) {
         case "Do": return "C" + suffix
@@ -3013,8 +3046,11 @@ enum AXLocalePolicy {
     )
 
     static func matchesSettingPopupValue(_ value: String) -> Bool {
+        #if DEBUG
+        LanguageTrace.parses("settingPopupValue", value)
+        #endif
         // Preserve only the original case-sensitive substring tolerances.
-        settingPopupValue.labels.contains(value)
+        return settingPopupValue.labels.contains(value)
             || ["Preset", "프리셋", "Default", "기본"].contains { value.contains($0) }
     }
 

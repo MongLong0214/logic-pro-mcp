@@ -42,6 +42,9 @@ enum FlexPitchLive {
 
     /// Name inside the quotes of a track label such as `Track 4 “Audio 3”`.
     static func trackName(_ label: String) -> String? {
+        #if DEBUG
+        LanguageTrace.parses("flexPitchTrackName", label)
+        #endif
         let open = Set<Character>("“\"「‘"), close = Set<Character>("”\"」’")
         guard let a = label.firstIndex(where: { open.contains($0) }),
               let b = label.lastIndex(where: { close.contains($0) }), a < b else { return nil }
@@ -54,6 +57,9 @@ enum FlexPitchLive {
     /// binds nothing there. The editor's track legend shows the track's own name; it
     /// must equal the selected header's name, which no other header may carry.
     static func editorBinds(header label: String, others: [String], legends: [String]) -> Bool {
+        #if DEBUG
+        LanguageTrace.compared("track header with the legend of the editor")
+        #endif
         guard let name = trackName(label), others.compactMap(trackName).filter({ $0 == name }).count == 1 else { return false }
         return legends.filter { $0 == name }.count == 1
     }

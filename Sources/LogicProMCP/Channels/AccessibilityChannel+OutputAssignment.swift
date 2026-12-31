@@ -1380,7 +1380,10 @@ extension AccessibilityChannel {
         case postPan = "post_pan", postFader = "post_fader", preFader = "pre_fader"
 
         static func fromMenuTitle(_ title: String) -> SendMode? {
-            switch title {
+            #if DEBUG
+            LanguageTrace.parses("sendMode", title)
+            #endif
+            return switch title {
             case let value where AXLocalePolicy.postPanTitles.contains(value): .postPan
             case let value where AXLocalePolicy.postFaderTitles.contains(value): .postFader
             case let value where AXLocalePolicy.preFaderTitles.contains(value): .preFader

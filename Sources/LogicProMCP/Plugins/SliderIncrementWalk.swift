@@ -330,6 +330,9 @@ enum SliderIncrementWalk {
     /// after it remains opaque unit text; this core must not create a dB or Hz
     /// parser just to choose a raw slider direction.
     static func leadingNumber(in display: String) -> (number: Double, suffix: String)? {
+        #if DEBUG
+        LanguageTrace.parses("leadingNumber", display)
+        #endif
         let bytes = Array(display.utf8)
         guard !bytes.isEmpty else { return nil }
 

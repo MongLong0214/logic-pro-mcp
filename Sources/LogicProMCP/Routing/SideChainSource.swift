@@ -46,6 +46,9 @@ enum SideChainSource: Equatable, Sendable {
     /// Whether the pop-up's caption is the menu's entry `title`, such as "Vox (Audio 1)  (Audio 1)": the whole entry, its
     /// name or a part in brackets, or its beginning cut short with an ellipsis. "Vox 1" is not "Vox 10 (Audio 10)".
     static func caption(_ caption: String, names title: String) -> Bool {
+        #if DEBUG
+        LanguageTrace.compared("side chain: caption with its menu")
+        #endif
         guard !caption.isEmpty else { return false }
         if caption.hasSuffix("…") {
             let head = caption.dropLast().trimmingCharacters(in: .whitespaces)
@@ -121,6 +124,9 @@ enum SideChainSource: Equatable, Sendable {
     }
 
     static func read(_ title: String) -> SideChainSource? {
+        #if DEBUG
+        LanguageTrace.parses("sideChainSource", title)
+        #endif
         let head = head(title)
         if let bus = AuxBus.number(head) { return .bus(bus) }
         if case .physical(let ports)? = InputAssignment.classifiedMenuTitle(head) { return .input(ports) }

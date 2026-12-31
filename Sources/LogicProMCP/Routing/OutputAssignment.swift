@@ -95,6 +95,9 @@ enum OutputAssignment: Equatable, Sendable {
     /// its port numbers by `pairPorts(ofRuntimeLabel:)`, because a German strip describes one as
     /// `Ausgang 3-4` and R1's physical prefix, derived from the `Output#mix` row, has no `Ausgang`.
     static func observed(slotLabel: String) -> OutputAssignment? {
+        #if DEBUG
+        LanguageTrace.parses("outputSlot", slotLabel)
+        #endif
         let label = slotLabel.trimmingCharacters(in: .whitespacesAndNewlines)
         if AXLocalePolicy.noOutputLabel.matches(label, mode: .exact) { return .noOutput }
         if AXLocalePolicy.stereoOutputLabel.matches(label, mode: .exact) { return .stereoOutput }
@@ -110,6 +113,9 @@ enum OutputAssignment: Equatable, Sendable {
     /// bus that already feeds a strip. The entry is therefore cut at the arrow (U+2192) and the part
     /// before it classified exactly as a slot description is, by R1's `classifyOutputLabel`.
     static func busNumber(ofMenuItemTitle title: String, receiverArrow: Character = "\u{2192}") -> Int? {
+        #if DEBUG
+        LanguageTrace.parses("busMenuItem", title)
+        #endif
         guard let number = classifiedMenuBusNumber(title, receiverArrow: receiverArrow), busNumbers.contains(number) else { return nil }
         return number
     }

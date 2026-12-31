@@ -739,6 +739,9 @@ extension AccessibilityChannel {
     /// bar numbers through a live enumeration, which cannot distinguish "the pattern is wrong"
     /// from "the region moved".
     static func parseRegionBars(from help: String) -> (Int, Int) {
+        #if DEBUG
+        LanguageTrace.parses("regionBars", help)
+        #endif
         // One row, ten locales, `AXLocalePolicy.regionBarsSentence`. What stood here was four
         // hand-written regexes -- Korean, English, Japanese, German -- each added the day somebody
         // hit its absence, and each independently working out that `%@` expands to a number AND a

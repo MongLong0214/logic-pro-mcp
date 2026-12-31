@@ -2237,7 +2237,14 @@ actor LogicProServer {
             if let error = Self.toolCallProtocolError(name: params.name, arguments: params.arguments) {
                 throw error
             }
+            #if DEBUG
+            let command = params.arguments?["command"]?.stringValue ?? ""
+            return await LanguageTrace.call(command.isEmpty ? params.name : params.name + "." + command) {
+                await handlers.callTool(params)
+            }
+            #else
             return await handlers.callTool(params)
+            #endif
         }
     }
 
@@ -2326,7 +2333,11 @@ actor LogicProServer {
                 await cache.recordToolAccess()
                 return catalog
             }
+            #if DEBUG
+            return try await LanguageTrace.call(params.uri) { try await handlers.readResource(params) }
+            #else
             return try await handlers.readResource(params)
+            #endif
         }
 
         await server.withMethodHandler(ListResourceTemplates.self) { params in
