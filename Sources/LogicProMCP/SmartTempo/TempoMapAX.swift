@@ -130,6 +130,7 @@ enum TempoMapAX {
             // A write can land between two passes. Only the bounded post-write poll
             // retries this observation. A reader or pre-write check refuses it.
             if case .eventContentChanged = self { return true }
+            if case .rowsNeverStay = self { return true }
             guard case let .axReadFailed(_, status) = self else { return false }
             return status.isTransientDuringRebuild
         }
@@ -1821,7 +1822,18 @@ extension TempoMapAX {
             }
             return failure(reason.description, attempts: receipt.attempts, rollback: status)
         case let .converged(_, _, writes):
-            guard let rows = try? reread(), matches(rows, tempo: target), !Task.isCancelled else {
+            // The write is confirmed by now. Only a reading that failed while Logic rebuilds the list is repeated;
+            // other values and a lost window are not.
+            var last = Result { try reread() }
+            let until = clock.now().addingTimeInterval(1.5)
+            while case .failure(let error as ReadRefusal) = last, error.isTransientDuringRebuild,
+                  !Task.isCancelled, clock.now() < until {
+                clock.sleep(postWriteSettlePollMicros)
+                last = Result { try reread() }
+            }
+            guard let rows = try? last.get(), matches(rows, tempo: target), !Task.isCancelled else {
+                var reason = ""
+                if case .failure(let error) = last { reason = " (\(error))" }
                 // A transient custody failure can clear. Only the original project and
                 // exact last owned value may authorize compensation.
                 let compensation = rollbackToInitialTempo(at: index, initial: before[index],
@@ -1830,7 +1842,7 @@ extension TempoMapAX {
                     convergenceDeadlineOverride: nil, clock: clock, digitWalk: true,
                     permitsAction: permits, fallbackObserved: target)
                 if case .restored = compensation, (try? reread()) == before {
-                    return failure("Final verification failed. The original map was restored.", attempts: writes,
+                    return failure("Final verification failed\(reason). The original map was restored.", attempts: writes,
                                    rollback: "restored")
                 }
                 return failure("Could not confirm the committed Tempo List.", attempts: writes, rollback: "unresolved")
