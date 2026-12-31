@@ -91,6 +91,19 @@ private func bindingChannel(
     #expect(await transport.sentBytes.count > before)
 }
 
+/// Logic moves the fader of a strip that was just made, but does not answer the surface (2026-12-31).
+@Test(arguments: ["mixer.set_volume", "mixer.set_pan"], [true, false])
+func aLevelForANewStripStaysOffTheSurface(operation: String, newStrip: Bool) async {
+    let router = ChannelRouter()
+    await router.register(MCUChannel(transport: MockMCUTransport(), cache: StateCache()))
+    let answer = await ChannelRouter.$newStrip.withValue(newStrip) {
+        await router.route(operation: operation, params: ["index": "0", "level_db": "-6.0", "pan": "0.5"]).message
+    }
+    // Only the surface is there: the answer names it when it was asked.
+    let asked = answer.contains("MCU")
+    if newStrip { #expect(!asked, "\(answer)") } else { #expect(asked, "\(answer)") }
+}
+
 @Test(arguments: [true, false])
 func onlyRestoredMCUSelectMayContinueToAX(restored: Bool) async {
     let router = ChannelRouter()

@@ -311,6 +311,11 @@ actor ChannelRouter {
 
     static var mcuUsePermitted: Bool { mcuDenial == nil }
 
+    /// Set while a level goes to a strip that was made in the same request. Logic moves the fader of such a strip by the
+    /// first step, but the surface got no answer to it: 3 of 3 with 0.4 s to wait, one of them again with 2 s (13.0.1,
+    /// 2026-12-31). The strip's own slider took all of 22 levels.
+    @TaskLocal static var newStrip = false
+
     private func mcuRefusal(_ operation: String) -> ChannelResult? {
         let shutdown: (HonestContract.FailureError, String)? = stopping ? (.cancelled, "MCU shutdown") : nil
         guard let (error, hint) = Self.mcuDenial ?? shutdown else { return nil }
@@ -507,7 +512,7 @@ actor ChannelRouter {
         } else if operation == "plugin.set_param_verified", params["unit"] == MCUChannel.pluginUnit {
             configuredChain = [.mcu]
         } else if (operation == "mixer.set_volume" || operation == "mixer.set_pan"),
-                  AXMixerStripBinding.current != nil || !(channels[.mcu] is MCUChannel) {
+                  AXMixerStripBinding.current != nil || Self.newStrip || !(channels[.mcu] is MCUChannel) {
             // Only MCUChannel binds a selected strip by LCD name and motor feedback.
             // A channel ID alone cannot authorize an indexed level write.
             configuredChain = defaultChain.filter { $0 != .mcu }
