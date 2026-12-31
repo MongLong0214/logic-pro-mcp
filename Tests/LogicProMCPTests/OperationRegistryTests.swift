@@ -559,6 +559,7 @@ struct OperationRegistryTests {
         ("logic_audio", "audio.recommend_compressor", "recommend_compressor", .readOnly, .short, .none),
         ("logic_audio", "audio.compare_spectra", "compare_spectra", .readOnly, .short, .none),
         ("logic_system", "system.health", "health", .readOnly, .short, .none),
+        ("logic_system", "system.doctor", "doctor", .readOnly, .medium, .none),
         ("logic_system", "system.permissions", "permissions", .readOnly, .short, .none),
         ("logic_system", "system.refresh_cache", "refresh_cache", .readOnly, .short, .none),
         ("logic_system", "system.list_recent_traces", "list_recent_traces", .readOnly, .short, .none),

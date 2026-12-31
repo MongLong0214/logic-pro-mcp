@@ -151,6 +151,7 @@ enum SetupDoctor {
         let clientProfile: ClientProfile
         let clientProfileBasis: String
         let capabilities: [String: CapabilityReadiness]
+        var snapshot: DoctorSnapshot? = nil
 
         enum CodingKeys: String, CodingKey {
             case schema
@@ -165,7 +166,7 @@ enum SetupDoctor {
             case doctorProfileBasis = "doctor_profile_basis"
             case clientProfile = "client_profile"
             case clientProfileBasis = "client_profile_basis"
-            case capabilities
+            case capabilities, snapshot
         }
     }
 
@@ -326,7 +327,7 @@ enum SetupDoctor {
             SetupDoctor.productionMCUPortReferenceProbe()
         }
         var launchContext: () -> LaunchContextInfo = { SetupDoctor.productionLaunchContext() }
-        var tccCrossContextProbe: () -> TCCCrossContextProbe = { SetupDoctor.productionTCCCrossContextProbe() }
+        var tccCrossContextProbe: () -> TCCCrossContextProbe = { .skipped(reason: .intentionallySkipped) }
         var blockingDialogInfo: () -> AXLogicProElements.BlockingDialogInfo? = {
             AXLogicProElements.blockingDialogInfo()
         }
@@ -353,6 +354,9 @@ enum SetupDoctor {
             guard FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory) else { return false }
             return isDirectory.boolValue
         }
+
+        var collectSnapshot = false
+        var progress: DoctorReads?
 
         static let production = Runtime(
             resolveExecutablePath: { raw in
@@ -384,7 +388,8 @@ enum SetupDoctor {
             logicTarget: { LogicProTarget.current.bundleID },
             bindingHistory: .standard,
             runningExecutableIdentity: TCCResponsibility.executablePath(of: getpid()).flatMap(Runtime.fileIdentity),
-            executableIdentity: Runtime.fileIdentity
+            executableIdentity: Runtime.fileIdentity,
+            collectSnapshot: true
         )
     }
 
@@ -400,7 +405,7 @@ enum SetupDoctor {
         case timeout
     }
 
-    static let schema = "logic_pro_mcp_doctor.v5"
+    static let schema = "logic_pro_mcp_doctor.v6"
 
     static let remediationAnchorsByCheckID: [String: String] = Dictionary(
         uniqueKeysWithValues: checkDefinitions.compactMap { definition in
@@ -413,22 +418,10 @@ enum SetupDoctor {
         permissionStatus: PermissionChecker.PermissionStatus,
         approvals: [ManualValidationChannel: ManualValidationApproval],
         runtime: Runtime = .production,
-        manualStoreHealth: ManualValidationStoreHealth = .ok
+        manualStoreHealth: ManualValidationStoreHealth = .ok,
+        client: DoctorClient? = nil
     ) -> Report {
         let executablePath = runtime.resolveExecutablePath(arguments.first)
-        let installSource = detectInstallSource(executablePath: executablePath, runtime: runtime)
-        let claudeRegistration = runtime.readClaudeRegistration()
-        let (doctorProfile, doctorProfileBasis) = selectedDoctorProfile(
-            arguments: arguments,
-            runtime: runtime,
-            approvals: approvals
-        )
-        let (clientProfile, clientProfileBasis) = selectedClientProfile(
-            arguments: arguments,
-            runtime: runtime,
-            claudeRegistration: claudeRegistration
-        )
-        let logicApps = runtime.logicApps()
         var staticVersionCache: [String: StaticVersionResult] = [:]
 
         func staticVersionForPath(_ path: String) -> StaticVersionResult {
@@ -442,6 +435,29 @@ enum SetupDoctor {
             return result
         }
 
+        var snapshot: DoctorSnapshot?
+        if let progress = runtime.progress {
+            snapshot = progress.prepared ?? DoctorSnapshot.capture(
+                client: client, status: permissionStatus, executable: executablePath,
+                progress: progress, version: staticVersionForPath)
+            if let snapshot { progress.save(snapshot) }
+        }
+        let installSource = detectInstallSource(executablePath: executablePath, runtime: runtime)
+        let claudeRegistration = runtime.readClaudeRegistration()
+        let (doctorProfile, doctorProfileBasis) = selectedDoctorProfile(
+            arguments: arguments,
+            runtime: runtime,
+            approvals: approvals
+        )
+        let (clientProfile, clientProfileBasis) = client.map { measured in
+            let profile = ClientProfile.allCases.first { DoctorClient(name: $0.rawValue).name == measured.name && measured.name != "unknown" }
+            return (profile ?? .custom, "initialize")
+        } ?? selectedClientProfile(
+            arguments: arguments,
+            runtime: runtime,
+            claudeRegistration: claudeRegistration
+        )
+        let logicApps = runtime.logicApps()
         let runContext = DoctorCheckRunContext(
             executablePath: executablePath,
             installSource: installSource,
@@ -464,6 +480,23 @@ enum SetupDoctor {
         // check happening to be non-pass.
         checks = checksClosingRequiredGaps(checks, profile: doctorProfile, clientProfile: clientProfile)
 
+        if let progress = runtime.progress {
+            let measured = progress.finish()
+            snapshot?.apply(measured)
+            if measured["Windows"]?.outcome == .absent {
+                checks = checks.map { check in
+                    guard ["logic.application_state", "logic.responsiveness"].contains(check.id) else { return check }
+                    return Self.check(id: check.id, domain: "logic", status: .skipped,
+                                      summary: "Logic is open without a project.",
+                                      evidence: ["running": "true", "visible_window": "false"],
+                                      remediationType: .none, skipReason: .intentionallySkipped)
+                }
+            }
+            if progress.prepared == nil && measured["Application"]?.outcome == .readable {
+                snapshot?.environment(accessibility: permissionStatus.accessibility)
+            }
+        }
+        snapshot?.diagnose(checks, intended: optionValue("--client", in: arguments))
         let requiredIDs = requiredCheckIDs(for: doctorProfile, clientProfile: clientProfile)
         let scopedChecks = checks.filter { check in
             !check.optional && (
@@ -490,7 +523,7 @@ enum SetupDoctor {
             doctorProfileBasis: doctorProfileBasis,
             clientProfile: clientProfile,
             clientProfileBasis: clientProfileBasis,
-            capabilities: capabilities(for: checks, profile: doctorProfile)
+            capabilities: capabilities(for: checks, profile: doctorProfile), snapshot: snapshot
         )
     }
 

@@ -89,6 +89,8 @@ LogicProMCP --check-permissions
 LogicProMCP doctor
 ```
 
+In the affected client, ask the assistant to run `logic_system permissions {request: true}`. This asks macOS for Automation access to Logic Pro and System Events only where it has never asked. If a question stays open, answer it and run `logic_system permissions` again. The doctor and the plain permissions command never ask.
+
 `LogicProMCP --request-permissions` shows the prompts instead of only reading the state. It asks as `LogicProMCP` itself (the Claude Desktop case); for a client that lends its own grants, grant that client instead.
 
 ### Forcing a Logic Pro variant
@@ -220,30 +222,37 @@ From your MCP client:
 Fully configured hosts should show Accessibility, AppleScript, CoreMIDI, MCU, MIDIKeyCommands, Scripter, and CGEvent as available. Skipping Key Commands or Scripter is valid when you do not need those paths.
 
 <a id="setup-doctor"></a>
-## Doctor (`logic_pro_mcp_doctor.v5`)
+## Doctor (`logic_pro_mcp_doctor.v6`)
 
-`doctor` is read-only and safe to run before starting the server.
+Ask the assistant that had trouble to call `logic_system` with `{"command":"doctor"}`. For an issue, use `{"command":"doctor","params":{"report":true}}`. The server checks its own permissions and identifies the app macOS checks. The command line measures its own launch context. Selecting a client cannot transfer its permissions.
+
+The doctor reads the current layout without opening a project, changing focus, typing, or requesting access. A readable playback button proves a read. It cannot prove that playback, fader moves or renaming will succeed. A slow reply is timed separately from two consecutive unanswered requests. A closed Mixer or a skipped read gives no evidence about the controls inside it.
+
+Review the Markdown before sharing. It contains fixed client labels, validated versions, permission states and observations. The final line is a prefilled issue address. The doctor never opens it. Only use the Markdown for sharing because local JSON and verbose evidence can include private paths and window information.
+
+User registrations cover Claude Code, Claude Desktop including its extension, Codex CLI and desktop, Cursor, VS Code’s default profile, Windsurf and Zed. Project overrides, unusual TOML and unresolved commands may be unchecked. An old server may still hold the MIDI ports after a binary replacement. Quit and reopen the client named in the diagnosis.
 
 ```bash
-LogicProMCP doctor [--json] [--profile core|mixer|keycmd|legacy-scripter|full] [--client claude-code|claude-desktop|cursor|vscode|terminal|custom] [--strict] [--check-updates] [--verbose|--quiet]
+LogicProMCP doctor [--json|--report] [--profile core|mixer|keycmd|legacy-scripter|full] [--client claude-code|claude-desktop|cursor|vscode|codex|windsurf|zed|terminal|custom] [--strict] [--check-updates] [--verbose|--quiet]
 ```
 
 Flags:
 
 | Flag | Effect |
 |------|--------|
-| (none) | Human report: an outcome headline, a `summary:` counts line, and one line per check. |
+| (none) | Measured app, first cause, next action and readable controls. |
+| `--report` | Markdown and a prefilled issue link. |
 | `--verbose` | Adds each check's evidence and `duration_ms`. |
-| `--quiet` | Headline + summary + failing/non-pass checks only. |
+| `--quiet` | Same concise diagnosis without the check list. |
 | `--json` | Machine report. Identical bytes regardless of `--verbose`/`--quiet`/color. |
 | `--profile core\|mixer\|keycmd\|legacy-scripter\|full` | Selects the intent-aware readiness profile. Omit to infer the core profile from launch context; legacy manual-channel records never expand it. |
-| `--client claude-code\|claude-desktop\|cursor\|vscode\|terminal\|custom` | Selects the MCP client profile for registration checks. Omit to infer from launch context/config. |
+| `--client claude-code\|claude-desktop\|cursor\|vscode\|codex\|windsurf\|zed\|terminal\|custom` | Selects the MCP client profile for registration checks. Omit to infer from launch context/config. |
 | `--check-updates` | Opt-in: adds an `updates.latest_release` check (unauthenticated GitHub releases read). The default run never touches the network. |
 | `--strict` | Scripted exit codes: `ok=0`, `failed=1`, `manual_action_required=2`, `degraded=3`. |
 
 Color and unicode symbols are emitted only when stdout is a TTY and `NO_COLOR` is unset; otherwise output is plain ASCII (`[pass]`-style), so pipes and CI logs stay clean.
 
-The `v5` report retains all `v4` fields. It changes one operation-readiness enum value: `capabilities.<id>.operations[].readiness` now emits `prerequisite_unavailable` instead of `manual_setup_required` when a route has no autonomous prerequisite-acquisition path. This is a semantic enum migration, so strict-enum consumers must accept the v5 token before decoding v5 reports. Older v1/v2/v3 field subsets still decode because their fields and values are unchanged. Consumers should prefix-match `logic_pro_mcp_doctor.`, then dispatch on the parsed version for enum migrations. Default exit code is unchanged: `failed` → 1, otherwise 0.
+The `v6` report adds `snapshot` with the first diagnosis, copies, permissions and timed observations. It keeps the v5 fields and exit codes, including an outcome headline for scripts that read the original check list. The `v5` report retains all `v4` fields. It changes one operation-readiness enum value: `capabilities.<id>.operations[].readiness` now emits `prerequisite_unavailable` instead of `manual_setup_required` when a route has no autonomous prerequisite-acquisition path. This is a semantic enum migration, so strict-enum consumers must accept the v5 token before decoding v5 reports. Older v1/v2/v3 field subsets still decode because their fields and values are unchanged. Consumers should prefix-match `logic_pro_mcp_doctor.`, then dispatch on the parsed version for enum migrations. Default exit code is unchanged: `failed` → 1, otherwise 0.
 
 Strict exit codes `2` and `3` are doctor status codes, not usage errors, and intentionally sit below the `sysexits.h` 64-78 range. Required capability-gap skips still degrade to code `3`; optional skips such as an absent non-selected client config remain counted as skipped but do not degrade the aggregate status. For a boolean gate, test non-zero; for routing, branch on the exact code. With `set -e`, capture the code before branching:
 
@@ -266,7 +275,7 @@ Consumer compatibility notes:
 
 | Consumer type | Upgrade note |
 |---------------|--------------|
-| Strict v4 operation-readiness enums | Add `prerequisite_unavailable`, remove assumptions that `manual_setup_required` asks a person to act, and select that decoder for `logic_pro_mcp_doctor.v5`. |
+| Strict v4 operation-readiness enums | Add `prerequisite_unavailable`, remove assumptions that `manual_setup_required` asks a person to act, and select that decoder for `logic_pro_mcp_doctor.v6`. |
 | Exact 13-check arrays | Switch to ID-based lookup; Doctor v4 emits 26 base checks and 27 with `--check-updates`. |
 | Strict schema validators | Allow additive top-level `fix_plan`, profile/client/capability fields, per-check `optional` / `blocked_by` / `skip_reason`, and timing. |
 | Skipped-count alarms | Expect a higher baseline; v4 reports diagnostic-capability gaps instead of hiding them. Optional skips do not imply degraded status. |
@@ -337,7 +346,7 @@ Identifies which responsible process the permission observations describe. `laun
 
 <a id="doctor-permissionstcc-cross-context"></a>
 ### `permissions.tcc_cross_context`
-Cross-context TCC enrichment. If unavailable, the live permission probes remain authoritative; a non-pass enrichment result does not create a continuation action.
+Retained for older consumers as intentionally skipped. The doctor no longer reads historical permission databases.
 
 <a id="doctor-systemmacos-version"></a>
 ### `system.macos_version`
@@ -349,9 +358,7 @@ Shown only with `doctor --check-updates`. If a newer release exists, Homebrew in
 
 <a id="doctor-logicapplication-state"></a>
 ### `logic.application_state`
-A stopped application or missing visible project window is a terminal unavailable state for this
-read-only check. It reports zero human-intervention requests and does not ask for a launch, focus,
-project creation, or retry.
+When Logic answers with an empty window list, open a project to measure the controls. A stopped app, a window on another desktop, and a request that received no reply are separate observations.
 
 <a id="doctor-logicinstallation"></a>
 ### `logic.installation`

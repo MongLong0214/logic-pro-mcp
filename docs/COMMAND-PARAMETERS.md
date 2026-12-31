@@ -157,12 +157,13 @@ Each command's accepted parameters and the registry's policy words for it. "Clos
 | `clear_traces` | `confirmed`: boolean | `confirmed` | closed | read_only | l2 | none | none | never_automatic | default_install |
 | `dialog_respond` | `button`: string, `confirm`: boolean, `dialog_ref`: string, `label`: string | `dialog_ref`; `button` or `label` | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `dialog_state` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
+| `doctor` | `report`: boolean | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `export_support_bundle` | `dir`: string | none | closed | mutating | none | none | readback_required | never_automatic | default_install |
 | `get_trace` | `trace_id`: string | `trace_id` | closed | read_only | none | none | none | never_automatic | default_install |
 | `health` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `help` | `category` | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `list_recent_traces` | `limit`: integer | none | closed | read_only | none | none | none | never_automatic | default_install |
-| `permissions` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
+| `permissions` | `request`: boolean | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `refresh_cache` | none | none | closed | read_only | none | none | none | never_automatic | default_install |
 | `saga_cancel` | `idempotency_key`: string | `idempotency_key` | open | mutating | none | none | readback_required | never_automatic | default_install |
 | `saga_execute` | `confirmed_plan_hash`: string, `idempotency_key`: string, `steps`: array | `idempotency_key`; `steps` | open | mutating | none | none | readback_required | never_automatic | default_install |

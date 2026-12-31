@@ -537,6 +537,7 @@ enum SemanticOracleTable {
 
     static let all: [OperationOracle] = [
         systemDialogState,
+        systemDoctor,
         systemPermissions,
         systemRefreshCache,
         systemHelp,
@@ -684,6 +685,7 @@ enum SemanticOracleTable {
     /// project.is_running all become declarative, taking the hatch back to the
     /// three irreducible prose bodies.
     static let sanctionedCustomOperationIDs: Set<OperationID> = [
+        .systemDoctor,
         .systemPermissions,
         .systemRefreshCache,
         .systemHelp,
@@ -724,6 +726,20 @@ enum SemanticOracleTable {
 
     // MARK: - system
 
+    static let systemDoctor = OperationOracle(
+        custom: .systemDoctor,
+        reason: "The first screen is prose. Verify the measured client, a verdict and one action within the line budget."
+    ) { data, _ in
+        guard let text = String(data: data, encoding: .utf8) else { return false }
+        let lines = text.components(separatedBy: "\n")
+        guard (3...12).contains(lines.count), let first = lines.first,
+              !lines.contains(where: { $0.isEmpty || $0.contains("/Users/") }) else { return false }
+        let name = String(first.dropLast(" · Server check".count))
+        let named = first.hasSuffix(" · Server check") && name != "unknown" && DoctorClient(name: name).name == name
+        return (first == "Server check" || named)
+            && lines[1].hasSuffix(".") && lines[2].hasSuffix(".")
+    }
+
     // SystemDispatcher `case "permissions"` → toolTextResult(status.summary).
     // PermissionChecker.summary is human-readable prose, one line per
     // permission, each ending in a state label.
@@ -753,6 +769,7 @@ enum SemanticOracleTable {
             "NOT GRANTED",
             "NOT VERIFIABLE",
             "NOT VERIFIABLE (Logic Pro not running)",
+            "NOT VERIFIABLE (Logic Pro is running, macOS gave no answer)",
         ]
         let lines = text.split(separator: "\n").map(String.init)
         return requiredPrefixes.allSatisfy { prefix in

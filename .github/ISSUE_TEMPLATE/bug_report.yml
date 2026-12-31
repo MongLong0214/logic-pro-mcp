@@ -6,7 +6,15 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for reporting. Only the first two fields are required; fill in what you know. Korean or Japanese is welcome. Security issues: use the private security policy.
+        Thanks for reporting. Tool and observed effect are required; fill in what you know. Korean or Japanese is welcome. Security issues: use the private security policy.
+
+  - type: textarea
+    id: doctor_report
+    attributes:
+      label: Doctor report
+      description: Ask the affected assistant to run logic_system doctor with report=true. If it cannot connect, paste LogicProMCP doctor --report from Terminal. Review before sharing.
+    validations:
+      required: false
 
   - type: textarea
     id: tool

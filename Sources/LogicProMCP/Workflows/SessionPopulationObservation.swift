@@ -262,6 +262,27 @@ enum SessionPopulationObservation {
         let population: FreshPopulation
     }
 
+    // One inspection only. Keep the first blocking witness, never an AX title,
+    // value, description or arbitrary role supplied by a plug-in.
+    final class EditingFocus: @unchecked Sendable {
+        @TaskLocal static var current: EditingFocus?
+        private let lock = NSLock()
+        private var detail: String?
+        var hint: String? { lock.withLock { detail } }
+
+        func record(role: String, parent: String?) {
+            let names = ["AXTextField": "text field", "AXTextArea": "text area", "AXComboBox": "combo box",
+                         "AXGroup": "group", "AXRow": "row", "AXTable": "table", "AXWindow": "window",
+                         "AXSheet": "sheet", "AXDialog": "dialog", "AXScrollArea": "scroll area",
+                         "AXToolbar": "toolbar", "AXOutline": "outline", "AXSearchField": "search field"]
+            let editor = names[role] ?? "text editor"
+            let place = parent.flatMap { names[$0] }.map { " in a Logic " + $0 } ?? " in Logic"
+            lock.withLock {
+                if detail == nil { detail = "A \(editor)\(place) had keyboard focus. Finish editing and try again." }
+            }
+        }
+    }
+
     enum AcquisitionError: Error {
         case cancelled, deadline, ownershipLost, pollerStopped, textEditing
     }

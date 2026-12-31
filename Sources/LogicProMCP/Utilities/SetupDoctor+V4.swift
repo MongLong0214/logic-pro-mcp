@@ -15,6 +15,7 @@ extension SetupDoctor {
         case claudeCode = "claude-code"
         case claudeDesktop = "claude-desktop"
         case cursor
+        case codex, windsurf, zed
         case vscode
         case terminal
         case custom
@@ -196,6 +197,9 @@ extension SetupDoctor {
         switch context {
         case "claude_code": return (.claudeCode, "launch_context")
         case "claude_desktop": return (.claudeDesktop, "launch_context")
+        case "codex": return (.codex, "launch_context")
+        case "windsurf": return (.windsurf, "launch_context")
+        case "zed": return (.zed, "launch_context")
         case "cursor": return (.cursor, "launch_context")
         case "vscode": return (.vscode, "launch_context")
         default: break
@@ -309,7 +313,7 @@ extension SetupDoctor {
                     )
                 )
             }
-            let statuses = required.compactMap { byID[$0]?.status }
+            let statuses = required.compactMap { byID[$0]?.readinessStatus }
             let missingRequired = statuses.count != required.count
             let checkStatus: CapabilityStatus
             if missingRequired || statuses.contains(.fail) || statuses.contains(.warn) {
@@ -371,7 +375,7 @@ extension SetupDoctor {
         var satisfied: [String: Bool] = [:]
         var unavailable: Set<String> = []
         for check in checks {
-            switch check.status {
+            switch check.readinessStatus {
             case .pass:
                 satisfied[check.id] = true
             case .fail, .warn:
@@ -443,5 +447,13 @@ extension SetupDoctor {
     static func homeRelativePath(_ value: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         return value.replacingOccurrences(of: home, with: "~")
+    }
+}
+
+private extension SetupDoctor.Check {
+    // The support range remains visible in v5 fields and strict exit status.
+    // Only a measured version below the supported floor blocks an operation.
+    var readinessStatus: SetupDoctor.CheckStatus {
+        id == "logic.version_support" && status == .warn ? .pass : status
     }
 }

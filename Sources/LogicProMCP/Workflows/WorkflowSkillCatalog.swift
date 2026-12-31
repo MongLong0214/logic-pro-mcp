@@ -555,7 +555,7 @@ enum WorkflowSkillCatalog {
             "offline_read", "offline_edit",
         ],
         "logic_system": [
-            "health", "permissions", "refresh_cache", "export_support_bundle", "help",
+            "health", "doctor", "permissions", "refresh_cache", "export_support_bundle", "help",
             "list_recent_traces", "get_trace", "clear_traces", "setup_arm_key",
             "setup_midi_key_commands", "setup_control_surface", "dialog_state", "dialog_respond",
             "saga_preflight", "saga_execute", "saga_status", "saga_cancel",

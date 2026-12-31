@@ -4606,7 +4606,13 @@ extension AccessibilityChannel {
             return .unreadable(.appRoot)
         }
         switch projectFocus(app, runtime: runtime, target: target, allowEmptyProjectFocus: allowEmptyProjectFocus) {
-        case .element(let element): return readLogicKeyboardFocus(of: element, runtime: runtime)
+        case .element(let element):
+            let focus = readLogicKeyboardFocus(of: element, runtime: runtime)
+            if case .textEditing(let role, _) = focus, let witness = SessionPopulationObservation.EditingFocus.current {
+                let parent: AXUIElement? = AXHelpers.getAttribute(element, kAXParentAttribute as String, runtime: runtime.ax)
+                witness.record(role: role, parent: parent.flatMap { AXHelpers.getRole($0, runtime: runtime.ax) })
+            }
+            return focus
         case .absent: return .noFocus
         case .missing: return .unreadable(.focusedElement)
         case .failed(let error):

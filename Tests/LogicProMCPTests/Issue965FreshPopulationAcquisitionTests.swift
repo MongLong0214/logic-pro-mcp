@@ -6366,7 +6366,11 @@ struct Issue965FreshPopulationAcquisitionTests {
                     case "deadline": cause = SessionPopulationObservation.AcquisitionError.deadline
                     case "ownershipLost": cause = SessionPopulationObservation.AcquisitionError.ownershipLost
                     case "pollerStopped": cause = SessionPopulationObservation.AcquisitionError.pollerStopped
-                    case "textEditing": cause = SessionPopulationObservation.AcquisitionError.textEditing
+                    case "textEditing":
+                        if wrapped {
+                            SessionPopulationObservation.EditingFocus.current?.record(role: "AXTextField", parent: "AXRow")
+                        }
+                        cause = SessionPopulationObservation.AcquisitionError.textEditing
                     default: cause = NSError(domain: "AcquisitionTest", code: 1)
                     }
                     if wrapped {
@@ -6388,7 +6392,10 @@ struct Issue965FreshPopulationAcquisitionTests {
                 #expect(hint.contains("operation ownership or cache/project custody"))
             }
             if causeName == "pollerStopped" { #expect(hint.contains("population producer is stopped")) }
-            if causeName == "textEditing" { #expect(hint.contains("keyboard-focus/observation guard")) }
+            if causeName == "textEditing" {
+                let expected = wrapped ? "text field in a Logic row" : "keyboard-focus/observation guard"
+                #expect(hint.contains(expected))
+            }
             let expectedError = causeName == "cancelled" ? "cancelled"
                 : causeName == "deadline" ? "operation_timeout" : "readback_unavailable"
             #expect(body["error"] as? String == expectedError)

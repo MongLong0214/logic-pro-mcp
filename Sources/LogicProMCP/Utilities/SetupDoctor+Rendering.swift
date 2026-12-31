@@ -12,7 +12,8 @@ extension SetupDoctor {
         mode: OutputMode = .default,
         useColor: Bool = false
     ) -> String {
-        var lines: [String] = []
+        if let snapshot = report.snapshot, mode != .verbose { return snapshot.screen }
+        var lines: [String] = report.snapshot.map { [$0.screen, ""] } ?? []
         // Headline (next action) + summary roll-up lead the report in every mode.
         lines.append(report.headline)
         lines.append(renderSummaryLine(report.summary))
