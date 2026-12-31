@@ -342,12 +342,22 @@ extension AccessibilityChannel {
             return places.count == 1 ? places[0] : nil
         }
 
-        // Tracks and All can have different indices. Only the same native strip showing
-        // the exact clipped reading from this boundary can borrow its drawn slots.
+        /// Names that one strip of the whole Mixer had when its routes were read.
+        var ownNames = Set<String>()
+
+        mutating func holdNames(_ routes: [AuxBus.Strip]) {
+            let names = Dictionary(grouping: routes.compactMap(\.name), by: { $0 })
+            ownNames = Set(names.filter { $0.value.count == 1 }.keys)
+        }
+
+        // Tracks and All can have different indices, and the change back to Tracks gives a wide Mixer
+        // new elements (13.0.1, 60 tracks). Only the same native strip, or the one strip of that name,
+        // showing the exact clipped reading from this boundary can borrow its drawn slots.
         func shownRoute(_ route: AuxBus.Strip, on element: AXUIElement) -> AuxBus.Strip {
             guard valid, !route.complete else { return route }
             for (i, clipped) in clippedBefore where clipped == route {
-                if let peer = rows[i], CFEqual(peer.element, element) { return peer.baseline }
+                guard let peer = rows[i] else { continue }
+                if CFEqual(peer.element, element) || route.name.map(ownNames.contains) == true { return peer.baseline }
             }
             return route
         }
@@ -656,6 +666,7 @@ extension AccessibilityChannel {
                 return refuse(.staleSnapshot, "The Mixer changed while reading offscreen strips.")
             }
             guard checkUnread(fresh) else { return nil }
+            drawn.holdNames(fresh)
             guard recovered, scope.permitsRead(), OperationTraceContext.canPrepareMenu else {
                 return refuse(.readbackUnavailable, "The Mixer read could not be verified after scrolling.")
             }
