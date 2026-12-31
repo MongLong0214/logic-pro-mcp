@@ -1366,8 +1366,11 @@ struct SystemDispatcher: OperationTraceDispatching {
                 // about; polling here would spend five seconds to learn what the drive already said.
                 csVerdict = .couldNotAttempt("the setup drive did not complete")
             case .alreadyConfigured, .configured:
+                // Logic talks when something changes. A surface that was bound before is silent, and its
+                // setup was refused for that silence (Spanish, 13.0.1, S51-langs-es2040), so Logic is asked.
                 var observed = false
-                for _ in 0..<20 {
+                for turn in 0..<20 {
+                    if turn % 4 == 0 { await router.askMCUForFeedback() }
                     let conn = await cache.getMCUConnection()
                     if conn.isConnected, let at = conn.lastFeedbackAt,
                        csFeedbackBefore.map({ at > $0 }) ?? true {

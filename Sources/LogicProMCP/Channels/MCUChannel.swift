@@ -529,6 +529,11 @@ actor MCUChannel: Channel {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
     }
+    /// Asks the surface's host who it is. Logic answers on a bound port and changes nothing.
+    func askForFeedback() async {
+        await transport.send(MCUProtocol.encodeDeviceQuery())
+    }
+
     /// Measured on Logic 13.0 (7801), ko, 2026-12-08, first MCU call of a fresh server: Logic's
     /// first feedback came 260-275 ms after the Device Query in 6 of 7 runs; once, right after another
     /// job had relaunched Logic, none came within 1.5 s. 3 s covers the measured case about ten times

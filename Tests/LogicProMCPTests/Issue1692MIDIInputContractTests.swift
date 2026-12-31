@@ -388,6 +388,24 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
         #expect(Date().timeIntervalSince(started) < 1)
     }
 
+    /// #2040: a surface that is bound already says nothing by itself; the setup asks and hears a new answer.
+    @Test func aBoundSilentSurfaceAnswersWhenItIsAsked() async throws {
+        let surface = AnsweringMCUSurface(answerAfterMs: 0)
+        let cache = StateCache()
+        let mcu = MCUChannel(transport: surface, cache: cache)
+        try await mcu.start()
+        try #require(await mcu.awaitFirstFeedback() != nil)
+        let before = try #require(await cache.getMCUConnection().lastFeedbackAt)
+        let router = ChannelRouter()
+        await router.register(mcu)
+        await router.askMCUForFeedback()
+        for _ in 0..<100 where await cache.getMCUConnection().lastFeedbackAt == before {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(try #require(await cache.getMCUConnection().lastFeedbackAt) > before)
+        #expect(await surface.queries == 2)
+    }
+
     @Test func aWaitAfterAnUnansweredOneAsksAgain() async throws {
         let surface = AnsweringMCUSurface(answerAfterMs: nil)
         let mcu = MCUChannel(transport: surface, cache: StateCache())

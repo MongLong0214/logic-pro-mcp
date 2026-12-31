@@ -323,6 +323,12 @@ actor ChannelRouter {
             extras: ["operation": operation, "write_attempted": false]))
     }
 
+    /// A question Logic answers when the surface is bound. The consented setup uses it as its proof.
+    func askMCUForFeedback() async {
+        guard !stopping, Self.mcuDenial == nil else { return }
+        await (channels[.mcu] as? MCUChannel)?.askForFeedback()
+    }
+
     /// Endpoint publication is an explicit setup side effect, or a reached MCU write rung.
     /// It is not feedback proof: callers still perform the ordinary channel readiness check.
     func startMCUForUse() async -> String? {

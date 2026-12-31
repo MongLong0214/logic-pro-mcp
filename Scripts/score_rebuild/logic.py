@@ -958,7 +958,8 @@ class UI:
             if (
                 self.fresh(w)
                 and (not ident or self.v(w, "Identifier") == ident)
-                and (not title or title in [self.v(w, "Title"), self.v(w, "Description")])
+                # 13.0.1 names the tempo question "alert" and "alerte"; the label table has the capital.
+                and (not title or title.casefold() in [str(self.v(w, k) or "").casefold() for k in ("Title", "Description")])
             ):
                 return w
 
@@ -1449,7 +1450,8 @@ class UI:
             if self.done(w):
                 return True
             f = self.front()
-            if self.fresh(f) and ui_flows.label('경고', 'Alert', self.locale) in [self.v(f, "Title"), self.v(f, "Description")]:
+            if self.fresh(f) and ui_flows.label('경고', 'Alert', self.locale).casefold() in [
+                    str(self.v(f, k) or "").casefold() for k in ("Title", "Description")]:
                 return f
 
         r = wait(closed, "project close", 28)
