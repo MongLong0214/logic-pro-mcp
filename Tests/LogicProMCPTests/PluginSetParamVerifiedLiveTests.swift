@@ -9345,12 +9345,14 @@ func controlsViewSliderRefusesAValueItCannotShow(_ value: String) async throws {
 }
 
 /// The Compressor's Ratio row: 86 steps, shown with Logic's own numbers.
-private func ratioFixture(offBy steps: Int = 0) throws -> LiveFixture {
+private func ratioFixture(
+    offBy steps: Int = 0, onSample: (@Sendable (FakeAXRuntimeBuilder, Int, Double) -> Void)? = nil
+) throws -> LiveFixture {
     let entry = try #require(OSCParameterTable.entry(plugin: OSCParameterTable.compressor, param: "ratio"))
     guard case .numbers(let numbers) = entry.scale else { throw CancellationError() }
     #expect(numbers.count == 86)
     return chromaVerbSliderFixture(plugin: "Compressor", label: "Ratio", maximum: 85,
-        display: { String(format: "%.1f:1", numbers[max(0, $0 - steps)]) })
+        display: { String(format: "%.1f:1", numbers[max(0, $0 - steps)]) }, onSample: onSample)
 }
 
 private func ratioParams(_ value: String, _ unit: String) -> [String: String] {
@@ -9381,13 +9383,33 @@ func compressorRatioRefusesWhatLogicCannotShow(_ value: String, _ unit: String, 
     #expect(sliderWrites(fixture).isEmpty)
 }
 
-@Test func compressorRatioIsStateBWhenLogicShowsAnotherNumber() async throws {
+@Test func compressorRatioIsPutBackWhenLogicShowsAnotherNumber() async throws {
     let fixture = try ratioFixture(offBy: 1)
+    let result = await runLive(fixture: fixture, params: ratioParams("4.1", ":1"))
+    #expect(result["state"] as? String == "C", "\(result)")
+    #expect(result["error"] as? String == "readback_mismatch")
+    #expect(result["observed_display"] as? String == "3.9:1")
+    #expect(result["write_attempted"] as? Bool == true)
+    #expect(result["rolled_back"] as? Bool == true)
+    #expect(result["parameter_left_changed"] as? Bool == false)
+    #expect(result["rollback_observed"] as? Double == 85)
+    #expect(sliderWrites(fixture).count == 2)
+    #expect(fixture.currentPluginViewTitle == "편집기")
+}
+
+/// Sample 4 is the first look before the inverse. Somebody moved the slider by then: their value stays.
+@Test func compressorRatioIsNotPutBackOverSomebodyElsesValue() async throws {
+    let fixture = try ratioFixture(offBy: 1, onSample: { b, sample, _ in
+        if sample == 4 { b.setAttribute(b.element(299_602), kAXValueAttribute as String, 60.0) }
+    })
     let result = await runLive(fixture: fixture, params: ratioParams("4.1", ":1"))
     #expect(result["state"] as? String == "B", "\(result)")
     #expect(result["reason"] as? String == "readback_mismatch")
-    #expect(result["observed_display"] as? String == "3.9:1")
-    #expect(result["write_attempted"] as? Bool == true)
+    #expect(result["rollback_attempted"] as? Bool == false)
+    #expect(result["parameter_left_changed"] is NSNull)
+    #expect(sliderWrites(fixture).count == 1)
+    let b = fixture.builder
+    #expect((b.attributeValue(b.element(299_602), kAXValueAttribute as String) as? NSNumber)?.doubleValue == 60)
 }
 
 /// The other rows with the same two sliders. Written and read back on Logic 13.0 (7801), fr-FR, 2026-12-28.

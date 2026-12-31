@@ -5725,7 +5725,8 @@ extension AccessibilityChannel {
     /// then require the independently re-read display slider to equal the
     /// request. State A only on that match. A write that is not confirmed is
     /// State B with the observed value and display, and never a guessed inverse;
-    /// when nothing was written, a failed check is State C.
+    /// when nothing was written, a failed check is State C. A step that landed but
+    /// shows another number than the caller asked for is put back: State C.
     private static func performControlsViewSliderWrite(
         operation: String,
         identity: [String: Any],
@@ -5805,11 +5806,33 @@ extension AccessibilityChannel {
                 guard wrote else {
                     return refusal(.readbackMismatch, attempted: unwrittenCheck, observed: "\(reading); nothing was written")
                 }
-                base["parameter_left_changed"] = observed != before
-                base["rollback_attempted"] = false
+                // Both sliders stood at the written step, so the inverse is known. It is written only while
+                // the slider still stands there: a value somebody moved since is not ours to put back.
+                let back = ControlsViewSliderParameterWriter.writeAndVerify(
+                    label: rowLabel, in: window, requested: before, runtime: runtime,
+                    allowingWrite: { value, beforeWrite in
+                        (!beforeWrite || value == observed) && checkingControl(value, false)
+                    })
+                base["rollback_to"] = before
                 base["what_was_attempted"] = "set the slider step that shows the requested value then re-read Logic's text"
-                base["what_was_observed"] = "\(reading); no inverse was attempted"
                 base["safe_to_retry"] = false
+                switch back {
+                case let .verified(_, restored, restoredDisplay, _):
+                    base["rollback_attempted"] = true
+                    base["rollback_succeeded"] = true
+                    base["rolled_back"] = true
+                    base["rollback_observed"] = restored
+                    base["rollback_display"] = restoredDisplay
+                    base["parameter_left_changed"] = false
+                    base["what_was_observed"] = "\(reading); the value before the write is back"
+                    return .error(stateCWithPluginViewRestoration(.readbackMismatch, base))
+                case .mismatch, .readbackLost: base["rollback_attempted"] = true
+                default: base["rollback_attempted"] = false
+                }
+                base["rollback_succeeded"] = false
+                base["rolled_back"] = false
+                base["parameter_left_changed"] = NSNull()
+                base["what_was_observed"] = "\(reading); the value before the write was not put back"
                 return .success(uncertainEnvelope(.readbackMismatch, base))
             }
             return .success(verifiedWriteEnvelope(base))
