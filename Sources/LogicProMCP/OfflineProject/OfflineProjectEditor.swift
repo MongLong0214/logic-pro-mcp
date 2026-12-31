@@ -595,7 +595,8 @@ enum OfflineProjectEditor {
         }
         out["tempo_map"] = data.tempoEvents().map { "\($0.tick):\($0.bpm)" }.joined(separator: ",")
         out["markers"] = data.markers().map { "\($0.tick):\($0.name)" }.joined(separator: ",")
-        out["regions"] = data.regions().map { "\($0.kind.rawValue):\($0.slot):\($0.start):\($0.muted):\($0.name)" }.joined(separator: ",")
+        // Sorted: Logic's save puts regions that start at the same tick in an order of its own (2026-12-31).
+        out["regions"] = data.regions().map { "\($0.kind.rawValue):\($0.slot):\($0.start):\($0.muted):\($0.name)" }.sorted().joined(separator: ",")
         for r in data.midiRegions() {
             out["region:\(r.slot)"] = r.name + "|" + r.notes.map { "\($0.tick):\($0.pitch):\($0.velocity):\($0.channel):\($0.length)" }.joined(separator: ",")
         }

@@ -204,6 +204,18 @@ struct Issue1906OfflineRegionsTests {
 
     // MARK: - Region edits
 
+    @Test("the readback does not compare the order of regions that start at the same tick; a start still counts")
+    func sameStartOrder() throws {
+        func state(_ regions: [Region]) throws -> String? {
+            OfflineProjectEditor.state(try Self.data(Self.projectBytes(regions: regions)))["regions"]
+        }
+        func at(_ r: Region, _ start: Int) -> Region { .init(name: r.name, slot: r.slot, start: start, length: r.length, events: r.events) }
+        let a = at(Self.lead, 38400), b = at(Self.bass, 38400)
+        let saved = try #require(try state([b, a]))
+        #expect(try state([a, b]) == saved)
+        #expect(try state([a, at(b, 76800)]) != saved)
+    }
+
     @Test("a move rewrites the entry's start in tick order and the sequence's start word, tick-exact")
     func moveRegion() throws {
         var d = try Self.data()
