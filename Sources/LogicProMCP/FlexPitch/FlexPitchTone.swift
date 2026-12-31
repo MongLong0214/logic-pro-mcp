@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 import Foundation
 
@@ -71,11 +72,15 @@ struct FlexPitchTone: Encodable {
     private static func nsdf(_ x: [Double], lag: Int) -> Double {
         let n = x.count - lag
         guard n > 0 else { return 0 }
-        var dot = 0.0, power = 0.0
+        // Six hundred lags for every 5 ms of a note, and every note of the bounce is read: the sums are vectors.
+        var dot = 0.0, first = 0.0, second = 0.0
         x.withUnsafeBufferPointer { p in
-            for i in 0..<n { dot += p[i] * p[i + lag]; power += p[i] * p[i] + p[i + lag] * p[i + lag] }
+            guard let base = p.baseAddress else { return }
+            vDSP_dotprD(base, 1, base + lag, 1, &dot, vDSP_Length(n))
+            vDSP_svesqD(base, 1, &first, vDSP_Length(n))
+            vDSP_svesqD(base + lag, 1, &second, vDSP_Length(n))
         }
-        return power > 0 ? 2 * dot / power : 0
+        return first + second > 0 ? 2 * dot / (first + second) : 0
     }
 
     private static func period(_ x: [Double], rate: Double) -> (hz: Double, clarity: Double)? {
