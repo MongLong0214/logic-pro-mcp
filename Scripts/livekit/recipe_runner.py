@@ -440,7 +440,8 @@ def aux_added(before, after):
             and [n for n in new if n != "Recipe return"] == names
             and isinstance(source, dict) and source.get("kind") == "bus"
             and type(source.get("number")) is int and source["number"] > 0
-            and routes == sends + [[source, False]])
+            # Logic shows the new Send above the ones that were there (12-31, English).
+            and routes.count([source, False]) == 1 and [r for r in routes if r != [source, False]] == sends)
 
 
 def chord_rows(labels, description, help_text):
@@ -1356,6 +1357,11 @@ class Live:
         frames = [self.ax.frame(e) for _, e in strips]
         retired = []
         initial = self.get(area, "AXSelectedChildren")
+        if initial == []:
+            # LB-200: after an Undo a track is selected and no strip is. Give it its strip, found by its only name.
+            strip, = [e for name, e in strips if name == names[selected]]
+            self.ax.set(area, "AXSelectedChildren", [strip])
+            initial = wait_for(lambda: self.get(area, "AXSelectedChildren"), bool, 1)
         original_index = selected_strip(strips, strips, frames, frames, initial, retired)
         pairs = [None] * len(headers)
         self.note(population_start=self.window_evidence())
@@ -4064,7 +4070,7 @@ RunLoop.main.run()
                 lost.append("return not removed")
         elif "clean" in r:
             state = r.get("state")
-            limit = (9 if state in ("event_sequence", "note_sequence") else
+            limit = (9 if state in ("event_sequence", "note_sequence", "return_beside") else
                      8 if state in ("sequence", "grid_notes") or r["op"] == "tracks.sort_verified" else 4)
             # No edit is pending before the first setup Undo. A fresh mismatch
             # needs no settling delay. Keep every post-Undo restoration poll.

@@ -7,8 +7,11 @@ import os
 /// `LanguageLockstepTests`: they put the text of every other language in its place and ask again.
 /// Written only by a debug build with `LPM_LANGUAGE_TRACE=<file>`; each distinct line once.
 enum LanguageTrace {
-    /// The tool call or resource under way.
-    @TaskLocal static var operation = "-"
+    /// The tool call or resource under way. Reads run on threads of their own, where no task-local value follows them, so
+    /// it is one for the whole server. The background poll reads under a name of its own; `BlockingWork` carries that over.
+    private static let underWay = OSAllocatedUnfairLock(initialState: "-")
+    @TaskLocal static var isPoll = false
+    private static var operation: String { isPoll ? "background poll" : underWay.withLock { $0 } }
 
     static let isOn = output != nil
 
@@ -66,10 +69,10 @@ enum LanguageTrace {
     /// Each call, also a repeated one: a row of the command table owns the calls behind its line.
     static func call<T>(_ name: String, _ body: () async throws -> T) async rethrows -> T {
         guard isOn else { return try await body() }
-        return try await $operation.withValue(name) {
-            write(["kind": "call"])
-            return try await body()
-        }
+        underWay.withLock { $0 = name }
+        defer { underWay.withLock { $0 = "-" } }
+        write(["kind": "call"])
+        return try await body()
     }
 
     private static func once(_ key: [String], _ line: () -> [String: Any]) {

@@ -281,7 +281,11 @@ actor StatePoller {
         }
         pollingTask = Task { [axChannel, cache] in
             Log.info("StatePoller started", subsystem: "poller")
+            #if DEBUG
+            await LanguageTrace.$isPoll.withValue(true) { await pollLoop(axChannel: axChannel, cache: cache) }
+            #else
             await pollLoop(axChannel: axChannel, cache: cache)
+            #endif
         }
     }
 
