@@ -4480,7 +4480,9 @@ def live(args, *, probe_rows=None):
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as error:
         print(f"cannot read qualification inputs: {error}", file=sys.stderr)
         return 1
-    out = Path(args.out or tempfile.mkdtemp(prefix="lpm-recipes-", dir=Path.home() / "Music")).absolute()
+    # Logic answers with the resolved path (/private/var/...), and the rows compare it with this one. release.sh passes a
+    # folder under /var: the last row of the 3.24.0 check failed on nothing else (2026-12-31).
+    out = Path(args.out or tempfile.mkdtemp(prefix="lpm-recipes-", dir=Path.home() / "Music")).resolve()
     out.mkdir(parents=True, exist_ok=True)
     path = out / "results.json"
     results = {row_key(r): "not run" for r in rows}
