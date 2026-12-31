@@ -36,7 +36,9 @@ extension SetupDoctor {
         if enforceAllowlist, DoctorTool.resolve(executable) == nil {
             return .notAllowlisted
         }
-        switch BoundedProcessRunner.run(executable: executable, arguments: arguments, timeout: timeout) {
+        // The strings of a universal server are 4.5 MB, and its version stands behind the first one.
+        let limit = DoctorTool.resolve(executable) == .strings ? 16 * 1_048_576 : BoundedProcessRunner.defaultOutputLimitBytes
+        switch BoundedProcessRunner.run(executable: executable, arguments: arguments, timeout: timeout, outputLimitBytes: limit) {
         case let .completed(output):
             return .completed(
                 CommandOutput(exitCode: output.exitCode, stdout: output.stdout, stderr: output.stderr)

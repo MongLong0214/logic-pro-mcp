@@ -39,9 +39,11 @@ extension DoctorSnapshot {
         let preferred = CFPreferencesCopyAppValue("AppleLanguages" as CFString, bundle as CFString) as? [String]
         observations["Logic language preference"] = Self.language(preferred?.first ?? Locale.preferredLanguages.first)
         guard let pid = ProcessUtils.logicProPID() else { return }
-        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let screen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        // NSWorkspace keeps its first answer in a server, which runs no run loop (ProcessUtils.KeyboardOwnershipObservation).
+        let front = ProcessUtils.focusedApplicationPID()
         observations["Frontmost"] = front.map { $0 == pid ? "Logic" : "another app" } ?? "unknown"
-        if let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]],
+        if let rows = screen,
            let first = LogicOnScreenWindows.keyboardWindow(rows),
            let owner = ProcessUtils.pidValue(from: first[kCGWindowOwnerPID as String]) {
             observations["Keyboard window"] = owner == pid ? "Logic" : "another app"

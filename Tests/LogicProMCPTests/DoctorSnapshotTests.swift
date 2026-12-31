@@ -205,6 +205,15 @@ import Testing
     #expect(after?.deleted == true)
 }
 
+@Test func doctorProjectChooserIsNoProject() {
+    var snapshot = DoctorSnapshot(client: .init(name: "Codex"))
+    snapshot.apply(["Application": .init(outcome: .readable, ms: 0), "Windows": .init(outcome: .chooser, ms: 3)])
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.screen == "Codex · Server check\nLogic is open without a project.\nOpen one, then ask again.")
+    #expect(snapshot.markdown.contains("- Windows — project chooser (3 ms)"))
+    #expect(snapshot.notes == ["Logic answered in 1 ms."])
+}
+
 @Test func doctorPostEventReasonReplay() {
     let log = """
     AUTHREQ msgID=12.1, service=kTCCServicePostEvent,

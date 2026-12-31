@@ -68,7 +68,7 @@ def recipe_context(it, operation):
 
 def insert_params(plugin):
     params = dict(track=0, plugin_name=plugin, slot=1, confirmed=True)
-    if plugin in ("ChromaVerb", "Gain"):
+    if plugin in ("ChromaVerb", "Gain", "Step FX", "Phat FX"):
         # The first audio strip is mono. Preserve its channel count.
         params["configuration"] = "mono"
     return params

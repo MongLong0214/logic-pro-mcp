@@ -121,7 +121,7 @@ final class DoctorReads: @unchecked Sendable {
         return SetupDoctor.deadlineReport(snapshot, completed: checks, profile: profile, client: selected)
     }
     static let surfaces = ["Application", "Windows", "Playback", "Track headers", "Mixer area", "Library or Browser"]
-    enum Outcome: String, Sendable { case readable, absent, unknown, skipped, silent, timeout }
+    enum Outcome: String, Sendable { case readable, absent, unknown, skipped, silent, timeout, chooser = "project chooser" }
     struct Reading: Sendable {
         let outcome: Outcome
         let ms: Int
@@ -195,8 +195,12 @@ final class DoctorReads: @unchecked Sendable {
             guard status == .success, let windows = raw as? [AXUIElement] else { return Reading(outcome: .unknown, ms: ms) }
             guard !windows.isEmpty else { return Reading(outcome: .absent, ms: ms) }
             guard DispatchTime.now() < limit else { return Reading(outcome: .timeout, ms: ms) }
-            self.controls(pid)
             let runtime = AXLogicProElements.Runtime.production.stopping { DispatchTime.now() >= limit }
+            // Logic starts with this window. It is no project, and nothing in it is a control to read.
+            if AccessibilityChannel.projectChooserShellIsPositivelyObserved(runtime: runtime) {
+                return Reading(outcome: .chooser, ms: ms)
+            }
+            self.controls(pid)
             let reason = AXLogicProElements.dialogObservation(in: windows, runtime: runtime.ax)
             if DispatchTime.now() < limit { self.lock.withLock { self.modal = reason } }
             return Reading(outcome: .readable, ms: ms)
@@ -256,8 +260,9 @@ extension DoctorSnapshot {
         let typing = permissions["PostEvent"] == "not_granted" || permissions["Accessibility"] == "not_granted"
         observations["Key commands and renaming"] = typing ? "blocked" : "unknown, no keys sent"
         if reads["Windows"]?.outcome == .absent { observations["Project"] = "no windows" }
+        if reads["Windows"]?.outcome == .chooser { observations["Project"] = "not open, Logic shows its project chooser" }
         if let app = reads["Application"], app.outcome == .readable {
-            notes.insert(app.ms >= 1000 ? "Logic answered slowly (\(app.ms) ms)." : "Logic answered in \(app.ms) ms.", at: 0)
+            notes.insert(app.ms >= 1000 ? "Logic answered slowly (\(app.ms) ms)." : "Logic answered in \(max(1, app.ms)) ms.", at: 0)
         }
     }
 }

@@ -46,7 +46,7 @@ extension DoctorSnapshot {
             return ("stale", issue + ports, "Quit \(app) completely and reopen it.")
         }
         if failed("logic.installation") { return ("install", "I couldn’t find Logic Pro.", "Check that Logic Pro is installed in Applications.") }
-        if observations["Project"] == "no windows" {
+        if observations["Project"] != nil {
             return ("no-project", "Logic is open without a project.", "Open one, then ask again.")
         }
         if observations["Application"]?.hasPrefix("silent") == true {
