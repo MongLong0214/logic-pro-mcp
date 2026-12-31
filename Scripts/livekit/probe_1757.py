@@ -1,6 +1,6 @@
 """Run under the score-rebuild coordinator, Logic idle. Only generated instruments and MIDI."""
 import argparse
-from dataclasses import replace
+from dataclasses import asdict, replace
 import contextlib
 import shutil
 import signal
@@ -15,7 +15,7 @@ scripts = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(scripts.parent), str(scripts), str(scripts/'song_rebuild')]
 from Scripts.test_song_rebuild_edits import build
 from Scripts.score_rebuild import midi, runner, unattended
-from Scripts.score_rebuild.storage import digest, private_dir, put_json, read_json, require
+from Scripts.score_rebuild.storage import digest, key, private_dir, put_json, read_json, require
 import edits
 import live_project_edits as live
 import live_revisions as host
@@ -25,7 +25,11 @@ import soundfile as sf
 
 
 def fixture(folder):
+    # As the song tools build a supplied performance: no summing stacks (precheck.py refuses them).
     score = build(folder)
+    score = replace(score,lines=tuple(replace(l,stack='') for l in score.lines))
+    (folder/'Score/performance.json').unlink()
+    put_json(folder/'Score/performance.json',dict(score=asdict(score),measurements=dict(performance=key(asdict(score)))))
     put_json(folder/'settings.json',runner.revision())
     put_json(folder/'preview.json',dict(forecast=dict(premaster=False)))
     return score
