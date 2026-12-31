@@ -147,29 +147,37 @@ def release_section(version, root):
     return matches[0]
 
 
-def declared_claims(version, root=ROOT):
-    operations = registry_ops(root)
-    claims = set()
+def named_operations(version, root=ROOT, operations=None):
+    """The commands the notes name, and those they promise with `<!-- claims: a, b -->`."""
+    operations = operations or registry_ops(root)
+    named, promised = set(), set()
     for bullet in re.split(r"(?m)^\s*[-*+]\s+", release_section(version, root))[1:]:
-        mapped = set()
         terms = re.findall(r"`([^`\n]+)`", bullet)
         terms.extend(re.findall(r"\b(?:logic_\w+[ .]\w+|\w+\.\w+)\b", bullet))
         for term in terms:
             name = re.sub(r"^logic_(\w+)[ .]", r"\1.", term)
             candidates = {op for op in operations if name == op or name == op.split(".", 1)[1]}
             if len(candidates) == 1:
-                mapped |= candidates
+                named |= candidates
             elif re.fullmatch(r"(?:logic_)?[a-z_]+[ .][a-z_0-9]+", term) and (
                     term.startswith("logic_") or term.split(".")[0] in {op.split(".")[0] for op in operations}):
                 raise ValueError(f"unknown operation {term}")
         for names in re.findall(r"<!-- claims: (.*?) -->", bullet):
             explicit = {op.strip() for op in names.split(",")}
             require(explicit <= operations, f"unknown claim {explicit - operations}")
-            mapped |= explicit
-        require(mapped, f"release change needs an operation mapping: {bullet[:80]}")
-        claims |= mapped
-    require(claims, "no mapped changes in release notes")
-    return claims
+            promised |= explicit
+    return named, promised
+
+
+def declared_claims(version, root=ROOT):
+    """What the notes claim: every command they promise, and every command they name that the gate judges itself.
+
+    A line that says what changed is no claim for a command on the public not-qualified list (#1586 keeps those
+    deferrals); `release_notes` names it as not covered. A command proved by a recipe has to pass that recipe anyway."""
+    named, promised = named_operations(version, root)
+    gaps = read_object(root / "docs/qualification/not-qualified-logic13.json")
+    recipes = {r["op"] for r in recipe_runner.read_table()["recipes"] if recipe_runner.released(r)}
+    return promised | (named - {e["operation"] for e in gaps["entries"]} - recipes)
 
 
 def read_object(path):
@@ -287,8 +295,12 @@ def release_notes(summary, root=ROOT):
     body = release_section(summary["release_version"], root)
     body = re.sub(r"(?m)^(Verified on|Not verified): .*?$", "", body).strip().removesuffix("---").strip()
     require(body and re.fullmatch(r"[0-9.]+ \([0-9A-Za-z.]+\)", summary["logic_version"]), "invalid coverage")
+    named, _ = named_operations(summary["release_version"], root, set(summary["gate"]))
+    uncovered = ", ".join(f"`{op}`" for op in sorted(named & set(summary["not_qualified"])))
     return (f"Verified on: Logic Pro {summary['logic_version']}, English and Korean on the qualification Mac.\n"
-            "Not verified: other Logic Pro builds, languages and macOS configurations.\n\n" + body + "\n")
+            "Not verified: other Logic Pro builds, languages and macOS configurations.\n"
+            + (f"Named below but not covered by the automatic release check: {uncovered}.\n" if uncovered else "")
+            + "\n" + body + "\n")
 
 
 def attach_projections(summary, binary, results, *, save=False):
