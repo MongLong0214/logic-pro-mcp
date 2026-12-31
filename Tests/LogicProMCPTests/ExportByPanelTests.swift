@@ -786,7 +786,8 @@ struct ExportByPanelTests {
             let outcome = ProjectBounce.perform(request, logic: CycleBox().attach(model.logic))
             #expect(outcome.state == .verified && model.rangeSteps == 0)
             let shown = try #require(outcome.settings)
-            #expect(shown.start == "2 1 1 1" && !shown.wholeProject)
+            let whole = try #require(shown.wholeProject)
+            #expect(shown.start == "2 1 1 1" && !whole)
         }
     }
 
