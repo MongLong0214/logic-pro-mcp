@@ -15,7 +15,7 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import language_pairs  # noqa: E402
-from probe_305 import audio_source, require  # noqa: E402
+from probe_305 import audio_source, foreground_tracks, require  # noqa: E402
 from recipe_runner import Live  # noqa: E402
 import struct  # noqa: E402
 
@@ -94,6 +94,10 @@ def main():
             require(it.ax.perform(get(window, "AXCloseButton"), "AXPress") == 0, "editor close failed")
         require(within(10, lambda: not others()), "a second window stays open")
 
+        # With the editor closed no window need be the main one; the product then finds no track headers.
+        main = get(it.app(), "AXMainWindow")
+        print("SEEN main window", main == arrange, get(main, "AXTitle") if main else None, flush=True)
+        foreground_tracks(it, arrange)
         reply, failed = it.call("tracks.select", dict(index=row))
         require(not failed, f"select {str(reply)[:240]}")
         region, = [e for e, _ in it.ax.walk(arrange, 16) if get(e, "AXRole") == "AXLayoutItem" and get(e, "AXDescription") == REGION]
