@@ -32,7 +32,7 @@ def session(build, work=None):
     folder = private_dir(private_dir(private_dir(build / 'Host') / 'arrangement') / str(time.time_ns())); before = u._work
     try:
         if work:u._work = work
-        end = time.monotonic() + 240        # another lane's unit tests make the claim fail before anything is touched: wait for them
+        end = time.monotonic() + 1500       # another lane's unit tests make the claim fail before anything is touched: wait for them
         while True:
             try:u.one_session(build, 'arrangement', folder.name); break
             except Refuse as e:
