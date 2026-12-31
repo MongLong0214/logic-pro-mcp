@@ -805,7 +805,9 @@ enum AXValueExtractors {
             ).lowercased()
             let matched = labels?.containsAny(in: desc) ?? desc.contains(prefix.lowercased())
             if matched {
-                let value: AnyObject? = AXHelpers.getAttribute(control, kAXValueAttribute as String, runtime: runtime)
+                guard case .success(let value) = AXHelpers.getAttributeResult(
+                    control, kAXValueAttribute as String, runtime: runtime) as Result<AnyObject?, AXHelpers.AXStatusError>
+                else { return nil }
                 // LB-199. A mute that comes from a muted stack or from another track's solo blinks between -1 and 0.
                 // The track's own mute stands at 1, so both phases say that it is off.
                 if prefix != UIFlow.monitor.canonical, (value as? NSNumber)?.doubleValue == -1 { return false }
