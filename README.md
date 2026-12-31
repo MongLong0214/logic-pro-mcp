@@ -4,7 +4,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
 
 <p align="center">
   <a href="https://claude.com/contact-sales/claude-for-oss"><img src="https://img.shields.io/badge/Claude_for_Open_Source-Selected-D97757.svg?style=flat-square&logo=anthropic&logoColor=white" alt="Claude for Open Source — Selected" /></a>
-  <img src="https://img.shields.io/badge/published_stable-v3.23.2-blue.svg?style=flat-square" />
+  <img src="https://img.shields.io/badge/published_stable-v3.24.0-blue.svg?style=flat-square" />
 </p>
 
 <p align="center">
@@ -12,7 +12,7 @@ A local [Model Context Protocol](https://modelcontextprotocol.io) server that le
   <br /><sub>A real Claude Code session, live on Logic Pro 13.0 with v3.19.0, at 1.0x. Click for the <a href="docs/media/logic-pro-mcp-demo.mp4">2 min film with sound</a>.</sub>
 </p>
 
-[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.23.2](#what-changed-in-3232) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
+[Install](#install) · [Register a client](#register-with-an-mcp-client) · [Permissions](#permissions) · [Tools](#tools-and-operations) · [Safety model](#safety-model) · [What changed in 3.24.0](#what-changed-in-3240) · [Demo](docs/media/logic-pro-mcp-demo.mp4)
 
 > ### 🏆 Selected for Anthropic's [Claude for Open Source](https://claude.com/contact-sales/claude-for-oss) program
 > Logic Pro MCP has been **officially selected for Anthropic's Claude for Open Source program** — recognition from the makers of Claude that this project is open-source work worth supporting. This server is built with Claude, for Claude-powered agents — and is now officially supported by the program.
@@ -23,8 +23,8 @@ Found a bug? [Open an issue](https://github.com/MongLong0214/logic-pro-mcp/issue
 
 | Item | Value |
 |------|-------|
-| Server version | 3.24.0 (`ServerConfig.serverVersion`), not yet published |
-| Release state | **Current published stable**: [`v3.23.2`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.23.2) (Homebrew, MCP registry, GitHub) |
+| Server version | 3.24.0 (`ServerConfig.serverVersion`) |
+| Release state | **Current published stable**: [`v3.24.0`](https://github.com/MongLong0214/logic-pro-mcp/releases/tag/v3.24.0) (Homebrew, MCP registry, GitHub) |
 | Logic Pro | Desktop Logic Pro (`com.apple.logic10`). The current version is declared once, in `AXLocalePolicy.currentLogicVersion`, and `LogicProSupport.latestValidatedLogicVersion` is derived from it (Logic 13.0 build 7801 is what `docs/canon/MANIFEST.json` pins today); the supported floor is 12.0.1 (`minimumSupportedLogicVersion`), best effort. Logic Pro Creator Studio (`com.apple.mobilelogic`) is supported; not yet qualified on a Creator Studio host (verification pending). We have no Creator Studio here: [help us test it](https://github.com/MongLong0214/logic-pro-mcp/issues/2048) |
 | macOS | 14 or later (`Package.swift`: `.macOS(.v14)`) |
 | Architecture | Release package is universal (`arm64` and `x86_64`, `LogicProMCP-macOS-universal.tar.gz`) |
@@ -33,7 +33,7 @@ Found a bug? [Open an issue](https://github.com/MongLong0214/logic-pro-mcp/issue
 | Read resources | 19 static resources: health, transport, Tempo List, tracks, mixer, markers, project info/audit/cleanup plan, MIDI ports, MCU state, library inventory, stock plugins and instruments, Session Players, workflow skills |
 | Resource templates | 12 templates: operation catalog, per-track, region, mixer strip, plug-in and instrument lookup/search, Session Player, session plan, workflow lookup/search |
 
-`v3.23.2` is the current published stable on Homebrew, the MCP registry and GitHub. The source is at 3.24.0, which is not published yet. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.23.2 installer line is also in [docs/SETUP.md](docs/SETUP.md).
+`v3.24.0` is the current published stable on Homebrew, the MCP registry and GitHub. The Formula and `server.json` name it, and the installer URLs below pin it. The 3.24.0 installer line is also in [docs/SETUP.md](docs/SETUP.md).
 
 ## Install
 
@@ -49,14 +49,14 @@ The Formula pins the release tarball URL and its SHA256. Upgrade with `brew upda
 
 ### MCP registry
 
-`server.json` publishes this server's metadata as `io.github.MongLong0214/logic-pro-mcp`. The record names the published registry release (`v3.23.2`), the same release the Formula names. The record is metadata-only: it points at the Homebrew install above and the GitHub release, and does not install anything itself.
+`server.json` publishes this server's metadata as `io.github.MongLong0214/logic-pro-mcp`. The record names the published registry release (`v3.24.0`), the same release the Formula names. The record is metadata-only: it points at the Homebrew install above and the GitHub release, and does not install anything itself.
 
 ### Pinned shell installer
 
 The installer is fail-closed: it refuses to run without an explicit `LOGIC_PRO_MCP_SHA256` archive pin. It verifies the downloaded `LogicProMCP-macOS-universal.tar.gz` archive before extraction. Copy the pin from the LogicProMCP-macOS-universal.tar.gz SHA256SUMS entry of the release:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.23.2/Scripts/install.sh -o install.sh
+curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.24.0/Scripts/install.sh -o install.sh
 # inspect install.sh, then:
 LOGIC_PRO_MCP_SHA256=<paste the SHA256SUMS entry for the universal archive> bash install.sh
 ```
@@ -65,7 +65,7 @@ To accept fetching the checksum from the same release as the archive, opt in exp
 
 ```bash
 LOGIC_PRO_MCP_ALLOW_SAME_ORIGIN=1 \
-bash <(curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.23.2/Scripts/install.sh)
+bash <(curl -fsSL https://raw.githubusercontent.com/MongLong0214/logic-pro-mcp/v3.24.0/Scripts/install.sh)
 ```
 
 By default the installer also registers the server with Claude Code and fails if the `claude` CLI is missing; set `LOGIC_PRO_MCP_REGISTER_CLAUDE=0` to skip that. See [SECURITY.md](SECURITY.md#installer-trust-model) for the trust tiers.
@@ -271,19 +271,146 @@ The package exposes the `LogicProMCP` target as the library product `LogicProMCP
 .product(name: "LogicProMCPKit", package: "logic-pro-mcp")
 ```
 
-<!-- release-notes:begin 3.23.2 -->
-## What changed in 3.23.2
+<!-- release-notes:begin 3.24.0 -->
+## What changed in 3.24.0
 
-Compared with v3.23.1. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
+Compared with v3.23.2. The full per-change list, with every stated limit, is in [CHANGELOG.md](CHANGELOG.md).
 
-Verified on: Logic Pro 13.0.1 (7801.111.1), macOS 26.3 (25D125), release qualification of the tagged build on one Mac. Not verified: Logic Pro 13.0 and earlier with this version; the ten interface languages on 13.0.1, whose last full run is that of 3.23.0 on 13.0; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27.
+Verified on: Logic Pro 13.0.1 (7801.111.1), macOS 26.3 (25D125), release qualification of the tagged build on one Mac. Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator Studio; other macOS versions, including macOS 27.
 
-- Selecting and editing tracks works on Logic Pro 13.0.1.
-- On Logic Pro 13 and later, `select` goes through the Mixer with or without a control surface, and answers `success: true` only after reading that exactly the requested track is selected.
-- `mute`, `solo`, `arm` and `rename` compare every other visible track before and after the edit.
-- `arm` refuses when another audio track is armed on the same input, because Logic would switch that one off.
-- `select` works right after a project was opened, before anything has keyboard focus.
-- The Controls item in the View menu of a plug-in window is found in Traditional Chinese on 13.0.1, where Logic renamed it.
+### Tracks and sessions
+
+- `system health` no longer reports an open document while Logic is not running.
+- `mute`, `solo` and `arm` work right after a project was opened on Logic 13.
+- `arm` works without `setup_arm_key`: it posts the key that Logic has assigned to the command (Control-R as shipped, or your own), and none when there is none.
+- `set_color_verified` colours the track also while regions are selected.
+- `select` waits longer for a Logic that shows the new selection late, instead of answering that the track is not selected (#1967).
+- `setup_arm_key` works on Logic 13 whichever track was selected before, and leaves a key that is already assigned as it is.
+- `transport toggle_autopunch` finds the button in the control bar of Logic Pro 13.0.1.
+- Mixer All view keeps the track-to-strip matches it can prove, including tracks with the same name, instead of dropping them when some labels are ambiguous.
+- An input, send or output menu that is interrupted is closed again.
+- `organize_plan` keeps the names of tracks it could not classify.
+- `organize_plan` accepts a named `color` in a `target_ref` override (#970).
+- With an open project and `steps: ["name"]`, `organize_plan` makes a repair plan for 2 to 128 name changes.
+- `apply_session_repair` can create a new Aux return when you approve it by name, then checks routing and the receiving strip.
+- `instrument_component` reports a plug-in’s manufacturer and component codes when Logic gives them.
+- Track-stack creation and folder flattening no longer fail when Logic redraws headers while the Mixer is open.
+- Approved session repairs with many tracks finish on Logic Pro 13.0.1: colors, names, order and stacks are each checked against the rows that were approved, also when Logic redraws the track list in between.
+- The saved color check says which part of the project differs instead of only refusing, and no longer counts a session number that Logic changes on every open (#970, #1688).
+
+### Mixer, routing and plug-ins
+
+- `set_param_verified` writes `dry`, `wet`, `predelay`, `decay_time`, `size`, `density` and `distance` of ChromaVerb, and `dry`, `wet`, `feedback`, `low_cut`, `high_cut`, `flutter_rate` and `flutter_intensity` of Tape Delay, in whole steps of Logic's own slider.
+- Sends to bus 10 and above are read.
+- `set_send_level_verified` no longer leaves a Send at -∞ when it is raised from a low level, for example from -35 to -12 dB.
+- `set_send_level_verified` works on a strip with several Sends, and `logic://mixer` gives the level of each of them.
+- `set_send_mode_verified` and `set_send_output_verified` (another destination, or `no_send` to remove it) work on one of several Sends of a strip.
+- `set_send_output_verified` confirms a Send that is moved to or from a bus which another Send of the strip uses at the same level.
+- A Send change on the selected track no longer answers State B, with the hint that the retired source did not renew, after the change was made.
+- After a click on a strip that Logic then draws again, `inspect_session` and Mixer commands find the strips again.
+- A Send in the bottom slot, below empty ones, is read at its own slot, so its level and mode can be changed.
+- Known limit: `ensure_aux_bus_verified` refuses a new Aux with `routing_dependency_unknown`, before it writes, when the session has more strips than the Mixer window shows at once.
+- Known limit: the first Send change right after a project was opened can be right and still be answered State B.
+- Send, input and output changes with many tracks no longer answer that the Mixer could not be put back when macOS shows scroll bars only while scrolling.
+- `insert_plugin` accepts every stock effect under the short name its slot shows, such as `Loudness` for Loudness Meter.
+- `remove_plugin` confirms the removal of the last plug-in on a strip that shows no empty slot below it.
+- `apply_parameters_verified` and `undo_parameters_verified` report a changed track selection in `observed_track_selection`.
+- `set_input_bus_verified` no longer answers State B when one reading fails while Logic draws the strips again after the change (#291).
+- A Send that was removed and created again is read.
+- A parameter write no longer refuses now and then with `window_identity_unresolved` because one read failed while Logic redrew the plug-in window.
+- Send, input, output and side-chain changes check that the receiving strip is still the one you named.
+- A duplicate plug-in’s editor is opened again if Logic consumed the first press without opening a window.
+- `set_eq_band_verified` and `get_channel_eq_state_verified` work while another application is in front.
+- `set_eq_band_verified` reports a changed track selection in `observed_track_selection`, as `set_param_verified` already does (#1906).
+- Reading the Mixer’s view modes no longer brings Logic to the front when the Mixer is narrow (#1906).
+- Send, input, output and side-chain commands work when keyboard focus is in the Inspector or in the empty Tracks area (#291).
+- `set_output_verified` works with a physical output such as `Output 3-4` on Logic Pro 13.0.1.
+- Cancelling an approved session repair undoes its output or send change also in large projects, where the Mixer and the track list are in a different order (#291).
+- `set_side_chain_verified` reads its source from the checked menu entry.
+- Inserting or removing a plug-in is confirmed also in a large project that was just opened, while strips outside the visible Mixer have not been drawn yet.
+- A command is no longer refused as “Logic is not in front” when macOS gives no answer about the running application for a moment (#1688).
+- `inspect_session` with `scope: "selection"` finds the strip of the selected track also when keyboard focus is on the Mixer, and when Logic draws a strip at the edge of the view during the reading (#291).
+- Creating a track stack is faster in large projects: with 30 tracks the server read the track list for about 30 seconds while the dialog was open (#1688).
+- `insert_verified` can add a plug-in when every insert row of the strip is in use.
+- `set_param_verified` and `apply_parameters_verified` need the whole measured page for Compressor or Channel EQ.
+- `apply_parameters_verified` takes the audio command’s `changes` and `recommendation` objects.
+- Cancelling a verified parameter change or its undo now stops it.
+- Mackie Control: `set_param_verified` with `"unit":"mcu_raw_ax_value"` writes one Channel EQ band (`param: "peak_1_gain"`) one slider step at a time.
+- Mackie Control writes confirm the strip first instead of trusting bank zero.
+- Native Instruments Raum 1.3.7 only (AU 66311, one build): `get_host_parameter_manifest` with `expected_build_fingerprint` reads the Mix value.
+
+### MIDI, regions and chords
+
+- `export_track_midi`, `read_track_notes` and other commands that export MIDI save in the folder the panel stands in, under a name of their own, and move the file from there.
+- Read the notes of one selected MIDI region from the Event List with `logic_midi read_selected_region_events` in a saved, clean 4/4 project.
+- `record_sequence` and other commands that open a menu look for its entry again for up to a second when Logic does not show it at once, before anything is pressed (#302).
+- Undo of a note edit works on Logic Pro 13.0.1 and leaves the note selection as it was (#303).
+- `quantize` works in Korean and Japanese.
+- `read_selected_region_events`, `read_region_events` and `transform_region` recognise the notes of the Event List in all ten languages of Logic.
+- These three commands look again for up to a second when Logic is still laying the window out, for example right after a zoom.
+- `logic_edit quantize` works while the Event List is open, and a menu that opens late is closed again instead of staying open in front of Logic.
+- `logic_midi read_region_events` compares a region with a `record_sequence` result (`sequence_ref`) and returns `sequence_comparison`.
+- Chord replacement stops when Logic’s position units cannot be read.
+- `logic_edit split` can split one selected MIDI region at the playhead without the keyboard.
+- `create_marker` with a name confirms the marker.
+
+### Automation and tempo
+
+- `set_tempo` works in a French Logic, whose Tempo List writes `120,0000` and puts a nonbreaking space in the names of its digit sliders.
+- `logic_project set_tempo_event` changes one existing Tempo List event to a new BPM, decimals included.
+- Tempo List is found even when the Tracks window also shows the Event List.
+- A verified batch of `automation_change`, `automation_delete` and `automation_trim` returns `inverse_edits` in reverse order.
+
+### Projects, export and bounce
+
+- The server answers a client that sends `initialize` again on the same connection, as some remote tunnels do, instead of refusing it with “Server is already initialized”.
+- `save_as` finds the project when Logic saves it into a folder of its own, as `<name>/<name>.logicx`.
+- `doctor` says that LogicProMCP is not registered when the Claude Desktop config has no `mcpServers` section, instead of saying that the config could not be read.
+- A command stops with `ax_unresponsive` when Logic leaves two requests in a row unanswered, before anything is written.
+- The permission report names the Codex desktop app (`com.openai.codex`, installed as `ChatGPT.app`) instead of `another application`, and `--check-permissions` no longer says that Logic Pro is not running when macOS only gave no answer about it.
+- With a subscription on `logic://project/info`, `close` and `save` without a path keep acting on the project you last opened or read.
+- If the Go to Folder step of an export fails, the server does not retry it, and Return is not sent to another window (#2001).
+- Cancelling `logic_project bounce` before it reaches Save now stops it, closes the Bounce window and writes no file.
+- `set_output_verified` returns its inverse also when Logic drew the channel strip again after the change (#291).
+- An inverse of a routing change can be used after an inspection made Logic draw the strips again; it is refused when the order of the strips changed (#291).
+- `ensure_aux_bus_verified` and the other commands on a Mixer menu close the menu with Escape when it stays open after being cancelled, as on macOS 27.2.1 with Creator Studio; before, the preview of a new Aux stopped there.
+- `ensure_aux_bus_verified` finds the Aux that Logic made when it stands outside the visible part of the Mixer.
+- `set_instrument` works on Logic Pro 13.0.1 when the Browser shows All or is sorted by relevance, the default.
+- `get_parameters_verified` reads every page also when all insert slots Logic has reported are in use (#955).
+- Reading routing menus is faster: a press that opens a menu no longer waits for Logic's late answer (#291).
+- Mackie Control: one step of `mcu_raw_ax_value` is one step of the slider again, and the answer says when Logic scrolled the Mixer (#862).
+- MIDI notes of a selected region are complete on Logic Pro 13.0.1 (#302).
+- `set_color_verified` opens the Color window on Logic Pro 13.0.1, which has it under View only (#970).
+- Writes are refused while Logic’s Go To Position window is open on Logic 13.
+- `goto_position` moves the playhead while another application is in front, one checked step at a time, and Logic stays behind (#1906).
+
+### Plug-ins, Flex Pitch and offline editing
+
+- `offline_read` reports `flex_analysis_status` for each audio region, with `flex_partial_reason` for `absent` and `partial`.
+- Saved Flex edits work with the project closed.
+- Flex Pitch shift verification: open the saved project in Logic with the region selected and Flex Pitch visible, read it with `offline_read` and use the returned `note_ref` in an `offline_edit` copy.
+- `dominant_peak` can return an `isolatedTone` reading with the pitch before and after and `deltaSemitones`.
+- Offline WAV import recovers from a partial first read, and sequential Flex edits keep working.
+- Offline projects: plug-in automation on unnamed sequences, mixer flags and names of summing-stack returns are written correctly.
+- A third send, send-slot numbers and Aux returns for unused buses are written correctly in offline projects (#1906).
+
+### Audio analysis
+
+- `logic_audio analyze_file` measures loudness: a new `loudness` object gives integrated LUFS, loudness range and true peak per ITU-R BS.1770-4 / EBU R128.
+- An audio file with a NaN or infinite sample no longer reports -120 dBFS.
+
+### Documentation
+
+- Logic 13 Korean and English interface flows are generated from one shared definition and listed in `docs/ui-flows.json` (#1921).
+- The README counts 164 registered operations.
+
+### For contributors
+
+- Old tickets, requirement documents and design records are gone from `docs/`.
+- Qualification checks are stricter.
+- Release verification rejects unsigned qualification evidence from 3.24 on (#816).
+- New live probes cover #1999, #2000, #2001, #1588, #1723, #884, #1906, #302, #305, #1921 and the song-rebuild scripts.
+- Raum and menu-cancel test controls are left out of release builds.
 <!-- release-notes:end -->
 
 ## Known limitations
