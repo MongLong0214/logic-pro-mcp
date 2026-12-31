@@ -155,7 +155,7 @@ def pending_audio(it, project, target, started, phase):
             observed_identity=[info.st_dev, info.st_ino], size=info.st_size)
     require(audio.is_absolute() and audio.name == token + ".wav" and stat.S_ISREG(info.st_mode)
             and info.st_nlink == 1 and [info.st_dev, info.st_ino] == identity
-            and started <= info.st_mtime_ns and 0 < info.st_size <= 8_000_000,
+            and started <= info.st_mtime_ns and 0 < info.st_size <= 80_000_000,
             f"unbound Logic output {name}")
     handles = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fa", "--", name],
                              text=True, capture_output=True, timeout=4)
@@ -274,9 +274,8 @@ def note_bytes(project, index):
 
 def pcm(path):
     with wave.open(str(path), "rb") as wav:
-        require((wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 3)
-                and wav.getnframes() <= 2880000, "need 48 kHz stereo 24-bit PCM")
-        return wav.readframes(wav.getnframes())
+        require((wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 3), "need 48 kHz stereo 24-bit PCM")
+        return wav.readframes(192000)  # bars 1 and 2 of 128; the notes are in bar 2, an instrument plays bar 3
 
 
 def split_point(region_tick, note_tick, lo, hi):

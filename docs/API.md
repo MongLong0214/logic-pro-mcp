@@ -591,6 +591,8 @@ A bounce is written into the destination as `lpmcp-bounce-<id>`, with a `.json` 
 | No file later than that, and Logic is idle | exports |
 | Anything else: a short or growing file, other settings, unsaved changes, a project saved since, no record | State B with the reason and `unfinished`, what to remove to export again; nothing is started, renamed or replaced |
 
+`range: "project"` (the default of `bounce`) is the whole project from its start to its end marker, 128 bars in a new project, also where nothing plays. Logic itself would take the selected regions or the selected Flex note; the call sets Start and End in the Bounce window to the project's limits and leaves the selection as it is. If that can't be shown, it refuses before the bounce with `range_not_project`. `range: "cycle"` is the cycle range, whatever is selected. An export without a `range` takes what Logic shows. `settings` names the bounced range in `start`, `end`, `playing_time_seconds` and `whole_project`.
+
 A `range` can switch Logic's Cycle. It is put back once Logic is idle. While it is not, the answer has `cycle_restored: false` and `cycle_before` (`on` or `off`), and the next call for the same file puts it back; until then a small `.json` record can stay beside it.
 
 A stem export itself makes Logic mark the project as changed. Finished stems are therefore taken also while the project shows unsaved changes, and hold the project as it was at the export; a save in between still ends in State B.
