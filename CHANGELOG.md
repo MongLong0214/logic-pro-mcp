@@ -146,7 +146,7 @@ Not verified: Logic Pro 12.x and earlier; control of Logic Pro in Apple Creator 
 ### For contributors
 
 - Old tickets, requirement documents and design records are gone from `docs/`. The [roadmap](docs/roadmap/README.md) says what comes next and in which order; the body of each issue says how it is built and accepted.
-- Qualification checks are stricter. Each claimed operation needs its own positive result, a verified write and restore, and the same binary and fixture in all ten languages (#1586, #284, #816).
+- Qualification checks are stricter. Each claimed operation needs its own positive result, a verified write and restore, and the same binary and fixture in all ten languages (#1586, #284, #816). The release notes name the changed commands that this check does not cover yet.
 - Release verification rejects unsigned qualification evidence from 3.24 on (#816).
 - New live probes cover #1999, #2000, #2001, #1588, #1723, #884, #1906, #302, #305, #1921 and the song-rebuild scripts. They are not part of the server.
 - Raum and menu-cancel test controls are left out of release builds.
