@@ -351,8 +351,10 @@ enum TempoMapAX {
     /// Shows the Tempo List of the main window when it is not shown already. Refuses a project with more tempo events:
     /// there the control bar takes a tempo that the map does not (Logic 13.0, 2026-12-23).
     static func openOnlyEvent(runtime: AXLogicProElements.Runtime = .production) throws -> OpenedList {
+        var listIsOpen = false
         func only() throws -> (segments: [AXUIElement], tempo: Double)? {
             guard let window = try findTempoListWindow(runtime: runtime) else { return nil }
+            listIsOpen = true
             let pass = try inventoryPass(in: window, endingAt: 0, runtime: runtime.ax)
             let count = pass.snapshot.events.count
             guard count < 2 else { throw WriteFailure.eventIndexOutOfRange(index: 0, count: count) }
@@ -387,16 +389,17 @@ enum TempoMapAX {
             }
         }
         if try answer() { return opened({}) }
-        if rowsWereReplaced(failure) {
-            // The list is open, only its rows changed under the reading. Another view would add a second list.
+        if listIsOpen {
+            // It was found and one reading of it failed. Showing the tab as well would make two lists, and with
+            // two none is read (v3.24.0 refused with candidates=2, S51-langs-ja2074).
             var again: Result<Bool, Error> = .success(false)
             _ = ReadbackPoll.until(bound: 1_000_000, step: 20_000, confirm: false) {
                 again = Result { try answer() }
-                guard case .success(false) = again else { return true }
-                return !rowsWereReplaced(failure)
+                if case .success(false) = again { return false }
+                return true
             }
-            if try again.get() { return opened({}) }
-            if rowsWereReplaced(failure) { throw neverStayed(failure) }
+            guard try again.get() else { throw neverStayed(failure) }
+            return opened({})
         }
 
         guard let restore = AXLogicProElements.showTempoTab(runtime: runtime) else {

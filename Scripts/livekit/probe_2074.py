@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The open Tempo List while a second program reads it (#2074, LB-240). Run without documents, in any language.
 
-Project Settings is opened once and closed: from then on Logic replaces the rows of the list for a second reader.
+The tempo mode is set once in Project Settings: from then on Logic replaces the rows of the open list whenever its
+windows are walked through, by the server itself or by another program.
 A second process reads the list with a pause of 100, 20 and 0 ms between its turns; beside it the server sets the
 tempo, reads the tempo map and edits the event, --times each. `--control` is the server that has to fail.
 """
@@ -40,7 +41,7 @@ def reader(pause):
                           ms=round((time.monotonic() - start) * 1000 / max(turns, 1), 1))))
 
 
-def session(binary, out, times, tally):
+def session(binary, setter, out, times, tally):
     from probe_304 import read, owned, require
     from recipe_runner import FIXTURE, Live, wait_for
     out.mkdir(parents=True)
@@ -56,14 +57,26 @@ def session(binary, out, times, tally):
         it.note(locale=it.locale(), binary=str(binary))
         windows = lambda: list(it.get(it.app(), "AXWindows") or [])
         old = windows()
-        it.press_menu(["fileMenuBar", "projectSettingsMenuItem", "smartTempoSettingsMenuItem"])
-        settings, = wait_for(lambda: [w for w in windows() if w not in old], bool, 6)
-        time.sleep(1)
-        it.ax.perform(it.get(settings, "AXCloseButton"), "AXPress")
-        require(settings not in wait_for(windows, lambda ws: settings not in ws, 4), "Project Settings did not close")
-        old = windows()
         it.press_menu(["editMenuBar", "tempoMenuItem", "showTempoListMenuItem"])
         window, = wait_for(lambda: [w for w in windows() if w not in old and owned(it, w)], bool, 6)
+        # After the tempo mode was set in Project Settings, a walk through Logic's windows replaces the rows of the
+        # open list (S11-langs-cause2074). v3.24.0 can't set the mode, so the server under test does it for all.
+        it.binary = str(setter)
+        it.start()
+        reply, _ = it.call("project.tempo_mode", {"mode": "adapt", "confirmed": True})
+        require(reply.get("state") == "A", reply)
+        it.server.stdin.close()
+        it.server.wait(15)
+        table = next(e for e, _ in it.ax.walk(window, 12) if it.get(e, "AXRole") == "AXTable")
+        dead = 0
+        for _ in range(10):
+            row = it.get(table, "AXRows")[0]
+            for w in windows():
+                for e, _ in it.ax.walk(w, 12):
+                    it.get(e, "AXRole")
+            dead += not it.ax.children(row)
+        print(out.name, f"rows dead after a walk through the windows {dead}/10", flush=True)
+        it.binary = str(binary)
         it.start()
 
         def tempo_map():
@@ -77,18 +90,17 @@ def session(binary, out, times, tally):
             # Its own reading breaks as well while the reader runs, so it is taken after it has ended.
             return [e["tempo"] for e in read(it, window)]
 
-        reply, _ = it.call("transport.set_tempo", {"tempo": 110})
-        require(listed() == [110], ("start", listed(), reply))
+        require(listed() == [120], ("start", listed()))
         for pause in (None, *PAUSES):
             beside = pause is not None and subprocess.Popen(
                 [sys.executable, "-B", str(HERE / "probe_2074.py"), "--reader", str(pause)],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
             time.sleep(1.5 if beside else 0)
             rows = {"set_tempo": [], "tempo_map": [], "set_tempo_event": []}
-            expected = 110
+            expected = 120
             try:
                 for i in range(times):
-                    goal = 111 if i % 2 == 0 else 110
+                    goal = 121 if i % 2 == 0 else 120
                     start = time.monotonic()
                     reply, refused = it.call("transport.set_tempo", {"tempo": goal})
                     good = not refused and reply.get("state") == "A" and reply.get("observed") == goal
@@ -105,7 +117,7 @@ def session(binary, out, times, tally):
                     if body is None:
                         rows["set_tempo_event"].append((False, 0, {"hint": "no tempo map to start from"}))
                         continue
-                    goal = 111 if expected == 110 else 110
+                    goal = 121 if expected == 120 else 120
                     params = dict({k: body[k] for k in ("generation", "path", "events")},
                                   position=body["events"][0]["position"], bpm=goal, confirmed=True)
                     start = time.monotonic()
@@ -124,8 +136,8 @@ def session(binary, out, times, tally):
                 tally[name] = len(done) - len(wrong), len(done), wrong
                 print(out.name, name, f"{len(done) - len(wrong)}/{len(done)}", "slowest",
                       round(max(s for _, s, _ in done), 2), "s", "reader", told, "list", final, wrong[:2], flush=True)
-            if final != [110]:
-                it.call("transport.set_tempo", {"tempo": 110})
+            if final != [120]:
+                it.call("transport.set_tempo", {"tempo": 120})
             require(final == [expected], ("the list and the answers differ", final, expected))
     finally:
         if it.server:
@@ -151,7 +163,7 @@ def main():
             continue
         tally = {}
         try:
-            session(binary, args.out.resolve() / name, args.times, tally)
+            session(binary, args.binary, args.out.resolve() / name, args.times, tally)
         except Exception as error:
             print(name, "stopped", repr(error), flush=True)
             if name != "before":

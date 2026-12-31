@@ -2617,6 +2617,13 @@ private extension TempoListFixture {
         }
     }
 
+    /// Any failed reading of the open list is repeated on that list, not only one that lost its rows.
+    @Test func anOpenListStillBeingBuiltIsReadAgain() throws {
+        let fixture = TempoListFixture(tempo: 110, axRowsReadFailures: [AXError.cannotComplete.rawValue, AXError.failure.rawValue],
+                                       digitMode: true)
+        #expect(try TempoMapAX.openOnlyEvent(runtime: fixture.runtime()).tempo() == 110)
+    }
+
     @Test func aListWithoutAnyWayToItsCellsIsRefusedByName() throws {
         let fixture = TempoListFixture(tempo: 110, digitMode: true)
         let runtime = fixture.runtime(.neverGivesCells, cells: false)
