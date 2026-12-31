@@ -1377,7 +1377,7 @@ class Recipes(unittest.TestCase):
         with patch.object(R, "select_rows", side_effect=AssertionError("probe must stay fixed after promotion")):
             batches = probe_1697.batches()
         self.assertCountEqual([op for batch in batches for op in batch], [R.row_key(r) for r in table])
-        self.assertEqual(set(probe_1697.outstanding()), {"edit.region_tempo","transport.set_cycle_range","system.setup_arm_key",
+        self.assertEqual(set(probe_1697.outstanding()), {"edit.region_tempo","system.doctor","transport.set_cycle_range","system.setup_arm_key",
                                                      "system.setup_control_surface","system.setup_midi_key_commands"})
         for batch in batches:
             self.assertEqual(batch, [R.row_key(r) for r in R.select_rows(table, ",".join(batch), False)])
