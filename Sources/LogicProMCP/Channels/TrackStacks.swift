@@ -1443,7 +1443,8 @@ enum TrackStackEngine {
             return stateC(.trackSelectionFailed, reason: "selection_not_exact",
                           hint: "The selected headers changed.", action: action, written: true, residual: residualRows(surface))
         }
-        guard surface.stopped(), surface.pressCreateTrackStack(), surface.wait(3, until: surface.sheetIsOpen) else {
+        // On a busy Mac the sheet has come after 3 s. Given up too early it stayed open behind the answer and blocked Logic (2026-12-31).
+        guard surface.stopped(), surface.pressCreateTrackStack(), surface.wait(15, until: surface.sheetIsOpen) else {
             restoreSelection()
             return stateC(.dialogNotFound, reason: "create_sheet_not_shown",
                           hint: "Track > Create Track Stack… did not open its sheet; nothing was created.",
@@ -1459,7 +1460,7 @@ enum TrackStackEngine {
                               + (closed ? " The sheet closed." : " The remaining panel was left open."),
                           action: action, written: true, residual: residualRows(surface))
         }
-        guard surface.wait(3, until: { !surface.sheetIsOpen() }) else {
+        guard surface.wait(15, until: { !surface.sheetIsOpen() }) else {
             _ = surface.pressSheetCancel()
             let closed = surface.wait(2) { !surface.sheetIsOpen() }
             if closed { restoreSelection() }
