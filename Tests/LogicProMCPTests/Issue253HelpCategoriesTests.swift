@@ -85,8 +85,9 @@ import Testing
     )
     let text = sharedToolText(result)
 
-    #expect(text.contains("bounce            -> {} — Unsupported standalone route; returns terminal State C before UI"))
-    #expect(text.contains("export_run        -> { projects, output_root, artifacts?, confirmed: true }"))
+    #expect(text.contains("  bounce -> { output_dir, filename, file_type, bit_depth, sample_rate, "))
+    #expect(!text.contains("Unsupported standalone route"))
+    #expect(text.contains("  open -> { path: String, confirmed: true }"))
     #expect(!text.contains("Open bounce dialog after audit preflight"))
     #expect(!text.contains("export blockers return export_readiness_blocked"))
 }
