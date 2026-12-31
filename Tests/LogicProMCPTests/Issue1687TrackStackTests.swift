@@ -299,6 +299,64 @@ import Testing
         #expect(logic.log.isEmpty && logic.selected.isEmpty)
     }
 
+    private func wideMixer(_ middle: AXLogicProElements.InputSlotReading) -> [AuxBus.Strip] {
+        (0..<62).map { i in
+            AuxBus.Strip(name: "Strip \(i)", input: (15..<47).contains(i) ? middle : .source("Input 1"),
+                         output: .destination("Stereo Output"), sends: [])
+        }
+    }
+
+    @Test func middleSummingMembersNeedOnlyTheirCommonOutput() {
+        let before = wideMixer(.unreadable)
+        let names = ["Strip 30", "Strip 31"]
+        #expect(before[30].unknown == ["input"])
+        #expect(AccessibilityChannel.commonStackOutput(names: names, routes: before) != nil)
+        var after = before
+        for i in 30...31 { after[i].output = .destination("Bus 7") }
+        after.insert(.init(name: "Sum", input: .source("Bus 7"), output: before[30].output, sends: []), at: 30)
+        #expect(AccessibilityChannel.stackReceiver(before: before, after: after, bus: 7, name: "Sum", sources: names) == 30)
+        after[1].output = .destination("Bus 8")
+        #expect(AccessibilityChannel.stackReceiver(before: before, after: after, bus: 7, name: "Sum", sources: names) == nil)
+        var body: [String: Any] = [:]
+        AuxBus.reportUnverified(AuxBus.unverified(before), into: &body)
+        #expect(body["unverified_strip_count"] as? Int == 32)
+        #expect(body["unverified_strips"] as? [String] == (15..<25).map { "Strip \($0)" })
+    }
+
+    @Test func missingOrDifferentMemberOutputStopsBeforeSelection() {
+        var routes = wideMixer(.unreadable)
+        let names = ["Strip 30", "Strip 31"]
+        routes[30].output = .unreadable
+        #expect(AccessibilityChannel.commonStackOutput(names: names, routes: routes) == nil)
+        routes[30].output = .destination("Bus 8")
+        #expect(AccessibilityChannel.commonStackOutput(names: names, routes: routes) == nil)
+        let logic = FakeLogic(["A", "B"])
+        logic.missingOutput = true
+        #expect(!TrackStackEngine.create(logic, kind: .summing, indices: [0, 1]).isSuccess)
+        #expect(logic.log.isEmpty && logic.selected.isEmpty)
+    }
+
+    @Test func wideAllocationNeedsEveryPossibleInput() {
+        var routes = wideMixer(.noSlot)
+        for i in 15..<47 { routes[i].output = .unreadable }
+        #expect(AuxBus.allocationReadable(routes, source: 0))
+        #expect(AuxBus.free(in: routes, offered: [(7, "Bus 7")]) == 7)
+        var after = routes
+        after[0].output = .destination("Bus 7")
+        after.append(.init(name: "Aux", input: .source("Bus 7"), output: .destination("Stereo Output"), sends: []))
+        #expect(AuxBus.landed(before: routes, now: after, source: 0, via: .output, bus: 7, mayCreate: true)?.created == 62)
+        routes[30] = wideMixer(.unreadable)[30]
+        #expect(!AuxBus.allocationReadable(routes, source: 0))
+        #expect(AuxBus.free(in: routes, offered: [(7, "Bus 7")]) == nil)
+    }
+
+    @Test func middleBanksCoverTheGapBetweenTwoDrawnEnds() {
+        let frames = (0..<62).map { CGRect(x: $0 * 73, y: 0, width: 73, height: 500) }
+        let stops = AccessibilityChannel.HeldSelectionAssociation.middleStops(
+            frames: frames, width: 15 * 73, missing: Array(15..<47))
+        #expect(stops == [15.0 / 47, 30.0 / 47, 45.0 / 47])
+    }
+
     @Test func summingChecksMixerOnlyReceiver() {
         let source = AuxBus.Strip(name: "A", input: .noSlot, output: .destination("Stereo Output"), sends: [])
         let changed = AuxBus.Strip(name: "A", input: .noSlot, output: .destination("Bus 1"), sends: [])

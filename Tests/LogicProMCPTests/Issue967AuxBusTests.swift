@@ -95,6 +95,8 @@ private final class FakeMixer: @unchecked Sendable {
     private var redrawProfile: String?
     private(set) var stackScrolls: [String] = []
     var neverDraw: String?
+    var bankSize = 25
+    var inputOnlyGap = false
     /// The new Aux right of the view: a generic caption until Scroll To Outputs has shown it.
     private var newAux: (input: AXUIElement, output: AXUIElement)?
     private var newAuxDrawn = false
@@ -117,7 +119,7 @@ private final class FakeMixer: @unchecked Sendable {
             b.setAttribute(app, kAXFocusedWindowAttribute as String, window)
         }
         b.setAttribute(area, kAXPositionAttribute as String, axPoint(0, 300))
-        b.setAttribute(area, kAXSizeAttribute as String, axSize(profile == "stack" ? 1825 : 1903, 700))
+        b.setAttribute(area, kAXSizeAttribute as String, axSize(profile == "stack" ? CGFloat(bankSize * 73) : 1903, 700))
         let view = make(kAXMenuButtonRole as String, "View")
         b.setAttribute(view, kAXEnabledAttribute as String, true)
         if profile == "stack" { b.setActionNames(view, [kAXPressAction as String]) }
@@ -129,12 +131,13 @@ private final class FakeMixer: @unchecked Sendable {
                 let audio = title == "Audio"
                 if profile == "stack" {
                     self.stackScrolls.append(title)
-                    self.positionBank(audio ? 0 : (25 - self.strips.count) * 73)
+                    self.positionBank(audio ? 0 : (self.bankSize - self.strips.count) * 73)
                     for (offset, row) in self.clipped.enumerated() {
-                        let strip = self.strips[25 + offset]
-                        let shown = !audio && strip.name != self.neverDraw
+                        let i = self.bankSize + offset
+                        let strip = self.strips[i]
+                        let shown = !audio && i >= self.strips.count - self.bankSize && strip.name != self.neverDraw
                         self.b.setAttribute(row.input, kAXDescriptionAttribute as String, shown ? (strip.input ?? "") : "")
-                        self.b.setAttribute(row.output, kAXDescriptionAttribute as String, shown ? (strip.output ?? "") : "output")
+                        self.b.setAttribute(row.output, kAXDescriptionAttribute as String, (shown || self.inputOnlyGap) ? (strip.output ?? "") : "output")
                     }
                     return
                 }
@@ -400,10 +403,10 @@ private final class FakeMixer: @unchecked Sendable {
                 }
                 if let input = strip.input {
                     let slot = make(kAXButtonRole as String, input)
-                    if redrawProfile == "stack", index >= 25, let output = children.last {
+                    if redrawProfile == "stack", index >= bankSize, let output = children.last {
                         clipped.append((item, slot, output))
                         b.setAttribute(slot, kAXDescriptionAttribute as String, "")
-                        b.setAttribute(output, kAXDescriptionAttribute as String, "output")
+                        if !inputOnlyGap { b.setAttribute(output, kAXDescriptionAttribute as String, "output") }
                     }
                     if clipping, index < (anchored ? (strips.count == 34 ? 7 : 6) : 5), let output = children.last {
                         clipped.append((item, slot, output))
@@ -742,6 +745,27 @@ private final class FakeMixer: @unchecked Sendable {
 
 @Suite("#967 a track's return: made, found again, taken back", .serialized)
 struct Issue967AuxBusTests {
+    @Test func twoFifteenStripBanksLeaveMiddleInputsUnread() async throws {
+        let names = (0..<62).map { "Track \($0)" }
+        let rows = names.map { FakeMixer.Strip(name: $0, input: "입력 1", output: "스테레오 출력") }
+        let f = FakeMixer(tracks: names, strips: rows)
+        f.bankSize = 15
+        f.inputOnlyGap = true
+        f.select(0)
+        f.simulateClippedRedraw("stack")
+        var restoration = AccessibilityChannel.StackRestoration()
+        let reading = await OperationTraceContext.$current.withValue(.init(mutationGateAcquired: true)) {
+            await AccessibilityChannel.stackDrawing(f.runtime, owner: f.window, restoration: &restoration, timing: timing)
+        }
+        let drawing = try #require(reading)
+        #expect(restoration.restored)
+        #expect(restoration.unverified == Array(names[15..<47]))
+        #expect(AccessibilityChannel.commonStackOutput(names: Array(names[30...31]), routes: drawing.routes) != nil)
+        #expect(!AuxBus.allocationReadable(drawing.routes, source: 0))
+        #expect(f.stackScrolls == ["Outputs", "Audio"])
+        #expect(f.selectionWrites.isEmpty && f.routingSelections.isEmpty)
+    }
+
     @Test(arguments: ["complete", "unreadBefore", "unreadAfter"])
     func wideSummingStackReadsEachBoundaryOnce(profile: String) async throws {
         let names = (1...40).map { "Track \($0)" }
@@ -762,11 +786,11 @@ struct Issue967AuxBusTests {
         #expect(f.stackScrolls == trip)
         #expect(restoration.restored)
         if profile == "unreadBefore" {
-            #expect(first == nil)
+            let partial = try #require(first)
+            #expect(AccessibilityChannel.commonStackOutput(names: [names[32]], routes: partial.routes) == nil)
             let reply = restoration.reporting(.error("{}"))
             let body = try #require(SagaWire.jsonObject(reply.message) as? [String: Any])
-            let unread = try #require(body["strips"] as? [[String: Any]])
-            #expect(unread.compactMap { $0["name"] as? String } == ["Track 33"])
+            #expect(body["unverified_strips"] as? [String] == ["Track 33"])
             #expect(f.routingSelections.isEmpty)
             return
         }
@@ -780,9 +804,10 @@ struct Issue967AuxBusTests {
         if profile == "unreadAfter" { f.neverDraw = "Sum" }
         let second = await drawing()
         if profile == "unreadAfter" {
-            #expect(second == nil)
-            #expect(restoration.unreadStrips.compactMap { $0["name"] as? String } == ["Sum"])
-            #expect(restoration.drawnPeers.rows.isEmpty)
+            let partial = try #require(second)
+            #expect(AccessibilityChannel.stackReceiver(before: before.routes, after: partial.routes, bus: 7,
+                name: "Sum", sources: Array(names.suffix(4))) == nil)
+            #expect(restoration.unverified == ["Sum"])
             #expect(f.stackScrolls == trip + trip)
             #expect(f.strips.count == 41)
             return
@@ -832,7 +857,7 @@ struct Issue967AuxBusTests {
         let edge = AuxBus.Strip(name: "Edge", input: .unreadable, output: shown.output, sends: empty)
         let outputOnly = AuxBus.Strip(name: "Click", input: .noSlot, output: .destination("sortie"), sends: empty)
         #expect(AccessibilityChannel.AuxPeers.undrawnRoutes([shown, missing, edge, outputOnly]) == [1, 2, 3])
-        #expect(AccessibilityChannel.AuxPeers.undrawnRoutes([bad, missing]).isEmpty)
+        #expect(AccessibilityChannel.AuxPeers.undrawnRoutes([bad, missing]) == [1])
         peers.observeDrawn(missing, at: 1, element: element, original: missing)
         #expect(peers.rows.isEmpty)
         peers.observeDrawn(shown, at: 1, element: element, original: missing)
@@ -859,6 +884,8 @@ struct Issue967AuxBusTests {
         var clipped = row
         clipped.name = "Peer"
         clipped.outputObservation = .init(state: .observedDestination, destination: "output")
+        #expect(ApprovedSessionRepair.unreadAllocationRows([row, clipped]).isEmpty)
+        clipped.inputObservation = .init(state: .unreadable, source: nil)
         #expect(ApprovedSessionRepair.unreadAllocationRows([row, clipped]) == ["Peer"])
     }
 
@@ -2083,23 +2110,15 @@ struct Issue967AuxBusTests {
         #expect(f.strips.count == 4)
     }
 
-    @Test func stillUndrawnStripIsNamedBeforeAnyRoutingPress() async throws {
+    @Test(arguments: ["output", "send"])
+    func previewReportsUnreadPeerBesideTheReceiverCheck(field: String) async throws {
         let f = FakeMixer()
-        f.strips[1].output = "output"
-        let reply = try await ensure(f, SagaJournal(), ["bus": "7"])
-        #expect(reply["error"] as? String == "routing_dependency_unknown")
-        let rows = try #require(reply["strips"] as? [[String: Any]])
-        #expect(rows.compactMap { $0["name"] as? String } == ["오디오 2"])
+        if field == "output" { f.strips[1].output = "output" }
+        else { f.strips[1].sends = [.init(label: "Vocal Verb")] }
+        let reply = try await request(f, SagaJournal(), ["track": .string("0"), "bus": .string("7")])
+        #expect(reply["outcome"] as? String == "preview")
+        #expect(reply["unverified_strips"] as? [String] == ["오디오 2"])
         #expect(f.routingSelections.isEmpty)
-    }
-
-    @Test func noFreeBusIsNamedWhileAStripDoesNotSayWhereItGoes() async throws {
-        let f = FakeMixer(), kept = SagaJournal()
-        f.strips[1].sends = [.init(label: "Vocal Verb")]
-        let r = try await ensure(f, kept)
-        #expect(r["error"] as? String == "routing_dependency_unknown")
-        #expect(f.pressed.isEmpty)
-        #expect(try await ensure(f, kept, ["bus": "4"])["state"] as? String == "C")
     }
 
     @Test func aPressThatChangesNothingIsNotCalledDone() async throws {

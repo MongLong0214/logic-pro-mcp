@@ -335,14 +335,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
 
     static func unreadAllocationRows(_ rows: [ChannelStripState]) -> [String] {
         rows.compactMap { row in
-            guard let input = row.inputObservation, input.state != .unreadable,
-                  let output = row.outputObservation, output.state == .noSlot
-                    || output.destination.flatMap(OutputAssignment.observed(slotLabel:)) != nil,
-                  let evidence = row.sendEvidence, evidence.isComplete, evidence.slots == row.sendSlots,
-                  evidence.slots.allSatisfy({ slot in
-                      slot.state == .observedEmpty || slot.destinationDisplay.flatMap(AuxBus.sendNumber) != nil
-                          || slot.destinationDisplay.flatMap(OutputAssignment.observed(slotLabel:)) != nil
-                  }) else { return row.name ?? "strip #\(row.trackIndex)" }
+            guard let input = row.inputObservation, input.state != .unreadable else {
+                return row.name ?? "strip #\(row.trackIndex)"
+            }
             return nil
         }
     }
@@ -930,6 +925,12 @@ final class ApprovedSessionRepair: @unchecked Sendable {
     private var renewedHeaders: [String: AXUIElement] = [:]
     private var saves = 0
     private var unverifiedStrips: [String] = []
+    private var unverifiedMixer: [String] = []
+
+    func recordUnverifiedMixer(_ routes: [AuxBus.Strip]) {
+        let names = AuxBus.unverified(routes)
+        AuxBus.includeUnverified(names, in: &unverifiedMixer)
+    }
     private var leftoverStrips: [String] = []
     private var movedOrder: [String]?
     private var sortedOrder: [String]? { sortInverseConsumed ? sortTask?.before : (movedOrder ?? sortTask?.policy.expectedOrder) }
@@ -2823,9 +2824,31 @@ final class ApprovedSessionRepair: @unchecked Sendable {
             return index
         }
         guard restoration.restored else { mixerPrerequisiteCheck = restoration.refusedChecks; return index }
-        guard drawing.routes.allSatisfy({ $0.complete }) else {
-            mixerPrerequisiteCheck = "routes_unread=\(drawing.routes.filter { !$0.complete }.count)"
-            return index
+        recordUnverifiedMixer(drawing.routes)
+        // Resolve every later stack against the names held before the first rename.
+        for i in plan.steps.indices {
+            let step = plan.steps[i]
+            if step.operationID == .tracksStack, step.params["kind"] == .string("summing") {
+                guard let capture = renameCapture, let issued = capture.issued,
+                      let members = step.params["members"]?.arrayValue else { return i }
+                let names = members.compactMap { member -> String? in
+                    guard let ref = member.stringValue else { return nil }
+                    return capture.tracks.first { issued.byTrackIndex[$0.id]?.rawValue == ref }?.name
+                }
+                guard names.count == members.count,
+                      AccessibilityChannel.commonStackOutput(names: names, routes: drawing.routes) != nil else {
+                    mixerPrerequisiteCheck = "member_output"
+                    return i
+                }
+            } else if step.operationID == .mixerSetOutputVerified, let task = outputTask, let bus = task.creationBus {
+                guard let source = drawing.elements.firstIndex(where: { CFEqual($0, task.pair.strip.strip) }),
+                      AuxBus.allocationReadable(drawing.routes, source: source),
+                      drawing.routes[source].outputAssignment == task.before,
+                      !drawing.routes.contains(where: { $0.inputBus == bus || $0.feeds(bus) }) else {
+                    mixerPrerequisiteCheck = "aux_source_or_bus"
+                    return i
+                }
+            }
         }
         guard await projectIsCurrent(),
               AccessibilityChannel.document(of: binding.window, runtime: binding.runtime) == document else {
@@ -3063,7 +3086,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 createdStacks.remove(ref.rawValue)
             }
         }
-        unverifiedStrips += decodedJSONObject(result.message)?["unverified_strips"] as? [String] ?? []
+        if step.params["kind"] != .string("summing") {
+            unverifiedStrips += decodedJSONObject(result.message)?["unverified_strips"] as? [String] ?? []
+        }
         if channelResultIsVerified(result) || decodedJSONObject(result.message)?["write_attempted"] as? Bool == true {
             layoutChanged = true
             await registry.bumpTopologyGeneration()
@@ -4843,8 +4868,14 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 return differs(i, "input \(expected.inputObservation.map { "\($0.state)" } ?? "none") to "
                     + "\(sampled[i].inputObservation.map { "\($0.state)" } ?? "none")")
             }
-            guard (owner.matches(task.pair.strip) && inserted != nil)
-                      || expected.outputObservation == sampled[i].outputObservation else { return differs(i, "output") }
+            if owner.matches(task.pair.strip) {
+                guard inserted != nil || expected.outputObservation == sampled[i].outputObservation else {
+                    return differs(i, "output")
+                }
+            } else if let a = expected.outputObservation, let b = sampled[i].outputObservation,
+                      a.state == .noSlot || a.destination.flatMap(OutputAssignment.observed(slotLabel:)) != nil,
+                      b.state == .noSlot || b.destination.flatMap(OutputAssignment.observed(slotLabel:)) != nil,
+                      a != b { return differs(i, "output") }
             if owner.matches(task.pair.strip), sendTask != nil {
                 guard let change = allocationSend, let evidence = expected.sendEvidence
                 else { return differs(i, "send change held=\(allocationSend != nil)") }
@@ -5412,7 +5443,8 @@ final class ApprovedSessionRepair: @unchecked Sendable {
                 guard let first = capture.tracks.first?.physicalBinding,
                       let fresh = await AccessibilityChannel.stackDrawing(first.runtime, owner: first.window,
                           restoration: &restoration), restoration.restored,
-                      fresh.routes == verifiedMixer.routes, fresh.follows(verifiedMixer) else { return unproved("mixer") }
+                      AccessibilityChannel.sameStackRoutes(fresh.routes, verifiedMixer.routes),
+                      fresh.follows(verifiedMixer) else { return unproved("mixer") }
             }
             guard await registry.currentSnapshot == snapshot else { return unproved("references") }
             finalStructure = live.structure
@@ -6142,7 +6174,9 @@ final class ApprovedSessionRepair: @unchecked Sendable {
         body["view"] = AXHelpers.HelpReadGuard.$current.withValue(.init(allowHelpReads: false, stop: { false })) { observedView() }
         if let mixerScroll { body.merge(AccessibilityChannel.scrollFields(mixerScroll)) { _, new in new } }
         Self.includeCompensationChecks(compensationChecks, in: &body)
-        if !unverifiedStrips.isEmpty { body["unverified_strips"] = unverifiedStrips }
+        var missing = unverifiedMixer
+        AuxBus.includeUnverified(unverifiedStrips, in: &missing)
+        AuxBus.reportUnverified(missing, into: &body)
         if savedDuringUndo { body["saved_during_undo"] = true }
         return .init(body: HonestContract.jsonString(body), isError: result.isError, auxReceipt: result.auxReceipt)
     }

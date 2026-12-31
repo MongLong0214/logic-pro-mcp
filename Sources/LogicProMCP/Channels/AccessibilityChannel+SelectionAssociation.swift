@@ -2468,6 +2468,7 @@ extension AccessibilityChannel {
             onlyLeaf: String? = nil,
             drawingAll: Bool = false,
             allowHorizontalMove: Bool = false,
+            unreadRoutes: () -> [Int] = { [] },
             readShown: () async -> Void = {},
             referenceIsCurrent: @Sendable () async -> Bool,
             stoppingWhen stop: @Sendable () -> Bool
@@ -2591,9 +2592,41 @@ extension AccessibilityChannel {
             } == true
             var firstEnd: MixerViewportGeometry?
             let ends = Self.scrollEnds(drawingAll: drawingAll, clippedStart: clippedStart)
-            for (name, labels) in ends.map({ ($0, $0 == "output" ? AXLocalePolicy.mixerScrollToOutputsMenuItem
-                                                                 : AXLocalePolicy.mixerTypeFilterAudio) })
-                where onlyLeaf == nil || onlyLeaf == name {
+            // LB-235: the Master can stand beyond the Outputs bank. Keep the
+            // original two endpoints for the way-back calculation.
+            var visits = ends
+            if onlyLeaf == nil, drawingAll, unreadRoutes().contains(original.frames.count - 1) {
+                visits.insert("master", at: 1)
+            }
+            func visitMiddle() async -> Bool {
+                // Visit only unresolved intermediate banks, before the final
+                // menu action restores the end. Never set a faded or replaced bar.
+                guard !unreadRoutes().isEmpty,
+                      let start = observedMixerViewportGeometry(), let bar = start.horizontal,
+                      !start.conflictingHorizontalControl else { return true }
+                let stops = Self.middleStops(frames: start.frames, width: bar.mixerFrame.width, missing: unreadRoutes())
+                for value in stops where !unreadRoutes().isEmpty {
+                    guard await referenceIsCurrent(), scopeHeld(), childMenus(view)?.isEmpty == true,
+                          let live = observedMixerViewportGeometry(), !live.conflictingHorizontalControl,
+                          let current = live.horizontal, bar.sameControlAndLayout(as: current),
+                          MixerLayout.horizontalMove(start.frames, live.frames) != nil,
+                          !stop(), (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { break }
+                    effects.attempted.append("mixer_horizontal_viewport")
+                    guard AXHelpers.setAttribute(current.control, kAXValueAttribute as String,
+                              NSNumber(value: value), runtime: logic.ax) else { break }
+                    effects.changed.append("mixer_horizontal_viewport")
+                    guard scopeHeld(), let moved = observedMixerViewportGeometry(),
+                          !moved.conflictingHorizontalControl,
+                          MixerLayout.horizontalMove(start.frames, moved.frames) != nil else { return false }
+                    await readShown()
+                }
+                return true
+            }
+            for name in visits where onlyLeaf == nil || onlyLeaf == name {
+                if onlyLeaf == nil, name == ends.last, !(await visitMiddle()) { return false }
+                if name == "master", !unreadRoutes().contains(original.frames.count - 1) { continue }
+                let labels = name == "master" ? AXLocalePolicy.mixerTypeFilterMasterVCA
+                    : (name == "output" ? AXLocalePolicy.mixerScrollToOutputsMenuItem : AXLocalePolicy.mixerTypeFilterAudio)
                 recoveryStage = name + "_view_action"
                 guard childMenus(view)?.isEmpty == true,
                       AXHelpers.getAttribute(view, kAXEnabledAttribute as String, runtime: logic.ax) as Bool? == true,
@@ -2623,7 +2656,8 @@ extension AccessibilityChannel {
                 recoveryStage = name + "_scoped_leaf"
                 guard let scrollTo = uniqueItem(in: root, matching: AXLocalePolicy.mixerScrollToMenuItem),
                       let submenus = childMenus(scrollTo), submenus.count == 1, let submenu = submenus.first,
-                      let leaf = uniqueItem(in: submenu, matching: labels),
+                      !stop() else { await cancelOwnedRoot(root); return false }
+                guard let leaf = uniqueItem(in: submenu, matching: labels),
                       AXHelpers.getAttribute(leaf, kAXEnabledAttribute as String, runtime: logic.ax) as Bool? == true,
                       logic.ax.actionNames(leaf).contains(kAXPressAction as String),
                       let currentRoots = childMenus(view), currentRoots.count == 1,
@@ -2631,7 +2665,9 @@ extension AccessibilityChannel {
                       scopeHeld(),
                       await referenceIsCurrent(), !stop(),
                       (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else {
-                    await cancelOwnedRoot(root); return false
+                    await cancelOwnedRoot(root)
+                    if name == "master", childMenus(view)?.isEmpty == true, scopeHeld() { continue }
+                    return false
                 }
                 guard AXHelpers.performAction(leaf, kAXPressAction as String, runtime: logic.ax) else {
                     await cancelOwnedRoot(root); return false
@@ -2829,6 +2865,23 @@ extension AccessibilityChannel {
             }
             recovered = true
             return true
+        }
+
+        static func middleStops(frames: [CGRect], width: CGFloat, missing: [Int]) -> [Double] {
+            guard let first = frames.first, let last = frames.last, width > first.width else { return [] }
+            let travel = last.maxX - first.minX - width
+            guard travel > width else { return [] }
+            var stops: [Double] = []
+            var edge = first.minX + width
+            for i in missing.sorted() where frames.indices.contains(i) {
+                let frame = frames[i]
+                guard frame.maxX > edge, frame.minX < last.maxX - width else { continue }
+                let offset = frame.minX - first.minX
+                guard offset > 0, offset < travel else { continue }
+                stops.append(Double(offset / travel))
+                edge = frame.minX + width
+            }
+            return stops
         }
 
         /// Outputs, then Audio. A Mixer that already stands at Outputs does not move for the first
