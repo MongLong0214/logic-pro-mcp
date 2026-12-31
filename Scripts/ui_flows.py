@@ -843,7 +843,7 @@ PIPELINE_TARGETS = {
     "focus": "mapping", "restore_output": "Button", "select_all": "mapping", "cut_lead": "radio region",
     "choose_tracks": "command", "create_submix": "radio field button Button", "positions": "el",
     "select": "region", "toggle": "arrow", "make": "search", "open_slot": "button", "prepare": "Button", "load_sample": "f load",
-    "close_loaded": "Button", "alternate": "browser_one row", "complete_panel": "Button", "preset_menu": "pop",
+    "close_loaded": "el", "alternate": "browser_one row", "complete_panel": "Button", "preset_menu": "pop",
     "correct": "row", "folder_select": "row", "resolve_here": "Button", "write_level": "element",
     "band": "el Button", "insert": "one pop focus slot el", "sampler_release": "Button el",
     "drive": "e", "setraw": "e", "controls": "btn items[0]", "readback": "el Button",
