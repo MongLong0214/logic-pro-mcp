@@ -244,7 +244,7 @@ Resources and templates are listed in [docs/API.md](docs/API.md) (all 10 tools, 
 
 ### Live qualification on Logic Pro 13.0.1
 
-The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0.1 (build 7801.111.1), 125 of the 166 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
+The live gate credits an operation only if the real handler ran, an independent readback was compared, and (for a write) the restore was read back. On Logic Pro 13.0.1 (build 7801.111.1), 126 of the 166 operations are **not** qualified; nothing on that list is reported as qualified. The list, with the reason for each, is [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md), generated from [docs/qualification/not-qualified-logic13.json](docs/qualification/not-qualified-logic13.json).
 
 The native gate and recipe runner check the 41 operations outside the list. Qualification requires passing evidence for the binary under test. New recipe promotions require matching evidence from all ten languages on the same binary and fixture. A parser refusal alone earns no credit. Evidence from earlier Logic versions does not carry over to 13.0.1.
 
