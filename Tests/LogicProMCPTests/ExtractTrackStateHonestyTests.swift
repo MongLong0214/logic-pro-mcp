@@ -342,6 +342,7 @@ func aBlinkingMuteIsNotTheTracksOwnMute(value: Int, own: Bool?) {
         builder.setAttribute(box, kAXDescriptionAttribute as String, label)
         builder.setAttribute(box, kAXValueAttribute as String, value)
         let track = AXValueExtractors.extractTrackState(from: header, index: 0, runtime: builder.makeAXRuntime())
-        #expect((label == "Mute" ? track.isMuted : track.isSoloed) == own)
+        let read = label == "Mute" ? track.isMuted : track.isSoloed
+        #expect(read.map(String.init) == own.map(String.init))
     }
 }
