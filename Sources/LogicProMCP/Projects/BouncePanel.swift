@@ -254,7 +254,9 @@ struct BouncePanel {
     }
 
     private func notProject(_ settings: BounceSettings) -> ExportPanel.Refusal {
-        .init(stage: "range_not_project", hint: "The Bounce window shows \(settings.start ?? "an unread start") to \(settings.end ?? "an unread end") "
+        // A cancelled call writes nothing more, so the fields stay where they are.
+        if AXHelpers.controlLookupStopped { return .init(stage: "cancelled", hint: "Cancelled while the range was set.") }
+        return .init(stage: "range_not_project", hint: "The Bounce window shows \(settings.start ?? "an unread start") to \(settings.end ?? "an unread end") "
             + "and could not be set to the whole project. Choose Edit > Select > Deselect All and call again.")
     }
 

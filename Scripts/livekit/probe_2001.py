@@ -16,8 +16,9 @@ from recipe_runner import FIXTURE, Live
 
 
 def diagnose(it, error):
-    frame = traceback.extract_tb(error.__traceback__)[-1]
-    info = dict(error=repr(error), source=f"{frame.filename}:{frame.lineno}")
+    # The deadline's own handler is the last frame, so name the ones that led there too.
+    frames = traceback.extract_tb(error.__traceback__)[-5:]
+    info = dict(error=repr(error), source=" > ".join(f"{Path(f.filename).name}:{f.lineno}" for f in frames))
     try:
         info["front"] = it.front()
         info["windows"] = [{k: it.get(w, k) for k in ("AXTitle", "AXIdentifier", "AXSubrole", "AXModal")}
@@ -304,7 +305,7 @@ def bounce(it, check):
         params = dict(path=str(it.copy), output_dir=str(dest), filename="Focus", file_type="wav",
                       bit_depth="24", sample_rate=48000, range="project", timeout_seconds=45)
         response = None
-        sent = active = sheet = False
+        sent = active = sheet = overtaken = False
         name = None
         panel = challenge = field = None
         try:
@@ -334,7 +335,7 @@ def bounce(it, check):
                             controls = [e for e, _ in it.ax.walk(panel, 2)
                                         if it.get(e, "AXIdentifier") == "saveAsNameTextField"]
                             if len(controls) == 1:
-                                if case == "unresolved_panel" and challenge is None and not sheet:
+                                if case == "unresolved_panel" and challenge is None and not sheet and not overtaken:
                                     if it.ax.set(controls[0], "AXSelectedText", "/"):
                                         raise RuntimeError("could not attach probe sheet")
                                     for _ in range(40):
@@ -344,8 +345,10 @@ def bounce(it, check):
                                             field = editor(it, challenge)
                                             break
                                         time.sleep(.05)
-                                    if field is None:
+                                    if challenge is not None and field is None:
                                         raise RuntimeError("probe sheet editor unavailable")
+                                    # The server writes its name into the same field at that moment; then no sheet comes.
+                                    overtaken = challenge is None
                                 value = it.get(controls[0], "AXValue") or ""
                                 if re.fullmatch(r"LPM-[0-9A-Fa-f-]{32,36}", value):
                                     name = value
@@ -412,8 +415,10 @@ def bounce(it, check):
                 expected = {0: "off", 1: "on"}.get(click, "unreadable")
                 check("metronome", valid and not refused and click == after and reply.get("metronome") == expected
                       and bool(reply.get("advice")) == (click == 1), [click, after, reply])
-            missed = case == "between" and not active
-            if missed and not ok and valid and clean and tries[case] < 6:
+            missed = case == "between" and not active or overtaken
+            # Overtaken, the "/" replaced the server's name: refused with nothing written, or the bounce went on.
+            harmless = clean and (valid or overtaken and refused and not files and not seen)
+            if missed and not ok and harmless and tries[case] < 6:
                 todo.insert(0, case)
             elif kind == case:
                 check(case, ok, evidence)

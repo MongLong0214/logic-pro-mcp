@@ -759,6 +759,20 @@ struct ExportByPanelTests {
         #expect(model.presses == 0 && model.open == .none && place.files(place.out).isEmpty)
     }
 
+    @Test("a cancel while the range is set is answered as a cancel, with nothing bounced and no window left")
+    func cancelledRange() async throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        (model.projectEnd, model.range) = (512, (52, 56))
+        model.whenStepped = { withUnsafeCurrentTask { $0?.cancel() } }
+        var request = place.request()
+        request.range = .project
+        let asked = request, logic = CycleBox().attach(model.logic)
+        let outcome = await Task { ProjectBounce.perform(asked, logic: logic) }.value
+        #expect(outcome.state == .refused && outcome.stage == "cancelled" && !outcome.fired)
+        #expect(model.rangeSteps == 1 && model.presses == 0 && model.open == .none)
+    }
+
     @Test("a selection's and an unnamed range leave Start and End as Logic shows them, and the answer says so")
     func rangeLeftAlone() throws {
         for range in [ProjectBounce.Range.selection, nil] {

@@ -23,6 +23,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     var range = (0.0, 4.0), projectEnd = 4.0
     var rangeIsStuck = false
     private(set) var rangeSteps = 0
+    var whenStepped: (() -> Void)?
     var renderTime = 1.0
     var stems = ["Same", "Bass"]
     var unsaved = false
@@ -305,6 +306,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         let next = (id == ID.sliderStart ? range.0 : range.1) + beats
         guard !rangeIsStuck, next >= 0, next <= projectEnd else { return }
         rangeSteps += 1
+        whenStepped?()
         if id == ID.sliderStart { range.0 = next } else { range.1 = next }
     }
 
