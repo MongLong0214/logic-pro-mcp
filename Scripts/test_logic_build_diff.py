@@ -45,7 +45,7 @@ class LogicBuildDiffTests(unittest.TestCase):
 
     def test_new_evidence_preserves_both_hosts(self):
         from Scripts import ui_flows
-        data = diff.json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.load()
         host = dict(ui_flows.LOGIC, version=ui_flows.LOGIC["version"] + ".1",
                     build=ui_flows.LOGIC["build"] + ".111.1")
         self.assertNotEqual(host, ui_flows.LOGIC)

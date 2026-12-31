@@ -52,7 +52,10 @@ struct BounceSettings: Codable, Equatable, Sendable {
     /// The item's number is in kHz, with either decimal mark.
     static func sampleRate(of item: String) -> Int? { number(in: item).map { Int(($0 * 1000).rounded()) } }
 
-    private static func number(in item: String) -> Double? {
+    static func number(in item: String) -> Double? {
+        #if DEBUG
+        LanguageTrace.parses("bounceNumber", item)
+        #endif
         let digits = item.trimmingCharacters(in: .whitespaces).prefix { $0.isNumber || $0 == "." || $0 == "," }
         return Double(digits.replacingOccurrences(of: ",", with: "."))
     }
@@ -85,6 +88,9 @@ struct BounceSettings: Codable, Equatable, Sendable {
     /// `0:02` or `1:02:03` inside the window's sentence on disk space and playing time. The French
     /// sentence alone writes the same two numbers as `0 h 02` (Logic 13.0, "(durée %ld h %02ld)").
     static func seconds(in sentence: String) -> Int? {
+        #if DEBUG
+        LanguageTrace.parses("bounceSeconds", sentence)
+        #endif
         guard let found = sentence.range(of: #"(\d+:)?\d+\s*[:h]\s*\d\d"#, options: .regularExpression) else { return nil }
         return sentence[found].split(whereSeparator: { !$0.isNumber }).reduce(0) { $0 * 60 + (Int($1) ?? 0) }
     }
@@ -117,6 +123,9 @@ struct BouncePanel {
             }
             try panel.requireAlone(window)
             // The panel for folder and name has the title of the Bounce window; the user's own Save panel has not.
+            #if DEBUG
+            LanguageTrace.compared("title of the Save panel with the Bounce window")
+            #endif
             let title = panel.title(window)
             let save = try panel.press(
                 confirm, opens: { panel.identifier($0) == "save-panel" && !title.isEmpty && panel.title($0) == title },

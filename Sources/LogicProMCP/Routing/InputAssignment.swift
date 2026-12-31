@@ -15,6 +15,9 @@ enum InputAssignment: Equatable, Sendable {
     /// Classification inside an input menu, not a control locator or readback
     /// proof. The owned reader must still establish agreeing root/leaf marks.
     static func classifiedMenuTitle(_ title: String) -> Self? {
+        #if DEBUG
+        LanguageTrace.parses("inputMenuTitle", title)
+        #endif
         if let number = OutputAssignment.busNumber(ofMenuItemTitle: title, receiverArrow: "←") {
             return .bus(number)
         }

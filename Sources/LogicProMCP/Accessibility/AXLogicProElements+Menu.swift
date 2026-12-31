@@ -305,6 +305,9 @@ extension AXLogicProElements {
     }
 
     static func menuItem(path: [String], runtime: Runtime = .production) -> AXUIElement? {
+        #if DEBUG
+        LanguageTrace.compared("menu titles with a path of strings")
+        #endif
         guard var current = getMenuBar(runtime: runtime) else { return nil }
         for title in path {
             let children = AXHelpers.getChildren(current, runtime: runtime.ax)

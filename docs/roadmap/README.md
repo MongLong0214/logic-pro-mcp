@@ -19,7 +19,7 @@ Each kind of information has one home. If two places disagree, the one named her
 
 **Goal.** An assistant can tidy up a session as people really have them, with folders, Aux tracks and equal names, from one plan that the user approves. And every answer of the server can be believed: what was not read is not shown as a reading, and what was not proved is not called verified.
 
-**The aim: after this release, no issue that we can settle ourselves stays open.** 40 items cover all 19 of them, and two pull requests. Four issues that need the Macs of their reporters run [beside the releases](#beside-the-releases). The [milestone](https://github.com/MongLong0214/logic-pro-mcp/milestone/17) shows the progress. The release is planned for 4 January 2027.
+**The aim: after this release, no issue that we can settle ourselves stays open.** Four issues that need the Macs of their reporters run [beside the releases](#beside-the-releases), and what takes longer has moved to [v3.26.0](#v3260). The [milestone](https://github.com/MongLong0214/logic-pro-mcp/milestone/17) shows the progress. The release is planned for 3 January 2027.
 
 ### Defects
 
@@ -87,7 +87,6 @@ What was still open in the older issues.
 | 37 | Two more plug-ins of other makers | Knobs of more plug-ins than Apple's and Raum. |  | [#306](https://github.com/MongLong0214/logic-pro-mcp/issues/306) |
 | 38 | Direct note edits, proved on a real song | One wrong note in a rebuilt song is corrected, and the rest stays as it was. |  | [#1757](https://github.com/MongLong0214/logic-pro-mcp/issues/1757) |
 | 39 | Evidence for every route in the interface map | After an update of Logic it is clear which commands are touched. |  | [#1921](https://github.com/MongLong0214/logic-pro-mcp/issues/1921) |
-| 40 | Rebuild a song from its recording | Your recording becomes a Logic project that sounds like it. | 38 | [#1749](https://github.com/MongLong0214/logic-pro-mcp/issues/1749) |
 
 ### Proof on a running Logic
 
@@ -102,9 +101,8 @@ On the final build, after everything else.
 Also agreed for this release:
 
 - [#2038](https://github.com/MongLong0214/logic-pro-mcp/pull/2038): list, read and set plug-ins on output and Aux strips by their `mix_` reference.
-- A shorter way up for a Send that starts at a low level, which takes about 11 seconds in v3.24.0 ([#2046](https://github.com/MongLong0214/logic-pro-mcp/issues/2046)).
 
-These issues have no item of their own and close with one above: [#1028](https://github.com/MongLong0214/logic-pro-mcp/issues/1028) with 33 and [#1756](https://github.com/MongLong0214/logic-pro-mcp/issues/1756) with 40.
+This issue has no item of its own and closes with one above: [#1028](https://github.com/MongLong0214/logic-pro-mcp/issues/1028) with 33.
 
 ### Schedule
 
@@ -112,14 +110,12 @@ Code is written in four lanes at the same time. Logic is one program on one Mac,
 
 | Date | On a running Logic | Beside it, without Logic |
 | --- | --- | --- |
-| 30 December | From noon: everything under "To be measured first" | 1, 4, 5, 6, 8, 9, 12, 13, 16, 17, 18, 25, the percussion of 40 |
-| 31 December | v3.24.0 is proved and released. In the evening: the defects 1 to 9, and 25 | The chain for real sessions: 2, 14, 23, 20, 10, 22, 21, in this order |
-| 1 January | The chain. At night: 15, 19, 24, 26 to 29 | 26 to 29, 34 to 37 |
-| 2 January | 30, 34 to 40, the new rows of 33. Last 11: organizing is switched on for everybody when the chain is proved | Repairs of what the measurements show |
-| 3 January | Sources are frozen at noon. Every item of this page three times on the final build, with 31 and 32, and one whole run of everything older. At night: 33 in all ten languages | Changelog, documentation, website |
-| 4 January | Release | |
+| 30 and 31 December | What was "to be measured first", and the defects 1 to 9. v3.24.0 is released | The code of nearly all items |
+| 1 January | Every item in English, then in Korean and French. 33 in the other languages | Repairs of what the measurements show |
+| 2 January | At noon it is decided what stands. In the evening the sources are frozen, and the final build is checked | Changelog, documentation, website |
+| 3 January | The final build in all ten languages. Release in the evening | |
 
-On the evening of 2 January it is decided whether every item stands. If one does not, it is named here with its reason, and the release moves by the time it needs. No item is dropped to keep the date.
+An item that does not stand at noon on 2 January is named here with its reason and moves to v3.26.0.
 
 ### To be measured first
 
@@ -141,6 +137,16 @@ These items rest on something we have not seen Logic do yet. The measurement com
 ### What done means
 
 An item is done when it was checked on the final build, on a running Logic Pro where it touches Logic, by a reading that does not come from the command itself. A command that refuses safely does not count as done.
+
+## v3.26.0
+
+| Issue | What it is about | Why not in v3.25.0 |
+| --- | --- | --- |
+| [#1749](https://github.com/MongLong0214/logic-pro-mcp/issues/1749), [#1756](https://github.com/MongLong0214/logic-pro-mcp/issues/1756) | Your recording becomes a Logic project that sounds like it, and is corrected in steps | It has to be proved on songs it was not built with, and that takes longer |
+| [#2046](https://github.com/MongLong0214/logic-pro-mcp/issues/2046) | A shorter way up for a Send that starts at a low level | It works since v3.24.0, but takes about 11 seconds |
+| [#1906](https://github.com/MongLong0214/logic-pro-mcp/issues/1906) | Drive Logic without clicks or focus | The remaining steps |
+| [#2067](https://github.com/MongLong0214/logic-pro-mcp/issues/2067) | Levels, gain reduction and loudness during playback | A new request; its measurements have begun |
+| [#2068](https://github.com/MongLong0214/logic-pro-mcp/issues/2068) | The automation permission when another application starts the server | A new report |
 
 ## Beside the releases
 

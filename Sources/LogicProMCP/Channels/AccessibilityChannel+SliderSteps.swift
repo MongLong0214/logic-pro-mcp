@@ -204,6 +204,9 @@ extension AccessibilityChannel {
     /// A level as Logic writes it in any of its languages: `-6.0 dB`, `+0.7dB`, `0.0 分貝`, `-95.0`, `-∞`. The
     /// decimal mark and the minus sign can be those of the system region, as in `-6,0`.
     static func level(_ text: String) -> Double? {
+        #if DEBUG
+        LanguageTrace.parses("level", text)
+        #endif
         var bare = text.trimmingCharacters(in: .whitespaces)
         for unit in AXLocalePolicy.levelUnit.labels {
             guard let found = bare.range(of: unit, options: [.caseInsensitive, .anchored, .backwards]) else { continue }

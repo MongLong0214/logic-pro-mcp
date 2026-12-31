@@ -83,12 +83,12 @@ struct InputGuardTests {
         }
     }
 
-    /// Notification Center's window covers the screen while a small banner shows.
-    @Test func onlyTheBannerItselfOfANotificationIsInTheWay() {
+    /// Notification Center's window covers the screen while a small banner shows, and so does the Dock's.
+    @Test func onlyTheBannerOrTheDockItselfIsInTheWay() {
         let center = pid_t(300), logic = FakeScreen.window(FakeScreen.logic)
         func refusal(_ windows: [[String: Any]], receiver: pid_t?) -> String? {
             InputGuard.pointRefusal(at: Self.at, windows: windows, logicPID: FakeScreen.logic, ownPID: 1,
-                                    isNotificationCenter: { $0 == center }, receiver: { _ in receiver })
+                                    isScreenCover: { $0 == center }, receiver: { _ in receiver })
         }
         let cover = FakeScreen.window(center, layer: 21)
         #expect(refusal([cover, logic], receiver: FakeScreen.logic) == nil)

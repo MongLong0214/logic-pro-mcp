@@ -434,7 +434,10 @@ enum AXValueExtractors {
     /// position. Both spellings are the same separator -- Apple's own tables carry both, which is
     /// why `docs/canon/DECORATION-RULES.json` lists them together for a field label.
     static func valueLooksLikeAClockTime(_ value: String) -> Bool {
-        value.contains(":") || value.contains("\u{FF1A}")
+        #if DEBUG
+        LanguageTrace.parses("clockTime", value)
+        #endif
+        return value.contains(":") || value.contains("\u{FF1A}")
     }
 
     /// Read one current key popup, without opening it or borrowing a saved project value.
@@ -805,7 +808,13 @@ enum AXValueExtractors {
             ).lowercased()
             let matched = labels?.containsAny(in: desc) ?? desc.contains(prefix.lowercased())
             if matched {
-                return extractButtonState(control, runtime: runtime)
+                guard case .success(let value) = AXHelpers.getAttributeResult(
+                    control, kAXValueAttribute as String, runtime: runtime) as Result<AnyObject?, AXHelpers.AXStatusError>
+                else { return nil }
+                // LB-199. A mute that comes from a muted stack or from another track's solo blinks between -1 and 0.
+                // The track's own mute stands at 1, so both phases say that it is off.
+                if prefix != UIFlow.monitor.canonical, (value as? NSNumber)?.doubleValue == -1 { return false }
+                return buttonState(from: value)
             }
         }
         return nil

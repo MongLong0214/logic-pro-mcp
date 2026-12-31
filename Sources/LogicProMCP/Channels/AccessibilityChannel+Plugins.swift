@@ -1045,6 +1045,9 @@ extension AccessibilityChannel {
                     })
                 }
         }
+        #if DEBUG
+        LanguageTrace.compared("plug-in menu with a path of strings")
+        #endif
         let here = entries(menu), named = here.filter { $0.title == segment }
         for submenu in named.compactMap(\.submenu) {
             if let found = pluginFormatMenu(path.dropFirst(), in: submenu, runtime: runtime, failure: &failure) { return found }
@@ -1062,7 +1065,10 @@ extension AccessibilityChannel {
         in menu: AXUIElement,
         runtime: AXHelpers.Runtime
     ) -> AXUIElement? {
-        AXHelpers.getChildren(menu, runtime: runtime).first {
+        #if DEBUG
+        LanguageTrace.compared("menu item with a string")
+        #endif
+        return AXHelpers.getChildren(menu, runtime: runtime).first {
             (AXHelpers.getRole($0, runtime: runtime) ?? "") == (kAXMenuItemRole as String)
                 && AXHelpers.getTitle($0, runtime: runtime) == title
         }

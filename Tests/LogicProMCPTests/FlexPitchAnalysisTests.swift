@@ -5,6 +5,31 @@ import Testing
 @testable import LogicProMCP
 
 @Suite struct FlexPitchAnalysisTests {
+    /// Help texts and headers as Logic 13.0 shows them (censuses of 2026-12-12); the audio help is the table's own row.
+    @Test func editorIsRecognisedInEveryLanguage() {
+        let shown: [(header: String, region: String, flex: String)] = [
+            ("Track 1 “Audio 1”", "Region starts at 1 bar  and ends at 2 bars , Audio region. An editable object", "Show/Hide Flex   F"),
+            ("1개의 ‘Audio 1’ 트랙", "리전은 1 마디 에서 시작하여 2 마디 에서 끝납니다., 오디오 리전. 녹음되거나", "Flex 보기/가리기   F"),
+            ("トラック1の“Audio 1”", "リージョンの開始位置は1 bar 、終了位置は2 小節 です, オーディオリージョン. 録音", "Flexを表示/非表示   F"),
+            ("Spur 1 „Audio 1“", "Region beginnt bei 1 Takt  und endet bei 2 Takte , Audioregion. Editierbares Objekt", "Flex ein-/ausblenden   F"),
+            ("Pista 1 “Audio 1”", "El pasaje comienza en 1 compás  y termina en 2 compases , Pasaje de audio. Objeto", "Mostrar/ocultar Flex   F"),
+            ("Piste 1 «\u{A0}Audio 1\u{A0}»", "La région commence à 1 mesure  et se termine à 2 mesures , Région audio . objet", "Afficher/Masquer Flex   F"),
+            ("Traccia 1 “Audio 1”", "Inizio regione: 1 misura ; fine regione: 2 misure ", "Mostra/nascondi Flex   F"),
+            ("Pista 1 “Audio 1”", "A região começa em 1 compasso  e termina em 2 compassos ", "Mostrar/Ocultar Flex   F"),
+            ("轨道 1“Audio 1”", "片段开始于 1 小节 ，结束于 2 小节 , 音频片段. 表示录音", "显示/隐藏 Flex   F"),
+            ("音軌 1「Audio 1」", "區段起始於 1 小節 ，並結束於 2 小節 ", "顯示/隱藏 Flex   F"),
+        ]
+        for text in shown {
+            #expect(FlexPitchLive.trackName(text.header) == "Audio 1", "\(text.header)")
+            #expect(FlexPitchLive.showsRegion(text.region, start: 1, finish: 2), "\(text.region)")
+            #expect(!FlexPitchLive.showsRegion(text.region, start: 1, finish: 3))
+            #expect(AXLocalePolicy.flexToggle.hasPrefixAny(text.flex), "\(text.flex)")
+        }
+        #expect(!FlexPitchLive.showsRegion("Region starts at 1 bar  and ends at 2 bars , MIDI region. Contains", start: 1, finish: 2))
+        #expect(AXLocalePolicy.flexPitchMode.matches("Flex Pitch") && AXLocalePolicy.flexPitchMode.matches("Flex 音高"))
+        #expect(!AXLocalePolicy.flexPitchMode.matches("Flex Time – Slicing"))
+    }
+
     @Test func flexHeaderExcludesClosingOutput() {
         let rows = [88, 104, 92, 96, 80]
         #expect(FlexPitchLive.headerIndex(rows, object: 96, row: 4, headerCount: 4) == 3)
@@ -622,6 +647,14 @@ extension FlexPitchAnalysisTests {
         } catch let LogicProjectData.Failure.outOfRange(message) {
             #expect(message.contains("note 1") && message.contains("semitones"))
         }
+        // Logic's own curve runs 7.5 ms late (#305): that much is allowed, 25 ms is not.
+        func lagged(_ late: Double) -> FlexNoteSound.Audio {
+            signal(span) { 69 + 0.5 * sin(2 * .pi * 5.5 * $0) - 0.5 * sin(2 * .pi * 5.5 * ($0 - late)) }
+        }
+        let wide = signal(span) { 69 + 0.5 * sin(2 * .pi * 5.5 * $0) }
+        #expect(try flat.compare(wide, lagged(0.0075)) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try flat.compare(wide, lagged(0.025)) }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try flat.compare(wide, wide) }
         let drift = FlexNoteSound(before: span, after: span, change: .drift(start: true, by: 0.6))
         let falling = signal(span) { 69 + 0.6 * (1 - $0 / 0.3) }
         #expect(try drift.compare(plain, falling) != nil)

@@ -2090,15 +2090,9 @@ actor MCUChannel: Channel {
                   AccessibilityChannel.levelBetweenSteps(level, on: .fader, extras: [:]) == nil else { return declined() }
             target = level
         }
-        // `proven` is the row under which the strip was proved, given once a step of ours can have let Logic write over its cell.
-        func identified(_ proven: [String]?) async -> Bool {
-            if await lcdIdentity(track: track, strip: strip) == .match { return true }
-            guard let proven else { return false }
-            return MCULCDIdentity.onlyCellChanged(from: proven,
-                                                  to: Self.bankWindowStrips(await cache.mcuUpperRowSnapshot().row), strip: strip)
-        }
-        func read(since: Date, under proven: [String]? = nil) async -> Double? {
-            guard !Task.isCancelled, await reader.readSelectedTrack() == track, await identified(proven),
+        func read(since: Date) async -> Double? {
+            guard !Task.isCancelled, await reader.readSelectedTrack() == track,
+                  await lcdIdentity(track: track, strip: strip) == .match,
                   let value = await reader.mixerReading(track, pan, since), flipped == false,
                   selectedStrips == [strip], let motor = motors[strip],
                   motor.at.duration(to: .now) < .seconds(5) else { return nil }
@@ -2110,7 +2104,6 @@ actor MCUChannel: Channel {
         }
         var since = Date.distantPast
         guard let start = await read(since: since), let initial = motors[strip] else { return declined() }
-        let provenRow = Self.bankWindowStrips(await cache.mcuUpperRowSnapshot().row)
         var current = start
         var raw = initial.raw
         var attempted = false
@@ -2119,7 +2112,7 @@ actor MCUChannel: Channel {
         // Walk from the echoed position. Bisect when a fader step crosses the
         // requested display value. A missing echo ends the walk immediately.
         var low = 0, high = 16383
-        while low <= high, let held = await read(since: since, under: attempted ? provenRow : nil), held == current, motors[strip]?.raw == raw {
+        while low <= high, let held = await read(since: since), held == current, motors[strip]?.raw == raw {
             if held == target {
                 fields["changed"] = start != held
                 fields["motor_position"] = raw
@@ -2142,9 +2135,9 @@ actor MCUChannel: Channel {
             since = Date()
             // The selected-strip route cannot bank without invalidating its motor and LED proof.
             // A cache-only match or a matching name on another bank must decline before sending.
-            guard binding?.read() == binding?.before, let names = binding?.names ?? stripNames() else { break }
-            if !stripMatches(position, names: names, counted: false) { guard attempted, await identified(provenRow) else { break } }
-            guard ChannelRouter.mcuUsePermitted, await sendCommand(packet) else { break }
+            guard binding?.read() == binding?.before, let names = binding?.names ?? stripNames(),
+                  stripMatches(position, names: names, counted: false),
+                  ChannelRouter.mcuUsePermitted, await sendCommand(packet) else { break }
             attempted = true
             fields["write_attempted"] = true
             var landed: Double?
@@ -2152,7 +2145,7 @@ actor MCUChannel: Channel {
             for _ in 0..<40 {
                 await sleep(.milliseconds(10))
                 guard let motor = motors[strip], motor.raw == next, pan || motor.at > mark,
-                      let value = await read(since: since, under: provenRow), !pan || value != current else { continue }
+                      let value = await read(since: since), !pan || value != current else { continue }
                 landed = value
                 break
             }
@@ -3057,6 +3050,9 @@ actor MCUChannel: Channel {
     /// one separator — with trailing spaces trimmed. A row that is not 56 characters long is
     /// padded or cut to 56 first so the cell boundaries stay where the surface draws them.
     static func bankWindowStrips(_ row: String) -> [String] {
+        #if DEBUG
+        LanguageTrace.compared("control surface display")
+        #endif
         let chars = Array(row.padding(toLength: 56, withPad: " ", startingAt: 0))
         return stride(from: 0, to: chars.count, by: 7).map { start in
             var cell = String(chars[start..<start + 7])

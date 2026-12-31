@@ -439,7 +439,12 @@ enum SetupDoctor {
         if let progress = runtime.progress {
             snapshot = progress.prepared ?? DoctorSnapshot.capture(
                 client: client, status: permissionStatus, executable: executablePath,
-                progress: progress, version: staticVersionForPath)
+                progress: progress, version: { path in
+                    let result = staticVersionForPath(path)
+                    // Homebrew names the version in the folder. Servers up to 3.24.0 have no marker in the file.
+                    if case .indeterminate = result, let version = Self.cellarVersion(path) { return .version(version) }
+                    return result
+                })
             if let snapshot { progress.save(snapshot) }
         }
         let installSource = detectInstallSource(executablePath: executablePath, runtime: runtime)
@@ -483,7 +488,7 @@ enum SetupDoctor {
         if let progress = runtime.progress {
             let measured = progress.finish()
             snapshot?.apply(measured)
-            if measured["Windows"]?.outcome == .absent {
+            if let outcome = measured["Windows"]?.outcome, [.absent, .chooser].contains(outcome) {
                 checks = checks.map { check in
                     guard ["logic.application_state", "logic.responsiveness"].contains(check.id) else { return check }
                     return Self.check(id: check.id, domain: "logic", status: .skipped,

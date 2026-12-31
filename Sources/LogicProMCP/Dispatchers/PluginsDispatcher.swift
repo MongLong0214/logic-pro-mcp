@@ -119,9 +119,8 @@ struct PluginsDispatcher: OperationTraceDispatching {
         if ["get_inventory", "get_param_verified", "get_channel_eq_state_verified",
             "set_param_verified", "set_eq_band_verified"].contains(command) {
             let indices = ["track", "track_index", "index"].filter { params[$0] != nil }
-            // An insert reference may still corroborate its own Arrange index.
-            let explicitAddress = params["target_ref"] != nil
-                && (command == "get_inventory" || nonEmptyString(params, "target_ref")?.hasPrefix("ins_") != true)
+            // A track or insert reference may still stand beside its Arrange index, as before. A Mixer strip has none.
+            let explicitAddress = params["target_ref"] != nil && (command == "get_inventory" || mixerReference)
             if indices.count > 1 || (!indices.isEmpty && explicitAddress) {
                 return toolInvalidParamsResult("Supply one track index or target_ref", extras: ["write_attempted": false])
             }

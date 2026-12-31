@@ -457,6 +457,9 @@ extension AccessibilityChannel {
     /// `logic://project/info` names the project by its first half (#1022); both read the title
     /// through here so they cannot disagree about what an arrange window is.
     static func arrangeWindowTitleComponents(_ title: String) -> (projectName: String, viewSuffix: String)? {
+        #if DEBUG
+        LanguageTrace.parses("arrangeWindowTitle", title)
+        #endif
         let normalized = title.trimmingCharacters(in: .whitespacesAndNewlines)
         for label in AXLocalePolicy.arrangeWindowTitleSuffix.labels {
             let suffix = " - " + label

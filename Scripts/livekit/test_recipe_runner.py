@@ -315,7 +315,7 @@ class FastRunTests(unittest.TestCase):
                 if success:
                     it.prepare_bus_input(send=send)
                     if send:
-                        it.bind_bus_output.assert_called_once_with("Aux")
+                        it.bind_bus_output.assert_called_once_with("Aux", 5)
                     if fault != "none":
                         evidence = it.note.call_args.kwargs["bus_open"]
                         self.assertEqual(evidence["press_status"], -25204)

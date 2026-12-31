@@ -393,6 +393,10 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
             check_windows(prior_windows + windows)
         return windows[0] if windows else None
 
+    def shows(label):
+        # The Mixer shortens a long name in its slot ("Ozone 12 Eq").
+        return label == plugin or bool(inspect and label and len(label) >= 10 and plugin.startswith(label))
+
     insert_unit(original)
     if inspect and not editor():
         time.sleep(1)
@@ -400,7 +404,7 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
             owned()
             require(selected() and target_strip() == strip, "slot changed")
             button, = [b for group in children(strip) if role(group) == "AXGroup"
-                       and get(group, "AXDescription") == plugin for b in children(group)
+                       and shows(get(group, "AXDescription")) for b in children(group)
                        if role(b) == "AXButton" and matches(get(b, "AXDescription"), "pluginSlotOpenControl")]
             if not editor():
                 press(button)
@@ -410,7 +414,7 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
     # Capture a shortened Mixer label only after picking the exact menu
     # leaf and seeing the full editor title on this single new insert.
     slot, = [i for i, (label, _) in enumerate(slots) if slots[:i]+slots[i+1:] == original
-             and (label == plugin or (inspect and label and len(label) >= 10 and plugin.startswith(label)))]
+             and shows(label)]
     slot_name = slots[slot][0]
     passed.add("insert")
 

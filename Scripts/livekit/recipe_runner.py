@@ -1863,7 +1863,7 @@ RunLoop.main.run()
             return {"kind": "no_output"}
         if m(text, "stereoOutputLabel") or text == "Stereo Output":
             return {"kind": "stereo_output"}
-        if number and (text[:number.start()] == "B" or m(text[:number.start()].strip(), "busOutputLabelPrefix")):
+        if number and (text[:number.start()].strip() == "B" or m(text[:number.start()].strip(), "busOutputLabelPrefix")):
             return {"kind": "bus", "number": int(number.group())}
         return {"text": text}
 
@@ -2000,12 +2000,12 @@ RunLoop.main.run()
             data = struct.unpack(f"<{f.getnframes()}h", f.readframes(f.getnframes()))
         return sorted(max(map(abs, data[i:i + 11025])) for i in range(0, 88200, 11025))[::7]
 
-    def bind_bus_output(self, receiver_name):
+    def bind_bus_output(self, receiver_name, number=5):
         area = self.mixer_area()
         entries = list(self.named_strips(area))
         receiver, = [e for name, e in entries if name == receiver_name]
-        if self.strip(receiver)["input"] != {"kind":"bus", "number":5}:
-            raise RuntimeError("new return is not receiving Bus 5")
+        if self.strip(receiver)["input"] != {"kind":"bus", "number":number}:
+            raise RuntimeError(f"new return is not receiving Bus {number}")
 
         def mode(element):
             raw = [self.get(c, "AXValue") for c in self.ax.children(element)
@@ -2064,7 +2064,7 @@ RunLoop.main.run()
                                   for label in match.groups() if label))
 
     @timed
-    def prepare_bus_input(self, *, send=False):
+    def prepare_bus_input(self, *, send=False, number=5):
         # A Mixer-only return has no Arrange header. Use the fixture's first audio track.
         if (self.read_document_count() != 1
                 or Path(self.osa("get path of front document")).resolve() != self.copy.resolve()):
@@ -2085,7 +2085,7 @@ RunLoop.main.run()
         children = self.ax.children(strip)
         buttons = [k for k, kind in zip(children, self.slot_kinds(children))
                    if self.get(k, "AXRole") == "AXButton" and kind == wanted]
-        bus = {"kind": "bus", "number": 5}
+        bus = {"kind": "bus", "number": number}
         if send:
             # Build the return with the first empty send, independently of
             # the server's assignment and track-selection mechanisms.
@@ -2095,7 +2095,7 @@ RunLoop.main.run()
         else:
             button, = buttons
             if fields["input"] == bus:
-                raise RuntimeError("fixture already uses Bus 5")
+                raise RuntimeError(f"fixture already uses Bus {number}")
         def menus():
             return [e for e in self.ax.children(area) if self.get(e, "AXRole") == "AXMenu"]
 
@@ -2149,7 +2149,7 @@ RunLoop.main.run()
             parent, = [e for e in self.ax.children(menu) if self.L.matches(self.get(e, "AXTitle") or "", "outputPopupBusSubmenuTitle")]
             def leaves():
                 return [e for e, _ in self.ax.walk(parent, 4) if self.get(e, "AXRole") == "AXMenuItem"
-                        and self.input_bus_leaf(self.get(e, "AXTitle") or "", 5)]
+                        and self.input_bus_leaf(self.get(e, "AXTitle") or "", number)]
             item, = leaves()
             if parent not in self.ax.children(menu) or leaves() != [item] or not attached():
                 raise RuntimeError("Bus menu changed before selection")
@@ -2164,10 +2164,10 @@ RunLoop.main.run()
             sends = self.settle("strip0.sends", lambda value: value == expected)
             after = self.settle("strip_names", lambda value: len(value) == len(names) + 1)
             if sends != expected or len(added(names, after)) != 1 or added(after, names):
-                raise RuntimeError("Bus 5 send and its new return did not settle")
-            self.bind_bus_output(added(names, after)[0])
+                raise RuntimeError(f"Bus {number} send and its new return did not settle")
+            self.bind_bus_output(added(names, after)[0], number)
         elif self.settle("strip0.input", lambda value: value == bus) != bus:
-            raise RuntimeError("Bus 5 input did not settle")
+            raise RuntimeError(f"Bus {number} input did not settle")
 
     def mix_name(self, stereo):
         if not stereo:
@@ -3379,8 +3379,8 @@ RunLoop.main.run()
                 self.by_menu(step["menu"])
             elif "close" in step:
                 self.close_own()
-            elif step.get("send_bus") == 5:
-                self.prepare_bus_input(send=True)
+            elif "send_bus" in step:
+                self.prepare_bus_input(send=True, number=step["send_bus"])
             elif step.get("input_bus") == 5:
                 self.prepare_bus_input()
             elif "mute" in step:
@@ -4378,6 +4378,9 @@ def run_rows(it, rows, states, results):
     for index, row in enumerate(rows):
         op, begin = row["op"], time.monotonic()
         key = row_key(row)
+        if os.environ.get("LPM_LANGUAGE_TRACE"):
+            with open(os.environ["LPM_LANGUAGE_TRACE"], "a", encoding="utf-8") as trace:
+                trace.write(json.dumps({"kind": "row", "row": key}) + "\n")
         timing = it.timing = RowTiming(begin, key)
         following = rows[index + 1] if index + 1 < len(rows) else None
         it.share_next = not it.behind and can_share(row, following)

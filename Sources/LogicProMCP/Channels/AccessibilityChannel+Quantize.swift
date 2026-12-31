@@ -743,6 +743,9 @@ extension AccessibilityChannel {
                         guard let text = try description(title), let split = text.range(of: ", "),
                               AXLocalePolicy.regionHelpKeyword.matches(String(text[..<split.lowerBound])),
                               !text[split.upperBound...].trimmingCharacters(in: .whitespaces).isEmpty else { continue }
+                        #if DEBUG
+                        LanguageTrace.compared("region header: button with title")
+                        #endif
                         let nested = try quantizeChildren(title, ax)
                         for disclosure in nested where try role(disclosure) == "AXButton" {
                             guard let label = try description(disclosure),
@@ -767,6 +770,9 @@ extension AccessibilityChannel {
                 let contents = direct
                 for button in contents where try role(button) == "AXButton" {
                     guard let label = try description(button), AXLocalePolicy.regionHelpKeyword.matches(label) else { continue }
+                    #if DEBUG
+                    LanguageTrace.compared("region header: button with title")
+                    #endif
                     // The full-width title can be a second button ("Region, <name>").
                     // Only the separate, exactly labelled disclosure may be pressed.
                     let titles = try contents.filter { element in
@@ -985,6 +991,14 @@ extension AccessibilityChannel {
         return menus
     }
 
+    static func isGridItem(_ title: String, identifier: String) -> Bool {
+        AXLocalePolicy.plain(identifier) == AXLocalePolicy.plain(title)
+    }
+
+    static func isTranslatedCommand(_ title: String, identifier: String) -> Bool {
+        !identifier.contains(where: \.isNumber) && !title.contains(where: \.isNumber) && !isGridItem(title, identifier: identifier)
+    }
+
     private static func quantizeMenuItems(_ menu: AXUIElement, label: AXLocalePolicy.LabelSet,
                                           before: String, ax: AXHelpers.Runtime, tempoTitle: String?) throws -> [AXUIElement] {
         var matches: [AXUIElement] = []
@@ -1002,12 +1016,17 @@ extension AccessibilityChannel {
             // French Logic draws Swing titles with a normal space but uses NBSP in the identifier.
             // The commands after the grids ("Make Groove Template") are translated and keep their English
             // identifier (13.0.1 ko, ja). They are no grid: no number, not marked, and not the one that is wanted.
+            #if DEBUG
+            if tempoTitle == nil, let title = name, let id {
+                LanguageTrace.parses("quantizeItem", id + "\n" + title)
+                LanguageTrace.compared("grid menu: identifier with title")
+            }
+            #endif
             if tempoTitle == nil, role == "AXMenuItem", let title = name, !title.isEmpty, let identifier = id, !identifier.isEmpty,
-               !identifier.contains(where: \.isNumber), !title.contains(where: \.isNumber),
-               AXLocalePolicy.plain(identifier) != AXLocalePolicy.plain(title), !label.matches(title, mode: .exact),
+               isTranslatedCommand(title, identifier: identifier), !label.matches(title, mode: .exact),
                try quantizeString(item, "AXMenuItemMarkChar", ax, stage: "item_mark") ?? "" == "" { continue }
             guard role == "AXMenuItem", let title = name,
-                  tempoTitle != nil || id.map({ AXLocalePolicy.plain($0) == AXLocalePolicy.plain(title) }) == true else {
+                  tempoTitle != nil || id.map({ isGridItem(title, identifier: $0) }) == true else {
                 throw quantizeFailure("grid_item_identity", status:
                     "index=\(seen.count - 1) role=\(role ?? "nil") title=\(String(reflecting: name))"
                     + " identifier=\(String(reflecting: id))")
