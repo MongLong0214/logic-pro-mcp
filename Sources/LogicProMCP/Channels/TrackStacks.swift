@@ -1027,8 +1027,9 @@ enum TrackStackEngine {
                       interimRows[first].name == interim, interimRows[first].binding == rail[first].binding
                 else { throw fail("interim_name_unread") }
                 guard await select(first) else { throw fail("level_selection_unverified") }
-                let written = await router.route(operation: "mixer.set_volume",
-                                                 params: ["index": String(first), "level_db": level])
+                let written = await ChannelRouter.$newStrip.withValue(true) {
+                    await router.route(operation: "mixer.set_volume", params: ["index": String(first), "level_db": level])
+                }
                 try FailureAt.setter("mixer.set_volume", first, level, written) {
                     guard let live = surface.rows(), live.indices.contains(first),
                           live[first].binding == interimRows[first].binding else { return nil }
