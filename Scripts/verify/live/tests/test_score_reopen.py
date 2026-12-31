@@ -186,11 +186,14 @@ class DriverTests(unittest.TestCase):
         self.assertGreater(len(texts), 30)
         with patch.object(live, "language", "en"):
             self.assertEqual([t for t in texts if re.search("[가-힣]", live.ui(t))], [])
-            self.assertTrue(live.shows("Track Headers", "track headers"))
+            self.assertTrue(live.shows("Tracks Header", "트랙 헤더"))
             self.assertFalse(live.shows("Track", "트랙 콘텐츠"))
-            for key in ("trackContentExplicit", "trackHeadersDescription", "trackSoloButton",
-                        "trackMuteButton", "arrangeWindowTitleSuffix"):
-                self.assertNotRegex(live.label(key), "[가-힣]")
+            # As English Logic showed them (evidence/2026-12-12-en-US-navigation.census.jsonl, live runs of 2026-12-31).
+            for text, shown in (("44.1kHz", "44.1 kHz"), ("24비트", "24-bit"), ("인터리브", "Interleaved"), ("WAVE", "WAVE")):
+                self.assertEqual(live.ui(text), shown)
+            self.assertEqual([live.label(key) for key in (
+                "trackContentExplicit", "trackHeadersDescription", "trackSoloButton", "trackMuteButton",
+                "arrangeWindowTitleSuffix")], ["Tracks contents", "Tracks header", "Solo", "Mute", "Tracks"])
             for name, spec in live.COMMANDS.items():
                 self.assertEqual(len(spec["path"]), len(live.menu_entry(name)["path"]))
                 self.assertNotRegex("".join(live.menu_entry(name)["path"]), "[가-힣]")

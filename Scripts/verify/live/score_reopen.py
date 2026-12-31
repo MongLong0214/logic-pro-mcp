@@ -47,7 +47,9 @@ language = "ko"
 
 def ui(text):
     """The text below in the language of the running Logic. A Korean text without an English one is an error."""
-    return text if language == "ko" or not HANGUL.search(text) else ENGLISH[text]
+    if language == "ko":
+        return text
+    return ENGLISH[text] if HANGUL.search(text) else ENGLISH.get(text, text)
 
 
 def shows(value, text):
@@ -172,8 +174,7 @@ def label(key):
     if language == "ko":
         return korean(key)
     catalog = Path(__file__).resolve().parents[3] / "docs/locale/ui-labels.json"
-    canonical = json.loads(catalog.read_text())["labels"][key]["canonical"]
-    return canonical if not HANGUL.search(canonical) else ENGLISH[canonical]
+    return ENGLISH.get(korean(key)) or json.loads(catalog.read_text())["labels"][key]["canonical"]
 
 
 class Host:
@@ -244,7 +245,8 @@ class Host:
         return item["elements"] or []
 
     def untitled(self, window):
-        return bool(re.fullmatch(ui("무제") + r"(?: \d+)? - " + label("arrangeWindowTitleSuffix"), self.value(window, "Title") or ""))
+        title = ui("무제") + r"(?: \d+)? - " + label("arrangeWindowTitleSuffix")
+        return bool(re.fullmatch(title, self.value(window, "Title") or ""))
 
     def window(self, w):
         check(type(w) is int and w > 0, "window handle")
@@ -854,7 +856,9 @@ class Qualification(Host):
         wait(lambda: self.value(midi(), "Description") == ui("MIDI, 소프트웨어 악기, 선택됨"), "software instrument")
         self.one(sheet, "PopUpButton", "기본 패치")
         self.one(sheet, "PopUpButton", "Stereo Output")
-        check(str(self.value(self.one(sheet, "TextField", ident="_NS:601"), "Value")) == "1", "track count")
+        # The one inner number of these windows that differs between the two (navigated censuses of 2026-12-12).
+        count = self.one(sheet, "TextField", ident={"ko": "_NS:601", "en": "_NS:597"}[language])
+        check(str(self.value(count, "Value")) == "1", "track count")
         self.current(w)
         self.press(self.one(sheet, "Button", "생성"))
         wait(lambda: not self.find(w, "Sheet", "새로운 트랙", depth=1), "instrument created")
@@ -1005,7 +1009,7 @@ class Qualification(Host):
         def confirmed():
             row, region = self.lanes()[lane]
             header = self.value(self.one(row, "CheckBox", label("trackMuteButton")), "Value")
-            marked = ui("음소거") in self.value(region, "Description")
+            marked = ui(", 음소거") in self.value(region, "Description")
             observed.update(header=header, region=marked)
             return header == int(muted) and marked == muted
 
@@ -1052,7 +1056,8 @@ class Qualification(Host):
         check(positions == [["1", "1", "1", "1"], ["5", "1", "1", "1"]], f"bounce range {positions}")
         for key, expected in {"773": "WAVE", "812": "24비트", "837": "44.1kHz",
                               "894": "인터리브", "746": "없음"}.items():
-            check(self.value(control("PopUpButton", key), "Value") == ui(expected), "PCM setting " + key)
+            check(self.value(control("PopUpButton", key), "Value") == ui(expected),
+                  f"PCM setting {key} {self.value(control('PopUpButton', key), 'Value')}")
         settings = {"295": ui("오프라인"), "710": ui("끔")}
         actual = {key: self.value(control("PopUpButton", key), "Value") for key in settings}
         if verify:
