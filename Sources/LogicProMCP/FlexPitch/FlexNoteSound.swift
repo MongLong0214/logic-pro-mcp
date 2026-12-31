@@ -265,8 +265,21 @@ struct FlexNoteSound {
                 let ratio = min(from, to) / max(from, to)
                 let mean = source.reduce(0, +) / Double(source.count)
                 guard source.contains(where: { abs(($0 - mean) * (1 - ratio)) > 0.15 }) else { return nil }
-                let errors = zip(source, target).map { p, q in abs(q - mean - (p - mean) * ratio) }
-                try check(targetNumber, errors.max() ?? 0, 0.15, "semitones from requested vibrato")
+                // Logic scales its own pitch curve, which runs behind the sound. 0 % set by hand in Logic's editor left
+                // 0.203 semitones of 0.58, 0.106 at a lag of 6.7 ms, and the same course as this edit (#305). So the
+                // change may lie as far off in time as an edge may, 480 frames, and must fit everywhere then.
+                let last = source.count - 1
+                func error(late: Double) -> Double {
+                    target.indices.map { i in
+                        let x = min(max(Double(i) - late / 240, 0), Double(last))
+                        let j = min(Int(x), last - 1)
+                        let curve = source[j] + (x - Double(j)) * (source[j + 1] - source[j])
+                        return abs(target[i] - (source[i] - (curve - mean) * (1 - ratio)))
+                    }.max() ?? 0
+                }
+                guard last > 0 else { return nil }
+                let left = stride(from: -480.0, through: 480, by: 60).map(error(late:)).min() ?? 0
+                try check(targetNumber, left, 0.15, "semitones from requested vibrato")
             } else if case let .drift(start, by) = change {
                 // Test the signed excursion at the requested end and its
                 // return to the unaffected end without fitting a curve.

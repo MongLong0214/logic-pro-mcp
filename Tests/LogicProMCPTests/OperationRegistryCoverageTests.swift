@@ -113,7 +113,7 @@ struct OperationRegistryCoverageTests {
         #expect(readOnly.count + mutating.count == OperationRegistry.specs.count)
         #expect(readOnly.contains { $0.id == .pluginsGetParamVerified })
         #expect(readOnly.allSatisfy {
-            [.pluginsGetHostParameterManifest, .pluginsGetParamVerified,
+            [.pluginsGetInventory, .pluginsGetHostParameterManifest, .pluginsGetParamVerified,
              .pluginsGetChannelEQStateVerified, .pluginsPlanParameterChanges, .pluginsGetParametersVerified,
              .mixerGetOutputVerified, .mixerGetInputBusVerified,
              .mixerGetSendDestinationVerified, .mixerGetSendBypassVerified].contains($0.id)

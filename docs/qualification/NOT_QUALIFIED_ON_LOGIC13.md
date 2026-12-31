@@ -9,7 +9,7 @@ An operation with a row in the recipe table that the gate cannot read itself is 
 `Scripts/livekit/recipe_runner.py`, which the same qualification runs on the same binary.
 Nothing listed here is reported as qualified.
 
-Listed operations: 125
+Listed operations: 126
 
 ## By reason
 
@@ -18,7 +18,7 @@ Listed operations: 125
 | `consent_probe_only` | 3 |
 | `env_precondition` | 1 |
 | `needs_fixture_value_check` | 2 |
-| `readback_not_compared` | 21 |
+| `readback_not_compared` | 22 |
 | `readback_not_independent` | 1 |
 | `semantic_validator_unavailable` | 12 |
 | `unknown_param_probe_only` | 84 |
@@ -46,6 +46,7 @@ Listed operations: 125
 | `project.is_running` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `project.plan_session_repair` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `system.clear_traces` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
+| `system.doctor` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `system.get_trace` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `system.help` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |
 | `system.list_recent_traces` | `readback_not_compared` | the oracle's verdict does not depend on the readback (shape/domain checks only); the readback is fetched and never compared |

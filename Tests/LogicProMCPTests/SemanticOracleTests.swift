@@ -1325,7 +1325,7 @@ struct SemanticOracleMutationTests {
             response["target_identity"] = identity
             let data = try JSONSerialization.data(withJSONObject: response)
             let accepted = try #require(oracle.evaluate(responseData: data, readbackData: fixture.readbackData))
-            #expect(accepted == (observed == 3))
+            if observed == 3 { #expect(accepted) } else { #expect(!accepted) }
         }
     }
 

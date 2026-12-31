@@ -143,12 +143,13 @@ class RenderTests(unittest.TestCase):
         self.assertFalse(editor_legend(it, "editor", label, [lane, header]))
 
     def test_vibrato_residual_and_prefix(self):
-        def tone(depth):
+        def tone(depth, late=None):
             raw = bytearray(24000*6)
             phase = 0
             for i in range(*self.span):
                 t = (i-self.span[0])/48000
-                phase += 2*math.pi*440*2**(depth*math.sin(2*math.pi*5*t)/12)/48000
+                left = math.sin(2*math.pi*5*t) - (math.sin(2*math.pi*5*(t-late)) if late else 0)
+                phase += 2*math.pi*440*2**(depth*left/12)/48000
                 raw[6*i:6*i+6] = int(2000000*math.sin(phase)).to_bytes(3, "little", signed=True)*2
             return raw
 
@@ -157,6 +158,10 @@ class RenderTests(unittest.TestCase):
         check_sound(Mock(), "vibrato", source, flat, 0, [self.span]*2, False)
         with self.assertRaisesRegex(RuntimeError, "vibrato deviation"):
             check_sound(Mock(), "vibrato", source, tone(.20), 0, [self.span]*2, False)
+        # Logic's own curve runs 7.5 ms late; 25 ms is not its curve.
+        check_sound(Mock(), "vibrato", source, tone(.55, .0075), 0, [self.span]*2, False)
+        with self.assertRaisesRegex(RuntimeError, "vibrato deviation"):
+            check_sound(Mock(), "vibrato", source, tone(.55, .025), 0, [self.span]*2, False)
         k = (self.span[0]-30)*6
         flat[k:k+6] = bytes([1, 0, 0])*2
         with self.assertRaisesRegex(RuntimeError, "before attack"):

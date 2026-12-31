@@ -3,7 +3,8 @@ import Foundation
 
 extension SetupDoctor {
     static func staticVersion(fromStringsOutput output: String) -> StaticVersionResult {
-        let markerPrefix = "LOGIC_PRO_MCP_VERSION="
+        // Derived from the marker, so that the whole text stays in the executable that is read here.
+        let markerPrefix = ServerConfig.versionMarker.prefix { $0 != "=" } + "="
         let markerVersions = output
             .split(separator: "\n")
             .compactMap { line -> String? in
@@ -26,7 +27,15 @@ extension SetupDoctor {
                 versions.append(version.normalizedCore)
             }
         }
-        return versions.count == 1 ? .version(versions[0]) : .indeterminate(versions)
+        // A bare number proves nothing: the executable also names Logic's versions ("13.0.1"), and an old one has no marker.
+        return .indeterminate(versions)
+    }
+
+
+    static func cellarVersion(_ path: String) -> String? {
+        let parts = URL(fileURLWithPath: path).resolvingSymlinksInPath().pathComponents
+        guard let cellar = parts.firstIndex(of: "Cellar"), parts.indices.contains(cellar + 2) else { return nil }
+        return SemanticVersion(parts[cellar + 2])?.normalizedCore
     }
 
 

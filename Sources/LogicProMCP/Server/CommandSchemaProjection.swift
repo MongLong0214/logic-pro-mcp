@@ -88,14 +88,22 @@ enum CommandSchemaProjection {
         )
     }
 
-    /// `tool` with its title and annotations set from the registry.
+    /// The commands of `toolName` that are refused without `confirmed: true`, as the last sentence of its description (#2073).
+    static func confirmationSentence(toolName: String, entries: [OperationCatalogEntry]) -> String {
+        let commands = entries.filter { $0.tool == toolName && ["l2", "l3"].contains($0.confirmation) }.map(\.command).sorted()
+        guard let last = commands.last else { return "" }
+        let named = commands.count == 1 ? "\(last) needs" : commands.dropLast().joined(separator: ", ") + " and \(last) need"
+        return " \(named) confirmed: true."
+    }
+
+    /// `tool` with its title, annotations and confirmation sentence set from the registry.
     static func annotated(
         _ tool: Tool, entries: [OperationCatalogEntry] = OperationCatalog.snapshot().operations
     ) -> Tool {
         Tool(
             name: tool.name,
             title: toolTitles[tool.name],
-            description: tool.description,
+            description: (tool.description ?? "") + confirmationSentence(toolName: tool.name, entries: entries),
             inputSchema: tool.inputSchema,
             annotations: annotations(toolName: tool.name, entries: entries),
             outputSchema: tool.outputSchema,

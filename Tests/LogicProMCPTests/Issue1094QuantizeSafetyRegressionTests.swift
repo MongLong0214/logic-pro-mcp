@@ -683,7 +683,8 @@ struct Issue1094QuantizeSafetyRegressionTests {
         try #require(rows.count == 3)
         #expect(obj["state"] as? String == (["second", "restore"].contains(mode) ? "B" : "A"))
         #expect(obj["region_selection"] as? String == (mode == "restore" ? "not_restored" : "restored"))
-        #expect((obj["region_selection_stopped_at"] is String) == (mode == "restore"))
+        let stopped = obj["region_selection_stopped_at"] as? String
+        if mode == "restore" { #expect(stopped != nil) } else { #expect(stopped == nil) }
         #expect(obj["quantize_popup_window"] as? Int == f.popupNumber)
         if mode == "second" {
             #expect(rows[1]["error"] as? String == "grid_readback_mismatch")

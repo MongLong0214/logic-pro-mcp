@@ -543,7 +543,7 @@ struct ProjectDispatcher: OperationTraceDispatching {
                     hint = "The registered population producer is stopped; no replacement report was published."
                 case SessionPopulationObservation.AcquisitionError.textEditing:
                     failure = .readbackUnavailable
-                    hint = editing.hint ?? "The keyboard-focus/observation guard stopped inspection. No report was published."
+                    hint = editing.hint ?? "The keyboard-focus/observation guard stopped inspection; no replacement report was published."
                 default:
                     failure = .readbackUnavailable
                     hint = "Fresh population acquisition could not verify its owned observation; no replacement report was published."

@@ -647,6 +647,14 @@ extension FlexPitchAnalysisTests {
         } catch let LogicProjectData.Failure.outOfRange(message) {
             #expect(message.contains("note 1") && message.contains("semitones"))
         }
+        // Logic's own curve runs 7.5 ms late (#305): that much is allowed, 25 ms is not.
+        func lagged(_ late: Double) -> FlexNoteSound.Audio {
+            signal(span) { 69 + 0.5 * sin(2 * .pi * 5.5 * $0) - 0.5 * sin(2 * .pi * 5.5 * ($0 - late)) }
+        }
+        let wide = signal(span) { 69 + 0.5 * sin(2 * .pi * 5.5 * $0) }
+        #expect(try flat.compare(wide, lagged(0.0075)) != nil)
+        #expect(throws: LogicProjectData.Failure.self) { _ = try flat.compare(wide, lagged(0.025)) }
+        #expect(throws: LogicProjectData.Failure.self) { _ = try flat.compare(wide, wide) }
         let drift = FlexNoteSound(before: span, after: span, change: .drift(start: true, by: 0.6))
         let falling = signal(span) { 69 + 0.6 * (1 - $0 / 0.3) }
         #expect(try drift.compare(plain, falling) != nil)

@@ -2233,8 +2233,20 @@ extension AccessibilityChannel {
                   visible.height > (horizontal ? 17 : 0) else { return nil }
             // This point discovers a native object; its coordinates grant no
             // action authority. Logic omits this bar from its owner's children.
-            let point = horizontal ? CGPoint(x: visible.midX, y: visible.maxY - 7)
-                : CGPoint(x: visible.maxX - 7, y: visible.midY)
+            var points = [horizontal ? CGPoint(x: visible.midX, y: visible.maxY - 7)
+                : CGPoint(x: visible.maxX - 7, y: visible.midY)]
+            // With "Show scroll bars: Always", as with a mouse attached, the bar has a gutter of its own beside the
+            // strips (13.0.1: 17 points). Its thumb is an AXButton 3 points in, so the edge is what names the bar.
+            let shown = windowFrame.intersection(ownerFrame)
+            if !shown.isNull, (horizontal ? shown.maxY - mixerFrame.maxY : shown.maxX - mixerFrame.maxX) >= 8 {
+                points.append(horizontal ? CGPoint(x: visible.midX, y: mixerFrame.maxY + 2)
+                    : CGPoint(x: mixerFrame.maxX + 2, y: visible.midY))
+            }
+            let barRoles = [kAXScrollBarRole as String, kAXValueIndicatorRole as String]
+            guard let point = points.first(where: { point in
+                guard case .success(let hit?) = hitTest(app, point) else { return false }
+                return AXHelpers.getRole(hit, runtime: runtime.ax).map(barRoles.contains) == true
+            }) else { return nil }
             let orientation = horizontal ? kAXHorizontalOrientationValue as String : kAXVerticalOrientationValue as String
             guard case .success(let hit?) = hitTest(app, point), let hitFrame = frame(hit), hitFrame.contains(point),
                   let hitWindow: AXUIElement = AXHelpers.getAttribute(hit, kAXWindowAttribute as String, runtime: runtime.ax),

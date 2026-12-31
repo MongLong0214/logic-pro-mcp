@@ -269,7 +269,7 @@ DECLARATIONS = {
         r"(?:The source is at {v}(?:, which is not published yet)?\. )?"
         r"(The Formula and `server\.json` name .*)",
     ),
-    SERVER_CONFIG: ('static let serverVersion = "{v}"',),
+    SERVER_CONFIG: ('static let serverVersion = "{v}"', 'static let versionMarker = "LOGIC_PRO_MCP_VERSION={v}"'),
     "Scripts/install.sh": ('VERSION="${{LOGIC_PRO_MCP_VERSION:-v{v}}}"',),
     "Scripts/build_mcpb.py": (
         'python3 Scripts/build_mcpb.py --binary LogicProMCP --version v{v} --out LogicProMCP.mcpb',

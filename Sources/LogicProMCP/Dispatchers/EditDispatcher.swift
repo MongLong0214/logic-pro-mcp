@@ -48,7 +48,7 @@ struct EditDispatcher: OperationTraceDispatching {
             move_to_playhead, rename_region, create_region, write_chord, read_chords. \
             Params by command: \
             split -> {} with LOGIC_PRO_MCP_MIDI_SPLIT_PROJECT set, requires Split Learn and one selected MIDI region at a whole bar in that project; \
-            region_tempo -> {} reads Flex and Smart Tempo on one selected audio region while stopped. Pass flex (boolean) or smart_tempo (displayed entry) with confirmed: true to change it and receive inverse parameters. quantize -> { value: String } ("1/4", "1/8", "1/16", etc.). Bring all selected regions into view. Each changed region takes one Undo. \
+            region_tempo -> {} reads Flex and Smart Tempo on one selected audio region while stopped. Pass flex (boolean) or smart_tempo (displayed entry) with confirmed: true to change it and receive inverse parameters. quantize -> { value: String } ("1/4", "1/8", "1/16", etc.). The selected regions need to intersect the window. Each changed region takes one Undo. \
             duplicate -> { scope?: "selection" | "all_regions" } defaults to the selection. \
             all_regions requires all tracks and the timeline in view with hidden tracks shown. \
             Selects all regions if needed, then repeats once. A single copy must follow the original at the same length. Several copies return State B. \

@@ -269,9 +269,12 @@ def monitored_edit(it, source, name, edits):
     with ThreadPoolExecutor(max_workers=1) as pool:
         pending = pool.submit(edit, it, source, name, edits)
         while not pending.done():
-            windows = it.get(app, "AXWindows")
-            if windows is None:
-                raise RuntimeError("unreadable Logic windows during edit")
+            started = time.monotonic()
+            status, windows = it.ax.f["AXUIElementCopyAttributeValue"](app, "AXWindows", None)
+            if status != 0 or windows is None:
+                raise RuntimeError(f"unreadable Logic windows during edit (AX {status} after "
+                                   f"{time.monotonic() - started:.1f} s)")
+            windows = list(windows)
             if witnessed is not None and witnessed not in windows:
                 witnessed = None
             seen = snapshot(it, windows)
@@ -395,6 +398,11 @@ def measure(it, passed):
     before = saved(it.copy, event_bytes=True)
     if before[TRACK]:
         raise ValueError("expected empty instrument automation")
+    # The first project a freshly started Logic opens keeps its main thread for longer than an AX read
+    # waits (S01-cto-884de, right after the change to German: no answer for 6 s, the whole edit). Take
+    # that opening before the monitored edits.
+    with opened(it, it.copy):
+        pass
     first, rest = it.copy.parent / "first.mid", it.copy.parent / "rest.mid"
     pulse_file(first, 1)
     pulse_file(rest, 9)
