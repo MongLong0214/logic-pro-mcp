@@ -19,6 +19,8 @@ protocol MCUTransportProtocol: Actor {
     ) async throws
     func endpointCensus() async -> VirtualMIDIEndpointCensus
     func stop() async
+    /// Takes the port itself away. `stop()` keeps it for the next start.
+    func unplug() async
 }
 
 extension MCUTransportProtocol {
@@ -50,6 +52,8 @@ extension MCUTransportProtocol {
         _ = onCallbackWorkBudgetDrop
         try await start(onReceive: onReceive, onIngressDrop: onIngressDrop)
     }
+
+    func unplug() async {}
 
     /// Non-CoreMIDI test transports have no endpoint catalog to inspect.
     func endpointCensus() async -> VirtualMIDIEndpointCensus { .none }
@@ -420,6 +424,14 @@ actor MCUChannel: Channel {
         Log.info("MCU Channel stopped", subsystem: "mcu")
     }
 
+    /// A new port under the same name, as after a new start of the server.
+    func replug() async throws {
+        await stop()
+        await transport.unplug()
+        try? await Task.sleep(for: .milliseconds(300))   // Logic hears of both changes, not of none
+        try await start()
+    }
+
     func execute(operation: String, params: [String: String]) async -> ChannelResult {
         switch operation {
         case "mixer.set_volume", "mixer.set_pan":
@@ -529,11 +541,6 @@ actor MCUChannel: Channel {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
     }
-    /// Asks the surface's host who it is. Logic answers on a bound port and changes nothing.
-    func askForFeedback() async {
-        await transport.send(MCUProtocol.encodeDeviceQuery())
-    }
-
     /// Measured on Logic 13.0 (7801), ko, 2026-12-08, first MCU call of a fresh server: Logic's
     /// first feedback came 260-275 ms after the Device Query in 6 of 7 runs; once, right after another
     /// job had relaunched Logic, none came within 1.5 s. 3 s covers the measured case about ten times
