@@ -272,6 +272,10 @@ class CutTests(unittest.TestCase):
                 out = git("show", f"{corrected}:{path}").replace("2026-12-26T00:00:00Z", "2026-12-22T00:00:00Z")
                 if out != originals[path]:
                     expected[path] = out
+        # Since 3.25.0 the version stands a second time in this file, as the text that the doctor finds in the executable.
+        for tree, version in ((originals, "3.22.1"), (expected, "3.23.0")):
+            tree[P.SERVER_CONFIG] = tree[P.SERVER_CONFIG].replace(
+                'VERSION=\\(serverVersion)"', f'VERSION={version}"')
         with tempfile.TemporaryDirectory() as tmp:
             self.write_tree(tmp, originals)
             c = ctx("v3.23.0")
@@ -289,7 +293,7 @@ class CutTests(unittest.TestCase):
             "README.md": ["| Server version |", "`v"],
             "Scripts/build_mcpb.py": ["python3 Scripts/build_mcpb.py"],
             "Scripts/install.sh": ["VERSION="],
-            "Sources/LogicProMCP/Server/ServerConfig.swift": ["static let serverVersion"],
+            "Sources/LogicProMCP/Server/ServerConfig.swift": ["static let serverVersion", "static let versionMarker"],
             "Sources/LogicProMCPListing/Listing.swift": ['"version":'],
             "Tests/LogicProMCPTests/LogicProServerTransportTests.swift": [
                 "#expect(snapshot.startupBanner", "#expect(banner", "#expect(snapshot.startupBanner"],

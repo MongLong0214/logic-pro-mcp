@@ -30,7 +30,7 @@ private func doctorRuntime(
             return .init(exitCode: 0, stdout: "arm64\n", stderr: "")
         }
         if executable == "/usr/bin/strings", arguments.count == 2 {
-            return .init(exitCode: 0, stdout: "\(ServerConfig.serverVersion)\n", stderr: "")
+            return .init(exitCode: 0, stdout: "\(ServerConfig.versionMarker)\n", stderr: "")
         }
         if executable == "/opt/homebrew/bin/brew" || executable == "/usr/local/bin/brew",
            arguments == ["list", "--versions", "logic-pro-mcp"] {
@@ -1211,7 +1211,7 @@ private func issue26RepositoryRootURL() -> URL {
                     return .init(exitCode: 0, stdout: "arm64\n", stderr: "")
                 }
                 if executable == "/usr/bin/strings", arguments.count == 2 {
-                    return .init(exitCode: 0, stdout: "\(ServerConfig.serverVersion)\n", stderr: "")
+                    return .init(exitCode: 0, stdout: "\(ServerConfig.versionMarker)\n", stderr: "")
                 }
                 return nil
             }
@@ -1250,7 +1250,7 @@ private func issue26RepositoryRootURL() -> URL {
                     return .init(exitCode: 0, stdout: "arm64\n", stderr: "")
                 }
                 if executable == "/usr/bin/strings", arguments.count == 2 {
-                    return .init(exitCode: 0, stdout: "\(ServerConfig.serverVersion)\n", stderr: "")
+                    return .init(exitCode: 0, stdout: "\(ServerConfig.versionMarker)\n", stderr: "")
                 }
                 return nil
             }
@@ -1279,7 +1279,7 @@ private func issue26RepositoryRootURL() -> URL {
                     return .init(exitCode: 0, stdout: "arm64\n", stderr: "")
                 }
                 if executable == "/usr/bin/strings", arguments.count == 2 {
-                    return .init(exitCode: 0, stdout: "\(ServerConfig.serverVersion)\n", stderr: "")
+                    return .init(exitCode: 0, stdout: "\(ServerConfig.versionMarker)\n", stderr: "")
                 }
                 return nil
             }

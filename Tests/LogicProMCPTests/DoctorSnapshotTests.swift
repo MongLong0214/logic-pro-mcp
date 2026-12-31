@@ -184,6 +184,36 @@ import Testing
     try active.close()
 }
 
+/// An upgrade that deletes the old version leaves a server whose file is gone; proc_pidpath no longer knows its path.
+@Test func doctorSeesAServerWhoseFileWasDeleted() throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let file = folder.appendingPathComponent("LogicProMCP")
+    try FileManager.default.copyItem(atPath: "/bin/cat", toPath: file.path)
+    let process = Process()
+    process.executableURL = file
+    process.standardInput = Pipe()
+    try process.run()
+    defer { process.terminate(); process.waitUntilExit() }
+    let before = DoctorSnapshot.servers()[process.processIdentifier]
+    #expect(before?.path.hasSuffix("/LogicProMCP") == true)
+    #expect(before?.deleted == false)
+    try FileManager.default.removeItem(at: file)
+    let after = DoctorSnapshot.servers()[process.processIdentifier]
+    #expect((after?.path as NSString?)?.lastPathComponent == "LogicProMCP")
+    #expect(after?.deleted == true)
+}
+
+@Test func doctorProjectChooserIsNoProject() {
+    var snapshot = DoctorSnapshot(client: .init(name: "Codex"))
+    snapshot.apply(["Application": .init(outcome: .readable, ms: 0), "Windows": .init(outcome: .chooser, ms: 3)])
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.screen == "Codex · Server check\nLogic is open without a project.\nOpen one, then ask again.")
+    #expect(snapshot.markdown.contains("- Windows — project chooser (3 ms)"))
+    #expect(snapshot.notes == ["Logic answered in 1 ms."])
+}
+
 @Test func doctorPostEventReasonReplay() {
     let log = """
     AUTHREQ msgID=12.1, service=kTCCServicePostEvent,

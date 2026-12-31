@@ -274,11 +274,11 @@ enum SessionPopulationObservation {
             let names = ["AXTextField": "text field", "AXTextArea": "text area", "AXComboBox": "combo box",
                          "AXGroup": "group", "AXRow": "row", "AXTable": "table", "AXWindow": "window",
                          "AXSheet": "sheet", "AXDialog": "dialog", "AXScrollArea": "scroll area",
-                         "AXToolbar": "toolbar", "AXOutline": "outline", "AXSearchField": "search field"]
+                         "AXLayoutItem": "track or channel strip", "AXToolbar": "toolbar", "AXOutline": "outline", "AXSearchField": "search field"]
             let editor = names[role] ?? "text editor"
             let place = parent.flatMap { names[$0] }.map { " in a Logic " + $0 } ?? " in Logic"
             lock.withLock {
-                if detail == nil { detail = "A \(editor)\(place) had keyboard focus. Finish editing and try again." }
+                if detail == nil { detail = "A \(editor)\(place) had keyboard focus. Finish editing and try again; no replacement report was published." }
             }
         }
     }
