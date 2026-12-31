@@ -153,9 +153,12 @@ class TestRoundTrip(unittest.TestCase):
             with self.assertRaises(Refuse):
                 runner.source_banks(lines)
             for line in lines:
-                bank, mapping = runner.program_files(Path(d) / "Draft", line)
+                # A kit keeps the zones of its final source, a pitched part those of the draft.
+                bank, mapping = (runner.source_program(Path(d), line) if line.role in runner.UNPITCHED
+                                 else runner.program_files(Path(d) / "Draft", line))
                 bank.mkdir(parents=True); mapping.parent.mkdir(parents=True, exist_ok=True); mapping.write_text("{}")
-            self.assertEqual(runner.source_banks(lines)[lines[0].name], runner.program_files(Path(d) / "Draft", lines[0]))
+            self.assertEqual(runner.source_banks(lines), {
+                line.name: runner.program_files(Path(d) / ("" if line.role in runner.UNPITCHED else "Draft"), line) for line in lines})
             os.environ["LPM_MIDI_ASIS"] = "0"
             self.assertIsNone(runner.source_banks(lines))
 
