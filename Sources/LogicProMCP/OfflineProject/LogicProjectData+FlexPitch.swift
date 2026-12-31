@@ -18,6 +18,8 @@ extension LogicProjectData {
         static let vibrato = 48, driftIn = 64, formant = 72, driftOut = 76
         /// The entry's counter that names its audio region record.
         static let regionKey = 44
+        /// The source frame of the mark that keeps the sound before a note's attack as it is: 20 ms at 44.1 kHz, or half the gap.
+        static func hold(_ note: Int, after end: Int) -> Int? { note - end < 4 ? nil : note - min(882, (note - end) / 2) }
         static let edited = [frame, tick, length, gain, correction, shift, detected, vibrato, driftIn, formant, driftOut]
     }
 

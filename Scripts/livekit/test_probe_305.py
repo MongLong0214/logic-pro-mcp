@@ -85,11 +85,8 @@ class RenderTests(unittest.TestCase):
         i = (self.span[1]+300)*6
         b[i:i+6] = bit
         check()
-        b[i:i+6] = bytes([83, 0, 0])*2  # Logic redraws an edge at -100 dBFS
-        check()
-        b[i:i+6] = bit
         for frame, value in ((self.span[0]-1, bit), (self.span[1]+480, bit),
-                             (self.span[1]+300, bytes([44, 1, 0])*2)):
+                             (self.span[1]+300, bytes([2, 0, 0])*2)):
             k = frame*6
             b[k:k+6] = value
             with self.assertRaisesRegex(RuntimeError, "outside|edge"):

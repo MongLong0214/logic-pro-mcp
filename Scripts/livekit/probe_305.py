@@ -253,10 +253,10 @@ def check_render(reading, before, after):
 
 def note_bytes(project, index):
     data, head, _ = audio_source(project)
-    at = head + 80
-    for _ in range(index):
+    at = head
+    for _ in range(index + 1):
         at += 80
-        if not data[at+5] & 64:  # explicit end marker
+        while data[at+7] == 0xaa and not data[at+5] & 64:  # plain marks between the notes
             at += 80
     require(data[at+7] == 0xaa and data[at+5] & 64, "missing fixture note")
     start, length = (struct.unpack_from("<I", data, at+k)[0] for k in (0, 16))
@@ -287,9 +287,9 @@ def split_point(region_tick, note_tick, lo, hi):
     return tick, boundary
 
 
-def quiet_frame(raw, i, steps=1):
+def quiet_frame(raw, i):
     # One quantization step in either 24-bit channel.
-    return all(abs(int.from_bytes(raw[j:j+3], "little", signed=True)) <= steps for j in (i, i+3))
+    return all(abs(int.from_bytes(raw[j:j+3], "little", signed=True)) <= 1 for j in (i, i+3))
 
 
 def click_off(it):
@@ -393,15 +393,15 @@ def check_sound(it, name, raw, changed, origin, spans, inverse, others=((), ()),
             require(all(quiet_frame(data, k) for k in range(lo, hi, 6) if not u <= k < v),
                     "occupied destination or sound left behind")
 
-    # Walk the complement of the union. Allow mono differences only within ten milliseconds of a measured
-    # edge, where the edge itself may lie, and below one 16-bit step (S02: 83 steps, 161 frames before an attack).
+    # Walk the complement of the union. Allow one-bit mono differences
+    # only within ten milliseconds of a measured edge.
     stop = 0
     for lo, hi in sorted(r for pair in pairs for r in pair) + [(len(raw), len(raw))]:
         if stop < lo and raw[stop:lo] != changed[stop:lo]:
             for k in range(stop, lo, 6):
                 if raw[k:k+6] != changed[k:k+6]:
                     near = (stop > 0 and k-stop < 480*6) or (lo < len(raw) and lo-k <= 480*6)
-                    require(near and all(quiet_frame(data, k, 256) and data[k:k+3] == data[k+3:k+6]
+                    require(near and all(quiet_frame(data, k) and data[k:k+3] == data[k+3:k+6]
                                          for data in (raw, changed)), f"PCM outside note changed at {k//6}")
         stop = max(stop, hi)
     if name in ("move", "start", "end"):
@@ -420,8 +420,8 @@ def check_sound(it, name, raw, changed, origin, spans, inverse, others=((), ()),
     if name == "gain":
         check_gain(base, effect, -6)
     elif name == "vibrato":
-        # Logic subtracts its own pitch curve, which runs 7.5 ms behind the sound (R5z02b: 0.203 semitones are left
-        # of 0.58, a quarter turn late; 0.085 once that is allowed for). As far as an edge may be off, so may the curve.
+        # Logic subtracts its own pitch curve, which runs behind the sound. 0 % set by hand in Logic's editor leaves
+        # 0.203 semitones of 0.58, 0.106 at a lag of 6.7 ms (S04-notes-control2). As far as an edge may be off, so may the curve.
         center = sum(p)/len(p)
 
         def left(late):

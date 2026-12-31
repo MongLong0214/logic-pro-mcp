@@ -96,8 +96,8 @@ struct FlexNoteSound {
     }
 
     // One 24-bit quantization step per channel.
-    private static func quietFrame(_ left: Float, _ right: Float, steps: Float = 1) -> Bool {
-        max(abs(left), abs(right)) <= steps / 8388608
+    private static func quietFrame(_ left: Float, _ right: Float) -> Bool {
+        max(abs(left), abs(right)) <= 1.0 / 8388608
     }
 
     // One millisecond of stereo silence separates islands. A zero crossing
@@ -216,9 +216,7 @@ struct FlexNoteSound {
             case 2: guard Self.quietFrame(a.left[i], a.right[i]) else { throw mismatch }
             case 0:
                 guard mask[i] & 4 != 0, a.left[i] == a.right[i], b.left[i] == b.right[i],
-                      // Logic draws a note's edge anew: 13 frames of -100 dBFS came 161 frames before an attack (#305).
-                      // Where the edge itself may lie, less than one 16-bit step is no other sound.
-                      Self.quietFrame(a.left[i], a.right[i], steps: 256), Self.quietFrame(b.left[i], b.right[i], steps: 256) else {
+                      Self.quietFrame(a.left[i], a.right[i]), Self.quietFrame(b.left[i], b.right[i]) else {
                     throw LogicProjectData.Failure.outOfRange("Flex PCM changed outside notes at frame \(i)")
                 }
             default: break
@@ -267,7 +265,8 @@ struct FlexNoteSound {
                 let ratio = min(from, to) / max(from, to)
                 let mean = source.reduce(0, +) / Double(source.count)
                 guard source.contains(where: { abs(($0 - mean) * (1 - ratio)) > 0.15 }) else { return nil }
-                // Logic scales its own pitch curve, which was measured 7.5 ms behind the sound (#305): the
+                // Logic scales its own pitch curve, which runs behind the sound. 0 % set by hand in Logic's editor left
+                // 0.203 semitones of 0.58, 0.106 at a lag of 6.7 ms, and the same course as this edit (#305). So the
                 // change may lie as far off in time as an edge may, 480 frames, and must fit everywhere then.
                 let last = source.count - 1
                 func error(late: Double) -> Double {

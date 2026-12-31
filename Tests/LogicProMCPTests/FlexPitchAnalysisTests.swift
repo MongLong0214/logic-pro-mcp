@@ -536,9 +536,8 @@ extension FlexPitchAnalysisTests {
             samples[index] = steps / 8388608
             return .init(left: samples, right: samples, region: 0)
         }
-        // 83 steps (-100 dBFS) is what Logic left beside a redrawn edge; one 16-bit step is the limit.
-        #expect(try plan.compare(a, changed(12300, 83)) != nil)
-        for b in [changed(2399, 1), changed(12480, 2), changed(12300, 257)] {
+        #expect(try plan.compare(a, changed(12300, 1)) != nil)
+        for b in [changed(2399, 1), changed(12480, 1), changed(12300, 2)] {
             #expect(throws: LogicProjectData.Failure.self) { _ = try plan.compare(a, b) }
         }
     }
