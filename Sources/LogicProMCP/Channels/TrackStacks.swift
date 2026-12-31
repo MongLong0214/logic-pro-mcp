@@ -2202,10 +2202,13 @@ extension AccessibilityChannel {
     }
 
     static func sameStackRoutes(_ a: [AuxBus.Strip], _ b: [AuxBus.Strip]) -> Bool {
-        a.count == b.count && zip(a, b).allSatisfy { now, prior in
-            now.matchesPeer(prior, summing: true) && (prior.outputBus == nil || now.outputBus == prior.outputBus)
-                && (prior.inputBus == nil || now == prior)
+        guard a.count == b.count else { return false }
+        for (now, prior) in zip(a, b) {
+            guard now.matchesPeer(prior, summing: true) else { return false }
+            if prior.outputBus != nil, now.outputBus != prior.outputBus { return false }
+            if prior.inputBus != nil, now != prior { return false }
         }
+        return true
     }
 
     // Create Track Stack takes no bus argument. Logic chose it, and only the
