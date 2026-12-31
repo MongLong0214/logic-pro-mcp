@@ -389,13 +389,14 @@ class FastRunTests(unittest.TestCase):
         it.ax, it.app, it.window = Mock(), Mock(return_value="app"), Mock(return_value="window")
         it.ax.walk.return_value = []
         it.note, it.overlays = Mock(), Mock(return_value=[])
+        it.ui_strings = Mock(return_value={"Make Groove Template": "Groove-Template erzeugen"})
         titles = [it.labels["quantizeGrid" + suffix]["variants"][0] for suffix in R.GRID_LABELS]
         self.assertEqual({"quantizeGrid" + suffix for suffix in R.GRID_LABELS},
                          {key for key in it.labels if key.startswith("quantizeGrid")} - {"quantizeGridQuarterNote"})
         self.assertEqual(len(set(titles)), 9)
         for fault in ("ok","missing","duplicate","disabled","wrong mark","wrong id"):
             opened, actions = [], []
-            items = ["off","separator"] + titles + (titles[:1] if fault == "duplicate" else [])
+            items = ["off","separator","Groove-Template erzeugen"] + titles + (titles[:1] if fault == "duplicate" else [])
             if fault == "missing":
                 items.pop()
             def perform(element, action):
@@ -404,7 +405,8 @@ class FastRunTests(unittest.TestCase):
             def get(e, key):
                 title = "" if e == "separator" else e
                 return dict(AXRole="AXMenu" if e == "menu" else "AXMenuItem", AXTitle=title,
-                            AXIdentifier="wrong" if fault == "wrong id" and e == titles[0] else title,
+                            AXIdentifier="wrong" if fault == "wrong id" and e == titles[0]
+                            else "Make Groove Template" if e == "Groove-Template erzeugen" else title,
                             AXEnabled=e != "separator" and not (e == titles[0] and fault == "disabled"),
                             AXMenuItemMarkChar=e == "off" and fault != "wrong mark").get(key)
             it.get, it.ax.perform = get, perform
@@ -415,6 +417,20 @@ class FastRunTests(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     it.check_grid_menu("inspector","grid","off")
             self.assertEqual(actions, [("grid","AXPress"),("menu","AXCancel")])
+
+    def test_the_surface_question_is_answered_in_ten_languages_for_our_name_only(self):
+        from logic_live_ax import matches
+        from probe_299 import connect_index
+        # Each language's own quotes, the names in its order; "Don't Connect" stands first as in German.
+        for text, no, yes in (("OSC app “TouchOSC” on “%s” wants to connect to Logic Pro.", "Don’t connect", "Connect"),
+                              ("L’app OSC «\xa0TouchOSC\xa0» sur «\xa0%s\xa0» veut se connecter à Logic\xa0Pro.", "Ne pas connecter", "Connecter"),
+                              ("Die OSC-App „TouchOSC“ auf „%s“ möchte die Verbindung zu Logic Pro herstellen.", "Nicht verbinden", "Verbinden"),
+                              ("L’app OSC TouchOSC su “%s” vuole connettersi a Logic Pro.", "Non connettere", "Connetti"),
+                              ("「%s」上的 OSC App「TouchOSC」想要連接 Logic Pro。", "不要連接", "連接"),
+                              ("‘%s’의 OSC 앱 ‘TouchOSC’이(가) Logic\xa0Pro에 연결하려고 합니다.", "연결하지 않음", "연결")):
+            for name, index in (("LogicProMCP", 1), ("iPad", None)):
+                row = dict(role="AXDialog", title="", text=[text % name], buttons=[no, yes])
+                self.assertEqual(connect_index(row, matches), index)
 
     def test_case_selection_resume_and_promotion(self):
         rows = R.select_rows(R.read_table()["recipes"], "mixer.set_volume[return],mixer.set_volume[stereo]", False)

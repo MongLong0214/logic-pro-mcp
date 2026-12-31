@@ -30,7 +30,7 @@ def windows(it):
         title = it.get(window, "AXTitle") or ""
         row = dict(role=role, title=title, modal=bool(it.get(window, "AXModal")))
         rows.append(row)
-        if (title in ("Control Surface Setup", "컨트롤 서피스 설정", "コントロールサーフェス設定")
+        if (it.L.matches(title, "controlSurfaceSetupWindowTitle")
                 and it.get(window, "AXRole") == "AXWindow" and not it.get(window, "AXDocument")):
             setups.append(window)
         if role in ("AXDialog", "AXSystemDialog", "AXSheet") or row["modal"]:
@@ -46,19 +46,18 @@ def windows(it):
     return rows, dialogs, setups
 
 
-def connect_index(row):
+def connect_index(row, matches):
     # LB-33. Never consent to a different device or a generic connection prompt.
     text = " ".join(row["text"]).lower()
     names = {"logicpromcp", "logicpromcp-osc", "logicpromcp-osc.local", "logicpromcp [ipad] (touchosc)"}
-    quoted = re.findall(r"""["'‘“]([^"'’”]+)["'’”]""", text)
+    quoted = [q.strip() for q in re.findall(r"""["'‘“„«「]([^"'’”“»」]+)["'’”“»」]""", text)]
+    if "l’app osc touchosc su “" in text:     # the Italian sentence leaves the app's own name without quotes
+        quoted.append("touchosc")
     if (row["role"] != "AXDialog" or row["title"] or "touchosc" not in quoted
             or len(quoted) != 2 or not names.intersection(quoted)):
         return None
-    labels = [s.replace("’", "'") for s in row["buttons"]]
-    for yes, no in (("Connect", "Don't connect"), ("연결", "연결하지 않음"), ("接続", "接続しない")):
-        if sorted(labels) == sorted([yes, no]):
-            return labels.index(yes)
-    return None
+    yes = [i for i, label in enumerate(row["buttons"]) if matches(label, "oscConnectAlertButton")]
+    return yes[0] if len(yes) == 1 and len(row["buttons"]) == 2 else None
 
 
 def udp(pid):
@@ -90,7 +89,7 @@ def start_surface(it):
             previous = state
         if len(bound) == 1 and len(dialogs) == 1 and not pressed:
             row, buttons = dialogs[0]
-            index = connect_index(row)
+            index = connect_index(row, it.L.matches)
             if index is not None:
                 status = it.ax.perform(buttons[index], "AXPress")
                 it.note(connect_pressed=row, ax_status=status)
@@ -139,7 +138,7 @@ def independent(it, *points):
             it.failures.setdefault(point, detail)
 
 
-def run(points, measure, fixture=FIXTURE, timeout=520):
+def run(points, measure, fixture=FIXTURE, timeout=520, surface=True):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", type=Path, required=True)
@@ -176,13 +175,13 @@ def run(points, measure, fixture=FIXTURE, timeout=520):
         require(subprocess.check_output(["osascript", "-e", count], text=True, timeout=10).strip() in ("", "0"),
                 "a document is already open")
         shutil.copytree(fixture, it.copy)
-        os.environ["LOGIC_MCP_OSC_SURFACE"] = "1"
+        os.environ["LOGIC_MCP_OSC_SURFACE"] = "1" if surface else "0"
         os.environ["LOGIC_MCP_OSC_TRACE"] = str(out / "osc.trace")
         try:
             subprocess.run(["open", "-b", "com.apple.logic10", str(it.copy)], check=True, timeout=20)
             it.bring("com.apple.logic10")
             it.ready()
-            start_surface(it)
+            start_surface(it) if surface else it.start()
             it.note(binary_sha256=hashlib.sha256(Path(args.binary).read_bytes()).hexdigest(), locale=it.locale())
             it.names.update({f"track{i}": n for i, n in enumerate(it.read_tracks())})
             require(it.get(it.pane("play"), "AXValue") == 0, "transport not stopped")
@@ -365,24 +364,25 @@ circuits = ["PltnDigt", "Studio A", "Studio T", "ClassicA", "VintageA", "Vintage
 points = ["surface", "recall", "unsupported", "confirmation", "advice", "no-op", "undo", *circuits, "compressor-reset", "duplicate"]
 
 
-def gain_values(it):
+def controls_rows(it, *labels):
+    """The two sliders of each named Compressor row in the Controls view: [[value, Logic's text], ...]."""
     from probe_1921 import controls_view, editor
 
     def read(window):
         table, = [e for e, _ in it.ax.walk(window, 12) if it.get(e, "AXRole") == "AXTable"]
-        gains = {}
+        found = {}
         for row in it.get(table, "AXRows") or []:
             nodes = [e for e, _ in it.ax.walk(row, 6)]
-            labels = [str(it.get(e, "AXValue")).strip().rstrip(":") for e in nodes if it.get(e, "AXRole") == "AXStaticText"]
-            for label in ("Input Gain", "Output Gain"):
-                if label not in labels:
+            texts = [str(it.get(e, "AXValue")).replace(":", "").strip() for e in nodes if it.get(e, "AXRole") == "AXStaticText"]
+            for label in labels:
+                if label not in texts:
                     continue
-                sliders = [it.get(e, "AXValue") for e in nodes if it.get(e, "AXRole") == "AXSlider"]
-                require(label not in gains and len(sliders) == 2 and all(v is not None for v in sliders), (label, sliders))
-                gains[label] = sliders
-        require(len(gains) == 2, gains)
-        it.note(controls_view_gains=gains)
-        return gains
+                sliders = [[it.get(e, "AXValue"), it.get(e, "AXValueDescription")] for e in nodes if it.get(e, "AXRole") == "AXSlider"]
+                require(label not in found and len(sliders) == 2 and all(v is not None for v, _ in sliders), (label, sliders))
+                found[label] = sliders
+        require(len(found) == len(labels), found)
+        it.note(controls_view_rows=found)
+        return found
 
     require([name for name, _ in it.read_strip(0, "inserts")].count("Compressor") == 1, "expected one Compressor")
     opened = [w for w in it.get(it.app(), "AXWindows") if it.get(w, "AXTitle") == it.names["track0"]
@@ -394,6 +394,10 @@ def gain_values(it):
             return read(window)
     with editor(it, "Compressor") as window:
         return read(window)
+
+
+def gain_values(it):
+    return controls_rows(it, "Input Gain", "Output Gain")
 
 
 def measure(it, check):

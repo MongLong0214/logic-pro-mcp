@@ -846,6 +846,7 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         from probe_1921 import first_strip, owned, parameter
         with self.mixer_for_read():
             def windows():
+                self.close_load_notice()
                 return list(self.get(self.app(), "AXWindows") or [])
             before = windows()
             if not before:

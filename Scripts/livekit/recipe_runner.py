@@ -340,7 +340,7 @@ def organize_plan(reply, expected, names):
     return (reply["snapshot_id"] == expected["snapshot"] and reply["execution_mode"] == "apply_session_repair"
             and reply["write_attempted"] is False and reply["track_coverage"] == "complete"
             and reply["unmatched_overrides"] == [] and rows[0]["track_ref"] == expected["ref"]
-            and [(r["track_index"], r["name"]) for r in rows] == list(enumerate(names))
+            and sorted((r["track_index"], r["name"]) for r in rows) == list(enumerate(names))   # listed by group
             and len(rename) == 1 and rename[0]["executable"] is True
             and rename[0]["from"] == names[0] and rename[0]["to"] == "Recipe Voice")
 
@@ -1345,7 +1345,16 @@ class Live:
                     frames=[self.ax.frame(e) for _, e in strips]))
         except Exception as error:
             seen["unreadable"] = str(error)
+        seen["windows"] = self.shown_windows()
         return seen
+
+    def shown_windows(self):
+        """Every window of Logic by its title, and those without a project also by their texts. Evidence only."""
+        try:
+            return [[self.get(w, "AXSubrole"), self.get(w, "AXTitle")] if self.get(w, "AXDocument") else self.overlay_text(w)
+                    for w in self.get(self.app(), "AXWindows") or []]
+        except Exception as error:
+            return str(error)
 
     def read_population(self, *, retain_elements=False):
         # Prove the association by moving exclusive header selection on the
@@ -2497,6 +2506,7 @@ RunLoop.main.run()
     def overlays(self):
         if not self.read_logic_running():
             return []
+        self.close_load_notice()
         app = self.app()
         windows = self.get(app, "AXWindows")
         if windows is None:
@@ -2836,9 +2846,8 @@ RunLoop.main.run()
         return counts
 
     def read_project_facts(self):
-        import plistlib
-        facts = plistlib.loads((self.copy / "Alternatives/000/MetaData.plist").read_bytes())
-        return {"track_count": len(self.read_tracks()), "tempo": float(facts["BeatsPerMinute"])}
+        # The audit tells what the session read; a tempo nobody read is left out (#2054).
+        return {"track_count": len(self.read_tracks()), "name": self.copy.name, "file_path": str(self.copy)}
 
     def ui_strings(self):
         locale = self.locale()
@@ -2882,9 +2891,12 @@ RunLoop.main.run()
         def item():
             view, = [e for e in self.ax.children(self.get(self.app(), "AXMenuBar"))
                      if self.L.matches(self.get(e, "AXTitle"), "viewMenuBar")]
-            found, = [e for menu in self.ax.children(view) for e in self.ax.children(menu)
-                      if self.get(e, "AXTitle") == strings["Customize Control Bar and Display…"]]
-            return found
+            def found():
+                return [e for menu in self.ax.children(view) for e in self.ax.children(menu)
+                        if (self.get(e, "AXTitle") or "").replace("\xa0", " ")
+                        == strings["Customize Control Bar and Display…"].replace("\xa0", " ")]
+            only, = wait_for(found, bool, 3)
+            return only
         prior = self.get(self.app(), "AXWindows")
         if not prior or window not in prior:
             raise RuntimeError("cannot identify original control bar window")
@@ -3241,13 +3253,15 @@ RunLoop.main.run()
         self.ax.perform(button, "AXPress")
         menu, = wait_for(menus, bool, 3)
         try:
-            entries, marked = [], []
+            entries, marked, strings = [], [], self.ui_strings()
             for item in self.ax.children(menu):
                 title, identifier, enabled = (self.get(item, k) for k in ("AXTitle", "AXIdentifier", "AXEnabled"))
                 if self.get(item, "AXRole") != "AXMenuItem":
                     raise RuntimeError("unknown grid menu child")
                 if title == "" and not identifier and enabled == 0:
                     continue  # Logic 13.0.1 separator
+                if title and identifier and title != identifier and strings.get(identifier) == title:
+                    continue  # a command beside the grids, "Make Groove Template": Logic names it by its English key
                 if not title or not identifier or title.replace("\xa0", " ") != identifier.replace("\xa0", " "):
                     raise RuntimeError(f"unverified grid item {title!r}, {identifier!r}")
                 if self.get(item, "AXMenuItemMarkChar"):
@@ -3582,6 +3596,40 @@ RunLoop.main.run()
                 self.ax.set(region, "AXSelected", True)   # Logic toggles the bit
 
     @timed
+    def open_copy(self):
+        """A Logic that starts with a project keeps its project chooser as the main window: it takes the keys, has
+        no document, and Undo is dimmed in front of it. So Logic starts alone, and what it shows is closed first."""
+        if not self.read_logic_running():
+            subprocess.run(["open", "-b", "com.apple.logic10"], check=True, timeout=30)
+            def shown():
+                return list(self.get(self.app(), "AXWindows") or []) if self.read_logic_running() else []
+            first = wait_for(shown, bool, 30)
+            self.note(started_logic=True, windows=self.shown_windows())
+            for window in first:
+                button = None if self.get(window, "AXDocument") else self.get(window, "AXCloseButton")
+                if button is not None:
+                    self.ax.perform(button, "AXPress")
+            if wait_for(shown, lambda found: not found, 10):
+                raise RuntimeError("a window of the started Logic did not close")
+        subprocess.run(["open", "-b", "com.apple.logic10", str(self.copy)], check=True, timeout=30)
+
+    def close_load_notice(self):
+        """Logic explains that plug-ins load as needed when one is touched. Press OK, by Logic's own words. Its "do not
+        show again" stays as it is: that would change the user's Logic for good."""
+        for window in self.get(self.app(), "AXWindows") or []:
+            if self.get(window, "AXTitle") or self.get(window, "AXSubrole") not in ("AXDialog", "AXSystemDialog"):
+                continue
+            items = [(e, self.get(e, "AXRole")) for e, _ in self.ax.walk(window, 6)]
+            strings = self.strings = vars(self).get("strings") or self.ui_strings()
+            text, = [value for key, value in strings.items() if key.startswith("Plug-ins load as needed\n")]
+            if text.split("\n")[0] not in [self.get(e, "AXValue") for e, role in items if role == "AXStaticText"]:
+                continue
+            ok, = [e for e, role in items if role == "AXButton" and self.get(e, "AXTitle") == strings["OK"]]
+            self.ax.perform(ok, "AXPress")
+            if wait_for(lambda: window in (self.get(self.app(), "AXWindows") or []), lambda open_: not open_, 3):
+                raise RuntimeError("the plug-in loading notice did not close")
+            self.note(closed_load_notice=True)
+
     def recover(self):
         """Never measure the next command on a copy that failed its restoration."""
         previous_window = self.held
@@ -3595,7 +3643,7 @@ RunLoop.main.run()
         vars(self).pop("trace", None)
         self.send_slots = []
         self.prepared = None
-        subprocess.run(["open", "-b", "com.apple.logic10", str(self.copy)], check=True, timeout=30)
+        self.open_copy()
         self.bring("com.apple.logic10")
         self.ready()
         self.note(reopened=True, same_window=None if previous_window is None else self.window() == previous_window,
@@ -4398,7 +4446,7 @@ def run_rows(it, rows, states, results):
             print("no reader", key, reader)
             continue
         wrong, lost, before, after = [], [], None, None
-        original = None
+        original = windows = None
         it.adjustments = ExitStack()
         try:
             if retry_cleanup and baseline is not None:
@@ -4416,6 +4464,8 @@ def run_rows(it, rows, states, results):
                     wrong, lost, before, after = it.row(row, states)
             else:
                 wrong, lost, before, after = it.row(row, states)
+            if wrong or lost:
+                windows = it.shown_windows()
         except Exception as error:
             source = traceback.extract_tb(error.__traceback__)[-1]
             window = it.window_evidence()
@@ -4441,7 +4491,7 @@ def run_rows(it, rows, states, results):
                             phases={k: round(v, 4) for k, v in timing.phases.items()},
                             functions={k: round(v, 4) for k, v in timing.functions.items()},
                             receive_seconds={k: round(v, 4) for k, v in timing.receive_seconds.items()},
-                            wrong=wrong, lost=lost, before=before, after=after,
+                            wrong=wrong, lost=lost, before=before, after=after, windows=windows,
                             seconds=round(timing.since - begin, 1)))
         # Do not publish a pass until the shared preparation is undone and
         # the original project's tracks and regions have been compared.
@@ -4600,7 +4650,7 @@ def session(args, out, rows, states, report):
             it.stopped_checks(stopped)
         it.listen()
         opened = True
-        subprocess.run(["open", "-b", "com.apple.logic10", str(copy)], check=True, timeout=30)
+        it.open_copy()
         it.bring("com.apple.logic10")
         it.ready()
         report["locale"] = it.locale()
