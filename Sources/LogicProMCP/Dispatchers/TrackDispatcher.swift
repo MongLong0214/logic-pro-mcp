@@ -1602,8 +1602,15 @@ struct TrackDispatcher: OperationTraceDispatching {
                              "write_attempted": true, "selection_write_attempted": true, "target_mutation_attempted": false]
                 ), traceID: traceID)
             }
-            let result = await withWriteBoundaryArmed(traceID) { [routeParams] in
+            var result = await withWriteBoundaryArmed(traceID) { [routeParams] in
                 await router.route(operation: "track.set_instrument", params: routeParams)
+            }
+            // Selecting the track and loading the patch can each change the region selection: report the whole change.
+            let selecting = decodedJSONObject(selected.message)?["observed_region_selection"] as? [String: Any]
+            if result.isSuccess, var change = selecting {
+                let loading = decodedJSONObject(result.message)?["observed_region_selection"] as? [String: Any]
+                for (key, value) in loading ?? [:] where key.hasSuffix("_after") { change[key] = value }
+                result = result.with(message: HonestContract.addExtras(["observed_region_selection": change], into: result.message))
             }
             if FeatureFlags.adr002TargetRef, channelResultIsVerified(result) {
                 await targetRegistry?.bumpTopologyGeneration()

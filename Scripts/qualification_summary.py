@@ -185,7 +185,8 @@ def declared_claims(version, root=ROOT):
     deferrals); `release_notes` names it as not covered. A command proved by a recipe has to pass that recipe anyway."""
     named, promised = named_operations(version, root)
     gaps = read_object(root / "docs/qualification/not-qualified-logic13.json")
-    recipes = {r["op"] for r in recipe_runner.read_table()["recipes"] if recipe_runner.released(r)}
+    # A case row (`op[case]`, gate false) probes one situation and does not prove the command itself.
+    recipes = {r["op"] for r in recipe_runner.read_table()["recipes"] if recipe_runner.released(r) and "case" not in r}
     return promised | (named - {e["operation"] for e in gaps["entries"]} - recipes)
 
 

@@ -375,6 +375,28 @@ private func writeAttempted(_ result: CallTool.Result) -> Bool? {
     #expect(axOps.isEmpty, "the wrong track's instrument must NOT be replaced")
 }
 
+@Test(arguments: [false, true])
+func testSetInstrumentReportsTheWholeRegionSelectionChange(loadingChangesIt: Bool) async throws {
+    func change(_ before: [String], _ after: [String]) -> String {
+        HonestContract.encodeStateA(extras: ["observed_region_selection":
+            ["selected_names_before": before, "selected_names_after": after]])
+    }
+    let router = ChannelRouter()
+    await router.register(MockChannel(id: .accessibility, successByOperation: [
+        "track.select": change(["Verse"], ["Piano take"]),
+        "track.set_instrument": loadingChangesIt
+            ? change(["Piano take"], []) : HonestContract.encodeStateA(extras: [:]),
+    ]))
+    let result = await TrackDispatcher.handle(
+        command: "set_instrument",
+        params: ["index": .int(1), "path": .string("Piano/Grand"), "expected_name": .string("Piano")],
+        router: router, cache: StateCache(), liveTrackNames: liveHeaders([1: "Piano"])
+    )
+    let reply = try #require(sharedJSONObject(sharedToolText(result)))
+    let told = try #require(reply["observed_region_selection"] as? [String: [String]])
+    #expect(told == ["selected_names_before": ["Verse"], "selected_names_after": loadingChangesIt ? [] : ["Piano take"]])
+}
+
 @Test func testSetInstrumentWithUniqueMatchingNameProceeds() async throws {
     let router = ChannelRouter()
     let ax = MockChannel(id: .accessibility, successEnvelope: HonestContract.encodeStateA(extras: [:]))

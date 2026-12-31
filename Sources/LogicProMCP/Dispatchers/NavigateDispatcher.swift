@@ -511,6 +511,11 @@ struct NavigateDispatcher: OperationTraceDispatching {
                         "playhead_position"] {
                 if let value = step[key] { extras[key] = value }
             }
+            typealias Outcome = AccessibilityChannel.RegionSelectionRestoreOutcome
+            if let made = (extras["region_selection"] as? String).flatMap(Outcome.init(rawValue:)),
+               let named = (step["region_selection"] as? String).flatMap(Outcome.init(rawValue:)) {
+                extras["region_selection"] = made.followed(by: named).rawValue
+            }
             if !channelResultIsVerified(naming) { extras["name_error"] = step["hint"] ?? naming.message }
         }
 

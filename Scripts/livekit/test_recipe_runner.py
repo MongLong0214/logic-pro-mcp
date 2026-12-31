@@ -356,7 +356,7 @@ class FastRunTests(unittest.TestCase):
                     self.assertEqual([r["params"]["value"] for r in due],
                                      ["1/16T","1/8T","1/4T","1/64","1/32","1/16","1/8","1/2","1/1","1/4"])
                 else:
-                    self.assertEqual([r.get("case") for r in due], ["grid labels", None])
+                    self.assertEqual([r.get("case") for r in due], ["grid-labels", None])
                 selected = list(map(R.row_key, due))
                 provisional = dict(locale=locale, selected=list(keys), fingerprints=keys.copy(),
                                    results=dict.fromkeys(keys, "not run"))
@@ -371,7 +371,7 @@ class FastRunTests(unittest.TestCase):
                 path.write_text(json.dumps(report))
                 self.assertEqual(R.remaining_rows(folder,locale,"digest","front",rows,keys), [])
             self.assertIn("edit.quantize", R.eligible(folder,"digest"))
-            report["results"]["edit.quantize[grid labels]"] = "fail"
+            report["results"]["edit.quantize[grid-labels]"] = "fail"
             path.write_text(json.dumps(report))
             self.assertNotIn("edit.quantize", R.eligible(folder,"digest"))
             self.assertEqual(R.remaining_rows(folder,locale,"digest","front",rows,keys), due[:1])
@@ -602,14 +602,19 @@ class FastRunTests(unittest.TestCase):
         for value in (-1,0,1,None):
             after = dict(tracks=[dict(mute=value),dict(solo=1)])
             self.assertEqual(bool(R.changed(before, after, row)), value not in (-1,0))
+        before["regions"] = [["Pad", "help"]]
+        for name, ok in (("Pad, muted",True),("Pad, 음소거",True),("Pad, stummgeschaltet",True),("Pads, muted",False),("Pad!",False)):
+            after = dict(tracks=[dict(mute=-1),dict(solo=1)], regions=[[name, "help"]])
+            self.assertEqual(not R.changed(before, after, row), ok)
 
     def test_bounce_requires_container_and_encoding(self):
         with tempfile.TemporaryDirectory() as folder:
             it = SimpleNamespace(out=Path(folder))
             dest = it.out / "bounces"
             dest.mkdir()
-            for name, header, encoding, bits in (("Recipe.aif",b"FORM1234AIFF","Int24","24"),
-                                                  ("Recipe.caf",b"caff","Float32","32f")):
+            # The words of afinfo on macOS 26.
+            for name, header, encoding, bits in (("Recipe.aif",b"FORM1234AIFF","24-bit big-endian signed integer","24"),
+                                                  ("Recipe.caf",b"caff","32-bit big-endian float","32f")):
                 path = dest / name
                 path.write_bytes(header)
                 with patch.object(R.subprocess, "run", return_value=SimpleNamespace(
@@ -1212,7 +1217,7 @@ class Recipes(unittest.TestCase):
 
     def test_grid_labels_preserve_one_selection(self):
         row = next(r for r in R.read_table()["recipes"]
-                   if r["op"] == "edit.quantize" and r.get("case") == "grid labels")
+                   if r["op"] == "edit.quantize" and r.get("case") == "grid-labels")
         self.assertEqual(R.unmet(row["expect"], 1, 1, {}), [])
         for before, after in [(0, 1), (1, 0), (2, 2)]:
             self.assertTrue(R.unmet(row["expect"], before, after, {}))
