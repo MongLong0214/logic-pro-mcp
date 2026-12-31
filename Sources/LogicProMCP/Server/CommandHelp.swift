@@ -192,7 +192,7 @@ extension CommandSchemaProjection {
         "logic_midi": "Read ports via resource: logic://midi/ports",
         "logic_project": "Read project info via resource: logic://project/info",
         "logic_plugins": """
-            Compressor ratio, knee, attack, release, makeup, mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; none grants a write method.
+            Compressor mix, limiter_threshold, input_gain, and output_gain are read-only: raw_ax_value plus verbatim observed_display; none grants a write method. set_param_verified writes Compressor ratio (unit ':1', 1 to 30), attack ('ms', 0 to 200), release ('ms', 5 to 5000), makeup ('dB', -20 to 50) and knee ('none', 0 to 1) as a number Logic shows, or with raw_ax_value.
             Compressor circuit_type, auto_gain, and distortion are read-only current strings; they do not open the popups or claim complete choice lists.
             Verified writes return State A only after the value read back matches.
             """,
