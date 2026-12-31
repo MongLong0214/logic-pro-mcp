@@ -685,7 +685,7 @@ struct SystemDispatcher: OperationTraceDispatching {
             Saga work is ordered best-effort work with compensation; it does not promise \
             all-or-nothing completion or durable recovery. The journal is session-only and \
             cleared when the server session ends, including process restart. \
-            Others -> {}
+            Others -> {}.
             """,
         inputSchema: .object([
             "type": .string("object"),

@@ -44,4 +44,43 @@ struct Issue2073CommandHelpTests {
         let wrong = Set(noLine + unconfirmed + unnamed.map { String($0.prefix { $0 != ":" }) })
         #expect(wrong.isEmpty, "\(wrong.count) of \(OperationRegistry.specs.count) commands are described wrongly")
     }
+
+    @Test("each tool's description ends with the commands that need confirmed: true, and names only what the registry has")
+    func descriptionsAgreeWithTheRegistry() throws {
+        for tool in ServerCatalog.tools {
+            let text = try #require(tool.description)
+            let specs = OperationRegistry.specs.filter { $0.tool.rawValue == tool.name }
+            let accepted = Dictionary(uniqueKeysWithValues: specs.map { ($0.command, $0.allowedParams) })
+            let sentence = try #require(text.components(separatedBy: ". ").last)
+            for spec in specs where spec.confirmation == .l2 || spec.confirmation == .l3 {
+                #expect(sentence.hasSuffix("confirmed: true.")
+                    && sentence.range(of: "\\b\(spec.command)\\b", options: .regularExpression) != nil, "\(spec.id.rawValue)")
+            }
+            for list in text.matches(of: /Commands: ([a-z_, ]+)\./) {
+                let unknown = Set(list.1.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }).subtracting(accepted.keys)
+                #expect(unknown.isEmpty, "\(tool.name) lists \(unknown.sorted())")
+            }
+            for match in text.matches(of: /\b([a-z_]+(?:\/[a-z_]+)*) -> \{/) {
+                let keys = Self.keys(in: text[match.range.upperBound...])
+                for command in match.1.split(separator: "/").map(String.init) {
+                    guard let params = accepted[command] else { continue }
+                    #expect(keys.subtracting(params).isEmpty, "\(tool.name) \(command) does not take \(keys.subtracting(params).sorted())")
+                }
+            }
+        }
+    }
+
+    /// The `key:` names of one brace pair, without those of nested values and quoted text.
+    private static func keys(in text: Substring) -> Set<String> {
+        var depth = 1, quoted = false, top = ""
+        for character in text {
+            if character == "\"" { quoted.toggle() }
+            if quoted { continue }
+            if "{[(".contains(character) { depth += 1 }
+            if "}])".contains(character) { depth -= 1 }
+            if depth == 0 { break }
+            if depth == 1 { top.append(character) }
+        }
+        return Set(top.matches(of: /(?:^|[, +])(\w+)\??:(?!\/\/)/).map { String($0.1) })
+    }
 }
