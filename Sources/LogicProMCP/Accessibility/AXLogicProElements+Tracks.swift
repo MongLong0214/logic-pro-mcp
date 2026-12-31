@@ -1425,7 +1425,8 @@ extension AXLogicProElements {
             if case .read = wide.read { return wide }
             if AXHelpers.walkStopped { return stopped() }
             // The walk goes on behind the rail, through the Mixer when it is shown, and Logic can replace elements while
-            // a program walks its window (LB-251): the rail found first is dead when its rows are asked for (#2075).
+            // a program walks its window (LB-251): the rail found first may be dead when its rows are asked for. That is the
+            // presumed cause of #2075, reported from macOS 27.3.1 and not reproduced on 26.3.
             // Look again, stop at the rail and read its rows at once. A window that answered everything has no rail.
             if wide.rail == nil, candidates.failure == nil {
                 observingFailure?(.init(element: "track_rail", axStatus: "not_found"))
@@ -1609,7 +1610,7 @@ extension AXLogicProElements {
                     candidates.groups.append(element)
                 } else if observingExposure == nil, role == (kAXGroupRole as String), remainingDepth < maxDepth,
                           isMixerLandmark(AXHelpers.getDescription(element, runtime: runtime)) {
-                    // Nothing in the Mixer is a rail, and a walk through it kills the rail found before (#2075).
+                    // Nothing in the Mixer is a rail, and a walk through it can cost the rail found before (#2075).
                     return
                 } else if AXHelpers.contentTableRoles.contains(role) {
                     candidates.outlinesAndTables.append(element)

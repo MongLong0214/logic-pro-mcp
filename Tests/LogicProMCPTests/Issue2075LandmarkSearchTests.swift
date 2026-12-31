@@ -83,7 +83,7 @@ struct Issue2075LandmarkSearchTests {
         let groups = AXHelpers.findAllDescendants(
             of: window.root, role: kAXGroupRole, maxDepth: 14, outsideContentTables: true, runtime: ax)
         let found = groups.contains { AXLocalePolicy.trackContentExplicit.containsNormalized(AXHelpers.getDescription($0, runtime: ax)) }
-        #expect(found != mixerShown)
+        if mixerShown { #expect(!found) } else { #expect(found) }
     }
 
     @Test(arguments: windows)

@@ -12,7 +12,8 @@ def name(when, domains, navigate):
     return f"{when}: {'+'.join(domains)}{' with navigation' if navigate else ''}"
 
 
-POINTS = [name(w, d, n) for w in ("fresh", "tempo mode set") for d, n in CASES]
+WHEN = ("fresh", "tempo mode set")
+POINTS = [name(w, d, n) for w in WHEN for d, n in CASES] + [f"{w}: regions" for w in WHEN]
 
 
 def held(it):
@@ -30,7 +31,7 @@ def held(it):
 def measure(it, check):
     names = it.read_tracks()
     require(it.mixer_area() is not None, "the Mixer is not shown")
-    for when in ("fresh", "tempo mode set"):
+    for when in WHEN:
         if when != "fresh":
             reply, refused = it.call("project.tempo_mode", {"mode": "adapt", "confirmed": True})
             print("tempo mode:", refused, reply.get("state"), reply.get("error"), flush=True)
@@ -48,6 +49,13 @@ def measure(it, check):
                 check(name(when, domains, navigate), True, "")
             else:
                 it.failures[name(when, domains, navigate)] = str((state, body.get("error"), body.get("hint")))[:300]
+        body, refused = it.call("project.get_regions")
+        regions = body.get("value") if "value" in body else body.get("regions")
+        print(f"{when}: regions", refused, None if regions is None else len(regions), "seen", len(it.regions()), flush=True)
+        if not refused and regions and len(regions) == len(it.regions()):
+            check(f"{when}: regions", True, "")
+        else:
+            it.failures[f"{when}: regions"] = str(body)[:300]
 
 
 if __name__ == "__main__":

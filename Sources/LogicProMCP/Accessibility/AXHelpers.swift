@@ -971,8 +971,8 @@ enum AXHelpers {
 
     /// Finds an area of a window by what it says of itself (track content, track rail, Mixer).
     ///
-    /// Logic replaces elements while a program walks through its window, and an element fetched before the walk is dead
-    /// after it (LB-251, #2074, #2075). So each element is judged when it is visited, the first exact match ends the
+    /// Logic can replace elements while a program walks through its window, and an element fetched before the walk is then
+    /// dead after it (measured for the Tempo List, LB-251; presumed for the tracks of #2075). So each element is judged when it is visited, the first exact match ends the
     /// search, and a `foreign` area is not entered: with the Mixer shown nothing walks its strips to find the tracks.
     /// A `possible` match counts only when no exact one exists; it was held across the rest of the walk, so it is
     /// fetched again when it no longer answers. One further search is made when elements died on the way.
