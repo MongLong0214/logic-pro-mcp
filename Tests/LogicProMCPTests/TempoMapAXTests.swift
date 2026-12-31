@@ -1019,6 +1019,31 @@ struct TempoMapAXTests {
         #expect(fixture.rowSamples == 4)
     }
 
+    // #2074: set_tempo gave up on the open list when a second program had its rows replaced.
+    @Test func rowsReplacedUnderTheReadingDoNotEndSetTempo() throws {
+        let fixture = TempoListFixture(tempo: 110, readFailureSite: .rowChildren, digitMode: true)
+        fixture.replaceOnSecondPass = true
+        fixture.replacedSamples = [1, 2, 3, 5]
+        let list = try TempoMapAX.openOnlyEvent(runtime: fixture.runtime())
+        #expect(fixture.rowSamples == 4)
+        #expect(list.tempo() == 110)
+        #expect(fixture.rowSamples == 6)
+    }
+
+    @Test func rowsReplacedBeforeAWriteAreReadAgainAndNothingIsSentTwice() throws {
+        let fixture = TempoListFixture(tempo: 110, readFailureSite: .rowChildren, digitMode: true)
+        fixture.replaceOnSecondPass = true
+        fixture.replacedSamples = [3, 4, 6]
+        let events = try TempoMapAX.read(in: fixture.window, localeIdentifier: "ko-KR", runtime: fixture.runtime()).events
+        let edit = TempoMapAX.Edit(path: "/tmp/Tempo.logicx", generation: "test", position: events[0].position,
+                                   events: events, bpm: 111, confirmed: true)
+        let result = try TempoMapAX.apply(edit, in: fixture.window, runtime: fixture.runtime(),
+                                          localeIdentifier: "ko-KR", clock: fixture.clock(), clean: { true })
+        #expect(result.isSuccess)
+        #expect(fixture.currentTempo == 111)
+        #expect(fixture.unitActions.count == 1)
+    }
+
     @Test("cell and count status failures stay visible to Tempo List write authority")
     func unreadableCellAndCountSitesRefuseWithStatus() {
         let checks: [(TempoListFixture.ReadFailureSite, String)] = [
@@ -1532,6 +1557,8 @@ private final class TempoListFixture: @unchecked Sendable {
     private var staleTempoGroupIDs: Set<Int> = []
     private var axRowsReadFailures: [Int32]
     var replaceOnSecondPass = false
+    /// Which readings of the row's cells find the row replaced.
+    var replacedSamples: Set<Int> = [2]
     var rowSamples = 0
     private let readFailureSite: ReadFailureSite?
     private var postWriteAXRowsReadFailures: [Int32]
@@ -1786,7 +1813,7 @@ private final class TempoListFixture: @unchecked Sendable {
                 if shouldFailChildren(of: element, at: readFailureSite) {
                     if replaceOnSecondPass {
                         rowSamples += 1
-                        guard rowSamples == 2 else { return nil }
+                        guard replacedSamples.contains(rowSamples) else { return nil }
                         return .failure(.init(raw: AXError.invalidUIElement.rawValue))
                     }
                     return .failure(AXHelpers.AXStatusError(raw: AXError.cannotComplete.rawValue))

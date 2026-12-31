@@ -264,6 +264,7 @@ enum TempoMapAX {
     /// docs/observations/2026-12-12-tempo-list-control-readback.json includes a slower pair.
     private static let postWriteSettleDeadline: TimeInterval = 0.5
     private static let postWriteSettlePollMicros: useconds_t = 20_000
+    private static let rowReplacementDeadline: TimeInterval = 1.0
 
     /// Opens the only measured Tempo-menu view. The caller can then pass the returned window to
     /// `read(in:localeIdentifier:runtime:)` or `setExistingTempo(...)`.
@@ -353,9 +354,18 @@ enum TempoMapAX {
             guard count == 1, let segments = tempoSegments(pass.tempoGroups[0], runtime: runtime.ax) else { return nil }
             return (segments, pass.snapshot.events[0].tempo)
         }
+        /// The list as it is now, read again while its rows are being replaced.
+        func current() -> (segments: [AXUIElement], tempo: Double)? {
+            var found: (segments: [AXUIElement], tempo: Double)?
+            _ = ReadbackPoll.until(bound: 1_000_000, step: 20_000, confirm: false) {
+                do { found = try only() } catch { return !rowsWereReplaced(error) }
+                return true
+            }
+            return found
+        }
         func opened(_ restore: @escaping () -> Void) -> OpenedList {
             OpenedList(decimal: { place in ((try? only()) ?? nil).map { ($0.segments[$0.segments.count - 4 + place], $0.tempo) } },
-                       tempo: { ((try? only()) ?? nil)?.tempo }, restore: restore)
+                       tempo: { current()?.tempo }, restore: restore)
         }
         /// One answer from one complete reading; nil while the list is not there or still being built.
         var failure: Error = WriteFailure.tempoControlUnavailable
@@ -371,6 +381,17 @@ enum TempoMapAX {
             }
         }
         if try answer() { return opened({}) }
+        if rowsWereReplaced(failure) {
+            // The list is open, only its rows changed under the reading. Another view would add a second list.
+            var again: Result<Bool, Error> = .success(false)
+            _ = ReadbackPoll.until(bound: 1_000_000, step: 20_000, confirm: false) {
+                again = Result { try answer() }
+                guard case .success(false) = again else { return true }
+                return !rowsWereReplaced(failure)
+            }
+            if try again.get() { return opened({}) }
+            if rowsWereReplaced(failure) { throw failure }
+        }
 
         guard let restore = AXLogicProElements.showTempoTab(runtime: runtime) else {
             throw WriteFailure.tempoControlUnavailable
@@ -578,6 +599,13 @@ enum TempoMapAX {
         let tempoGroups: [AXUIElement]
     }
 
+    /// A row, or something in it, was gone when it was read: Logic replaces the rows after an edit and, once
+    /// Project Settings was open, whenever a second program reads the list (LB-240). Nothing about the tempo is known then.
+    private static func rowsWereReplaced(_ error: Error) -> Bool {
+        guard case ReadRefusal.axReadFailed(let site, let status) = error else { return false }
+        return status.raw == AXError.invalidUIElement.rawValue && (site.hasPrefix("row ") || site == "Tempo List AXRows")
+    }
+
     // The list can replace its rows between AXRows and AXCells. Discard
     // both passes together.
     private static func stableSnapshot(in window: AXUIElement, runtime: AXHelpers.Runtime) throws -> Snapshot {
@@ -586,10 +614,7 @@ enum TempoMapAX {
             do {
                 return try inventory(in: window, runtime: runtime).snapshot
             } catch let failure as ReadRefusal {
-                guard case .axReadFailed(let site, let status) = failure,
-                      status.raw == AXError.invalidUIElement.rawValue,
-                      site.hasPrefix("row ") || site == "Tempo List AXRows",
-                      !Task.isCancelled, ContinuousClock.now < deadline else { throw failure }
+                guard rowsWereReplaced(failure), !Task.isCancelled, ContinuousClock.now < deadline else { throw failure }
                 usleep(40_000)
             }
         }
@@ -635,8 +660,10 @@ enum TempoMapAX {
         runtime: AXHelpers.Runtime
     ) throws -> Inventory {
         let table = try tempoListTable(in: window, runtime: runtime)
-        let rows = try tempoListRows(in: table, runtime: runtime)
+        // The count walks the whole window. It comes before the rows, because a second program that reads
+        // the list replaces them (LB-240) and every call between a row and its cells is a chance for it (#2074).
         let count = try itemCount(in: window, runtime: runtime)
+        let rows = try tempoListRows(in: table, runtime: runtime)
 
         var events: [Event] = []
         var tempoGroups: [AXUIElement] = []
@@ -1016,7 +1043,16 @@ enum TempoMapAX {
             )
         }
 
-        for _ in 0..<budget {
+        /// Rows replaced before a write cost only a new reading. The time starts again with every write.
+        var rowsUntil = clock.now().addingTimeInterval(rowReplacementDeadline)
+        func readRowsAgain() -> Bool {
+            guard clock.now() < min(deadline, rowsUntil) else { return false }
+            clock.sleep(postWriteSettlePollMicros)
+            return true
+        }
+
+        var steps = 0
+        while steps < budget {
             guard !observesCancellation || !Task.isCancelled else {
                 return .failure(
                     .cancelled,
@@ -1036,6 +1072,7 @@ enum TempoMapAX {
             do {
                 fresh = try inventory(in: window, runtime: runtime.ax)
             } catch let refusal as ReadRefusal {
+                if rowsWereReplaced(refusal), readRowsAgain() { continue }
                 return .failure(
                     .readFailed(refusal),
                     receipt: receipt(finalObserved: current.tempo)
@@ -1129,6 +1166,7 @@ enum TempoMapAX {
                       let slider = tempoControl(final.tempoGroups[index], step: step, tempo: current.tempo,
                                                 digitWalk: true, segmentFormat: segmentFormat, runtime: runtime.ax),
                       CFEqual(slider, control) else {
+                    if readRowsAgain() { continue }
                     return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
                 }
                 boundControl = slider
@@ -1145,6 +1183,8 @@ enum TempoMapAX {
                 return .failure(.cancelled, receipt: receipt(finalObserved: current.tempo))
             }
             let action = target > current.tempo ? kAXIncrementAction : kAXDecrementAction
+            steps += 1
+            rowsUntil = clock.now().addingTimeInterval(rowReplacementDeadline)
             let previousAttempts = attempts
             let acknowledgement = AXHelpers.performActionResult(boundControl, action, runtime: runtime.ax,
                 onAdmission: { attempts += 1 })

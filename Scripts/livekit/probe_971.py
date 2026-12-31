@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Run under LIVE.lock with Logic stopped and no documents open."""
+import os
 import queue
+import sys
 import time
 import uuid
 
@@ -246,7 +248,25 @@ def cancel_after(it, check, params, before, landed, prefix=""):
     check(prefix + "cancel_replay", observe(it) == after, "cancelled key changed project")
 
 
+def switched_off(it, check, _info):
+    """LOGIC_MCP_ADR004_MUTATION_SAGA=0 takes the repair out: the plan names the reason and its approval writes nothing."""
+    before, undo = observe(it), it.read_undo_title()
+    report, policy = inspect(it, "whole_project")
+    plan = call(it, "project.plan_session_repair", dict(snapshot_id=report["snapshot_id"], policy=policy,
+                names=[dict(target="source", name="Repair switched off")]))
+    check("off_plan", plan.get("executable") is False and "mutation_saga_unavailable" in plan["reasons"], plan)
+    owned(it)
+    reply, refused = it.call("project.apply_session_repair", dict(plan_id=plan["plan_id"], digest=plan["digest"],
+                             confirmed=True, idempotency_key=str(uuid.uuid4())))
+    check("off_apply", refused and reply.get("write_attempted") is not True and observe(it) == before
+          and it.read_undo_title() == undo, reply)
+
+
 if __name__ == "__main__":
+    if "--off" in sys.argv:
+        sys.argv.remove("--off")
+        os.environ["LOGIC_MCP_ADR004_MUTATION_SAGA"] = "0"
+        raise SystemExit(run(["off_plan", "off_apply"], switched_off))
     raise SystemExit(run(["invalid_final_action", "wrong_digest", "approved_name", "stale_name_plan", "matching_name"]
                          + LIFECYCLE + ["combined_send_name", "replay_after_removal"], repair, variants=[
         ("route", ["approved_route", "route_replay"], wrong_route),
