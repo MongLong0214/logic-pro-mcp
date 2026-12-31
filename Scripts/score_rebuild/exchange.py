@@ -134,12 +134,17 @@ def samwin(s):
     return w
 
 
+def switch(s, button):
+    """The word on a strip's button. Logic writes it small there ("off", "aus"), and large in its dialogs."""
+    return (s.v(button, "Value") or "").casefold()
+
+
 def strip_muted(s, tree):
     label = ui_flows.find("mixer_mute", s.locale)["description"]
     mute = one([e for e, role in tree if role == "AXButton"
                 and label in (s.v(e, "Description"), s.v(e, "Title"))], "strip mute")
-    value = s.v(mute, "Value")
-    off, on = ui_flows.label("끔", "Off", s.locale), ui_flows.label("켬", "On", s.locale)
+    value = switch(s, mute)
+    off, on = ui_flows.label("끔", "Off", s.locale).casefold(), ui_flows.label("켬", "On", s.locale).casefold()
     ensure(value in (off, on), "unknown strip mute")
     return value == on
 
@@ -668,7 +673,7 @@ def readings(s, w, key, voice):
         pan = item("AXSlider", ui_flows.label('패닝', 'pan', s.locale))
         solo = item("AXButton", ui_flows.label('솔로', 'solo', s.locale))
         ensure(
-            s.v(pan, "Value") == 0.0 and s.v(solo, "Value") == ui_flows.label('끔', 'Off', s.locale) and not strip_muted(s, tree),
+            s.v(pan, "Value") == 0.0 and switch(s, solo) == ui_flows.label('끔', 'Off', s.locale).casefold() and not strip_muted(s, tree),
             "unexpected channel settings",
         )
         return fader, (s.v(fader, "Value"), s.v(fader, "ValueDescription"))

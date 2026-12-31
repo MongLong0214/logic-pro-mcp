@@ -1626,7 +1626,7 @@ class Session(UI):
         control = ui_flows.find("track_mute", self.locale)
         value = self.v(self.get(row, "CheckBox", control["title"]), "Value")
         description = self.v(region, "Description") or ""
-        ensure(value in (0, 1) and description and (control["region"] in description.casefold()) == bool(value),
+        ensure(value in (0, 1) and description and (control["region"].casefold() in description.casefold()) == bool(value),
                "header / MIDI disagree " + name)
         return bool(value)
 
