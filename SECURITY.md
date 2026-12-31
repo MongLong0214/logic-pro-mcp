@@ -184,9 +184,16 @@ deployments.
 Each release carries `QUALIFICATION-SUMMARY.json`: the commit, the sha256 of the released
 `LogicProMCP` binary, the Logic Pro version, the live and host tests the native run executed, and the
 operations that are not qualified. The release is refused when the file does not name the published
-binary and commit. This proves that the file belongs to those bytes and says what was exercised. It is
-not a signature: the maintainer's own Mac produces and publishes it, there is no independent signer,
-and someone who controls the release can write a false one.
+binary and commit. This proves that the file belongs to those bytes and says what was exercised.
+
+From v3.25.0 on, GitHub attests the seven release files, this one included. The attestation is signed
+with a certificate that Sigstore gives to the workflow run, and is kept outside the release, so files
+replaced in the release no longer verify
+([how to check](README.md#verify-the-downloaded-release)). It says which workflow, tag and commit a
+file was published from. It does not say that a test result is true: the tests run on the
+maintainer's own Mac, and nobody else repeats them. Someone who can push to this repository can
+publish other files with an attestation of their own; it then names their commit.
+What the tests cover is in [docs/qualification/SCOPE.md](docs/qualification/SCOPE.md).
 
 ---
 

@@ -203,6 +203,9 @@ enum AXHelpers {
                 var value: AnyObject?
                 let result = AXUIElementCopyAttributeValue(element, attribute as CFString, &value)
                 guard result == .success else { return nil }
+                #if DEBUG
+                LanguageTrace.read(element, attribute, value)
+                #endif
                 return value
             },
             attributeIsSettable: { element, attribute in
@@ -270,6 +273,9 @@ enum AXHelpers {
                 guard status == .success else {
                     return .failure(AXStatusError(raw: status.rawValue))
                 }
+                #if DEBUG
+                LanguageTrace.read(element, attribute, value)
+                #endif
                 return .success(value)
             },
             performActionResult: { element, action in
@@ -296,6 +302,9 @@ enum AXHelpers {
                 let status = AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &values)
                 guard status == .success else { return .failure(AXStatusError(raw: status.rawValue)) }
                 guard let values else { return .failure(AXStatusError(raw: AXError.cannotComplete.rawValue)) }
+                #if DEBUG
+                LanguageTrace.read(element, attributes, values as [AnyObject])
+                #endif
                 return .success(values as [AnyObject])
             },
             popupWindowsClear: { owner in

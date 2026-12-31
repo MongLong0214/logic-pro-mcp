@@ -1370,7 +1370,7 @@ struct Issue1688OrganizePlanTests {
             }
             return batch.exclusive(origin)
         }
-        #expect(settled == returns)
+        if returns { #expect(settled) } else { #expect(!settled) }
         #expect(reads == (returns ? 2 : 13))
         #expect(f.mixerSelectionWrites.isEmpty)
     }

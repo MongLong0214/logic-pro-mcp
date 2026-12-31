@@ -103,6 +103,30 @@ struct ReleaseOrderingContractTests {
         #expect(verify.contains("published_hash"))
     }
 
+    @Test("every published file is attested before the release is public, and checked from outside after it")
+    func publicFilesCarryAnAttestation() throws {
+        let workflow = try releaseWorkflow()
+        let publish = try #require(jobBody("publish", in: workflow))
+        let verify = try #require(jobBody("verify-published", in: workflow))
+        let attest = try #require(publish.range(of: #"uses: actions/attest@[0-9a-f]{40} "#, options: .regularExpression))
+        let creates = try #require(publish.range(of: "gh release create"))
+        #expect(attest.lowerBound < creates.lowerBound)
+        // The attested files are the uploaded ones: the same six, and the summary.
+        let step = publish[attest.upperBound..<creates.lowerBound]
+        let assets = try #require(step.range(of: #"assets=\([^)]*\)"#, options: .regularExpression))
+        let uploaded = step[assets].dropFirst("assets=(".count).dropLast().split(separator: " ").map { "candidate/\($0)" }
+        let attested = step[..<assets.lowerBound].split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+            .drop { $0 != "subject-path: |" }.dropFirst().prefix { !$0.hasPrefix("- name:") }
+        #expect(uploaded.count == 6 && Array(attested) == uploaded + ["QUALIFICATION-SUMMARY.json"])
+        #expect(publish.contains("id-token: write") && publish.contains("attestations: write"))
+        for job in ["candidate-package", "candidate-install", "resolve-candidate", "validate-install", "verify-published"] {
+            let body = try #require(jobBody(job, in: workflow))
+            #expect(!body.contains("id-token: write") && !body.contains("attestations: write"), "\(job) must not attest")
+        }
+        #expect(verify.contains("gh attestation verify"))
+        #expect(verify.contains("--source-ref \"refs/tags/$TAG\" --source-digest \"$SOURCE_SHA\""))
+    }
+
     @Test("the release workflow stops after public byte readback")
     func releaseStopsBeforeRegistryPublication() throws {
         let workflow = try releaseWorkflow()

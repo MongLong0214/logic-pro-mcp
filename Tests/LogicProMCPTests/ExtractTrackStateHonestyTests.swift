@@ -330,3 +330,19 @@ import Testing
     #expect(read("Automation: Touch", value: "Touch") == .touch)
     #expect(read("Automation", value: "Non attiva") == .off)
 }
+
+/// LB-199: a mute from a muted stack or from another track's solo blinks between -1 and 0; a track's own mute stands at 1.
+@Test(arguments: [(-1, false), (0, false), (1, true), (2, nil)] as [(Int, Bool?)])
+func aBlinkingMuteIsNotTheTracksOwnMute(value: Int, own: Bool?) {
+    for label in ["Mute", "Solo"] {
+        let builder = FakeAXRuntimeBuilder()
+        let header = builder.element(1), box = builder.element(2)
+        builder.setChildren(header, [box])
+        builder.setAttribute(box, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+        builder.setAttribute(box, kAXDescriptionAttribute as String, label)
+        builder.setAttribute(box, kAXValueAttribute as String, value)
+        let track = AXValueExtractors.extractTrackState(from: header, index: 0, runtime: builder.makeAXRuntime())
+        let read = label == "Mute" ? track.isMuted : track.isSoloed
+        #expect(read.map(String.init) == own.map(String.init))
+    }
+}

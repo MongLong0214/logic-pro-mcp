@@ -598,6 +598,9 @@ enum ControlSurfaceSetup {
             if next.isEmpty { break }
             frontier = next
         }
+        #if DEBUG
+        LanguageTrace.compared("control surface menu with a string")
+        #endif
         for menu in menus {
             let items = AXHelpers.getChildren(menu, runtime: runtime.ax)
             let titles = items.map { AXHelpers.getTitle($0, runtime: runtime.ax) ?? "" }

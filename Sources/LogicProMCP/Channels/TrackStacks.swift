@@ -939,7 +939,11 @@ enum TrackStackEngine {
             if order == desired { return rows }
             let result = move(surface, from: rows, to: desired.compactMap { order.firstIndex(of: $0) }, preservingStacks: true)
             leftovers += decodedJSONObject(result.message)?["leftover_strips"] as? [String] ?? []
-            guard channelResultIsVerified(result) else { throw FailureAt("move_unverified from=\(order) to=\(desired)", index) }
+            guard channelResultIsVerified(result) else {
+                let body = decodedJSONObject(result.message)
+                let why = body?["observation"] as? String ?? body?["reason"] as? String ?? "no reason"
+                throw FailureAt("move_unverified from=\(order) to=\(desired) why=\(why.prefix(400))", index)
+            }
             guard let after = surface.rows() else { throw FailureAt("move_rows_unread", index) }
             try FailureAt.compare("move_order", index, desired, try observedKeys(after, stage: "move"))
             return after
@@ -1246,9 +1250,13 @@ enum TrackStackEngine {
                 if mixer.filter({ $0 == header }).count > priorMixer.filter({ $0 == header }).count { strips.append(header) }
             } else { unread.append(header) }
             order = gathered(order, pass: pass)
-            guard let after = surface.rows(), after.elementsEqual(order.map({ initial[$0] }), by: {
-                $0.sameProjectRow($1) && $0.sameAttributes($1)
-            }) else { return interrupted("order_changed") }
+            guard let after = surface.rows() else { return interrupted("order_unread") }
+            let expected = order.map { initial[$0] }
+            guard after.elementsEqual(expected, by: { $0.sameProjectRow($1) && $0.sameAttributes($1) }) else {
+                let first = zip(expected, after).first { !($1.sameProjectRow($0) && $1.sameAttributes($0)) }
+                return interrupted("order_changed" + (first.map { " expected=\($0.preserved) observed=\($1.preserved)" }
+                    ?? " rows \(expected.count) to \(after.count)"))
+            }
             held = after
         }
         // Flatten leaves the gathered rows selected. Return the prior selection
@@ -1435,7 +1443,8 @@ enum TrackStackEngine {
             return stateC(.trackSelectionFailed, reason: "selection_not_exact",
                           hint: "The selected headers changed.", action: action, written: true, residual: residualRows(surface))
         }
-        guard surface.stopped(), surface.pressCreateTrackStack(), surface.wait(3, until: surface.sheetIsOpen) else {
+        // On a busy Mac the sheet has come after 3 s. Given up too early it stayed open behind the answer and blocked Logic (2026-12-31).
+        guard surface.stopped(), surface.pressCreateTrackStack(), surface.wait(15, until: surface.sheetIsOpen) else {
             restoreSelection()
             return stateC(.dialogNotFound, reason: "create_sheet_not_shown",
                           hint: "Track > Create Track Stack… did not open its sheet; nothing was created.",
@@ -1451,7 +1460,7 @@ enum TrackStackEngine {
                               + (closed ? " The sheet closed." : " The remaining panel was left open."),
                           action: action, written: true, residual: residualRows(surface))
         }
-        guard surface.wait(3, until: { !surface.sheetIsOpen() }) else {
+        guard surface.wait(15, until: { !surface.sheetIsOpen() }) else {
             _ = surface.pressSheetCancel()
             let closed = surface.wait(2) { !surface.sheetIsOpen() }
             if closed { restoreSelection() }
@@ -2097,6 +2106,8 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     func chooseInSheet(_ kind: TrackStackKind) -> Bool {
+        // On a busy Mac the sheet can stand before its controls read; it was then neither used nor cancelled (2026-12-31).
+        guard wait(10, until: { sheet() != nil }) else { return false }
         let (wanted, other) = kind == .folder
             ? (AXLocalePolicy.folderStackRadio, AXLocalePolicy.summingStackRadio)
             : (AXLocalePolicy.summingStackRadio, AXLocalePolicy.folderStackRadio)
@@ -2114,7 +2125,10 @@ struct AXTrackStackSurface: TrackStackSurface {
         return Self.actuate { Press.once(button, runtime: ax); return true }
     }
 
-    func pressSheetCancel() -> Bool { watch?.close() == true }
+    func pressSheetCancel() -> Bool {
+        _ = wait(2) { !sheetIsOpen() || sheet() != nil }
+        return watch?.close() == true
+    }
 
     /// True when the press went out; what it did is read by the caller, never taken from the answer (#1991).
     /// The actuation seam: after every lookup, immediately before the AX write. A cancelled task or

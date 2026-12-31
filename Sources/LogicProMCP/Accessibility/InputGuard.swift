@@ -18,8 +18,9 @@ struct InputGuard: Sendable {
                 at: point,
                 windows: CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]],
                 logicPID: ProcessUtils.logicProPID(), ownPID: getpid(),
-                isNotificationCenter: {
-                    NSRunningApplication(processIdentifier: $0)?.bundleIdentifier == "com.apple.notificationcenterui"
+                isScreenCover: {
+                    ["com.apple.notificationcenterui", "com.apple.dock"]
+                        .contains(NSRunningApplication(processIdentifier: $0)?.bundleIdentifier)
                 },
                 receiver: receiver(at:))
         },
@@ -30,11 +31,12 @@ struct InputGuard: Sendable {
     /// normal one. Only the pointer itself, fully transparent windows and our own are passed over.
     ///
     /// While one notification shows, Notification Center's window covers the whole screen, transparent
-    /// but for the banner in its corner (measured on macOS 26.3). For that window alone macOS is asked who
-    /// has the point: the banner's own points stay refused, and below it Logic still has to be on top.
+    /// but for the banner in its corner (measured on macOS 26.3). The window of a Dock that hides itself
+    /// covers it in the same way while the Dock shows (2026-12-31). For these two alone macOS is asked who
+    /// has the point: the banner and the Dock itself stay refused, and below them Logic still has to be on top.
     static func pointRefusal(
         at point: CGPoint, windows: [[String: Any]]?, logicPID: pid_t?, ownPID: pid_t,
-        isNotificationCenter: (pid_t) -> Bool = { _ in false }, receiver: (CGPoint) -> pid_t? = { _ in nil }
+        isScreenCover: (pid_t) -> Bool = { _ in false }, receiver: (CGPoint) -> pid_t? = { _ in nil }
     ) -> String? {
         guard let windows else { return "the list of windows on screen could not be read" }
         guard let logicPID else { return "Logic Pro is not running" }
@@ -49,7 +51,7 @@ struct InputGuard: Sendable {
             if owner == ownPID || layer == pointerLayer || !frame.contains(point) { continue }
             if let alpha = (window[kCGWindowAlpha as String] as? NSNumber)?.doubleValue, alpha == 0 { continue }
             if owner == logicPID { return nil }
-            if isNotificationCenter(owner), receiver(point) == logicPID { continue }
+            if isScreenCover(owner), receiver(point) == logicPID { continue }
             let name = window[kCGWindowOwnerName as String] as? String ?? "process \(owner)"
             return "a window of \(name) is on top at that point"
         }

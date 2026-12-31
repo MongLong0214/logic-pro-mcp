@@ -2148,12 +2148,14 @@ actor MCUChannel: Channel {
             attempted = true
             fields["write_attempted"] = true
             var landed: Double?
-            // The strip of a folder made a moment ago answers later than 100 ms (12-31). A value that is there ends the wait.
-            for _ in 0..<40 {
+            // The strip of a folder made a moment ago answers late: after more than 100 ms, and on a busy Mac after more than
+            // 400 ms, when the header already showed the new level (12-31). A value that is there ends the wait.
+            for wait in 0..<200 {
                 await sleep(.milliseconds(10))
                 guard let motor = motors[strip], motor.raw == next, pan || motor.at > mark,
                       let value = await read(since: since, under: provenRow), !pan || value != current else { continue }
                 landed = value
+                if wait > 20 { Log.info("Surface level step answered after \((wait + 1) * 10) ms or more", subsystem: "mcu") }
                 break
             }
             guard let value = landed, up ? value >= current : value <= current else { break }
@@ -3057,6 +3059,9 @@ actor MCUChannel: Channel {
     /// one separator — with trailing spaces trimmed. A row that is not 56 characters long is
     /// padded or cut to 56 first so the cell boundaries stay where the surface draws them.
     static func bankWindowStrips(_ row: String) -> [String] {
+        #if DEBUG
+        LanguageTrace.compared("control surface display")
+        #endif
         let chars = Array(row.padding(toLength: 56, withPad: " ", startingAt: 0))
         return stride(from: 0, to: chars.count, by: 7).map { start in
             var cell = String(chars[start..<start + 7])

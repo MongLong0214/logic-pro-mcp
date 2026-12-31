@@ -40,13 +40,20 @@ enum FlexPitchLive {
         "fp_" + OfflineOrganize.sha256(Array((generation + saved).utf8))
     }
 
-    /// Name inside the quotes of a track label such as `Track 4 “Audio 3”`.
+    /// Name inside the quotes of a track label such as `Track 4 “Audio 3”`, `Spur 4 „Audio 3“` or `Piste 4 « Audio 3 »`.
     static func trackName(_ label: String) -> String? {
-        let open = Set<Character>("“\"「‘"), close = Set<Character>("”\"」’")
+        #if DEBUG
+        LanguageTrace.parses("flexPitchTrackName", label)
+        #endif
+        let open = Set<Character>("“\"「‘„«"), close = Set<Character>("”\"」’“»")
         guard let a = label.firstIndex(where: { open.contains($0) }),
               let b = label.lastIndex(where: { close.contains($0) }), a < b else { return nil }
-        let name = String(label[label.index(after: a)..<b])
-        return name.isEmpty ? nil : name
+        var name = label[label.index(after: a)..<b]
+        if label[a] == "«" {   // French sets a no-break space inside each mark.
+            if let space = name.first, space.isWhitespace { name.removeFirst() }
+            if let space = name.last, space.isWhitespace { name.removeLast() }
+        }
+        return name.isEmpty ? nil : String(name)
     }
 
     /// Logic 13.0.1 labels the lane of the edited region "Track 1 “Audio 1”" in the
@@ -54,8 +61,17 @@ enum FlexPitchLive {
     /// binds nothing there. The editor's track legend shows the track's own name; it
     /// must equal the selected header's name, which no other header may carry.
     static func editorBinds(header label: String, others: [String], legends: [String]) -> Bool {
+        #if DEBUG
+        LanguageTrace.compared("track header with the legend of the editor")
+        #endif
         guard let name = trackName(label), others.compactMap(trackName).filter({ $0 == name }).count == 1 else { return false }
         return legends.filter { $0 == name }.count == 1
+    }
+
+    /// The help of the region names whole bars and, where Logic publishes Quick Help, the kind of region.
+    static func showsRegion(_ help: String, start: Int, finish: Int) -> Bool {
+        AccessibilityChannel.parseRegionBars(from: help) == (start, finish)
+            && ["audio", "unknown"].contains(AccessibilityChannel.classifyRegionKind(name: "", help: help))
     }
 
     static func headerIndex(_ objects: [Int], object: Int, row: Int, headerCount: Int) -> Int? {
@@ -166,13 +182,13 @@ enum FlexPitchLive {
                     guard editorBinds(header: label, others: headers.compactMap { AXHelpers.getDescription($0) }, legends: legends) else { return false }
                 }
                 step = pane == 0 ? "region_bars_in_tracks" : "region_bars_in_editor"
-                guard AXLocalePolicy.matchesFlexRegionHelp(help, start: start, finish: finish) else { return false }
+                guard showsRegion(help, start: start, finish: finish) else { return false }
             }
             step = "flex_pitch_mode"
-            let modes = edit.filter { AXHelpers.getRole($0) == "AXPopUpButton" && (AXHelpers.getAttribute($0, "AXValue") as String?) == "Flex Pitch" }
+            let modes = edit.filter { AXHelpers.getRole($0) == "AXPopUpButton" && AXLocalePolicy.flexPitchMode.matches(AXHelpers.getAttribute($0, "AXValue")) }
             let shows = edit.filter { e in
                 guard AXHelpers.getRole(e) == "AXCheckBox", let help = AXHelpers.getHelp(e) else { return false }
-                return AXLocalePolicy.matchesFlexToggleHelp(help)
+                return AXLocalePolicy.flexToggle.hasPrefixAny(help)
             }
             guard let clean: Bool = AXHelpers.getAttribute(close, "AXEdited"), !clean else { return false }
             return modes.count == 1 && shows.count == 1 && flag(modes[0], "AXEnabled") &&

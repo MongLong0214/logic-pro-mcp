@@ -692,10 +692,7 @@ enum TempoMapAX {
                 in: cells[1], row: rowIndex, cellIndex: 1, runtime: runtime
             )
             let tempoDescription = try description(of: tempoGroup, row: rowIndex, cell: 1, runtime: runtime)
-            // French Logic writes a decimal comma here. The supported range stops at 990, so no digits are
-            // grouped and a comma can only be the decimal separator; a second separator still fails the parse.
-            guard let tempo = Double(tempoDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-                      .replacingOccurrences(of: ",", with: ".")),
+            guard let tempo = shownTempo(tempoDescription),
                   tempo.isFinite,
                   TransportDispatcher.supportedTempoRange.contains(tempo) else {
                 throw ReadRefusal.invalidTempo(row: rowIndex, description: tempoDescription)
@@ -859,7 +856,19 @@ enum TempoMapAX {
         return count
     }
 
-    private static func leadingASCIIInteger(in value: String) -> Int? {
+    /// French Logic writes a decimal comma here. The supported range stops at 990, so no digits are
+    /// grouped and a comma can only be the decimal separator; a second separator still fails the parse.
+    static func shownTempo(_ description: String) -> Double? {
+        #if DEBUG
+        LanguageTrace.parses("tempo", description)
+        #endif
+        return Double(description.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: ",", with: "."))
+    }
+
+    static func leadingASCIIInteger(in value: String) -> Int? {
+        #if DEBUG
+        LanguageTrace.parses("tempoListItemCount", value)
+        #endif
         let digits = value.prefix { $0.isASCII && $0.isNumber }
         guard !digits.isEmpty else { return nil }
         return Int(digits)

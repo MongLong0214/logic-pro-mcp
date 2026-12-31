@@ -1905,8 +1905,8 @@ def check_edges():
         def change_bus_reader(path, *args, **kwargs):
             text = read_text(path, *args, **kwargs)
             if path.name == "recipe_runner.py":
-                return text.replace("def bind_bus_output(self, receiver_name):",
-                                    "def bind_bus_output(self, receiver_name):\n        pass")
+                return text.replace("def bind_bus_output(self, receiver_name, number=5):",
+                                    "def bind_bus_output(self, receiver_name, number=5):\n        pass")
             return text
         with patch.object(Path, "read_text", change_bus_reader):
             changed = probe_signatures()

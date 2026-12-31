@@ -397,6 +397,9 @@ actor AppleScriptChannel: Channel {
         // and asking spawned `osascript` from resource reads after Logic quit (live: three
         // document-path queries 20-55 s after the process was gone). Launching goes through
         // NSWorkspace, not this runner.
+        #if DEBUG
+        LanguageTrace.compared("a script: its texts do not pass here")
+        #endif
         guard logicPresent() else { return .notSent("Logic Pro is not running") }
         let types = ScriptedKeys.holdsKeys(source) || ScriptedKeys.uncheckedKey(in: source) != nil
         if types, let cause = await BlockingWork.run({ ScriptedKeys.refusalBeforeStart(source) }) {

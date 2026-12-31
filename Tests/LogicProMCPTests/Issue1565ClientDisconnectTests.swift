@@ -117,7 +117,8 @@ struct Issue1565ClientDisconnectTests {
         let helpContent = try #require(success["content"] as? [[String: Any]])
         let helpText = try #require(helpContent.first?["text"] as? String)
         #expect(helpText.contains("Logic Pro MCP"))
-        #expect(!(success["isError"] as? Bool ?? false))
+        let failed = success["isError"] as? Bool ?? false
+        #expect(!failed)
         try commands.fileHandleForWriting.write(contentsOf: Data([10]))
         #expect(try line(signals) == Data("shared\n".utf8))
         try input.fileHandleForWriting.close()
