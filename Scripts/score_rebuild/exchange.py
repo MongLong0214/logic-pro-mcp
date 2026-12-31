@@ -528,7 +528,7 @@ def folder_choice(s, bank, k, do=False):
     ensure(
         s.v(f, "Value") == str(path.parent)
         and tuple(parts[1:]) == path.parent.parts[2:]
-        and parts[0] in ("사용자", "Users", "…")
+        and parts[0] in ("…", *users_names())
         and path.parent.parts[1] == "Users"
         and s.v(f, "Focused"),
         "unexpected selected directory",
@@ -536,6 +536,14 @@ def folder_choice(s, bank, k, do=False):
     choose_pathrow(s, w, sheet, f, table, row, item, path)
     wait(lambda: not s.find(w, "Sheet", depth=1), "folder confirm", 4)
     folder_select(s, bank, k)
+
+
+def users_names():
+    """What macOS calls /Users in each of its languages; the panel shows the one of Logic's."""
+    import plistlib
+
+    tables = Path("/System/Library/CoreServices/SystemFolderLocalizations").glob("*.lproj/SystemFolderLocalizations.strings")
+    return {"Users"} | {plistlib.loads(table.read_bytes()).get("Users", "Users") for table in tables}
 
 
 def choose_pathrow(s, w, sheet, f, table, row, item, path):
