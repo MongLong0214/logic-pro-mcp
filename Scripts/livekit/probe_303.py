@@ -19,9 +19,9 @@ NAME = "Lane302Test"
 OP = "midi.transform_region"
 POINTS = ("preview", "stale-plan", "velocity", "duplicate", "complete-difference", "apply-collateral", "saved-copy", "no-replay",
           "preserved-user-edit", "interruption", "recovery", "scale-velocity", "transpose", "second-region", "cleanup")
-# Note edits of a closed copy, chained: the range of pitches, the change, and the same change on the note counter.
+# The region is one bar long. Note edits of a closed copy, chained: the range of pitches, the change, and the same change on the note counter.
 OFFLINE = (
-    ("move", (48, 51), {"move_ticks": 1000}, lambda n: (n[0]+1000, *n[1:])),
+    ("move", (48, 51), {"move_ticks": 600}, lambda n: (n[0]+600, *n[1:])),
     ("length", (52, 55), {"length_ticks": 720}, lambda n: (n[0], 720, *n[2:])),
     ("quantize", (56, 59), {"quantize_ticks": 240}, lambda n: (38400 + (n[0]-38400+120)//240*240, *n[1:])),
     ("delete", (60, 63), {"delete": True}, lambda n: None),
