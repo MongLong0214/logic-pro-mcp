@@ -31,6 +31,8 @@ _SHARD = P.script_module("ci-test-shard-manifest.py")
 # Stages that drive Logic take the real live lock, at a path no other process uses.
 os.environ["LPM_LIVE_LOCK"] = str(Path(tempfile.mkdtemp()) / "LIVE.lock")
 os.environ.pop("LPM_LIVE_LOCK_INHERITED", None)
+# So is the reservation that a server holds while it uses Logic: a real one made these tests red, and they refused a real one.
+P.script_module("observations/live_lock.py").exclusive.logic_path = lambda: os.environ["LPM_LIVE_LOCK"] + ".logic"
 SPEC = importlib.util.spec_from_file_location("check_readme_notes", SCRIPTS / "check-readme-release-notes.py")
 CHECK = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(CHECK)
