@@ -80,6 +80,15 @@ extension LogicProjectData {
         return c
     }
 
+    /// The one in-use channel with this UUID, whatever its label.
+    func routedChannel(uuid: [UInt8]) throws -> RoutedChannel {
+        let hits = routedChannels().filter { $0.inUse && $0.own == uuid }
+        guard !Self.isZero(uuid), hits.count == 1, let channel = hits.first else {
+            throw Failure.outOfRange("\(hits.count) channels in use carry this UUID")
+        }
+        return channel
+    }
+
     private static func isZero(_ u: [UInt8]) -> Bool { !u.contains { $0 != 0 } }
 
     private func labelOf(uuid: [UInt8]) -> String? {

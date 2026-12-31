@@ -29,6 +29,26 @@ class Probe(TestCase):
         after.update([(b"UCuA", 9, 1, 4)])
         self.assertFalse(probe.only_folder_records(before, after))
 
+    def test_a_folder_left_by_a_localized_logic(self):
+        def left(name, label=b" Sub 1"):
+            return Counter([(b"OCuA", 9, b"", label, b"b" * 48), (9, (b"b" * 16, name, 16))])
+
+        for name, word, label, expected in (("서브 1", "서브", b" Sub 1", True), ("SuB 1", "SuB", b" Sub 1", True),
+                                            ("서브 2", "서브", b" Sub 1", False), ("Sub 1", "서브", b" Sub 1", False),
+                                            ("서브 1", "서브", b" Aux 1", False)):
+            self.assertIs(probe.only_folder_records(Counter(), left(name, label), word), expected, (name, label))
+
+    def test_region_bars_by_the_language_template(self):
+        key = "Region starts at %@ and ends at %@"
+        for words, text in (({"bar": "bar", "bars": "bars", key: key}, "Region starts at 1 bar  and ends at 2 bars , MIDI region."),
+                            ({"bar": "마디", "bars": "마디", key: "리전은 %@에서 시작하여 %@에서 끝납니다."},
+                             "리전은 1 마디 에서 시작하여 2 마디 에서 끝납니다., MIDI 리전."),
+                            ({"bar": "mesure", "bars": "mesures", key: "La région commence à %@ et se termine à %@"},
+                             "La région commence à 1 mesure  et se termine à 2 mesures , Région MIDI.")):
+            self.assertEqual(probe.region_bars(words, text), [1, 2])
+            with self.assertRaises(RuntimeError):
+                probe.region_bars(words, text.replace("1", "x"))
+
     def test_late_mixer_and_region(self):
         read = Mock(side_effect=[ValueError("region missing"), RuntimeError("Mixer stale"), "ready"])
         self.assertEqual(probe.settled_read(read), "ready")
@@ -87,7 +107,7 @@ class Probe(TestCase):
              patch.object(probe, "mixer_phase"), patch("measure_969_moves.twins"), \
              patch.object(probe, "named"), patch.object(probe, "membership"), \
              patch.object(probe, "anchor_move", side_effect=[None, RuntimeError("wrong route")]) as move:
-            probe.run(Mock(binary="unused", out=Path(root)/"run"), passed, errors)
+            probe.run(Mock(binary="unused", out=Path(root)/"run", only=None), passed, errors)
         self.assertEqual(move.call_args_list, [call(it, 4), call(it, 30)])
         self.assertNotIn("L2-anchor-move", passed)
         self.assertEqual(errors["L2-anchor-move"], "wrong route")

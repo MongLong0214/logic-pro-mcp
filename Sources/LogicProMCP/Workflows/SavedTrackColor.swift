@@ -12,6 +12,9 @@ enum SavedTrackColor {
         var row_uuid: String?
         var reason: String?
 
+        /// The track object's own UUID: what it is found by in the saved file.
+        var object: [UInt8]? { object_uuid.flatMap { Data(base64Encoded: $0) }.map(Array.init) }
+
         static func unknown(_ reason: String) -> Self { Self(known: false, reason: reason) }
     }
 
@@ -64,7 +67,7 @@ enum SavedTrackColor {
                   data.routedChannels().filter({ $0.own == uuid }).count == 1,
                   row.rowID.contains(where: { $0 != 0 }),
                   rows.filter({ $0.rowID == row.rowID || $0.uuid == uuid }).count == 1,
-                  let object = try? data.trackObject(forChannel: label), object.uuid == uuid,
+                  let object = try? data.trackObject(uuid: uuid),
                   object.name?.utf8.elementsEqual(row.name.utf8) == true, object.colour == color else { return .unknown("ambiguous_track_object") }
             return Reading(known: true, source: "saved_project", palette_index: color, strip: label,
                            object_uuid: Data(uuid).base64EncodedString(), row_uuid: Data(row.rowID).base64EncodedString())
@@ -174,9 +177,10 @@ enum SavedTrackColor {
         var expected = before.data
         for (index, color) in colors {
             let original = before.reading(index), current = after.reading(index)
-            guard original.known, current.known, let channel = original.strip, channel == current.strip else { return "track_identity" }
+            guard original.known, current.known, let object = original.object, object == current.object,
+                  original.strip == current.strip else { return "track_identity" }
             guard current.palette_index == color else { return "color_not_applied" }
-            if original.palette_index != color { try expected.setTrackColour(channel, color) }
+            if original.palette_index != color { try expected.setTrackColour(of: expected.trackObject(uuid: object), color) }
         }
         func inventory(_ d: LogicProjectData) -> [(kind: String, bytes: Data)] {
             var items = d.trackObjects().map { o in
