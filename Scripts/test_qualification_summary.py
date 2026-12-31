@@ -263,6 +263,15 @@ class PublicEvidenceTests(unittest.TestCase):
             notes = q.release_notes(self.summary, self.root)
         self.assertIn("not covered by the automatic release check: `tracks.arm`.\n", notes)
 
+    def test_a_claimed_command_that_fails_in_one_language_stops_the_release(self):
+        for locale in q.LOCALES:
+            verdicts = self.summary["projections"][locale]["verdicts"]
+            for verdict in ("recipe_refused", "not run"):
+                with patch.dict(verdicts, {"tracks.mute": verdict}), self.assertRaisesRegex(ValueError, "tracks.mute"):
+                    self.refresh()
+        self.refresh()
+        self.verify()
+
     def test_the_change_log_of_this_checkout_can_be_released(self):
         # v3.24.0 stopped at its last step on 2026-12-31, because no earlier run had read the real change log.
         section = next(name for name in re.findall(r"(?m)^## \[([^\]]+)\]", (q.ROOT / "CHANGELOG.md").read_text())
@@ -395,6 +404,14 @@ class PublicEvidenceTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(output.read_bytes(), data)
             notes = self.root / "CHANGELOG.md"
+            path = self.root / "docs/qualification/not-qualified-logic13.json"
+            recipes = {r["op"] for r in q.recipe_runner.read_table()["recipes"]}
+            hidden = next(op for op in listed if op not in recipes)
+            for entries in ([e for e in gaps["entries"] if e["operation"] != hidden],
+                            [*gaps["entries"], dict(operation="tracks.mute", reason="x")]):
+                path.write_text(json.dumps(dict(gaps, entries=entries)))
+                self.fixture.assert_rejected(args, "wrong native exceptions")
+            path.write_text(json.dumps(gaps))
             before = notes.read_text()
             for line in ("Fixed `transport.goto_position`.", "Fixed panning. <!-- claims: mixer.set_pan -->"):
                 notes.write_text(before + f"- {line}\n")
