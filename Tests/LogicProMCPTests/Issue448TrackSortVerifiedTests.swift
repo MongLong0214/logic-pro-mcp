@@ -2426,6 +2426,7 @@ struct Issue969TrackSortCancellationTests {
         for (locale, titles) in AXLocalePolicy.sortNameTitles {
             #expect(TrackSortCriterion.measuredCriterion(forObservedMenuItemLabel: titles.track, localeIdentifier: locale) == .trackName)
             #expect(TrackSortCriterion.measuredCriterion(forObservedMenuItemLabel: titles.instrument, localeIdentifier: locale) == .instrumentName)
+            #expect(TrackSortCriterion.measuredCriterion(forObservedMenuItemLabel: titles.audio, localeIdentifier: locale) == .audioChannel)
             do {
                 let held = AXLocalePolicy.sortUndoTitle(locale)?.contains(titles.action) == true
                 #expect(held)

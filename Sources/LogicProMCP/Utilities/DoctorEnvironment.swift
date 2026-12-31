@@ -41,7 +41,9 @@ extension DoctorSnapshot {
         guard let pid = ProcessUtils.logicProPID() else { return }
         let screen = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
         // NSWorkspace keeps its first answer in a server, which runs no run loop (ProcessUtils.KeyboardOwnershipObservation).
+        // Without any window the accessibility server names no application; the command line has just started and may ask it.
         let front = ProcessUtils.focusedApplicationPID()
+            ?? (client == nil ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil)
         observations["Frontmost"] = front.map { $0 == pid ? "Logic" : "another app" } ?? "unknown"
         if let rows = screen,
            let first = LogicOnScreenWindows.keyboardWindow(rows),

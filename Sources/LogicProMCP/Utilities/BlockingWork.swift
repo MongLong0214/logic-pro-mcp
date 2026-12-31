@@ -11,7 +11,12 @@ enum BlockingWork {
     /// nor its task locals, so both are carried over; without them a cancelled bounce went on to Save (#2001).
     static func run<T: Sendable>(on queue: DispatchQueue = processQueue,
                                  _ body: @escaping @Sendable () -> T) async -> T {
+        #if DEBUG
+        let carried = InputCutOff.carried(body), isPoll = LanguageTrace.isPoll
+        let body: @Sendable () -> T = { LanguageTrace.$isPoll.withValue(isPoll, operation: carried) }
+        #else
         let body = InputCutOff.carried(body)
+        #endif
         let context = OperationTraceContext.current, cancelled = CancelFlag()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { (continuation: CheckedContinuation<T, Never>) in

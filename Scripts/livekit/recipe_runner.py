@@ -440,7 +440,8 @@ def aux_added(before, after):
             and [n for n in new if n != "Recipe return"] == names
             and isinstance(source, dict) and source.get("kind") == "bus"
             and type(source.get("number")) is int and source["number"] > 0
-            and routes == sends + [[source, False]])
+            # Logic shows the new Send above the ones that were there (12-31, English).
+            and routes.count([source, False]) == 1 and [r for r in routes if r != [source, False]] == sends)
 
 
 def chord_rows(labels, description, help_text):
@@ -688,10 +689,19 @@ def unmet(expect, before, after, reply):
 
 # ---- the running Logic
 
+def without_mute(name):
+    row = json.loads(LEDGER.read_text())["labels"]["mutedRegionDescription"]
+    ends = [label.replace("%@", "") for label in (row["canonical"], *row["variants"])]
+    return next((name[:-len(end)] for end in ends if name.endswith(end)), name)
+
+
 def changed(before, after, row):
     moves = set(row.get("moves", []))
     what = row["read"]
     moves.add({"region_names": "regions", "pasted_regions": "regions", "mixer_visible": "mixer"}.get(what, what))
+    if (what == "korean_solo" and "regions" in before
+            and [[without_mute(name), text] for name, text in after.get("regions") or []] == before["regions"]):
+        moves.add("regions")   # Solo mutes the other tracks, and Logic says so in the names of their regions.
     wrong = [f"{k} moved too" for k in before if k != "tracks" and k not in moves and before[k] != after.get(k)]
     if "tracks" in before:
         old, new = before["tracks"], after["tracks"]
@@ -1356,6 +1366,11 @@ class Live:
         frames = [self.ax.frame(e) for _, e in strips]
         retired = []
         initial = self.get(area, "AXSelectedChildren")
+        if initial == []:
+            # LB-200: after an Undo a track is selected and no strip is. Give it its strip, found by its only name.
+            strip, = [e for name, e in strips if name == names[selected]]
+            self.ax.set(area, "AXSelectedChildren", [strip])
+            initial = wait_for(lambda: self.get(area, "AXSelectedChildren"), bool, 1)
         original_index = selected_strip(strips, strips, frames, frames, initial, retired)
         pairs = [None] * len(headers)
         self.note(population_start=self.window_evidence())
@@ -3087,9 +3102,9 @@ RunLoop.main.run()
             if path.suffix != ".wav":
                 with path.open("rb") as stream:
                     header = stream.read(12)
-                if header[:4] == b"FORM" and header[8:] in (b"AIFF", b"AIFC") and re.search(r"Int24\b", info):
+                if header[:4] == b"FORM" and header[8:] in (b"AIFF", b"AIFC") and re.search(r"Int24\b|\b24-bit\b.* signed integer", info):
                     row.append("24")
-                elif header[:4] == b"caff" and re.search(r"Float32\b", info):
+                elif header[:4] == b"caff" and re.search(r"Float32\b|\b32-bit\b.* float", info):
                     row.append("32f")
                 else:
                     raise ValueError(f"unexpected bounce encoding: {info}")
@@ -3803,7 +3818,7 @@ RunLoop.main.run()
         self.timing.switch("call")
         if self.behind:
             self.other()
-        if r["op"] == "edit.quantize" and r.get("case") == "grid labels":
+        if r["op"] == "edit.quantize" and r.get("case") == "grid-labels":
             from probe_menu_interruptions import LiveMenu
             def inspect():
                 return LiveMenu.grid(self, inspect_menu=self.check_grid_menu)
@@ -4064,7 +4079,7 @@ RunLoop.main.run()
                 lost.append("return not removed")
         elif "clean" in r:
             state = r.get("state")
-            limit = (9 if state in ("event_sequence", "note_sequence") else
+            limit = (9 if state in ("event_sequence", "note_sequence", "return_beside") else
                      8 if state in ("sequence", "grid_notes") or r["op"] == "tracks.sort_verified" else 4)
             # No edit is pending before the first setup Undo. A fresh mismatch
             # needs no settling delay. Keep every post-Undo restoration poll.
@@ -4285,7 +4300,7 @@ def recipe_fingerprints(rows, states):
             used["reader"] = sha256(HERE / ("probe_970.py" if row["read"] == "saved_colors" else "probe_304.py"))
         if row_key(row) in fingerprints:
             raise ValueError(f"duplicate recipe {row_key(row)}")
-        if row.get("case") == "grid labels":
+        if row.get("case") == "grid-labels":
             used["grid"] = sha256(HERE / "probe_menu_interruptions.py")
         if row.get("case") == "2set":
             used["source"] = sha256(HERE.parent / "logic_input_source.py")

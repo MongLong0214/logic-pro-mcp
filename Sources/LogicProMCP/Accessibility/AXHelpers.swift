@@ -980,6 +980,94 @@ enum AXHelpers {
         return nil
     }
 
+    enum LandmarkMatch { case exact, possible, foreign, none }
+
+    struct LandmarkRead {
+        var element: AXUIElement?
+        var visited = 0
+        /// Descriptions met on the way, for a refusal that has to say what was there.
+        var descriptions: [String] = []
+        /// The last element that did not answer.
+        var failure: AXStatusError?
+    }
+
+    /// Finds an area of a window by what it says of itself (track content, track rail, Mixer).
+    ///
+    /// Logic can replace elements while a program walks through its window, and an element fetched before the walk is then
+    /// dead after it (measured for the Tempo List, LB-251; presumed for the tracks of #2075). So each element is judged when it is visited, the first exact match ends the
+    /// search, and a `foreign` area is not entered: with the Mixer shown nothing walks its strips to find the tracks.
+    /// A `possible` match counts only when no exact one exists; it was held across the rest of the walk, so it is
+    /// fetched again when it no longer answers. One further search is made when elements died on the way.
+    static func landmark(
+        in root: AXUIElement, role wanted: String, maxDepth: Int, runtime: Runtime = .production,
+        judging judge: (AXUIElement, String?) -> LandmarkMatch
+    ) -> LandmarkRead {
+        let attributes = [kAXRoleAttribute, kAXDescriptionAttribute, kAXChildrenAttribute] as [String]
+        func search(acceptingPossible: Bool) -> LandmarkRead {
+            var read = LandmarkRead(), possible: AXUIElement?
+            func visit(_ element: AXUIElement, _ depth: Int) {
+                guard read.element == nil, !walkStopped else { return }
+                let batch = runtime.attributeValuesResult == nil ? nil : getNonHelpAttributes(element, attributes, runtime: runtime)
+                func text(_ index: Int) -> String? {
+                    if let batch, case .success(let value) = batch[index] { return value as? String }
+                    let single: Result<String?, AXStatusError> = getAttributeResult(element, attributes[index], runtime: runtime)
+                    switch single {
+                    case .success(let value): return value
+                    case .failure(let error):
+                        if !error.isDefinitiveAbsence { read.failure = error }
+                        return nil
+                    }
+                }
+                let role = text(0)
+                if role == wanted, depth > 0 {
+                    read.visited += 1
+                    let description = text(1)
+                    if let description, !description.isEmpty { read.descriptions.append(description) }
+                    switch judge(element, description) {
+                    case .exact: read.element = element; return
+                    case .foreign: return
+                    case .possible:
+                        if acceptingPossible { read.element = element; return }
+                        if possible == nil { possible = element }
+                    case .none: break
+                    }
+                }
+                if let role, contentTableRoles.contains(role) { return }
+                guard depth < maxDepth else { return }
+                let children: [AXUIElement]
+                if let batch, case .success(let value) = batch[2],
+                   case .success(let projected) = projectChildrenStatus(.success, value) {
+                    children = projected
+                } else {
+                    switch childrenResult(element, runtime: runtime) {
+                    case .success(let fetched): children = fetched
+                    case .failure(let error):
+                        if !error.isDefinitiveAbsence { read.failure = error }
+                        return
+                    }
+                }
+                for child in children { visit(child, depth + 1) }
+            }
+            visit(root, 0)
+            if read.element == nil { read.element = possible }
+            if walkStopped { read.element = nil }
+            return read
+        }
+        let first = search(acceptingPossible: false)
+        if let element = first.element {
+            if answers(element, runtime: runtime) || walkStopped { return first }
+            return search(acceptingPossible: true)
+        }
+        return first.failure == nil || walkStopped ? first : search(acceptingPossible: false)
+    }
+
+    /// False only for an element that says itself that it is gone.
+    static func answers(_ element: AXUIElement, runtime: Runtime = .production) -> Bool {
+        let role: Result<String?, AXStatusError> = getAttributeResult(element, kAXRoleAttribute as String, runtime: runtime)
+        guard case .failure(let error) = role else { return true }
+        return error.raw != AXError.invalidUIElement.rawValue
+    }
+
     /// One match, and how many there were. The counting form of `findDescendant`.
     ///
     /// `findDescendant` returns whatever the traversal reaches first and says nothing about the

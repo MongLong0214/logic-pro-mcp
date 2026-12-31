@@ -290,7 +290,12 @@ enum OperationHandlerRegistry {
             }
         case .logicMixer:
             return { dependencies, params in
-                await MixerDispatcher.handle(
+                // The receipt of a new return is tied to the project the poller last saw. A project opened a moment
+                // ago is not seen yet, and the receipt would be refused as one of an earlier project.
+                if command == "ensure_aux_bus_verified", params["confirmed"]?.boolValue != true {
+                    await dependencies.poller.refreshNow()
+                }
+                return await MixerDispatcher.handle(
                     command: command,
                     params: params,
                     router: dependencies.router,

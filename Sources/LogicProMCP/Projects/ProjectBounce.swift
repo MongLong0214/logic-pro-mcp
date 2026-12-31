@@ -13,7 +13,10 @@ enum ProjectBounce {
         var fileExtension: String { self == .aiff ? "aif" : rawValue }
     }
     enum BitDepth: String, CaseIterable, Codable, Sendable { case b16 = "16", b24 = "24", b32f = "32f" }
-    enum Range: String, CaseIterable, Codable, Sendable { case project, cycle }
+    enum Range: String, Codable, Sendable { case project, cycle
+        /// Cycle off and the range the window then shows, that of a selection. Callers cannot name it.
+        case selection
+    }
     enum Overwrite: String, CaseIterable, Codable, Sendable { case refuse, replace, unique }
 
     /// The rates Logic's Bounce dialog offers (measured on Logic 13.0).
@@ -31,7 +34,7 @@ enum ProjectBounce {
         let fileType: FileType
         let bitDepth: BitDepth?
         let sampleRate: Int?
-        let range: Range?
+        var range: Range?
         let overwrite: Overwrite
         let timeoutSeconds: Double
 
@@ -76,7 +79,7 @@ enum ProjectBounce {
         }
         if let given = params["range"] {
             settings.range = given.stringValue.flatMap(Range.init(rawValue:))
-            guard settings.range != nil else { return .failure(ParseFailure(message: "range must be project or cycle")) }
+            guard settings.range == .project || settings.range == .cycle else { return .failure(ParseFailure(message: "range must be project or cycle")) }
         }
         return .success(settings)
     }
@@ -155,7 +158,7 @@ enum ProjectBounce {
     static let requestKey = "request"
 
     /// Validates, then sends the request once. A refusal here has not touched Logic.
-    static func run(params: [String: Value], project: String, execute: ([String: String]) async -> ChannelResult) async -> ChannelResult {
+    static func run(params: [String: Value], project: String, range: Range? = nil, execute: ([String: String]) async -> ChannelResult) async -> ChannelResult {
         var request: Request
         switch parse(params) {
         case .failure(let failure):
@@ -166,6 +169,7 @@ enum ProjectBounce {
         case .success(let parsed): request = parsed
         }
         request.projectPath = project
+        if let range { request.range = range }
         guard resolveFinalPath(request) != nil, let json = try? JSONEncoder().encode(request) else {
             return envelope(existing(request), request)
         }

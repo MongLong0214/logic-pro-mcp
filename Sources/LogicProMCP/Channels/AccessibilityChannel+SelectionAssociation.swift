@@ -114,6 +114,10 @@ extension AccessibilityChannel {
         let viewportPaths: [[AXUIElement]]
         private var expectedViewport: [ViewportControl]
         private var expectedMixerViewport: MixerViewportGeometry?
+        /// Only the reading of a whole wide Mixer uses a bar in its own gutter: it has to go to the middle and back.
+        /// For a selection the frames of the strips say whether they moved. When the bar was used there too, a session
+        /// of 4 tracks was scrolled and the write refused (13.0.1, set_send_output_verified).
+        private var usesGutterBar = false
         private let stackScroll: StackSelection?
         private var expectedIndex: Int
         private var expectedFocus: AXUIElement
@@ -2207,7 +2211,7 @@ extension AccessibilityChannel {
             mixer: AXUIElement,
             path: [AXUIElement],
             runtime: AXLogicProElements.Runtime,
-            horizontal: Bool, conflict: () -> Void = {}
+            horizontal: Bool, gutter: Bool = false, conflict: () -> Void = {}
         ) -> MixerViewportPosition? {
             // Owned geometry capture and its availability probe use this
             // non-Help sampler. Complete ownership checks bracket axis/value reads and
@@ -2238,9 +2242,8 @@ extension AccessibilityChannel {
             // With "Show scroll bars: Always", as with a mouse attached, the bar has a gutter of its own beside the
             // strips (13.0.1: 17 points). Its thumb is an AXButton 3 points in, so the edge is what names the bar.
             let shown = windowFrame.intersection(ownerFrame)
-            if !shown.isNull, (horizontal ? shown.maxY - mixerFrame.maxY : shown.maxX - mixerFrame.maxX) >= 8 {
-                points.append(horizontal ? CGPoint(x: visible.midX, y: mixerFrame.maxY + 2)
-                    : CGPoint(x: mixerFrame.maxX + 2, y: visible.midY))
+            if gutter, horizontal, !shown.isNull, shown.maxY - mixerFrame.maxY >= 8 {
+                points.append(CGPoint(x: visible.midX, y: mixerFrame.maxY + 2))
             }
             let barRoles = [kAXScrollBarRole as String, kAXValueIndicatorRole as String]
             guard let point = points.first(where: { point in
@@ -2295,11 +2298,11 @@ extension AccessibilityChannel {
             headers: [AXUIElement],
             strips: [AXUIElement],
             document: String,
-            runtime: AXLogicProElements.Runtime
+            runtime: AXLogicProElements.Runtime, gutter: Bool = false
         ) -> MixerViewportGeometry? {
             var conflictingHorizontal = false
             let horizontalBefore = mixerViewportPosition(app: app, window: window,
-                mixer: mixer, path: path, runtime: runtime, horizontal: true, conflict: { conflictingHorizontal = true })
+                mixer: mixer, path: path, runtime: runtime, horizontal: true, gutter: gutter, conflict: { conflictingHorizontal = true })
             let verticalBefore = mixerViewportPosition(app: app, window: window,
                 mixer: mixer, path: path, runtime: runtime, horizontal: false)
             var frames: [CGRect] = []
@@ -2312,7 +2315,7 @@ extension AccessibilityChannel {
                 frames.append(CGRect(origin: point, size: size))
             }
             let horizontalAfter = mixerViewportPosition(app: app, window: window,
-                mixer: mixer, path: path, runtime: runtime, horizontal: true, conflict: { conflictingHorizontal = true })
+                mixer: mixer, path: path, runtime: runtime, horizontal: true, gutter: gutter, conflict: { conflictingHorizontal = true })
             let verticalAfter = mixerViewportPosition(app: app, window: window,
                 mixer: mixer, path: path, runtime: runtime, horizontal: false)
             guard MixerViewportGeometry.heldPosition(horizontalBefore, horizontalAfter),
@@ -2326,13 +2329,19 @@ extension AccessibilityChannel {
         private func mixerViewportPosition(horizontal: Bool) -> MixerViewportPosition? {
             guard !lost else { return nil }
             return Self.mixerViewportPosition(app: app, window: window, mixer: mixer,
-                path: path, runtime: logic, horizontal: horizontal)
+                path: path, runtime: logic, horizontal: horizontal, gutter: usesGutterBar)
+        }
+
+        /// Where a wide Mixer stands before every strip of it is brought into view, with the bar that does it.
+        func wholeMixerGeometry() -> MixerViewportGeometry? {
+            usesGutterBar = true
+            return observedMixerViewportGeometry()
         }
 
         func observedMixerViewportGeometry() -> MixerViewportGeometry? {
             guard permitsRead(), let geometry = Self.observedMixerViewportGeometry(
                 app: app, window: window, mixer: mixer, path: path, headers: headers,
-                strips: strips, document: document, runtime: logic), permitsRead() else { return nil }
+                strips: strips, document: document, runtime: logic, gutter: usesGutterBar), permitsRead() else { return nil }
             return geometry
         }
 

@@ -884,11 +884,19 @@ extension AccessibilityChannel {
             ))
         }
         let other = markerIndistinguishable(from: index, in: before)
+        // Opening the marker's text or name field makes the marker the selection, as Create Marker does.
+        let regionSelectionBefore = regionSelectionReading(runtime: runtime)
         let written = other == nil
             ? writeMarkerName(name, toMarker: index, of: before, runtime: runtime)
             : writeMarkerNameInField(name, toMarker: index, of: before, runtime: runtime, bringForward: bringForward)
         let failedStage = written.failedStage
         extras.merge(written.extras) { _, new in new }
+        extras["region_selection"] = restoreRegionSelection(
+            before: regionSelectionBefore,
+            read: { regionSelectionReading(runtime: runtime) },
+            select: { AXHelpers.setAttribute($0, kAXSelectedAttribute, kCFBooleanTrue, runtime: runtime.ax) },
+            settle: { usleep(350_000) }
+        ).rawValue
         let mayHaveChanged = [markerNameOutcomeUnknown] + markerFieldPressed
         if let other, let stage = failedStage, ["marker_has_notes", "notes_unread", "neighbour_too_close"].contains(stage) {
             let reason = switch stage {

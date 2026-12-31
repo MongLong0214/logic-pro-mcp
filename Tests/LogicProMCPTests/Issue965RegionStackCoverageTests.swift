@@ -126,7 +126,8 @@ struct Issue965RegionStackCoverageTests {
 
     @Test(arguments: ["track.select", "track.create_audio", "track.create_instrument", "track.create_external_midi",
                       "track.create_drummer", "plugin.insert_verified", "mixer.get_input_bus_verified",
-                      "mixer.set_send_output_verified", "mixer.set_output_verified", "nav.rename_marker"])
+                      "mixer.set_send_output_verified", "mixer.set_output_verified", "nav.rename_marker",
+                      "track.set_instrument"])
     func aRegionChangeNeedsTwoObservationsOfTheSameDocument(operation: String) throws {
         #expect(AccessibilityChannel.ObservedRegions.watches(operation))
         let f = Fixture(), document = kAXDocumentAttribute as String
@@ -148,6 +149,14 @@ struct Issue965RegionStackCoverageTests {
         f.builder.setAttribute(f.window, document, "file:///tmp/Other.logicx")
         let foreign = try #require(AccessibilityChannel.ObservedRegions(runtime: runtime))
         #expect(before.reportingChange(to: foreign, in: message) == message)
+    }
+
+    @Test func aLaterStepCannotHideASelectionTheFirstOneLost() {
+        typealias Outcome = AccessibilityChannel.RegionSelectionRestoreOutcome
+        #expect(Outcome.restored.followed(by: .notRestored) == .notRestored)
+        #expect(Outcome.restored.followed(by: .unchanged) == .restored)
+        #expect(Outcome.notRestored.followed(by: .restored) == .notRestored)
+        #expect(Outcome.beforeUnread.followed(by: .unchanged) == .beforeUnread)
     }
 
     @Test func inspectionPutsBackTheSelectedRegionAfterMixerNavigation() throws {

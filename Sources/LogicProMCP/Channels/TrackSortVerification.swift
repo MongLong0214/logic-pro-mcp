@@ -47,6 +47,7 @@ enum TrackSortCriterion: String, CaseIterable, Sendable, Hashable {
         switch self {
         case .trackName: return names.track
         case .instrumentName: return names.instrument
+        case .audioChannel: return names.audio
         default: return nil
         }
     }

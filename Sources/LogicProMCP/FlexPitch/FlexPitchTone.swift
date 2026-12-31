@@ -194,9 +194,10 @@ extension FlexPitchTone {
             try fm.createDirectory(at: directory, withIntermediateDirectories: false)
             let result = await ProjectBounce.run(params: [
                 "output_dir": .string(directory.path), "filename": .string("tone"), "file_type": .string("wav"),
-                "bit_depth": .string("24"), "sample_rate": .int(48000), "range": .string("project"),
+                "bit_depth": .string("24"), "sample_rate": .int(48000),
                 "timeout_seconds": .int(50)
-            ], project: path) { params in
+                // The saved selection is the note's region, and no more than 60 s are read.
+            ], project: path, range: .selection) { params in
                 await router.route(operation: "project.bounce", params: params)
             }
             var reading: Double?

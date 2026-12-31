@@ -452,6 +452,19 @@ extension AXLogicProElements {
         case unreadable
     }
 
+    /// Which reading kept the track rail from being read (#2075): the kind of element and the AX status. Never a name.
+    struct TrackRailFailure: Sendable, Equatable, Encodable {
+        let element: String
+        let axStatus: String
+        var failedReads = 1
+
+        enum CodingKeys: String, CodingKey {
+            case element
+            case axStatus = "ax_status"
+            case failedReads = "failed_reads"
+        }
+    }
+
     /// Failure-carrying counterpart for a mutation verdict. It is additive so
     /// callers of `TrackHeaderRead` retain their existing enum contract.
     enum VerifiedTrackHeaderRead {
@@ -552,10 +565,7 @@ extension AXLogicProElements {
             // inside the left scroll area rather than as an AXList/AXOutline.
             // Prefer the language-neutral selected-children structure, with
             // known ko/en descriptions retained as an explicit compatibility path.
-            let groups = AXHelpers.findAllDescendants(of: window, role: kAXGroupRole, maxDepth: 8, outsideContentTables: true, runtime: runtime.ax)
-            if let headerGroup = groups.first(where: {
-                isTrackHeadersGroup($0, runtime: runtime.ax)
-            }) {
+            if let headerGroup = trackHeadersLandmark(in: window, runtime: runtime.ax) {
                 session?.hold(window: window, group: headerGroup, runtime: runtime)
                 return headerGroup
             }
@@ -1383,9 +1393,10 @@ extension AXLogicProElements {
     static func allTrackHeadersRead(
         in window: AXUIElement,
         runtime: Runtime = .production,
-        observingExposure: AXTrackBinding.Exposure? = nil
+        observingExposure: AXTrackBinding.Exposure? = nil,
+        observingFailure: ((TrackRailFailure) -> Void)? = nil
     ) -> TrackHeaderRead {
-        allTrackHeadersReadWithRail(in: window, runtime: runtime, observingExposure: observingExposure).read
+        allTrackHeadersReadWithRail(in: window, runtime: runtime, observingExposure: observingExposure, observingFailure: observingFailure).read
     }
 
     /// #1606: `allTrackHeadersRead` that also returns the rail it enumerated, so a caller can
@@ -1393,16 +1404,42 @@ extension AXLogicProElements {
     static func allTrackHeadersReadWithRail(
         in window: AXUIElement,
         runtime: Runtime = .production,
-        observingExposure: AXTrackBinding.Exposure? = nil
+        observingExposure: AXTrackBinding.Exposure? = nil,
+        observingFailure: ((TrackRailFailure) -> Void)? = nil
     ) -> (read: TrackHeaderRead, rail: AXUIElement?) {
         AXHelpers.deadlineSearch {
-            guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
+            func stopped() -> (read: TrackHeaderRead, rail: AXUIElement?) {
+                observingFailure?(.init(element: "window", axStatus: "deadline"))
+                return (.unreadable, nil)
+            }
+            guard !AXHelpers.walkStopped else { return stopped() }
             let picker = projectPickerPreventsTrackRead(window, runtime: runtime)
-            guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
-            if picker { return (.unavailable, nil) }
+            guard !AXHelpers.walkStopped else { return stopped() }
+            if picker {
+                observingFailure?(.init(element: "project_chooser", axStatus: "no_document"))
+                return (.unavailable, nil)
+            }
             let candidates = trackHeaderCandidates(in: window, maxDepth: 32, runtime: runtime.ax,
                                                   observingExposure: observingExposure)
-            return readTrackHeaderCandidatesWithRail(candidates, runtime: runtime.ax)
+            let wide = readTrackHeaderCandidatesWithRail(candidates, runtime: runtime.ax, observingFailure: observingFailure)
+            if case .read = wide.read { return wide }
+            if AXHelpers.walkStopped { return stopped() }
+            // The walk goes on behind the rail, through the Mixer when it is shown, and Logic can replace elements while
+            // a program walks its window (LB-251): the rail found first may be dead when its rows are asked for. That is the
+            // presumed cause of #2075, reported from macOS 27.3.1 and not reproduced on 26.3.
+            // Look again, stop at the rail and read its rows at once. A window that answered everything has no rail.
+            if wide.rail == nil, candidates.failure == nil {
+                observingFailure?(.init(element: "track_rail", axStatus: "not_found"))
+                return wide
+            }
+            if wide.rail == nil, let failure = candidates.failure { observingFailure?(failure) }
+            for _ in 0..<2 {
+                let near = trackHeaderCandidates(in: window, maxDepth: 32, runtime: runtime.ax, stoppingAtFirstRail: true)
+                let again = readTrackHeaderCandidatesWithRail(near, runtime: runtime.ax, observingFailure: observingFailure)
+                if case .read = again.read { return again }
+                if AXHelpers.walkStopped { return stopped() }
+            }
+            return wide
         }
     }
 
@@ -1455,17 +1492,12 @@ extension AXLogicProElements {
 
     private static func readTrackHeaderCandidatesWithRail(
         _ candidates: TrackHeaderCandidates,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        observingFailure: ((TrackRailFailure) -> Void)? = nil
     ) -> (read: TrackHeaderRead, rail: AXUIElement?) {
         guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
-        for candidate in candidates.lists {
-            return (enumerateTrackHeaderRows(in: candidate, runtime: runtime), candidate)
-        }
-        for candidate in candidates.scrollAreas {
-            return (enumerateTrackHeaderRows(in: candidate, runtime: runtime), candidate)
-        }
-        for candidate in candidates.groups {
-            return (enumerateTrackHeaderRows(in: candidate, runtime: runtime), candidate)
+        if let candidate = candidates.first {
+            return (enumerateTrackHeaderRows(in: candidate, runtime: runtime, observingFailure: observingFailure), candidate)
         }
         for candidate in candidates.outlinesAndTables {
             guard !AXHelpers.walkStopped else { return (.unreadable, nil) }
@@ -1504,6 +1536,9 @@ extension AXLogicProElements {
         var scrollAreas: [AXUIElement] = []
         var groups: [AXUIElement] = []
         var outlinesAndTables: [AXUIElement] = []
+        /// The last element of the best-effort walk that did not answer.
+        var failure: TrackRailFailure?
+        var first: AXUIElement? { lists.first ?? scrollAreas.first ?? groups.first }
     }
 
     private enum TrackHeaderCandidatesRead {
@@ -1518,7 +1553,8 @@ extension AXLogicProElements {
         maxDepth: Int,
         runtime: AXHelpers.Runtime,
         observingExposure: AXTrackBinding.Exposure? = nil,
-        groupDepth: Int? = nil
+        groupDepth: Int? = nil,
+        stoppingAtFirstRail: Bool = false
     ) -> TrackHeaderCandidates {
         let runtime = AXHelpers.searchEndsWithRequest ? runtime.stopping(when: { AXHelpers.walkStopped }) : runtime
         var candidates = TrackHeaderCandidates()
@@ -1533,6 +1569,7 @@ extension AXLogicProElements {
             // order when there is one and ignores every other candidate, so the nodes after it
             // cannot change the answer. Stop there unless an exposure observer needs the whole tree.
             if observingExposure == nil, !candidates.lists.isEmpty { return }
+            if stoppingAtFirstRail, candidates.first != nil { return }
             // #1606: one native message per visited node for role, identifier and children, as the
             // verified walk below does (r-291railbatch). This walk runs on every set_volume/set_pan
             // and its ~590-node walk was ~38 ms of an ~80 ms write on Logic 13.0, at separate reads per node. Each value keeps
@@ -1571,15 +1608,21 @@ extension AXLogicProElements {
                           candidates.groups.isEmpty || observingExposure != nil,
                           isTrackHeadersGroup(element, runtime: runtime) {
                     candidates.groups.append(element)
+                } else if observingExposure == nil, role == (kAXGroupRole as String), remainingDepth < maxDepth,
+                          isMixerLandmark(AXHelpers.getDescription(element, runtime: runtime)) {
+                    // Nothing in the Mixer is a rail, and a walk through it can cost the rail found before (#2075).
+                    return
                 } else if AXHelpers.contentTableRoles.contains(role) {
                     candidates.outlinesAndTables.append(element)
                     // The rail is never below a table's rows. With Logic's Browser open this walk read
                     // thousands of them and took 5 to 90 s. An exposure observer wants the whole tree.
                     if observingExposure == nil { return }
                 }
-            case .success(.none), .failure:
+            case .success(.none):
                 observingExposure?.observeRole(element: element, role: nil)
-                break
+            case .failure(let error):
+                observingExposure?.observeRole(element: element, role: nil)
+                candidates.failure = .init(element: "window_element", axStatus: error.diagnosticLabel)
             }
 
             guard remainingDepth > 0 else { return }
@@ -1588,7 +1631,13 @@ extension AXLogicProElements {
                case .success(let projected) = AXHelpers.projectChildrenStatus(.success, value) {
                 childrenRead = .success(projected)
             } else { childrenRead = AXHelpers.childrenResult(element, runtime: runtime) }
-            guard case .success(let children) = childrenRead else {
+            let children: [AXUIElement]
+            switch childrenRead {
+            case .success(let read): children = read
+            case .failure(let error):
+                if !error.isDefinitiveAbsence {
+                    candidates.failure = .init(element: "window_element", axStatus: error.diagnosticLabel)
+                }
                 return
             }
             observingExposure?.observeChildren(element: element, children: children)
@@ -1679,6 +1728,9 @@ extension AXLogicProElements {
                 } else if role == (kAXGroupRole as String),
                           isTrackHeadersGroup(element, runtime: runtime) {
                     candidates.groups.append(element)
+                } else if observingExposure == nil, role == (kAXGroupRole as String), remainingDepth < maxDepth,
+                          isMixerLandmark(AXHelpers.getDescription(element, runtime: runtime)) {
+                    return
                 } else if AXHelpers.contentTableRoles.contains(role) {
                     candidates.outlinesAndTables.append(element)
                     // `insideTables`: the MIDI event reader wants every cell of its Event List read.
@@ -1775,11 +1827,13 @@ extension AXLogicProElements {
     /// this parser does not discover a rail or grant custody of one.
     static func enumerateTrackHeaderRows(
         in headers: AXUIElement,
-        runtime: AXHelpers.Runtime
+        runtime: AXHelpers.Runtime,
+        observingFailure: ((TrackRailFailure) -> Void)? = nil
     ) -> TrackHeaderRead {
         guard !AXHelpers.walkStopped else { return .unreadable }
         switch AXHelpers.childrenResult(headers, runtime: runtime) {
-        case .failure:
+        case .failure(let error):
+            observingFailure?(.init(element: "track_rail", axStatus: error.diagnosticLabel))
             return .unreadable
         case .success(let directChildren):
             if !directChildren.isEmpty {
@@ -1791,7 +1845,8 @@ extension AXLogicProElements {
                         if role == (kAXLayoutItemRole as String) {
                             layoutItems.append(child)
                         }
-                    case .failure:
+                    case .failure(let error):
+                        observingFailure?(.init(element: "track_row", axStatus: error.diagnosticLabel))
                         return .unreadable
                     }
                 }
@@ -1801,6 +1856,7 @@ extension AXLogicProElements {
 
             switch trackDescendantsRead(in: headers, maxDepth: 3, runtime: runtime) {
             case .unresolved:
+                observingFailure?(.init(element: "track_rail", axStatus: "descendants_unreadable"))
                 return .unreadable
             case .complete(let descendants):
                 var layoutItems: [AXUIElement] = []

@@ -356,7 +356,7 @@ class FastRunTests(unittest.TestCase):
                     self.assertEqual([r["params"]["value"] for r in due],
                                      ["1/16T","1/8T","1/4T","1/64","1/32","1/16","1/8","1/2","1/1","1/4"])
                 else:
-                    self.assertEqual([r.get("case") for r in due], ["grid labels", None])
+                    self.assertEqual([r.get("case") for r in due], ["grid-labels", None])
                 selected = list(map(R.row_key, due))
                 provisional = dict(locale=locale, selected=list(keys), fingerprints=keys.copy(),
                                    results=dict.fromkeys(keys, "not run"))
@@ -371,7 +371,7 @@ class FastRunTests(unittest.TestCase):
                 path.write_text(json.dumps(report))
                 self.assertEqual(R.remaining_rows(folder,locale,"digest","front",rows,keys), [])
             self.assertIn("edit.quantize", R.eligible(folder,"digest"))
-            report["results"]["edit.quantize[grid labels]"] = "fail"
+            report["results"]["edit.quantize[grid-labels]"] = "fail"
             path.write_text(json.dumps(report))
             self.assertNotIn("edit.quantize", R.eligible(folder,"digest"))
             self.assertEqual(R.remaining_rows(folder,locale,"digest","front",rows,keys), due[:1])
@@ -602,14 +602,19 @@ class FastRunTests(unittest.TestCase):
         for value in (-1,0,1,None):
             after = dict(tracks=[dict(mute=value),dict(solo=1)])
             self.assertEqual(bool(R.changed(before, after, row)), value not in (-1,0))
+        before["regions"] = [["Pad", "help"]]
+        for name, ok in (("Pad, muted",True),("Pad, 음소거",True),("Pad, stummgeschaltet",True),("Pads, muted",False),("Pad!",False)):
+            after = dict(tracks=[dict(mute=-1),dict(solo=1)], regions=[[name, "help"]])
+            self.assertEqual(not R.changed(before, after, row), ok)
 
     def test_bounce_requires_container_and_encoding(self):
         with tempfile.TemporaryDirectory() as folder:
             it = SimpleNamespace(out=Path(folder))
             dest = it.out / "bounces"
             dest.mkdir()
-            for name, header, encoding, bits in (("Recipe.aif",b"FORM1234AIFF","Int24","24"),
-                                                  ("Recipe.caf",b"caff","Float32","32f")):
+            # The words of afinfo on macOS 26.
+            for name, header, encoding, bits in (("Recipe.aif",b"FORM1234AIFF","24-bit big-endian signed integer","24"),
+                                                  ("Recipe.caf",b"caff","32-bit big-endian float","32f")):
                 path = dest / name
                 path.write_bytes(header)
                 with patch.object(R.subprocess, "run", return_value=SimpleNamespace(
@@ -1212,7 +1217,7 @@ class Recipes(unittest.TestCase):
 
     def test_grid_labels_preserve_one_selection(self):
         row = next(r for r in R.read_table()["recipes"]
-                   if r["op"] == "edit.quantize" and r.get("case") == "grid labels")
+                   if r["op"] == "edit.quantize" and r.get("case") == "grid-labels")
         self.assertEqual(R.unmet(row["expect"], 1, 1, {}), [])
         for before, after in [(0, 1), (1, 0), (2, 2)]:
             self.assertTrue(R.unmet(row["expect"], before, after, {}))
@@ -1372,7 +1377,7 @@ class Recipes(unittest.TestCase):
         with patch.object(R, "select_rows", side_effect=AssertionError("probe must stay fixed after promotion")):
             batches = probe_1697.batches()
         self.assertCountEqual([op for batch in batches for op in batch], [R.row_key(r) for r in table])
-        self.assertEqual(set(probe_1697.outstanding()), {"edit.region_tempo","transport.set_cycle_range","system.setup_arm_key",
+        self.assertEqual(set(probe_1697.outstanding()), {"edit.region_tempo","system.doctor","transport.set_cycle_range","system.setup_arm_key",
                                                      "system.setup_control_surface","system.setup_midi_key_commands"})
         for batch in batches:
             self.assertEqual(batch, [R.row_key(r) for r in R.select_rows(table, ",".join(batch), False)])
@@ -2439,9 +2444,11 @@ class ReviewTests(unittest.TestCase):
             it = Mock(copy=Path(folder) / "Source.logicx")
             it.read_logic_version.return_value = "13.0"
             with patch.object(p, "saved", return_value={p.TRACK: {}}), \
+                    patch.object(p, "opened") as opened, \
                     patch.object(p, "monitored_edit", side_effect=RuntimeError("captured setup")) as edit:
                 with self.assertRaisesRegex(RuntimeError, "captured setup"):
                     p.measure(it, [])
+                opened.assert_called_once_with(it, it.copy)
                 tone, first, rest = edit.call_args.args[3]
                 self.assertEqual(tone, dict(field="plugin_insert", channel="Inst 2", value="Test Oscillator"))
                 self.assertEqual([first["field"], rest["field"]], ["import_midi", "import_midi"])
@@ -2704,6 +2711,7 @@ class AutomationProbeTests(unittest.TestCase):
         import probe_884 as p
         it = Mock()
         it.copy = Path("/tmp/run/copies/Source.logicx")
+        it.ax.f = {"AXUIElementCopyAttributeValue": Mock(return_value=(0, ["window"]))}
         it.get.return_value = ["window"]
         seen = [["Change.logicx - Tracks", "AXStandardWindow", "file:///Change.logicx/", False]]
         pending = Mock()

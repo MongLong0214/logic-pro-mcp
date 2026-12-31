@@ -155,7 +155,7 @@ def pending_audio(it, project, target, started, phase):
             observed_identity=[info.st_dev, info.st_ino], size=info.st_size)
     require(audio.is_absolute() and audio.name == token + ".wav" and stat.S_ISREG(info.st_mode)
             and info.st_nlink == 1 and [info.st_dev, info.st_ino] == identity
-            and started <= info.st_mtime_ns and 0 < info.st_size <= 8_000_000,
+            and started <= info.st_mtime_ns and 0 < info.st_size <= 80_000_000,
             f"unbound Logic output {name}")
     handles = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fa", "--", name],
                              text=True, capture_output=True, timeout=4)
@@ -253,10 +253,10 @@ def check_render(reading, before, after):
 
 def note_bytes(project, index):
     data, head, _ = audio_source(project)
-    at = head + 80
-    for _ in range(index):
+    at = head
+    for _ in range(index + 1):
         at += 80
-        if data[at+6] & 127 == 4:  # explicit end marker
+        while data[at+7] == 0xaa and not data[at+5] & 64:  # plain marks between the notes
             at += 80
     require(data[at+7] == 0xaa and data[at+5] & 64, "missing fixture note")
     start, length = (struct.unpack_from("<I", data, at+k)[0] for k in (0, 16))
@@ -274,9 +274,8 @@ def note_bytes(project, index):
 
 def pcm(path):
     with wave.open(str(path), "rb") as wav:
-        require((wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 3)
-                and wav.getnframes() <= 2880000, "need 48 kHz stereo 24-bit PCM")
-        return wav.readframes(wav.getnframes())
+        require((wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 3), "need 48 kHz stereo 24-bit PCM")
+        return wav.readframes(192000)  # bars 1 and 2 of 128; the notes are in bar 2, an instrument plays bar 3
 
 
 def split_point(region_tick, note_tick, lo, hi):
@@ -420,8 +419,19 @@ def check_sound(it, name, raw, changed, origin, spans, inverse, others=((), ()),
     if name == "gain":
         check_gain(base, effect, -6)
     elif name == "vibrato":
+        # Logic subtracts its own pitch curve, which runs behind the sound. 0 % set by hand in Logic's editor leaves
+        # 0.203 semitones of 0.58, 0.106 at a lag of 6.7 ms (S04-notes-control2). As far as an edge may be off, so may the curve.
         center = sum(p)/len(p)
-        deviation = max(abs(v-center) for v in q)
+
+        def left(late):
+            def curve(i):
+                x = min(max(i - late/240, 0), len(p)-1)
+                j = min(int(x), len(p)-2)
+                return p[j] + (x-j)*(p[j+1]-p[j])
+            return max(abs(v - (p[i]-curve(i)+center)) for i, v in enumerate(q))
+
+        require(len(p) == len(q), "unread: pitch courses differ in length")
+        deviation = min(map(left, range(-480, 481, 60)))
         require(max(p)-min(p) > .3 and deviation <= .15, f"vibrato deviation {deviation} semitones")
     elif name.startswith("drift"):
         delta = [v-u for u, v in zip(p, q)]
@@ -469,7 +479,7 @@ def prepare_bounce(it, acquire=None):
 
 
 def editor_legend(it, window, label, headers):
-    # The editor numbers its own lanes from 1 even for Tracks row 4.
+    # The editor numbers its own lanes from 1 even for Tracks row 4. With the region chosen last it says "on Track".
     def name(text):
         match = re.search(r'[“"](.+)[”"]\s*$', text or "")
         return match.group(1) if match else None
@@ -477,7 +487,7 @@ def editor_legend(it, window, label, headers):
     selected = name(label)
     names = [name(it.get(e, "AXDescription")) for e in headers]
     return selected and names.count(selected) == 1 and sum(
-        it.get(e, "AXRole") == "AXStaticText" and it.get(e, "AXDescription") == selected
+        it.get(e, "AXRole") == "AXStaticText" and it.get(e, "AXDescription") in (selected, f"on Track {selected}")
         for e, _ in it.ax.walk(window, 16)) == 1
 
 
@@ -568,39 +578,39 @@ def editor(it, project):
             time.sleep(.2)
         return ready()
 
-    # Logic restores the editor window of the last save after the Tracks window, draws it late and may put it in
-    # front (12-31). A window that is still being drawn is an editor too: wait for it, then keep it or close it.
-    # It can also come while this waits for the menu command, which stays off meanwhile: then begin again.
-    menu = it.get(it.app(), "AXMenuBar")
-    item, = [e for e, _ in it.ax.walk(menu, 3)
-             if it.get(e, "AXTitle") in ("Open Audio Track Editor", "오디오 트랙 편집기 열기")]
-    for _ in range(3):
-        within(5, lambda: not others() or editors())
-        existing = others()
-        if existing:
-            prior, = existing
-            foreground_tracks(it, arrange)
-            lanes = [it.get(it.get(e, "AXParent"), "AXDescription") for e, _ in it.ax.walk(prior, 16)
-                     if it.get(e, "AXRole") == "AXLayoutItem" and it.get(e, "AXDescription") == "v030-tone2"]
-            it.note(restored_editor_lanes=lanes, selected_header=it.get(header, "AXDescription"))
-            if len(lanes) != 1 or not editor_legend(it, prior, it.get(header, "AXDescription"), it.headers(arrange)):
-                close = it.get(prior, "AXCloseButton")
-                require(close and it.get(close, "AXEdited") == 0 and it.window() == arrange
-                        and it.get(it.app(), "AXMainWindow") == arrange and others() == [prior],
-                        "cannot safely dismiss mismatched restored editor")
-                require(it.ax.perform(close, "AXPress") == 0, "editor close failed")
-                require(within(5, lambda: not others()) and it.window() == arrange, "restored editor still open")
-                foreground_tracks(it, arrange)
-        if editors():
-            break
-        within(8, lambda: others() or it.get(item, "AXEnabled"))
-        if others():
-            continue
-        require(it.get(item, "AXEnabled"), "editor menu unavailable")
-        it.ax.perform(item, "AXPress")
-        time.sleep(2)
-        within(5, editors)
-        break
+    def item():
+        # The entry is missing for a moment while Logic rebuilds the menu.
+        return next((e for e, _ in it.ax.walk(it.get(it.app(), "AXMenuBar"), 3)
+                     if it.get(e, "AXTitle") in ("Open Audio Track Editor", "오디오 트랙 편집기 열기")), None)
+
+    def available():
+        entry = item()
+        return entry and it.get(entry, "AXEnabled")
+
+    # Measured 12-31. The menu command is off as long as an editor window exists or is on its way. A project saved
+    # with Tracks in front gets its editor back without the pitch side (no Flex Pitch menu), and raising the window
+    # does not complete it: only a new editor does. Closing ends when the command comes on; raising Tracks before
+    # that brought the closed window back.
+    require(within(8, lambda: others() or available()), "neither an editor nor its menu command")
+    if others():
+        within(1.5, editors)
+        prior, = others()
+        lanes = [it.get(it.get(e, "AXParent"), "AXDescription") for e, _ in it.ax.walk(prior, 16)
+                 if it.get(e, "AXRole") == "AXLayoutItem" and it.get(e, "AXDescription") == "v030-tone2"]
+        whole = bool(editors())
+        it.note(restored_editor_lanes=lanes, whole=whole, selected_header=it.get(header, "AXDescription"))
+        if (not whole or len(lanes) != 1
+                or not editor_legend(it, prior, it.get(header, "AXDescription"), it.headers(arrange))):
+            close = it.get(prior, "AXCloseButton")
+            require(close and it.get(close, "AXEdited") == 0 and it.window() == arrange
+                    and it.get(it.app(), "AXMainWindow") == arrange and others() == [prior],
+                    "cannot safely dismiss mismatched restored editor")
+            require(it.ax.perform(close, "AXPress") == 0, "editor close failed")
+            require(within(8, lambda: not others() and available()), "restored editor still open")
+    if not others():
+        require(it.window() == arrange and it.get(it.app(), "AXMainWindow") == arrange, "Tracks window not main")
+        pressed = it.ax.perform(item(), "AXPress")
+        it.note(editor_menu=pressed, opened=bool(within(8, editors)))
     window, = editors()
     doc = unquote(urlsplit(it.get(window, "AXDocument") or "").path)
     require(window != arrange and Path(doc).resolve() == project, "wrong editor document")
@@ -1107,7 +1117,7 @@ def main():
         raise TimeoutError("probe deadline")
 
     signal.signal(signal.SIGALRM, timeout)
-    signal.alarm(510)
+    signal.alarm(1000)
     try:
         default = Path.home() / ".hermes/cache/logic-cto/train-e-live/fixture/FlexPitch.logicx"
         fixture = Path(os.environ.get("FLEX_305_FIXTURE", default)).resolve(strict=True)

@@ -15,6 +15,8 @@ struct BounceSettings: Codable, Equatable, Sendable {
     /// The range as the window shows it: bar, beat, division, tick.
     var start: String?
     var end: String?
+    /// Whether that range is the whole project: Start on its lowest and End on its highest value.
+    var wholeProject: Bool?
     /// The playing time Logic names for that range, in whole seconds.
     var seconds: Int?
     /// Everything else in the window, among it format, dithering, mode, normalize and audio tail. A setting
@@ -23,7 +25,7 @@ struct BounceSettings: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case fileType = "file_type", bitDepth = "bit_depth", sampleRate = "sample_rate"
-        case start, end, seconds = "playing_time_seconds", controls
+        case start, end, wholeProject = "whole_project", seconds = "playing_time_seconds", controls
     }
 
     var json: [String: Any] {
@@ -114,7 +116,9 @@ struct BouncePanel {
                 throw ExportPanel.Refusal(stage: "project_changed", hint: "Another project came to the front.")
             }
             try set(request, in: window)
+            if request.range == .project { try spanProject(in: window) }
             let settings = read(window)
+            guard request.range != .project || settings.wholeProject == true else { throw notProject(settings) }
             guard settings.seconds != nil else {
                 throw ExportPanel.Refusal(stage: "range_unreadable", hint: "The Bounce window did not show the playing time of its range.")
             }
@@ -187,14 +191,73 @@ struct BouncePanel {
 
     func read(_ window: AXUIElement) -> BounceSettings {
         var settings = BounceSettings.read(panel.children(window).flatMap { [$0] + panel.children($0) }, panel: panel)
-        // The two position fields, start before end, are the only groups that hold sliders.
-        let positions = panel.children(window).filter { field in
-            panel.role(field) == kAXGroupRole as String && panel.children(field).contains { panel.role($0) == kAXSliderRole as String }
-        }.map { (AXHelpers.getDescription($0, runtime: ax) ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ") }
-        if positions.count == 2 { (settings.start, settings.end) = (positions[0], positions[1]) }
+        let fields = positions(in: window)
+        if fields.count == 2 {
+            let shown = fields.map { (AXHelpers.getDescription($0.field, runtime: ax) ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ") }
+            (settings.start, settings.end) = (shown[0], shown[1])
+            let atLimit = fields.compactMap { isAtLimit($0.segments[0], $0.limit) }
+            settings.wholeProject = atLimit.count == 2 ? atLimit == [true, true] : nil
+        }
         settings.seconds = panel.children(window).filter { panel.role($0) == kAXStaticTextRole as String }
             .compactMap(panel.text).compactMap(BounceSettings.seconds(in:)).first
         return settings
+    }
+
+    // MARK: Range
+
+    private struct Position {
+        let field: AXUIElement
+        /// One slider each for bar, beat, division and tick.
+        let segments: [AXUIElement]
+        /// The slider's attribute that holds the project's own start or end.
+        let limit: String
+    }
+
+    /// Start and End, in this order: the only groups that hold sliders. Their limits are the project's,
+    /// whatever range the window shows.
+    private func positions(in window: AXUIElement) -> [Position] {
+        let fields = panel.children(window).filter { panel.role($0) == kAXGroupRole as String }
+            .map { ($0, panel.children($0).filter { panel.role($0) == kAXSliderRole as String }) }.filter { !$0.1.isEmpty }
+        return zip(fields, [kAXMinValueAttribute as String, kAXMaxValueAttribute as String]).map { .init(field: $0.0, segments: $0.1, limit: $1) }
+    }
+
+    private func number(_ element: AXUIElement, _ attribute: String) -> Double? {
+        (AXHelpers.getAttribute(element, attribute, runtime: ax) as NSNumber?)?.doubleValue
+    }
+
+    private func isAtLimit(_ segment: AXUIElement, _ limit: String) -> Bool? {
+        guard let value = number(segment, kAXValueAttribute as String), let end = number(segment, limit) else { return nil }
+        return value == end
+    }
+
+    /// With Cycle off the window opens on the selected regions or the selected Flex note, and only without a
+    /// selection on the project (13.0.1). The selection stays as it is: Start and End are stepped to their limits.
+    /// Increment and Decrement on the bar go ten bars, a written value goes one unit of its segment towards it.
+    private func spanProject(in window: AXUIElement) throws {
+        let fields = positions(in: window), end = panel.now() + 45
+        guard fields.count == 2 else { throw notProject(read(window)) }
+        for (position, tens) in zip(fields, [kAXDecrementAction as String, kAXIncrementAction as String]) {
+            let bar = position.segments[0]
+            guard let limit = number(bar, position.limit) else { throw notProject(read(window)) }
+            let written = position.segments.map { segment in
+                { _ = AXHelpers.setAttribute(segment, kAXValueAttribute as String, NSNumber(value: limit), runtime: ax) }
+            }
+            for step in [{ _ = AXHelpers.performAction(bar, tens, runtime: ax) }] + written {
+                while isAtLimit(bar, position.limit) == false {
+                    guard !AXHelpers.controlLookupStopped, panel.now() < end else { throw notProject(read(window)) }
+                    let before = number(bar, kAXValueAttribute as String)
+                    step()
+                    guard panel.wait(0.5, { number(bar, kAXValueAttribute as String) != before }) else { break }
+                }
+            }
+        }
+    }
+
+    private func notProject(_ settings: BounceSettings) -> ExportPanel.Refusal {
+        // A cancelled call writes nothing more, so the fields stay where they are.
+        if AXHelpers.controlLookupStopped { return .init(stage: "cancelled", hint: "Cancelled while the range was set.") }
+        return .init(stage: "range_not_project", hint: "The Bounce window shows \(settings.start ?? "an unread start") to \(settings.end ?? "an unread end") "
+            + "and could not be set to the whole project. Choose Edit > Select > Deselect All and call again.")
     }
 
     private func notTaken(_ setting: String, _ why: String = "did not take or show the wanted value") -> ExportPanel.Refusal {
@@ -260,7 +323,7 @@ struct BouncePanel {
 
     // MARK: Cycle
 
-    /// The Bounce window takes the cycle range while Cycle is on, else the project. Returns the state before.
+    /// The Bounce window takes the cycle range while Cycle is on, whatever is selected. Returns the state before.
     func setCycle(_ wanted: Bool) throws -> Bool {
         guard let box = cycleButton(), let before = panel.isOn(box) else {
             throw ExportPanel.Refusal(stage: "cycle_unreadable", hint: "Logic's Cycle button could not be read.")

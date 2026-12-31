@@ -28,6 +28,13 @@ extension AccessibilityChannel {
         /// The visible selection reads back equal, but at least one read did not cover the whole
         /// arrangement, so regions outside it are not accounted for.
         case scopeIncomplete = "scope_incomplete"
+
+        /// Two steps of one command. The later one compared with the selection the first had left,
+        /// so what the first could not put back stays its outcome.
+        func followed(by later: Self) -> Self {
+            guard self == .unchanged || self == .restored else { return self }
+            return later == .unchanged ? self : later
+        }
     }
 
     /// One read of the Arrange regions and their AXSelected flags.
@@ -145,7 +152,8 @@ extension AccessibilityChannel {
         static func watches(_ operation: String) -> Bool {
             ["track.select", "track.create_audio", "track.create_instrument", "track.create_external_midi",
              "track.create_drummer", "plugin.insert_verified", "plugin.set_param_verified", "mixer.get_input_bus_verified",
-             "mixer.set_send_output_verified", "mixer.set_output_verified", "nav.rename_marker"].contains(operation)
+             "mixer.set_send_output_verified", "mixer.set_output_verified", "nav.rename_marker",
+             "track.set_instrument"].contains(operation)
         }
 
         let document: String
