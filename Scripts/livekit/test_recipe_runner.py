@@ -2439,9 +2439,11 @@ class ReviewTests(unittest.TestCase):
             it = Mock(copy=Path(folder) / "Source.logicx")
             it.read_logic_version.return_value = "13.0"
             with patch.object(p, "saved", return_value={p.TRACK: {}}), \
+                    patch.object(p, "opened") as opened, \
                     patch.object(p, "monitored_edit", side_effect=RuntimeError("captured setup")) as edit:
                 with self.assertRaisesRegex(RuntimeError, "captured setup"):
                     p.measure(it, [])
+                opened.assert_called_once_with(it, it.copy)
                 tone, first, rest = edit.call_args.args[3]
                 self.assertEqual(tone, dict(field="plugin_insert", channel="Inst 2", value="Test Oscillator"))
                 self.assertEqual([first["field"], rest["field"]], ["import_midi", "import_midi"])
@@ -2704,6 +2706,7 @@ class AutomationProbeTests(unittest.TestCase):
         import probe_884 as p
         it = Mock()
         it.copy = Path("/tmp/run/copies/Source.logicx")
+        it.ax.f = {"AXUIElementCopyAttributeValue": Mock(return_value=(0, ["window"]))}
         it.get.return_value = ["window"]
         seen = [["Change.logicx - Tracks", "AXStandardWindow", "file:///Change.logicx/", False]]
         pending = Mock()
