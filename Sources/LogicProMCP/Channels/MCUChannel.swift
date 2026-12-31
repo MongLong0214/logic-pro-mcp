@@ -2155,6 +2155,9 @@ actor MCUChannel: Channel {
             raw = next
         }
         guard attempted else { return declined() }
+        Log.info("Surface level walk stopped: raw=\(raw) motor=\(String(describing: motors[strip]?.raw)) value=\(current) "
+            + "target=\(target) selected=\(selectedStrips.sorted()) strip=\(strip) flipped=\(String(describing: flipped)) "
+            + "lcd=\(await lcdIdentity(track: track, strip: strip))", subsystem: "mcu")
         return .error(HonestContract.encodeStateB(reason: .readbackUnavailable, extras: fields))
     }
 

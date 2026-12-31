@@ -802,20 +802,19 @@ enum TrackStackEngine {
         }
     }
 
-    // Flatten can retain a Mixer strip with the old name. Restore controls
-    // before reusing that name, while the new strip is still distinguishable.
+    // Flatten can retain a Mixer strip with the old name. Restore mute and solo before reusing that name, while the
+    // new strip is still distinguishable. The level comes after the name: the surface finds a strip by the name on its
+    // display, and on 12-31 the walk of a new folder's fader stopped after its first step until the folder had its name.
     static func configureReplacement(_ made: ChannelResult, on surface: TrackStackSurface, index: Int, name: String,
-                                     level: String, muted: Bool, solo: Bool, held: (String) throws -> TrackStackRow,
+                                     muted: Bool, solo: Bool, held: (String) throws -> TrackStackRow,
                                      select: (Int) async -> Bool,
                                      write: (String, [String: String]) async -> ChannelResult,
                                      rename: (Int, String) async -> Bool) async throws -> ChannelResult {
         var selected = false
-        for (operation, field, value) in [("mixer.set_volume", "level_db", level),
-                                          ("track.set_mute", "enabled", String(muted)),
+        for (operation, field, value) in [("track.set_mute", "enabled", String(muted)),
                                           ("track.set_solo", "enabled", String(solo))] {
             let row = try held(operation)
-            if operation == "mixer.set_volume" && row.levelDB == level ||
-                operation == "track.set_mute" && row.muted == muted ||
+            if operation == "track.set_mute" && row.muted == muted ||
                 operation == "track.set_solo" && row.soloed == solo { continue }
             // Logic leaves all gathered tracks selected, and a control is written on one selected track only.
             if !selected {
@@ -996,7 +995,7 @@ enum TrackStackEngine {
                 }
             }
             let named = try await configureReplacement(made, on: surface, index: first, name: node.header,
-                level: level, muted: muted, solo: solo, held: held, select: select, write: { operation, params in
+                muted: muted, solo: solo, held: held, select: select, write: { operation, params in
                     await router.route(operation: operation, params: params)
                 }) { i, name in
                 renameCheck = "rename_selection_unverified"
@@ -1013,6 +1012,16 @@ enum TrackStackEngine {
             try FailureAt.compare("rename_is_header", first, true, renamed[first].isStackHeader)
             guard renamed[first].name == node.header else { throw fail("rename_name_changed") }
             guard renamed[first].binding == rail[first].binding else { throw fail("rename_binding_changed") }
+            if renamed[first].levelDB != level {
+                guard await select(first) else { throw fail("level_selection_unverified") }
+                let written = await router.route(operation: "mixer.set_volume",
+                                                 params: ["index": String(first), "level_db": level])
+                try FailureAt.setter("mixer.set_volume", first, level, written) {
+                    guard let live = surface.rows(), live.indices.contains(first),
+                          live[first].binding == renamed[first].binding else { return nil }
+                    return live[first]
+                }
+            }
             guard surface.stopped() else { throw fail("color_transport") }
             guard surface.mixerStrips(matching: renamed) != nil else { throw fail("color_mixer_mismatch") }
             try checkMode("color")

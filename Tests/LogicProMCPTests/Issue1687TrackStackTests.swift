@@ -887,7 +887,7 @@ import Testing
         let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1, 2, 3])
         var selections: [Int] = []
         let named = try await TrackStackEngine.configureReplacement(made, on: logic, index: 0, name: "Room",
-            level: "0.0", muted: true, solo: false, held: { _ in
+            muted: true, solo: false, held: { _ in
                 let rows = try #require(logic.rows())
                 return try #require(rows.first)
             }, select: { selections.append($0); return true }, write: { operation, params in
