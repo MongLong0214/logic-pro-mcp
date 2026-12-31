@@ -1319,17 +1319,18 @@ enum AXLocalePolicy {
     // Logic.framework Localizable.strings, singular menu rows Track Name and
     // Instrument Name, plus Undo %@ applied to Sort Tracks#und. The #acc
     // plurals name other controls. Verify the actual leaf before every press.
-    static let sortNameTitles: [String: (track: String, instrument: String, action: String)] = [
-        "en-US": ("Track Name", "Instrument Name", "Sort Tracks"),
-        "ko-KR": ("트랙 이름", "악기 이름", "트랙 정렬"),
-        "ja-JP": ("トラック名", "音源名", "トラックを並べ替え"),
-        "de-DE": ("Spurname", "Instrumentname", "Spuren sortieren"),
-        "es-ES": ("Nombre de pista", "Nombre de instrumento", "ordenación de pistas"),
-        "fr-FR": ("Nom de la piste", "Nom d’instrument", "Trier les pistes"),
-        "it-IT": ("Nome traccia", "Nome strumento", "Ordina tracce"),
-        "pt-BR": ("Nome da Pista", "Nome do instrumento", "Ordenar Pistas"),
-        "zh-CN": ("轨道名称", "乐器名称", "对轨道排序"),
-        "zh-TW": ("音軌名稱", "樂器名稱", "排序音軌"),
+    // Audio Channel: read from the open menu in each language (arrange-menu censuses of 2026-12-12).
+    static let sortNameTitles: [String: (track: String, instrument: String, audio: String, action: String)] = [
+        "en-US": ("Track Name", "Instrument Name", "Audio Channel", "Sort Tracks"),
+        "ko-KR": ("트랙 이름", "악기 이름", "오디오 채널", "트랙 정렬"),
+        "ja-JP": ("トラック名", "音源名", "オーディオチャンネル", "トラックを並べ替え"),
+        "de-DE": ("Spurname", "Instrumentname", "Audiokanal", "Spuren sortieren"),
+        "es-ES": ("Nombre de pista", "Nombre de instrumento", "Canal de audio", "ordenación de pistas"),
+        "fr-FR": ("Nom de la piste", "Nom d’instrument", "Canal audio", "Trier les pistes"),
+        "it-IT": ("Nome traccia", "Nome strumento", "Canale audio", "Ordina tracce"),
+        "pt-BR": ("Nome da Pista", "Nome do instrumento", "Canal de Áudio", "Ordenar Pistas"),
+        "zh-CN": ("轨道名称", "乐器名称", "音频通道", "对轨道排序"),
+        "zh-TW": ("音軌名稱", "樂器名稱", "聲道", "排序音軌"),
     ]
 
     static func sortUndoTitle(_ locale: String) -> String? {
