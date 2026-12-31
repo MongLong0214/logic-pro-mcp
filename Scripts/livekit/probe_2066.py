@@ -7,7 +7,7 @@ import sys
 import time
 from pathlib import Path
 
-from measure_306_candidates import remove_candidate
+from measure_306_candidates import remove_candidate, shortens
 from probe_1921 import editor, owned
 from probe_299 import call, independent, require, run, trace
 from probe_306 import measure as audio_unit
@@ -15,22 +15,34 @@ from probe_306 import measure as audio_unit
 
 def installed():
     for root in (Path("/Library"), Path.home() / "Library"):
-        for path in root.glob("Audio/Plug-Ins/Components/iZ*.component/Contents/Info.plist"):
+        for path in root.glob("Audio/Plug-Ins/Components/*.component/Contents/Info.plist"):
             for unit in plistlib.loads(path.read_bytes()).get("AudioComponents", []):
                 maker, _, name = unit.get("name", "").partition(": ")
-                if maker == "iZotope" and name and unit.get("type") in ("aufx", "aumf"):
-                    yield name
+                if maker and name and unit.get("type") == "aufx":
+                    yield name, maker
 
 
 def evidence(lines, start, plugin, rows, pages, proof):
     """Check the reported positions against incoming names and the actual boundary presses."""
     page, focus = 1, None
-    names, moves = {}, []
+    # Logic sends what changed: a page repeats no name that the page before had in the same slot, and the name of the plug-in
+    # ends a burst that began with its slots. So the surface is kept as a state and read where a burst is over.
+    surface, names, moves = {}, {}, []
+
+    def settled():
+        if focus and shortens(focus, plugin):
+            names.update({(page, slot): text for slot, text in surface.items()})
+            for key in [k for k in names if k[0] == page and k[1] not in surface]:
+                del names[key]
+    last = 0
     for i, line in enumerate(lines):
         fields = line.split(maxsplit=3)
         if len(fields) < 3:
             continue
-        _, direction, address = fields[:3]
+        stamp, direction, address = fields[:3]
+        if i >= start and (direction == "T" or int(stamp) - last > 5):
+            settled()
+        last = int(stamp)
         value = fields[3].strip() if len(fields) == 4 else ""
         if direction == "T":
             if i >= start and address in ("/3/page+", "/3/page-"):
@@ -43,8 +55,11 @@ def evidence(lines, start, plugin, rows, pages, proof):
             if i >= start and moves:
                 moves[-1][1] = page
         slot = re.fullmatch(r"/3/parname(\d+)", address)
-        if i >= start and slot and focus == plugin and value not in ("", "-"):
-            names[page, int(slot[1])] = value
+        if slot:
+            surface.pop(int(slot[1]), None)
+            if value not in ("", "-"):
+                surface[int(slot[1])] = value
+    settled()
     require(pages and rows and max((p for p, _ in names), default=0) == pages, ("page count", pages, moves))
     offset = rows[-1]["position"] - 16 if proof == "clamped_overlap" else 16 * (pages - 1)
     if proof == "clamped_overlap":
@@ -116,7 +131,7 @@ def main():
     parser.add_argument("--plugins", help="comma-separated effect names, e.g. Phat_FX,Step_FX")
     options = parser.parse_args()
     sys.argv[1:] = ["--binary", options.binary, "--out", options.out]
-    units = set(installed())
+    units = dict(installed())
     defaults = ["Phat FX", "Step FX", "Delay Designer", *sorted(units)]
     plugins = list(dict.fromkeys(n.strip().replace("_", " ") for n in options.plugins.split(",") if n.strip())) if options.plugins else defaults
     if not plugins:
@@ -137,7 +152,7 @@ def main():
                 it.call("system.refresh_cache")
                 inventory = call(it, "plugins.get_inventory", track=0)
                 ref, = [r["plugin_insert_ref"] for r in inventory["plugins"]
-                        if r.get("occupied") and r.get("name") == slot and r.get("read_status") == "ok"]
+                        if r.get("occupied") and shortens(r.get("name"), slot) and r.get("read_status") == "ok"]
                 start = len(trace(it))
                 then = time.monotonic()
                 reply, _ = it.call("plugins.get_parameters_verified", dict(target_ref=ref))
@@ -156,7 +171,7 @@ def main():
 
             with independent(it, point):
                 if plugin in units:
-                    audio_unit(it, set(), {}, maker="iZotope", plugin=plugin, inspect=inspect, remove=remove_candidate)
+                    audio_unit(it, set(), {}, maker=units[plugin], plugin=plugin, inspect=inspect, remove=remove_candidate)
                 else:
                     with editor(it, plugin) as window:
                         def table():

@@ -23,14 +23,25 @@ def click_name(it, index):
     x, y, w, h = it.ax.frame(name)
     it.note(name_field=(x, y, w, h))
     require(it.front() == it.L.LOGIC_BUNDLE, "Logic is not in front")
-    for kind in (Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
-        Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, kind, (x + min(20, w / 2), y + h / 2), Q.kCGMouseButtonLeft))
-    end = time.monotonic() + 3
-    while time.monotonic() < end:
-        role, value = focus(it)
-        if role == "AXTextField":
-            return value
-        time.sleep(.1)
+    point = (x + min(20, w / 2), y + h / 2)
+
+    def click():
+        for kind in (Q.kCGEventMouseMoved, Q.kCGEventLeftMouseDown, Q.kCGEventLeftMouseUp):
+            Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateMouseEvent(None, kind, point, Q.kCGMouseButtonLeft))
+            time.sleep(.08)
+
+    # Which way opens the field depends on what had the focus before; the state is the same, and the line says which it was.
+    for way, act in (("one click", click), ("a click on the selected track", click),
+                     ("AXFocused", lambda: it.ax.set(name, "AXFocused", True))):
+        act()
+        end = time.monotonic() + 1.5
+        while time.monotonic() < end:
+            role, value = focus(it)
+            if role == "AXTextField":
+                print("the name field opened by", way, flush=True)
+                return value
+            time.sleep(.1)
+        print(way, "left the focus on", focus(it), "selected", it.read_tracks_selected(), flush=True)
     raise RuntimeError(("no name field took the focus", focus(it)))
 
 
