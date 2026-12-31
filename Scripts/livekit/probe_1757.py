@@ -2,6 +2,7 @@
 import argparse
 from dataclasses import replace
 import contextlib
+import shutil
 import signal
 import sys
 import tempfile
@@ -147,7 +148,7 @@ def lone(line, gap, *, pitch=None, after=0):
     require(False,'no_lone_note')
 
 
-def measure_song(source):
+def measure_song(source, only=()):
     """A pitch, a velocity and a kick with its ducking in a song that was rebuilt from a recording. source: its build, which stays as it is."""
     def measure(binary, root, passed):
         base = root/'Original'
@@ -173,6 +174,7 @@ def measure_song(source):
             ('song_pitch',bass,low,(*low[:2],low[2]+2,low[3]),dict(pitch=low[2]+2),{}),
             ('song_velocity',target,soft,(*soft[:3],44 if soft[3]>64 else 110),dict(velocity=44 if soft[3]>64 else 110),{}),
             ('song_kick',drums,kick,(kick[0]+240,kick[1]+240,*kick[2:]),dict(beat=at['beat']+.25),dict(ducking=[curve]))]
+        cases = [c for c in cases if not only or c[0] in only]
         server = project_edits.Server(binary)
         direct = {}
         try:
@@ -228,7 +230,13 @@ def main(measure, points, *, short_path=False, limit=570):
         out = private_dir(args.out.resolve())
         scratch = workspace() if short_path else tempfile.TemporaryDirectory(dir=out)
         with scratch as tmp, contextlib.redirect_stdout(sys.stderr):
-            measure(args.binary,Path(tmp),passed)
+            try:
+                measure(args.binary,Path(tmp),passed)
+            except BaseException:
+                # The work folder goes away. What each session logged and exported says why it stopped.
+                for i, file in enumerate(sorted(p for n in ('session.jsonl','saved.mid','reopened.mid','Arrangement.mid') for p in Path(tmp).rglob(n))):
+                    shutil.copyfile(file, out/f'{i:02}-{file.parent.name[-12:]}-{file.name}')
+                raise
     except Exception as exc:
         traceback.print_exc()
         reason = type(exc).__name__+' '+str(exc).splitlines()[0][:180] if str(exc) else type(exc).__name__
@@ -243,8 +251,9 @@ def main(measure, points, *, short_path=False, limit=570):
 if __name__=='__main__':
     song = argparse.ArgumentParser(add_help=False)
     song.add_argument('--song',type=Path)
+    song.add_argument('--only',nargs='+',default=())
     known, sys.argv[1:] = song.parse_known_args()
     if known.song:
-        sys.exit(main(measure_song(known.song.resolve()),['song_pitch','song_velocity','song_kick','song_original'],short_path=True,limit=5400))
+        sys.exit(main(measure_song(known.song.resolve(),known.only),[*(known.only or ('song_pitch','song_velocity','song_kick')),'song_original'],short_path=True,limit=5400))
     sys.exit(main(measure,['stale_target','missing_marker','conflicting_edit','repeat','note','velocity','instrument','chorus','original','ducking'],
                   short_path=True, limit=3300))   # eight sessions in Logic, each with one bounce per part
