@@ -434,7 +434,10 @@ enum AXValueExtractors {
     /// position. Both spellings are the same separator -- Apple's own tables carry both, which is
     /// why `docs/canon/DECORATION-RULES.json` lists them together for a field label.
     static func valueLooksLikeAClockTime(_ value: String) -> Bool {
-        value.contains(":") || value.contains("\u{FF1A}")
+        #if DEBUG
+        LanguageTrace.parses("clockTime", value)
+        #endif
+        return value.contains(":") || value.contains("\u{FF1A}")
     }
 
     /// Read one current key popup, without opening it or borrowing a saved project value.

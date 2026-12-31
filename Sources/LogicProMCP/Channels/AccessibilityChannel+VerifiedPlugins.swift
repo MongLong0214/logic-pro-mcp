@@ -5247,6 +5247,9 @@ extension AccessibilityChannel {
         // check. Conclude it with one native read of both properties of
         // this receiver. Separate final reads would reopen the same gap.
         // A slider found by its row has no description; sliderTargetIsCurrent() has just found it by that row again.
+        #if DEBUG
+        LanguageTrace.compared("plug-in slider: description with a name of the catalog")
+        #endif
         let byRow = AXLogicProElements.findsSlidersByRow && requiredView == .controls
         func heldSliderValue() -> Double? {
             guard pluginOperationIsCurrent(),

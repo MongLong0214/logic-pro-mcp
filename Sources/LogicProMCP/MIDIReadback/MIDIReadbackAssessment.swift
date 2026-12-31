@@ -503,6 +503,9 @@ struct SavedEventTiming: Sendable {
     }
 
     static func eventCountMatches(_ text: String, total: Int, locale: String) -> Bool {
+        #if DEBUG
+        LanguageTrace.parses("eventCount", text)
+        #endif
         let value = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let digits = value.prefix { ($0.isASCII && $0.isNumber) || $0 == "," }
         guard !digits.isEmpty, parseCount(value) == total else { return false }
@@ -545,6 +548,12 @@ struct SavedEventTiming: Sendable {
     static func resolve(_ rows: [RawEventRow], notes: [LogicProjectData.Note], origin: Int64,
                         locale: String) -> Self? {
         let ppq = LogicProjectData.Regions.ppq
+        #if DEBUG
+        for row in rows {
+            let status = row[.init(id: AXLocalePolicy.eventListColumnStatus.canonical)]?.valueDescription
+            LanguageTrace.parses("eventListNoteStatus", status ?? "")
+        }
+        #endif
         guard origin >= 0,
               let noteStatus = AXLocalePolicy.eventListNoteStatus(locale: locale),
               rows.allSatisfy({ row in
