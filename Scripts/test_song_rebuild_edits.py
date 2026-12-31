@@ -100,7 +100,7 @@ class Edits(Case):
         # 01-01, 13.0.1: loaded into another track it gets a time-based UUID of its own, 32 bytes before the instrument's record.
         def loaded(uuid, name=b'Bass'):
             file = archive({'CFileRef_URL': 'file:///x.wav', 'CFileRef_Bookmark': b''})
-            block = bytes(2) + uuid + struct.pack('<IIII', 52710, 52710, 65538, 0) + b'MELC' + bytes(4) + b'1MAS1MAS' + name + bytes(60)
+            block = bytes(2) + uuid + struct.pack('<IIII', 52710, 52710, 65538, 0) + b'MELCPMAS1MAS' + name + bytes(60)
             return project_edits.sampler_state(first + block + struct.pack('<I', len(file)) + bytes(76) + file, 'Bound.logicx')
         one, two = (bytes.fromhex(x) for x in ('ceeb8a90056811f2bfe7a04cb0d01964', '1ed0b10c056911f28ceedde2dc217bef'))
         self.assertEqual(loaded(one), loaded(two))
