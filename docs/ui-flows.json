@@ -66,7 +66,7 @@
     "Channels/AccessibilityChannel+RegionSelectionRestore.swift": ["AXHelpers.setAttribute($0, kAXSelectedAttribute)", "AXHelpers.setAttribute(item, kAXSelectedAttribute)"],
     "Channels/AccessibilityChannel+RegionTempo.swift": ["AXHelpers.performAction(state.button, kAXPressAction as String)", "AXHelpers.performAction(target.group, kAXPressAction as String)", "AXHelpers.performAction(button, kAXPressAction as String)"],
     "Channels/AccessibilityChannel+Regions.swift": ["AXHelpers.performAction(item, kAXPressAction)", "AXHelpers.setAttribute(element, kAXSelectedAttribute)"],
-    "Channels/AccessibilityChannel+SelectionAssociation.swift": ["AXHelpers.setAttribute(actionBoundary.child, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(selected, kAXFocusedAttribute as String)", "AXHelpers.performAction(root, kAXCancelAction as String)", "AXHelpers.performAction(view, kAXPressAction as String)", "AXHelpers.performAction(leaf, kAXPressAction as String)", "AXHelpers.setAttribute(live.control, kAXValueAttribute as String)", "AXHelpers.performAction(headers[index], kAXPressAction as String)", "AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute as String)", "AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute as String)", "AXHelpers.setAttribute(control, kAXValueAttribute as String)", "AXHelpers.setAttribute(originalFocus, kAXFocusedAttribute as String)"],
+    "Channels/AccessibilityChannel+SelectionAssociation.swift": ["AXHelpers.setAttribute(child, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(actionBoundary.child, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(selected, kAXFocusedAttribute as String)", "AXHelpers.performAction(root, kAXCancelAction as String)", "AXHelpers.setAttribute(current.control, kAXValueAttribute as String)", "AXHelpers.performAction(view, kAXPressAction as String)", "AXHelpers.performAction(leaf, kAXPressAction as String)", "AXHelpers.setAttribute(live.control, kAXValueAttribute as String)", "AXHelpers.performAction(headers[index], kAXPressAction as String)", "AXHelpers.setAttribute(rail, kAXSelectedChildrenAttribute as String)", "AXHelpers.setAttribute(mixer, kAXSelectedChildrenAttribute as String)", "AXHelpers.setAttribute(control, kAXValueAttribute as String)", "AXHelpers.setAttribute(originalFocus, kAXFocusedAttribute as String)"],
     "Channels/AccessibilityChannel+SideChain.swift": ["AXHelpers.performAction(target, kAXPressAction as String)", "AXHelpers.performAction(close, kAXPressAction as String)", "AXHelpers.performAction(first.items[chosen[0]], kAXPressAction as String)", "AXHelpers.setAttribute(saved, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(had, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(fields[0], kAXFocusedAttribute as String)", "AXHelpers.setAttribute(editor, kAXValueAttribute as String)", "AXHelpers.performAction(editor, kAXConfirmAction as String)"],
     "Channels/AccessibilityChannel+SliderSteps.swift": ["AXHelpers.setAttribute(slider, kAXValueAttribute as String)", "AXHelpers.setAttribute(slider, kAXValueAttribute as String)", "AXHelpers.performAction(slider, up ? kAXIncrementAction : kAXDecrementAction)", "AXHelpers.setAttribute(slider, kAXValueAttribute as String)", "AXHelpers.setAttribute(slider, kAXValueAttribute as String)"],
     "Channels/AccessibilityChannel+TrackCommands.swift": ["AXHelpers.performAction(window, kAXRaiseAction as String)", "AXHelpers.performAction(item, kAXPressAction as String)"],
@@ -938,6 +938,7 @@
       "tempoListColumnSMPTEPosition": {"labels": ["SMPTE 위치"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoListColumnTempo": {"labels": ["템포"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoListNumberOfItemsLabel": {"labels": ["항목 수"], "roles": ["AXStaticText"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
+      "tempoListSegment": {"labels": ["Segment %ld"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoMenuItem": {"labels": ["템포"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "tempoSliderContainsLabel": {"labels": ["템포"], "roles": ["AXRadioButton", "AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "tempoSliderLabel": {"labels": ["템포"], "roles": ["AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
@@ -1375,6 +1376,7 @@
       "tempoListColumnSMPTEPosition": {"labels": ["SMPTE Position"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoListColumnTempo": {"labels": ["Tempo"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoListNumberOfItemsLabel": {"labels": ["Number of Items"], "roles": ["AXStaticText"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
+      "tempoListSegment": {"labels": ["Segment %ld"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "tempoMenuItem": {"labels": ["Tempo"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "tempoSliderContainsLabel": {"labels": ["tempo"], "roles": ["AXRadioButton", "AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
       "tempoSliderLabel": {"labels": ["tempo"], "roles": ["AXSlider"], "reads": ["description"], "match": "contains", "coverage": "measured"},
@@ -1881,9 +1883,11 @@
       "AXHelpers.setAttribute(element, kAXSelectedAttribute)": ["region.select_last"]
     },
     "Channels/AccessibilityChannel+SelectionAssociation.swift": {
+      "AXHelpers.setAttribute(child, kAXFocusedAttribute as String)": ["track.select"],
       "AXHelpers.setAttribute(actionBoundary.child, kAXFocusedAttribute as String)": ["track.select"],
       "AXHelpers.setAttribute(selected, kAXFocusedAttribute as String)": ["track.select"],
       "AXHelpers.performAction(root, kAXCancelAction as String)": ["track.select"],
+      "AXHelpers.setAttribute(current.control, kAXValueAttribute as String)": ["track.select"],
       "AXHelpers.performAction(view, kAXPressAction as String)": ["track.select"],
       "AXHelpers.performAction(leaf, kAXPressAction as String)": ["track.select"],
       "AXHelpers.setAttribute(live.control, kAXValueAttribute as String)": ["track.select"],
@@ -2168,7 +2172,7 @@
   "resources": {
     "locales": ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"],
     "keyCount": 10146,
-    "digest": "93e317f5f13b2ac1562288bda2a25f61c2ec9793ae6b94caa86cb1c00b57b30d"
+    "digest": "7d1c49ce982cb4307caea6c66f02abc3ed09b22f977d6d08e120f8d12fd43589"
   },
   "commands": [
     {"id": "globalMenuItemCall:Logic Pro/Settings/General…:1", "role": "AXMenuItem", "conditional": false, "ancestry": {"en-US": ["Logic Pro", "Settings"], "ko-KR": ["Logic Pro", "설정"], "ja-JP": ["Logic Pro", "設定"], "de-DE": ["Logic Pro", "Projekteinstellungen"], "es-ES": ["Logic Pro", "Ajustes"], "fr-FR": ["Logic Pro", "Réglages"], "it-IT": ["Logic Pro", "Impostazioni"], "pt-BR": ["Logic Pro", "Ajustes"], "zh-CN": ["Logic Pro", "设置"], "zh-TW": ["Logic Pro", "設定"]}, "keys": [["Localizable.strings", "General…"]], "labels": {"en-US": "General…", "ko-KR": "일반…", "ja-JP": "一般…", "de-DE": "Allgemein …", "es-ES": "General…", "fr-FR": "Générales…", "it-IT": "Generali…", "pt-BR": "Geral…", "zh-CN": "通用…", "zh-TW": "一般⋯"}},
@@ -6842,6 +6846,18 @@
       "labels": {"en-US": ["Number of Items"], "ko-KR": ["항목 수"], "ja-JP": ["項目数"], "de-DE": ["Anzahl der Objekte"], "es-ES": ["Número de ítems"], "fr-FR": ["Nombre d’éléments"], "it-IT": ["Numero di elementi"], "pt-BR": ["Número de Itens"], "zh-CN": ["项目数"], "zh-TW": ["項目數量"]},
       "areas": ["event"],
       "roles": ["AXStaticText"],
+      "locations": {}
+    },
+    "tempoListSegment": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Segment%20%25ld#value",
+          "value": "Segment %ld"
+        }
+      ],
+      "labels": {"en-US": ["Segment %ld", "Segment %ld"], "ko-KR": ["Segment %ld", "Segment %ld"], "ja-JP": ["セグメント%ld"], "de-DE": ["Segment %ld", "Segment %ld"], "es-ES": ["Segmento %ld"], "fr-FR": ["Segment %ld", "Segment %ld"], "it-IT": ["Segmento %ld"], "pt-BR": ["Segmento %ld"], "zh-CN": ["片段 %ld"], "zh-TW": ["段落 %ld"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "tempoMenuItem": {
