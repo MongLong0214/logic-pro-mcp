@@ -1366,7 +1366,8 @@ enum TrackStackEngine {
         if kind == .summing {
             let inputs = sources(positions, in: before)
             let outputs = inputs.compactMap { before.entries[$0].row.route?.outputAssignment }
-            if let first = outputs.first, outputs.contains(where: { $0 != first }) {
+            guard outputs.count == inputs.count, let first = outputs.first, first != .noOutput,
+                  outputs.allSatisfy({ $0 == first }) else {
                 return .finished(stateC(.unsupportedMode, reason: "no_common_output",
                               hint: "One summing channel cannot preserve these output assignments.",
                               action: action, written: false))
@@ -2116,9 +2117,8 @@ extension AccessibilityChannel {
     struct StackRestoration {
         private var fields: [String: Bool] = [:]
         var unreadStrips: [[String: Any]] = []
+        var unverified: [String] = []
         var drawnPeers = AuxPeers()
-
-        var scrollFailed: Bool { fields["mixer_scroll_restored"] == false }
 
         private(set) var scrollEffects: SessionPopulationObservation.UIEffects?
 
@@ -2148,6 +2148,7 @@ extension AccessibilityChannel {
         func reporting(_ result: ChannelResult) -> ChannelResult {
             var extras: [String: Any] = fields
             if let scrollEffects { extras.merge(AccessibilityChannel.scrollFields(scrollEffects)) { _, new in new } }
+            AuxBus.reportUnverified(unverified, into: &extras)
             if !unreadStrips.isEmpty { extras["strips"] = unreadStrips }
             return extras.isEmpty ? result : AccessibilityChannel.mergingInventoryExtras(extras, into: result)
         }
@@ -2166,12 +2167,15 @@ extension AccessibilityChannel {
             body: { whole in
                 guard CFEqual(owner, whole.window) else { return .error("{}") }
                 let read = await readMixerRoutes(whole, runtime: runtime, timing: timing,
-                    project: document(of: owner, runtime: runtime), requireComplete: true,
+                    project: document(of: owner, runtime: runtime), stackRead: stackRead,
                     scrollResult: { restoration.recordScroll($0, $1) },
                     onFailure: { _, _, details in
                         restoration.unreadStrips = details["strips"] as? [[String: Any]] ?? []
                     })
                 guard let read else { return .error("{}") }
+                let missing = AuxBus.unverified(read.0.routes)
+                AuxBus.includeUnverified(missing, in: &restoration.unverified)
+                ApprovedSessionRepair.current?.recordUnverifiedMixer(read.0.routes)
                 drawing = read.0
                 restoration.drawnPeers = read.1
                 return .success("{}")
@@ -2181,10 +2185,15 @@ extension AccessibilityChannel {
     }
 
     static func commonStackOutput(rows: [TrackStackRow], indices: [Int], routes: [AuxBus.Strip]) -> OutputAssignment? {
+        guard indices.allSatisfy(rows.indices.contains) else { return nil }
+        return commonStackOutput(names: indices.map { rows[$0].name }, routes: routes)
+    }
+
+    static func commonStackOutput(names: [String], routes: [AuxBus.Strip]) -> OutputAssignment? {
+        guard Set(names).count == names.count else { return nil }
         var common: OutputAssignment?
-        for i in indices {
-            guard rows.indices.contains(i) else { return nil }
-            let matches = routes.filter { $0.name == rows[i].name }
+        for name in names {
+            let matches = routes.filter { $0.name?.utf8.elementsEqual(name.utf8) == true }
             guard matches.count == 1, let output = matches.first?.outputAssignment, output != .noOutput,
                   common == nil || common == output else { return nil }
             common = output
@@ -2192,22 +2201,33 @@ extension AccessibilityChannel {
         return common
     }
 
+    static func sameStackRoutes(_ a: [AuxBus.Strip], _ b: [AuxBus.Strip]) -> Bool {
+        a.count == b.count && zip(a, b).allSatisfy { now, prior in
+            now.matchesPeer(prior, summing: true) && (prior.outputBus == nil || now.outputBus == prior.outputBus)
+                && (prior.inputBus == nil || now == prior)
+        }
+    }
+
+    // Create Track Stack takes no bus argument. Logic chose it, and only the
+    // new main strip and the members' read-back outputs identify that bus.
     static func stackReceiver(before: [AuxBus.Strip], after: [AuxBus.Strip], bus: Int,
                               name: String, sources: [String]) -> Int? {
         let receivers = AuxBus.receivers(of: bus, in: after)
         guard after.count == before.count + 1, receivers.count == 1, let receiver = receivers.first,
-              before.allSatisfy({ $0.complete && $0.inputBus != bus && !$0.feeds(bus) }),
-              after.allSatisfy({ $0.complete }), after[receiver].name?.utf8.elementsEqual(name.utf8) == true,
+              before.allSatisfy({ $0.inputBus != bus && !$0.feeds(bus) }),
+              after[receiver].complete, after[receiver].name?.utf8.elementsEqual(name.utf8) == true,
               !sources.isEmpty, Set(sources).count == sources.count else { return nil }
         let survivors = after.indices.filter { $0 != receiver }
         var connected: [String] = []
         for (old, index) in zip(before, survivors) {
             let new = after[index]
+            guard !new.sendBuses.contains(bus) else { return nil }
             if new.outputBus == bus {
-                guard let label = old.name, old.changes(to: new) == ["output"],
-                      old.outputAssignment == after[receiver].outputAssignment else { return nil }
+                guard let label = old.name, old.matchesPeer(new, summing: true, rerouted: true),
+                      let output = old.outputAssignment, output != .noOutput,
+                      output == after[receiver].outputAssignment else { return nil }
                 connected.append(label)
-            } else if old != new { return nil }
+            } else if !old.matchesPeer(new, summing: true) { return nil }
         }
         guard connected.count == sources.count, Set(connected) == Set(sources) else { return nil }
         return receiver
@@ -2285,13 +2305,11 @@ extension AccessibilityChannel {
                 }
                 held = rows
                 before = await stackDrawing(runtime, owner: owner, restoration: &restoration)
-                if approvedRows != nil || !restoration.unreadStrips.isEmpty || restoration.scrollFailed {
-                    guard let before, restoration.restored, before.routes.allSatisfy({ $0.complete }),
-                          priorMixer.map({ before.routes == $0.routes && before.follows($0) }) ?? true,
-                          commonStackOutput(rows: rows, indices: indices, routes: before.routes) != nil else {
-                        return restoration.reporting(TrackStackEngine.stateC(.readbackUnavailable, reason: "receiver_census",
-                            hint: "Cannot establish exclusive receiver ownership.", action: action, written: false))
-                    }
+                guard let census = before, restoration.restored,
+                      priorMixer.map({ sameStackRoutes(census.routes, $0.routes) && census.follows($0) }) ?? true,
+                      commonStackOutput(rows: rows, indices: indices, routes: census.routes) != nil else {
+                    return restoration.reporting(TrackStackEngine.stateC(.readbackUnavailable, reason: "receiver_census",
+                        hint: "Cannot prove the Mixer population and common member output.", action: action, written: false))
                 }
             } else {
                 held = nil
@@ -2356,8 +2374,7 @@ extension AccessibilityChannel {
             // retain its original label, but no other change belongs to this step.
             let created: [String: Any] = ["strip_index": index, "bus": bus, "name": name, "creator": "track.stack"]
             let named = await finish(mergingInventoryExtras(["created_aux": created, "aux_removal_authorized": false], into: result))
-            guard restoration.restored, body["track_routes_verified"] as? Bool == true,
-                  channelResultIsVerified(named) else { return named }
+            guard restoration.restored, channelResultIsVerified(named) else { return named }
             guard let requested = params["name"] else {
                 verifiedMixer?(after)
                 return named
@@ -2366,7 +2383,8 @@ extension AccessibilityChannel {
                   restoration.restored, fresh.follows(after), fresh.routes.count == after.routes.count,
                   fresh.routes.indices.allSatisfy({ i in
                       let old = after.routes[i], new = fresh.routes[i]
-                      return old == new || (i == index && new.name == requested && old.changes(to: new) == ["name"])
+                      if i == index { return old == new || (new.name == requested && old.changes(to: new) == ["name"]) }
+                      return old.matchesPeer(new, summing: true) && (!sources.contains(old.name ?? "") || new.outputBus == bus)
                   }) else {
                 return restoration.reporting(mergingInventoryExtras(["track_routes_verified": false,
                     "unverified_relationships": ["Mixer receiver after stack rename"]], into: named))
