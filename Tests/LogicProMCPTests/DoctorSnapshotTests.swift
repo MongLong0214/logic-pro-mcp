@@ -196,13 +196,13 @@ import Testing
     process.standardInput = Pipe()
     try process.run()
     defer { process.terminate(); process.waitUntilExit() }
-    let before = DoctorSnapshot.servers()[process.processIdentifier]
-    #expect(before?.path.hasSuffix("/LogicProMCP") == true)
-    #expect(before?.deleted == false)
+    let before = try #require(DoctorSnapshot.servers()[process.processIdentifier])
+    #expect(before.path.hasSuffix("/LogicProMCP"))
+    #expect(!before.deleted)
     try FileManager.default.removeItem(at: file)
-    let after = DoctorSnapshot.servers()[process.processIdentifier]
-    #expect((after?.path as NSString?)?.lastPathComponent == "LogicProMCP")
-    #expect(after?.deleted == true)
+    let after = try #require(DoctorSnapshot.servers()[process.processIdentifier])
+    #expect((after.path as NSString).lastPathComponent == "LogicProMCP")
+    #expect(after.deleted)
 }
 
 @Test func doctorProjectChooserIsNoProject() {
