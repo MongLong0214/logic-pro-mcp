@@ -1,5 +1,6 @@
 """Run under the score-rebuild coordinator, Logic idle. Only generated instruments and MIDI."""
 import argparse
+from collections import deque
 from dataclasses import asdict, replace
 import contextlib
 import shutil
@@ -43,7 +44,7 @@ def bounce(folder):
     return root
 
 
-def measure(binary, root, passed):
+def measure(binary, root, passed, only=()):
     base = root/'Original'
     score = fixture(base)
     original = digest(base/'Arrangement.mid')
@@ -76,6 +77,7 @@ def measure(binary, root, passed):
         ('prior','velocity',dict(edits=[move]),expected(soft,shifted)),
         ('chorus','prior',dict(edits=[pitch,note(keys,synth,length=(synth[1]-synth[0])/960+1)]),expected(soft,shifted,up,long)),
         ('ducking',None,request,expected(shifted))]
+    cases = [c for c in cases if not only or c[0] in only]
     it = Live(binary,root,False)
     try:
         it.start()
@@ -97,11 +99,12 @@ def measure(binary, root, passed):
             path = private_dir(base/'Direct'/name)/package.name
             project_edits.make(server,direct[parent] if parent else package,spec,path)
             direct[name] = path
-        edited = direct['note']
-        again = root/'Again.logicx'
-        project_edits.make(server,edited,dict(edits=[pitch]),again)
-        require(not again.exists() and project_edits.sha(edited)!=identity,'repeat_write')
-        passed.add('repeat')
+        if not only:
+            edited = direct['note']
+            again = root/'Again.logicx'
+            project_edits.make(server,edited,dict(edits=[pitch]),again)
+            require(not again.exists() and project_edits.sha(edited)!=identity,'repeat_write')
+            passed.add('repeat')
     finally:
         if it.server:
             it.server.stdin.close()
@@ -132,6 +135,7 @@ def measure(binary, root, passed):
         if name!='prior':passed.add(name)
     require(digest(base/'Arrangement.mid')==original and project_edits.sha(package)==identity,'source_changed')
     passed.add('original')
+    if only:return
     moved = folders['ducking']
     require(edits.make(moved,request,root/'Versions')==(moved,[]),'repeat_duck')
     run = bounce(moved)
@@ -234,10 +238,18 @@ def main(measure, points, *, short_path=False, limit=570):
         out = private_dir(args.out.resolve())
         scratch = workspace() if short_path else tempfile.TemporaryDirectory(dir=out)
         with scratch as tmp, contextlib.redirect_stdout(sys.stderr):
+            # A refused copy is removed at once. The files whose plug-in states were compared last are kept for the reader.
+            seen, read = deque(maxlen=6), project_edits.effects
+            def effects(project, *a, **k):
+                seen.append(project_edits.data(project).read_bytes())
+                return read(project,*a,**k)
+            project_edits.effects = effects
             try:
                 measure(args.binary,Path(tmp),passed)
             except BaseException:
                 # The work folder goes away. What each session logged and exported says why it stopped.
+                for i, payload in enumerate(seen):
+                    (out/f'effects-{i:02}').write_bytes(payload)
                 for i, file in enumerate(sorted(p for n in ('session.jsonl','saved.mid','reopened.mid','Arrangement.mid') for p in Path(tmp).rglob(n))):
                     shutil.copyfile(file, out/f'{i:02}-{file.parent.name[-12:]}-{file.name}')
                 raise
@@ -259,5 +271,9 @@ if __name__=='__main__':
     known, sys.argv[1:] = song.parse_known_args()
     if known.song:
         sys.exit(main(measure_song(known.song.resolve(),known.only),[*(known.only or ('song_pitch','song_velocity','song_kick')),'song_original'],short_path=True,limit=5400))
+    if known.only:
+        def some(binary, root, passed):
+            measure(binary,root,passed,known.only)
+        sys.exit(main(some,['stale_target','missing_marker','conflicting_edit',*known.only,'original'],short_path=True,limit=3300))
     sys.exit(main(measure,['stale_target','missing_marker','conflicting_edit','repeat','note','velocity','instrument','chorus','original','ducking'],
                   short_path=True, limit=3300))   # eight sessions in Logic, each with one bounce per part
