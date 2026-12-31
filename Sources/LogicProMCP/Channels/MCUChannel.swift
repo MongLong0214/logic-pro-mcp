@@ -3059,6 +3059,9 @@ actor MCUChannel: Channel {
     /// one separator — with trailing spaces trimmed. A row that is not 56 characters long is
     /// padded or cut to 56 first so the cell boundaries stay where the surface draws them.
     static func bankWindowStrips(_ row: String) -> [String] {
+        #if DEBUG
+        LanguageTrace.compared("control surface display")
+        #endif
         let chars = Array(row.padding(toLength: 56, withPad: " ", startingAt: 0))
         return stride(from: 0, to: chars.count, by: 7).map { start in
             var cell = String(chars[start..<start + 7])

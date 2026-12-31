@@ -47,27 +47,6 @@ enum AXLocalePolicy {
         return (1...2).contains(counter.count) && counter.allSatisfy { $0.isLetter }
     }
 
-    /// Flex evidence is limited to the two observed whole-bar help formats.
-    static func matchesFlexRegionHelp(_ help: String, start: Int, finish: Int) -> Bool {
-        let text = help.replacingOccurrences(of: " ", with: "")
-        for (locale, kind) in [("ko-KR", "오디오 리전"), ("en-US", "Audio region")] {
-            guard let sentence = AXLocaleValues.regionBarsSentence[locale],
-                  let bars = AXLocaleValues.positionBars[locale] else { continue }
-            let first = bars.replacingOccurrences(of: "%@", with: String(start))
-            let last = bars.replacingOccurrences(of: "%@", with: String(finish))
-            let prefix = String(format: sentence, first, last) + "," + kind
-            if text.hasPrefix(prefix.replacingOccurrences(of: " ", with: "")) { return true }
-        }
-        return false
-    }
-
-    static func matchesFlexToggleHelp(_ help: String) -> Bool {
-        #if DEBUG
-        LanguageTrace.parses("flexToggleHelp", help)
-        #endif
-        return help.hasPrefix("Flex 보기/가리기") || help.hasPrefix("Show/Hide Flex")
-    }
-
     /// Control-Shift-E as recorded by Logic's Learn under the two-set Korean input source.
     /// This is a diagnostic example, independent of the language of Logic's menus.
     static let koreanTwoSetControlShiftE = "⌃⇧ㄷ"
@@ -3888,6 +3867,22 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/External%20MIDI#value"
     )
 
+    /// The help of the editor's Flex button is this text and its shortcut, `Show/Hide Flex   F`.
+    static let flexToggle = LabelSet(
+        canonical: "Show/Hide Flex",
+        variants: ["Flex 보기/가리기", "Flexを表示/非表示", "Flex ein-/ausblenden", "Mostrar/ocultar Flex", "Afficher/Masquer Flex",
+                   "Mostra/nascondi Flex", "显示/隐藏 Flex", "顯示/隱藏 Flex"],
+        rationale: "Identifies the Flex button of the Audio Track Editor by the beginning of its help. Read in all ten languages by the censuses of 2026-12-12; Portuguese differs from Spanish only in case.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%2FHide%20Flex#value"
+    )
+
+    static let flexPitchMode = LabelSet(
+        canonical: "Flex Pitch",
+        variants: ["Flex 音高"],
+        rationale: "The value of the editor's Flex mode pop-up. Only Traditional Chinese translates it.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Flex%20Pitch#value"
+    )
+
     static let positionBar = LabelSet(
         canonical: "%@ bar",
         variants: ["%@마디", "%@小節", "%@ Takt", "%@ compás", "%@ mesure", "%@ misura", "%@ compasso", "%@ 小节", "%@ 小節"],
@@ -4912,6 +4907,8 @@ enum AXLocalePolicy {
     /// a shape instead of verbatim. That is the safe direction and it is why this list being a copy
     /// is tolerable at all; the unsafe direction is not reachable from a missing entry.
     static let allLabelSets: [LabelSet] = [
+        flexToggle,
+        flexPitchMode,
         mutedRegionDescription,
         sendButtonPlaceholder,
         externalMIDILane,

@@ -9,6 +9,8 @@ enum LanguageLockstep {
         let decisions: [Decision]
         /// The calls of each row of the command table, and the calls that compared two texts of Logic with each other.
         let rows, compared: [String: [String]]
+        /// The texts a call read, by language, that no decision in the trace has seen.
+        let unasked: [String: [String: [String]]]
     }
 
     struct Decision: Decodable {
@@ -40,7 +42,6 @@ enum LanguageLockstep {
         "chordName": { text, _ in AccessibilityChannel.chordName(fromGroupDescription: text) },
         "settingPopupValue": { text, _ in AXLocalePolicy.matchesSettingPopupValue(text) },
         "regionNameWithoutMute": { text, _ in AXLocalePolicy.regionNameWithoutMute(text) },
-        "flexToggleHelp": { text, _ in AXLocalePolicy.matchesFlexToggleHelp(text) },
         "markerListItemCount": { text, _ in AXLogicProElements.parseMarkerListItemCount(text) },
         "markerListPosition": { text, _ in AXLogicProElements.parseMarkerListPosition(text) },
         "clockTime": { text, _ in AXValueExtractors.valueLooksLikeAClockTime(text) },
@@ -125,6 +126,7 @@ enum LanguageLockstep {
         var live: [String: [String]] = [:]
         for (locale, count) in counts.sorted(by: { $0.key < $1.key }) {
             let calls = unproved[locale, default: []].union(pairs.compared.keys)
+                .union(pairs.unasked.filter { $0.value[locale] != nil }.keys)
             let rows = pairs.rows.filter { !calls.isDisjoint(with: $0.value) }.keys.sorted()
             live[locale] = rows
             print("\(locale): " + ["PROVED", "DIVERGES", "UNKNOWN"].map { "\($0) \(count[$0] ?? 0)" }.joined(separator: ", ")

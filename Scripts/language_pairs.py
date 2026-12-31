@@ -15,7 +15,8 @@ Where a text of language X comes from, in this order:
   pattern   a row such as `%ld Events`; what stands in its place is looked up again
   parts     a text the product joined from several texts it read, or Logic from several rows
 The test names the rows of the command table that must run live in a language: every row with a call that made a
-decision which did not come out PROVED, or that compared two texts of Logic with each other (LB-246).
+decision which did not come out PROVED, that compared two texts of Logic with each other (LB-246), or that read a
+text which reached no decision the trace knows.
 
 An alternative is a list of spellings that must ALL be understood: numbers with a comma come beside those with
 a point, because the decimal mark follows the region and not the language (#1939).
@@ -381,9 +382,26 @@ def main(argv=None):
             counts[how] += 1
         entry["read"] = where != {("", "")}
         entry["operations"] = sorted(entry["operations"])
+    # A text that another language shows differently and that reached no decision the trace knows: whatever the code
+    # did with it (`==`, a dictionary, nothing at all) was not asked, so the call counts as not proved.
+    asked_of = collections.defaultdict(set)
+    for entry in asked.values():
+        for operation in entry["operations"]:
+            asked_of[operation].add(fold(entry["text"]))
+    unasked = collections.defaultdict(lambda: collections.defaultdict(list))
+    for operation, texts in reads.items():
+        joined_texts = [t for t in asked_of[operation] if t not in texts]
+        for folded, text in texts.items():
+            if (not has_words(text) or folded in asked_of[operation]
+                    or any(re.search(rf"(?<!\w){re.escape(folded)}(?!\w)", t) for t in joined_texts if folded in t)):
+                continue
+            for locale in LOCALES:
+                alternatives = [a for place in sorted(places[(operation, folded)]) for a in tables.find(text, locale, *place)[1]]
+                if any(fold(spelling) != folded for spellings in alternatives for spelling in spellings):
+                    unasked[operation][locale].append(text)
     with open(args.pairs, "w", encoding="utf-8") as handle:
         json.dump({"logic": canon.app_build(args.app), "rows": {row: sorted(names) for row, names in calls.items()},
-                   "compared": {name: sorted(at) for name, at in compared.items()}, "decisions": list(asked.values())}, handle, ensure_ascii=False, indent=1)
+                   "unasked": unasked, "compared": {name: sorted(at) for name, at in compared.items()}, "decisions": list(asked.values())}, handle, ensure_ascii=False, indent=1)
     print(f"{len(asked)} decisions in {len(LOCALES)} languages: " + ", ".join(f"{n} {how}" for how, n in counts.most_common()))
     return 0
 

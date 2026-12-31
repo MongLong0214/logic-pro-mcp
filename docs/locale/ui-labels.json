@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 208, "unmeasured": 1, "retired": 1, "not_measured_on_current": 395},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 211, "unmeasured": 1, "retired": 1, "not_measured_on_current": 395},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 2, "retired": 1, "not_measured_on_current": 396},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 222, "unmeasured": 2, "retired": 1, "not_measured_on_current": 395},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 222, "unmeasured": 2, "retired": 1, "not_measured_on_current": 396},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 3, "retired": 1, "not_measured_on_current": 396},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 222, "unmeasured": 11, "retired": 1, "not_measured_on_current": 396},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 245, "unmeasured": 10, "retired": 1, "not_measured_on_current": 396},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 226, "unmeasured": 2, "retired": 1, "not_measured_on_current": 396},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 13, "retired": 1, "not_measured_on_current": 396}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 1, "retired": 1, "not_measured_on_current": 397},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 213, "unmeasured": 1, "retired": 1, "not_measured_on_current": 397},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 397},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 3, "retired": 1, "not_measured_on_current": 398},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 11, "retired": 1, "not_measured_on_current": 398},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 247, "unmeasured": 10, "retired": 1, "not_measured_on_current": 398},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 13, "retired": 1, "not_measured_on_current": 398}
  },
  "labels": {
   "adaptProjectTempo": {
@@ -1821,6 +1821,22 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Flatten Stack", "ko-KR": "quickhelp:ko:ships_up_to_case:스택 평탄화", "ja-JP": "quickhelp:ja:ships_up_to_case:スタックをフラット化", "de-DE": "strings:de:ships_up_to_case:Spurstapel reduzieren", "es-ES": "quickhelp:es:ships_up_to_case:Compactar pila", "fr-FR": "strings:fr:ships_up_to_case:Aplatir la pile", "it-IT": "strings:it:ships_up_to_case:Compatta pila", "pt-BR": "strings:pt:ships_up_to_case:Nivelar Stack", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:展平堆栈", "zh-TW": "strings:zh_TW:ships_up_to_case:壓平堆疊"}
+  },
+  "flexPitchMode": {
+   "canonical": "Flex Pitch",
+   "variants": ["Flex 音高"],
+   "rationale": "The value of the editor's Flex mode pop-up. Only Traditional Chinese translates it.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "quickhelp:en:ships_up_to_case:Flex Pitch", "ko-KR": "quickhelp:ko:ships_up_to_case:Flex Pitch", "ja-JP": "quickhelp:ja:ships_up_to_case:Flex Pitch", "de-DE": "strings:de:ships_up_to_case:Flex Pitch", "es-ES": "quickhelp:es:ships_up_to_case:Flex Pitch", "fr-FR": "strings:fr:ships_up_to_case:Flex Pitch", "it-IT": "strings:it:ships_up_to_case:Flex Pitch", "pt-BR": "strings:pt:ships_up_to_case:Flex Pitch", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:Flex Pitch", "zh-TW": "strings:zh_TW:ships_up_to_case:Flex 音高"}
+  },
+  "flexToggle": {
+   "canonical": "Show/Hide Flex",
+   "variants": ["Flex 보기/가리기", "Flexを表示/非表示", "Flex ein-/ausblenden", "Mostrar/ocultar Flex", "Afficher/Masquer Flex", "Mostra/nascondi Flex", "显示/隐藏 Flex", "顯示/隱藏 Flex"],
+   "rationale": "Identifies the Flex button of the Audio Track Editor by the beginning of its help. Read in all ten languages by the censuses of 2026-12-12; Portuguese differs from Spanish only in case.",
+   "match": "prefix",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Show/Hide Flex", "ko-KR": "strings:ko:ships_up_to_case:Flex 보기/가리기", "ja-JP": "strings:ja:ships_up_to_case:Flexを表示/非表示", "de-DE": "strings:de:ships_up_to_case:Flex ein-/ausblenden", "es-ES": "strings:es:ships_up_to_case:Mostrar/ocultar Flex", "fr-FR": "strings:fr:ships_up_to_case:Afficher/Masquer Flex", "it-IT": "strings:it:ships_up_to_case:Mostra/nascondi Flex", "pt-BR": "strings:pt:ships_up_to_case:Mostrar/ocultar Flex", "zh-CN": "strings:zh_CN:ships_up_to_case:显示/隐藏 Flex", "zh-TW": "strings:zh_TW:ships_up_to_case:顯示/隱藏 Flex"}
   },
   "folderStackRadio": {
    "canonical": "Folder stack",
