@@ -28,12 +28,31 @@ from .score_fixture import (
 )
 
 
+def menu_entry(name):
+    spec = COMMANDS[name]
+    return spec if language == "ko" else dict(spec, path=spec["path_en"])
+
+
 def check(ok, label):
     if not ok:
         raise RuntimeError(label)
 
 
-COMMANDS = json.loads(Path(__file__).with_name("score_commands.json").read_text(encoding="utf-8"))["commands"]
+HANGUL = re.compile("[가-힣]")
+_TABLE = json.loads(Path(__file__).with_name("score_commands.json").read_text(encoding="utf-8"))
+COMMANDS, ENGLISH = _TABLE["commands"], _TABLE["english"]
+# The release gate runs this driver in Korean and in English. Host.require_locale sets which of them Logic shows.
+language = "ko"
+
+
+def ui(text):
+    """The text below in the language of the running Logic. A Korean text without an English one is an error."""
+    return text if language == "ko" or not HANGUL.search(text) else ENGLISH[text]
+
+
+def shows(value, text):
+    """Whether an element says `text`. English titles and descriptions differ in their capitals only."""
+    return value == ui(text) or (language == "en" and isinstance(value, str) and value.casefold() == ui(text).casefold())
 
 
 class TransientRead(RuntimeError):
@@ -144,8 +163,17 @@ class PendingWindowRead(Exception):
 def korean(key):
     catalog = Path(__file__).resolve().parents[3] / "docs/locale/ui-labels.json"
     entry = json.loads(catalog.read_text())["labels"][key]
-    return unique([v for v in [entry["canonical"], *entry["variants"]] if re.search("[가-힣]", v)],
+    return unique([v for v in [entry["canonical"], *entry["variants"]] if HANGUL.search(v)],
                   "Korean label " + key)
+
+
+def label(key):
+    """The catalog's name for `key` in the language of the running Logic."""
+    if language == "ko":
+        return korean(key)
+    catalog = Path(__file__).resolve().parents[3] / "docs/locale/ui-labels.json"
+    canonical = json.loads(catalog.read_text())["labels"][key]["canonical"]
+    return canonical if not HANGUL.search(canonical) else ENGLISH[canonical]
 
 
 class Host:
@@ -174,7 +202,7 @@ class Host:
         check(all(self.value(w, "Identifier") != "newProjectDialog" for w in self.existing), "existing chooser")
         check(all(self.value(w, "Modal") == 0 and not self.find(w, "Sheet", depth=1)
                   and self.value(w, "Identifier") not in ("open-panel", "save-panel", "_NS:1217")
-                  and self.value(w, "Title") != "설정" for w in self.existing), "existing dialog")
+                  and self.value(w, "Title") not in ("설정", ENGLISH["설정"]) for w in self.existing), "existing dialog")
         self.check_lane()
         self.require_locale()
         self.host.activateWithOptions_(NSApplicationActivateIgnoringOtherApps)
@@ -183,8 +211,11 @@ class Host:
     def require_locale(self):
         status, bar = self.ax.copy(self.ax.app, "AXMenuBar")
         check(status == 0 and bar, "unreadable menu bar")
+        global language
         titles = [self.value(item, "Title") for item in self.find(bar, "MenuBarItem", depth=1)]
-        check(titles.count(korean("trackMenuBar")) == 1, "unsupported host locale")
+        found = [name for name, title in (("ko", korean("trackMenuBar")), ("en", "Track")) if titles.count(title) == 1]
+        check(len(found) == 1, "unsupported host locale")
+        language = found[0]
 
     def active(self):
         self.check_lane()
@@ -213,7 +244,7 @@ class Host:
         return item["elements"] or []
 
     def untitled(self, window):
-        return bool(re.fullmatch(r"무제(?: \d+)? - 트랙", self.value(window, "Title") or ""))
+        return bool(re.fullmatch(ui("무제") + r"(?: \d+)? - " + label("arrangeWindowTitleSuffix"), self.value(window, "Title") or ""))
 
     def window(self, w):
         check(type(w) is int and w > 0, "window handle")
@@ -233,7 +264,7 @@ class Host:
         # Only the expected chooser, settings or a fresh untitled document
         # may lack a URL. None of those can prove the saved package is gone.
         chooser = self.creating and self.value(w, "Identifier") == "newProjectDialog"
-        settings = self.in_settings and self.value(w, "Title") == "설정"
+        settings = self.in_settings and shows(self.value(w, "Title"), "설정")
         bound = self.owned and self.ax.same(w, self.owned) and self.document is None
         check(chooser or settings or ((self.creating or bound) and self.fresh(w) and self.untitled(w)),
               "unidentified standard window")
@@ -339,7 +370,7 @@ class Host:
     def find(self, root, role, name=None, ident=None, depth=10):
         return [e for e, kind in self.walk(root, depth) if kind == "AX" + role
                 and (ident is None or self.value(e, "Identifier") == ident)
-                and (name is None or name in (self.value(e, "Title"), self.value(e, "Description")))]
+                and (name is None or any(shows(self.value(e, key), name) for key in ("Title", "Description")))]
 
     def one(self, root, *args, **kw):
         return unique(self.find(root, *args, **kw), f"{args} {kw}")
@@ -462,7 +493,7 @@ class Host:
         check(status in (0, cfbridge.AX_NO_VALUE), "unreadable key window")
         if not key or not self.ax.same(w, key) or not self.flag(w, "Main"):
             return False
-        tracks = self.one(w, "Group", korean("arrangeWindowTitleSuffix"), depth=1)
+        tracks = self.one(w, "Group", label("arrangeWindowTitleSuffix"), depth=1)
         status, element = self.ax.copy(self.ax.app, "AXFocusedUIElement")
         for _ in range(16):
             if not element or status != 0:
@@ -490,7 +521,7 @@ class Host:
                     key_owned=key_owned, focus_role=role, edit_children=count)
 
     def menu(self, name, window=None):
-        spec = COMMANDS[name]
+        spec = menu_entry(name)
         path, selector = spec["path"], spec["identifier"]
         select = selector == "selectAll:"
         check(not select or window, "selection requires Tracks")
@@ -575,7 +606,7 @@ class Host:
         """Read-only: log 파일 > 내보내기, its all-MIDI item and 저장 Enabled
         before the export press. Presses nothing; a read failure is logged,
         not raised. Only the deadline still unwinds."""
-        top, parent, title = COMMANDS["export_midi"]["path"]
+        top, parent, title = menu_entry("export_midi")["path"]
         state = dict(tag=tag)
         try:
             status, bar = self.ax.copy(self.ax.app, "AXMenuBar")
@@ -593,6 +624,7 @@ class Host:
         print("export probe", json.dumps(state, ensure_ascii=False), flush=True)
 
     def popup(self, w, popup, value, *, bound=False):
+        value = ui(value)
         require_target = self.modal_owner if bound else self.current
         if self.value(popup, "Value") == value:
             return
@@ -608,7 +640,7 @@ class Host:
         def found():
             w = self.front()
             if self.fresh(w) and (not ident or self.value(w, "Identifier") == ident) and (
-                    not title or title in (self.value(w, "Title"), self.value(w, "Description"))):
+                    not title or any(shows(self.value(w, key), title) for key in ("Title", "Description"))):
                 return w
         return wait(found, "new dialog " + str(ident or title), timeout)
 
@@ -711,7 +743,9 @@ class Host:
 
 
 class Qualification(Host):
-    keep = "현재 프로젝트를 계속 열어두기"
+    @property
+    def keep(self):
+        return ui("현재 프로젝트를 계속 열어두기")
 
     def __init__(self, root, check_lane):
         self.root = root
@@ -798,7 +832,7 @@ class Qualification(Host):
         view = wait(self.poll_new_window, "empty project", 25)
         w = view.element
         if self.value(w, "Identifier") == "newProjectDialog":
-            check(any(self.value(t, "Value") == "비어 있는 프로젝트 생성"
+            check(any(self.value(t, "Value") == ui("비어 있는 프로젝트 생성")
                       for t in self.find(w, "StaticText", depth=3)), "template")
             self.current(w)
             self.press(self.one(w, "Button", "선택"))
@@ -817,7 +851,7 @@ class Qualification(Host):
         if not self.flag(radio):
             self.current(w)
             self.press(radio)
-        wait(lambda: self.value(midi(), "Description") == "MIDI, 소프트웨어 악기, 선택됨", "software instrument")
+        wait(lambda: self.value(midi(), "Description") == ui("MIDI, 소프트웨어 악기, 선택됨"), "software instrument")
         self.one(sheet, "PopUpButton", "기본 패치")
         self.one(sheet, "PopUpButton", "Stereo Output")
         check(str(self.value(self.one(sheet, "TextField", ident="_NS:601"), "Value")) == "1", "track count")
@@ -830,7 +864,7 @@ class Qualification(Host):
         time.sleep(0.6)
         if self.front() and not self.ax.same(w, self.front()):
             alert = self.dialog(title="경고")
-            check(any(self.value(t, "Value") == "템포 정보도 가져오겠습니까?"
+            check(any(self.value(t, "Value") == ui("템포 정보도 가져오겠습니까?")
                       for t in self.find(alert, "StaticText")), "tempo prompt")
             self.modal_owner(alert)
             self.press(self.one(alert, "Button", "템포 가져오기"))
@@ -906,13 +940,14 @@ class Qualification(Host):
             if absent(views):
                 return True
             front = views[0].element
-            if self.fresh(front) and "경고" in (self.value(front, "Title"), self.value(front, "Description")):
+            if self.fresh(front) and any(shows(self.value(front, key), "경고") for key in ("Title", "Description")):
                 return front
         status = wait(closed, "project close", 20)
         if status is not True:
             check(not clean_only, "unexpected save prompt")
             texts = [self.value(t, "Value") or "" for t in self.find(status, "StaticText")]
-            check(any("‘" + (name or self.project.stem) + "’" in v and "저장" in v for v in texts),
+            quoted = ("‘%s’" if language == "ko" else "“%s”") % (name or self.project.stem)
+            check(any(quoted in v and ui("저장").casefold() in v.casefold() for v in texts),
                   "only discard the generated project")
             self.modal_owner(status)
             self.press(self.one(status, "Button", "저장하지 않음"))
@@ -923,9 +958,9 @@ class Qualification(Host):
 
     def lanes(self):
         w = self.tracks()
-        tracks = self.one(w, "Group", korean("arrangeWindowTitleSuffix"), depth=1)
-        headers = self.one(tracks, "Group", korean("trackHeadersDescription"))
-        contents = self.one(tracks, "Group", korean("trackContentExplicit"))
+        tracks = self.one(w, "Group", label("arrangeWindowTitleSuffix"), depth=1)
+        headers = self.one(tracks, "Group", label("trackHeadersDescription"))
+        contents = self.one(tracks, "Group", label("trackContentExplicit"))
         rows = self.find(headers, "LayoutItem", depth=1)
         by_name = {self.value(row, "Description"): row for row in rows}
         check(len(by_name) == len(rows), "header identity")
@@ -936,7 +971,7 @@ class Qualification(Host):
                 key = name[6:].lower()
                 check(name in ("QA1750Lead", "QA1750Bass") and key not in parts, "generated regions")
                 row = by_name[self.value(area, "Description")]
-                check(self.value(self.one(row, "CheckBox", korean("trackSoloButton")), "Value") == 0, "solo")
+                check(self.value(self.one(row, "CheckBox", label("trackSoloButton")), "Value") == 0, "solo")
                 parts[key] = (row, region)
         check(set(parts) == {"lead", "bass"}, "two parts")
         check(not self.ax.same(parts["lead"][0], parts["bass"][0]), "separate instruments")
@@ -960,7 +995,7 @@ class Qualification(Host):
 
     def mute(self, lane, muted):
         row, region = self.lanes()[lane]
-        button = self.one(row, "CheckBox", korean("trackMuteButton"))
+        button = self.one(row, "CheckBox", label("trackMuteButton"))
         if self.flag(button) != muted:
             # Logic ignores AXPress on a track header's mute button.
             self.click(self.tracks(), button)
@@ -969,8 +1004,8 @@ class Qualification(Host):
 
         def confirmed():
             row, region = self.lanes()[lane]
-            header = self.value(self.one(row, "CheckBox", korean("trackMuteButton")), "Value")
-            marked = korean("trackMuteButton") in self.value(region, "Description")
+            header = self.value(self.one(row, "CheckBox", label("trackMuteButton")), "Value")
+            marked = ui("음소거") in self.value(region, "Description")
             observed.update(header=header, region=marked)
             return header == int(muted) and marked == muted
 
@@ -1004,9 +1039,9 @@ class Qualification(Host):
         for row in self.children(table, "Rows"):
             enabled = self.one(row, "CheckBox", ident="enable")
             outputs[self.value(enabled, "Description")] = self.value(enabled, "Value")
-            if self.value(enabled, "Description") == "비압축":
+            if shows(self.value(enabled, "Description"), "비압축"):
                 check(self.value(row, "Selected"), "PCM selection")
-        check(outputs == {"비압축": 1, "MP3": 0, "M4A": 0, "CD/DVD에 굽기": 0}, "only PCM")
+        check(outputs == {ui("비압축"): 1, "MP3": 0, "M4A": 0, ui("CD/DVD에 굽기"): 0}, f"only PCM {outputs}")
         for key, expected in {"911": 0, "731": 0, "739": 0, "277": 0, "30": 0, "44": 1}.items():
             check(self.value(control("CheckBox", key), "Value") == expected, "bounce option " + key)
         positions = []
@@ -1017,8 +1052,8 @@ class Qualification(Host):
         check(positions == [["1", "1", "1", "1"], ["5", "1", "1", "1"]], f"bounce range {positions}")
         for key, expected in {"773": "WAVE", "812": "24비트", "837": "44.1kHz",
                               "894": "인터리브", "746": "없음"}.items():
-            check(self.value(control("PopUpButton", key), "Value") == expected, "PCM setting " + key)
-        settings = {"295": "오프라인", "710": "끔"}
+            check(self.value(control("PopUpButton", key), "Value") == ui(expected), "PCM setting " + key)
+        settings = {"295": ui("오프라인"), "710": ui("끔")}
         actual = {key: self.value(control("PopUpButton", key), "Value") for key in settings}
         if verify:
             check(actual == self.bounce_defaults, "bounce defaults not restored")
@@ -1230,7 +1265,7 @@ class Qualification(Host):
     def edit(self, change):
         self.select_lead()
         self.menu("events", window=self.tracks())
-        w = self.dialog(title=self.project.stem + " - QA1750Lead - 이벤트 목록")
+        w = self.dialog(title=self.project.stem + " - QA1750Lead - " + ui("이벤트 목록"))
         time.sleep(0.65)
         try:
             self.adjust(w, change)
