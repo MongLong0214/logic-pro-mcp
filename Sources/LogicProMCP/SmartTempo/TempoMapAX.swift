@@ -46,6 +46,8 @@ enum TempoMapAX {
         case tempoListMenuUnavailable
         case tempoListMenuDisabled
         case axReadFailed(site: String, status: AXHelpers.AXStatusError)
+        /// Logic gave the rows, but every row was gone again when its cells were read, by each way there is.
+        case rowsNeverStay(site: String, status: AXHelpers.AXStatusError)
         case tableMissing
         case tableAmbiguous(count: Int)
         case rowsUnavailable
@@ -86,6 +88,9 @@ enum TempoMapAX {
             case let .axReadFailed(site, status):
                 let name = status.symbolicName ?? "AX status"
                 return "Tempo List AX read at \(site) failed with \(name) (\(status.diagnosticLabel))."
+            case let .rowsNeverStay(site, status):
+                return "Logic replaced the rows of the Tempo List each time they were read, for a whole second "
+                    + "(\(site): \(status.symbolicName ?? "AX status") \(status.diagnosticLabel))."
             case .tableMissing:
                 return "Tempo List table is unavailable."
             case let .tableAmbiguous(count):
@@ -348,10 +353,11 @@ enum TempoMapAX {
     static func openOnlyEvent(runtime: AXLogicProElements.Runtime = .production) throws -> OpenedList {
         func only() throws -> (segments: [AXUIElement], tempo: Double)? {
             guard let window = try findTempoListWindow(runtime: runtime) else { return nil }
-            let pass = try inventoryPass(in: window, runtime: runtime.ax)
-            let count = pass.tempoGroups.count
+            let pass = try inventoryPass(in: window, endingAt: 0, runtime: runtime.ax)
+            let count = pass.snapshot.events.count
             guard count < 2 else { throw WriteFailure.eventIndexOutOfRange(index: 0, count: count) }
-            guard count == 1, let segments = tempoSegments(pass.tempoGroups[0], runtime: runtime.ax) else { return nil }
+            guard count == 1, let group = pass.tempoGroup,
+                  let segments = tempoSegments(group, runtime: runtime.ax) else { return nil }
             return (segments, pass.snapshot.events[0].tempo)
         }
         /// The list as it is now, read again while its rows are being replaced.
@@ -390,7 +396,7 @@ enum TempoMapAX {
                 return !rowsWereReplaced(failure)
             }
             if try again.get() { return opened({}) }
-            if rowsWereReplaced(failure) { throw failure }
+            if rowsWereReplaced(failure) { throw neverStayed(failure) }
         }
 
         guard let restore = AXLogicProElements.showTempoTab(runtime: runtime) else {
@@ -594,9 +600,9 @@ enum TempoMapAX {
 
     private struct Inventory {
         let snapshot: Snapshot
-        /// This is intentionally private to one immediate AXValue set. The next observation
-        /// must call `inventory(in:)` again because Logic invalidates the group on row re-render.
-        let tempoGroups: [AXUIElement]
+        /// The tempo of the row asked for, which was read last. It is good for the very next calls only:
+        /// any other read can cost it its life (#2074).
+        let tempoGroup: AXUIElement?
     }
 
     /// A row, or something in it, was gone when it was read: Logic replaces the rows after an edit and, once
@@ -604,6 +610,11 @@ enum TempoMapAX {
     private static func rowsWereReplaced(_ error: Error) -> Bool {
         guard case ReadRefusal.axReadFailed(let site, let status) = error else { return false }
         return status.raw == AXError.invalidUIElement.rawValue && (site.hasPrefix("row ") || site == "Tempo List AXRows")
+    }
+
+    private static func neverStayed(_ error: Error) -> Error {
+        guard case ReadRefusal.axReadFailed(let site, let status) = error else { return error }
+        return ReadRefusal.rowsNeverStay(site: site, status: status)
     }
 
     // The list can replace its rows between AXRows and AXCells. Discard
@@ -614,7 +625,8 @@ enum TempoMapAX {
             do {
                 return try inventory(in: window, runtime: runtime).snapshot
             } catch let failure as ReadRefusal {
-                guard rowsWereReplaced(failure), !Task.isCancelled, ContinuousClock.now < deadline else { throw failure }
+                guard rowsWereReplaced(failure), !Task.isCancelled else { throw failure }
+                guard ContinuousClock.now < deadline else { throw neverStayed(failure) }
                 usleep(40_000)
             }
         }
@@ -622,10 +634,11 @@ enum TempoMapAX {
 
     private static func inventory(
         in window: AXUIElement,
+        endingAt target: Int? = nil,
         runtime: AXHelpers.Runtime
     ) throws -> Inventory {
         let first = try inventoryPass(in: window, runtime: runtime)
-        let second = try inventoryPass(in: window, runtime: runtime)
+        let second = try inventoryPass(in: window, endingAt: target, runtime: runtime)
         let firstWitness = InventoryWitness(
             reportedEventCount: first.snapshot.reportedEventCount,
             observedRowCount: first.snapshot.events.count
@@ -657,64 +670,86 @@ enum TempoMapAX {
 
     private static func inventoryPass(
         in window: AXUIElement,
+        endingAt target: Int? = nil,
         runtime: AXHelpers.Runtime
     ) throws -> Inventory {
         let table = try tempoListTable(in: window, runtime: runtime)
-        // The count walks the whole window. It comes before the rows, because a second program that reads
-        // the list replaces them (LB-240) and every call between a row and its cells is a chance for it (#2074).
+        // The count walks the whole window, so it comes before the rows: a row is gone as soon as Logic replaces the
+        // rows, for a second program that reads the list (LB-240) or, on macOS 27.3.1, without one (#2074).
         let count = try itemCount(in: window, runtime: runtime)
         let rows = try tempoListRows(in: table, runtime: runtime)
-
-        var events: [Event] = []
-        var tempoGroups: [AXUIElement] = []
-        events.reserveCapacity(rows.count)
-        tempoGroups.reserveCapacity(rows.count)
-
-        for (rowIndex, row) in rows.enumerated() {
-            let cells = try directChildren(
-                of: row,
-                withRole: kAXCellRole as String,
-                site: "row \(rowIndex) AXCells",
-                runtime: runtime
-            )
-            guard cells.count == 3 else {
-                throw ReadRefusal.rowShapeMismatch(
-                    row: rowIndex,
-                    expectedCells: 3,
-                    actualCells: cells.count
-                )
-            }
-
-            let position = try groupDescription(
-                in: cells[0], row: rowIndex, cellIndex: 0, runtime: runtime
-            )
-            let tempoGroup = try group(
-                in: cells[1], row: rowIndex, cellIndex: 1, runtime: runtime
-            )
-            let tempoDescription = try description(of: tempoGroup, row: rowIndex, cell: 1, runtime: runtime)
-            guard let tempo = shownTempo(tempoDescription),
-                  tempo.isFinite,
-                  TransportDispatcher.supportedTempoRange.contains(tempo) else {
-                throw ReadRefusal.invalidTempo(row: rowIndex, description: tempoDescription)
-            }
-            let smpte = try groupDescription(
-                in: cells[2], row: rowIndex, cellIndex: 2, runtime: runtime
-            )
-
-            events.append(Event(position: position, tempo: tempo, smpte: smpte))
-            tempoGroups.append(tempoGroup)
+        var readings: [Int: RowReading] = [:]
+        for index in rows.indices.filter({ $0 != target }) + rows.indices.filter({ $0 == target }) {
+            readings[index] = try readRow(index, taken: rows[index], of: table, runtime: runtime)
         }
-
+        let events = rows.indices.compactMap { readings[$0]?.event }
         guard count == events.count else {
             throw ReadRefusal.incompleteRead(
                 reportedEventCount: count,
                 observedRowCount: events.count
             )
         }
-        return Inventory(
-            snapshot: Snapshot(reportedEventCount: count, events: events),
-            tempoGroups: tempoGroups
-        )
+        return Inventory(snapshot: Snapshot(reportedEventCount: count, events: events),
+                         tempoGroup: target.flatMap { readings[$0]?.tempoGroup })
+    }
+
+    private typealias RowReading = (event: Event, tempoGroup: AXUIElement)
+
+    /// One row, read at once. When it is gone, the row in its place is taken afresh, and when that one has no
+    /// cells either, the table is asked for them by column and row, which needs no row element.
+    private static func readRow(
+        _ index: Int, taken row: AXUIElement, of table: AXUIElement, runtime: AXHelpers.Runtime
+    ) throws -> RowReading {
+        func fromRow(_ row: AXUIElement) throws -> RowReading {
+            let cells = try directChildren(
+                of: row, withRole: kAXCellRole as String, site: "row \(index) AXCells", runtime: runtime
+            )
+            return try readCells(row: index, count: cells.count, runtime: runtime) { cells[$0] }
+        }
+        do { return try fromRow(row) } catch let refusal where rowGaveNoCells(refusal) {}
+        do {
+            let rows = try tempoListRows(in: table, runtime: runtime)
+            guard rows.indices.contains(index) else {
+                throw ReadRefusal.incompleteRead(reportedEventCount: index + 1, observedRowCount: rows.count)
+            }
+            return try fromRow(rows[index])
+        } catch let refusal where rowGaveNoCells(refusal) {
+            guard case .success = AXHelpers.cell(ofTable: table, column: 0, row: index, runtime: runtime) else { throw refusal }
+            return try readCells(row: index, count: 3, runtime: runtime) { column in
+                switch AXHelpers.cell(ofTable: table, column: column, row: index, runtime: runtime) {
+                case .success(let cell): return cell
+                case .failure(let status):
+                    throw axReadFailed(site: "row \(index) cell \(column) by column and row", status: status)
+                }
+            }
+        }
+    }
+
+    private static func readCells(
+        row index: Int, count: Int, runtime: AXHelpers.Runtime, cell: (Int) throws -> AXUIElement
+    ) throws -> RowReading {
+        guard count == 3 else {
+            throw ReadRefusal.rowShapeMismatch(row: index, expectedCells: 3, actualCells: count)
+        }
+        let position = try groupDescription(in: cell(0), row: index, cellIndex: 0, runtime: runtime)
+        let smpte = try groupDescription(in: cell(2), row: index, cellIndex: 2, runtime: runtime)
+        // The tempo comes last: its group is what a write goes on from.
+        let tempoGroup = try group(in: cell(1), row: index, cellIndex: 1, runtime: runtime)
+        let tempoDescription = try description(of: tempoGroup, row: index, cell: 1, runtime: runtime)
+        // French Logic writes a decimal comma here. The supported range stops at 990, so no digits are
+        // grouped and a comma can only be the decimal separator; a second separator still fails the parse.
+        guard let tempo = Double(tempoDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                  .replacingOccurrences(of: ",", with: ".")),
+              tempo.isFinite,
+              TransportDispatcher.supportedTempoRange.contains(tempo) else {
+            throw ReadRefusal.invalidTempo(row: index, description: tempoDescription)
+        }
+        return (Event(position: position, tempo: tempo, smpte: smpte), tempoGroup)
+    }
+
+    private static func rowGaveNoCells(_ error: Error) -> Bool {
+        if case ReadRefusal.rowShapeMismatch(_, _, actualCells: 0) = error { return true }
+        return rowsWereReplaced(error)
     }
 
     // LB-191: the Tracks window's Event List has the same table and count witnesses.
@@ -1079,7 +1114,7 @@ enum TempoMapAX {
             // Logic re-renders the row, and nil is not an observation that the value changed.
             let fresh: Inventory
             do {
-                fresh = try inventory(in: window, runtime: runtime.ax)
+                fresh = try inventory(in: window, endingAt: digitWalk ? nil : index, runtime: runtime.ax)
             } catch let refusal as ReadRefusal {
                 if rowsWereReplaced(refusal), readRowsAgain() { continue }
                 return .failure(
@@ -1160,27 +1195,28 @@ enum TempoMapAX {
             let step = digitWalk
                 ? AccessibilityChannel.tempoStep(from: ticks(current.tempo) / 10, to: ticks(target) / 10)
                 : (target > current.tempo ? 1000 : -1000)
-            guard let step, let control = tempoControl(fresh.tempoGroups[index], step: step,
-                    tempo: current.tempo, digitWalk: digitWalk, segmentFormat: segmentFormat, runtime: runtime.ax) else {
+            guard let step else {
                 return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
             }
             let expected = Double(ticks(current.tempo) + 10 * step) / 10_000
             guard permitsAction(fresh.snapshot) else {
                 return .failure(.readFailed(.tempoListWindowCustodyLost), receipt: receipt(finalObserved: current.tempo))
             }
+            // The permission of a digit walk reads windows, so the list is read once more after it, the event's row
+            // last. It must show the same events, and its slider is the next element that is touched.
             let boundControl: AXUIElement
-            if digitWalk {
-                guard let final = try? inventory(in: window, runtime: runtime.ax),
-                      final.snapshot == fresh.snapshot,
-                      let slider = tempoControl(final.tempoGroups[index], step: step, tempo: current.tempo,
-                                                digitWalk: true, segmentFormat: segmentFormat, runtime: runtime.ax),
-                      CFEqual(slider, control) else {
-                    if readRowsAgain() { continue }
-                    return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
+            do {
+                let final = digitWalk ? try inventory(in: window, endingAt: index, runtime: runtime.ax) : fresh
+                guard final.snapshot == fresh.snapshot else { throw ReadRefusal.eventContentChanged }
+                guard let group = final.tempoGroup,
+                      let slider = tempoControl(group, step: step, tempo: current.tempo, digitWalk: digitWalk,
+                                                segmentFormat: segmentFormat, runtime: runtime.ax) else {
+                    throw WriteFailure.tempoControlUnavailable
                 }
                 boundControl = slider
-            } else {
-                boundControl = control
+            } catch {
+                if rowsWereReplaced(error) || error as? WriteFailure == .tempoControlUnavailable, readRowsAgain() { continue }
+                return .failure(.tempoControlUnavailable, receipt: receipt(finalObserved: current.tempo))
             }
             guard clock.now() < deadline else {
                 return .failure(
