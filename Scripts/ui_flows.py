@@ -560,7 +560,9 @@ def _score_flows(locale):
         elif "panel_caption" in row["find"]:
             spec.update(panel_caption=menu[1])
         rows[name] = dict(row, find=spec)
-    rows["track_mute"]["find"]["region"] = _strings(locale)["muted"]
+    # A region says it with other words than a strip's button (German: "stummgeschaltet", not "Ton aus").
+    template, = registry()["controls"]["region.muted"]["labels"][locale]
+    rows["track_mute"]["find"]["region"] = template.replace("%@", "").strip(" ,、，").casefold()
     return rows
 
 
