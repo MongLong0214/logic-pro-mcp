@@ -426,6 +426,12 @@ extension AXLogicProElements {
         checking check: () throws -> Void = {}
     ) throws -> (lookup: MixerAreaLookup, binding: MixerAreaBinding?) {
         try check()
+        // As in `mixerAreaLookup`: the walk of the whole window takes 0.6 s with 60 tracks, and a folder asks 30 times.
+        if !requiresCompleteAbsence, observingExposure == nil,
+           let binding = try? shallowOwnedMixerPopulationAreaBinding(in: window, runtime: runtime, checking: check) {
+            return (.found(binding.mixer), binding)
+        }
+        try check()
 
         // #234: Logic Pro 12.2 exposes the visible bottom Mixer as:
         //   AXGroup(desc:"믹서") -> AXLayoutArea(desc:"믹서") -> AXLayoutItem strips

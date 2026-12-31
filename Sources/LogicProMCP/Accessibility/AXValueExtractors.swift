@@ -738,7 +738,7 @@ enum AXValueExtractors {
         return usable(extractTextValue(field, runtime: runtime))
     }
 
-    private static func extractTrackName(
+    static func extractTrackName(
         from header: AXUIElement,
         runtime: AXHelpers.Runtime,
         observingExposure: AXTrackBinding.Exposure? = nil

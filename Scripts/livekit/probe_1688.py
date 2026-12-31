@@ -1140,7 +1140,7 @@ def main(size):
             sys.argv.remove("--" + point)
             return run([point], lambda it, results: retention(it, results, point), timeout_seconds=600)
     return run([f"{size}-{p}" for p in (ALL + (EXTRA if size == 30 else ()))], lambda it, results: measure(it, results, size),
-               description=__doc__, timeout_seconds=530)
+               description=__doc__, timeout_seconds=1100 if size == 60 else 530)
 
 
 if __name__ == "__main__":

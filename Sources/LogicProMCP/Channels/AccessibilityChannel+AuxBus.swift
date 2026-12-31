@@ -314,15 +314,23 @@ extension AccessibilityChannel {
             }
         }
 
-        // Only this exact incomplete reading on the same native element may recur on the way back.
+        /// Logic can take back what it had drawn while the Mixer moves: less is shown, and nothing else.
+        static func lostDrawing(_ row: AuxBus.Strip, of known: AuxBus.Strip) -> Bool {
+            undrawnRoutes([row]) == [0] && known.matchesPeer(row, summing: true)
+        }
+
+        // Only this incomplete reading on the same native element, or less, may recur on the way back.
         var clippedBefore: [Int: AuxBus.Strip] = [:]
 
         mutating func observeDrawn(_ row: AuxBus.Strip, at index: Int, element: AXUIElement, original: AuxBus.Strip) {
-            guard row != original else { return }
+            guard row != original, !Self.lostDrawing(row, of: original) else { return }
             guard row.name == original.name, row.identifier == original.identifier,
                   original.input == .unreadable || row.input == original.input,
                   Self.genericOutput(original) || row.output == original.output,
                   row.sameSends(as: original), rows[index].map({ $0.baseline == row }) ?? true else {
+                let known = rows[index]?.baseline ?? original
+                Log.info("Mixer strip \(index) changed while it was drawn: \(row.changes(to: known)) "
+                    + "output \(known.output) -> \(row.output) input \(known.input) -> \(row.input)", subsystem: "ax")
                 valid = false
                 return
             }
@@ -342,23 +350,24 @@ extension AccessibilityChannel {
             return places.count == 1 ? places[0] : nil
         }
 
-        /// Names that one strip of the whole Mixer had when its routes were read.
-        var ownNames = Set<String>()
+        /// The routes of the whole Mixer by name, for every name that one strip alone had.
+        private(set) var census: [String: AuxBus.Strip] = [:]
 
-        mutating func holdNames(_ routes: [AuxBus.Strip]) {
-            let names = Dictionary(grouping: routes.compactMap(\.name), by: { $0 })
-            ownNames = Set(names.filter { $0.value.count == 1 }.keys)
+        mutating func holdCensus(_ routes: [AuxBus.Strip]) {
+            census = Dictionary(grouping: routes, by: { $0.name ?? "" }).filter { $0.key != "" && $0.value.count == 1 }
+                .compactMapValues(\.first)
         }
 
-        // Tracks and All can have different indices, and the change back to Tracks gives a wide Mixer
-        // new elements (13.0.1, 60 tracks). Only the same native strip, or the one strip of that name,
-        // showing the exact clipped reading from this boundary can borrow its drawn slots.
+        // Tracks and All can have different indices, and each view of a wide Mixer has elements of its own
+        // that Logic draws by themselves (13.0.1, 60 tracks). The same native strip showing the exact clipped
+        // reading from this boundary borrows its drawn slots; so does a strip that lacks only what Logic has not
+        // drawn, from the one strip of its name when everything it does show agrees.
         func shownRoute(_ route: AuxBus.Strip, on element: AXUIElement) -> AuxBus.Strip {
             guard valid, !route.complete else { return route }
             for (i, clipped) in clippedBefore where clipped == route {
-                guard let peer = rows[i] else { continue }
-                if CFEqual(peer.element, element) || route.name.map(ownNames.contains) == true { return peer.baseline }
+                if let peer = rows[i], CFEqual(peer.element, element) { return peer.baseline }
             }
+            if let name = route.name, let known = census[name], known.complete, Self.lostDrawing(route, of: known) { return known }
             return route
         }
 
@@ -373,8 +382,12 @@ extension AccessibilityChannel {
             for (i, peer) in rows where live.indices.contains(i) && CFEqual(elements[i], peer.element) {
                 let row = live[i], old = peer.baseline
                 if let clipped = clippedBefore[i] {
-                    if row == clipped { live[i] = old }
-                    else if row != old { return nil }
+                    if row == clipped || Self.lostDrawing(row, of: old) { live[i] = old }
+                    else if row != old {
+                        Log.info("Mixer strip \(i) changed after it was drawn: \(row.changes(to: old)) "
+                            + "output \(old.output) -> \(row.output) input \(old.input) -> \(row.input)", subsystem: "ax")
+                        return nil
+                    }
                     continue
                 }
                 guard Self.placeholder(row) else { continue }
@@ -600,6 +613,7 @@ extension AccessibilityChannel {
     ) async -> (AuxBus.Drawing, AuxPeers)? {
         let ax = runtime.ax
         func refuse(_ error: HonestContract.FailureError, _ hint: String) -> (AuxBus.Drawing, AuxPeers)? {
+            Log.info("Mixer routes not read: \(hint)", subsystem: "ax")
             onFailure(error, hint, [:])
             return nil
         }
@@ -640,15 +654,16 @@ extension AccessibilityChannel {
            missing.contains(where: { geometry.frames[$0].minX < view.minX || geometry.frames[$0].maxX > view.maxX }) {
             let recovered = await scope.recoverMixerReadability(restoring: geometry, drawingAll: true, allowHorizontalMove: true,
                 unreadRoutes: { missing.filter { drawn.rows[$0] == nil } }, readShown: {
-                    // Do not wait for other banks here. The native bar fades in about a second.
-                    _ = await poll(min(timing.popup, 0.35), every: timing.poll) { () -> Bool? in
+                    // Wait only for this bank, and shorter than the second in which a bar over the strips fades.
+                    _ = await poll(min(timing.popup, 0.8), every: timing.poll) { () -> Bool? in
                         guard drawn.valid, (try? SessionPopulationObservation.requireOwnedAcquisition()) != nil else { return false }
                         var pending = false
                         for i in missing where drawn.rows[i] == nil {
+                            // Only what stands in the view can have been drawn by this scroll.
+                            guard AXLogicProElements.elementFrame(elements[i], runtime: ax)?.intersects(view) == true else { continue }
                             drawn.observeDrawn(routing(of: elements[i], runtime: ax), at: i,
                                                element: elements[i], original: initial[i])
-                            if drawn.rows[i] == nil, let frame = AXLogicProElements.elementFrame(elements[i], runtime: ax),
-                               frame.intersects(view) { pending = true }
+                            if drawn.rows[i] == nil { pending = true }
                         }
                         return pending ? nil : true
                     }
@@ -658,21 +673,30 @@ extension AccessibilityChannel {
             guard let live = whole.strips(runtime: ax), live.elementsEqual(elements, by: { CFEqual($0, $1) }) else {
                 return refuse(.staleSnapshot, "The Mixer population changed during the scroll.")
             }
-            for i in missing {
+            // `routes` below reads every strip again and refuses one that differs from its drawn reading.
+            for i in missing where drawn.rows[i] == nil {
                 drawn.observeDrawn(routing(of: live[i], runtime: ax), at: i, element: live[i], original: initial[i])
             }
-            guard let fresh = drawn.routes(live, ax), AuxBus.uniformRows(fresh),
-                  initial.indices.allSatisfy({ missing.contains($0) || initial[$0] == fresh[$0] }) else {
+            guard var fresh = drawn.routes(live, ax), AuxBus.uniformRows(fresh) else {
+                return refuse(.staleSnapshot, "A Mixer strip changed while reading offscreen strips.")
+            }
+            // A strip that was read at first can lose its drawing on the way. What it still shows has to agree.
+            for i in fresh.indices where !missing.contains(i) && fresh[i] != initial[i]
+                && AuxPeers.lostDrawing(fresh[i], of: initial[i]) {
+                fresh[i] = initial[i]
+            }
+            guard initial.indices.allSatisfy({ missing.contains($0) || initial[$0] == fresh[$0] }) else {
                 return refuse(.staleSnapshot, "The Mixer changed while reading offscreen strips.")
             }
             guard checkUnread(fresh) else { return nil }
-            drawn.holdNames(fresh)
+            drawn.holdCensus(fresh)
             guard recovered, scope.permitsRead(), OperationTraceContext.canPrepareMenu else {
                 return refuse(.readbackUnavailable, "The Mixer read could not be verified after scrolling.")
             }
             return (.init(elements: live, routes: fresh), drawn)
         }
         guard checkUnread(initial) else { return nil }
+        drawn.holdCensus(initial)
         return (.init(elements: elements, routes: initial), drawn)
     }
 

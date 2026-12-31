@@ -371,6 +371,20 @@ import Testing
                                                     bus: 1, name: "Sum", sources: ["A"]) == nil)
     }
 
+    @Test func selectionLeftByCreateGoesBackToTheTrackThatHadIt() throws {
+        let logic = FakeLogic(["A", "B", "C", "D"])
+        #expect(logic.select(rows: [3]))
+        let original = try #require(logic.outline())
+        #expect(TrackStackEngine.create(logic, kind: .summing, indices: [1, 2]).isSuccess)
+        #expect(logic.select(rows: [1, 2, 3]))
+        TrackStackEngine.returnSelection(logic, from: original, header: 1, members: 2)
+        #expect(logic.rows()?.map(\.selected) == [false, false, false, false, true])
+        // A track selected outside the new stack is the user's own choice.
+        #expect(logic.select(rows: [0]))
+        TrackStackEngine.returnSelection(logic, from: original, header: 1, members: 2)
+        #expect(logic.rows()?.map(\.selected) == [true, false, false, false, false])
+    }
+
     @Test func selectionTimeoutRestoresOriginal() {
         let logic = FakeLogic(["A", "B", "C"])
         _ = logic.select(rows: [2])
