@@ -222,15 +222,15 @@ def valid_bounce(target):
         return False
     info = subprocess.run(["afinfo", str(target)], capture_output=True, text=True, timeout=10)
     duration = re.search(r"estimated duration: ([0-9.]+)", info.stdout)
-    # R11: one bar of 4/4 at 120 bpm. Allow encoder padding.
-    return bool(info.returncode == 0 and duration and abs(float(duration.group(1)) - 2) < .1
+    # The whole project: 128 bars of 4/4 at 120 bpm, although one bar is selected. Allow encoder padding.
+    return bool(info.returncode == 0 and duration and abs(float(duration.group(1)) - 256) < .1
                 and "48000 Hz" in info.stdout)
 
 
-# A bounce takes 2.3 s now, less than this probe needs to see which panel is open. So the disturbance comes at
+# A bounce takes about 10 s, its windows less than this probe needs to see which one is open. So the disturbance comes at
 # fixed moments, spread over the whole bounce, and every answer has to be right whatever stage it met.
-CANCEL_AT = [round(.1 + .2 * i, 1) for i in range(11)]
-AWAY_AT = [.2, .5, .8]
+CANCEL_AT = [.1, .3, .5, .7, .9, 1.3, 2, 4, 6, 8, 10]  # only one before the press, in the first second, can stop it
+AWAY_AT = [.2, 1, 3]
 cases = ["front", "between", "unresolved_panel", *(f"away@{t}" for t in AWAY_AT), *(f"cancel@{t}" for t in CANCEL_AT)]
 points = ["metronome", "front", "between", "unresolved_panel", "away", "cancel_stops", "cancel_is_harmless"]
 

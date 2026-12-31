@@ -728,6 +728,51 @@ struct ExportByPanelTests {
         #expect(model.menuPresses == 0)
     }
 
+    // MARK: Range
+
+    @Test("a project bounce covers the whole project, whatever is selected in it")
+    func wholeProjectDespiteASelection() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        (model.projectEnd, model.range) = (512, (52, 56)) // bar 14 of 128
+        var request = place.request()
+        request.range = .project
+        let outcome = ProjectBounce.perform(request, logic: CycleBox().attach(model.logic))
+        #expect(outcome.state == .verified)
+        #expect(model.range == (0, 512))
+        #expect(model.rangeSteps < 40)
+        let settings = try #require(sharedJSONObject(ProjectBounce.envelope(outcome, request).message)?["settings"] as? [String: Any])
+        #expect(settings["start"] as? String == "1 1 1 1" && settings["end"] as? String == "129 1 1 1")
+        #expect(settings["whole_project"] as? Bool == true)
+    }
+
+    @Test("a range that cannot be set to the project is refused before the bounce, and named")
+    func rangeNotTaken() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        (model.projectEnd, model.range, model.rangeIsStuck) = (512, (4, 8), true)
+        var request = place.request()
+        request.range = .project
+        let outcome = ProjectBounce.perform(request, logic: CycleBox().attach(model.logic))
+        #expect(outcome.state == .refused && outcome.stage == "range_not_project" && !outcome.fired)
+        #expect(outcome.hint?.contains("2 1 1 1 to 3 1 1 1") == true)
+        #expect(model.presses == 0 && model.open == .none && place.files(place.out).isEmpty)
+    }
+
+    @Test("a selection's and an unnamed range leave Start and End as Logic shows them, and the answer says so")
+    func rangeLeftAlone() throws {
+        for range in [ProjectBounce.Range.selection, nil] {
+            let place = try Place(), model = place.logic()
+            defer { place.scratch.remove() }
+            (model.projectEnd, model.range) = (512, (4, 8))
+            var request = place.request()
+            request.range = range
+            let outcome = ProjectBounce.perform(request, logic: CycleBox().attach(model.logic))
+            #expect(outcome.state == .verified && model.rangeSteps == 0)
+            #expect(outcome.settings?.start == "2 1 1 1" && outcome.settings?.wholeProject == false)
+        }
+    }
+
     // MARK: Reading the window
 
     @Test("numbers and times are read in any language")

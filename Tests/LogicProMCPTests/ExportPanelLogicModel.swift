@@ -19,6 +19,10 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     private(set) var addToProject = true, mp3 = true
     /// Whole seconds of the range, shown in the window, and how long the written file really is.
     var seconds = 2, writtenSeconds = 2.0
+    /// Start and End in beats from bar 1, and the project's end. With something selected they are the selection's.
+    var range = (0.0, 4.0), projectEnd = 4.0
+    var rangeIsStuck = false
+    private(set) var rangeSteps = 0
     var renderTime = 1.0
     var stems = ["Same", "Bass"]
     var unsaved = false
@@ -227,8 +231,13 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             return [ID.dialog: "‘Same’ 바운스", ID.panel: open == .stemPanel ? "열기" : "‘Same’ 바운스",
                     ID.userPanel: userPanel?.title ?? "", ID.plugIn: "Studio Grand", ID.file: "파일", ID.bounceMenu: "바운스", ID.bounceItem: "프로젝트 또는 섹션…", ID.exportMenu: "내보내기",
                     ID.stemItem: "모든 트랙을 오디오 파일로…", ID.ok: "확인", ID.cancel: "취소", ID.add: "프로젝트에 추가"][id]
+        case kAXMinValueAttribute as String where id == ID.sliderStart || id == ID.sliderEnd: return 0.0
+        case kAXMaxValueAttribute as String where id == ID.sliderStart || id == ID.sliderEnd: return projectEnd
+        case kAXValueAttribute as String where id == ID.sliderStart: return range.0
+        case kAXValueAttribute as String where id == ID.sliderEnd: return range.1
         case kAXDescriptionAttribute as String:
-            return [ID.pcm: "비압축", ID.mp3: "MP3", ID.redrawnMP3: "MP3", ID.start: "\t1\t1\t1\t1", ID.end: "\t2\t1\t1\t1"][id]
+            func shown(_ beats: Double) -> String { "\t\(Int(beats) / 4 + 1)\t\(Int(beats) % 4 + 1)\t1\t1" }
+            return [ID.pcm: "비압축", ID.mp3: "MP3", ID.redrawnMP3: "MP3", ID.start: shown(range.0), ID.end: shown(range.1)][id]
         case kAXTitleUIElementAttribute as String:
             return [ID.type, ID.depth, ID.rate].contains(id) ? e(id + 10) : nil
         case kAXPositionAttribute as String:
@@ -281,10 +290,22 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             whenNamed?(self)
         case ID.path: if rejectFolderWrite { return false }; if attribute == kAXValueAttribute as String { sheet = value as? String }
         case ID.userName: userPanelPresses += 1
+        // A written value moves the field one bar towards it.
+        case ID.sliderStart, ID.sliderEnd:
+            guard let wanted = (value as? NSNumber)?.doubleValue else { return false }
+            stepRange(id, wanted < (id == ID.sliderStart ? range.0 : range.1) ? -4 : 4)
         case ID.window..<ID.close where attribute == kAXMainAttribute as String: front = id - ID.window
         default: return false
         }
         return true
+    }
+
+    /// A step that would pass the project's start or end changes nothing.
+    private func stepRange(_ id: Int, _ beats: Double) {
+        let next = (id == ID.sliderStart ? range.0 : range.1) + beats
+        guard !rangeIsStuck, next >= 0, next <= projectEnd else { return }
+        rangeSteps += 1
+        if id == ID.sliderStart { range.0 = next } else { range.1 = next }
     }
 
     private func perform(_ id: Int, _ action: String) -> Bool {
@@ -310,6 +331,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.userConfirm, ID.userCancel:
             (userPanel, userPanelPresses) = (nil, userPanelPresses + 1)
             if open == .bounce { (open, name) = (.savePanel, "Same") }
+        case ID.sliderStart, ID.sliderEnd: stepRange(id, action == kAXIncrementAction as String ? 40 : -40)
         case ID.mp3: mp3.toggle()
         case ID.add: addToProject.toggle()
         case ID.type, ID.depth, ID.rate:
