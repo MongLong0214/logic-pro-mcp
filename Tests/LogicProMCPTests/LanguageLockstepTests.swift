@@ -42,7 +42,6 @@ enum LanguageLockstep {
         "chordName": { text, _ in AccessibilityChannel.chordName(fromGroupDescription: text) },
         "settingPopupValue": { text, _ in AXLocalePolicy.matchesSettingPopupValue(text) },
         "regionNameWithoutMute": { text, _ in AXLocalePolicy.regionNameWithoutMute(text) },
-        "flexToggleHelp": { text, _ in AXLocalePolicy.matchesFlexToggleHelp(text) },
         "markerListItemCount": { text, _ in AXLogicProElements.parseMarkerListItemCount(text) },
         "markerListPosition": { text, _ in AXLogicProElements.parseMarkerListPosition(text) },
         "clockTime": { text, _ in AXValueExtractors.valueLooksLikeAClockTime(text) },

@@ -2117,6 +2117,9 @@ actor OSCChannel: Channel {
     }
 
     func latestText(_ address: String) async -> String? {
+        #if DEBUG
+        LanguageTrace.compared("control surface display")
+        #endif
         guard let text = await link.latest(address)?.arguments.first?.text else { return nil }
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         return trimmed.isEmpty ? nil : trimmed
