@@ -52,6 +52,18 @@ struct DoctorOwner: Codable {
         return proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, size) == size ? info : nil
     }
 
+    /// The path a process was started by. `proc_pidpath` answers ENOENT once the file is deleted, which is what an
+    /// upgrade that removes the old version leaves behind; the kernel keeps this one.
+    static func launchPath(_ pid: pid_t) -> String? {
+        var mib = [CTL_KERN, KERN_PROCARGS2, pid]
+        var size = 0
+        guard sysctl(&mib, 3, nil, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
+        var bytes = [UInt8](repeating: 0, count: size)
+        guard sysctl(&mib, 3, &bytes, &size, nil, 0) == 0, size > MemoryLayout<Int32>.size else { return nil }
+        let path = bytes[MemoryLayout<Int32>.size..<size].prefix { $0 != 0 }
+        return path.isEmpty ? nil : String(decoding: path, as: UTF8.self)
+    }
+
     static func startTime(_ pid: pid_t) -> UInt64? {
         info(pid).map { $0.pbi_start_tvsec * 1_000_000 + $0.pbi_start_tvusec }
     }
@@ -139,6 +151,22 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         return "unknown"
     }
 
+    /// Every running server and its file, also one whose file was deleted (`deleted`).
+    static func servers() -> [pid_t: (path: String, deleted: Bool)] {
+        var pids = [pid_t](repeating: 0, count: Int(max(0, proc_listallpids(nil, 0))) + 64)
+        let count = proc_listallpids(&pids, Int32(pids.count * MemoryLayout<pid_t>.stride))
+        var result: [pid_t: (path: String, deleted: Bool)] = [:]
+        for pid in pids.prefix(Int(max(0, count))) where pid > 0 {
+            if let path = TCCResponsibility.executablePath(of: pid) {
+                if path.hasSuffix("/LogicProMCP") { result[pid] = (path, false) }
+            } else if let path = DoctorOwner.launchPath(pid),
+                      (path as NSString).lastPathComponent == "LogicProMCP" {
+                result[pid] = (path, true)
+            }
+        }
+        return result
+    }
+
     // Same proof as exclusive.py: one unlocked numeric descriptor. A second
     // reference marks active descendants even on hosts that omit lock flags.
     static func idleServers(_ pids: Set<pid_t>, path: String, output: String) -> Set<pid_t> {
@@ -224,18 +252,18 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
         }
         result.variant = LogicProTarget.current.variantLabel
         progress?.save(result)
-        let entries = ProcessUtils.inProcessProcessList().split(separator: "\n")
-        let peers = Set(entries.filter { $0.hasSuffix("/LogicProMCP") }
-            .compactMap { pid_t($0.prefix(while: { $0 != " " })) }.filter { $0 > 0 && $0 != getpid() })
+        let servers = servers()
+        let peers = Set(servers.keys.filter { $0 != getpid() })
         let idle = idleServers(peers)
         for pid in (client == nil ? [] : [getpid()]) + peers.sorted() {
-            guard let path = TCCResponsibility.executablePath(of: pid), path.hasSuffix("/LogicProMCP") else { continue }
+            guard let (path, deleted) = servers[pid] else { continue }
             let current = pid == getpid()
             let owns = owner?.pid == pid
             let running = current ? ServerConfig.serverVersion : (owns ? owner?.version : nil)
             let responsible = TCCResponsibility.responsiblePID(for: pid).map(host) ?? "unknown"
             let start = DoctorOwner.startTime(pid)
             var file = stat()
+            // A deleted file with a new one under its name (a link that an upgrade turned) was replaced.
             let found = stat(path, &file) == 0
             let missing = !found && errno == ENOENT
             let changed = found ? UInt64(max(0, file.st_ctimespec.tv_sec)) * 1_000_000
@@ -245,7 +273,7 @@ struct DoctorSnapshot: Codable, Equatable, Sendable {
             let copy = Copy(current: current, version: DoctorClient.number(running),
                             installed: "unknown", missing: missing, starter: launcher(pid),
                             principal: responsible, midiOwner: owns,
-                            replaced: Copy.changedAfterStart(startMicros: start, changeMicros: changed),
+                            replaced: (deleted && found) || Copy.changedAfterStart(startMicros: start, changeMicros: changed),
                             cellar: path.contains("/Cellar/"), idle: idle.contains(pid))
             result.copies.append(copy)
             progress?.save(result)
