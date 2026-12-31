@@ -551,36 +551,49 @@ def editor(it, project):
         time.sleep(.6)
     require(it.read_regions_selected() == 1 and it.get(regions[0], "AXSelected"), "wrong selection")
 
-    def editors():
+    def others():
         return [w for w in it.get(it.app(), "AXWindows") or [] if w != arrange
                 and it.get(w, "AXRole") == "AXWindow"
                 and Path(unquote(urlsplit(it.get(w, "AXDocument") or "").path)).resolve() == project
-                and not it.L.control_bar_boxes(it.ax, w)
-                and any(it.get(e, "AXRole") == "AXPopUpButton" and it.get(e, "AXValue") == "Flex Pitch"
-                    for e, _ in it.ax.walk(w, 8))]
+                and not it.L.control_bar_boxes(it.ax, w)]
 
-    existing = editors()
+    def editors():
+        return [w for w in others()
+                if any(it.get(e, "AXRole") == "AXPopUpButton" and it.get(e, "AXValue") == "Flex Pitch"
+                       for e, _ in it.ax.walk(w, 8))]
+
+    def within(seconds, ready):
+        end = time.monotonic() + seconds
+        while not ready() and time.monotonic() < end:
+            time.sleep(.2)
+        return ready()
+
+    # Logic restores the editor window of the last save after the Tracks window, draws it late and may put it in
+    # front (12-31). A window that is still being drawn is an editor too: wait for it, then keep it or close it.
+    within(5, lambda: not others() or editors())
+    existing = others()
     if existing:
         prior, = existing
+        foreground_tracks(it, arrange)
         lanes = [it.get(it.get(e, "AXParent"), "AXDescription") for e, _ in it.ax.walk(prior, 16)
                  if it.get(e, "AXRole") == "AXLayoutItem" and it.get(e, "AXDescription") == "v030-tone2"]
         it.note(restored_editor_lanes=lanes, selected_header=it.get(header, "AXDescription"))
         if len(lanes) != 1 or not editor_legend(it, prior, it.get(header, "AXDescription"), it.headers(arrange)):
             close = it.get(prior, "AXCloseButton")
             require(close and it.get(close, "AXEdited") == 0 and it.window() == arrange
-                    and it.get(it.app(), "AXMainWindow") == arrange and editors() == [prior],
+                    and it.get(it.app(), "AXMainWindow") == arrange and others() == [prior],
                     "cannot safely dismiss mismatched restored editor")
             require(it.ax.perform(close, "AXPress") == 0, "editor close failed")
-            time.sleep(.6)
-            require(not editors() and it.window() == arrange, "restored editor still open")
+            require(within(5, lambda: not others()) and it.window() == arrange, "restored editor still open")
             foreground_tracks(it, arrange)
     if not editors():
         menu = it.get(it.app(), "AXMenuBar")
         item, = [e for e, _ in it.ax.walk(menu, 3)
                  if it.get(e, "AXTitle") in ("Open Audio Track Editor", "오디오 트랙 편집기 열기")]
-        require(it.get(item, "AXEnabled"), "editor menu unavailable")
+        require(within(5, lambda: it.get(item, "AXEnabled")), "editor menu unavailable")
         it.ax.perform(item, "AXPress")
         time.sleep(2)
+        within(5, editors)
     window, = editors()
     doc = unquote(urlsplit(it.get(window, "AXDocument") or "").path)
     require(window != arrange and Path(doc).resolve() == project, "wrong editor document")
