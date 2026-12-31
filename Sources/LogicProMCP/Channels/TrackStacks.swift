@@ -2106,6 +2106,8 @@ struct AXTrackStackSurface: TrackStackSurface {
     }
 
     func chooseInSheet(_ kind: TrackStackKind) -> Bool {
+        // On a busy Mac the sheet can stand before its controls read; it was then neither used nor cancelled (2026-12-31).
+        guard wait(10, until: { sheet() != nil }) else { return false }
         let (wanted, other) = kind == .folder
             ? (AXLocalePolicy.folderStackRadio, AXLocalePolicy.summingStackRadio)
             : (AXLocalePolicy.summingStackRadio, AXLocalePolicy.folderStackRadio)
@@ -2123,7 +2125,10 @@ struct AXTrackStackSurface: TrackStackSurface {
         return Self.actuate { Press.once(button, runtime: ax); return true }
     }
 
-    func pressSheetCancel() -> Bool { watch?.close() == true }
+    func pressSheetCancel() -> Bool {
+        _ = wait(2) { !sheetIsOpen() || sheet() != nil }
+        return watch?.close() == true
+    }
 
     /// True when the press went out; what it did is read by the caller, never taken from the answer (#1991).
     /// The actuation seam: after every lookup, immediately before the AX write. A cancelled task or
