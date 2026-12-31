@@ -72,17 +72,32 @@ By default the installer also registers the server with Claude Code and fails if
 
 ### Verify the downloaded release
 
-Use a trusted checkout that contains the release tag. Set `VERSION` to the release tag (including the `v`) and `TAG_OBJECT` to its full annotated tag object ID from an independent trusted source. The commit ID and an adjacent checksum cannot substitute for this pin.
+From v3.25.0 on, GitHub attests each of the seven files of a release: a certificate from [Sigstore](https://www.sigstore.dev), kept outside the release, says which workflow of this repository published the file, for which tag and from which commit. Set `VERSION` to the release tag (including the `v`) and check the files with the [GitHub CLI](https://cli.github.com), signed in to any account:
 
 ```bash
 work=$(mktemp -d)
 gh release download "$VERSION" --repo MongLong0214/logic-pro-mcp --dir "$work/assets"
+for file in "$work"/assets/*; do
+  gh attestation verify "$file" --repo MongLong0214/logic-pro-mcp \
+    --signer-workflow MongLong0214/logic-pro-mcp/.github/workflows/release.yml \
+    --source-ref "refs/tags/$VERSION" || echo "NOT VERIFIED: $file"
+done
+```
+
+A file that was changed, or that came from somewhere else, is reported as `NOT VERIFIED`. So is every file of a release before v3.25.0: those have no attestations.
+
+What was tested on Logic Pro is in the release's `QUALIFICATION-SUMMARY.json` ([latest](https://github.com/MongLong0214/logic-pro-mcp/releases/latest/download/QUALIFICATION-SUMMARY.json)). To check it against the tag and the packages, use a checkout that contains the tag:
+
+```bash
+TAG_OBJECT=$(git rev-parse "refs/tags/$VERSION")
 git --no-replace-objects cat-file tag "$TAG_OBJECT" > "$work/tag"
 python3 Scripts/release-verify-candidate.py public --version "$VERSION" \
   --tag-object "$TAG_OBJECT" --tag-file "$work/tag" --directory "$work/assets"
 ```
 
-The verifier reconstructs the ordered release manifest, checks its digest against the pinned tag and compares the executable inside each package with the standalone download. It runs no downloaded code. This verifies the published bytes. It does not authenticate the tag author or independently prove any live test result.
+It checks the files against the digest in the tag, compares the executable inside each package with the standalone download, and prints what the release does and does not claim. It runs no downloaded code. For a release without attestations, take `TAG_OBJECT` from a source you trust instead of from the checkout.
+
+Neither check proves a live test result: those runs are made on the maintainer's Mac. What they cover is in [docs/qualification/SCOPE.md](docs/qualification/SCOPE.md).
 
 ### Build from source
 
@@ -435,6 +450,7 @@ swift test --no-parallel
 | [docs/API.md](docs/API.md) | All 10 tools, 19 resources, 12 templates, Honest Contract, verified apply-back |
 | [docs/COMMAND-PARAMETERS.md](docs/COMMAND-PARAMETERS.md) | Parameters per command |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | Symptoms and fixes |
+| [docs/qualification/SCOPE.md](docs/qualification/SCOPE.md) | What the release check covers, what it does not, and who vouches for it |
 | [docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md](docs/qualification/NOT_QUALIFIED_ON_LOGIC13.md) | What the live gate does not qualify on Logic 13.0 |
 | [CHANGELOG.md](CHANGELOG.md) | Per-release changes and limits |
 | [SECURITY.md](SECURITY.md) | Installer trust model, vulnerability reporting |
