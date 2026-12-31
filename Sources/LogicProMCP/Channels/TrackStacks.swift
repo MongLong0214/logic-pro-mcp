@@ -939,7 +939,11 @@ enum TrackStackEngine {
             if order == desired { return rows }
             let result = move(surface, from: rows, to: desired.compactMap { order.firstIndex(of: $0) }, preservingStacks: true)
             leftovers += decodedJSONObject(result.message)?["leftover_strips"] as? [String] ?? []
-            guard channelResultIsVerified(result) else { throw FailureAt("move_unverified from=\(order) to=\(desired)", index) }
+            guard channelResultIsVerified(result) else {
+                let body = decodedJSONObject(result.message)
+                let why = body?["observation"] as? String ?? body?["reason"] as? String ?? "no reason"
+                throw FailureAt("move_unverified from=\(order) to=\(desired) why=\(why.prefix(400))", index)
+            }
             guard let after = surface.rows() else { throw FailureAt("move_rows_unread", index) }
             try FailureAt.compare("move_order", index, desired, try observedKeys(after, stage: "move"))
             return after
@@ -1246,9 +1250,13 @@ enum TrackStackEngine {
                 if mixer.filter({ $0 == header }).count > priorMixer.filter({ $0 == header }).count { strips.append(header) }
             } else { unread.append(header) }
             order = gathered(order, pass: pass)
-            guard let after = surface.rows(), after.elementsEqual(order.map({ initial[$0] }), by: {
-                $0.sameProjectRow($1) && $0.sameAttributes($1)
-            }) else { return interrupted("order_changed") }
+            guard let after = surface.rows() else { return interrupted("order_unread") }
+            let expected = order.map { initial[$0] }
+            guard after.elementsEqual(expected, by: { $0.sameProjectRow($1) && $0.sameAttributes($1) }) else {
+                let first = zip(expected, after).first { !($1.sameProjectRow($0) && $1.sameAttributes($0)) }
+                return interrupted("order_changed" + (first.map { " expected=\($0.preserved) observed=\($1.preserved)" }
+                    ?? " rows \(expected.count) to \(after.count)"))
+            }
             held = after
         }
         // Flatten leaves the gathered rows selected. Return the prior selection
