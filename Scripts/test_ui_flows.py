@@ -70,7 +70,7 @@ class UiFlowsTests(unittest.TestCase):
 
     def test_multiline_citations_round_trip_and_reject_changed_text(self):
         from Scripts import logic_canon
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.load()
         row = data["controls"]["systemOverloadAlertText"]
         for uri, citation in zip(ui_flows.resource_keys(row), row["keys"]):
             self.assertIn("\n", citation["value"])
@@ -104,10 +104,10 @@ class UiFlowsTests(unittest.TestCase):
             self.assertTrue(any(call.args[2:4] == ("cycle", "AXPress") and call.args[1]["logic"] == host
                                 for call in write.call_args_list))
             self.assertEqual(json.loads((it.out / "atlas.json").read_text())["logic"], host)
-            self.assertEqual(json.loads((it.out / "ui-flows.json").read_text())["evidence_host"], host)
+            self.assertEqual(ui_flows.load(it.out / "ui-flows.json")["evidence_host"], host)
 
     def test_offline_resource_replay_refuses_changed_labels_or_build(self):
-        snapshot = json.loads(ui_flows.FILE.read_text())
+        snapshot = ui_flows.load()
         ui_flows.replay_resources(snapshot)
         snapshot["commands"][0]["keys"] = []
         with self.assertRaises(ValueError):
@@ -233,7 +233,7 @@ class UiFlowsTests(unittest.TestCase):
             self.assertEqual(probe.recipe_verified(recipe, {"delta": 1}, before, after), beat == 3)
 
     def test_shared_controls_do_not_hide_missing_action_entries(self):
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.load()
         del data["actions"]["edit.cut"]
         with self.assertRaises(ValueError):
             ui_flows.validate(data)
@@ -337,7 +337,7 @@ class UiFlowsTests(unittest.TestCase):
             self.assertEqual([step["path"] for step in patch["find"]["steps"]],
                              ["AXValue", "AXConfirm", "AXSelected"])
             self.assertEqual(patch["preconditions"]["replaceOnSelectionButton"], True)
-        data = json.loads(ui_flows.FILE.read_text())
+        data = ui_flows.load()
         native = ui_flows.native(data)
         self.assertEqual(native, ui_flows.NATIVE.read_text())
         for rows in data["locales"].values():
@@ -510,7 +510,7 @@ class UiFlowsTests(unittest.TestCase):
         self.assertEqual(session.click.call_count, 3)
 
     def test_generated_from_current_consumers_in_both_languages(self):
-        registry = json.loads(ui_flows.FILE.read_text())
+        registry = ui_flows.load()
         self.assertEqual(registry, ui_flows.generate())
         for locale in ("ko-KR", "en-US"):
             flows = ui_flows.flows(locale)
@@ -532,7 +532,7 @@ class UiFlowsTests(unittest.TestCase):
 
     def test_refuse_missing_entry_and_incomplete_click_guards(self):
         for mutation in ("missing", "unsafe", "evidence", "version"):
-            data = json.loads(ui_flows.FILE.read_text())
+            data = ui_flows.load()
             controls = data["locales"]["en-US"]
             if mutation == "missing":
                 del controls["track_focus"]
@@ -691,6 +691,13 @@ class UiFlowsTests(unittest.TestCase):
                     self.assertIsNotNone(plan["evidence"])
                     if plan["state"] == "unmeasured":
                         self.assertTrue(plan["reason"].strip())
+        # The file names the host once, and nothing is lost on the way back.
+        with TemporaryDirectory() as out:
+            file = Path(out) / "map.json"
+            file.write_text(ui_flows.compact(ui_flows.packed(data)) + "\n")
+            self.assertEqual(file.read_text().count(ui_flows.census_host(host)["measured_host"]), 1)
+            self.assertNotIn('"build": ', file.read_text())
+            self.assertEqual(ui_flows.load(file), json.loads(json.dumps(data)))
         # A repair run holds one control only and has the last word on it.
         repair = dict(snapshots[0], evidence=[dict(a, verified=True, observed=1, attempted=True)
                       for a in snapshots[0]["evidence"] if (a["control"], a["path"]) == ("cycle", "AXPress")])

@@ -35,6 +35,31 @@ def census_host(host):
     return {"measured_host": "{app} {version} ({build})".format(**host)}
 
 
+def packed(data):
+    """The map as its file holds it: the measured host once, as a record, and not again in every piece of evidence."""
+    data = json.loads(json.dumps(data))
+    if "evidence_host" in data:
+        for sample in recorded(data):
+            if sample.pop("logic") != data["evidence_host"]:
+                raise ValueError("mixed Logic builds in evidence")
+        data["evidence_host"] = census_host(data["evidence_host"])
+    return data
+
+
+def load(file=None):
+    data = json.loads((file or FILE).read_text())
+    if "evidence_host" in data:
+        app, version, build = re.fullmatch(r"(.+) (\S+) \((\S+)\)", data["evidence_host"]["measured_host"]).groups()
+        data["evidence_host"] = dict(app=app, version=version, build=build)
+        for sample in recorded(data):
+            sample["logic"] = data["evidence_host"]
+    return data
+
+
+def recorded(data):
+    return [p["evidence"] for rows in data["locales"].values() for row in rows.values() for p in plans(row) if p["evidence"]]
+
+
 def changed(previous, current):
     return sorted(k for k in previous.keys() | current.keys()
                   if k not in previous or k not in current or previous[k] != current[k])
@@ -203,7 +228,7 @@ def validate(data):
 
 @lru_cache(maxsize=1)
 def registry():
-    data = json.loads(FILE.read_text())
+    data = load()
     validate(data)
     return data
 
@@ -1225,7 +1250,7 @@ def installed():
     if logic_canon.load_manifest()["logic"] != DECLARED:
         raise ValueError("atlas and canon build differ")
     if DECLARED != LOGIC or logic_canon.app_build(logic_canon.DEFAULT_APP) != LOGIC:
-        return replay_resources(json.loads(FILE.read_text()))
+        return replay_resources(load())
     corpus = Corpus()
     if corpus.manifest["logic"] != LOGIC:
         raise ValueError("atlas and installed resource build differ")
@@ -1603,7 +1628,7 @@ def generate(*, retain=True):
     data["resources"]["digest"] = resource_digest(data)
     data["server"] = server_section(data)
     if retain and FILE.exists():
-        saved = json.loads(FILE.read_text())
+        saved = load()
         if "evidence_host" in saved:
             validate(saved)
             samples = []
@@ -1639,5 +1664,5 @@ if __name__ == "__main__":
     data = generate(retain=not args.evidence)
     if args.evidence:
         publish(data, [json.loads(p.read_text()) for p in args.evidence])
-    FILE.write_text(compact(data) + "\n")
-    NATIVE.write_text(native(json.loads(FILE.read_text())))
+    FILE.write_text(compact(packed(data)) + "\n")
+    NATIVE.write_text(native(load()))

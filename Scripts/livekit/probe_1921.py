@@ -1199,7 +1199,7 @@ def sampler_fixture(it, stamp, trial):
     trial("sampler_release", "AXValue", lambda: slider_trial(it, stamp, "sampler_release", spec))
 
 
-PATCH_HOST = dict(app="Logic Pro", version="13.0.1", build="7801.111.1")
+PATCH_HOST = ui.DECLARED
 
 
 def unexpected_changes(logic, changes):
@@ -1533,14 +1533,14 @@ def finish(it, results, report):
             if point not in results:
                 report(point, success, f"observed {attempts[-1]['observed']!s:.180}" if success else reason)
     if qualified:
-        measured = json.loads(ui.FILE.read_text())
+        measured = ui.load()
         retained = snapshot.get("evidence", [])
         ui.apply_evidence(measured, retained + samples, host=snapshot["logic"])
         snapshot["evidence"] = retained + samples
         forms = snapshot.get("folds", {})
         for action in measured["actions"].values():
             action["foldedForms"] = [forms[k] for k in related_folds(forms, action["controls"])]
-        (it.out / "ui-flows.json").write_text(ui.compact(measured) + "\n")
+        (it.out / "ui-flows.json").write_text(ui.compact(ui.packed(measured)) + "\n")
     temp = it.out / "atlas.tmp"
     temp.write_text(json.dumps(snapshot, ensure_ascii=False))
     temp.replace(it.out / "atlas.json")
