@@ -1476,7 +1476,10 @@ enum SessionPopulationObservation {
             rows: rows,
             ambiguousTrackIndices: ambiguousTrackIndices,
             collapsedStackRows: collapsedStackRows,
-            nextStep: tracksCoverage == .partial ? capture.freshPopulation?.trackGap?.rawValue : nil,
+            nextStep: tracksCoverage == .partial ? capture.freshPopulation?.trackGap?.rawValue
+                : tracksReasons == [.freshTrackReadUnavailable]
+                    && capture.freshPopulation?.trackReadFailure?.axStatus == AXLogicProElements.TrackRailFailure.hiddenByMixer
+                    ? UndrawnTrackList.hint : nil,
             readFailure: tracksReasons == [.freshTrackReadUnavailable] ? capture.freshPopulation?.trackReadFailure : nil
         )
 

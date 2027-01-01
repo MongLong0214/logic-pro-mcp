@@ -103,6 +103,12 @@ def main():
             # Seen in this fixture in every language; not what this probe is about. Click the name as a user does.
             print("SEEN select refused", reply.get("error"), "rail:",
                   [(get(e, "AXRole"), get(e, "AXSelected"), get(e, "AXDescription")) for e in it.ax.children(rail)], flush=True)
+            # select shows a hidden Mixer for its reading: what is left of the track list then?
+            with it.mixer_for_read():
+                lists = [(get(e, "AXRole"), get(e, "AXDescription"), get(e, "AXIdentifier"), it.ax.frame(e),
+                          len(it.ax.children(e))) for e, _ in it.ax.walk(arrange, 12)
+                         if get(e, "AXRole") == "AXList" or it.L.matches(get(e, "AXDescription"), "trackHeadersDescription")]
+                print("SEEN with the Mixer shown: window", it.ax.frame(arrange), "lists", lists, flush=True)
             foreground_tracks(it, arrange)
             name, = [e for e in it.ax.children(header) if get(e, "AXRole") == "AXTextField"]
             x, y, width, height = it.ax.frame(name)

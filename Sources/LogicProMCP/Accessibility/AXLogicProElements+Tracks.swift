@@ -454,6 +454,8 @@ extension AXLogicProElements {
 
     /// Which reading kept the track rail from being read (#2075): the kind of element and the AX status. Never a name.
     struct TrackRailFailure: Sendable, Equatable, Encodable {
+        static let hiddenByMixer = "no_room_beside_mixer"
+
         let element: String
         let axStatus: String
         var failedReads = 1
@@ -1427,9 +1429,11 @@ extension AXLogicProElements {
             // The walk goes on behind the rail, through the Mixer when it is shown, and Logic can replace elements while
             // a program walks its window (LB-251): the rail found first may be dead when its rows are asked for. That is the
             // presumed cause of #2075, reported from macOS 27.3.1 and not reproduced on 26.3.
-            // Look again, stop at the rail and read its rows at once. A window that answered everything has no rail.
+            // Look again, stop at the rail and read its rows at once. A window that answered everything has no rail:
+            // beside a high Mixer there is no room for it (LB-259, reproduced on 26.3).
             if wide.rail == nil, candidates.failure == nil {
-                observingFailure?(.init(element: "track_rail", axStatus: "not_found"))
+                observingFailure?(.init(element: "track_rail",
+                    axStatus: UndrawnTrackList.isHiddenByMixer(in: window, runtime: runtime) ? TrackRailFailure.hiddenByMixer : "not_found"))
                 return wide
             }
             if wide.rail == nil, let failure = candidates.failure { observingFailure?(failure) }
@@ -1648,7 +1652,13 @@ extension AXLogicProElements {
         }
 
         visit(root, remainingDepth: maxDepth)
-        return AXHelpers.walkStopped ? TrackHeaderCandidates() : candidates
+        if AXHelpers.walkStopped { return TrackHeaderCandidates() }
+        if candidates.lists.isEmpty, candidates.scrollAreas.isEmpty {
+            if let rail = candidates.groups.first {
+                UndrawnTrackList.remember(rail, in: root)
+            } else if let rail = UndrawnTrackList.recall(in: root, runtime: runtime) { candidates.groups = [rail] }
+        }
+        return candidates
     }
 
     /// Discover potential Track Headers rails while preserving failure status.

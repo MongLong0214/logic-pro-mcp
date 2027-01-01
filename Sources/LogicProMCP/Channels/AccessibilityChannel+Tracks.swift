@@ -2863,9 +2863,15 @@ extension AccessibilityChannel {
             // help. Keep legacy error-string path for ChannelResult.error so
             // existing callers that look at .isSuccess still see a failure,
             // but encode the structured envelope.
+            var covered = false
+            if let window = AXLogicProElements.mainWindow(runtime: runtime) {
+                if case .read = AXLogicProElements.allTrackHeadersRead(in: window, runtime: runtime) {} else {
+                    covered = UndrawnTrackList.isHiddenByMixer(in: window, runtime: runtime)
+                }
+            }
             return .error(HonestContract.encodeStateC(
                 error: .elementNotFound,
-                hint: "Track at index \(index) not found",
+                hint: covered ? UndrawnTrackList.hint : "Track at index \(index) not found",
                 extras: ["requested": index]
             ))
         }
