@@ -1,9 +1,12 @@
 """Stem export (File > Export > All Tracks as Audio Files) on a fixture copy.
 
-Default (the whole run): two populated tracks; for each file browser view (--views list,columns) get_regions,
-export_plan, get_regions, export_run into an empty folder. Passes with two audio files that both hold sound,
-are of equal length and of the expected length, with nothing left open and the project unchanged; the answer
-is State B, the designed one for stems. The browser is put back to list view at the end.
+Default (the whole run): two populated tracks whose sound ends at the same place, one of them beginning later
+(Logic trims the silence at the end of each file); for each file browser view (--views list,columns)
+get_regions, export_plan, get_regions, export_run into an empty folder. Passes with two audio files that both
+hold sound, are of equal length and of the expected length, begin at the project start (the later track's
+sound begins later in its file), with nothing left open and the project unchanged; the answer is State B, the
+designed one for stems. The browser is put back to list view at the end.
+--phase repeat: the server's export five times in a row in list view; how each one ends.
 --phase press: opens the panel, says which process owns each part of it, presses New Folder and prints
 the AXError, how long the press took and when the sheet appeared, then Cancel on the sheet and the panel.
 --phase fast: the same press right after the panel came, as the server makes it, then one export_run.
@@ -417,6 +420,45 @@ def rows_phase(it, check):
     check("rows", True, "")
 
 
+def repeat_phase(it, check):
+    """Five exports in a row, as a user would call them, in list view. Each ends as it ends; a red one is counted."""
+    import json
+    tidy(TIDY)
+    regions, span, onset, digest = prepare(it)
+    ends = []
+    try:
+        require(set_view(it, "list"), "no list view")
+        for n in range(1, 6):
+            out = it.copy.parent / f"stems-repeat-{n}"; out.mkdir()
+            p = dict(projects=[str(it.copy)], artifacts=["stem"], collision_policy="fail_if_exists", output_root=str(out))
+            # A stem plan wants the project read within 10 s; right after an export the poller had not (run 2, 01-01).
+            it.call("system.refresh_cache")
+            regions()
+            plan, _ = it.call("project.export_plan", p)
+            require(plan.get("status") == "planned", plan)
+            regions()
+            opened = windows(it)
+            t = time.monotonic(); done, _ = it.call("project.export_run", dict(p, confirmed=True)); seconds = round(time.monotonic() - t, 1)
+            artifacts = [a for project in done.get("projects", []) for a in project.get("artifacts", [])]
+            stage = sorted({(a.get("error") or a.get("reason") or "").split(":")[0] for a in artifacts})
+            files = sorted(str(f.relative_to(out)) for f in out.rglob("*") if f.is_file() and not f.name.startswith("."))
+            left = [describe_window(it, w) for w in windows(it) if w not in opened]
+            ends.append(dict(n=n, seconds=seconds, states=[a.get("state") for a in artifacts], stage=stage, files=files, left=left))
+            print("REPEAT", json.dumps(ends[-1], ensure_ascii=False), flush=True)
+            for w in [w for w in windows(it) if w not in opened and it.get(w, "AXIdentifier") == "open-panel"]:
+                for k in sheets(it, w):
+                    c = it.get(k, "AXCancelButton")
+                    if c is not None: it.ax.perform(c, "AXPress")
+                    end = time.time() + 4
+                    while time.time() < end and sheets(it, w): time.sleep(.1)
+                close_panel(it, w)
+        unavailable = sum("new_folder_unavailable" in e["stage"] for e in ends)
+        print("REPEAT new_folder_unavailable", unavailable, "of", len(ends), flush=True)
+        check("repeat", all(e["states"] == ["B", "B"] and len(e["files"]) == 2 and not e["left"] for e in ends), ends)
+    finally:
+        set_view(it, "list")
+
+
 IDENTIFIERS = {"list": "ListView", "columns": "ColumnView"}
 # View Options > "View Items as": Icons, List, Columns, the same places in every language.
 MENU_PLACE = {"list": 4, "columns": 5}
@@ -474,18 +516,38 @@ def sound(path, scratch):
     require(rate and channels and pcm is not None, ("unreadable WAVE", path))
     samples = array.array("h", pcm[:len(pcm) // 2 * 2])
     peak = max(max(samples), -min(samples)) / 32768 if samples else 0
-    return dict(name=path.name, seconds=round(len(samples) / channels / rate, 4), rate=rate, channels=channels, peak=round(peak, 4))
+    first = next((i for i, x in enumerate(samples) if abs(x) > 33), None)   # above -60 dBFS
+    return dict(name=path.name, seconds=round(len(samples) / channels / rate, 4), rate=rate, channels=channels, peak=round(peak, 4),
+                onset=None if first is None else round(first // channels / rate, 4))
 
 
-def full_phase(it, check):
-    import hashlib, json, plistlib
-    tidy(TIDY)
-    reply, _ = it.call("tracks.record_sequence", {"bar": 1, "notes": "60,0,400;64,500,400;67,1000,400"})
-    require(reply.get("verified") is True, ("record_sequence", reply))
+# Two new tracks, the same instrument: both end with the same note (pitch, start, length, velocity), and LATE has
+# only that note, so its sound begins four seconds after EARLY's. The gap lets the tails of EARLY's first notes die
+# away before that note: with the common note at 1 s, the file with 60 and 64 ended one block (32768 frames) later
+# (3.4133 against 2.7307 s, 2027-01-01). The fixture's own region (track 3, notes unknown) goes with its track
+# first: a take is not moved onto a track that has a region where it would land.
+# LATE is taken at bar 3 with its note at the start: a take whose first note comes 4 s after its bar was read back
+# as bars 1 to 2 (timing_mismatch, 2027-01-01).
+BAR = 1
+EARLY = "60,0,400,100;64,500,400,100;67,4000,400,100"
+LATE_BAR, LATE = 3, "67,0,400,100"
+LAST_OFF = 4.4   # seconds from the project start to the end of the common last note, at 120 BPM
+
+
+def prepare(it):
+    """Two populated tracks, EARLY and LATE, on new tracks after the fixture's populated track 3 was deleted. Returns
+    the reading of the regions, the span from bar 1 to the end of the last region, the later onset and the digest."""
+    import hashlib, plistlib
+    names = it.read_tracks()
+    gone, refused = it.call("tracks.delete", dict(index=3, expected_name=names[3]))
+    require(not refused and len(it.read_tracks()) == len(names) - 1, ("delete track 3", gone))
+    for bar, notes in ((BAR, EARLY), (LATE_BAR, LATE)):
+        take, _ = it.call("tracks.record_sequence", {"bar": bar, "tempo": 120, "notes": notes})
+        require(take.get("verified") is True, ("record_sequence", notes, take))
     it.osa("save front document"); time.sleep(1.5)
     meta = plistlib.loads((it.copy / "Alternatives/000/MetaData.plist").read_bytes())
     tempo, beats = float(meta["BeatsPerMinute"]), int(meta["SongSignatureNumerator"])
-    require(int(meta["SongSignatureDenominator"]) == 4, meta)
+    require(int(meta["SongSignatureDenominator"]) == 4 and tempo == 120, meta)
     data = it.copy / "Alternatives/000/ProjectData"
     digest = lambda: hashlib.sha256(data.read_bytes()).hexdigest()
 
@@ -495,12 +557,21 @@ def full_phase(it, check):
         return sorted((r["trackIndex"], r["startBar"], r["endBar"], r["kind"]) for r in answer["regions"])
 
     populated = regions()
-    require(len({r[0] for r in populated}) == 2, ("two populated tracks", populated))
-    span = (max(r[2] for r in populated) - 1) * beats * 60 / tempo   # from bar 1 to the end of the last region
-    print("populated", populated, "tempo", tempo, "beats", beats, "span", span, flush=True)
+    require(len({r[0] for r in populated}) == 2, ("two populated tracks", populated, it.read_tracks()))
+    # Logic trims each file after its sound: it ends after the last note-off, at most 4 s of tail later.
+    span = (BAR - 1) * beats * 60 / tempo + LAST_OFF
+    onset = (LATE_BAR - 1) * beats * 60 / tempo                     # LATE's note: at the start of its bar
+    print("populated", populated, "tracks", it.read_tracks(), "last note-off", span, "later onset", onset, flush=True)
+    return regions, span, onset, digest
+
+
+def full_phase(it, check):
+    import json
+    tidy(TIDY)
+    regions, span, onset, digest = prepare(it)
     try:
         for view in VIEWS:
-            with independent(it, *[f"{view}-{w}" for w in ("view", "answer", "files", "equal", "closed", "unchanged")]):
+            with independent(it, *[f"{view}-{w}" for w in ("view", "answer", "files", "closed", "unchanged", "starts", "equal")]):
                 check(f"{view}-view", set_view(it, view), f"the browser does not show {view}")
                 out = it.copy.parent / f"stems-{view}"; out.mkdir()
                 p = dict(projects=[str(it.copy)], artifacts=["stem"], collision_policy="fail_if_exists", output_root=str(out))
@@ -545,6 +616,9 @@ def full_phase(it, check):
                 check(f"{view}-closed", not names and len(windows(it)) == len(opened), ("left open at the answer", names))
                 check(f"{view}-unchanged", regions() == before and it.read_tracks() == tracks and digest() == saved,
                       "the project changed")
+                onsets = sorted(h["onset"] for h in heard if h["onset"] is not None)
+                check(f"{view}-starts", len(onsets) == 2 and abs(onsets[1] - onset) <= .05 and onsets[0] < onset - .9,
+                      ("onsets", onsets, "expected the later at", onset))
                 check(f"{view}-equal", len(lengths) == 2 and max(lengths) - min(lengths) <= .02, ("lengths", lengths))
     finally:
         restored = set_view(it, "list")
@@ -557,6 +631,9 @@ if __name__ == "__main__":
     if PHASE == "fast":
         import os; os.environ["LOG_LEVEL"] = "debug"
         raise SystemExit(run(["fast", "server"], fast_phase, timeout=420, surface=False))
+    if PHASE == "repeat":
+        import os; os.environ["LOG_LEVEL"] = "debug"   # the server's presses with their times, for a red end
+        raise SystemExit(run(["repeat"], repeat_phase, timeout=900, surface=False))
     if PHASE == "rows":
         raise SystemExit(run(["rows"], rows_phase, timeout=240, surface=False))
     if PHASE == "where":
@@ -564,6 +641,6 @@ if __name__ == "__main__":
     if PHASE == "create":
         raise SystemExit(run([f"{v}-create" for v in VIEWS], create_phase, timeout=420, surface=False))
     if PHASE == "all":
-        points = [f"{v}-{w}" for v in VIEWS for w in ("view", "answer", "files", "equal", "closed", "unchanged")] + ["restored"]
+        points = [f"{v}-{w}" for v in VIEWS for w in ("view", "answer", "files", "closed", "unchanged", "starts", "equal")] + ["restored"]
         raise SystemExit(run(points, full_phase, timeout=200 + 240 * len(VIEWS), surface=False))
     raise SystemExit(f"unknown phase {PHASE}")
