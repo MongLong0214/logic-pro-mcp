@@ -130,10 +130,11 @@ class Common(unittest.TestCase):
     def test_aggregate_applies_every_d_v1_threshold(self):
         nb = 8
         base = {'a': [dict(d0=10., mean=12.) for _ in range(nb)]}
-        good = {'a': [dict(d0=5., mean=4.) for _ in range(nb)]}
+        good = {'a': [dict(d0=5., mean=1.9) for _ in range(nb)]}   # just below the median limit of 2 dB
         held = {'a': list(range(nb))}; quiet = {'a': [False] * nb}
         q = common.aggregate(base, good, held, quiet, nb)
         self.assertTrue(q['passes']); self.assertAlmostEqual(q['gain'], .5)
+        self.assertFalse(common.aggregate(base, {'a': [dict(d0=5., mean=2.1) for _ in range(nb)]}, held, quiet, nb)['passes'])
         worse = {'a': [dict(d0=12., mean=4.) for _ in range(nb)]}
         self.assertIn('a', common.aggregate(base, worse, held, quiet, nb)['veto'])
         # An unchanged part does not veto by calculation error; a changed one keeps its veto, however small; so does a larger loss.
@@ -733,9 +734,16 @@ class LogicSampler(unittest.TestCase):
     def test_what_was_not_measured_is_refused(self):
         S = self.S; z = self.zones[0]
         with self.assertRaisesRegex(ValueError, 'transposed'): S.sample(z, z.wave, z.root + 1, 10)
-        k, v = self.d['rows'][0][2:]
-        with self.assertRaisesRegex(ValueError, '16 voices'):
-            S.render(self.clock, [(960 + 2 * i, 9600, k, v) for i in range(17)], self.zones, self.map, 1000000)
+
+    def test_the_17th_voice_ends_the_quietest_one(self):
+        # Measured on Logic 13.0.1: with 16 voices sounding, a new note takes the voice of the lowest velocity.
+        S = self.S; k, v = self.d['rows'][0][2:]; layout = np.zeros((1, 128, 128), int)
+        rows = [(960 + 2 * i, 9600, k, v - (i == 5)) for i in range(17)]; ends = S.key_ups(self.clock, rows, self.zones, layout)
+        whole = S.voice_stops(self.clock, rows[:16], self.zones, layout, ends[:16], 0)
+        stops = S.voice_stops(self.clock, rows, self.zones, layout, ends, 0)
+        self.assertEqual(stops[5], self.clock.sample(rows[16][0]))
+        self.assertEqual([s for i, s in enumerate(stops[:16]) if i != 5], [s for i, s in enumerate(whole) if i != 5])
+        self.assertGreater(whole[5], stops[5])
 
 
 class MetreChange(unittest.TestCase):
