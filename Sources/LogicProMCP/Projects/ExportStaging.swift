@@ -304,16 +304,25 @@ final class ExportCapture: @unchecked Sendable {
         queue.sync { seen.isEmpty ? token : seen.keys.sorted().joined(separator: ", ") }
     }
 
+    /// A file that Logic opened under the token and that is gone again is no result: the stem export writes a
+    /// Logic-Temp-….tmp beside the stems and removes it (13.0.1, 2027-01-01). It stays in `seen`, so a file that
+    /// Logic puts back under its name is still known.
     func closedFiles() -> [String]? {
         queue.sync {
             guard sample(), !seen.isEmpty else { return nil }
+            var files: [String] = []
             for (path, id) in seen {
-                guard let now = ExportStaging.identity(path).map({ Array($0.prefix(2)) }) else { return nil }
+                guard let now = ExportStaging.identity(path).map({ Array($0.prefix(2)) }) else {
+                    var info = stat()
+                    if lstat(path, &info) != 0, errno == ENOENT { continue }
+                    return nil
+                }
+                files.append(path)
                 if now == id { continue }
                 guard isLateResult(path) else { return nil }
                 seen[path] = now
             }
-            return seen.keys.sorted()
+            return files.isEmpty ? nil : files.sorted()
         }
     }
 
