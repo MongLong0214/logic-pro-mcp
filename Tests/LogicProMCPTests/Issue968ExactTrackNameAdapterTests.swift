@@ -102,8 +102,8 @@ private final class ExactNameFixture: @unchecked Sendable {
     var coupledPeerNameField: AXUIElement?
     var onMirrorReadAfterWrite: (@Sendable () -> Void)?
     var peerNameReadsAfterWrite = 0
-    var peerNameReadsAtLastMirror = 0
-    var mostPeerReadsBeforeMirror = 0
+    var peerNameReadsAtMirror: [Int] = []
+    var foreignPeerNameAtRead: Int?
     var reportsMissingFocus = false
     var popupFocusedWindowIsNoValue = false
     var physicalOwnerDocumentReads = 0
@@ -165,11 +165,11 @@ private final class ExactNameFixture: @unchecked Sendable {
                        attribute == kAXDescriptionAttribute as String {
                         peerNameReadsAfterWrite += 1
                         onPeerNameReadAfterWrite?(peerNameReadsAfterWrite)
+                        if peerNameReadsAfterWrite == foreignPeerNameAtRead { return .some("Foreign peer" as AnyObject) }
                     }
                     if !writes.isEmpty, let coupledNameField, CFEqual(element, coupledNameField),
                        attribute == kAXValueAttribute as String {
-                        mostPeerReadsBeforeMirror = max(mostPeerReadsBeforeMirror, peerNameReadsAfterWrite - peerNameReadsAtLastMirror)
-                        peerNameReadsAtLastMirror = peerNameReadsAfterWrite
+                        peerNameReadsAtMirror.append(peerNameReadsAfterWrite)
                         onMirrorReadAfterWrite?()
                     }
                     if let renameMenuItem, CFEqual(element, renameMenuItem), attribute == kAXTitleAttribute as String {
@@ -2930,10 +2930,25 @@ struct Issue968ExactTrackNameAdapterTests {
             _ = healthy.appendTrack(name: "Peer", selected: false)
             let (baseline, baselineProject, baselineTarget, _, _) = try await healthy.coupledCapture()
             #expect((await healthy.applyCoupled(baseline, project: baselineProject, target: baselineTarget)).status == .applied)
-            let finalRead = healthy.peerNameReadsAfterWrite
-            #expect(finalRead > 0)
-            #expect(healthy.mostPeerReadsBeforeMirror == 1,
-                "One fresh peer-name pass before each deciding pair read; do not repeat the complete peer census")
+            // A walk that looks for the Mixer also meets the peer's field. Only a reading whose other answer stops the
+            // certificate checks the peer's name.
+            var checks: [Int] = []
+            for read in 1...max(1, healthy.peerNameReadsAfterWrite) {
+                let g = ExactNameFixture()
+                _ = g.appendTrack(name: "Peer", selected: false)
+                let (capture, project, target, _, _) = try await g.coupledCapture()
+                g.foreignPeerNameAtRead = read
+                if (await g.applyCoupled(capture, project: project, target: target)).status != .applied { checks.append(read) }
+            }
+            let finalRead = try #require(checks.last)
+            #expect(!healthy.peerNameReadsAtMirror.isEmpty)
+            var previous = 0
+            for mirrorRead in healthy.peerNameReadsAtMirror {
+                let passes = checks.filter { $0 > previous && $0 <= mirrorRead }.count
+                #expect(passes == 1,
+                    "One fresh peer-name pass before each deciding pair read; do not repeat the complete peer census")
+                previous = mirrorRead
+            }
             let f = ExactNameFixture()
             _ = f.appendTrack(name: "Peer", selected: false)
             let (capture, project, target, _, mirror) = try await f.coupledCapture()

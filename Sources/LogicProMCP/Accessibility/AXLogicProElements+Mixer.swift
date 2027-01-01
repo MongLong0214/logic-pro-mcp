@@ -396,22 +396,9 @@ extension AXLogicProElements {
     static func mixerAreaLookup(
         in window: AXUIElement, runtime: Runtime, requiresCompleteAbsence: Bool = false
     ) -> MixerAreaLookup {
-        if requiresCompleteAbsence {
-            return (try? mixerPopulationAreaLookup(in: window, runtime: runtime,
-                requiresCompleteAbsence: true))?.lookup ?? .childrenUnread
-        }
-        // The Mixer of Logic 13 stands three levels below the window. Found there, neither the track area nor the
-        // strips' controls are walked (#1688).
-        if let binding = try? shallowOwnedMixerPopulationAreaBinding(in: window, runtime: runtime) { return .found(binding.mixer) }
-        // Preserve the ordinary reader's historical ID-first behavior. Request acquisition
-        // uses the same candidate walk below with per-read cancellation checks instead.
-        if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXGroupRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, outsideContentTables: true, runtime: runtime.ax
-        ) { return .found(mixer) }
-        if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, outsideContentTables: true, runtime: runtime.ax
-        ) { return .found(mixer) }
-        return (try? mixerPopulationAreaLookup(in: window, runtime: runtime))?.lookup ?? .childrenUnread
+        // The one walk also finds a Mixer by its old identifier. A search for that beforehand only repeated it.
+        (try? mixerPopulationAreaLookup(in: window, runtime: runtime,
+            requiresCompleteAbsence: requiresCompleteAbsence))?.lookup ?? .childrenUnread
     }
 
     struct MixerAreaBinding {
@@ -426,9 +413,10 @@ extension AXLogicProElements {
         checking check: () throws -> Void = {}
     ) throws -> (lookup: MixerAreaLookup, binding: MixerAreaBinding?) {
         try check()
-        // As in `mixerAreaLookup`: the walk of the whole window takes 0.6 s with 60 tracks, and a folder asks 30 times.
+        // The Mixer of Logic 13 stands three levels below the window. Found there, neither the track area nor the
+        // strips' controls are walked: that takes 0.6 s with 60 tracks, and a folder asks 30 times (#1688).
         if !requiresCompleteAbsence, observingExposure == nil,
-           let binding = try? shallowOwnedMixerPopulationAreaBinding(in: window, runtime: runtime, checking: check) {
+           let binding = try shallowOwnedMixerPopulationAreaBinding(in: window, runtime: runtime, checking: check) {
             return (.found(binding.mixer), binding)
         }
         try check()
