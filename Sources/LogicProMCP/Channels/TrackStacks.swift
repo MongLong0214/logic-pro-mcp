@@ -722,11 +722,23 @@ enum TrackStackEngine {
                             previousMembers: node.members, order: order, members: members)
     }
 
-    static func folderHasPoints(_ data: LogicProjectData, channel: String) -> Bool? {
-        guard let home = try? data.automationHome(channel: channel),
+    static func folderHasPoints(_ data: LogicProjectData, object: [UInt8]) -> Bool? {
+        guard let home = try? data.automationHome(uuid: object),
               let (events, _) = try? data.split(home.events) else { return nil }
         // An unrecognized event in the header's own sequence cannot be discarded either.
         return !events.isEmpty
+    }
+
+    /// Whether the saved row at `index` is the folder made in place of the old one, with nothing in it that a flatten
+    /// would discard. `made` is what the first saved reading said of it, when there was one.
+    static func ownsReplacement(_ snapshot: SavedTrackColor.Snapshot, index: Int, before saved: SavedTrackColor.Snapshot,
+                                made: SavedTrackColor.Reading?) -> Bool {
+        let now = snapshot.reading(index)
+        guard snapshot.bundleID == saved.bundleID, let object = now.object,
+              !saved.rows.contains(where: { $0.uuid == object || Data($0.rowID).base64EncodedString() == now.row_uuid }),
+              folderHasPoints(snapshot.data, object: object) == false else { return false }
+        guard let made else { return true }
+        return now.row_uuid == made.row_uuid && now.object_uuid == made.object_uuid && now.strip == made.strip
     }
 
     static func replacementChecks(_ original: TrackStackStructure, _ current: TrackStackStructure,
@@ -845,7 +857,7 @@ enum TrackStackEngine {
                 return live[index]
             }
         }
-        _ = try held("before_rename")
+        guard try held("before_rename").name != name else { return made }
         return await nameCreated(made, on: surface, name: name, rename: rename)
     }
 
@@ -864,7 +876,7 @@ enum TrackStackEngine {
               let path = reader.document()?.path else { return refuse("project_unreadable") }
         let surface = AXTrackStackSurface(runtime: runtime, watch: watch, project: (owner, document))
         guard surface.stopped(), let saved = try? reader.read(path), saved.visible.indices.contains(index),
-              let channel = saved.reading(index).strip, let points = folderHasPoints(saved.data, channel: channel)
+              let object = saved.reading(index).object, let points = folderHasPoints(saved.data, object: object)
         else { return refuse("folder_unreadable") }
         guard !points else { return refuse("folder_automation") }
         func mode(_ i: Int) -> AutomationMode? {
@@ -925,7 +937,7 @@ enum TrackStackEngine {
         })
         let flattened = channelResultIsVerified(flat)
         guard flattened || decodedJSONObject(flat.message)?["write_attempted"] as? Bool == true else { return flat }
-        var replacement: (index: Int, receipt: UUID, identity: SavedTrackColor.Reading)?
+        var replacement: (index: Int, receipt: UUID, identity: SavedTrackColor.Reading?)?
         var leftovers: [String] = []
         if let oldMixer, let now = surface.mixerNames() {
             if now.filter({ $0 == node.header }).count >= oldMixer.filter({ $0 == node.header }).count {
@@ -976,8 +988,8 @@ enum TrackStackEngine {
                 return snapshot
             }
             func checkIdentity(_ snapshot: SavedTrackColor.Snapshot, _ stage: String) throws {
-                guard let label = snapshot.reading(first).strip else { throw fail("\(stage)_strip_unread") }
-                try FailureAt.compare("\(stage)_automation_points", first, false, folderHasPoints(snapshot.data, channel: label))
+                guard let object = snapshot.reading(first).object else { throw fail("\(stage)_strip_unread") }
+                try FailureAt.compare("\(stage)_automation_points", first, false, folderHasPoints(snapshot.data, object: object))
                 guard snapshot.rows[snapshot.visible[first]].rowID != saved.rows[node.position].rowID else {
                     throw fail("\(stage)_old_header_id position=\(node.position)")
                 }
@@ -990,19 +1002,22 @@ enum TrackStackEngine {
             guard let rail = surface.rows() else { throw fail("create_rows_unread") }
             guard rail.indices.contains(first) else { throw fail("create_header_missing count=\(rail.count)") }
             guard surface.folders.matching(rail[first])?.id == receipt else { throw fail("create_receipt_mismatch") }
+            // From here on the way back can take the new folder away, also when its first saved reading fails.
+            replacement = (first, receipt, nil)
             try checkMode("create")
             guard await save(path) else { throw fail("baseline_save_failed") }
             let baseline = try readSaved("baseline")
             try checkIdentity(baseline, "baseline")
             replacement = (first, receipt, baseline.reading(first))
+            var bound = rail[first]
             func held(_ stage: String) throws -> TrackStackRow {
                 guard surface.stopped() else { throw fail("\(stage)_transport") }
                 guard let live = surface.rows() else { throw fail("\(stage)_rows_unread") }
                 guard live.indices.contains(first) else { throw fail("\(stage)_header_missing count=\(live.count)") }
-                guard live[first].stillBound(to: rail[first]) else {
-                    try FailureAt.compare("\(stage)_is_header", first, rail[first].isStackHeader, live[first].isStackHeader)
-                    try FailureAt.compare("\(stage)_collapsed", first, rail[first].collapsed, live[first].collapsed)
-                    guard live[first].name.utf8.elementsEqual(rail[first].name.utf8) else { throw fail("\(stage)_name_changed") }
+                guard live[first].stillBound(to: bound) else {
+                    try FailureAt.compare("\(stage)_is_header", first, bound.isStackHeader, live[first].isStackHeader)
+                    try FailureAt.compare("\(stage)_collapsed", first, bound.collapsed, live[first].collapsed)
+                    guard live[first].name.utf8.elementsEqual(bound.name.utf8) else { throw fail("\(stage)_name_changed") }
                     throw fail("\(stage)_binding_changed")
                 }
                 guard surface.mixerStrips(matching: live) != nil else { throw fail("\(stage)_mixer_mismatch") }
@@ -1027,9 +1042,22 @@ enum TrackStackEngine {
             // While both strips carry the old name neither can be selected by it, and the surface finds a strip only by a
             // name on its display. So a folder with a level of its own gets that level under a name nobody else has.
             let levelled = try held("level").levelDB == level
-            guard let interim = levelled ? node.header : interimName(besides: (surface.mixerNames() ?? []) + rail.map(\.name))
+            let strips = surface.mixerNames() ?? []
+            // A temporary folder's leftover strip can carry the name Logic gives this one too ("서브 1" twice). Then mute
+            // and solo need the name of its own first.
+            let shared = strips.filter { $0.utf8.elementsEqual(rail[first].name.utf8) }.count != 1
+                && (rail[first].muted != muted || rail[first].soloed != solo)
+            guard let interim = levelled && !shared ? node.header : interimName(besides: strips + rail.map(\.name))
             else { throw fail("interim_name_unavailable") }
-            var named = try await configureReplacement(made, on: surface, index: first, name: interim,
+            var named = made
+            if shared {
+                named = await nameCreated(made, on: surface, name: interim, rename: rename)
+                guard channelResultIsVerified(named) else { throw fail(renameCheck) }
+                guard let live = surface.rows(), live.indices.contains(first), live[first].name == interim,
+                      live[first].binding == bound.binding else { throw fail("interim_name_unread") }
+                bound = live[first]
+            }
+            named = try await configureReplacement(named, on: surface, index: first, name: levelled ? node.header : interim,
                 muted: muted, solo: solo, held: held, select: select, write: { operation, params in
                     await router.route(operation: operation, params: params)
                 }, rename: rename)
@@ -1104,8 +1132,8 @@ enum TrackStackEngine {
                 let a = final.rows[i], b = saved.rows[key]
                 let prior = initial.entries[key], live = after.entries[i]
                 let depth = group.contains(key) ? 1 : (change.previousMembers.contains(key) ? 0 : prior.depth)
-                if let label = b.channel, let before = try? saved.data.routedChannel(label),
-                   let current = try? final.data.routedChannel(label) {
+                if let object = b.uuid, let before = try? saved.data.routedChannel(uuid: object),
+                   let current = try? final.data.routedChannel(uuid: object) {
                     try FailureAt.compare("saved_input", i, Data(before.input).base64EncodedString(), Data(current.input).base64EncodedString())
                     try FailureAt.compare("saved_output", i, Data(before.destination).base64EncodedString(), Data(current.destination).base64EncodedString())
                 } else { unchecked.insert("saved_routes") }
@@ -1159,11 +1187,7 @@ enum TrackStackEngine {
            surface.folders.matching(rail[replacement.index])?.id == replacement.receipt,
            mode(replacement.index) == .read {
             if let snapshot = await savedReplacement(path: path, reader: reader, save: save),
-               snapshot.bundleID == saved.bundleID,
-               let label = snapshot.reading(replacement.index).strip,
-               snapshot.reading(replacement.index).row_uuid == replacement.identity.row_uuid,
-               snapshot.reading(replacement.index).object_uuid == replacement.identity.object_uuid,
-               label == replacement.identity.strip, folderHasPoints(snapshot.data, channel: label) == false {
+               ownsReplacement(snapshot, index: replacement.index, before: saved, made: replacement.identity) {
                 _ = flattenReplacement(surface, index: replacement.index, receipt: replacement.receipt,
                     members: members, name: node.header) {
                     mode(replacement.index) == .read && (try? reader.read(path))?.sha == snapshot.sha

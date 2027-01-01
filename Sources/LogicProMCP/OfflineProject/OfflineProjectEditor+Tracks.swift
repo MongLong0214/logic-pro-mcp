@@ -46,7 +46,17 @@ extension LogicProjectData {
 
     /// The one track object the in-use channel `label` is bound to.
     func trackObject(forChannel label: String) throws -> TrackObject {
-        let own = try routedChannel(label).own
+        try trackObject(boundTo: routedChannel(label))
+    }
+
+    /// The one track object of the in-use channel with this UUID. A label can stand twice: Logic numbers a new folder's
+    /// strip by its localized type name and saves the English one, so a leftover "Sub 1" does not stop a second (#969).
+    func trackObject(uuid: [UInt8]) throws -> TrackObject {
+        try trackObject(boundTo: routedChannel(uuid: uuid))
+    }
+
+    private func trackObject(boundTo channel: RoutedChannel) throws -> TrackObject {
+        let own = channel.own, label = channel.label
         guard own.contains(where: { $0 != 0 }) else {
             throw Failure.outOfRange("channel \(label) is bound to no track object")
         }
@@ -100,8 +110,11 @@ extension LogicProjectData {
 
     /// Recolours the track bound to channel `label` (a palette index 0-255).
     mutating func setTrackColour(_ label: String, _ colour: Int) throws {
+        try setTrackColour(of: trackObject(forChannel: label), colour)
+    }
+
+    mutating func setTrackColour(of object: TrackObject, _ colour: Int) throws {
         guard (0...255).contains(colour) else { throw Failure.outOfRange("a track colour is a palette index 0-255") }
-        let object = try trackObject(forChannel: label)
         bytes[object.record.payload + Env.colourAt] = UInt8(colour)
     }
 }

@@ -30,6 +30,9 @@ def observe(it, stage):
     selection = None if children is None else [i for i, (_, e) in enumerate(it.named_strips(mixer)) if e in children]
     it.note(stage=stage, rows=rows, routes=routes, headers=names, strips=strips, selected=selected,
             selected_strips=selection, inventory=[hashlib.sha256(repr(x).encode()).hexdigest() for x in inventory])
+    # A label is no identity: two strips can be saved as "Sub 1".
+    it.note(stage=stage, channels=[(k[3].split(b"\0")[0].decode().strip(), k[-1][:16].hex()) for k in inventory
+                                   if k[0] == b"OCuA" and k[2] == b"\1\1" and any(k[-1][:16])])
     require(not document(it) and data(it.copy) == blob, "changed during reading")
     return rows, names, routes, Counter(inventory), strips
 

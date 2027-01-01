@@ -879,12 +879,13 @@ import Testing
     @Test func automationBelongsToTheHeaderAlone() throws {
         typealias Fixture = Issue884OfflineTimelineTests
         let data = try Fixture.project(Fixture.fader(42240, 70))
-        let automated = try #require(TrackStackEngine.folderHasPoints(data, channel: "Audio 1"))
+        let object = try data.trackObject(forChannel: "Audio 1").uuid
+        let automated = try #require(TrackStackEngine.folderHasPoints(data, object: object))
         #expect(automated)
         let clean = try Fixture.project()
-        let empty = try #require(TrackStackEngine.folderHasPoints(clean, channel: "Audio 1"))
+        let empty = try #require(TrackStackEngine.folderHasPoints(clean, object: object))
         #expect(!empty)
-        #expect(TrackStackEngine.folderHasPoints(clean, channel: "missing") == nil)
+        #expect(TrackStackEngine.folderHasPoints(clean, object: [UInt8](repeating: 7, count: 16)) == nil)
     }
 
     @Test func changedFolderApprovalVetoesFlatten() throws {
@@ -915,6 +916,83 @@ import Testing
         let after = try TrackStackEngine.readStructure(logic).get()
         #expect(after.entries.map { $0.row.name } == structure.entries.map { $0.row.name })
         #expect(after.stacks == structure.stacks)
+    }
+
+    /// Logic saves "Sub 1" for a folder's strip in every language but counts by the localized name, so in Korean the new
+    /// folder's strip is "Sub 1" beside the "Sub 1" the flattened folder left behind (S52-cto-969ko, 13.0.1).
+    @Test func aLeftoverStripWithTheSameLabelDoesNotHideTheNewFolder() throws {
+        typealias Edit = LogicProjectData
+        let flat = try LogicProjectData(bytes: OfflineOrganizeTests.projectBytes(["A", "B", "C"]))
+        func snapshot(_ data: LogicProjectData) throws -> SavedTrackColor.Snapshot {
+            let rows = try OfflineOrganize.rows(data)
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            try Data(data.bytes).write(to: url)
+            defer { try? FileManager.default.removeItem(at: url) }
+            return try .init(data: data, bundleID: "same", stamp: .init(url), sha: "", rows: rows,
+                             visible: Array(rows.indices), rail: [])
+        }
+        var old = flat
+        try old.createTrackStack(name: "Room", members: ["Audio 1", "Audio 2"])
+        let saved = try snapshot(old)
+
+        var new = flat
+        try new.createTrackStack(name: "서브 1", members: ["Audio 1", "Audio 2", "Audio 3"])
+        let single = try new.routedChannel("Sub 1")
+        let strip = try #require(new.records.first { new.isMixerRecord($0) && $0.owner == single.owner })
+        var leftover = Array(new.bytes[strip.start..<strip.end])
+        leftover.replaceSubrange((leftover.count - 48)..<(leftover.count - 32), with: [UInt8](repeating: 0x33, count: 16))
+        Edit.put16(&leftover, 14, 1234)
+        var bytes = new.bytes
+        bytes.insert(contentsOf: leftover, at: strip.end)
+        // Logic gives every track, the folder's too, a sequence for its automation.
+        typealias Timeline = Issue884OfflineTimelineTests
+        let id = try new.trackObject(uuid: single.own).objectID
+        func file(_ lanes: [UInt8]) throws -> LogicProjectData {
+            typealias Regions = Timeline.Regions
+            let root = Regions.line([0: 0x20], u32: [4: 38400]) + Regions.line([7: 0x88], u32: [0: 900])
+            var whole = bytes + Timeline.sequence("Track Automation Root Folder", slot: 896, object: 0, root)
+                + Timeline.sequence("*오토메이션", slot: 900, object: id, lanes)
+            Edit.put32(&whole, 16, whole.count - 24)
+            return try LogicProjectData(bytes: whole)
+        }
+        let both = try file([])
+        #expect(both.channels().filter { $0.label == "Sub 1" }.count == 2)
+
+        // By label it stays refused. By UUID it is the one folder.
+        #expect(throws: LogicProjectData.Failure.self) { try both.trackObject(forChannel: "Sub 1") }
+        #expect(throws: LogicProjectData.Failure.self) { try both.automationHome(channel: "Sub 1") }
+        let after = try snapshot(both), header = after.reading(0)
+        #expect(header.strip == "Sub 1")
+        #expect(header.object == single.own)
+        let points = try #require(TrackStackEngine.folderHasPoints(both, object: single.own))
+        #expect(!points)
+
+        // The way back may take it away, with or without a first reading; never the old folder or another row.
+        for made in [nil, header] {
+            let owned = TrackStackEngine.ownsReplacement(after, index: 0, before: saved, made: made)
+            #expect(owned)
+        }
+        let original = TrackStackEngine.ownsReplacement(after, index: 0, before: after, made: nil)
+        #expect(!original)
+        let member = TrackStackEngine.ownsReplacement(after, index: 1, before: saved, made: nil)
+        #expect(!member)
+        let other = TrackStackEngine.ownsReplacement(after, index: 0, before: saved, made: saved.reading(1))
+        #expect(!other)
+        let automated = try TrackStackEngine.ownsReplacement(snapshot(file(Timeline.fader(42240, 70))), index: 0, before: saved, made: header)
+        #expect(!automated)
+    }
+
+    @Test func aReplacementAlreadyNamedIsNotNamedAgain() async throws {
+        let logic = FakeLogic(["A", "B", "C"])
+        let made = TrackStackEngine.create(logic, kind: .folder, indices: [0, 1])
+        let named = await TrackStackEngine.nameCreated(made, on: logic, name: "Lvl100") { i, name in
+            logic.visible[i].name = name
+            return true
+        }
+        let after = try await TrackStackEngine.configureReplacement(named, on: logic, index: 0, name: "Lvl100",
+            muted: false, solo: false, held: { _ in try #require(logic.rows()?.first) }, select: { _ in true },
+            write: { _, _ in .error("no control differs") }, rename: { _, _ in Issue.record("named twice"); return false })
+        #expect(channelResultIsVerified(after))
     }
 
     @Test func dirtyReplacementNeedsAFreshSavedReading() async throws {

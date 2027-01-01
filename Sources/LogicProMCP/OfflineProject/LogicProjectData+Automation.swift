@@ -145,8 +145,15 @@ extension LogicProjectData {
 
     /// The folder of the track a channel belongs to.
     func automationHome(channel: String) throws -> AutomationHome {
-        let object = try trackObject(forChannel: channel).objectID
-        let hits = automationHomes().filter { $0.isTrack && $0.object == object }
+        try automationHome(of: trackObject(forChannel: channel), channel: channel)
+    }
+
+    func automationHome(uuid: [UInt8]) throws -> AutomationHome {
+        try automationHome(of: trackObject(uuid: uuid), channel: routedChannel(uuid: uuid).label)
+    }
+
+    private func automationHome(of object: TrackObject, channel: String) throws -> AutomationHome {
+        let hits = automationHomes().filter { $0.isTrack && $0.object == object.objectID }
         guard hits.count == 1, let home = hits.first else {
             throw Failure.outOfRange("channel \(channel) has \(hits.count) automation folders; Logic makes one for every track")
         }
