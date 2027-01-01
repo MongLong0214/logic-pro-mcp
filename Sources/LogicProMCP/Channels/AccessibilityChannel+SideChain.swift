@@ -42,6 +42,20 @@ final class RoutingReceipts<Receipt: Sendable>: @unchecked Sendable {
 }
 
 extension AccessibilityChannel {
+    /// The Side Chain pop-up of a plug-in window: by its help, or without any help by the caption that follows it.
+    static func sideChainPopUp(in window: AXUIElement, runtime ax: AXHelpers.Runtime) -> AXUIElement? {
+        let children = AXHelpers.getChildren(window, runtime: ax)
+        func isPopUp(_ element: AXUIElement) -> Bool { AXHelpers.getRole(element, runtime: ax) == kAXPopUpButtonRole as String }
+        let helps = children.map { (AXHelpers.getAttribute($0, kAXHelpAttribute as String, runtime: ax) as String?) ?? "" }
+        let found = helps.contains { !$0.isEmpty }
+            ? zip(children, helps).filter { isPopUp($0) && AXLocalePolicy.sideChainPopupHelp.containsAny(in: $1) }.map(\.0)
+            : zip(children, children.dropFirst()).filter { popUp, caption in
+                isPopUp(popUp) && AXHelpers.getRole(caption, runtime: ax) == kAXStaticTextRole as String
+                    && AXLocalePolicy.sideChainCaption.matches(AXHelpers.getAttribute(caption, kAXValueAttribute as String, runtime: ax))
+            }.map(\.0)
+        return found.count == 1 ? found[0] : nil
+    }
+
     /// `get_side_chain_verified` and `set_side_chain_verified` (#291 R4): the Side Chain pop-up in the header of the
     /// plug-in's window. The pop-up's own text stays on the old source after a choice (LB-158), so the source is the
     /// entry the menu marks, read again from a menu opened anew. A window opened for this is closed again.
@@ -178,14 +192,7 @@ extension AccessibilityChannel {
                 return mergingInventoryExtras(["window_closed": openWindow() == nil], into: result)
             }
 
-            func popUp() -> AXUIElement? {
-                let found = AXHelpers.getChildren(window, runtime: ax).filter {
-                    AXHelpers.getRole($0, runtime: ax) == kAXPopUpButtonRole as String
-                        && (AXHelpers.getAttribute($0, kAXHelpAttribute as String, runtime: ax) as String?).map {
-                            AXLocalePolicy.sideChainPopupHelp.containsAny(in: $0) } == true
-                }
-                return found.count == 1 ? found[0] : nil
-            }
+            func popUp() -> AXUIElement? { sideChainPopUp(in: window, runtime: ax) }
             guard scanningAllowed(), let initialSelector = await poll(remaining(1), every: timing.poll, { popUp() }) else {
                 return await done(refuse(.paramControlNotFound, "'\(observed)' shows no Side Chain pop-up in its window: this plug-in has none, or its header is hidden. Nothing was changed."))
             }

@@ -2101,6 +2101,14 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             trackFailure = failure
             trackFailure?.failedReads = earlier + 1
         }
+        /// Every listing of one inspection may use the kept list, or the readings never agree beside a high Mixer (#2075).
+        func trackHeaders(in window: AXUIElement,
+                          observingFailure: ((AXLogicProElements.TrackRailFailure) -> Void)? = nil) -> AXLogicProElements.TrackHeaderRead {
+            UndrawnTrackList.$isPermitted.withValue(true) {
+                AXLogicProElements.allTrackHeadersRead(in: window, runtime: logic,
+                    observingExposure: exposure, observingFailure: observingFailure)
+            }
+        }
         func read(in window: AXUIElement) throws -> Read {
             try check()
             let title = AXHelpers.getTitle(window, runtime: logic.ax)
@@ -2114,8 +2122,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
             var headers: [AXUIElement]?
             var tracks: [TrackState]?
             if wantsTracks,
-               case .read(let observed) = AXLogicProElements.allTrackHeadersRead(in: window, runtime: logic,
-                   observingExposure: exposure, observingFailure: observeTrackFailure) {
+               case .read(let observed) = trackHeaders(in: window, observingFailure: observeTrackFailure) {
                 headers = observed
                 exposure?.observeHeaders(observed)
                 tracks = Self.readTrackStates(from: observed, in: window, runtime: logic, exposure: exposure,
@@ -2302,8 +2309,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 var sameStackExposure = true
                 if wantsTracks, after.tracks != nil {
                     try check()
-                    if case .read(let observed) = AXLogicProElements.allTrackHeadersRead(in: window, runtime: logic,
-                        observingExposure: exposure) {
+                    if case .read(let observed) = trackHeaders(in: window) {
                         currentHeaders = observed
                         exposure?.observeHeaders(observed)
                         if let states = after.tracks, states.count == observed.count {
@@ -3176,7 +3182,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
 
         // MARK: - Track mutations
         case "track.select":
-            return await runtime.selectTrack(params)
+            return await UndrawnTrackList.$isPermitted.withValue(true) { await runtime.selectTrack(params) }
         case "track.set_mute", "track.set_solo", "track.set_arm", "track.set_automation", "track.stack":
             let runtime = self.runtime
             return await Self.performTrackWrite(operation: operation, params: params, runtime: runtime)

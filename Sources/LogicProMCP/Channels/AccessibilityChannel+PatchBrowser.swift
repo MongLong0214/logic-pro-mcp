@@ -10,6 +10,27 @@ import Foundation
 /// the track takes the patch's name, unless the user named it: then the track keeps his name, and only the
 /// Setting button of its channel strip shows the patch. A row shows no folder.
 struct PatchBrowser {
+    /// The setting a strip shows: the description of its Setting button. Italian, Portuguese and Traditional Chinese
+    /// Logic publishes no help; there it is the only button after the EQ that is neither the gain reduction meter nor
+    /// a Library indicator (the same order with help in English, 13.0.1, 2027-01-01).
+    static func setting(of strip: AXUIElement, runtime: AXHelpers.Runtime) -> String? {
+        let children = AXHelpers.getChildren(strip, runtime: runtime)
+        let buttons = children.filter { AXHelpers.getRole($0, runtime: runtime) == "AXButton" }
+        let helps = buttons.map { (AXHelpers.getAttribute($0, "AXHelp", runtime: runtime) as String?) ?? "" }
+        var found: [String] = []
+        if helps.contains(where: { !$0.isEmpty }) {
+            found = zip(buttons, helps).filter { AXLocalePolicy.patchBrowserSetting.hasPrefixAny($1) }
+                .map { AXHelpers.getDescription($0.0, runtime: runtime) ?? "" }
+        } else {
+            let names = buttons.map { AXHelpers.getDescription($0, runtime: runtime) ?? "" }
+            guard let eq = names.lastIndex(where: { AXLocalePolicy.mixerEQButton.matches($0, mode: .exactStrict) }) else { return nil }
+            found = names[(eq + 1)...].filter {
+                !AXLocalePolicy.mixerGainReductionMeterControl.matches($0) && !AXLocalePolicy.mixerLibraryIndicator.hasPrefixAny($0)
+            }
+        }
+        return found.count == 1 && !found[0].isEmpty ? found[0] : nil
+    }
+
     let panel: AXUIElement, table: AXUIElement, field: AXUIElement, replaceSwitch: AXUIElement
     private let runtime: AXHelpers.Runtime
 
@@ -395,14 +416,7 @@ extension AccessibilityChannel {
         // is selected: Instruments for the lookup by name, the category that is shown for the search.
         let replaceOff = "the Browser's \"replace on selection\" is off or could not be read, and Logic then loads nothing when a patch is selected. Switch it on in the Browser"
         func settingButton(_ strip: AXUIElement) -> String? {
-            let ax = runtime.ax
-            let settings = AXHelpers.getChildren(strip, runtime: ax).filter { button in
-                guard AXHelpers.getRole(button, runtime: ax) == "AXButton",
-                      let help: String = AXHelpers.getAttribute(button, "AXHelp", runtime: ax) else { return false }
-                return AXLocalePolicy.patchBrowserSetting.hasPrefixAny(help)
-            }
-            guard settings.count == 1 else { return nil }
-            return AXHelpers.getDescription(settings[0], runtime: ax)
+            PatchBrowser.setting(of: strip, runtime: runtime.ax)
         }
         func setting(_ track: String) -> String? {
             let primary: String?
@@ -690,10 +704,15 @@ extension AccessibilityChannel {
                 return await stop("The strip Setting changed before selection", .targetIdentityMismatch)
             }
             if initial == nil || original == nil { extras["setting_unread"] = "The strip Setting was unavailable before selection." }
-            guard let liveName = target(), liveName.utf8.elementsEqual(old.utf8),
-                  let item = currentRow(hit, patch),
+            guard let liveName = target(), liveName.utf8.elementsEqual(old.utf8) else {
+                return await stop("The track names or the selection changed before the patch was selected")
+            }
+            guard let item = currentRow(hit, patch),
                   let retained: Bool = AXHelpers.getAttribute(item, "AXSelected", runtime: ax) else {
-                return await stop("Track or patch changed before selection")
+                extras["rows_found"] = count; extras["rows_now"] = ranges.count(table)
+                extras["replace_on_selection"] = browser.replaces ?? NSNull() as Any
+                extras["row_name"] = name(hit) ?? NSNull() as Any
+                return await stop("The Browser's list changed before the patch was selected")
             }
             if retained {
                 extras["row_already_selected"] = true

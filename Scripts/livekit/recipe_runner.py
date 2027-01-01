@@ -1913,8 +1913,13 @@ RunLoop.main.run()
     def side_chain_source(self, editor):
         # LB-158: AXValue can still name the previous source. Inspect only the
         # checked menu leaves of the newly opened Compressor, then cancel.
-        popup, = [e for e in self.ax.children(editor) if self.get(e, "AXRole") == "AXPopUpButton"
-                  and self.L.matches(self.get(e, "AXHelp"), "sideChainPopupHelp")]
+        controls = self.ax.children(editor)
+        if any(self.get(e, "AXHelp") for e in controls):
+            popup, = [e for e in controls if self.get(e, "AXRole") == "AXPopUpButton"
+                      and self.L.matches(self.get(e, "AXHelp"), "sideChainPopupHelp")]
+        else:   # it, pt and zh-TW publish no help; the caption stands behind its pop-up
+            popup, = [e for e, caption in zip(controls, controls[1:]) if self.get(e, "AXRole") == "AXPopUpButton"
+                      and self.L.matches(self.get(caption, "AXValue") or "", "sideChainCaption")]
 
         def menus():
             return [e for parent in (popup, editor) for e in self.ax.children(parent)

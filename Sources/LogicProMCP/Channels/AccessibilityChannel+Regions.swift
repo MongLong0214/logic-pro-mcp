@@ -378,8 +378,9 @@ extension AccessibilityChannel {
                 let bytes = s.unicodeScalars.map { String(format: "U+%04X", $0.value) }.joined(separator: ",")
                 return "'\(s)'(\(s.unicodeScalars.count)=\(bytes))"
             }.joined(separator: " | ")
+            let covered = UndrawnTrackList.isHiddenByMixer(in: window, runtime: runtime) ? UndrawnTrackList.hint + " " : ""
             return .failure(RegionEnumerationError(
-                "Track Content group not found (scanned \(read.visited) AXGroups\(read.failure.map { "; an element answered AX status " + $0.diagnosticLabel } ?? ""); landmarks: \(detailed)). Recovery hint: ensure the Tracks arrange area is visible and not replaced by a modal, editor, or plugin window."
+                covered + "Track Content group not found (scanned \(read.visited) AXGroups\(read.failure.map { "; an element answered AX status " + $0.diagnosticLabel } ?? ""); landmarks: \(detailed)). Recovery hint: ensure the Tracks arrange area is visible and not replaced by a modal, editor, or plugin window."
             ))
         }
         return .success(content)

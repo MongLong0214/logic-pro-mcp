@@ -396,22 +396,9 @@ extension AXLogicProElements {
     static func mixerAreaLookup(
         in window: AXUIElement, runtime: Runtime, requiresCompleteAbsence: Bool = false
     ) -> MixerAreaLookup {
-        if requiresCompleteAbsence {
-            return (try? mixerPopulationAreaLookup(in: window, runtime: runtime,
-                requiresCompleteAbsence: true))?.lookup ?? .childrenUnread
-        }
-        // The Mixer of Logic 13 stands three levels below the window. Found there, neither the track area nor the
-        // strips' controls are walked (#1688).
-        if let binding = try? shallowOwnedMixerPopulationAreaBinding(in: window, runtime: runtime) { return .found(binding.mixer) }
-        // Preserve the ordinary reader's historical ID-first behavior. Request acquisition
-        // uses the same candidate walk below with per-read cancellation checks instead.
-        if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXGroupRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, outsideContentTables: true, runtime: runtime.ax
-        ) { return .found(mixer) }
-        if let mixer = AXHelpers.findDescendant(
-            of: window, role: kAXScrollAreaRole, identifier: AXLocalePolicy.controlBarMixerToggle.canonical, outsideContentTables: true, runtime: runtime.ax
-        ) { return .found(mixer) }
-        return (try? mixerPopulationAreaLookup(in: window, runtime: runtime))?.lookup ?? .childrenUnread
+        // The one walk also finds a Mixer by its old identifier. A search for that beforehand only repeated it.
+        (try? mixerPopulationAreaLookup(in: window, runtime: runtime,
+            requiresCompleteAbsence: requiresCompleteAbsence, findingUnreadLegacyMixer: !requiresCompleteAbsence))?.lookup ?? .childrenUnread
     }
 
     struct MixerAreaBinding {
@@ -422,13 +409,14 @@ extension AXLogicProElements {
 
     static func mixerPopulationAreaLookup(
         in window: AXUIElement, runtime: Runtime, requiresCompleteAbsence: Bool = false,
-        observingExposure: AXTrackBinding.Exposure? = nil,
+        observingExposure: AXTrackBinding.Exposure? = nil, findingUnreadLegacyMixer: Bool = false,
         checking check: () throws -> Void = {}
     ) throws -> (lookup: MixerAreaLookup, binding: MixerAreaBinding?) {
         try check()
-        // As in `mixerAreaLookup`: the walk of the whole window takes 0.6 s with 60 tracks, and a folder asks 30 times.
+        // The Mixer of Logic 13 stands three levels below the window. Found there, neither the track area nor the
+        // strips' controls are walked: that takes 0.6 s with 60 tracks, and a folder asks 30 times (#1688).
         if !requiresCompleteAbsence, observingExposure == nil,
-           let binding = try? shallowOwnedMixerPopulationAreaBinding(in: window, runtime: runtime, checking: check) {
+           let binding = try shallowOwnedMixerPopulationAreaBinding(in: window, runtime: runtime, checking: check) {
             return (.found(binding.mixer), binding)
         }
         try check()
@@ -441,7 +429,8 @@ extension AXLogicProElements {
         // would make a full mixer read silently return only selected-track +
         // output strips.
         let scan = try mixerAreaCandidates(in: window, runtime: runtime.ax,
-            requiresCompleteAbsence: requiresCompleteAbsence, observingExposure: observingExposure, checking: check)
+            requiresCompleteAbsence: requiresCompleteAbsence, observingExposure: observingExposure,
+            findingUnreadLegacyMixer: findingUnreadLegacyMixer, checking: check)
         // Existing fake/older AXIdentifier contracts remain supported, including an empty
         // ID-bound container. They no longer require separate unchecked recursive walks.
         let legacy = scan.candidates.first { $0.legacyRole == (kAXGroupRole as String) }
@@ -684,7 +673,7 @@ extension AXLogicProElements {
         runtime: AXHelpers.Runtime,
         maximumDepth: Int = 12,
         requiresCompleteAbsence: Bool,
-        observingExposure: AXTrackBinding.Exposure?,
+        observingExposure: AXTrackBinding.Exposure?, findingUnreadLegacyMixer: Bool = false,
         checking check: () throws -> Void
     ) throws -> (candidates: [MixerAreaCandidate], sawUnreadMixerContainer: Bool, sawIncompleteAbsence: Bool) {
         var candidates: [MixerAreaCandidate] = []
@@ -705,6 +694,7 @@ extension AXLogicProElements {
             remainingNodes: &remainingNodes,
             requiresCompleteAbsence: requiresCompleteAbsence,
             observingExposure: observingExposure,
+            findingUnreadLegacyMixer: findingUnreadLegacyMixer,
             checking: check,
             into: &candidates,
             sawUnreadMixerContainer: &sawUnreadMixerContainer,
@@ -731,6 +721,7 @@ extension AXLogicProElements {
         remainingNodes: inout Int,
         requiresCompleteAbsence: Bool,
         observingExposure: AXTrackBinding.Exposure?,
+        findingUnreadLegacyMixer: Bool,
         checking check: () throws -> Void,
         into candidates: inout [MixerAreaCandidate],
         sawUnreadMixerContainer: inout Bool,
@@ -959,6 +950,12 @@ extension AXLogicProElements {
         guard let children = decidingChildren else {
             sawIncompleteAbsence = true
             if !isInspector, ancestorIsMixer || isMixerContainer { sawUnreadMixerContainer = true }
+            // The identifier alone names this Mixer: it is there, and its strips are what did not read.
+            if findingUnreadLegacyMixer, let legacyRole {
+                candidates.append(.init(element: element, stripCount: 0, totalChildCount: 0, owners: owners,
+                                        path: ancestors + [element], legacyRole: legacyRole))
+                return legacyRole == (kAXGroupRole as String)
+            }
             return false
         }
         observingExposure?.observeChildren(element: element, children: children)
@@ -1029,6 +1026,7 @@ extension AXLogicProElements {
                 remainingNodes: &remainingNodes,
                 requiresCompleteAbsence: requiresCompleteAbsence,
                 observingExposure: observingExposure,
+                findingUnreadLegacyMixer: findingUnreadLegacyMixer,
                 checking: check,
                 into: &candidates,
                 sawUnreadMixerContainer: &sawUnreadMixerContainer,

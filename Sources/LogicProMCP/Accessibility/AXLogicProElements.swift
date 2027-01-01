@@ -1270,10 +1270,12 @@ enum AXLogicProElements {
 
     /// The rail's group, judged where it is met; the Mixer is not entered.
     static func trackHeadersLandmark(in window: AXUIElement, runtime: AXHelpers.Runtime) -> AXUIElement? {
-        AXHelpers.landmark(in: window, role: kAXGroupRole as String, maxDepth: 8, runtime: runtime) { group, description in
+        let found = AXHelpers.landmark(in: window, role: kAXGroupRole as String, maxDepth: 8, runtime: runtime) { group, description in
             if isTrackHeadersGroup(group, runtime: runtime) { return .exact }
             return isMixerLandmark(description) ? .foreign : .none
         }.element
+        if let found { UndrawnTrackList.remember(found, in: window) }
+        return found ?? UndrawnTrackList.recall(in: window, runtime: runtime)
     }
 
     /// The group around Logic's Mixer. No track area is inside it.
