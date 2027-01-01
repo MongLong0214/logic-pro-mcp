@@ -1212,8 +1212,7 @@ extension AXLogicProElements {
             description.hasSuffix(" Q") ? description + "-Factor" : description
         }
         private static func text(_ label: AXUIElement, _ runtime: AXHelpers.Runtime) -> String? {
-            (AXHelpers.getAttribute(label, kAXValueAttribute as String, runtime: runtime) as String?)?
-                .trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ":")))
+            (AXHelpers.getAttribute(label, kAXValueAttribute as String, runtime: runtime) as String?).map(ParameterLabel.name)
         }
         private static func cell(of element: AXUIElement, _ runtime: AXHelpers.Runtime) -> AXUIElement? {
             var node = element
