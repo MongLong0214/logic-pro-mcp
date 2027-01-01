@@ -93,21 +93,17 @@ def measure(it, check):
     held, shape = focus(it)
     print("after the Browser opened the focus was", shape, flush=True)
     it.note(browser_was_hidden=hidden, focus_after_browser=shape, focus_ancestry=ancestry(it, held))
-    # The Browser is found from what took the focus when it opened: the window's child that holds it.
-    chain, element = [], held
-    while element is not None and it.get(element, "AXRole") not in ("AXWindow", "AXApplication"):
-        chain.append(element)
-        element = it.get(element, "AXParent")
-    require(chain, ("nothing in the window took the focus when the Browser opened", shape))
-    pane, span = chain[-1], it.ax.frame(held)
+    # The Browser is the column of what took the focus when it opened; its tabs and its search field lie in it.
+    span = it.ax.frame(held) if held is not None else None
+    require(span, ("nothing in the window took the focus when the Browser opened", shape))
 
-    def pane_rows():
-        rows = census(it, pane)
+    def column():
+        rows = [(e, role, row) for e, role, row in census(it, it.window(), limit=900)
+                if row["frame"] and span[0] - 20 <= row["frame"][0] <= span[0] + span[2]]
         return rows, [(e, role, row) for e, role, row in rows if is_search(role, row)]
 
-    rows, found = pane_rows()
-    tabs = [(e, row) for e, role, row in rows if role == "AXRadioButton"
-            and span and row["frame"] and abs(row["frame"][0] - span[0]) < span[2]]
+    rows, found = column()
+    tabs = [(e, row) for e, role, row in rows if role == "AXRadioButton"]
     home = next((e for e, row in tabs if row["value"] == "1"), None)
     tab = None
     for e, row in tabs:
@@ -116,13 +112,13 @@ def measure(it, check):
         it.ax.perform(e, "AXPress")
         end = time.monotonic() + 2
         while not found and time.monotonic() < end:
-            time.sleep(.2)
-            rows, found = pane_rows()
+            time.sleep(.3)
+            rows, found = column()
         tab = row if found else None
-    shown = [row for e, role, row in rows if span and row["frame"] and abs(row["frame"][0] - span[0]) < span[2]]
-    it.note(browser_tabs=[row for _, row in tabs], browser_tab=tab, browser_census=shown)
-    for row in shown:
-        print("browser:", row, flush=True)
+    it.note(browser_tabs=[row for _, row in tabs], browser_tab=tab, browser_census=[row for _, _, row in rows])
+    for _, role, row in rows:
+        if role not in ("AXStaticText", "AXImage", "AXValueIndicator"):
+            print("browser:", row, flush=True)
     print("search field after tab", tab, ":", [row for _, _, row in found], flush=True)
     require(len(found) == 1, ("the Browser's search field is not one", len(found), hidden, shape, len(tabs)))
     field = found[0][0]
