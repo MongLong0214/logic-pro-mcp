@@ -60,7 +60,7 @@ struct MixerStripOfTrackTests {
                     b.setAttribute(slot, kAXHelpAttribute as String, "Audio effect slot. Insert an audio effect.")
                 }
                 b.setAttribute(slot, kAXPositionAttribute as String, axPoint(100, 300 + CGFloat(row) * 20))
-                b.setAttribute(slot, kAXSizeAttribute as String, axSize(58, 16))
+                b.setAttribute(slot, kAXSizeAttribute as String, axSize(58, 20))
                 return slot
             }
             for element in [field, out] + rows { owner[b.elementID(element)] = index }
