@@ -48,7 +48,7 @@ struct Issue1906AutomationModeTests {
         /// What the strips say for each mode of the menu.
         var names = ["Read": "읽기", "Touch": "터치", "Latch": "래치", "Write": "쓰기"]
         /// The modes that are on, and what else the menu marks. A group out of view keeps its old text (#2076).
-        var modes = ["Read", "Read"], marks: Set<String> = [], marksReadable = true
+        var modes = ["Read", "Read"], marks: Set<String> = [], on = [true, true]
         var windowOnly = false, systemAlert = false, escapes = 0, focusedPID: pid_t = 4242
 
         init(names: [String] = ["Bass", "Drums"], items: [String] = ["Read", "Touch", "Latch", "Write"]) {
@@ -67,6 +67,7 @@ struct Issue1906AutomationModeTests {
                 let group = make(9202 + i * 10, kAXGroupRole, "읽기, 오토메이션이 활성화됨", children: [
                     make(9203 + i * 10, kAXCheckBoxRole, "오토메이션"), make(9204 + i * 10, kAXButtonRole, "목록"),
                 ])
+                b.setAttribute(b.element(9203 + i * 10), kAXValueAttribute as String, NSNumber(value: 1))
                 b.setFrame(group, x: 20 + CGFloat(i) * 80, y: 500, width: 66, height: 22)
                 strips.append(make(9201 + i * 10, kAXLayoutItemRole, names[i], children: [make(9205 + i * 10, kAXSliderRole, "볼륨 페이더"), group]))
             }
@@ -95,10 +96,14 @@ struct Issue1906AutomationModeTests {
             for strip in 0..<2 { draw(strip) }
         }
 
+        /// The checkbox beside the list button. Its value and the strip's text are current only in view.
+        func switchOff(_ strip: Int) { on[strip] = false; draw(strip) }
+
         private func draw(_ strip: Int) {
             guard AccessibilityChannel.isDrawn(b.element(9202 + strip * 10), in: mixer, runtime: b.makeAXRuntime()) else { return }
             b.setAttribute(b.element(9202 + strip * 10), kAXDescriptionAttribute as String,
-                           "\(names[modes[strip]] ?? modes[strip]), 오토메이션이 활성화됨")
+                           "\(names[modes[strip]] ?? modes[strip]), \(on[strip] ? "오토메이션이 활성화됨" : "오토메이션이 비활성화됨")")
+            b.setAttribute(b.element(9203 + strip * 10), kAXValueAttribute as String, NSNumber(value: on[strip]))
         }
 
         func mode(_ strip: Int) -> String? {
@@ -117,7 +122,7 @@ struct Issue1906AutomationModeTests {
                     opened = strip
                     for item in AXHelpers.getChildren(b.element(9300), runtime: b.makeAXRuntime()) {
                         let title = b.attributeValue(item, kAXTitleAttribute as String) as? String ?? ""
-                        let on = marksReadable && (title == modes[strip] || marks.contains(title))
+                        let on = on[strip] && (title == modes[strip] || marks.contains(title))
                         b.setAttribute(item, kAXMenuItemMarkCharAttribute as String, on ? "✓" : "")
                     }
                     if !windowOnly { b.setChildren(mixer, strips + [directMenu ? b.element(9300) : popUp]) }
@@ -125,7 +130,7 @@ struct Issue1906AutomationModeTests {
                     return false   // Logic answers -25204 although its menu is open
                 }
                 if let title = b.attributeValue(element, kAXTitleAttribute as String) as? String, let opened {
-                    if acts { modes[opened] = title; draw(opened) }
+                    if acts { modes[opened] = title; on[opened] = true; draw(opened) }
                     b.setChildren(mixer, strips)
                     checkpoint("pressed")
                 }
@@ -574,12 +579,12 @@ struct Issue1906AutomationModeTests {
     }
 
     @Test("#2076: out of view a menu that marks no single plain mode is closed, and nothing is chosen",
-          arguments: ["no mark", "Trim", "Relative"])
+          arguments: ["Trim", "Relative"])
     func hiddenWithoutOneMark(_ what: String) async throws {
         let f = Fixture(items: Self.offered)
         f.modes[1] = "Touch"
         f.edge(at: 530)
-        if what == "no mark" { f.marksReadable = false } else { f.marks = [what] }
+        f.marks = [what]
         let reply = await f.set(1, "touch")
         #expect(reply["state"] as? String == "C", "\(reply)")
         let wrote = try #require(reply["write_attempted"] as? Bool)
@@ -602,6 +607,45 @@ struct Issue1906AutomationModeTests {
         #expect(!pressed)
         let back = await f.set(1, "read")
         #expect(back["state"] as? String == "A" && back["mode_before"] as? String == "write", "\(back)")
+    }
+
+    @Test("#2048: with its automation switched off a strip is switched on by choosing the mode, the same one too",
+          arguments: ["read", "touch", "latch", "write"], [400.0, 530.0])
+    func switchedOff(mode: String, top: Double) async throws {
+        let f = Fixture(items: Self.offered)
+        f.modes[1] = mode.capitalized
+        f.edge(at: top)
+        f.switchOff(1)
+        let reply = await f.set(1, mode)
+        #expect(reply["state"] as? String == "A", "\(reply)")
+        let wrote = try #require(reply["write_attempted"] as? Bool)
+        #expect(wrote)
+        let before = try #require(reply["automation_enabled_before"] as? Bool)
+        #expect(!before)
+        let after = try #require(reply["automation_enabled"] as? Bool)
+        #expect(after)
+        #expect(f.on == [true, true])
+        let again = await f.set(1, mode)
+        let wroteAgain = try #require(again["write_attempted"] as? Bool)
+        #expect(!wroteAgain)
+        #expect(again["state"] as? String == "A", "\(again)")
+    }
+
+    @Test("#2048: a strip that stays switched off is not reported as done, in and out of view", arguments: [400.0, 530.0])
+    func staysOff(top: Double) async {
+        let f = Fixture(items: Self.offered)
+        f.edge(at: top)
+        f.switchOff(1)
+        f.acts = false
+        let reply = await f.set(1, "read")
+        #expect(reply["state"] as? String == "B" && reply["reason"] as? String == "readback_mismatch", "\(reply)")
+    }
+
+    @Test("#2048: a checkbox that does not read gives the menu's mark the word")
+    func unreadCheckbox() async {
+        let f = Fixture(items: Self.offered)
+        f.b.setAttribute(f.b.element(9213), kAXValueAttribute as String, "")
+        #expect(await f.set(1, "read")["mode_read_from"] as? String == "menu_mark")
     }
 
     @Test("In Read the menu also marks the switch for MIDI regions, and Trim has no effect")

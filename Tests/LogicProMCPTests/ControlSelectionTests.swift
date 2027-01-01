@@ -766,6 +766,10 @@ struct ControlSelectionTests {
             let group = f.b.element(1_602_100 + i)
             f.b.setAttribute(group, kAXRoleAttribute as String, kAXGroupRole as String)
             f.b.setAttribute(group, kAXDescriptionAttribute as String, "Read, automation enabled")
+            let box = f.b.element(1_602_200 + i)
+            f.b.setAttribute(box, kAXRoleAttribute as String, kAXCheckBoxRole as String)
+            f.b.setAttribute(box, kAXValueAttribute as String, NSNumber(value: 1))
+            f.b.setChildren(group, [box])
             f.b.setChildren(f.strips[i], [f.b.element(1_600_400 + i), group])
             f.b.setFrame(group, x: 20 + CGFloat(i) * 80, y: drawn ? 500 : 300, width: 66, height: 22)
             return group

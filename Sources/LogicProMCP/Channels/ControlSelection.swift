@@ -503,7 +503,9 @@ enum ControlSelection {
                     // Out of view the group keeps an old text (#2076).
                     guard AXHelpers.getRole(child, runtime: ax) == kAXGroupRole as String,
                           let owner = mixer?.owner, AccessibilityChannel.isDrawn(child, in: owner, runtime: ax) else { return nil }
-                    return AccessibilityChannel.automationMode(named: AXHelpers.getDescription(child, runtime: ax))?.rawValue
+                    guard let mode = AccessibilityChannel.automationMode(named: AXHelpers.getDescription(child, runtime: ax)),
+                          let on = AccessibilityChannel.isAutomationOn(child, runtime: ax) else { return nil }
+                    return mode.rawValue + (on ? "" : ", off")
                 }
                 return modes.count == 1 ? modes[0] : nil
             case .output:

@@ -3960,13 +3960,17 @@ extension AccessibilityChannel {
             CFEqual(root, other.root) && CFEqual(wrapper, other.wrapper) && window == other.window
         }
 
+        /// `behind` also reads the menu while another app is in front. It is for a caller that opened the one popup
+        /// itself and uses the menu through Accessibility alone, without a key.
         static func read(physical: AXMixerStripBinding.Binding, app: AXUIElement, pid: pid_t,
-                         runtime: AXLogicProElements.Runtime) -> Self? {
+                         runtime: AXLogicProElements.Runtime, behind: Bool = false) -> Self? {
             // The focused-application AX read needs the current CG census first
             // (ProcessUtils.focusedApplicationPID); unread/foreign focus still refuses.
+            func inFront() -> Bool { behind || runtime.focusedApplicationPID() == pid }
             guard !Task.isCancelled, runtime.logicProPID() == pid,
-                  let windows = runtime.onScreenWindowList(), runtime.focusedApplicationPID() == pid,
-                  AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true else { return nil }
+                  let windows = runtime.onScreenWindowList(), inFront(),
+                  behind || AXHelpers.getAttribute(app, kAXFrontmostAttribute as String, runtime: runtime.ax) as Bool? == true
+            else { return nil }
             let popups = LogicOnScreenWindows.logicOwned(windows, logicPID: pid)
                 .filter { $0.layer == LogicOnScreenWindows.popupMenuLevel }
             guard popups.count == 1, let frame = popups[0].bounds,
@@ -3991,7 +3995,7 @@ extension AccessibilityChannel {
                   let finalWindows = runtime.onScreenWindowList(),
                   LogicOnScreenWindows.logicOwned(finalWindows, logicPID: pid)
                     .filter({ $0.layer == LogicOnScreenWindows.popupMenuLevel }) == popups,
-                  !Task.isCancelled, runtime.logicProPID() == pid, runtime.focusedApplicationPID() == pid else { return nil }
+                  !Task.isCancelled, runtime.logicProPID() == pid, inFront() else { return nil }
             return .init(root: root, wrapper: wrapper, window: popups[0])
         }
     }
