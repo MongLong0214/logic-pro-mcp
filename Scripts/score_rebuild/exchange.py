@@ -139,12 +139,19 @@ def switch(s, button):
     return (s.v(button, "Value") or "").casefold()
 
 
+def switch_words(s):
+    """Off and on as a strip's buttons say them: French has "désactivé" there and "Non" in the dialogs."""
+    if s.locale in ui_flows.LOCALES:
+        return ui_flows.label("끔", "Off", s.locale).casefold(), ui_flows.label("켬", "On", s.locale).casefold()
+    return ui_flows.label("끔", "off", s.locale).casefold(), ui_flows.label("켬", "on", s.locale).casefold()
+
+
 def strip_muted(s, tree):
     label = ui_flows.find("mixer_mute", s.locale)["description"]
     mute = one([e for e, role in tree if role == "AXButton"
                 and label in (s.v(e, "Description"), s.v(e, "Title"))], "strip mute")
     value = switch(s, mute)
-    off, on = ui_flows.label("끔", "Off", s.locale).casefold(), ui_flows.label("켬", "On", s.locale).casefold()
+    off, on = switch_words(s)
     ensure(value in (off, on), "unknown strip mute")
     return value == on
 
@@ -681,7 +688,7 @@ def readings(s, w, key, voice):
         pan = item("AXSlider", ui_flows.label('패닝', 'pan', s.locale))
         solo = item("AXButton", ui_flows.label('솔로', 'solo', s.locale))
         ensure(
-            s.v(pan, "Value") == 0.0 and switch(s, solo) == ui_flows.label('끔', 'Off', s.locale).casefold() and not strip_muted(s, tree),
+            s.v(pan, "Value") == 0.0 and switch(s, solo) == switch_words(s)[0] and not strip_muted(s, tree),
             "unexpected channel settings",
         )
         return fader, (s.v(fader, "Value"), s.v(fader, "ValueDescription"))
