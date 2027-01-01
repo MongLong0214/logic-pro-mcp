@@ -8,6 +8,8 @@ is State B, the designed one for stems. The browser is put back to list view at 
 the AXError, how long the press took and when the sheet appeared, then Cancel on the sheet and the panel.
 --phase fast: the same press right after the panel came, as the server makes it, then one export_run.
 --phase create: for each view, New Folder and Create by hand, then what the browser selects (roles, URLs).
+--phase where: list view, before and after New Folder and Create, every attribute that could name the folder shown.
+--phase rows: list view, from the moment the panel came: its rows, their folder and the pop-up, every 0.1 s.
 --tidy <folder>[,<folder>]: lists and removes LPM-<uuid> folders an earlier red run left in Logic's folder.
 """
 import subprocess, sys, time
@@ -45,7 +47,21 @@ def windows(it):
     return [w for w in it.get(it.app(), "AXWindows") or [] if it.get(w, "AXSubrole") != "AXHelpTag"]
 
 
+def refresh_file_menu(it):
+    """After an export Logic can show File's items off until the menu was open once; it is closed again before the
+    press, as the server does: a panel opened out of an open menu takes neither its folder nor Cancel."""
+    bar = it.get(it.app(), "AXMenuBar")
+    file = next(k for k in it.ax.children(bar) if it.L.matches(it.get(k, "AXTitle"), "fileMenuBar"))
+    it.ax.perform(file, "AXPress"); time.sleep(.5)
+    for menu in [k for k in it.ax.children(file) if it.get(k, "AXRole") == "AXMenu"]:
+        it.ax.perform(menu, "AXCancel")
+    end = time.time() + 3
+    while time.time() < end and it.get(file, "AXSelected"): time.sleep(.1)
+    time.sleep(.3)
+
+
 def open_panel(it):
+    refresh_file_menu(it)
     before = windows(it); it.press_menu(MENU); new = []
     end = time.time() + 15
     while time.time() < end and not new:
@@ -199,6 +215,20 @@ def token_folder_listing(folder):
         return str(error)
 
 
+def token_folders(answer):
+    import json, re
+    return sorted(set(re.findall(r"(/Users/[^,\"]*?/LPM-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})/",
+                                 json.dumps(answer, ensure_ascii=False))))
+
+
+def describe_window(it, w):
+    texts = [str(it.get(e, "AXValue"))[:60] for e, _ in it.ax.walk(w, 5) if it.get(e, "AXRole") == "AXStaticText"][:6]
+    buttons = [(it.get(e, "AXTitle"), it.get(e, "AXIdentifier")) for e, _ in it.ax.walk(w, 5) if it.get(e, "AXRole") == "AXButton"][:6]
+    bars = [it.get(e, "AXValue") for e, _ in it.ax.walk(w, 5) if it.get(e, "AXRole") == "AXProgressIndicator"][:2]
+    return dict(title=it.get(w, "AXTitle"), subrole=it.get(w, "AXSubrole"), id=it.get(w, "AXIdentifier"), modal=it.get(w, "AXModal"),
+                texts=texts, buttons=buttons, progress=bars, sheets=len(sheets(it, w)))
+
+
 def tidy(folders):
     """Removes only LPM-<uuid> folders in ~/Music/Logic, and only regular files in them."""
     import os, re
@@ -280,6 +310,111 @@ def create_phase(it, check):
         set_view(it, "list")
 
 
+def attributes(it, e):
+    import objc
+    from Foundation import NSBundle
+    if "AXUIElementCopyAttributeNames" not in it.ax.f:
+        objc.loadBundleFunctions(NSBundle.bundleWithPath_(it.L.HISERVICES), it.ax.f, [("AXUIElementCopyAttributeNames", b"i@o^@")])
+    status, names = it.ax.f["AXUIElementCopyAttributeNames"](e, None)
+    skip = {"AXChildren", "AXChildrenInNavigationOrder", "AXParent", "AXTopLevelUIElement", "AXWindow", "AXVisibleChildren", "AXRows",
+            "AXVisibleRows", "AXColumns", "AXVisibleColumns", "AXContents", "AXFrame", "AXPosition", "AXSize", "AXActivationPoint"}
+    out = {}
+    for name in list(names or []):
+        if name in skip: continue
+        value = it.get(e, name)
+        if value is None or value == "": continue
+        out[name[2:]] = str(value)[:100]
+    return out
+
+
+def where_phase(it, check):
+    import os, uuid
+    made = None
+    try:
+        require(set_view(it, "list"), "no list view")
+        panel = open_panel(it); time.sleep(2)
+        try:
+            split = next(c for c in it.ax.children(panel) if it.get(c, "AXRole") == "AXSplitGroup")
+            def show(moment):
+                print("WHERE", moment, "window", attributes(it, panel), flush=True)
+                for g in it.ax.children(split):
+                    if it.get(g, "AXIdentifier") in ("where popup", "Search"):
+                        print("WHERE", moment, it.get(g, "AXIdentifier"), attributes(it, g), flush=True)
+                        for k, d in it.ax.walk(g, 2):
+                            if d: print("WHERE", moment, "  child", d, attributes(it, k), flush=True)
+                for k, d in it.ax.walk(split, 4):
+                    if it.get(k, "AXRole") in ("AXOutline", "AXScrollArea", "AXSplitGroup", "AXGroup", "AXBrowser") and d:
+                        print("WHERE", moment, "depth", d, attributes(it, k), flush=True)
+                outline = next((k for k, _ in it.ax.walk(split, 5) if it.get(k, "AXIdentifier") == "ListView"), None)
+                for row in (it.ax.children(outline) if outline is not None else [])[:3]:
+                    for k, d in it.ax.walk(row, 3):
+                        a = attributes(it, k)
+                        if any(x in a for x in ("URL", "Filename", "Document")): print("WHERE", moment, "row part", d, a, flush=True)
+            show("before")
+            button = next(g for g in it.ax.children(split) if it.get(g, "AXIdentifier") == "NewFolderButton")
+            it.ax.perform(button, "AXPress")
+            end = time.time() + 4
+            while time.time() < end and not sheets(it, panel): time.sleep(.05)
+            sheet, = sheets(it, panel)
+            field, = [e for e, _ in it.ax.walk(sheet, 4) if it.get(e, "AXRole") == "AXTextField"]
+            token = "LPM-" + str(uuid.uuid4()).upper()
+            it.ax.set(field, "AXValue", token); time.sleep(.3)
+            it.ax.perform(it.get(sheet, "AXDefaultButton"), "AXPress")
+            end = time.time() + 5
+            while time.time() < end and sheets(it, panel): time.sleep(.05)
+            time.sleep(1)
+            show("after")
+            guess = Path.home() / "Music/Logic" / token
+            made = guess if guess.is_dir() else None
+            print("WHERE made", token, "in ~/Music/Logic:", made is not None, flush=True)
+            check("where", True, "")
+        finally:
+            close_panel(it, panel)
+    finally:
+        if made is not None:
+            os.rmdir(made); print("removed", made, flush=True)
+
+
+def rows_phase(it, check):
+    require(set_view(it, "list"), "no list view")
+    for attempt in (1, 2):
+        panel = open_panel(it); t0 = time.monotonic(); seen = []
+        try:
+            split = next(c for c in it.ax.children(panel) if it.get(c, "AXRole") == "AXSplitGroup")
+            where = next(g for g in it.ax.children(split) if it.get(g, "AXIdentifier") == "where popup")
+            while time.monotonic() - t0 < 3:
+                outline = next((k for k, _ in it.ax.walk(split, 4) if it.get(k, "AXIdentifier") == "ListView"), None)
+                rows = [r for r in (it.ax.children(outline) if outline is not None else []) if it.get(r, "AXRole") == "AXRow"]
+                parents = set()
+                for r in rows[:5]:
+                    for k, _ in it.ax.walk(r, 2):
+                        url = it.get(k, "AXURL")
+                        if url is not None: parents.add(str(Path(str(url.filePathURL().path())).parent))
+                levels = sorted({it.get(r, "AXDisclosureLevel") for r in rows[:5]}, key=str)
+                row = (it.get(where, "AXValue"), outline is not None, len(rows), sorted(parents), levels)
+                if not seen or seen[-1][1:] != row: seen.append((round(time.monotonic() - t0, 2),) + row)
+                time.sleep(.1)
+            print("ROWS attempt", attempt, seen, flush=True)
+            # The server's reading step by step: rows of level 0, the first 20, the URLs of their text fields.
+            outline = next(k for k, _ in it.ax.walk(split, 4) if it.get(k, "AXIdentifier") == "ListView")
+            kids = it.ax.children(outline)
+            from collections import Counter
+            roles = Counter(it.get(k, "AXRole") for k in kids)
+            rows = [k for k in kids if it.get(k, "AXRole") == "AXRow"]
+            levels = Counter(repr(it.get(r, "AXDisclosureLevel")) for r in rows)
+            top = [r for r in rows if it.get(r, "AXDisclosureLevel") in (0, None)]
+            found = []
+            for r in top[:20]:
+                parts = [r] + [k for k, d in it.ax.walk(r, 2) if d]
+                urls = [it.get(k, "AXURL") for k in parts if it.get(k, "AXRole") == "AXTextField"]
+                found.append((it.get(r, "AXDisclosureLevel"), [str(u.filePathURL().path()) if u is not None and u.filePathURL() is not None else repr(u) for u in urls]))
+            print("SERVER-STEPS roles", dict(roles), "levels", dict(levels), "top", len(top), "first", found[:6],
+                  "parents", sorted({str(Path(p).parent) for _, ps in found for p in ps}), flush=True)
+        finally:
+            close_panel(it, panel)
+    check("rows", True, "")
+
+
 IDENTIFIERS = {"list": "ListView", "columns": "ColumnView"}
 # View Options > "View Items as": Icons, List, Columns, the same places in every language.
 MENU_PLACE = {"list": 4, "columns": 5}
@@ -311,26 +446,38 @@ def set_view(it, view):
             it.ax.perform(button, "AXPress"); time.sleep(.8)
             items = [e for e in descendants(it, button, 3) if it.get(e, "AXRole") == "AXMenuItem"]
             it.ax.perform(items[MENU_PLACE[view]], "AXPress"); time.sleep(1.5)
+        where = next((e for e in descendants(it, panel, 2) if it.get(e, "AXIdentifier") == "where popup"), None)
+        urls = [it.get(k, "AXURL") for k in descendants(it, panel, 8) if it.get(k, "AXRole") == "AXTextField"][:40]
+        parents = sorted({str(Path(str(u.filePathURL().path())).parent) for u in urls if u is not None and u.filePathURL() is not None})
+        print("PANEL", view, "where", it.get(where, "AXValue") if where is not None else None, "parents of shown files", parents, flush=True)
         return IDENTIFIERS[view] in ids()
     finally:
         close_panel(it, panel)
 
 
 def sound(path, scratch):
-    """Length, peak and format of an audio file, read after AudioToolbox converted it to 16-bit PCM."""
-    import array, wave
+    """Length, peak and format of an audio file, read after AudioToolbox converted it to 16-bit PCM WAVE. The
+    chunks are read here: afconvert writes WAVE_FORMAT_EXTENSIBLE, which Python's wave module refuses."""
+    import array, struct
     scratch.mkdir(exist_ok=True)
     wav = scratch / (path.stem + ".wav")
     subprocess.run(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", str(path), str(wav)], check=True, capture_output=True, timeout=60)
-    with wave.open(str(wav)) as f:
-        frames, rate, channels = f.getnframes(), f.getframerate(), f.getnchannels()
-        samples = array.array("h", f.readframes(frames))
+    data, at, rate, channels, pcm = wav.read_bytes(), 12, None, None, None
+    require(data[:4] == b"RIFF" and data[8:12] == b"WAVE", ("not WAVE", path))
+    while at + 8 <= len(data):
+        kind, size = data[at:at + 4], struct.unpack("<I", data[at + 4:at + 8])[0]
+        if kind == b"fmt ": channels, rate = struct.unpack("<HI", data[at + 10:at + 16])
+        if kind == b"data": pcm = data[at + 8:at + 8 + size]
+        at += 8 + size + (size & 1)
+    require(rate and channels and pcm is not None, ("unreadable WAVE", path))
+    samples = array.array("h", pcm[:len(pcm) // 2 * 2])
     peak = max(max(samples), -min(samples)) / 32768 if samples else 0
-    return dict(name=path.name, seconds=round(frames / rate, 4), rate=rate, channels=channels, peak=round(peak, 4))
+    return dict(name=path.name, seconds=round(len(samples) / channels / rate, 4), rate=rate, channels=channels, peak=round(peak, 4))
 
 
 def full_phase(it, check):
     import hashlib, json, plistlib
+    tidy(TIDY)
     reply, _ = it.call("tracks.record_sequence", {"bar": 1, "notes": "60,0,400;64,500,400;67,1000,400"})
     require(reply.get("verified") is True, ("record_sequence", reply))
     it.osa("save front document"); time.sleep(1.5)
@@ -351,7 +498,7 @@ def full_phase(it, check):
     print("populated", populated, "tempo", tempo, "beats", beats, "span", span, flush=True)
     try:
         for view in VIEWS:
-            with independent(it, *[f"{view}-{w}" for w in ("view", "answer", "files", "closed", "unchanged")]):
+            with independent(it, *[f"{view}-{w}" for w in ("view", "answer", "files", "equal", "closed", "unchanged")]):
                 check(f"{view}-view", set_view(it, view), f"the browser does not show {view}")
                 out = it.copy.parent / f"stems-{view}"; out.mkdir()
                 p = dict(projects=[str(it.copy)], artifacts=["stem"], collision_policy="fail_if_exists", output_root=str(out))
@@ -361,9 +508,20 @@ def full_phase(it, check):
                 before, tracks, saved, opened = regions(), it.read_tracks(), digest(), windows(it)
                 t = time.monotonic(); done, _ = it.call("project.export_run", dict(p, confirmed=True)); seconds = time.monotonic() - t
                 left = [w for w in windows(it) if w not in opened]
-                names = [(it.get(w, "AXTitle"), [it.get(e, "AXTitle") for k in sheets(it, w) for e, _ in it.ax.walk(k, 4)
-                          if it.get(e, "AXRole") == "AXButton"]) for w in left]
+                names = [describe_window(it, w) for w in left]
+                print(view, "LEFT after export_run", names, flush=True)
+                # What Logic still does after the answer: its windows and the export's folder, until both stand still.
+                folders = token_folders(done)
+                timeline, still, t_end = [], 0, time.monotonic() + 150
+                while time.monotonic() < t_end and still < 4:
+                    row = ([describe_window(it, w) for w in windows(it) if w not in opened], {f: token_folder_listing(f) for f in folders})
+                    still = still + 1 if timeline and timeline[-1][1:] == row else 0
+                    if not timeline or timeline[-1][1:] != row: timeline.append((round(time.monotonic() - t, 1),) + row)
+                    time.sleep(1)
+                for entry in timeline: print(view, "AFTER", entry, flush=True)
+                left = [w for w in windows(it) if w not in opened]
                 for w in left:   # a red server leaves its panel: the probe closes it, sheet first, so that the next view runs
+                    if it.get(w, "AXIdentifier") != "open-panel": continue
                     for k in sheets(it, w):
                         c = it.get(k, "AXCancelButton")
                         if c is not None: it.ax.perform(c, "AXPress")
@@ -371,13 +529,6 @@ def full_phase(it, check):
                         while time.time() < end and sheets(it, w): time.sleep(.1)
                     close_panel(it, w)
                 artifacts = [a for project in done.get("projects", []) for a in project.get("artifacts", [])]
-                import re
-                folders = sorted(set(re.findall(r"(/Users/[^,\"]*?/LPM-[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12})/",
-                                                json.dumps(done, ensure_ascii=False))))
-                last = 0
-                for waited in (0, 2, 5, 8) if folders else ():
-                    time.sleep(waited - last); last = waited
-                    print(view, "TOKEN FOLDER after", waited, "s", {f: token_folder_listing(f) for f in folders}, flush=True)
                 files = sorted(f for f in out.rglob("*") if f.is_file() and not f.name.startswith("."))
                 heard = [sound(f, it.out / f"check-{view}") for f in files if f.suffix.lower() in AUDIO]
                 print(view, "export_run", round(seconds, 1), "s", [str(f.relative_to(out)) for f in files], heard,
@@ -387,11 +538,12 @@ def full_phase(it, check):
                       and done.get("status") != "failed", json.dumps(done, ensure_ascii=False)[:600])
                 lengths = [h["seconds"] for h in heard]
                 check(f"{view}-files", len(files) == 2 and len(heard) == 2 and all(h["peak"] >= .01 for h in heard)
-                      and max(lengths) - min(lengths) <= .02 and all(span <= x <= span + 4 for x in lengths),
+                      and all(span <= x <= span + 4 for x in lengths),
                       (heard, [str(f) for f in files], "expected", span, "to", span + 4, "outputs", outputs))
-                check(f"{view}-closed", not left and len(windows(it)) == len(opened), ("left open", names))
+                check(f"{view}-closed", not names and len(windows(it)) == len(opened), ("left open at the answer", names))
                 check(f"{view}-unchanged", regions() == before and it.read_tracks() == tracks and digest() == saved,
                       "the project changed")
+                check(f"{view}-equal", len(lengths) == 2 and max(lengths) - min(lengths) <= .02, ("lengths", lengths))
     finally:
         restored = set_view(it, "list")
     check("restored", restored, "the browser was not put back to list view")
@@ -403,9 +555,13 @@ if __name__ == "__main__":
     if PHASE == "fast":
         import os; os.environ["LOG_LEVEL"] = "debug"
         raise SystemExit(run(["fast", "server"], fast_phase, timeout=420, surface=False))
+    if PHASE == "rows":
+        raise SystemExit(run(["rows"], rows_phase, timeout=240, surface=False))
+    if PHASE == "where":
+        raise SystemExit(run(["where"], where_phase, timeout=300, surface=False))
     if PHASE == "create":
         raise SystemExit(run([f"{v}-create" for v in VIEWS], create_phase, timeout=420, surface=False))
     if PHASE == "all":
-        points = [f"{v}-{w}" for v in VIEWS for w in ("view", "answer", "files", "closed", "unchanged")] + ["restored"]
+        points = [f"{v}-{w}" for v in VIEWS for w in ("view", "answer", "files", "equal", "closed", "unchanged")] + ["restored"]
         raise SystemExit(run(points, full_phase, timeout=200 + 240 * len(VIEWS), surface=False))
     raise SystemExit(f"unknown phase {PHASE}")

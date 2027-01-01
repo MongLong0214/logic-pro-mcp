@@ -53,6 +53,12 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     /// AXPress on New Folder, and on the sheet's Create, answers kAXErrorActionUnsupported while it does what it
     /// should: measured for New Folder in the panel's first second (13.0.1, 2027-01-01).
     var newFolderAnswersError = false, createAnswersError = false
+    /// The stem export also writes Logic-Temp-….tmp into the folder and removes it when it is done (13.0.1).
+    var workingFile = false
+    private var working: String?
+    /// The stem panel shows its files as a list: it goes into a new folder and selects nothing, and only the names
+    /// of its rows carry their URL (13.0.1).
+    var listView = false
     /// A sheet of the user's on the export panel, with its own Cancel.
     var userSheet = false
     private(set) var userSheetPresses = 0
@@ -95,6 +101,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
                 }
             }
             handles.removeAll()
+            if let working { unlink(working) }
+            working = nil
             if rememberedFolder.hasSuffix(token) {
                 rememberedFolder = (rememberedFolder as NSString).deletingLastPathComponent
             }
@@ -128,7 +136,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         static let type = 210, depth = 211, rate = 212, normalize = 213, perTrack = 214, labels = 220
         static let start = 230, end = 231, sliderStart = 232, sliderEnd = 233, text = 234, ok = 235, cancel = 236
         static let split = 300, name = 301, confirm = 302, cancelPanel = 303, browser = 304, list = 305
-        static let userSheetCancel = 317
+        static let userSheetCancel = 317, wherePopup = 318, rowFields = 1000
         static let newFolder = 316, sheet = 310, path = 311, replacement = 312, cancelSheet = 313, editor = 314, go = 315, progress = 320, items = 400, menus = 600, choices = 2000
     }
 
@@ -181,9 +189,10 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.start: return [ID.sliderStart]
         case ID.end: return [ID.sliderEnd]
         case ID.split:
-            return [ID.browser, ID.confirm, ID.cancelPanel] + (open == .savePanel ? [ID.name] : [ID.perTrack, ID.newFolder])
+            return [ID.browser, ID.confirm, ID.cancelPanel] + (open == .savePanel ? [ID.name] : [ID.perTrack, ID.newFolder, ID.wherePopup])
         case ID.browser: return [ID.list]
         case ID.list: return listed.indices.map { ID.items + $0 }
+        case ID.items..<ID.menus where listView: return [ID.rowFields + id - ID.items]
         case ID.sheet: return [ID.path, ID.go, ID.cancelSheet]
         case ID.replacement: return [ID.userSheetCancel]
         case openMenu.map({ ID.menus + $0 }): return offered.indices.map { ID.choices + $0 }
@@ -216,7 +225,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXCancelButtonAttribute as String where id == ID.sheet: return e(ID.cancelSheet)
         case kAXCancelButtonAttribute as String where id == ID.replacement: return e(ID.userSheetCancel)
         case kAXDefaultButtonAttribute as String where id == ID.sheet: return e(ID.go)
-        case kAXSelectedChildrenAttribute as String where id == ID.list: return [e(ID.items)] as NSArray
+        case kAXSelectedChildrenAttribute as String where id == ID.list: return (listView ? [] : [e(ID.items)]) as NSArray
+        case kAXDisclosureLevelAttribute as String where listView && id >= ID.items && id < ID.menus: return 0
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)
         case kAXEditedAttribute as String: return unsaved
         case kAXEnabledAttribute as String where id == ID.openItem: return open == .none
@@ -234,7 +244,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXIdentifierAttribute as String:
             return [ID.openItem: "openDocument:", ID.name: "saveAsNameTextField", ID.confirm: "OKButton", ID.cancelPanel: "CancelButton", ID.path: "PathTextField", ID.editor: "PathTextField", ID.newFolder: "NewFolderButton", ID.sheet: "NewFolder", ID.replacement: "GoToWindow",
                     ID.userName: "saveAsNameTextField", ID.userConfirm: "OKButton", ID.userCancel: "CancelButton",
-                    ID.userPanel: userPanel?.identifier ?? "", ID.panel: open == .savePanel ? "save-panel" : "open-panel"][id]
+                    ID.userPanel: userPanel?.identifier ?? "", ID.panel: open == .savePanel ? "save-panel" : "open-panel",
+                    ID.wherePopup: "where popup", ID.list: listView ? "ListView" : ""][id]
         case kAXRoleAttribute as String: return role(id)
         case kAXTitleAttribute as String:
             if id >= ID.choices { return offered.indices.contains(id - ID.choices) ? offered[id - ID.choices] : nil }
@@ -253,6 +264,10 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXPositionAttribute as String:
             return [ID.normalize: axPoint(100, 50), ID.normalize + 10: axPoint(20, 52), ID.text: axPoint(20, 90)][id]
         case kAXSizeAttribute as String: return axSize(60, 16)
+        case kAXURLAttribute as String where id >= ID.rowFields && id < ID.choices:
+            let files = listed
+            return files.indices.contains(id - ID.rowFields) ? NSURL(fileURLWithPath: files[id - ID.rowFields]) : nil
+        case kAXURLAttribute as String where listView && id >= ID.items && id < ID.menus: return nil
         case kAXURLAttribute as String where id == ID.items: return NSURL(fileURLWithPath: rememberedFolder)
         case kAXURLAttribute as String where id >= ID.items && id < ID.menus:
             let files = listed
@@ -263,7 +278,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             return [ID.type: fileType, ID.depth: depth, ID.rate: rate, ID.normalize: "끔", ID.perTrack: "트랙당 하나의 파일",
                     ID.type + 10: "파일 유형:", ID.depth + 10: "비트 심도:", ID.rate + 10: "샘플률:", ID.normalize + 10: "노멀라이즈:",
                     ID.text: "582KB의 여유 디스크 공간 필요(재생 시간 0:0\(seconds))", ID.name: name, ID.path: sheet as Any, ID.editor: sheet as Any,
-                    ID.pcm: 1, ID.mp3: mp3 ? 1 : 0, ID.add: addToProject ? 1 : 0][id]
+                    ID.pcm: 1, ID.mp3: mp3 ? 1 : 0, ID.add: addToProject ? 1 : 0,
+                    ID.wherePopup: (rememberedFolder as NSString).lastPathComponent][id]
         default: return nil
         }
     }
@@ -277,16 +293,17 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.table: return kAXScrollAreaRole
         case ID.group, ID.start, ID.end: return kAXGroupRole
         case ID.pcm, ID.mp3, ID.redrawnMP3, ID.add: return kAXCheckBoxRole
-        case ID.type, ID.depth, ID.rate, ID.normalize, ID.perTrack: return kAXPopUpButtonRole
+        case ID.type, ID.depth, ID.rate, ID.normalize, ID.perTrack, ID.wherePopup: return kAXPopUpButtonRole
         case ID.sliderStart, ID.sliderEnd: return kAXSliderRole
         case ID.newFolder, ID.userSheetCancel, ID.go, ID.ok, ID.cancel, ID.cancelSheet, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
         case ID.split, ID.browser, ID.userSplit: return kAXSplitGroupRole
-        case ID.list: return kAXListRole
+        case ID.list: return listView ? kAXOutlineRole : kAXListRole
         case ID.sheet, ID.replacement: return kAXSheetRole
         case ID.name, ID.path, ID.editor, ID.userName: return kAXTextFieldRole
         case ID.progress: return kAXProgressIndicatorRole
         case ID.dialog, ID.panel, ID.userPanel, ID.plugIn, ID.window..<ID.close: return kAXWindowRole
-        case ID.items..<ID.menus: return kAXTextFieldRole
+        case ID.items..<ID.menus: return listView ? kAXRowRole : kAXTextFieldRole
+        case ID.rowFields..<ID.choices: return kAXTextFieldRole
         case openMenu.map({ ID.menus + $0 }): return kAXMenuRole
         default: return id >= ID.menus ? kAXMenuItemRole : kAXStaticTextRole
         }
@@ -365,7 +382,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
                 ? [rememberedFolder + "/" + name + "." + ["WAVE": "wav", "AIFF": "aif", "CAF": "caf"][fileType]!]
                 : stems.map { rememberedFolder + "/" + $0 + ".wav" }
             if !renderWritesNothing {
-                handles = pendingFiles.compactMap { path in
+                working = workingFile && open == .stemPanel ? rememberedFolder + "/Logic-Temp-131A77FE98.tmp" : nil
+                handles = (pendingFiles + [working].compactMap { $0 }).compactMap { path in
                     guard FileManager.default.createFile(atPath: path, contents: Data([0])) else { return nil }
                     return FileHandle(forWritingAtPath: path)
                 }

@@ -733,6 +733,40 @@ struct ExportByPanelTests {
         #expect(place.files(folder) == ["Bass.wav", "Same.wav"])
     }
 
+    @Test("Logic's working file beside the stems, removed when it is done, is no result: the stems are delivered")
+    func stemsBesideARemovedWorkingFile() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.workingFile = true
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(outcome.files == [place.out + "/Same stems/Bass.wav", place.out + "/Same stems/Same.wav"])
+    }
+
+    @Test("a panel that shows its files as a list goes into the new folder and selects nothing: the stems are exported")
+    func stemsFromAListView() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.listView = true
+        try Data([1]).write(to: URL(fileURLWithPath: place.foreign + "/Earlier.aif"))
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(outcome.files == [place.out + "/Same stems/Bass.wav", place.out + "/Same stems/Same.wav"])
+    }
+
+    @Test("a list of an empty folder leaves no way to find the new folder: refused and named, with nothing left open")
+    func stemsFromAListOfAnEmptyFolder() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.listView = true
+        let answer = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(answer.stage == "new_folder_unverified")
+        #expect(!model.panelIsOpen())
+        #expect(model.presses == 0)
+        let hint = answer.hint ?? ""
+        #expect(hint.contains("shows its files as a list"))
+    }
+
     @Test("stems of a project that was saved since are not taken")
     func stemsOfASavedProject() throws {
         let place = try Place(), model = place.logic()
