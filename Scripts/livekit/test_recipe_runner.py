@@ -1521,6 +1521,16 @@ class Recipes(unittest.TestCase):
         with self.assertRaises(ValueError):
             it.read_instrument_patch()
 
+    def test_the_customization_dialog_is_read_with_its_own_titles(self):
+        it = R.Live.__new__(R.Live)
+        localizable = {"Autopunch": "Punch automático", "Cycle": "Repetição"}
+        dialog = {"100296.title": "Punch Automático"}
+        it.ui_strings = Mock(side_effect=lambda table="Localizable": dialog if table == "TransportCustomization" else localizable)
+        self.assertEqual(it.customization_title("Autopunch", localizable), "Punch Automático")
+        self.assertEqual(it.customization_title("Cycle", localizable), "Repetição")
+        dialog.clear()   # English: only the nib, titled like Localizable
+        self.assertEqual(it.customization_title("Autopunch", {"Autopunch": "Autopunch"}), "Autopunch")
+
     def test_side_chain_uses_checked_menu_leaf_even_when_button_text_is_stale(self):
         live = R.Live.__new__(R.Live)
         live.ax, live.L = Mock(), L
