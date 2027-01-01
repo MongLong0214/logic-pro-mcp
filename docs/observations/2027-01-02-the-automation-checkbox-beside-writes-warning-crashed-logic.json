@@ -1,7 +1,7 @@
 {
   "id": "2027-01-02-the-automation-checkbox-beside-writes-warning-crashed-logic",
   "date": "2027-01-02",
-  "schema": 2,
+  "schema": 3,
   "subject": "What the strip's automation checkbox does through Accessibility, and how it ended Logic",
   "question": "May a program press the automation checkbox of a Mixer strip?",
   "verdict": "wall",
@@ -28,6 +28,17 @@
     "Scripts/livekit/probe_automation_hidden.py"
   ],
   "evidence": [],
+  "canon": [
+    {
+      "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Write#value",
+      "value": "Write",
+      "used_for": "The automation mode whose warning was open when Logic ended.",
+      "binding": {
+        "kind": "record",
+        "field": "method"
+      }
+    }
+  ],
   "method": "A probe chose Write in the automation menu, which opens Logic's own warning, and then pressed the strip's checkbox while that warning was open. Logic's crash report of 03:11:44 was read frame by frame. The other readings are the checkbox's value, the group's text and the menu's marks before and after each press.",
   "observations": [
     {
