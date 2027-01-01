@@ -753,7 +753,7 @@ actor OSCChannel: Channel {
 
     /// Selects the track, proves the insert, focuses the plug-in and finds the parameter's slot.
     private func locate(_ operation: String, _ target: ParameterTarget, expectedTrackName: String?)
-        async -> (selected: (name: String, number: Int), surfaceName: String, location: PluginParamIndexMap.Location)? {
+        async -> (selected: (name: String, number: Int), surfaceName: String, plugin: OSCPluginTarget, location: PluginParamIndexMap.Location)? {
         locateFailure = nil
         guard let selected = await selectTrack(index: target.track, expectedName: expectedTrackName) else {
             locateFailure = ("track_selection", selectionRefusal ?? "the selected track could not be proved to be track \(target.track)", [:])
@@ -763,17 +763,17 @@ actor OSCChannel: Channel {
             locateFailure = ("insert_identity", "insert \(target.insert) is not the only \(target.plugin.identity) on '\(selected.name)'", [:])
             return nil
         }
-        guard await focusPlugin(target.plugin, insert: target.insert) else {
+        guard let plugin = await focusPlugin(target.plugin, insert: target.insert) else {
             locateFailure = ("plugin_focus", "the surface's plug-in focus could not be moved to insert \(target.insert)",
                              ["surface_plugin_name": await latestText("/3/pluginname") ?? NSNull()])
             return nil
         }
-        guard let location = await findParameterSlot(names: target.names, pluginName: surfaceName) else {
+        guard let location = await findParameterSlot(names: target.names, pluginName: plugin.fullName(shown: surfaceName)) else {
             locateFailure = ("parameter_slot", slotSearchSummary(target.names),
                              ["osc_parameter_pages": slotSearch, "osc_slot_search_stop": slotSearchStop ?? NSNull()])
             return nil
         }
-        return (selected, surfaceName, location)
+        return (selected, surfaceName, plugin, location)
     }
 
     /// The step `locate` stopped at: its name, a hint naming it, and what it observed.
@@ -824,17 +824,17 @@ actor OSCChannel: Channel {
         guard let surfaceName = await insertName(target.plugin, at: target.insert) else {
             return refuse(operation, "insert \(target.insert) is not the only \(target.plugin.identity) on '\(selected.name)'")
         }
-        guard await focusPlugin(target.plugin, insert: target.insert) else {
+        guard let plugin = await focusPlugin(target.plugin, insert: target.insert) else {
             return refuse(operation, "the surface's plug-in focus could not be moved to insert \(target.insert)")
         }
-        guard let location = await findParameterSlot(names: target.names, pluginName: surfaceName) else {
+        guard let location = await findParameterSlot(names: target.names, pluginName: plugin.fullName(shown: surfaceName)) else {
             locateFailure = ("parameter_slot", slotSearchSummary(target.names),
                              ["osc_parameter_pages": slotSearch, "osc_slot_search_stop": slotSearchStop ?? NSNull()])
             return locateRefusal(operation)
         }
         let identity: [String: Any] = [
             "track_index": target.track, "track_name": selected.name, "insert_index": target.insert,
-            "insert": target.insert, "plugin_id": target.plugin.identity, "plugin_name": Self.unbypassedName(surfaceName),
+            "insert": target.insert, "plugin_id": plugin.identity, "plugin_name": plugin.fullName(shown: surfaceName),
             "insert_bypassed": surfaceName.hasPrefix("*"), "param": target.param,
             "surface_parameter_page": location.page, "surface_parameter_slot": location.slot,
         ]
@@ -843,7 +843,7 @@ actor OSCChannel: Channel {
         case .measured(let entry):
             guard let wanted else { return refuse(operation, "the value could not be placed") }
             return await writeMeasured(operation, entry, wanted, location, name: await latestText("/3/parname\(location.slot)") ?? entry.surfaceName,
-                                       plugin: .init(selected: selected, surfaceName: surfaceName, target: target.plugin, track: target.track, insert: target.insert, projectPath: params["project_expected_path"]),
+                                       plugin: .init(selected: selected, surfaceName: surfaceName, slotTarget: target.plugin, target: plugin, track: target.track, insert: target.insert, projectPath: params["project_expected_path"]),
                                        requested: params["value"] ?? "", identity: identity)
         case .display(let spec):
             return await drive(operation: operation, control: control, display: display,
@@ -988,7 +988,7 @@ actor OSCChannel: Channel {
         }
         let identity: [String: Any] = [
             "track_index": target.track, "track_name": found.selected.name, "insert_index": target.insert,
-            "insert": target.insert, "plugin_id": target.plugin.identity, "plugin_name": Self.unbypassedName(found.surfaceName),
+            "insert": target.insert, "plugin_id": found.plugin.identity, "plugin_name": found.plugin.fullName(shown: found.surfaceName),
             "insert_bypassed": found.surfaceName.hasPrefix("*"),
             "surface_parameter_page": found.location.page, "surface_parameter_slot": slot,
         ]
@@ -1107,10 +1107,10 @@ actor OSCChannel: Channel {
         guard let surfaceName = await insertName(base.plugin, at: base.insert) else {
             return refuse(operation, "insert \(base.insert) is not the only \(base.plugin.identity) on '\(selected.name)'")
         }
-        guard await focusPlugin(base.plugin, insert: base.insert) else {
+        guard let plugin = await focusPlugin(base.plugin, insert: base.insert) else {
             return refuse(operation, "the surface's plug-in focus could not be moved to insert \(base.insert)")
         }
-        guard let walk = await walkAllPages(pluginName: surfaceName) else {
+        guard let walk = await walkAllPages(pluginName: plugin.fullName(shown: surfaceName)) else {
             return refuse(operation, "the plug-in's parameter pages could not be read in full")
         }
         var entries: [[String: Any]] = []
@@ -1176,7 +1176,7 @@ actor OSCChannel: Channel {
             "verify_source": "osc_echo", "index_map_pages": walk.map.pageCount,
             "index_map_parameters": walk.map.parameterNames,
             "target_identity": ["track_index": base.track, "track_name": selected.name, "insert": base.insert,
-                                "plugin_id": base.plugin.identity, "plugin_name": Self.unbypassedName(surfaceName)],
+                                "plugin_id": plugin.identity, "plugin_name": plugin.fullName(shown: surfaceName)],
             "entries": entries,
         ]
         return .success(complete ? HonestContract.encodeV2StateA(extras: extras)
@@ -1308,27 +1308,39 @@ actor OSCChannel: Channel {
     /// name Logic reports after the move. Logic 13's TouchOSC plug-in ignores `/2/slot±` (LB-39);
     /// page 3 selects the edited insert with the `mInsertEdit` grid, column 1, row 13-N for insert
     /// N in 1…12 — the same reversed rows as `insertbypass`.
-    func focusPlugin(_ target: OSCPluginTarget, insert: Int) async -> Bool {
+    /// Returns what the plug-in is from here on: `target`, or for a name cut in the slot the full one.
+    func focusPlugin(_ target: OSCPluginTarget, insert: Int) async -> OSCPluginTarget? {
         await showPage(3)
         focusedInsert = insert
-        if let name = await latestText("/3/pluginname"), target.matches(surfaceName: name),
+        if let name = await latestText("/3/pluginname"), let plugin = await identified(target, insert: insert, as: name),
            await isFresh("/3/pluginname", since: trackMark) {
             focusMark = trackMark
-            return true
+            return plugin
         }
         let before = await link.sequence()
         if let mark = await press(Self.insertEditAddress(insert), onPage: 3, waitingFor: "/3/pluginname", readOnPage: 3) {
             focusMark = mark
             focusPressed = true
             focusPressedAt = await link.milliseconds()
-            guard let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark) else { return false }
-            return target.matches(surfaceName: name)
+            guard let name = await latestText("/3/pluginname"), await isFresh("/3/pluginname", since: mark) else { return nil }
+            return await identified(target, insert: insert, as: name)
         }
         // Logic de-duplicates: re-selecting the insert already in focus resends no name, so the
         // name it last sent is still the focused one.
         focusMark = before
-        guard let name = await latestText("/3/pluginname") else { return false }
-        return target.matches(surfaceName: name)
+        guard let name = await latestText("/3/pluginname") else { return nil }
+        return await identified(target, insert: insert, as: name)
+    }
+
+    /// A cut name proves less than a whole one, so there Logic must also mark this insert's cell as the edited one.
+    private func identified(_ target: OSCPluginTarget, insert: Int, as focusedName: String) async -> OSCPluginTarget? {
+        if target.matches(surfaceName: focusedName) { return target }
+        guard await latestNumber(Self.insertEditAddress(insert)) == 1 else { return nil }
+        var others: [String] = []
+        for slot in 0..<Self.insertSlotCount where slot != insert {
+            if let name = await latestText("/3/insertname\(slot + 1)") { others.append(name) }
+        }
+        return target.completed(by: focusedName, others: others)
     }
 
     /// The page-3 grid cell that makes insert `slot` (0-based) the edited plug-in.

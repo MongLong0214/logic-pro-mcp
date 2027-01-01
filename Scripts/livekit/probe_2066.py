@@ -78,6 +78,12 @@ def evidence(lines, start, plugin, rows, pages, proof):
             ("trace rows", len(observed), "reported", len(rows)))
 
 
+def deep(rows):
+    """A parameter behind number 128 to change. Guitar Rig keeps unused places ("P129"); they take no value."""
+    return next((r for r in rows if r["position"] > 128 and r.get("control") is not None
+                 and not re.fullmatch(r"P\d+", r["param"])), None)
+
+
 def controls(it, table):
     owned(it)
     result = []
@@ -98,7 +104,7 @@ def controls(it, table):
     return result
 
 
-def change_and_restore(it, table, ref, row):
+def change_and_restore(it, table, ref, row, rows):
     before = controls(it, table)
     key = "probe-2066-deep"
     change = dict(param=row["param"], position=row["position"], expected_before=row["control"],
@@ -108,6 +114,11 @@ def change_and_restore(it, table, ref, row):
                 idempotency_key=key, changes=[change]))
         time.sleep(.4)
         after = controls(it, table)
+        reply, _ = it.call("plugins.get_parameters_verified", dict(target_ref=ref, compare_to=rows))
+        seen = reply.get("comparison") or {}
+        require([c["position"] for c in seen.get("changed", [])] == [row["position"]] and seen.get("same") == len(rows) - 1
+                and not any(seen.get(k) for k in ("missing", "extra", "unknown")), ("comparison", seen))
+        print("compared", len(rows), "changed", seen["changed"])
     finally:
         owned(it)
         it.call("plugins.undo_parameters_verified", dict(target_ref=ref, idempotency_key=key))
@@ -152,26 +163,34 @@ def main():
                 it.call("system.refresh_cache")
                 inventory = call(it, "plugins.get_inventory", track=0)
                 ref, = [r["plugin_insert_ref"] for r in inventory["plugins"]
-                        if r.get("occupied") and shortens(r.get("name"), slot) and r.get("read_status") == "ok"]
+                        if r.get("occupied") and shortens(r.get("name"), plugin) and r.get("read_status") == "ok"]
                 start = len(trace(it))
                 then = time.monotonic()
                 reply, _ = it.call("plugins.get_parameters_verified", dict(target_ref=ref))
                 seconds = time.monotonic() - then
                 rows, pages, proof = reply.get("parameters", []), reply.get("pages_read"), reply.get("end_proof")
                 print(f"{plugin} rows={len(rows)} pages={pages} seconds={seconds:.2f} end={proof or reply.get('unread_reason')}")
-                evidence(trace(it), start, slot, rows, pages, proof)
+                evidence(trace(it), start, plugin, rows, pages, proof)
                 if not attempted and len(rows) > 128:
                     attempted = True
                     points.append("deep change and undo")
                     with independent(it, points[-1]):
-                        row = next(r for r in rows if r["position"] > 128 and r.get("control") is not None)
-                        change_and_restore(it, table, ref, row)
+                        row = deep(rows)
+                        require(row, "no parameter in use behind number 128")
+                        change_and_restore(it, table, ref, row, rows)
                         check(points[-1], True, "")
                 require(reply.get("complete"), reply.get("unread_reason"))
 
             with independent(it, point):
                 if plugin in units:
-                    audio_unit(it, set(), {}, maker=units[plugin], plugin=plugin, inspect=inspect, remove=remove_candidate)
+                    # The Mixer cuts one name at different lengths from reading to reading, so each is held against the whole name.
+                    try:
+                        audio_unit(it, set(), {}, maker=units[plugin], plugin=plugin, inspect=inspect,
+                                   remove=lambda it, _: remove_candidate(it, plugin))
+                    finally:
+                        if any(p.get("occupied") and shortens(p.get("name"), plugin)
+                               for p in call(it, "plugins.get_inventory", track=0)["plugins"]):
+                            remove_candidate(it, plugin)
                 else:
                     with editor(it, plugin) as window:
                         def table():

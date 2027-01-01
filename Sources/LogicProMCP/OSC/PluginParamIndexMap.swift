@@ -126,6 +126,9 @@ struct OSCPluginTarget: Equatable, Sendable {
     /// The identity reported in responses: the catalog id, or the surface name.
     var identity: String { pluginID ?? name }
 
+    /// The plug-in's name for a slot that shows `shown`, which may be a cut of it.
+    func fullName(shown: String) -> String { matches(surfaceName: shown) ? OSCChannel.unbypassedName(shown) : name }
+
     func matches(surfaceName: String) -> Bool {
         let shown = OSCChannel.unbypassedName(surfaceName.trimmingCharacters(in: .whitespaces))
         guard !shown.isEmpty else { return false }
@@ -133,6 +136,18 @@ struct OSCPluginTarget: Equatable, Sendable {
         // A non-catalog name must not be a catalog plug-in's name either.
         return VerifiedPluginCatalog.pluginID(forObservedName: shown) == nil
             && PluginParamIndexMap.normalized(shown) == PluginParamIndexMap.normalized(name)
+    }
+
+    /// Logic cuts a long name in the insert slots ("Guitar Rig") and writes it in full for the focused plug-in
+    /// ("Guitar Rig 7 FX (m/s)"). The full name, when this one is a cut of it and neither is in the catalog.
+    /// `others`: the names of the strip's other inserts, none of which may stand for the same plug-in.
+    func completed(by focusedName: String, others: [String]) -> OSCPluginTarget? {
+        let full = OSCChannel.unbypassedName(focusedName.trimmingCharacters(in: .whitespaces))
+        guard pluginID == nil, name.count >= 10, full.count > name.count, full.hasPrefix(name),
+              let target = OSCPluginTarget(requested: full), target.pluginID == nil,
+              !others.map(OSCChannel.unbypassedName).contains(where: { $0.hasPrefix(name) || full.hasPrefix($0) })
+        else { return nil }
+        return target
     }
 }
 

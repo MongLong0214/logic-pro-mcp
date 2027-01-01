@@ -1117,6 +1117,30 @@ def stops(it, results):
             results[point] = diagnostic(exc)
 
 
+# One name per group in Japanese, Korean, Simplified and Traditional Chinese.
+WORDS = dict(vocals=("ボーカル", "보컬", "人声", "人聲"), drums=("ドラム", "드럼", "军鼓", "軍鼓"),
+             bass=("ベース", "베이스", "贝斯", "貝斯"), guitars=("ギター", "통기타", "吉他", "木吉他"),
+             keys=("ピアノ", "피아노", "钢琴", "鋼琴"), orchestral=("バイオリン", "바이올린", "弦乐", "弦樂"),
+             synths=("シンセ", "신스", "合成器", "音墊"), fx=("効果音", "효과음", "音效", "特效"))
+
+
+def words(it, results):
+    """Each name in the open project decides its group, and the answer says so."""
+    expected = {f"{name} {i+1}": group for group, names in WORDS.items() for i, name in enumerate(names)}
+    anchor = next(r["channel"] for r in saved_rows(data(it.seed)) if r["channel"].startswith("Audio "))
+    source = edit(it, it.seed, "Words", [dict(field="track_create", value="audio", after=anchor, name=name)
+                                         for name in expected])
+    with project(it, source, "words"):
+        require(expected.keys() <= set(it.read_tracks()), "Logic does not show the names")
+        plan, refused = it.call("project.organize_plan", dict(capture_current=True))
+        require(not refused, plan.get("error"))
+        said = {r["name"]: (r["group"], [(e["signal"], e["value"], e["group"]) for e in r["evidence"]]) for r in plan["tracks"]}
+    wrong = {n: said.get(n) for n, g in expected.items() if said.get(n) != (g, [("name_keyword", n, g)])}
+    print(f"{len(expected) - len(wrong)} of {len(expected)} names in their group, tracks read {len(said)}")
+    require(not wrong, wrong)
+    results["words"] = True
+
+
 def main(size):
     if "--stops" in sys.argv:
         sys.argv.remove("--stops")
@@ -1130,6 +1154,9 @@ def main(size):
             sys.argv.pop(index)
         return run(["10-stacks", "14-preserved", "15-groups"], lambda it, results: chain(it, results, mixed),
                    timeout_seconds=580)
+    if "--words" in sys.argv:
+        sys.argv.remove("--words")
+        return run(["words"], words)
     if "--instruments" in sys.argv:
         index = sys.argv.index("--instruments")
         fixture = Path(sys.argv.pop(index + 1)).resolve()

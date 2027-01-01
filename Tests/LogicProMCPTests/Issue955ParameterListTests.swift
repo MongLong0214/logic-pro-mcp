@@ -107,6 +107,15 @@ private actor PluginPagesSurface: OSCSurfaceLink {
     func fallSilent(after writes: Int) { silentAfter = writes }
     func forgetWrites() { writes = []; controls = [] }
 
+    /// Logic cuts a long name in the slot and writes it in full for the focused plug-in.
+    private var fullName: String?
+    private var otherInserts: [Int: String] = [:]
+    private var markedSlot: Int?
+    func showFocused(_ name: String, others: [Int: String] = [:], marked: Int? = nil) {
+        fullName = name; otherInserts = others; markedSlot = marked
+        push()
+    }
+
     private var firstOnPage: Int { max(0, min((page - 1) * 16, parameters.count - 16)) }
     private var pageCount: Int { max(1, (parameters.count + 15) / 16) }
     private func visible(_ index: Int) -> Bool { !parameters[index].hiddenInTypes.contains(steps[selected][0]) }
@@ -122,8 +131,9 @@ private actor PluginPagesSurface: OSCSurfaceLink {
         guard shown == 3 else { return }
         emit("/3/trackname", .string(tracks[selected]))
         emit("/3/track#", .string(String(selected + 1)))
-        for slot in 1...reportedSlots { emit("/3/insertname\(slot)", .string(slot == 1 ? insert : "")) }
-        emit("/3/pluginname", .string(focused == 0 ? insert + " (s/s)" : ""))
+        for slot in 1...reportedSlots { emit("/3/insertname\(slot)", .string(slot == 1 ? insert : otherInserts[slot] ?? "")) }
+        emit("/3/pluginname", .string(focused == 0 ? fullName ?? insert + " (s/s)" : ""))
+        for slot in 0..<12 { emit("/3/mInsertEdit/\(12 - slot)/1", .float(slot == markedSlot ?? focused ? 1 : 0)) }
         emit("/3/page#", .string(String(page)))
         for slot in 1...16 {
             let index = firstOnPage + slot - 1
@@ -331,6 +341,69 @@ struct Issue955ParameterListTests {
         #expect(inverse["state"] as? String == "A")
         #expect(await fake.text("P180") == "5.0 dB")
         #expect(await fake.writes == ["P180", "P180"])
+    }
+
+    private func longNamed(_ cut: String, _ full: String, others: [Int: String] = [:], marked: Int? = nil) async -> PluginPagesSurface {
+        let fake = PluginPagesSurface(insert: cut, parameters: unknownPlugin)
+        await fake.showFocused(full, others: others, marked: marked)
+        return fake
+    }
+
+    // The names as Logic sent them (S-proof-2066 and S10-doctor-2066b, 1 January 2027).
+    @Test("#2066: a name cut in the insert slot is the plug-in Logic names in full",
+          arguments: [("Guitar Rig", "Guitar Rig 7 FX"), ("Ozone 12 Eq", "Ozone 12 Equalizer")])
+    func longName(_ cut: String, _ full: String) async throws {
+        let fake = await longNamed(cut, full + " (m/s)", others: [2: "Channel EQ"])
+        let channel = listChannel(fake)
+        let read = body(await channel.execute(operation: "plugin.get_parameters_verified", params: request(cut)))
+        #expect(read["state"] as? String == "A")
+        #expect((read["parameters"] as? [[String: Any]])?.count == 20)
+        let identity = try #require(read["target_identity"] as? [String: Any])
+        #expect(identity["plugin_id"] as? String == full)
+        #expect(identity["plugin_name"] as? String == full)
+        let applied = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request(cut, key: "long", changes: [["param": "P18", "value": 0.7]])))
+        #expect(applied["state"] as? String == "A")
+        #expect(await fake.text("P18") == "7.0 dB")
+        let undone = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request(cut, key: "long")))
+        #expect(undone["state"] as? String == "A")
+        #expect((undone["target_identity"] as? [String: Any])?["plugin_id"] as? String == full)
+        #expect(await fake.text("P18") == "5.0 dB")
+    }
+
+    @Test("#2066: a cut name that could stand for another plug-in is refused before anything is written", arguments: [
+        ("Guitar Rig", "Guitar Rig 7 FX (m/s)", [2: "Guitar Rig"], nil),       // two inserts with one cut name
+        ("Guitar Rig", "Guitar Rig 7 FX (m/s)", [2: "Guitar Rig 6"], nil),     // the cut name begins another insert's
+        ("Guitar Rig", "Guitar Rig 7 FX (m/s)", [2: "*Guitar"], nil),          // another insert's begins the full one
+        ("Guitar Rig", "Guitar Rig 6 Pro (m/s)", [2: "Channel EQ"], 1),        // the focus is on another insert
+        ("Guitar Rig", "Guitar Amp Pro (m/s)", [:], nil),                      // not the same beginning
+        ("Ozone 12", "Ozone 12 Equalizer (m/s)", [:], nil),                    // under ten characters
+        ("Channel EQ", "Channel EQ Deluxe (m/s)", [:], nil),                   // a name of the built-in list is never a cut one
+    ] as [(String, String, [Int: String], Int?)])
+    func ambiguousCutName(_ cut: String, _ full: String, _ others: [Int: String], _ marked: Int?) async {
+        let fake = await longNamed(cut, full, others: others, marked: marked)
+        let result = body(await listChannel(fake).execute(operation: "plugin.apply_parameters_verified",
+            params: request(cut, key: "no", changes: [["param": "P18", "value": 0.7]])))
+        #expect(result["error"] as? String == "surface_not_applicable")
+        #expect(await fake.writes.isEmpty)
+    }
+
+    @Test("#2066: the undo of one plug-in does not touch another whose name is cut alike")
+    func undoKeepsTheFullName() async {
+        let fake = await longNamed("Guitar Rig", "Guitar Rig 7 FX (m/s)")
+        let channel = listChannel(fake)
+        let applied = body(await channel.execute(operation: "plugin.apply_parameters_verified",
+            params: request("Guitar Rig", key: "long", changes: [["param": "P18", "value": 0.7]])))
+        #expect(applied["state"] as? String == "A")
+        await fake.showFocused("Guitar Rig 6 FX (m/s)")
+        let refused = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Guitar Rig", key: "long")))
+        #expect(refused["error"] as? String == "stale_target_reference")
+        #expect(refused["target_mismatch_fields"] as? [String] == ["plugin"])
+        #expect(await fake.writes == ["P18"])
+        #expect(await fake.text("P18") == "7.0 dB")
+        await fake.showFocused("Guitar Rig 7 FX (m/s)")
+        let undone = body(await channel.execute(operation: "plugin.undo_parameters_verified", params: request("Guitar Rig", key: "long")))
+        #expect(undone["state"] as? String == "A")
     }
 
     @Test("An OSC read after re-enable needs fresh feedback even with a complete old cache", arguments: [false, true])
