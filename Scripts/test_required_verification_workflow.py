@@ -672,7 +672,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                  ("wrong_composition_factor", row_guard, "template_values[de]"),
                  ("missing_composition_locale", row_guard, "missing locales ['es']"),
                  ("omitted_waiver", census_guard, "transportRecordArmExclusion"),
-                 ("omitted_legacy", census_guard, "automationModeTrim"))
+                 ("omitted_legacy", census_guard, "nonInsertButtonText"))
         for case, guard, diagnostic in cases:
             with self.subTest(case=case), tempfile.TemporaryDirectory() as directory:
                 root = pathlib.Path(directory)
@@ -687,7 +687,7 @@ class RequiredVerificationWorkflow(unittest.TestCase):
                 elif case == "omitted_waiver":
                     del waivers["labelsets"]["transportRecordArmExclusion"]
                 elif case == "omitted_legacy":
-                    del census["undeclared"]["automationModeTrim"]
+                    del census["undeclared"]["nonInsertButtonText"]
                 (root / "waivers.json").write_text(json.dumps(waivers))
                 (root / "census.json").write_text(json.dumps(census))
                 invoked = root / "invoked"

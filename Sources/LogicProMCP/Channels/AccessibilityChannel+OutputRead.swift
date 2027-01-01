@@ -1989,8 +1989,8 @@ extension AccessibilityChannel {
                   popups.count == 1, popups[0] == held.window,
                   let frame = held.window.bounds, !frame.isNull, !frame.isInfinite,
                   frame.width > 0, frame.height > 0,
-                  AXHelpers.getPosition(held.root, runtime: runtime.ax) == frame.origin,
-                  AXHelpers.getSize(held.root, runtime: runtime.ax) == frame.size,
+                  LogicOnScreenWindows.window(frame, holdsMenuAt: AXHelpers.getPosition(held.root, runtime: runtime.ax),
+                                              size: AXHelpers.getSize(held.root, runtime: runtime.ax)),
                   exactTopLevelWindowScope(),
                   let finalMenus = Self.checkedTopLevelOutputPopupMenus(in: app, runtime: runtime.ax),
                   finalMenus.count == 1, CFEqual(finalMenus[0], held.root),
@@ -2008,8 +2008,8 @@ extension AccessibilityChannel {
             guard let popups = Self.checkedLogicOutputPopupWindows(windows, logicPID: pid),
                   popups.count == 1, let frame = popups[0].bounds,
                   !frame.isNull, !frame.isInfinite, frame.width > 0, frame.height > 0,
-                  AXHelpers.getPosition(root, runtime: runtime.ax) == frame.origin,
-                  AXHelpers.getSize(root, runtime: runtime.ax) == frame.size else { return nil }
+                  LogicOnScreenWindows.window(frame, holdsMenuAt: AXHelpers.getPosition(root, runtime: runtime.ax),
+                                              size: AXHelpers.getSize(root, runtime: runtime.ax)) else { return nil }
             let held = HeldOrdinaryOutputPopup(root: root, window: popups[0])
             guard capturedTopLevelPopupState(held).map({
                 $0.count == 1 && CFEqual($0[0], root)
@@ -3947,9 +3947,10 @@ extension AccessibilityChannel {
         }
     }
 
-    /// Measured native No Output wrapper. A hit-test only obtains an object;
-    /// the original Mixer/window path, reciprocal root and matching CG frame
-    /// must independently agree. No coordinates are used to perform an action.
+    /// Measured native No Output wrapper. A hit-test at the window's centre, which is the menu's centre, only
+    /// obtains an object; the original Mixer/window path, reciprocal root and the CG window that holds the menu
+    /// (`LogicOnScreenWindows.window(_:holdsMenuAt:size:)`) must independently agree. No coordinates are used to
+    /// perform an action.
     struct NativeOutputReadPopup: @unchecked Sendable {
         let root: AXUIElement
         let wrapper: AXUIElement
@@ -3977,8 +3978,8 @@ extension AccessibilityChannel {
                   AXHelpers.getRole(root, runtime: runtime.ax) == kAXMenuRole as String,
                   case .success(let rows) = AXHelpers.childrenResult(root, runtime: runtime.ax),
                   rows.filter({ CFEqual($0, hit) }).count == 1,
-                  AXHelpers.getPosition(root, runtime: runtime.ax) == frame.origin,
-                  AXHelpers.getSize(root, runtime: runtime.ax) == frame.size,
+                  LogicOnScreenWindows.window(frame, holdsMenuAt: AXHelpers.getPosition(root, runtime: runtime.ax),
+                                              size: AXHelpers.getSize(root, runtime: runtime.ax)),
                   let wrapper: AXUIElement = AXHelpers.getAttribute(root, kAXParentAttribute as String, runtime: runtime.ax),
                   AXHelpers.getRole(wrapper, runtime: runtime.ax) == kAXPopUpButtonRole as String,
                   case .success(let roots) = AXHelpers.childrenResult(wrapper, runtime: runtime.ax),

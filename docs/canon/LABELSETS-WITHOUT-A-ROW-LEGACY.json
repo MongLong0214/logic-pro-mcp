@@ -4,11 +4,6 @@
   "counted_on": "2026-09-20",
   "total_labelsets": 195,
   "undeclared": {
-    "automationModeTrim": {
-      "verdict": "no-row",
-      "candidate": "0 candidate(s)",
-      "members": 2
-    },
     "nonInsertButtonText": {
       "verdict": "namespace",
       "candidate": "Localizable.strings Record#mti via #mti",

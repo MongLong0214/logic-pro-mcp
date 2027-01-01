@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 211, "unmeasured": 2, "retired": 1, "not_measured_on_current": 399},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 214, "unmeasured": 2, "retired": 1, "not_measured_on_current": 399},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 3, "retired": 1, "not_measured_on_current": 400},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 3, "retired": 1, "not_measured_on_current": 399},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 3, "retired": 1, "not_measured_on_current": 400},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 4, "retired": 1, "not_measured_on_current": 400},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 12, "retired": 1, "not_measured_on_current": 400},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 248, "unmeasured": 11, "retired": 1, "not_measured_on_current": 400},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 3, "retired": 1, "not_measured_on_current": 400},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 230, "unmeasured": 14, "retired": 1, "not_measured_on_current": 400}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 212, "unmeasured": 1, "retired": 1, "not_measured_on_current": 399},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 216, "unmeasured": 0, "retired": 1, "not_measured_on_current": 399},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 230, "unmeasured": 1, "retired": 1, "not_measured_on_current": 400},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 1, "retired": 1, "not_measured_on_current": 399},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 1, "retired": 1, "not_measured_on_current": 400},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 231, "unmeasured": 2, "retired": 1, "not_measured_on_current": 400},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 10, "retired": 1, "not_measured_on_current": 400},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 250, "unmeasured": 9, "retired": 1, "not_measured_on_current": 400},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 231, "unmeasured": 1, "retired": 1, "not_measured_on_current": 400},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 232, "unmeasured": 12, "retired": 1, "not_measured_on_current": 400}
  },
  "labels": {
   "adaptProjectTempo": {
@@ -260,13 +260,13 @@
   },
   "automationModeTrim": {
    "canonical": "trim",
-   "variants": ["트림"],
-   "rationale": "Retained automation-mode value tokens after automation-context gating; read-only. The reader tokenizes description/title/value, not AXHelp. The whole QuickHelp Automation Mode Trim Title and unrelated Trim editing/Controller Assignments rows do not establish this popup value; its own value provider remains unidentified. No translated mode is guessed.",
+   "variants": ["다듬기", "トリム", "Trimmen", "Acortar", "Ajuster", "Taglia", "Recortar", "修剪", "裁剪"],
+   "rationale": "Classifies the automation mode Trim, in the strip's automation menu and its group; read-only classifier.",
    "roles": ["AXGroup"],
    "evidence_scope": {"surfaces": ["arrange.track_headers"], "attribute": "value", "reason": "The Edit menu's Trim command shares this text. Only a value on the track header's automation group can establish the mode here."},
    "match": "exact",
-   "coverage": {"en-US": "derived", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:trim"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:trim", "ko-KR": "strings:ko:ships_up_to_case:다듬기", "ja-JP": "strings:ja:ships_up_to_case:トリム", "de-DE": "strings:de:ships_up_to_case:Trimmen", "es-ES": "strings:es:ships_up_to_case:Acortar", "fr-FR": "strings:fr:ships_up_to_case:Ajuster", "it-IT": "strings:it:ships_up_to_case:Taglia", "pt-BR": "strings:pt:ships_up_to_case:Recortar", "zh-CN": "strings:zh_CN:ships_up_to_case:修剪", "zh-TW": "strings:zh_TW:ships_up_to_case:裁剪"}
   },
   "automationModeWrite": {
    "canonical": "write",
@@ -5030,7 +5030,8 @@
    "variants": ["사이드 체인:", "サイドチェーン:", "Sidechain:", "Cadena lateral:", "Side Chain :", "Catena laterale:", "侧链：", "側鏈："],
    "rationale": "The caption in a plug-in window's header; the Side Chain pop-up stands directly before it among the window's children (13.0.1, en and it, 2027-01-01). Compared whole; Portuguese differs from English only in case.",
    "match": "exact",
-   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "strings:en:ships_up_to_case:Side Chain:", "ko-KR": "strings:ko:ships_up_to_case:사이드 체인:", "ja-JP": "strings:ja:ships_up_to_case:サイドチェーン:", "de-DE": "strings:de:ships_up_to_case:Sidechain:", "es-ES": "strings:es:ships_up_to_case:Cadena lateral:", "fr-FR": "strings:fr:ships_up_to_case:Side Chain :", "it-IT": "strings:it:ships_up_to_case:Catena laterale:", "pt-BR": "strings:pt:ships_up_to_case:Side Chain:", "zh-CN": "strings:zh_CN:ships_up_to_case:侧链：", "zh-TW": "strings:zh_TW:ships_up_to_case:側鏈："}
   },
   "sideChainPopupHelp": {
    "canonical": "Side Chain pop-up menu",

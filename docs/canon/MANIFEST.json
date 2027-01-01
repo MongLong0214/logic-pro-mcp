@@ -109,11 +109,11 @@
     "index/pluginsettings.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
     "index/quickhelp.tsv": "b4cdcc5ac793f8c379412ec5d19e6be16dc2fe0d2dff4b532066dda84007e7e9",
     "index/quickhelp.values.tsv": "45943193a34f7e45674cfee168c4d7f51b4cde5d5cc43ac11b86cdfe1408edb7",
-    "index/strings.tsv": "8736fd237a78ef5525c9e03127496f7431697eab81c2a0f6639913904c6050cf",
+    "index/strings.tsv": "23f836483432598a4319301b7d3f7d804dc898e1dd22e7ee6c36b4cb380d9032",
     "index/strings.values.tsv": "fb1479b115b4a84b309fb0915d96ef5737a1f4a5ae62bb4d0fb14dc2d4c7f4b0",
     "index/stringsdict.tsv": "7051da4b0c87e861f9b75e0c2fea034c86d3902443679ecb0f10a6322a4f4300",
     "index/stringsdict.values.tsv": "81c2945e23ef803ec6c80a4b3b1dab6f4d4d7f16554dc07956accb89e667190f",
-    "ledger/casefold.tsv": "f15384b9ab5e85096e7820e06f5f10557abc27036db0aabbbc09421aa102fd8e",
+    "ledger/casefold.tsv": "447f178b7b9836366a800f504cfce0d93fafdae29d7ab353f8fb5674b506c01e",
     "ledger/presence.tsv": "12c958cdc417481905680bd1ad92bf16715af80a3dd68f19a2e1ee92785b77e6"
   },
   "extractor_version": 3,
@@ -151,16 +151,16 @@
     },
     "strings": {
       "-": 2,
-      "de": 365,
-      "en": 351,
-      "es": 365,
-      "fr": 355,
-      "it": 354,
-      "ja": 353,
-      "ko": 348,
-      "pt": 367,
-      "zh_CN": 345,
-      "zh_TW": 332
+      "de": 367,
+      "en": 352,
+      "es": 368,
+      "fr": 357,
+      "it": 356,
+      "ja": 355,
+      "ko": 350,
+      "pt": 369,
+      "zh_CN": 348,
+      "zh_TW": 334
     }
   },
   "ledger_presence_entries": {
@@ -848,7 +848,7 @@
         "zh_CN": 1.2324424e-05,
         "zh_TW": 1.1652941e-05
       },
-      "cited_rows": 12255,
+      "cited_rows": 12285,
       "cited_values": 5030,
       "corpus_digest": "c7d156b32e4d02d04828605857d41e0a13f866ff303d29eab8e30d935d4bcb86",
       "english_equal_rows_in_translated_units": {

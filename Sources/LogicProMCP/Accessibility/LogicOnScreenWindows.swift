@@ -56,6 +56,28 @@ enum LogicOnScreenWindows {
         return logicOwned(windows, logicPID: logicPID).filter { $0.layer == level }.count
     }
 
+    /// The most a pop-up menu's window may stand out from its AXMenu on one side, in points.
+    ///
+    /// macOS 26.3 draws the window at the menu's own frame: margin 0. macOS 27.3.1 draws it 75 pt larger on every
+    /// side, a 467 x 350 pt window around a 317 x 200 pt menu (measured by an outside tester on Logic 13.0.1, #2048).
+    /// 100 keeps that with a third to spare for another display scale. It is not a bound on the menu's size: a
+    /// one-row menu gets the same 75 pt, so a limit relative to the menu would refuse exactly the small menus.
+    static let menuWindowMarginLimit: CGFloat = 100
+
+    /// Whether `window`, the frame of a window at the pop-up menu layer, is the window of the AXMenu at `origin` and
+    /// `size`: it holds the menu with one and the same margin on all four sides, from 0 up to `menuWindowMarginLimit`.
+    /// A window that is off-centre, smaller than the menu or farther out is another object. This is one witness
+    /// among the others every caller still requires (one such window, Logic's process, the menu's own parents); it
+    /// never places a click, which goes to the menu's elements.
+    static func window(_ window: CGRect, holdsMenuAt origin: CGPoint?, size: CGSize?) -> Bool {
+        guard let origin, let size, !window.isNull, !window.isInfinite,
+              origin.x.isFinite, origin.y.isFinite, size.width.isFinite, size.height.isFinite,
+              size.width > 0, size.height > 0 else { return false }
+        let left = origin.x - window.minX, top = origin.y - window.minY
+        let right = window.maxX - (origin.x + size.width), bottom = window.maxY - (origin.y + size.height)
+        return left == top && left == right && left == bottom && left >= 0 && left <= menuWindowMarginLimit
+    }
+
     /// The layer the window server gives a modal panel, read from CoreGraphics like the menu's.
     static var modalPanelLevel: Int { Int(CGWindowLevelForKey(.modalPanelWindow)) }
 
