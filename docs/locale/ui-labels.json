@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 1, "retired": 1, "not_measured_on_current": 397},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 213, "unmeasured": 1, "retired": 1, "not_measured_on_current": 397},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 397},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 3, "retired": 1, "not_measured_on_current": 398},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 11, "retired": 1, "not_measured_on_current": 398},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 247, "unmeasured": 10, "retired": 1, "not_measured_on_current": 398},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 13, "retired": 1, "not_measured_on_current": 398}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 213, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 3, "retired": 1, "not_measured_on_current": 399},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 3, "retired": 1, "not_measured_on_current": 398},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 3, "retired": 1, "not_measured_on_current": 399},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 4, "retired": 1, "not_measured_on_current": 399},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 12, "retired": 1, "not_measured_on_current": 399},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 247, "unmeasured": 11, "retired": 1, "not_measured_on_current": 399},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 3, "retired": 1, "not_measured_on_current": 399},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 14, "retired": 1, "not_measured_on_current": 399}
  },
  "labels": {
   "adaptProjectTempo": {
@@ -5016,6 +5016,13 @@
    "coverage_logic_build": {"en-US": "7801"},
    "coverage_record_sha256": {"en-US": "40eebb526fd2656cb191627970efd58d183352c3398af000aebed18b41477549"},
    "coverage_currency": {"en-US": "superseded", "ko-KR": "superseded", "ja-JP": "superseded", "de-DE": "superseded", "es-ES": "superseded", "fr-FR": "superseded", "it-IT": "superseded", "pt-BR": "superseded", "zh-CN": "superseded", "zh-TW": "superseded"}
+  },
+  "sideChainCaption": {
+   "canonical": "Side Chain:",
+   "variants": ["사이드 체인:", "サイドチェーン:", "Sidechain:", "Cadena lateral:", "Side Chain :", "Catena laterale:", "侧链：", "側鏈："],
+   "rationale": "The caption in a plug-in window's header; the Side Chain pop-up stands directly before it among the window's children (13.0.1, en and it, 2027-01-01). Compared whole; Portuguese differs from English only in case.",
+   "match": "exact",
+   "coverage": {"en-US": "unmeasured", "ko-KR": "unmeasured", "ja-JP": "unmeasured", "de-DE": "unmeasured", "es-ES": "unmeasured", "fr-FR": "unmeasured", "it-IT": "unmeasured", "pt-BR": "unmeasured", "zh-CN": "unmeasured", "zh-TW": "unmeasured"}
   },
   "sideChainPopupHelp": {
    "canonical": "Side Chain pop-up menu",

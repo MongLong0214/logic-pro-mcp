@@ -3834,6 +3834,14 @@ enum AXLocalePolicy {
     )
 
     /// The strip's EQ thumbnail. It follows its Channel EQ insert's bypass.
+    /// Italian, Portuguese and Traditional Chinese Logic publishes no help, so there the caption names the pop-up before it.
+    static let sideChainCaption = LabelSet(
+        canonical: "Side Chain:",
+        variants: ["사이드 체인:", "サイドチェーン:", "Sidechain:", "Cadena lateral:", "Side Chain\u{00A0}:", "Catena laterale:", "侧链：", "側鏈："],
+        rationale: "The caption in a plug-in window's header; the Side Chain pop-up stands directly before it among the window's children (13.0.1, en and it, 2027-01-01). Compared whole; Portuguese differs from English only in case.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAToolKit.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/PluginWindow_SideChain#value"
+    )
+
     static let mixerEQButton = LabelSet(
         canonical: "EQ",
         variants: ["Ecualizador", "ÉG", "Equalizador", "均衡器", "等化器"],
@@ -4908,6 +4916,7 @@ enum AXLocalePolicy {
     /// a shape instead of verbatim. That is the safe direction and it is why this list being a copy
     /// is tolerable at all; the unsafe direction is not reachable from a missing entry.
     static let allLabelSets: [LabelSet] = [
+        sideChainCaption,
         flexToggle,
         flexPitchMode,
         mutedRegionDescription,
