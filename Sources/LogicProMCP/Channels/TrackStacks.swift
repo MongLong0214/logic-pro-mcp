@@ -894,9 +894,10 @@ enum TrackStackEngine {
               zip(initial.entries, saved.rows).allSatisfy({ $0.depth == $1.depth && $0.row.name.utf8.elementsEqual($1.name.utf8) }),
               Set(initial.entries.map { $0.row.name }).count == initial.entries.count,
               indices.allSatisfy({ saved.visible.indices.contains($0) }),
+              case let inRead = await AccessibilityChannel.isInReadMode(track: index, runtime: runtime),
               let change = folderChange(in: initial, header: node.position, positions: indices.map { saved.visible[$0] },
                   adding: action == "add", stopped: surface.stopped(), color: saved.reading(index).palette_index,
-                  automation: mode(index), hasPoints: points),
+                  automation: inRead ? .read : nil, hasPoints: points),
               let level = change.header.levelDB, let muted = change.header.muted, let solo = change.header.soloed
         else { return refuse("unsupported_folder_change") }
         let names = initial.entries.map { $0.row.name }
