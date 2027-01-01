@@ -280,16 +280,21 @@ private func decode(_ message: String) -> [String: Any] {
 
 // MARK: - What the rule cannot account for is unclassified
 
-@Test func anInstrumentSlotWithASeparatorAboveItLeavesTheStripUnclassified() {
+/// #2048, measured on Logic 13.0.1 (en) with the Mixer's Input / Instrument row hidden: the top audio row sits
+/// right below the MIDI effect slot, and a plug-in there has its insert bar. A group with its bar is an insert;
+/// the instrument slot never has one.
+@Test func aGroupWithItsBarRightBelowTheMidiSlotIsTheTopInsert() {
     let b = FakeAXRuntimeBuilder()
     let strip = MeasuredStrip(b)
     let extra = separator(b, 830, y: 626)
 
     let read = slots(strip.axOrder + [extra], b)
 
-    #expect(!read.isEmpty)
-    #expect(read.allSatisfy { $0.readStatus == .unclassified })
-    #expect(!read.contains { $0.isEmpty })
+    let names = read.map { $0.name }
+    let indices = read.map { $0.index }
+    #expect(names == ["Piano", "Channel EQ", "Compressor", "ChromaVerb"])
+    #expect(indices == [0, 1, 2, 3])
+    #expect(!read.contains { $0.readStatus == .unclassified })
 }
 
 @Test func twoBareGroupsOnAnInstrumentStripLeaveItUnclassified() {
@@ -447,8 +452,8 @@ func invalidMultiSlotGeometryIsNotAnAddressableOrder(_ caseName: String) {
 
 @Test func getInventoryOfAnUnclassifiedStripIsIncomplete() async throws {
     let b = FakeAXRuntimeBuilder()
-    let strip = MeasuredStrip(b)
-    let runtime = mixerRuntime(b, stripChildren: strip.axOrder + [separator(b, 860, y: 626)])
+    let strip = MeasuredStrip(b, pianoY: nil)
+    let runtime = mixerRuntime(b, stripChildren: strip.axOrder)
 
     // The mixer is in the fixture; a reveal that would actuate records an issue instead of reaching Logic.
     let result = await AccessibilityChannel.defaultGetPluginInventory(
@@ -478,16 +483,16 @@ func invalidMultiSlotGeometryIsNotAnAddressableOrder(_ caseName: String) {
 @Test func theMixerResourcePublishesNoListForAnUnclassifiedStrip() {
     let b = FakeAXRuntimeBuilder()
     let strip = b.element(871)
-    let measured = MeasuredStrip(b)
-    b.setChildren(strip, measured.axOrder + [separator(b, 872, y: 626)])
+    let measured = MeasuredStrip(b, pianoY: nil)
+    b.setChildren(strip, measured.axOrder)
 
     #expect(AXLogicProElements.pluginSlots(in: strip, runtime: b.makeAXRuntime()) == nil)
 }
 
 @Test func insertVerifiedRefusesAnUnclassifiedStripBeforeAnyWrite() async throws {
     let b = FakeAXRuntimeBuilder()
-    let measured = MeasuredStrip(b)
-    let runtime = mixerRuntime(b, stripChildren: measured.axOrder + [separator(b, 880, y: 626)])
+    let measured = MeasuredStrip(b, pianoY: nil)
+    let runtime = mixerRuntime(b, stripChildren: measured.axOrder)
     let path = "/Users/test/Music/Logic/Test.logicx"
     let driver: AccessibilityChannel.PluginInsertDriver = { _, _, _, _, _ in
         Issue.record("the insert driver must not run on an unclassified strip")

@@ -1300,13 +1300,27 @@ struct Issue967AuxBusTests {
         #expect(result["created_aux"] != nil)
     }
 
-    @Test(arguments: ["replacement", "sidechain", "unknown"])
+    /// A strip that already has the name Logic gives the next Aux, so a redrawn Aux has a namesake (#2048).
+    private func mixerWithANamesake() -> FakeMixer {
+        FakeMixer(strips: [
+            .init(name: "오디오 1", input: "입력 1", output: "스테레오 출력", plugins: ["Compressor"]),
+            .init(name: "오디오 2", input: "입력 1", output: "스테레오 출력"),
+            .init(name: "Aux 2", input: "입력 2", output: "스테레오 출력"),
+            .init(name: "Stereo Out", input: nil, output: nil, slots: false),
+        ])
+    }
+
+    @Test(arguments: ["replacement beside a namesake", "sidechain", "unknown"])
     func removalRequiresReceiverAndConsumerProof(fault: String) async throws {
-        let f = FakeMixer(), journal = SagaJournal()
+        let f = fault == "sidechain" || fault == "unknown" ? FakeMixer() : mixerWithANamesake()
+        let journal = SagaJournal()
         f.identifyNewAux = false
         let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
         let pressed = f.pressed
-        if fault == "replacement" { f.redrawPeer(2) }
+        if fault == "replacement beside a namesake" {
+            #expect(f.strips[3].name == "Aux 2" && f.strips[2].name == "Aux 2")
+            f.redrawPeer(3)
+        }
         if fault == "sidechain" { f.sideChain = "Bus 7  (버스 7)" }
         if fault == "unknown" { f.hasSideChain = false }
         let receipt = try #require(made["receipt"] as? String)
@@ -1501,11 +1515,45 @@ struct Issue967AuxBusTests {
         #expect(result["receipt"] == nil)
     }
 
-    @Test func ordinaryRemovalRefusesAnUnidentifiedReceiverBeforeUnlink() async throws {
+    /// #2048: Logic 13 draws an Aux anew when another strip is made, and no strip has an identifier. An Aux
+    /// whose name, input, output and controls read as in the receipt, and that no other strip could be, is
+    /// the one that was made.
+    @Test func ordinaryRemovalTakesARedrawnReceiverThatNothingElseCouldBe() async throws {
         let f = FakeMixer(), journal = SagaJournal()
         f.identifyNewAux = false
         let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
         f.redrawPeer(2)
+        let result = try await remove(f, journal, made)
+        #expect(result["state"] as? String == "A")
+        let removed = try #require(result["aux_removed"] as? Bool)
+        #expect(removed)
+        #expect(f.strips.count == 3)
+        #expect(f.strips[0].output == "스테레오 출력")
+    }
+
+    @Test func theFirstAuxGoesAfterASecondWasMadeAndTakenBack() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.identifyNewAux = false
+        let first = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        let second = try await ensure(f, journal, ["track": "1", "bus": "8", "via": "output"])
+        #expect(f.strips.map(\.name) == ["오디오 1", "오디오 2", "Aux 1", "Aux 2", "Stereo Out"])
+        // While the second stands the strips differ from the first's receipt: refused, nothing touched.
+        let pressed = f.pressed
+        let early = try await remove(f, journal, first)
+        #expect(early["state"] as? String == "C")
+        #expect(f.pressed == pressed)
+        #expect(try await remove(f, journal, second)["state"] as? String == "A")
+        let last = try await remove(f, journal, first)
+        #expect(last["state"] as? String == "A")
+        #expect(f.strips.map(\.name) == ["오디오 1", "오디오 2", "Stereo Out"])
+        #expect(f.strips[0].output == "스테레오 출력" && f.strips[1].output == "스테레오 출력")
+    }
+
+    @Test func ordinaryRemovalRefusesAnUnidentifiedReceiverBeforeUnlink() async throws {
+        let f = mixerWithANamesake(), journal = SagaJournal()
+        f.identifyNewAux = false
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        f.redrawPeer(3)
         let pressed = f.pressed
         let result = try await remove(f, journal, made)
         #expect(result["state"] as? String == "C")
@@ -1517,15 +1565,25 @@ struct Issue967AuxBusTests {
     }
 
     @Test func ordinaryRemovalLeavesAnUnidentifiedReceiverAfterUnlink() async throws {
-        let f = FakeMixer(), journal = SagaJournal()
+        let f = mixerWithANamesake(), journal = SagaJournal()
         f.identifyNewAux = false
         let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
         let result = try await remove(f, journal, made)
         #expect(result["state"] as? String == "B")
         #expect(result["landing_failure"] as? String == "aux_identity")
         #expect(f.strips[0].output == "스테레오 출력")
-        #expect(f.strips.count == 4)
-        #expect(f.strips[2].input == "버스 7")
+        #expect(f.strips.count == 5)
+        #expect(f.strips[3].input == "버스 7")
+    }
+
+    @Test func ordinaryRemovalFollowsAReceiverTheUnlinkRedrew() async throws {
+        let f = FakeMixer(), journal = SagaJournal()
+        f.identifyNewAux = false
+        let made = try await ensure(f, journal, ["bus": "7", "via": "output"])
+        let result = try await remove(f, journal, made)
+        #expect(result["state"] as? String == "A")
+        #expect(f.strips.count == 3)
+        #expect(f.strips[0].output == "스테레오 출력")
     }
 
     @Test func cancellationBeforeChoiceRevokesParentEvenWhenChildIsLive() async {
