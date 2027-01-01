@@ -1356,6 +1356,14 @@ class Live:
         except Exception as error:
             seen["unreadable"] = str(error)
         seen["windows"] = self.shown_windows()
+        if not seen["windows"] and (pid := self.L.logic_pid()):
+            # Logic runs and shows no window: its main thread is held (16 s on 2027-01-01). Keep what it was doing.
+            path = Path(self.out) / f"logic-held-{time.monotonic_ns()}.txt"
+            try:
+                subprocess.run(["sample", str(pid), "2", "-file", str(path)], capture_output=True, timeout=15)
+                seen["sample"] = str(path)
+            except Exception as error:
+                seen["sample"] = str(error)
         return seen
 
     def shown_windows(self):
