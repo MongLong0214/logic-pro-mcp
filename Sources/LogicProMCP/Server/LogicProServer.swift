@@ -2802,6 +2802,11 @@ actor ProductionMCUTransport: MCUTransportProtocol {
         return status == noErr
     }
 
+    func unplug() async {
+        port = nil
+        await portManager.removePort(name: "LogicProMCP-MCU-Internal")
+    }
+
     func endpointCensus() async -> VirtualMIDIEndpointCensus {
         await portManager.endpointCensus(name: "LogicProMCP-MCU-Internal")
     }

@@ -43,7 +43,7 @@ def create(it, track, bar):
 def span(row):
     # AXHelp omits beat one. Reject extra divisions/ticks instead of rounding to a bar.
     track, _, help_text = row
-    pos = r"(\d+)\s*(?:bars?|마디|mesures?)(?:\s*(\d+)\s*(?:beats?|개의 비트|temps))?"
+    pos = r"(\d+)\s*(?:bars?|마디|mesures?)(?:\s*(\d+)\s*(?:beats?|개의 비트|비트|temps))?"
     match = re.match(r"(?:Region starts at|리전은|La région commence à)\s*" + pos
                      + r"\s*(?:and ends at|에서 시작하여|et se termine à)\s*" + pos
                      + r"\s*(?:에서 끝납니다)?(?=[.,]|$)", help_text)
@@ -178,7 +178,7 @@ def multiple(it):
         if value:
             checked(it, "edit.quantize", {"grid": value})
         seen = grid(it)
-        require(it.L.matches(seen, "quantizeGrid" + label + "Note") if label else it.L.matches(seen, "automationModeOff"), seen)
+        require(it.L.matches(seen, "quantizeGrid" + label + "Note") if label else it.L.matches(seen, "regionTempoOff"), seen)
         before[locations(rows)[i]] = seen
     select_exact(it, rows, indices)
     it.stage = "edit.quantize"
