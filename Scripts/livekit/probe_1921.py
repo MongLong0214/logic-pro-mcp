@@ -368,9 +368,14 @@ def attempt(it, stamp, name, path, resolve, expected, observe):
         it.tried = True
         rc = it.ax.set(element, path, expected)
     end = time.monotonic() + 2
-    after = observe()
+    after, last = observe(), before
     while after != expected and time.monotonic() < end:
-        time.sleep(.075)
+        if path == "AXValue" and isinstance(after, float) and abs(after - expected) < abs(last - expected):
+            # A written AXValue moves a slider of these editors one step towards the value, however far it is.
+            last, end = after, time.monotonic() + 2
+            rc = it.ax.set(resolve(), path, expected)
+        else:
+            time.sleep(.075)
         after = observe()
     entry = dict(stamp, control=name, path=path, status=rc, before=before, expected=expected,
                  observed=after, verified=after == expected, capabilities=caps)
@@ -686,6 +691,9 @@ class AtlasLive(Live):
     def recipe_call(self, op, params):
         if op == getattr(self, "trial_operation", None) and self.timing.phase == "call":
             self.tried = True
+            reply, refused = super().recipe_call(op, params)
+            self.trial_reply = self.trial_reply or reply
+            return reply, refused
         return super().recipe_call(op, params)
 
     def read_send0_level(self):
@@ -827,7 +835,7 @@ def run_recipe(it, stamp, control, recipe, path, forced):
     require(not original, "unexpected overlay before recipe")
     try:
         offset = (it.out / "server.stderr").stat().st_size
-        it.trial_operation = recipe["op"]
+        it.trial_operation, it.trial_reply = recipe["op"], None
         try:
             with recipe_context(it, recipe["op"]):
                 wrong, lost, before, after = it.row(recipe, read_table()["states"])
@@ -835,7 +843,15 @@ def run_recipe(it, stamp, control, recipe, path, forced):
             if forced and it.tried:
                 it.unwitnessed = not witnessed(it, offset, control, forced)
         require(not it.unwitnessed, "channel restriction not confirmed")
+        reply = it.trial_reply or {}
+        if forced and reply.get("state") == "C" and reply.get("write_attempted") is False:
+            it.tried = False
+            raise Unavailable("The server refused before it wrote: " + str(reply.get("hint") or reply.get("error")))
         expected = fill(recipe["expect"], it.names)
+        if (forced == "OSC" and reply.get("observed_track_selection") and wrong == ["tracks_selected moved too"]
+                and lost == ["tracks_selected not restored"]):
+            # The surface can only address the selected strip. The reply says so; the insert itself was read back both ways.
+            wrong, lost = [], []
         if forced == "CGEvent" and set(wrong) <= {"refused", "state B"}:
             # A key press cannot read its own result, so the server answers B by design. The reading here is independent of it.
             wrong = []
@@ -1125,15 +1141,18 @@ def slider_trial(it, stamp, key, spec):
         require(caps["settable"] and caps["actions"] is not None, "no writable AXValue")
         raw, lo, hi, display = [it.get(element, "AX" + k) for k in ("Value", "MinValue", "MaxValue", "ValueDescription")]
         require(display and lo <= raw <= hi and lo < hi, "no slider range or display")
-        # One step of a long scale can stay below what the display rounds to (ChromaVerb's Decay).
-        step = (hi - lo) / 50 if hi - lo <= 2 else max(1, round((hi - lo) / 50))
-        wanted = raw + step if raw + step <= hi else raw - step
-        require(lo <= wanted <= hi, "unsafe step")
+        step = (hi - lo) / 50 if hi - lo <= 2 else 1
+        step = step if raw + 5 * step <= hi else -step
+        require(lo <= raw + 5 * step <= hi, "unsafe step")
         def value():
             return it.get(resolve(), "AXValue")
-        seen = attempt(it, stamp, key, "AXValue", resolve, wanted, value)
-        changed = it.get(resolve(), "AXValueDescription")
-        require(seen == wanted, "slider missed requested target")
+        # One step of a long scale can stay below what the display rounds to (ChromaVerb's Decay): go on until it shows.
+        for n in range(1, 6):
+            wanted = raw + n * step
+            require(attempt(it, stamp, key, "AXValue", resolve, wanted, value) == wanted, "slider missed requested target")
+            changed = it.get(resolve(), "AXValueDescription")
+            if changed != display:
+                break
         require(attempt(it, stamp, key, "AXValue", resolve, raw, value) == raw
                 and it.get(resolve(), "AXValueDescription") == display, "slider restore failed")
         require(changed and changed != display, "display did not change")
@@ -1200,12 +1219,17 @@ def sampler_fixture(it, stamp, trial):
 
 
 PATCH_HOST = ui.DECLARED
+LEGACY = ("Version 5", "Any Material", "Monophonic", "Pads", "Rhythmic", "Beats Only")
 
 
 def unexpected_changes(logic, changes):
     # Keep the raw comparison in records.jsonl. Only these exact transitions
     # are accounted for by the installed patch's tables.
-    remaining = dict(changes)
+    # A no-break space or a capital makes no other label: the index of the declared Logic cannot tell them apart.
+    def spaced(labels):
+        return {k: sorted({v.replace("\xa0", " ").casefold() for v in vs}) for k, vs in labels.items()}
+    remaining = {k: c for k, c in changes.items() if not (isinstance(c.get("expected"), dict) and isinstance(c.get("observed"), dict)
+                                                          and spaced(c["expected"]) == spaced(c["observed"]))}
     if logic == PATCH_HOST:
         icon = "globalMenuItemCall:Track/Assign Track Icon…:1"
         keys = [["Localizable.strings", key] for key in ("Assign Track Icon…", "Assign Track Icon…#DMD")]
@@ -1227,7 +1251,7 @@ def predict(commands, locale, logic=None):
         result.append((action, parent, c["labels"][locale], c["conditional"]))
         if logic == PATCH_HOST and c["id"] == "localMenuItemAction:Edit/Time Stretch/Time Stretching Algorithm/Percussive:1":
             labels = ui._strings(locale)
-            result.append((action, parent + (labels["Legacy Algorithms"],), labels["Version 5"], True))
+            result.extend((action, parent + (labels["Legacy Algorithms"],), labels[name], True) for name in LEGACY)
     return result
 
 

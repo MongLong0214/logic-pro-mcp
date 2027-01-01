@@ -19,6 +19,8 @@ protocol MCUTransportProtocol: Actor {
     ) async throws
     func endpointCensus() async -> VirtualMIDIEndpointCensus
     func stop() async
+    /// Takes the port itself away. `stop()` keeps it for the next start.
+    func unplug() async
 }
 
 extension MCUTransportProtocol {
@@ -50,6 +52,8 @@ extension MCUTransportProtocol {
         _ = onCallbackWorkBudgetDrop
         try await start(onReceive: onReceive, onIngressDrop: onIngressDrop)
     }
+
+    func unplug() async {}
 
     /// Non-CoreMIDI test transports have no endpoint catalog to inspect.
     func endpointCensus() async -> VirtualMIDIEndpointCensus { .none }
@@ -418,6 +422,14 @@ actor MCUChannel: Channel {
             conn.isConnected = false
         }
         Log.info("MCU Channel stopped", subsystem: "mcu")
+    }
+
+    /// A new port under the same name, as after a new start of the server.
+    func replug() async throws {
+        await stop()
+        await transport.unplug()
+        try? await Task.sleep(for: .milliseconds(300))   // Logic hears of both changes, not of none
+        try await start()
     }
 
     func execute(operation: String, params: [String: String]) async -> ChannelResult {

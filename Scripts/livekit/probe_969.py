@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Under LIVE.lock, with no documents open. Repeat in en-US and ko-KR.
+"""Under LIVE.lock, with no documents open. Texts come from Apple's table for the running language.
 
 Each phase reopens the disposable R11 copy and discards its edits.
 """
 import argparse
+import functools
 import json
 import re
 import shutil
@@ -29,7 +30,26 @@ def settled_read(read, limit=3):
             time.sleep(.1)
 
 
+@functools.lru_cache(maxsize=None)
+def table(locale):
+    """Logic's own strings: a folder's strip is named with "Sub", which is "서브", "SuB" or "Inferior" elsewhere."""
+    lang = locale.replace("-", "_") if locale.startswith("zh") else locale.split("-")[0]
+    path = f"/Applications/Logic Pro.app/Contents/Frameworks/Logic.framework/Resources/{lang}.lproj/Localizable.strings"
+    return json.loads(subprocess.run(["plutil", "-convert", "json", "-o", "-", path],
+                                     check=True, capture_output=True, timeout=30).stdout)
+
+
+def region_bars(words, help_text):
+    bar = r"\s*(\d+)\s*(?:" + "|".join(re.escape(words[k]) for k in ("bars", "bar")) + r")\s*"
+    parts = words["Region starts at %@ and ends at %@"].split("%@")
+    found = re.match(bar.join(re.escape(part.strip()) for part in parts), help_text)
+    require(found, f"cannot read exact region bar range: {help_text}")
+    return [int(n) for n in found.groups()]
+
+
 def observe_legend(it, passed):
+    words = table(it.locale())
+
     def controls_for_stage():
         groups = []
         for node, _ in it.ax.walk(owned(it), 12):
@@ -37,8 +57,8 @@ def observe_legend(it, passed):
                 continue
             children = it.ax.children(node)
             if any(it.get(c, "AXRole") == "AXCheckBox" and
-                   (it.get(c, "AXDescription") or "").split("   ")[0] in
-                   ("Show/Hide Global Tracks", "글로벌 트랙 보기/가리기") for c in children):
+                   (it.get(c, "AXDescription") or "").split("   ")[0] ==
+                   words["Show/Hide Global Tracks"] for c in children):
                 groups.append(children)
         controls, = groups
         facts = [dict(role=it.get(c, "AXRole"), description=it.get(c, "AXDescription"),
@@ -66,7 +86,7 @@ def observe_legend(it, passed):
     track, = [c for c in it.ax.children(it.get(it.app(), "AXMenuBar"))
               if it.L.matches(it.get(c, "AXTitle"), "trackMenuBar")]
     hide, = [c for menu in it.ax.children(track) for c in it.ax.children(menu)
-             if it.get(c, "AXTitle") in ("Hide/Show Selected Tracks", "선택한 트랙 가리기/보기")]
+             if it.get(c, "AXTitle") == words["Hide/Show Selected Tracks"]]
     owned(it)
     require(it.get(hide, "AXEnabled") and it.read_tracks_selected() == [selected], "selection changed")
     it.ax.perform(hide, "AXPress")
@@ -239,10 +259,7 @@ def measure(it, passed, errors, summing):
         matching = [h for h in it.headers() if it.get(h, "AXDescription") == label]
         require(label and matching == [owner], f"region owner changed: {label}")
         help_text = it.get(clip, "AXHelp") or ""
-        bars = re.search(r"starts at\s+(\d+)\s+bars?\s+and ends at\s+(\d+)\s+bars?\b"
-                         r"|리전은\s*(\d+)\s*마디\s*에서 시작하여\s*(\d+)\s*마디\s*에서 끝", help_text, re.I)
-        require(bars, f"cannot read exact region bar range: {help_text}")
-        start, end = [int(n) for n in bars.groups() if n]
+        start, end = region_bars(table(it.locale()), help_text)
         require(end > start, f"invalid duration: {help_text}")
         description = it.get(clip, "AXDescription")
         it.note(region=description, owner=label, start_bar=start, duration_bars=end-start, help=help_text)
@@ -303,11 +320,12 @@ def measure(it, passed, errors, summing):
                     expected.insert(1, folder)
                 elif extra:
                     # Logic 13.0 can leave the former folder after Master. Accept
-                    # only this exact observed strip, once, with no signal path.
+                    # only this exact observed strip, once, with no signal path. A strip left
+                    # earlier can have the same name: Korean Logic calls every new folder "서브 1".
                     require(folder["input"] is None and folder["output"] is None
                             and not folder["inserts"] and not folder["sends"] and not folder["levels"]
                             and folder["pan"] is None and folder["sliders"] == 1
-                            and all(s["name"] != folder["name"] for s in expected)
+                            and all(s["name"] != folder["name"] for s in strips)
                             and actual[-1] == folder, f"unexpected Mixer tail: {actual[-1]}, folder: {folder}")
                     expected.append(folder)
                 require(len(actual) == len(expected), f"Mixer count {len(actual)}, expected {len(expected)}")
@@ -488,8 +506,9 @@ def membership(it):
             previous = uid
 
 
-def only_folder_records(before, after):
-    """A retained empty folder has a channel, object and possibly its automation sequence."""
+def only_folder_records(before, after, word="Sub"):
+    """A retained empty folder has a channel, object and possibly its automation sequence. The channel is saved as
+    "Sub 1" in every language, the object with the localized `word`."""
     extra = lost(after, before)
     channels = [k for k in extra if k[0] == b"OCuA"]
     if len(channels) != 1:
@@ -500,7 +519,8 @@ def only_folder_records(before, after):
     if len(objects) != 1:
         return False
     owner, obj = objects[0]
-    if obj[1] != channel[1].decode().strip():
+    kind, _, number = channel[1].decode().strip().rpartition(" ")
+    if kind != "Sub" or obj[1] != f"{word} {number}":
         return False
     extra.remove(channel)
     extra.remove(("row", obj))
@@ -530,7 +550,7 @@ def anchor_move(it, size):
         require(all(current.get(k) == v for k, v in routes.items()) and not lost(inventory, seen),
                 ("routes or inventory lost", lost(inventory, seen)[:4]))
         require(not refused and reply.get("passes") and "leftover_strips" in reply, "missing pass receipt")
-        require(not lost(seen, inventory) or only_folder_records(inventory, seen), "new region or send")
+        require(not lost(seen, inventory) or only_folder_records(inventory, seen, table(it.locale())["Sub"]), "new region or send")
 
 
 def run(args, passed, errors):
@@ -557,6 +577,8 @@ def run(args, passed, errors):
             ("move", ["L2-anchor-move"]),
         ]
         for phase, points in phases:
+            if args.only and phase not in args.only:
+                continue
             if phase in ("twins", "move", "named", "membership"):
                 from measure_969_moves import twins
                 it.work = out
@@ -631,6 +653,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--only", nargs="+", choices=("twins", "named", "membership", "legend", "folder", "summing", "move"))
     args = parser.parse_args()
     points = ("twins", "named", "membership", "hidden-track-legend", "L3-exact-folder-members", "L2-anchor-move", "folder-round-trip",
               "observed-routes-and-regions", "L3-one-summing-return", "cleanup")
@@ -646,11 +669,16 @@ def main():
     try:
         run(args, passed, errors)
     except Exception as error:
+        if args.only:
+            errors["run"] = str(error)
+            points += ("run",)
         if len(passed) == len(points):
             passed.discard("cleanup")
         reason = " ".join(f"{type(error).__name__} {error}".split())
     finally:
         signal.alarm(0)
+    if args.only:
+        points = [p for p in points if p in passed or p in errors]
     for point in points:
         reason_seen = errors.get(point, reason)
         reason_seen = " ".join(reason_seen.splitlines())

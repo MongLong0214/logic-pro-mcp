@@ -323,6 +323,15 @@ actor ChannelRouter {
             extras: ["operation": operation, "write_attempted": false]))
     }
 
+    /// Takes the surface's port away and gives it back, as a new start of the server does. Logic greets a bound
+    /// surface whose port appears; it does not answer a Device Query on a port it knows (13.0.1, 2027-01-01).
+    /// Returns why the port did not come back.
+    func replugMCU() async -> String? {
+        guard !stopping, Self.mcuDenial == nil, let mcu = channels[.mcu] as? MCUChannel else { return nil }
+        do { try await mcu.replug() } catch { return String(describing: error) }
+        return nil
+    }
+
     /// Endpoint publication is an explicit setup side effect, or a reached MCU write rung.
     /// It is not feedback proof: callers still perform the ordinary channel readiness check.
     func startMCUForUse() async -> String? {

@@ -47,7 +47,7 @@
     "Channels/AccessibilityChannel+MarkerDelete.swift": ["AXHelpers.setAttribute(inventory.table, \"AXSelectedRows\")", "AXHelpers.setAttribute( targetRow, kAXSelectedAttribute as String)", "AXHelpers.performAction(control, kAXShowMenuAction as String)", "AXHelpers.performAction(entry, kAXPickAction as String)", "AXHelpers.performAction(control, kAXCancelAction as String)", "AXHelpers.performAction(menu, kAXCancelAction as String)"],
     "Channels/AccessibilityChannel+MarkerListRestoration.swift": ["AXHelpers.setAttribute(main, kAXMainAttribute as String)", "AXHelpers.setAttribute(focusedWindow, kAXFocusedAttribute as String)", "AXHelpers.setAttribute(focusedElement, kAXFocusedAttribute as String)", "AXHelpers.performAction(button, kAXPressAction as String)"],
     "Channels/AccessibilityChannel+MarkerNaming.swift": ["AXHelpers.performActionResult(control, kAXPressAction)", "AXHelpers.setAttribute( editor, kAXFocusedAttribute)", "AXHelpers.setAttribute(editor, kAXValueAttribute)", "AXHelpers.performAction(button, kAXPressAction)", "AXHelpers.setAttribute(bar, kAXValueAttribute)", "AXHelpers.setAttribute(mainBefore, kAXMainAttribute)", "AXHelpers.performAction(item, kAXPressAction)", "AXHelpers.performAction(field, kAXConfirmAction)", "AXHelpers.setAttribute(field, kAXValueAttribute)", "AXHelpers.setAttribute(bar, kAXValueAttribute)"],
-    "Channels/AccessibilityChannel+Markers.swift": ["AXHelpers.performAction(close, kAXPressAction as String)", "AXHelpers.setAttribute(main, kAXMainAttribute)", "AXHelpers.setAttribute(focusedWindow, kAXFocusedAttribute)", "AXHelpers.setAttribute(focusedElement, kAXFocusedAttribute)", "AXHelpers.setAttribute(original.control, kAXValueAttribute as String)", "AXHelpers.performActionResult(retained, kAXPressAction as String)", "AXHelpers.setAttribute(item, kAXSelectedAttribute)", "AXHelpers.setAttribute( window,)", "AXHelpers.performAction(window, kAXRaiseAction)"],
+    "Channels/AccessibilityChannel+Markers.swift": ["AXHelpers.performAction(close, kAXPressAction as String)", "AXHelpers.setAttribute(main, kAXMainAttribute)", "AXHelpers.setAttribute(focusedWindow, kAXFocusedAttribute)", "AXHelpers.setAttribute(focusedElement, kAXFocusedAttribute)", "AXHelpers.setAttribute(original.control, kAXValueAttribute as String)", "AXHelpers.performActionResult(retained, kAXPressAction as String)", "AXHelpers.setAttribute(item, kAXSelectedAttribute)", "AXHelpers.setAttribute($0, kAXSelectedAttribute)", "AXHelpers.setAttribute( window,)", "AXHelpers.performAction(window, kAXRaiseAction)"],
     "Channels/AccessibilityChannel+Mixer.swift": ["AXHelpers.performAction( arrangeWindow, kAXRaiseAction as String)"],
     "Channels/AccessibilityChannel+MixerDraw.swift": ["AXHelpers.performAction(leaf, kAXPressAction as String)"],
     "Channels/AccessibilityChannel+MixerName.swift": ["AXHelpers.setAttribute(editor, kAXValueAttribute as String)"],
@@ -81,7 +81,7 @@
     "MIDI/MIDITrackExportPanel.swift": ["AXHelpers.performAction(button, kAXPressAction as String)", "AXHelpers.performAction(cancel, kAXPressAction as String)", "AXHelpers.setAttribute(element, kAXValueAttribute as String)", "AXHelpers.performAction(element, action)"],
     "MIDIReadback/EventListReadbackCollector.swift": ["AXHelpers.setAttribute(table, kAXSelectedRowsAttribute)", "AXHelpers.performAction(eventTab, kAXPressAction)", "AXHelpers.performAction(tab, kAXPressAction)", "AXHelpers.setAttribute( table,)", "AXHelpers.setAttribute( table,)", "AXHelpers.performAction(button, kAXShowMenuAction as String)", "AXHelpers.performAction( acquisition.menu,)", "AXHelpers.setAttribute(table, kAXSelectedRowsAttribute)", "AXHelpers.setAttribute(control, kAXValueAttribute)"],
     "OSC/OSCEditorWindowWatch.swift": ["AXHelpers.performAction(button, kAXPressAction as String)"],
-    "Projects/BouncePanel.swift": ["panel.press( confirm, opens: { panel.identifier($0)", "panel.press(save, project: request.projectPath)", "AXHelpers.performAction(box, kAXPressAction as String)", "AXHelpers.performAction(popup, kAXPressAction as String)", "AXHelpers.performAction(items[0], kAXPressAction as String)", "AXHelpers.performAction(menu, kAXCancelAction as String)", "AXHelpers.performAction(box, kAXPressAction as String)"],
+    "Projects/BouncePanel.swift": ["panel.press( confirm, opens: { panel.identifier($0)", "panel.press(save, project: request.projectPath)", "AXHelpers.performAction(box, kAXPressAction as String)", "AXHelpers.setAttribute(segment, kAXValueAttribute as String)", "AXHelpers.performAction(bar, tens)", "AXHelpers.performAction(popup, kAXPressAction as String)", "AXHelpers.performAction(items[0], kAXPressAction as String)", "AXHelpers.performAction(menu, kAXCancelAction as String)", "AXHelpers.performAction(box, kAXPressAction as String)"],
     "Projects/ExportPanel.swift": ["AXHelpers.setAttribute(app, kAXFrontmostAttribute as String)", "AXHelpers.performAction(window, kAXRaiseAction as String)", "AXHelpers.setAttribute(window, kAXMainAttribute as String)", "AXHelpers.performAction(menu, kAXPressAction as String)", "AXHelpers.performAction(list, kAXCancelAction as String)", "AXHelpers.performAction(control, kAXPressAction as String)", "AXHelpers.setAttribute(field, kAXValueAttribute as String)", "AXHelpers.performAction(confirm, kAXPressAction as String)", "AXHelpers.performAction(create, kAXPressAction as String)", "AXHelpers.performAction(cancel, kAXPressAction as String)", "AXHelpers.setAttribute(field, kAXValueAttribute as String)", "AXHelpers.performAction(button, kAXPressAction as String)", "AXHelpers.performAction(button, kAXPressAction as String)"],
     "Projects/StemExport.swift": ["panel.press(window, project: project)"],
     "SmartTempo/ProjectTempoModeAX.swift": ["AXHelpers.performAction(item, \"AXPress\")", "AXHelpers.performAction(button, \"AXPress\")"],
@@ -91,7 +91,7 @@
     "Workflows/SavedTrackColor.swift": ["AXHelpers.setAttribute(region, kAXSelectedAttribute)", "AXHelpers.performAction(close, kAXPressAction as String)", "AXMouseHelper.click(at: point)"],
     "Scripts/score_rebuild/logic.py": ["Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)", "self.ax.perform(e, act)", "self.write(e, key, val)", "self.tap(w, e)", "self.press(root, None if global_action else self.project())", "self.press(self.get(menu, 'MenuItem', val, depth=1), w)", "self.press(self.el(w, 'CloseButton'), w, closes=True)", "self.press(self.get(w, 'Button', caption, ident='OKButton'), w, closes=not opening)", "self.menu(*ui_flows.menu('settings_general', self.locale), global_action=True)", "self.menu('파일', '별도 저장…')", "self.press(self.get(current(), 'Button', ui_flows.label('생성', 'Create', self.locale)), w, closes=True)", "self.menu(*ui_flows.menu('new_project', self.locale), global_action=True)", "self.menu(*ui_flows.menu('import_midi', self.locale))", "self.menu('파일', '프로젝트 닫기')", "self.menu('파일', '내보내기', '모든 MIDI 트랙을 MIDI 파일로…')", "self.drive_toggle('track_focus', w, radio, 1)", "self.drive_toggle('cycle', w, cycle, 0)", "self.menu(*ui_flows.menu('bounce_project', self.locale))", "self.write(self.reveal(sliders[0], w), 'Value', 2 * raw)", "self.press(self.get(w, 'Button', ui_flows.label('확인', 'OK', locale)), w, closes=True)", "self.ax.ax.AXUIElementSetAttributeValue(e, attr, obj)", "self.ax.ax.AXUIElementPerformAction(w, action)", "self.press(e, w)", "self.set(f, target, w)", "self.set(field, path.stem, w)", "self.menu('파일', '별도 저장…')", "self.press(one(matches(types, ['MIDI']), 'MIDI track type'), w)", "self.press(control, w)", "self.press(one(cancel, 'cancel new track'), w, closes=True)", "self.press(self.get(w, 'Button', ui_flows.label('선택', 'Choose', self.locale)), w, closes=True)", "self.press(self.get(alert, 'Button', ui_flows.label('템포 가져오기', 'Import Tempo', self.locale)), alert, closes=True)", "self.press(self.get(r, 'Button', ui_flows.label('저장하지 않음', 'Don’t Save', self.locale)), r, closes=True)", "self.drive_toggle('track_mute', self.project(), button, m, unchanged_neighbors)", "self.ax.ax.AXUIElementSetAttributeValue(w, attr, value)", "self.ax.perform(bar, 'AXIncrement' if off > 0 else 'AXDecrement')", "self.ax.perform(target, 'AXScrollToVisible')", "self.write(first, key, val)", "self.press(resolve, w)", "Q.CGEventPost(ev)", "self.write(e, 'Value', val)", "self.press(self.get(w, 'RadioButton', options['tab']), w)", "self.set(lambda n=name: self.mapping()[n][1], lane == name, w, 'Selected')", "self.press(self.get(w, 'Button', ui_flows.label('취소', 'Cancel', locale)), w, closes=True)", "self.press(self.get(w, 'Button', ui_flows.label('취소', 'Cancel', self.locale)), w, closes=True)", "self.write(bar, 'Value', float(nxt))", "self.press(toggle, w)", "self.set(lambda n=name: self.mapping()[n][1], True, w, 'Selected')", "self.click(w, resolve)", "self.press(self.get(w, 'Button', ui_flows.label('취소', 'Cancel', self.locale)), w, closes=True)", "self.press(ck, w)", "self.write(element, 'Value', bool(desired))"],
     "Scripts/score_rebuild/locales.py": ["s.menu('탐색', '마커 목록 열기')", "s.menu('편집', '삭제')", "s.press(radio, w)", "s.menu('탐색', '선택 범위로 로케이터 설정 및 사이클 활성화')", "s.menu(*ui_flows.pipeline_menu(CUT_SECTION, s.locale))", "s.press(command, draft(s))", "s.menu('트랙', 'Track Stack 생성…')", "s.press(button, owner)", "s.menu('트랙', '트랙 이름 변경')", "s.set(field, name, w)", "s.press(field, w, 'AXConfirm')", "s.press(s.el(w, 'CloseButton'), w, closes=True)", "s.click(w, radio)", "s.menu('트랙', '사용하지 않는 트랙 삭제')", "s.set(region, name in regions, w, 'Selected')", "s.menu(*path, label)", "s.set(region, name == LEAD, w, 'Selected')", "s.press(radio, owner)", "s.press(s.get(sheet, 'Button', ui_flows.label('취소', 'Cancel', s.locale)), owner)", "s.click(s.project(), arrow)"],
-    "Scripts/score_rebuild/exchange.py": ["s.set(search, patch, w)", "s.press(search, w, 'AXConfirm')", "s.press(load, w)", "s.set(f, str(path.parent), w)", "s.press(s.get(w, 'Button', ui_flows.label('닫기', 'Close', s.locale), depth=1), w, closes=True)", "s.press(browser_one(s, panel, 'Button', ui_flows.label('모든 활성 필터 제거', 'Remove All Active Filters', s.locale)), w)", "s.press(s.get(w, 'Button', ui_flows.label('열기', 'Open', s.locale), ident='OKButton'), w)", "s.menu(ui_flows.label('보기', 'View', s.locale), label)", "s.press(button, w)", "s.drive_toggle('eq_bypass', w, lambda: eq, 1)", "s.click(w, pop)", "s.set(row, True, w, 'Selected')", "s.press(s.get(w, 'Button', ui_flows.label('확인', 'OK', s.locale)), w)", "s.set(row, True, w, 'Selected')", "s.ax.ax.AXUIElementSetAttributeValue(element, attr, number)", "s.set(row, True, w, 'Selected')", "Q.CGEventPost(evt)"],
+    "Scripts/score_rebuild/exchange.py": ["s.set(search, patch, w)", "s.press(search, w, 'AXConfirm')", "s.press(load, w)", "s.set(f, str(path.parent), w)", "s.press(s.el(w, 'CloseButton'), w, closes=True)", "s.press(browser_one(s, panel, 'Button', ui_flows.label('모든 활성 필터 제거', 'Remove All Active Filters', s.locale)), w)", "s.press(s.get(w, 'Button', ui_flows.label('열기', 'Open', s.locale), ident='OKButton'), w)", "s.menu(ui_flows.label('보기', 'View', s.locale), label)", "s.press(button, w)", "s.drive_toggle('eq_bypass', w, lambda: eq, 1)", "s.click(w, pop)", "s.set(row, True, w, 'Selected')", "s.press(s.get(w, 'Button', ui_flows.label('확인', 'OK', s.locale)), w)", "s.set(row, True, w, 'Selected')", "s.ax.ax.AXUIElementSetAttributeValue(element, attr, number)", "s.set(row, True, w, 'Selected')", "Q.CGEventPost(evt)"],
     "Scripts/song_rebuild/live_fx.py": ["s.menu('파일', '저장')", "s.click(s.project(), s.get(plug(), 'Button', ui_flows.label('열기', 'open', s.locale)))", "s.click(w, slot)", "s.set(focus, name, w)", "s.press(one([i for i in s.kids(m) if s.v(i, 'Title') == ui_flows.label('스테레오', 'Stereo', s.locale)], 'stereo'), w)", "s.click(s.project(), s.get(groups[names[0]], 'Button', ui_flows.label('열기', 'open', s.locale)))", "s.menu('파일', '저장')", "s.ax.ax.AXUIElementSetAttributeValue(e, attr, number)", "s.drive_toggle('eq_bypass', s.project(), bypass, 0)", "s.press(s.el(w, 'CloseButton'), w, closes=True)", "s.press(btn, v)", "s.press(items[0], v)", "s.press(s.el(v, 'CloseButton'), v, closes=True)", "s.press(s.el(v, 'CloseButton'), v, closes=True)", "s.click(s.project(), s.get(g, 'Button', ui_flows.label('열기', 'open', s.locale)))", "s.ax.ax.AXUIElementSetAttributeValue(e, attr, number)", "s.press(s.el(v, 'CloseButton'), v, closes=True)", "s.press(pop, v)", "s.press(one([c for c in items if s.v(c, 'Title') == ui_flows.find('chromaverb_room_type', s.locale)['option']], ui_flows.find('chromaverb_room_type', s.locale)['option']), v)"]
   },
   "menu_bar": {
@@ -169,7 +169,7 @@
       "mixer.get_state": {"find": {"operation": "mixer.get_state", "controls": ["mixerStripNameField"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "named strip controls agree with requested state"},
       "mixer.set_volume": {"find": {"operation": "mixer.set_volume", "selectors": ["trackHeaderVolumeFader", "mixerStripVolumeFader"], "controls": ["sliderVolumeHint"]}, "preferred": [{"path": "MCU", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}, {"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "fader level display equals requested dB step"},
       "mixer.set_pan": {"find": {"operation": "mixer.set_pan", "selectors": ["trackHeaderPanControl"], "controls": ["sliderPanHint"]}, "preferred": [{"path": "MCU", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}, {"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "pan position equals requested step"},
-      "mixer.set_output_verified": {"find": {"operation": "mixer.set_output_verified", "controls": ["outputSlotHelpKeyword", "outputPopupBusSubmenuTitle"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "aux"}, "readback": {"read": "bus_output", "expect": {"equals": {"kind": "bus", "number": 5}}}},
+      "mixer.set_output_verified": {"find": {"operation": "mixer.set_output_verified", "controls": ["outputSlotHelpKeyword", "outputPopupBusSubmenuTitle"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "aux"}, "readback": {"read": "bus_output", "expect": {"equals": {"kind": "bus", "number": 12}}}},
       "mixer.get_output_verified": {"find": {"operation": "mixer.get_output_verified", "controls": ["outputSlotHelpKeyword", "outputPopupBusSubmenuTitle"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "strip0.output", "expect": {"agrees": "current_output"}}},
       "mixer.get_input_bus_verified": {"find": {"operation": "mixer.get_input_bus_verified", "controls": ["inputSlotHelpKeyword"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "bus_input"}, "readback": {"read": "strip0.input", "expect": {"agrees": "current_input", "is": {"kind": "bus", "number": 5}}}},
       "mixer.set_input_bus_verified": {"find": {"operation": "mixer.set_input_bus_verified", "controls": ["inputSlotHelpKeyword"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "bus_input"}, "readback": {"read": "strip0.input", "expect": {"equals": {"kind": "bus", "number": 6}, "agrees": "after", "reply_says": {"state": "A", "before": {"kind": "bus", "number": 5}, "changed": true}}}},
@@ -179,7 +179,7 @@
       "mixer.set_send_bypass_verified": {"find": {"operation": "mixer.set_send_bypass_verified", "controls": ["sendSlotHelpKeyword", "mixerSendButton", "mixerSendKnob"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "send"}, "readback": {"read": "send0_bypass", "expect": {"equals": true}}},
       "mixer.set_send_level_verified": {"find": {"operation": "mixer.set_send_level_verified", "controls": ["sendSlotHelpKeyword", "mixerSendButton", "mixerSendKnob"]}, "preferred": [{"path": "OSC", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}, {"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "send"}, "readback": {"read": "send0_level", "expect": {"equals": "-6"}}},
       "mixer.set_send_mode_verified": {"find": {"operation": "mixer.set_send_mode_verified", "controls": ["sendSlotHelpKeyword", "mixerSendButton", "mixerSendKnob"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "send"}, "readback": {"read": "send0_mode", "expect": {"equals": "$checked_after"}}},
-      "mixer.ensure_aux_bus_verified": {"find": {"operation": "mixer.ensure_aux_bus_verified", "controls": ["mixerCreateAuxiliaryChannelStrip", "mixerTypeFilterAux"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "cross_track"}, "readback": {"read": "aux_setup", "expect": {"aux_added": true}}},
+      "mixer.ensure_aux_bus_verified": {"find": {"operation": "mixer.ensure_aux_bus_verified", "controls": ["mixerCreateAuxiliaryChannelStrip", "mixerTypeFilterAux"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "return_beside"}, "readback": {"read": "aux_setup", "expect": {"aux_added": true}}},
       "mixer.remove_aux_bus_verified": {"find": {"operation": "mixer.remove_aux_bus_verified", "controls": ["mixerCreateAuxiliaryChannelStrip", "mixerTypeFilterAux"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "return_made"}, "readback": {"read": "aux_setup", "expect": {"aux_added": false}}},
       "mixer.get_side_chain_verified": {"find": {"operation": "mixer.get_side_chain_verified", "controls": ["sideChainPopupHelp"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "compressor"}, "readback": {"read": "side_chain", "expect": {"agrees": "source", "is": {"kind": "none"}, "differs": false, "reply_says": {"state": "A", "write_attempted": false}}}},
       "mixer.set_side_chain_verified": {"find": {"operation": "mixer.set_side_chain_verified", "controls": ["sideChainPopupHelp"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "compressor"}, "readback": {"read": "side_chain", "expect": {"equals": {"kind": "input", "ports": [1]}, "agrees": "after", "reply_says": {"state": "A", "before": {"kind": "none"}, "changed": true}}}},
@@ -414,7 +414,7 @@
       "mixer.get_state": {"find": {"operation": "mixer.get_state", "controls": ["mixerStripNameField"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "named strip controls agree with requested state"},
       "mixer.set_volume": {"find": {"operation": "mixer.set_volume", "selectors": ["trackHeaderVolumeFader", "mixerStripVolumeFader"], "controls": ["sliderVolumeHint"]}, "preferred": [{"path": "MCU", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}, {"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "fader level display equals requested dB step"},
       "mixer.set_pan": {"find": {"operation": "mixer.set_pan", "selectors": ["trackHeaderPanControl"], "controls": ["sliderPanHint"]}, "preferred": [{"path": "MCU", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}, {"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": "pan position equals requested step"},
-      "mixer.set_output_verified": {"find": {"operation": "mixer.set_output_verified", "controls": ["outputSlotHelpKeyword", "outputPopupBusSubmenuTitle"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "aux"}, "readback": {"read": "bus_output", "expect": {"equals": {"kind": "bus", "number": 5}}}},
+      "mixer.set_output_verified": {"find": {"operation": "mixer.set_output_verified", "controls": ["outputSlotHelpKeyword", "outputPopupBusSubmenuTitle"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "aux"}, "readback": {"read": "bus_output", "expect": {"equals": {"kind": "bus", "number": 12}}}},
       "mixer.get_output_verified": {"find": {"operation": "mixer.get_output_verified", "controls": ["outputSlotHelpKeyword", "outputPopupBusSubmenuTitle"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true}, "readback": {"read": "strip0.output", "expect": {"agrees": "current_output"}}},
       "mixer.get_input_bus_verified": {"find": {"operation": "mixer.get_input_bus_verified", "controls": ["inputSlotHelpKeyword"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "bus_input"}, "readback": {"read": "strip0.input", "expect": {"agrees": "current_input", "is": {"kind": "bus", "number": 5}}}},
       "mixer.set_input_bus_verified": {"find": {"operation": "mixer.set_input_bus_verified", "controls": ["inputSlotHelpKeyword"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "bus_input"}, "readback": {"read": "strip0.input", "expect": {"equals": {"kind": "bus", "number": 6}, "agrees": "after", "reply_says": {"state": "A", "before": {"kind": "bus", "number": 5}, "changed": true}}}},
@@ -424,7 +424,7 @@
       "mixer.set_send_bypass_verified": {"find": {"operation": "mixer.set_send_bypass_verified", "controls": ["sendSlotHelpKeyword", "mixerSendButton", "mixerSendKnob"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "send"}, "readback": {"read": "send0_bypass", "expect": {"equals": true}}},
       "mixer.set_send_level_verified": {"find": {"operation": "mixer.set_send_level_verified", "controls": ["sendSlotHelpKeyword", "mixerSendButton", "mixerSendKnob"]}, "preferred": [{"path": "OSC", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}, {"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "send"}, "readback": {"read": "send0_level", "expect": {"equals": "-6"}}},
       "mixer.set_send_mode_verified": {"find": {"operation": "mixer.set_send_mode_verified", "controls": ["sendSlotHelpKeyword", "mixerSendButton", "mixerSendKnob"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "send"}, "readback": {"read": "send0_mode", "expect": {"equals": "$checked_after"}}},
-      "mixer.ensure_aux_bus_verified": {"find": {"operation": "mixer.ensure_aux_bus_verified", "controls": ["mixerCreateAuxiliaryChannelStrip", "mixerTypeFilterAux"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "cross_track"}, "readback": {"read": "aux_setup", "expect": {"aux_added": true}}},
+      "mixer.ensure_aux_bus_verified": {"find": {"operation": "mixer.ensure_aux_bus_verified", "controls": ["mixerCreateAuxiliaryChannelStrip", "mixerTypeFilterAux"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "return_beside"}, "readback": {"read": "aux_setup", "expect": {"aux_added": true}}},
       "mixer.remove_aux_bus_verified": {"find": {"operation": "mixer.remove_aux_bus_verified", "controls": ["mixerCreateAuxiliaryChannelStrip", "mixerTypeFilterAux"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "return_made"}, "readback": {"read": "aux_setup", "expect": {"aux_added": false}}},
       "mixer.get_side_chain_verified": {"find": {"operation": "mixer.get_side_chain_verified", "controls": ["sideChainPopupHelp"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "compressor"}, "readback": {"read": "side_chain", "expect": {"agrees": "source", "is": {"kind": "none"}, "differs": false, "reply_says": {"state": "A", "write_attempted": false}}}},
       "mixer.set_side_chain_verified": {"find": {"operation": "mixer.set_side_chain_verified", "controls": ["sideChainPopupHelp"]}, "preferred": [{"path": "Accessibility", "state": "unmeasured", "evidence": null, "reason": "Awaiting fixture trial on Logic 13.0.1"}], "fallback": null, "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "compressor"}, "readback": {"read": "side_chain", "expect": {"equals": {"kind": "input", "ports": [1]}, "agrees": "after", "reply_says": {"state": "A", "before": {"kind": "none"}, "changed": true}}}},
@@ -704,6 +704,8 @@
       "externalMIDILane": {"labels": ["외부 MIDI"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "fileMenuBar": {"labels": ["파일"], "roles": ["AXMenuBarItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
       "flattenStackMenuItem": {"labels": ["스택 평탄화"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "flexPitchMode": {"labels": ["Flex Pitch"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "flexToggle": {"labels": ["Flex 보기/가리기"], "roles": [], "reads": [], "match": "prefix", "coverage": "derived"},
       "folderStackRadio": {"labels": ["폴더 스택"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "goToMenuItem": {"labels": ["이동"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "goToPositionDialogTitle": {"labels": ["위치로 이동"], "roles": ["AXWindow"], "reads": ["title"], "match": "exact_strict", "coverage": "measured"},
@@ -1142,6 +1144,8 @@
       "externalMIDILane": {"labels": ["External MIDI"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "fileMenuBar": {"labels": ["File"], "roles": ["AXMenuBarItem"], "reads": ["title", "description"], "match": "exact", "coverage": "measured"},
       "flattenStackMenuItem": {"labels": ["Flatten Stack"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "flexPitchMode": {"labels": ["Flex Pitch"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
+      "flexToggle": {"labels": ["Show/Hide Flex"], "roles": [], "reads": [], "match": "prefix", "coverage": "derived"},
       "folderStackRadio": {"labels": ["Folder stack", "Folder Stack"], "roles": [], "reads": [], "match": "exact", "coverage": "derived"},
       "goToMenuItem": {"labels": ["Go To"], "roles": ["AXMenuItem"], "reads": ["title"], "match": "exact", "coverage": "measured"},
       "goToPositionDialogTitle": {"labels": ["Go To Position"], "roles": ["AXWindow"], "reads": ["title"], "match": "exact_strict", "coverage": "measured"},
@@ -1482,6 +1486,7 @@
       "\ucde8\uc18c|Cancel": "취소",
       "\uc0c8\ub85c\uc6b4 \ud2b8\ub799|New Track": "새로운 트랙",
       "\ud2b8\ub799|Tracks": "트랙",
+      "44.1kHz|44.1 kHz": "44.1kHz",
       "\uc778\ud130\ub9ac\ube0c|Interleaved": "인터리브",
       "\uc5c6\uc74c|None": "없음",
       "\uc624\ud504\ub77c\uc778|Offline": "오프라인",
@@ -1495,7 +1500,6 @@
       "\ud30c\uc77c|File": "파일",
       "\ubaa8\ub4e0 MIDI \ud2b8\ub799\uc744 MIDI \ud30c\uc77c\ub85c\u2026|All MIDI Tracks as MIDI File\u2026": "모든 MIDI 트랙을 MIDI 파일로…",
       "\uc120\ud0dd|Choose": "선택",
-      "\uacbd\uace0|Alert": "경고",
       "\ud15c\ud3ec \uac00\uc838\uc624\uae30|Import Tempo": "템포 가져오기",
       "\uc800\uc7a5\ud558\uc9c0 \uc54a\uc74c|Don\u2019t Save": "저장하지 않음",
       "CD/DVD\uc5d0 \uad7d\uae30|Burn to CD / DVD": "CD/DVD에 굽기",
@@ -1516,18 +1520,17 @@
       "\uc120\ud0dd \ubd80\ubd84\uc5d0 \uc5f0\uacb0|Link to selection": "선택 부분에 연결",
       "\uc120\ud0dd \ubd80\ubd84\uc5d0\uc11c \ub300\uce58|Replace on selection": "선택 부분에서 대치",
       "\uc778\uc2a4\ud399\ud130|Inspector": "인스펙터",
-      "\ucf2c|On": "켬",
       "\ubd88\ub7ec\uc624\uae30\u2026|Load\u2026": "불러오기…",
       "\ubcf4\uae30|View": "보기",
       "\ube0c\ub77c\uc6b0\uc800|Browser": "브라우저",
       "\uc5f4\uae30|open": "열기",
-      "\ub2eb\uae30|Close": "닫기",
       "\ubaa8\ub4e0 \ud65c\uc131 \ud544\ud130 \uc81c\uac70|Remove All Active Filters": "모든 활성 필터 제거",
       "\ub2e4\uc74c \ud30c\uc77c\uc5d0 \ub300\ud574 \uc5ec\ub7ec \uac1c\uc758 \uc77c\uce58 \ud56d\ubaa9\uc774 \ubc1c\uacac\ub428|Multiple matches found for file:": "다음 파일에 대해 여러 개의 일치 항목이 발견됨",
       "\ud30c\uc77c \uacbd\ub85c \uc120\ud0dd|File Path Select": "파일 경로 선택",
       "\uc5f4\uae30|Open": "열기",
       "\ud328\ub2dd|pan": "패닝",
       "\uc194\ub85c|solo": "솔로",
+      "\ucf2c|On": "켬",
       "\ube0c\ub77c\uc6b0\uc800 \ubcf4\uae30|Show Browser": "브라우저 보기",
       "\ube0c\ub77c\uc6b0\uc800 \uac00\ub9ac\uae30|Hide Browser": "브라우저 가리기",
       "\ube0c\ub77c\uc6b0\uc800 \uc228\uae30\uae30|Hide Browser": "브라우저 숨기기",
@@ -1548,6 +1551,7 @@
       "\ucde8\uc18c|Cancel": "Cancel",
       "\uc0c8\ub85c\uc6b4 \ud2b8\ub799|New Track": "New Track",
       "\ud2b8\ub799|Tracks": "Tracks",
+      "44.1kHz|44.1 kHz": "44.1 kHz",
       "\uc778\ud130\ub9ac\ube0c|Interleaved": "Interleaved",
       "\uc5c6\uc74c|None": "None",
       "\uc624\ud504\ub77c\uc778|Offline": "Offline",
@@ -1561,7 +1565,6 @@
       "\ud30c\uc77c|File": "File",
       "\ubaa8\ub4e0 MIDI \ud2b8\ub799\uc744 MIDI \ud30c\uc77c\ub85c\u2026|All MIDI Tracks as MIDI File\u2026": "All MIDI Tracks as MIDI File…",
       "\uc120\ud0dd|Choose": "Choose",
-      "\uacbd\uace0|Alert": "Alert",
       "\ud15c\ud3ec \uac00\uc838\uc624\uae30|Import Tempo": "Import Tempo",
       "\uc800\uc7a5\ud558\uc9c0 \uc54a\uc74c|Don\u2019t Save": "Don’t Save",
       "CD/DVD\uc5d0 \uad7d\uae30|Burn to CD / DVD": "Burn to CD / DVD",
@@ -1582,18 +1585,17 @@
       "\uc120\ud0dd \ubd80\ubd84\uc5d0 \uc5f0\uacb0|Link to selection": "Link to selection",
       "\uc120\ud0dd \ubd80\ubd84\uc5d0\uc11c \ub300\uce58|Replace on selection": "Replace on selection",
       "\uc778\uc2a4\ud399\ud130|Inspector": "Inspector",
-      "\ucf2c|On": "On",
       "\ubd88\ub7ec\uc624\uae30\u2026|Load\u2026": "Load…",
       "\ubcf4\uae30|View": "View",
       "\ube0c\ub77c\uc6b0\uc800|Browser": "Browser",
       "\uc5f4\uae30|open": "open",
-      "\ub2eb\uae30|Close": "Close",
       "\ubaa8\ub4e0 \ud65c\uc131 \ud544\ud130 \uc81c\uac70|Remove All Active Filters": "Remove All Active Filters",
       "\ub2e4\uc74c \ud30c\uc77c\uc5d0 \ub300\ud574 \uc5ec\ub7ec \uac1c\uc758 \uc77c\uce58 \ud56d\ubaa9\uc774 \ubc1c\uacac\ub428|Multiple matches found for file:": "Multiple matches found for file:",
       "\ud30c\uc77c \uacbd\ub85c \uc120\ud0dd|File Path Select": "File Path Select",
       "\uc5f4\uae30|Open": "Open",
       "\ud328\ub2dd|pan": "pan",
       "\uc194\ub85c|solo": "solo",
+      "\ucf2c|On": "On",
       "\ube0c\ub77c\uc6b0\uc800 \ubcf4\uae30|Show Browser": "Show Browser",
       "\ube0c\ub77c\uc6b0\uc800 \uac00\ub9ac\uae30|Hide Browser": "Hide Browser",
       "\ube0c\ub77c\uc6b0\uc800 \uc228\uae30\uae30|Hide Browser": "Hide Browser",
@@ -1759,6 +1761,7 @@
       "AXHelpers.setAttribute(original.control, kAXValueAttribute as String)": ["nav.open_marker_list"],
       "AXHelpers.performActionResult(retained, kAXPressAction as String)": ["nav.open_marker_list"],
       "AXHelpers.setAttribute(item, kAXSelectedAttribute)": ["nav.open_marker_list"],
+      "AXHelpers.setAttribute($0, kAXSelectedAttribute)": ["nav.create_marker", "nav.rename_marker"],
       "AXHelpers.setAttribute( window,)": ["nav.open_marker_list"],
       "AXHelpers.performAction(window, kAXRaiseAction)": ["nav.open_marker_list"]
     },
@@ -2019,6 +2022,8 @@
       "panel.press( confirm, opens: { panel.identifier($0)": ["project.bounce"],
       "panel.press(save, project: request.projectPath)": ["project.bounce"],
       "AXHelpers.performAction(box, kAXPressAction as String)": ["project.bounce"],
+      "AXHelpers.setAttribute(segment, kAXValueAttribute as String)": ["project.bounce"],
+      "AXHelpers.performAction(bar, tens)": ["project.bounce"],
       "AXHelpers.performAction(popup, kAXPressAction as String)": ["project.bounce"],
       "AXHelpers.performAction(items[0], kAXPressAction as String)": ["project.bounce"],
       "AXHelpers.performAction(menu, kAXCancelAction as String)": ["project.bounce"]
@@ -2139,7 +2144,7 @@
       "s.press(search, w, 'AXConfirm')": ["track.set_instrument"],
       "s.press(load, w)": ["track.set_instrument"],
       "s.set(f, str(path.parent), w)": ["track.set_instrument"],
-      "s.press(s.get(w, 'Button', ui_flows.label('\ub2eb\uae30', 'Close', s.locale), depth=1), w, closes=True)": ["track.set_instrument"],
+      "s.press(s.el(w, 'CloseButton'), w, closes=True)": ["track.set_instrument"],
       "s.press(browser_one(s, panel, 'Button', ui_flows.label('\ubaa8\ub4e0 \ud65c\uc131 \ud544\ud130 \uc81c\uac70', 'Remove All Active Filters', s.locale)), w)": ["track.set_instrument"],
       "s.press(s.get(w, 'Button', ui_flows.label('\uc5f4\uae30', 'Open', s.locale), ident='OKButton'), w)": ["track.set_instrument"],
       "s.menu(ui_flows.label('\ubcf4\uae30', 'View', s.locale), label)": ["view.toggle_library"],
@@ -2172,7 +2177,7 @@
   "resources": {
     "locales": ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"],
     "keyCount": 10146,
-    "digest": "7d1c49ce982cb4307caea6c66f02abc3ed09b22f977d6d08e120f8d12fd43589"
+    "digest": "b7ac123bdb6bdd85a190050ae1ed3a18457076070ee47d3ce0de3e2e137b9612"
   },
   "commands": [
     {"id": "globalMenuItemCall:Logic Pro/Settings/General…:1", "role": "AXMenuItem", "conditional": false, "ancestry": {"en-US": ["Logic Pro", "Settings"], "ko-KR": ["Logic Pro", "설정"], "ja-JP": ["Logic Pro", "設定"], "de-DE": ["Logic Pro", "Projekteinstellungen"], "es-ES": ["Logic Pro", "Ajustes"], "fr-FR": ["Logic Pro", "Réglages"], "it-IT": ["Logic Pro", "Impostazioni"], "pt-BR": ["Logic Pro", "Ajustes"], "zh-CN": ["Logic Pro", "设置"], "zh-TW": ["Logic Pro", "設定"]}, "keys": [["Localizable.strings", "General…"]], "labels": {"en-US": "General…", "ko-KR": "일반…", "ja-JP": "一般…", "de-DE": "Allgemein …", "es-ES": "General…", "fr-FR": "Générales…", "it-IT": "Generali…", "pt-BR": "Geral…", "zh-CN": "通用…", "zh-TW": "一般⋯"}},
@@ -3958,6 +3963,30 @@
       "labels": {"en-US": ["Flatten Stack"], "ko-KR": ["스택 평탄화"], "ja-JP": ["スタックをフラット化"], "de-DE": ["Spurstapel reduzieren"], "es-ES": ["Compactar pila"], "fr-FR": ["Aplatir la pile"], "it-IT": ["Compatta pila"], "pt-BR": ["Nivelar Stack"], "zh-CN": ["展平堆栈"], "zh-TW": ["壓平堆疊"]},
       "areas": ["arrange.menus"],
       "roles": ["AXMenuItem"],
+      "locations": {}
+    },
+    "flexPitchMode": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Flex%20Pitch#value",
+          "value": "Flex Pitch"
+        }
+      ],
+      "labels": {"en-US": ["Flex Pitch"], "ko-KR": ["Flex Pitch"], "ja-JP": ["Flex Pitch"], "de-DE": ["Flex Pitch"], "es-ES": ["Flex Pitch"], "fr-FR": ["Flex Pitch"], "it-IT": ["Flex Pitch"], "pt-BR": ["Flex Pitch"], "zh-CN": ["Flex Pitch"], "zh-TW": ["Flex 音高"]},
+      "areas": [],
+      "roles": [],
+      "locations": {}
+    },
+    "flexToggle": {
+      "keys": [
+        {
+          "ref": "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Show%2FHide%20Flex#value",
+          "value": "Show/Hide Flex"
+        }
+      ],
+      "labels": {"en-US": ["Show/Hide Flex"], "ko-KR": ["Flex 보기/가리기"], "ja-JP": ["Flexを表示/非表示"], "de-DE": ["Flex ein-/ausblenden"], "es-ES": ["Mostrar/ocultar Flex"], "fr-FR": ["Afficher/Masquer Flex"], "it-IT": ["Mostra/nascondi Flex"], "pt-BR": ["Mostrar/ocultar Flex"], "zh-CN": ["显示/隐藏 Flex"], "zh-TW": ["顯示/隱藏 Flex"]},
+      "areas": [],
+      "roles": [],
       "locations": {}
     },
     "folderStackRadio": {
@@ -8885,7 +8914,7 @@
       "selection": "aux",
       "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "aux"},
       "routes": ["Accessibility"],
-      "readback": {"read": "bus_output", "expect": {"equals": {"kind": "bus", "number": 5}}},
+      "readback": {"read": "bus_output", "expect": {"equals": {"kind": "bus", "number": 12}}},
       "lastMeasuredBuild": null
     },
     "mixer.get_output_verified": {
@@ -9012,8 +9041,8 @@
       "owner": "owned project",
       "area": ["mixerCreateAuxiliaryChannelStrip", "mixerTypeFilterAux"],
       "foldedForms": [],
-      "selection": "cross_track",
-      "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "cross_track"},
+      "selection": "return_beside",
+      "preconditions": {"document": true, "window": "owned project", "frontmost": "required for keys and clicks", "unique": true, "recipe_state": "return_beside"},
       "routes": ["Accessibility"],
       "readback": {"read": "aux_setup", "expect": {"aux_added": true}},
       "lastMeasuredBuild": null

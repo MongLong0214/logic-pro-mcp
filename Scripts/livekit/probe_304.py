@@ -166,8 +166,12 @@ def read_mode(it):
                 if it.L.matches((it.get(w, "AXTitle") or "").split(" - ")[-1], "projectSettingsMenuItem")]
 
     require(owned(it, it.window()) and not pages(), "lost copy or settings left open")
-    it.press_menu(["fileMenuBar", "projectSettingsMenuItem", "smartTempoSettingsMenuItem"])
-    page, = wait_for(pages, bool, 4)
+    # A press on a menu item whose menu was never opened can answer 0 and do nothing; nothing is shown then.
+    for _ in range(2):
+        it.press_menu(["fileMenuBar", "projectSettingsMenuItem", "smartTempoSettingsMenuItem"])
+        if wait_for(pages, bool, 4):
+            break
+    page, = pages()
     require((it.get(page, "AXTitle") or "").rsplit(" - ", 1)[0] in (it.copy.name, it.copy.stem),
             "settings page for a different project")
     try:

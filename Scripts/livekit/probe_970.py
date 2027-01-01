@@ -629,14 +629,14 @@ def controls(it, shape, base, results):
                 and color.get("palette_index") == saved[target]["color"]
                 and color.get("strip") == saved[target]["channel"], "reopened target not rebound")
         results["reopen"] = True
-        from session_fixture import SHARE
+        share = same_channel_titles()
         selected, failed = it.call("tracks.select", {"target_ref": target_row["track_ref"]})
         require(not failed and selected.get("verified") and it.read_tracks_selected() == [target],
                 "linked fixture needs exactly Target selected")
         bar = it.get(it.app(), "AXMenuBar")
         menu, = [m for m in it.ax.children(bar) if it.L.matches(it.get(m, "AXTitle"), "trackMenuBar")]
         item, = [e for e, _ in it.ax.walk(menu, 6) if it.get(e, "AXRole") == "AXMenuItem"
-                 and it.get(e, "AXTitle") in SHARE and it.get(e, "AXEnabled")]
+                 and it.get(e, "AXTitle") in share and it.get(e, "AXEnabled")]
         stopped(it)
         require(it.read_tracks_selected() == [target] and it.ax.perform(item, "AXPress") == 0, "share failed")
         it.settle("tracks", lambda names: len(names) == len(saved) + 1)
@@ -659,6 +659,13 @@ def controls(it, shape, base, results):
             require(refused and reply.get("state") == "C" and reply.get("write_attempted") is False,
                     f"linked write not refused before mutation {reply}")
         results["linked"] = not document(it) and snapshot(it.copy)[0] == stamp
+
+
+def same_channel_titles():
+    """The menu row "New Track With Same Channel" as every census of the ten languages shows it."""
+    rows = json.loads((REPO / "docs/ui-flows.json").read_text())["commands"]
+    row, = [r for r in rows if r["id"] == "globalMenuItemCall:Track/Other/New Track With Same Channel:1"]
+    return set(row["labels"].values())
 
 
 def batch_colors(it):

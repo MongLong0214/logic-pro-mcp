@@ -743,7 +743,8 @@ struct ExportByPanelTests {
         #expect(model.rangeSteps < 40)
         let settings = try #require(sharedJSONObject(ProjectBounce.envelope(outcome, request).message)?["settings"] as? [String: Any])
         #expect(settings["start"] as? String == "1 1 1 1" && settings["end"] as? String == "129 1 1 1")
-        #expect(settings["whole_project"] as? Bool == true)
+        let whole = try #require(settings["whole_project"] as? Bool)
+        #expect(whole)
     }
 
     @Test("a range that cannot be set to the project is refused before the bounce, and named")
@@ -755,7 +756,8 @@ struct ExportByPanelTests {
         request.range = .project
         let outcome = ProjectBounce.perform(request, logic: CycleBox().attach(model.logic))
         #expect(outcome.state == .refused && outcome.stage == "range_not_project" && !outcome.fired)
-        #expect(outcome.hint?.contains("2 1 1 1 to 3 1 1 1") == true)
+        let hint = try #require(outcome.hint)
+        #expect(hint.contains("2 1 1 1 to 3 1 1 1"))
         #expect(model.presses == 0 && model.open == .none && place.files(place.out).isEmpty)
     }
 
@@ -783,7 +785,9 @@ struct ExportByPanelTests {
             request.range = range
             let outcome = ProjectBounce.perform(request, logic: CycleBox().attach(model.logic))
             #expect(outcome.state == .verified && model.rangeSteps == 0)
-            #expect(outcome.settings?.start == "2 1 1 1" && outcome.settings?.wholeProject == false)
+            let shown = try #require(outcome.settings)
+            let whole = try #require(shown.wholeProject)
+            #expect(shown.start == "2 1 1 1" && !whole)
         }
     }
 

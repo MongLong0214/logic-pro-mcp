@@ -321,6 +321,8 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
     private let delayMs: Int?
     private let endpoints: Int
     private(set) var queries = 0
+    private(set) var unplugged = 0
+    func unplug() { unplugged += 1 }
     /// Runs inside the endpoint census, standing in for a request that expires while it runs.
     var duringCensus: (@Sendable () -> Void)?
     init(answerAfterMs delayMs: Int?, endpoints: Int = 1) { self.delayMs = delayMs; self.endpoints = endpoints }
@@ -386,6 +388,23 @@ private actor AnsweringMCUSurface: MCUTransportProtocol {
         let started = Date()
         #expect(await mcu.awaitFirstFeedback(timeoutMs: 1_500) == nil)
         #expect(Date().timeIntervalSince(started) < 1)
+    }
+
+    /// #2040: a surface that is bound already says nothing by itself; the setup plugs its port in anew and is greeted.
+    @Test func aBoundSilentSurfaceIsHeardAfterItsPortIsPluggedInAnew() async throws {
+        let surface = AnsweringMCUSurface(answerAfterMs: 0)
+        let cache = StateCache()
+        let mcu = MCUChannel(transport: surface, cache: cache)
+        try await mcu.start()
+        try #require(await mcu.awaitFirstFeedback() != nil)
+        let before = try #require(await cache.getMCUConnection().lastFeedbackAt)
+        let router = ChannelRouter()
+        await router.register(mcu)
+        #expect(await router.replugMCU() == nil)
+        #expect(await surface.unplugged == 1)
+        try #require(await mcu.awaitFirstFeedback() != nil)
+        #expect(try #require(await cache.getMCUConnection().lastFeedbackAt) > before)
+        #expect(await surface.queries == 2)
     }
 
     @Test func aWaitAfterAnUnansweredOneAsksAgain() async throws {

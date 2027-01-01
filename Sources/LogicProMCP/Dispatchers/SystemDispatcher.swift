@@ -1366,6 +1366,14 @@ struct SystemDispatcher: OperationTraceDispatching {
                 // about; polling here would spend five seconds to learn what the drive already said.
                 csVerdict = .couldNotAttempt("the setup drive did not complete")
             case .alreadyConfigured, .configured:
+                // Logic talks when something changes. A surface that was bound before is silent, and its
+                // setup was refused for that silence (Spanish, 13.0.1, S51-langs-es2040). Its port is plugged in anew.
+                if case .alreadyConfigured = csDrive, let failure = await router.replugMCU() {
+                    return await finalizeTrace(toolTextResult(HonestContract.encodeStateC(
+                        error: .portUnavailable, hint: failure,
+                        extras: ["stage": "mcu_restart", "write_attempted": false]
+                    ), isError: true), traceID: csTraceID)
+                }
                 var observed = false
                 for _ in 0..<20 {
                     let conn = await cache.getMCUConnection()
