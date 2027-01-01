@@ -1226,14 +1226,15 @@ def replay_resources(data):
     labels = json.loads((ROOT / "docs/locale/ui-labels.json").read_text())["labels"]
     for name in refs.keys() - data["controls"].keys():
         if refs[name] and name in labels:
-            values[name] = pinned_labels(refs[name], [labels[name]["canonical"], *labels[name]["variants"]])
+            values[name] = pinned_labels(refs[name], labels[name])
     return refs, values, vectors, parameters, resources, data["resources"]["keyCount"]
 
 
-def pinned_labels(uris, names):
+def pinned_labels(uris, entry):
+    """A policy's own texts, each held against the pinned digest of its language."""
     from Scripts import logic_canon as canon
     from Scripts.observations import census_areas
-    result = {}
+    names, result = [entry["canonical"], *entry["variants"]], {}
     for locale, code in census_areas.CODES.items():
         digests = set()
         for ref in map(canon.CanonRef.parse, uris):
@@ -1241,7 +1242,10 @@ def pinned_labels(uris, names):
                 digests.add(pinned_digest(str(canon.CanonRef(ref.source, ref.unit, code, ref.key, ref.field))))
             except (KeyError, ValueError):
                 pass        # this language does not ship the row
-        result[locale] = sorted({v for v in names if canon.short_digest(v) in digests})
+        # Portuguese may differ from the Spanish text in capitals only. The ledger has checked that and names the text.
+        derived = entry.get("coverage_derived", {}).get(locale, "")
+        result[locale] = (sorted({v for v in names if canon.short_digest(v) in digests})
+                          or sorted({v for v in names if ":ships_up_to_case:" in derived and derived.endswith(":" + v)}))
     return result
 
 

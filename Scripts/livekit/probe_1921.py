@@ -373,7 +373,7 @@ def attempt(it, stamp, name, path, resolve, expected, observe):
         if path == "AXValue" and isinstance(after, float) and abs(after - expected) < abs(last - expected):
             # A written AXValue moves a slider of these editors one step towards the value, however far it is.
             last, end = after, time.monotonic() + 2
-            rc = it.ax.set(element, path, expected)
+            rc = it.ax.set(resolve(), path, expected)
         else:
             time.sleep(.075)
         after = observe()
@@ -1141,15 +1141,18 @@ def slider_trial(it, stamp, key, spec):
         require(caps["settable"] and caps["actions"] is not None, "no writable AXValue")
         raw, lo, hi, display = [it.get(element, "AX" + k) for k in ("Value", "MinValue", "MaxValue", "ValueDescription")]
         require(display and lo <= raw <= hi and lo < hi, "no slider range or display")
-        # One step of a long scale can stay below what the display rounds to (ChromaVerb's Decay).
-        step = (hi - lo) / 50 if hi - lo <= 2 else max(1, round((hi - lo) / 50))
-        wanted = raw + step if raw + step <= hi else raw - step
-        require(lo <= wanted <= hi, "unsafe step")
+        step = (hi - lo) / 50 if hi - lo <= 2 else 1
+        step = step if raw + 5 * step <= hi else -step
+        require(lo <= raw + 5 * step <= hi, "unsafe step")
         def value():
             return it.get(resolve(), "AXValue")
-        seen = attempt(it, stamp, key, "AXValue", resolve, wanted, value)
-        changed = it.get(resolve(), "AXValueDescription")
-        require(seen == wanted, "slider missed requested target")
+        # One step of a long scale can stay below what the display rounds to (ChromaVerb's Decay): go on until it shows.
+        for n in range(1, 6):
+            wanted = raw + n * step
+            require(attempt(it, stamp, key, "AXValue", resolve, wanted, value) == wanted, "slider missed requested target")
+            changed = it.get(resolve(), "AXValueDescription")
+            if changed != display:
+                break
         require(attempt(it, stamp, key, "AXValue", resolve, raw, value) == raw
                 and it.get(resolve(), "AXValueDescription") == display, "slider restore failed")
         require(changed and changed != display, "display did not change")
@@ -1222,9 +1225,9 @@ LEGACY = ("Version 5", "Any Material", "Monophonic", "Pads", "Rhythmic", "Beats 
 def unexpected_changes(logic, changes):
     # Keep the raw comparison in records.jsonl. Only these exact transitions
     # are accounted for by the installed patch's tables.
-    # With and without a no-break space it is one label; the index of the declared Logic cannot tell them apart.
+    # A no-break space or a capital makes no other label: the index of the declared Logic cannot tell them apart.
     def spaced(labels):
-        return {k: sorted({v.replace("\xa0", " ") for v in vs}) for k, vs in labels.items()}
+        return {k: sorted({v.replace("\xa0", " ").casefold() for v in vs}) for k, vs in labels.items()}
     remaining = {k: c for k, c in changes.items() if not (isinstance(c.get("expected"), dict) and isinstance(c.get("observed"), dict)
                                                           and spaced(c["expected"]) == spaced(c["observed"]))}
     if logic == PATCH_HOST:
