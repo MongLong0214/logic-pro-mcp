@@ -2993,8 +2993,10 @@ enum AXLocalePolicy {
     )
     static let automationModeTrim = LabelSet(
         canonical: "trim",
-        variants: ["트림"],
-        rationale: "Retained automation-mode value tokens after automation-context gating; read-only. The reader tokenizes description/title/value, not AXHelp. The whole QuickHelp Automation Mode Trim Title and unrelated Trim editing/Controller Assignments rows do not establish this popup value; its own value provider remains unidentified. No translated mode is guessed."
+        variants: ["다듬기", "トリム", "Trimmen", "Acortar", "Ajuster", "Taglia", "Recortar", "修剪", "裁剪"],
+        rationale: "Classifies the automation mode Trim, in the strip's automation menu and its group; read-only classifier."
+            + " The menu's Trim item is Logic.framework's Localizable.strings row `Trim`, beside its `Relative`: an outside tester's French Logic 13.0.1 shows `Ajuster` and `Relatif` there while Read, Touch, Latch and Write stay English, which are MAMixer's values in French (#2048). MAMixer, the table of the other modes, has no Trim row. Its ten values are that row's, read from the installed Logic on 2027-01-01; `Trim#mti` holds the same ten. The Korean `트림` this set carried is a whole value nowhere in Logic (Scripts/logic_canon.py locate), so it is gone. The Edit menu's Trim submenu shows the same text, which is why the track-header read keeps its evidence scope. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Trim#value"
     )
     static let automationModeTouch = LabelSet(
         canonical: "touch",

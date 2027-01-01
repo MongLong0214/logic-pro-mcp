@@ -2421,6 +2421,25 @@ struct Issue291SideChainTests {
         #expect(f.sideChain == "내부")
     }
 
+    /// #2048: a bus a strip feeds is listed as `Bus 1 ← Keys`. It is chosen, read back and put back, and `offered`
+    /// keeps Logic's own text.
+    @Test(arguments: ["Bus 1 ← Keys", "Bus 1 ← Keys  (버스 1)", "Bus 1  (버스 1) ← Keys"])
+    func aBusWithASourceIsChosenReadAndPutBack(_ title: String) async throws {
+        let f = FakeMixer()
+        f.sideChainEntries = [("버스", [title, "Bus 2"])]
+        let r = try await run(f, ["source": "bus:1", "expected_current": "none"])
+        #expect(r["state"] as? String == "A", "\(r)")
+        #expect((r["after"] as? [String: Any])?["number"] as? Int == 1)
+        #expect(f.sideChain == title)
+        let read = try await run(f, writing: false)
+        #expect((read["source"] as? [String: Any])?["number"] as? Int == 1)
+        #expect(read["title"] as? String == title)
+        let offered = try #require(read["offered"] as? [String])
+        #expect(offered == [title, "Bus 2"])
+        #expect(try await run(f, ["source": "none", "expected_current": "bus:1"])["state"] as? String == "A")
+        #expect(f.sideChain == "내부")
+    }
+
     @Test func physicalTargetDoesNotBorrowAnIdenticallyNamedEditor() async throws {
         let f = FakeMixer()
         f.strips[1].name = f.strips[0].name
