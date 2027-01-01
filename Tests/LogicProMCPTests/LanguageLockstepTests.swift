@@ -3,7 +3,7 @@ import Testing
 @testable import LogicProMCP
 
 /// Every decision of an English run, asked again with the text Logic shows in its place in nine other languages.
-/// `Scripts/language_pairs.py` makes the pairs and says how. Without `LPM_LANGUAGE_PAIRS` only the judge is tested.
+/// `Scripts/language_pairs.py` makes the pairs and says how. Without `LPM_LANGUAGE_PAIRS` a pair in German stands for them.
 enum LanguageLockstep {
     struct Pairs: Decodable {
         let decisions: [Decision]
@@ -96,13 +96,27 @@ enum LanguageLockstep {
     }
 
     static let pairsFile = ProcessInfo.processInfo.environment["LPM_LANGUAGE_PAIRS"]
+
+    /// What `language_pairs.py` writes, for one value: the sample of a run without `LPM_LANGUAGE_PAIRS`.
+    static let sample = """
+    {"decisions": [{"kind": "parse", "name": "level", "canonical": "", "mode": "", "text": "-6.0 dB", "variants": [],
+                    "operations": ["mixer.set_volume"],
+                    "shown": {"de-DE": {"how": "no words", "alternatives": [["-6.0 dB", "-6,0 dB"]]}}}],
+     "rows": {"mixer.set_volume": ["mixer.set_volume"], "edit.undo": ["edit.undo"]}, "compared": {"edit.undo": []},
+     "unasked": {}}
+    """
 }
 
 @Suite struct LanguageLockstepTests {
-    @Test("The decisions of the English run come out the same in every language",
-          .enabled(if: LanguageLockstep.pairsFile != nil))
+    @Test("The decisions of the English run come out the same in every language")
     func everyLanguage() throws {
-        let path = try #require(LanguageLockstep.pairsFile)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("language-pairs-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let path = LanguageLockstep.pairsFile ?? folder.appendingPathComponent("pairs.json").path
+        if LanguageLockstep.pairsFile == nil {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try LanguageLockstep.sample.write(toFile: path, atomically: true, encoding: .utf8)
+        }
         let pairs = try JSONDecoder().decode(LanguageLockstep.Pairs.self, from: Data(contentsOf: URL(fileURLWithPath: path)))
         let decisions = pairs.decisions
         #expect(!decisions.isEmpty)
@@ -138,6 +152,7 @@ enum LanguageLockstep {
             .write(to: URL(fileURLWithPath: path + ".open.json"))
         let faults = open.filter { $0["verdict"] as? String == "DIVERGES" }.count
         #expect(faults == 0, "see \(path).open.json")
+        if LanguageLockstep.pairsFile == nil { #expect(live == ["de-DE": ["edit.undo"]]) }
     }
 
     @Test("The judge tells a known word, an unknown word and an undecided one apart")

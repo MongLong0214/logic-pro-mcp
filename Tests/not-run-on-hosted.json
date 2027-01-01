@@ -19,6 +19,7 @@
     {"id": "LogicProMCPTests.Issue1906OfflinePluginsTests/oracleLanes()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
     {"id": "LogicProMCPTests.Issue1906OfflineSendsTests/oracle()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
     {"id": "LogicProMCPTests.Issue1906OfflineSendsTests/savedPairs()", "class": "logic_host", "reason": "checks the offline editor against the Logic 13 saves of the logicxkit v0.22.0 corpus on this Mac (LPM_LOGICXKIT_CORPUS)"},
+    {"id": "LogicProMCPTests.Issue1906OfflineTrackCreateTests/deleteOrderedAudio()", "class": "logic_host", "reason": "edits this Mac's copy of the R11 fixture project, which is not in the repository"},
     {"id": "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracle()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
     {"id": "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleAdd()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
     {"id": "LogicProMCPTests.Issue1906OfflineTrackCreateTests/oracleStack()", "class": "logic_host", "reason": "checks the offline editor against logicxkit on this Mac's Logic 13 save (LPM_LOGIC13_FIXTURE, LPM_LOGICXKIT_PYTHON)"},
