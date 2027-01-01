@@ -122,7 +122,8 @@ extension AccessibilityChannel {
         func text() -> AutomationMode? { group().flatMap { automationMode(named: AXHelpers.getDescription($0, runtime: ax)) } }
         func drawn() -> Bool { group().map { isDrawn($0, in: mixer.mixer, runtime: ax) } == true }
         var mark: AutomationMode?
-        func observed() -> AutomationMode? { drawn() ? text() : mark }
+        func readable() -> Bool { drawn() && text() != nil }
+        func observed() -> AutomationMode? { readable() ? text() : mark }
         let source: AXMixerStripBinding.Binding? = {
             guard case .found(let window) = AXLogicProElements.arrangeWindowRead(runtime: runtime),
                   case .success(.some(let document)) = AXLogicProElements.projectPickerDocumentRead(window, runtime: runtime)
@@ -156,14 +157,14 @@ extension AccessibilityChannel {
             }
             return found
         }
-        let hidden = !drawn()
-        guard let control = group(), case let before = text(), hidden || before != nil else {
-            // With Trim or Relative on, the strip names a compound mode such as `T-Touch`.
-            let shown = group().flatMap { AXHelpers.getDescription($0, runtime: ax) }.map { " as one mode: it shows \"\($0)\"" } ?? ""
-            return refuse(.elementNotFound, "The automation control of track \(track)'s strip could not be read\(shown)")
+        // A text that names no known mode is no evidence either: Creator Studio's strip says `Écriture` where its menu
+        // says Write (#2048). The menu decides, and refuses a mode with Trim or Relative on, such as `T-Touch`.
+        let byMark = !readable()
+        guard let control = group(), case let before = text() else {
+            return refuse(.elementNotFound, "The automation control of track \(track)'s strip could not be read")
         }
         var extras: [String: Any] = ["operation": operation, "track": track, "track_name": rows[track].name, "mode": requested.rawValue,
-                                     "mode_before": hidden ? NSNull() : before?.rawValue ?? NSNull(), "via": "mixer_strip_menu"]
+                                     "mode_before": byMark ? NSNull() : before?.rawValue ?? NSNull(), "via": "mixer_strip_menu"]
         func interrupted(_ stop: OperationTraceContext.AutomationStop) -> ChannelResult {
             extras["observed_mode"] = observed()?.rawValue ?? NSNull()
             return AutomationRefusal.result(stop, fields: extras)
@@ -197,8 +198,8 @@ extension AccessibilityChannel {
                 hint: "Logic's existing or unreadable popup was left alone.", extras: extras))
         }
         if let stop = OperationTraceContext.automationInterruption { return interrupted(stop) }
-        if !hidden, before == requested { return finish(false, before) }
-        if !hidden, observing { return refuse(.unsupportedState, "The strip is in another mode") }
+        if !byMark, before == requested { return finish(false, before) }
+        if !byMark, observing { return refuse(.unsupportedState, "The strip is in another mode") }
         guard lists.count == 1 else { return refuse(.elementNotFound, "The automation menu cannot be opened") }
         guard OperationTraceContext.admitAutomation("automation_menu") else {
             return interrupted(OperationTraceContext.automationInterruption ?? .gateLost)
@@ -222,7 +223,7 @@ extension AccessibilityChannel {
             if let owned, !CFEqual(menu, owned) { ambiguous = true; return true }
             let items = AXHelpers.getChildren(menu, runtime: ax)
             let modes = items.compactMap { automationMode(named: AXHelpers.getTitle($0, runtime: ax)) }
-            guard hidden ? !modes.isEmpty : modes.contains(where: { $0 == before }) else {
+            guard byMark ? !modes.isEmpty : modes.contains(where: { $0 == before }) else {
                 // Never fall back to Escape for an identifiable foreign menu.
                 if !items.isEmpty { ambiguous = true; return true }
                 return false
@@ -289,7 +290,7 @@ extension AccessibilityChannel {
             return .error(HonestContract.encodeStateC(error: .elementNotFound,
                 hint: "The automation menu did not offer a verified, unique \(requested.rawValue) item.", extras: extras))
         }
-        if hidden {
+        if byMark {
             mark = markedMode(in: menu, runtime: ax)
             extras["mode_before"] = mark?.rawValue ?? NSNull()
             extras["mode_read_from"] = "menu_mark"
@@ -297,9 +298,10 @@ extension AccessibilityChannel {
                 closeOwned()
                 guard let mark else {
                     extras["write_attempted"] = false
-                    return .error(HonestContract.encodeStateC(error: .elementNotFound, hint: "The automation control of track \(track)'s strip "
-                        + "is out of view, where Logic does not renew its text, and the menu marks no single mode. Drag the Mixer's upper edge up "
-                        + "until the control is visible and try again; the mode was not changed", extras: extras))
+                    return .error(HonestContract.encodeStateC(error: .elementNotFound, hint: "The menu of track \(track)'s strip marks no single "
+                        + "automation mode; the strip shows \"\(AXHelpers.getDescription(control, runtime: ax) ?? "nothing")\""
+                        + (drawn() ? "" : ", but it is out of view, where Logic does not renew its text. Drag the Mixer's upper edge up "
+                            + "until the control is visible and try again") + "; the mode was not changed", extras: extras))
                 }
                 guard extras["menu_closed"] as? Bool == true else {
                     extras["observed_mode"] = mark.rawValue
@@ -315,7 +317,7 @@ extension AccessibilityChannel {
         Press.once(item, runtime: ax)
         extras["write_attempted"] = true
         mark = nil
-        _ = wait(OperationTraceContext.menuReadbackSeconds) { (observed() == requested || !drawn()) && menus().isEmpty }
+        _ = wait(OperationTraceContext.menuReadbackSeconds) { (observed() == requested || !readable()) && menus().isEmpty }
         closeOwned()
         // Two clean reads after the mode: the warning can come a moment later than the mode does.
         var modal = AutomationModalWatch()
@@ -325,7 +327,7 @@ extension AccessibilityChannel {
             _ = wait(0.05) { false }
         }
         modal.apply(to: &extras)
-        if !drawn(), extras["menu_closed"] as? Bool == true, modal.lastRead == .clear,
+        if !readable(), extras["menu_closed"] as? Bool == true, modal.lastRead == .clear,
            OperationTraceContext.current?.ownsGate() != false, PopupWatch(runtime) != nil {
             // The text is stale until the control is drawn again. The menu is opened a second time, for its mark alone.
             (owned, number, choice) = (nil, nil, nil)

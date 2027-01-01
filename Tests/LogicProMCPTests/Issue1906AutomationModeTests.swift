@@ -45,6 +45,8 @@ struct Issue1906AutomationModeTests {
         let b = FakeAXRuntimeBuilder(), app: AXUIElement, mixer: AXUIElement, popUp: AXUIElement, strips: [AXUIElement]
         var checkpoint: @Sendable (String) -> Void = { _ in }
         var acts = true, cancelled = 0, directMenu = false
+        /// What the strips say for each mode of the menu.
+        var names = ["Read": "읽기", "Touch": "터치", "Latch": "래치", "Write": "쓰기"]
         /// The modes that are on, and what else the menu marks. A group out of view keeps its old text (#2076).
         var modes = ["Read", "Read"], marks: Set<String> = [], marksReadable = true
         var windowOnly = false, systemAlert = false, escapes = 0, focusedPID: pid_t = 4242
@@ -95,7 +97,6 @@ struct Issue1906AutomationModeTests {
 
         private func draw(_ strip: Int) {
             guard AccessibilityChannel.isDrawn(b.element(9202 + strip * 10), in: mixer, runtime: b.makeAXRuntime()) else { return }
-            let names = ["Read": "읽기", "Touch": "터치", "Latch": "래치", "Write": "쓰기"]
             b.setAttribute(b.element(9202 + strip * 10), kAXDescriptionAttribute as String,
                            "\(names[modes[strip]] ?? modes[strip]), 오토메이션이 활성화됨")
         }
@@ -184,16 +185,17 @@ struct Issue1906AutomationModeTests {
             let held = body["write_attempted"] as? Bool == committed
             #expect(held)
         }
-        if point.hasPrefix("unreadable") {
+        if point == "unreadable" {
             #expect(body["observed_mode"] is NSNull)
             #expect(!(body["hint"] as? String ?? "").contains("unchanged"))
         } else {
             #expect(body["observed_mode"] as? String == (committed ? "touch" : "read"))
         }
         if committed {
-            #expect(body["state"] as? String == (point == "unreadable_after_press" ? "B" : "A"))
+            // A text that says nothing is made up for by the menu's mark, in a menu of ours that is closed again.
+            #expect(body["state"] as? String == "A")
             #expect(body["cancel_received"] as? String == "after_change")
-            #expect(f.cancelled == 0)
+            #expect(f.cancelled == (point == "unreadable_after_press" ? 1 : 0))
         } else {
             #expect(body["state"] as? String == "C")
             #expect(body["error"] as? String == "cancelled")
@@ -587,6 +589,21 @@ struct Issue1906AutomationModeTests {
         #expect(f.cancelled == 1 && f.modes[1] == "Touch")
     }
 
+    @Test("#2048: a strip that says the mode in a word no table here holds is read by the menu's mark")
+    func unknownWordOnTheStrip() async throws {
+        let f = Fixture(items: Self.offered)
+        f.names["Write"] = "Schreiben"
+        let wrote = await f.set(1, "write")
+        #expect(wrote["state"] as? String == "A", "\(wrote)")
+        #expect(wrote["mode_read_from"] as? String == "menu_mark")
+        let again = await f.set(1, "write")
+        #expect(again["state"] as? String == "A", "\(again)")
+        let pressed = try #require(again["write_attempted"] as? Bool)
+        #expect(!pressed)
+        let back = await f.set(1, "read")
+        #expect(back["state"] as? String == "A" && back["mode_before"] as? String == "write", "\(back)")
+    }
+
     @Test("In Read the menu also marks the switch for MIDI regions, and Trim has no effect")
     func readWithOtherMarks() async {
         let f = Fixture(items: Self.offered)
@@ -614,7 +631,9 @@ struct Issue1906AutomationModeTests {
     }
 
     @Test("the group's words name one mode or none", arguments: [
-        ("Read, automation enabled", AutomationMode.read), ("터치, 오토메이션이 활성화됨", .touch), ("Trim-Touch, automation enabled", nil), ("", nil),
+        ("Read, automation enabled", AutomationMode.read), ("터치, 오토메이션이 활성화됨", .touch),
+        ("Écriture, automation activée", .write), ("Write, automation activée", .write), ("Lesen, Automation aktiviert", .read),
+        ("Toucher, automation activée", .touch), ("寫入，已啟用自動混音", .write), ("Trim-Touch, automation enabled", nil), ("", nil),
     ] as [(String, AutomationMode?)])
     func words(text: String, mode: AutomationMode?) {
         #expect(AccessibilityChannel.automationMode(named: text) == mode)

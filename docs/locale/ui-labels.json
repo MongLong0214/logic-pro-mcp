@@ -244,7 +244,7 @@
   },
   "automationModeRead": {
    "canonical": "read",
-   "variants": ["읽기"],
+   "variants": ["읽기", "Lesen"],
    "rationale": "Classifies the track-header automation mode as Read; read-only classifier.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
@@ -252,7 +252,7 @@
   },
   "automationModeTouch": {
    "canonical": "touch",
-   "variants": ["터치"],
+   "variants": ["터치", "Toucher"],
    "rationale": "Classifies the track-header automation mode as Touch; read-only classifier.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
@@ -266,11 +266,11 @@
    "evidence_scope": {"surfaces": ["arrange.track_headers"], "attribute": "value", "reason": "The Edit menu's Trim command shares this text. Only a value on the track header's automation group can establish the mode here."},
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
-   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:trim", "ko-KR": "strings:ko:ships_up_to_case:다듬기", "ja-JP": "strings:ja:ships_up_to_case:トリム", "de-DE": "strings:de:ships_up_to_case:Trimmen", "es-ES": "strings:es:ships_up_to_case:Acortar", "fr-FR": "strings:fr:ships_up_to_case:Ajuster", "it-IT": "strings:it:ships_up_to_case:Taglia", "pt-BR": "strings:pt:ships_up_to_case:Recortar", "zh-CN": "strings:zh_CN:ships_up_to_case:修剪", "zh-TW": "strings:zh_TW:ships_up_to_case:裁剪"}
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:trim", "ko-KR": "quickhelp:ko:ships_up_to_case:다듬기", "ja-JP": "quickhelp:ja:ships_up_to_case:トリム", "de-DE": "quickhelp:de:ships_up_to_case:Trimmen", "es-ES": "quickhelp:es:ships_up_to_case:Acortar", "fr-FR": "niblabels:fr:ships_up_to_case:Ajuster", "it-IT": "niblabels:it:ships_up_to_case:Taglia", "pt-BR": "strings:pt:ships_up_to_case:Recortar", "zh-CN": "quickhelp:zh_CN:ships_up_to_case:修剪", "zh-TW": "strings:zh_TW:ships_up_to_case:裁剪"}
   },
   "automationModeWrite": {
    "canonical": "write",
-   "variants": ["쓰기"],
+   "variants": ["쓰기", "Écriture", "寫入"],
    "rationale": "Classifies the track-header automation mode as Write; read-only classifier.",
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
