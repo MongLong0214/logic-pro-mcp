@@ -31,11 +31,33 @@ extension AuxBus {
             return live.elementsEqual(elements, by: { CFEqual($0, $1) })
         }
 
+        /// Logic 13 replaces an Aux's element when another strip is made beside it, and no strip carries an
+        /// AXIdentifier (#2048). A new element is still the receiver when nothing else could be it: its whole
+        /// route reads as before, no other strip in either drawing has its name or its input (or leaves
+        /// either unread), and the element stood nowhere in the old drawing. The caller compares its
+        /// controls with the receipt.
         func retainsReceiver(_ old: Drawing, at index: Int) -> Bool {
-            guard elements.indices.contains(index), old.elements.indices.contains(index) else { return false }
+            guard elements.indices.contains(index), old.elements.indices.contains(index),
+                  routes.count == elements.count, old.routes.count == old.elements.count else { return false }
             if CFEqual(old.elements[index], elements[index]) { return true }
-            guard let id = old.routes[index].identifier, !id.isEmpty, routes[index].identifier == id else { return false }
-            return old.routes.filter { $0.identifier == id }.count == 1 && routes.filter { $0.identifier == id }.count == 1
+            if let id = old.routes[index].identifier, !id.isEmpty {
+                guard routes[index].identifier == id else { return false }
+                return old.routes.filter { $0.identifier == id }.count == 1 && routes.filter { $0.identifier == id }.count == 1
+            }
+            let route = routes[index]
+            func key(_ name: String?) -> String? {
+                name.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.flatMap { $0.isEmpty ? nil : $0 }
+            }
+            guard route.complete, route == old.routes[index], let name = key(route.name), route.inputBus != nil,
+                  !old.elements.contains(where: { CFEqual($0, elements[index]) }) else { return false }
+            func alone(_ drawing: Drawing) -> Bool {
+                drawing.routes.indices.allSatisfy { i in
+                    let other = drawing.routes[i]
+                    return i == index || (key(other.name).map { $0 != name } == true
+                        && other.input != .unreadable && other.input != route.input && other.inputBus != route.inputBus)
+                }
+            }
+            return alone(old) && alone(self)
         }
 
         func follows(_ old: Drawing, inserted: Int? = nil, deleted: Int? = nil) -> Bool {
