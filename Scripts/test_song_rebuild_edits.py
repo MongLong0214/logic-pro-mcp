@@ -97,6 +97,16 @@ class Edits(Case):
                       project_edits.sampler_state(sampler('Bound.logicx', *again), 'No Notes.logicx')):
             self.assertNotEqual(project_edits.sampler_state(first, 'Bound.logicx'), other)
 
+        # 01-01, 13.0.1: loaded into another track it gets a time-based UUID of its own, 32 bytes before the instrument's record.
+        def loaded(uuid, name=b'Bass'):
+            file = archive({'CFileRef_URL': 'file:///x.wav', 'CFileRef_Bookmark': b''})
+            block = bytes(2) + uuid + struct.pack('<IIII', 52710, 52710, 65538, 0) + b'MELCPMAS1MAS' + name + bytes(60)
+            return project_edits.sampler_state(first + block + struct.pack('<I', len(file)) + bytes(76) + file, 'Bound.logicx')
+        one, two = (bytes.fromhex(x) for x in ('ceeb8a90056811f2bfe7a04cb0d01964', '1ed0b10c056911f28ceedde2dc217bef'))
+        self.assertEqual(loaded(one), loaded(two))
+        self.assertNotEqual(loaded(one), loaded(two, b'Keys'))
+        self.assertNotEqual(loaded(one), loaded(bytes([1] * 16)))
+
     def test_smart_controls_table_is_no_effect(self):
         for table in (b'bplist00 NSKeyedArchiver kSavedValueFloatKey', b'NSKeyedArchiver IdentityIndexLookup'):
             self.assertTrue(project_edits.smart_controls(table))

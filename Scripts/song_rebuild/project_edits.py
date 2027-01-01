@@ -183,7 +183,7 @@ RELISTED = {336, 342, 349, 498}         # parameter numbers 13.0.1 adds to a Sam
 
 def sampler_state(payload, package):
     """A Sampler unit without what Logic 13.0.1 writes anew when it saves an unchanged copy (LB-234): where the samples of
-    the own package stand (path, URL, bookmark), lengths, marks of the running instrument and four listed numbers."""
+    the own package stand (path, URL, bookmark), lengths, marks of the running instrument, its identity and four listed numbers."""
     require(payload[120:128] == b'Sampler\0', 'unknown_sampler')
 
     def own(text, slash=b'/'):
@@ -208,6 +208,9 @@ def sampler_state(payload, package):
         require(len(raw) >= 80 and struct.unpack_from('<I', raw, len(raw)-80)[0] == end - start, 'incomplete_sampler')
         raw[-80:-76] = bytes(4)
         if not at:raw[76:80] = bytes(4)
+        # A Sampler that is loaded into another track gets an identity of its own: a time-based UUID 32 bytes before the instrument's record.
+        k = raw.find(b'MELC') - 32 if at else -1
+        if k >= 0 and raw[k+6] >> 4 == 1 and raw[k+8] >> 6 == 2:raw[k:k+16] = bytes(16)
         for m in re.finditer(b'MELC', bytes(raw)):
             raw[m.start()+16:m.start()+24], raw[m.start()+40:m.start()+44] = bytes(8), bytes(4)
         for m in re.finditer(rb'TBOS(?=[^\0])', bytes(raw)):raw[m.start()-4] &= ~0x24

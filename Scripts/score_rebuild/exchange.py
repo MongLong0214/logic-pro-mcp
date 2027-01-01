@@ -134,12 +134,17 @@ def samwin(s):
     return w
 
 
+def switch(s, button):
+    """The word on a strip's button. Logic writes it small there ("off", "aus"), and large in its dialogs."""
+    return (s.v(button, "Value") or "").casefold()
+
+
 def strip_muted(s, tree):
     label = ui_flows.find("mixer_mute", s.locale)["description"]
     mute = one([e for e, role in tree if role == "AXButton"
                 and label in (s.v(e, "Description"), s.v(e, "Title"))], "strip mute")
-    value = s.v(mute, "Value")
-    off, on = ui_flows.label("끔", "Off", s.locale), ui_flows.label("켬", "On", s.locale)
+    value = switch(s, mute)
+    off, on = ui_flows.label("끔", "Off", s.locale).casefold(), ui_flows.label("켬", "On", s.locale).casefold()
     ensure(value in (off, on), "unknown strip mute")
     return value == on
 
@@ -264,7 +269,7 @@ def close_loaded(s, bank, k):
     path = bank_entry(s, k, bank)
     w = samwin(s)
     ensure(s.v(w, "Title") == path.stem and preset_popup(s, w, path.stem), "plugin changed")
-    s.press(s.get(w, "Button", ui_flows.label('닫기', 'Close', s.locale), depth=1), w, closes=True)
+    s.press(s.el(w, "CloseButton"), w, closes=True)
     wait(s.in_project, "return to tracks", 10)
     time.sleep(0.38)
     confirm(s, bank, k)
@@ -523,7 +528,7 @@ def folder_choice(s, bank, k, do=False):
     ensure(
         s.v(f, "Value") == str(path.parent)
         and tuple(parts[1:]) == path.parent.parts[2:]
-        and parts[0] in ("사용자", "Users", "…")
+        and parts[0] in ("…", *users_names())
         and path.parent.parts[1] == "Users"
         and s.v(f, "Focused"),
         "unexpected selected directory",
@@ -531,6 +536,14 @@ def folder_choice(s, bank, k, do=False):
     choose_pathrow(s, w, sheet, f, table, row, item, path)
     wait(lambda: not s.find(w, "Sheet", depth=1), "folder confirm", 4)
     folder_select(s, bank, k)
+
+
+def users_names():
+    """What macOS calls /Users in each of its languages; the panel shows the one of Logic's."""
+    import plistlib
+
+    tables = Path("/System/Library/CoreServices/SystemFolderLocalizations").glob("*.lproj/SystemFolderLocalizations.strings")
+    return {"Users"} | {plistlib.loads(table.read_bytes()).get("Users", "Users") for table in tables}
 
 
 def choose_pathrow(s, w, sheet, f, table, row, item, path):
@@ -668,7 +681,7 @@ def readings(s, w, key, voice):
         pan = item("AXSlider", ui_flows.label('패닝', 'pan', s.locale))
         solo = item("AXButton", ui_flows.label('솔로', 'solo', s.locale))
         ensure(
-            s.v(pan, "Value") == 0.0 and s.v(solo, "Value") == ui_flows.label('끔', 'Off', s.locale) and not strip_muted(s, tree),
+            s.v(pan, "Value") == 0.0 and switch(s, solo) == ui_flows.label('끔', 'Off', s.locale).casefold() and not strip_muted(s, tree),
             "unexpected channel settings",
         )
         return fader, (s.v(fader, "Value"), s.v(fader, "ValueDescription"))

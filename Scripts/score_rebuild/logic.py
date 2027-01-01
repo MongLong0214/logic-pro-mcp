@@ -333,7 +333,7 @@ class UI:
                 and self.v(w, "Identifier")
                 not in ["newProjectDialog", "open-panel", "save-panel", "_NS:1217"]
                 and not self.find(w, "Sheet", depth=1)
-                and self.v(w, "Title") != ui_flows.find("settings_general", self.locale)["window_title"],
+                and not self.settings_window(w),
                 "other work is in a dialog",
             )
         ensure(idle() >= 120, "input active")
@@ -958,24 +958,35 @@ class UI:
         self.press(self.get(menu, "MenuItem", val, depth=1), w)
         wait(lambda: self.v(e, "Value") == val, "popup readback " + val)
 
-    def dialog(self, ident=None, title=None, timeout=13):
+    def settings_window(self, w):
+        return bool(self.find(w, "RadioButton", ui_flows.find("settings_general", self.locale)["tab"]))
+
+    def dialog(self, ident=None, timeout=13, *, holds=None):
+        """The front window with this identifier, or with one of these (role, label) inside. A window's own title is no
+        help: an alert has none in English, and German names the settings window otherwise than its menu."""
         def target():
             w = self.front()
             if (
                 self.fresh(w)
                 and (not ident or self.v(w, "Identifier") == ident)
-                and (not title or title in [self.v(w, "Title"), self.v(w, "Description")])
+                and (not holds or any(name in (self.v(e, "Title"), self.v(e, "Value"), self.v(e, "Description"))
+                                      for role, name in holds for e in self.find(w, role)))
             ):
                 return w
 
-        return wait(target, "dialog " + str(ident or title), timeout)
+        try:
+            return wait(target, "dialog " + str(ident or holds), timeout)
+        except TimeoutError as error:
+            w = self.front()
+            seen = [self.v(w, k) for k in ("Title", "Description", "Subrole")] if w and self.fresh(w) else "no window"
+            raise TimeoutError(f"{error}, in front: {seen}") from None
 
     def done(self, w):
         return not any(self.same(w, e) for e in self.windows())
 
     def close_aux(self, w):
         ensure(self.fresh(w) and not self.same(w, self.own)
-               and self.v(w, "Title") == ui_flows.find("settings_general", self.locale)["window_title"], "settings only")
+               and self.settings_window(w), "settings only")
         self.press(self.el(w, "CloseButton"), w, closes=True)
         wait(lambda: self.done(w), "settings closed")
 
@@ -1135,8 +1146,8 @@ class UI:
 
     def settings(self, mode="set"):
         self.menu(*ui_flows.menu("settings_general", self.locale), global_action=True)
-        w = self.dialog(title=ui_flows.find("settings_general", self.locale)["window_title"])
         options = ui_flows.find("settings_general", self.locale)
+        w = self.dialog(holds=[("RadioButton", options["tab"])])
         keep = options["keep"]
         try:
             time.sleep(0.42)
@@ -1394,14 +1405,7 @@ class UI:
         time.sleep(0.8)
         tempo_pressed = False
         if self.front() and not self.same(self.front(), w):
-            alert = self.dialog(title=ui_flows.label('경고', 'Alert', self.locale))
-            ensure(
-                any(
-                    self.v(t, "Value") == ui_flows.label('템포 정보도 가져오겠습니까?', 'Also import tempo information?', self.locale)
-                    for t in self.find(alert, "StaticText")
-                ),
-                "unexpected alert",
-            )
+            alert = self.dialog(holds=[("StaticText", ui_flows.label('템포 정보도 가져오겠습니까?', 'Also import tempo information?', self.locale))])
             self.press(self.get(alert, "Button", ui_flows.label('템포 가져오기', 'Import Tempo', self.locale)), alert, closes=True)
             tempo_pressed = True
         self.log("MIDI import", dict(file=src.name, importTempoPressed=tempo_pressed))
@@ -1455,7 +1459,7 @@ class UI:
             if self.done(w):
                 return True
             f = self.front()
-            if self.fresh(f) and ui_flows.label('경고', 'Alert', self.locale) in [self.v(f, "Title"), self.v(f, "Description")]:
+            if self.fresh(f) and not self.same(f, w) and self.find(f, "Button", ui_flows.label('저장하지 않음', 'Don’t Save', self.locale)):
                 return f
 
         r = wait(closed, "project close", 28)
@@ -1622,7 +1626,7 @@ class Session(UI):
         control = ui_flows.find("track_mute", self.locale)
         value = self.v(self.get(row, "CheckBox", control["title"]), "Value")
         description = self.v(region, "Description") or ""
-        ensure(value in (0, 1) and description and (control["region"] in description.casefold()) == bool(value),
+        ensure(value in (0, 1) and description and (control["region"].casefold() in description.casefold()) == bool(value),
                "header / MIDI disagree " + name)
         return bool(value)
 
@@ -1729,7 +1733,7 @@ class Session(UI):
         required = {
             "773": "WAVE",
             "812": depths[depth],
-            "837": "44.1kHz",
+            "837": ui_flows.label('44.1kHz', '44.1 kHz', self.locale),
             "894": ui_flows.label('인터리브', 'Interleaved', self.locale),
             "746": ui_flows.label('없음', 'None', self.locale),
             "295": ui_flows.label('오프라인', 'Offline', self.locale),

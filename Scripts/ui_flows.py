@@ -560,7 +560,9 @@ def _score_flows(locale):
         elif "panel_caption" in row["find"]:
             spec.update(panel_caption=menu[1])
         rows[name] = dict(row, find=spec)
-    rows["track_mute"]["find"]["region"] = _strings(locale)["muted"]
+    # A region says it with other words than a strip's button (German: "stummgeschaltet", not "Ton aus").
+    template, = registry()["controls"]["region.muted"]["labels"][locale]
+    rows["track_mute"]["find"]["region"] = template.replace("%@", "").strip(" ,、，").casefold()
     return rows
 
 
@@ -589,7 +591,7 @@ def _score_label(english, locale):
             name, = [v for v, row in entry["provenance"].items() if row["locale"] == locale]
         return name
     for table, keys in (
-            ("Bounce", {"8-bit":"424.title", "16-bit":"443.title", "24-bit":"408.title",
+            ("Bounce", {"8-bit":"424.title", "16-bit":"443.title", "24-bit":"408.title", "44.1 kHz":"446.title",
                         "32-bit float":"300763.title", "Interleaved":"461.title", "None":"425.title",
                         "Offline":"bvc-ZG-Qju.title", "Off":"300631.title", "Uncompressed":"300667.label",
                         "Burn to CD / DVD":"300673.label"}),
@@ -843,7 +845,7 @@ PIPELINE_TARGETS = {
     "focus": "mapping", "restore_output": "Button", "select_all": "mapping", "cut_lead": "radio region",
     "choose_tracks": "command", "create_submix": "radio field button Button", "positions": "el",
     "select": "region", "toggle": "arrow", "make": "search", "open_slot": "button", "prepare": "Button", "load_sample": "f load",
-    "close_loaded": "Button", "alternate": "browser_one row", "complete_panel": "Button", "preset_menu": "pop",
+    "close_loaded": "el", "alternate": "browser_one row", "complete_panel": "Button", "preset_menu": "pop",
     "correct": "row", "folder_select": "row", "resolve_here": "Button", "write_level": "element",
     "band": "el Button", "insert": "one pop focus slot el", "sampler_release": "Button el",
     "drive": "e", "setraw": "e", "controls": "btn items[0]", "readback": "el Button",
