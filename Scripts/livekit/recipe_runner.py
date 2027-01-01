@@ -2937,7 +2937,9 @@ RunLoop.main.run()
             self.note(control_bar_options=[(role,title) for _,role,title in controls])
             boxes = {}
             for key in options or ["Autopunch"]:
-                boxes[key], = [e for e,role,title in controls if role == "AXCheckBox" and title == strings[key]]
+                # Portuguese writes "Punch Automático" here and "Punch automático" in the row; the product ignores case too.
+                boxes[key], = [e for e,role,title in controls if role == "AXCheckBox"
+                               and (title or "").casefold() == strings[key].casefold()]
             done = [e for e,role,title in controls if role == "AXButton" and title in (strings["Done"],strings["OK"])]
             if len(done) != (self.get(dialog, "AXRole") != "AXPopover"):      # a popover has no such button
                 raise RuntimeError(f"unexpected buttons {[c[1:] for c in controls if c[1] == 'AXButton']}")
