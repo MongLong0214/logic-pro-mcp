@@ -89,6 +89,10 @@ extension ProjectTempoMode {
 }
 
 extension AccessibilityChannel {
+    static func isSettingsWindow(_ title: String, of project: String) -> Bool {
+        AXLocalePolicy.projectSettingsWindowTitle.labels.contains { title == project + " - " + $0 }
+    }
+
     static func projectTempoMode(params: [String: String], runtime: AXLogicProElements.Runtime,
                                  activate: () -> Bool) -> ChannelResult {
         let requested = ProjectTempoMode.allCases.first { $0.parameter == params["mode"] }
@@ -108,7 +112,7 @@ extension AccessibilityChannel {
         func windows() -> [AXUIElement]? { AXHelpers.getAttribute(app, "AXWindows", runtime: ax) }
         func matches(_ window: AXUIElement) -> Bool {
             guard let name = AXHelpers.getTitle(window, runtime: ax) else { return false }
-            return AXLocalePolicy.projectSettingsMenuItem.labels.contains { name == project + " - " + $0 }
+            return isSettingsWindow(name, of: project)
         }
         func bound(_ page: AXUIElement, in list: [AXUIElement]) -> Bool {
             guard case .success(let path) = AXLogicProElements.projectPickerDocumentRead(page, runtime: runtime)

@@ -163,7 +163,7 @@ def read_mode(it):
     """Open our own page. Never use the server's reported setting as evidence."""
     def pages():
         return [w for w in it.get(it.app(), "AXWindows") or []
-                if it.L.matches((it.get(w, "AXTitle") or "").split(" - ")[-1], "projectSettingsMenuItem")]
+                if it.L.matches((it.get(w, "AXTitle") or "").split(" - ")[-1], "projectSettingsWindowTitle")]
 
     require(owned(it, it.window()) and not pages(), "lost copy or settings left open")
     # A press on a menu item whose menu was never opened can answer 0 and do nothing; nothing is shown then.

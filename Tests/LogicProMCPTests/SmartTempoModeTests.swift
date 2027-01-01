@@ -4,6 +4,15 @@ import Testing
 @testable import LogicProMCP
 
 struct Issue304SmartTempoModeTests {
+    /// French Logic calls the menu item "Réglages du projet" and the window it opens "Réglages Projet".
+    @Test(arguments: ["Project Settings", "프로젝트 설정", "プロジェクト設定", "Projekteinstellungen", "Ajustes del proyecto",
+                      "Réglages Projet", "Impostazioni progetto", "Ajustes do projeto", "项目设置", "計畫案設定"])
+    func theSettingsWindowIsKnownByItsOwnTitle(title: String) {
+        #expect(AccessibilityChannel.isSettingsWindow("Song.logicx - " + title, of: "Song.logicx"))
+        let other = AccessibilityChannel.isSettingsWindow("Other.logicx - " + title, of: "Song.logicx")
+        #expect(!other)
+    }
+
     @Test func invalidRegionRequests() async throws {
         let invalid: [[String: Value]] = [
             ["flex": .bool(true), "delete_flex_markers": .bool(true), "confirmed": .bool(true)],

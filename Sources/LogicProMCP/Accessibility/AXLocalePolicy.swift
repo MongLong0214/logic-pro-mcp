@@ -627,6 +627,15 @@ enum AXLocalePolicy {
         derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Project%20Settings#value"
     )
 
+    /// The title of the settings window after the project's name. French shortens it: the menu says
+    /// "Réglages du projet", the window "Réglages Projet".
+    static let projectSettingsWindowTitle = LabelSet(
+        canonical: "Project Settings",
+        variants: ["프로젝트 설정", "プロジェクト設定", "Projekteinstellungen", "Ajustes del proyecto", "Réglages Projet", "Impostazioni progetto", "Ajustes do projeto", "项目设置", "計畫案設定"],
+        rationale: "The window of File > Project Settings (#304). Its title is a row of its own beside the menu item's; read 2027-01-01 on a French Logic 13.0.1 as `Recipes.logicx - Réglages Projet`.",
+        derivedFrom: "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FSongSettings.strings/en/605.title#value"
+    )
+
     static let smartTempoSettingsMenuItem = LabelSet(
         canonical: "Smart Tempo…",
         variants: ["스마트 템포…", "スマートテンポ…", "Smart Tempo …", "Tempo inteligente…", "Ritmo smart…", "Andamento Inteligente…", "智能速度…", "智慧拍速⋯", "Smart Tempo", "스마트 템포", "スマートテンポ", "Tempo inteligente", "Ritmo smart", "Andamento Inteligente", "智能速度", "智慧拍速"],
@@ -4984,6 +4993,7 @@ enum AXLocalePolicy {
         eventListColumnLength,
         eventPositionAsTimeMenuItem,
         projectSettingsMenuItem,
+        projectSettingsWindowTitle,
         smartTempoSettingsMenuItem,
         projectTempoModeLabel,
         regionGeneral,

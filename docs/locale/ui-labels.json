@@ -9,16 +9,16 @@
  "coverage_values": ["measured", "derived", "identifier", "unmeasured", "retired"],
  "currency_classes": ["current", "superseded", "unknown_version", "unverified", "derived", "unmeasured", "retired"],
  "currency": {
-  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 210, "unmeasured": 1, "retired": 1, "not_measured_on_current": 397},
-  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 213, "unmeasured": 1, "retired": 1, "not_measured_on_current": 397},
-  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 227, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
-  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 397},
-  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
-  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 3, "retired": 1, "not_measured_on_current": 398},
-  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 224, "unmeasured": 11, "retired": 1, "not_measured_on_current": 398},
-  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 247, "unmeasured": 10, "retired": 1, "not_measured_on_current": 398},
-  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
-  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 13, "retired": 1, "not_measured_on_current": 398}
+  "en-US": {"current": 1, "superseded": 186, "unknown_version": 0, "unverified": 0, "derived": 211, "unmeasured": 1, "retired": 1, "not_measured_on_current": 398},
+  "ko-KR": {"current": 1, "superseded": 183, "unknown_version": 0, "unverified": 0, "derived": 214, "unmeasured": 1, "retired": 1, "not_measured_on_current": 398},
+  "ja-JP": {"current": 0, "superseded": 169, "unknown_version": 0, "unverified": 0, "derived": 228, "unmeasured": 2, "retired": 1, "not_measured_on_current": 399},
+  "de-DE": {"current": 1, "superseded": 171, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 2, "retired": 1, "not_measured_on_current": 398},
+  "es-ES": {"current": 0, "superseded": 172, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 2, "retired": 1, "not_measured_on_current": 399},
+  "fr-FR": {"current": 0, "superseded": 167, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 3, "retired": 1, "not_measured_on_current": 399},
+  "it-IT": {"current": 0, "superseded": 163, "unknown_version": 0, "unverified": 0, "derived": 225, "unmeasured": 11, "retired": 1, "not_measured_on_current": 399},
+  "pt-BR": {"current": 0, "superseded": 141, "unknown_version": 0, "unverified": 0, "derived": 248, "unmeasured": 10, "retired": 1, "not_measured_on_current": 399},
+  "zh-CN": {"current": 0, "superseded": 168, "unknown_version": 0, "unverified": 0, "derived": 229, "unmeasured": 2, "retired": 1, "not_measured_on_current": 399},
+  "zh-TW": {"current": 0, "superseded": 156, "unknown_version": 0, "unverified": 0, "derived": 230, "unmeasured": 13, "retired": 1, "not_measured_on_current": 399}
  },
  "labels": {
   "adaptProjectTempo": {
@@ -4233,6 +4233,14 @@
    "match": "exact",
    "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
    "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Project Settings", "ko-KR": "strings:ko:ships_up_to_case:프로젝트 설정", "ja-JP": "strings:ja:ships_up_to_case:プロジェクト設定", "de-DE": "strings:de:ships_up_to_case:Projekteinstellungen", "es-ES": "strings:es:ships_up_to_case:Ajustes del proyecto", "fr-FR": "strings:fr:ships_up_to_case:Réglages du projet", "it-IT": "strings:it:ships_up_to_case:Impostazioni progetto", "pt-BR": "strings:pt:ships_up_to_case:Ajustes do projeto", "zh-CN": "strings:zh_CN:ships_up_to_case:项目设置", "zh-TW": "strings:zh_TW:ships_up_to_case:計畫案設定"}
+  },
+  "projectSettingsWindowTitle": {
+   "canonical": "Project Settings",
+   "variants": ["프로젝트 설정", "プロジェクト設定", "Projekteinstellungen", "Ajustes del proyecto", "Réglages Projet", "Impostazioni progetto", "Ajustes do projeto", "项目设置", "計畫案設定"],
+   "rationale": "The window of File > Project Settings (#304). Its title is a row of its own beside the menu item's; read 2027-01-01 on a French Logic 13.0.1 as `Recipes.logicx - Réglages Projet`.",
+   "match": "exact",
+   "coverage": {"en-US": "derived", "ko-KR": "derived", "ja-JP": "derived", "de-DE": "derived", "es-ES": "derived", "fr-FR": "derived", "it-IT": "derived", "pt-BR": "derived", "zh-CN": "derived", "zh-TW": "derived"},
+   "coverage_derived": {"en-US": "nibstrings:en:ships_up_to_case:Project Settings", "ko-KR": "strings:ko:ships_up_to_case:프로젝트 설정", "ja-JP": "strings:ja:ships_up_to_case:プロジェクト設定", "de-DE": "strings:de:ships_up_to_case:Projekteinstellungen", "es-ES": "strings:es:ships_up_to_case:Ajustes del proyecto", "fr-FR": "strings:fr:ships_up_to_case:Réglages Projet", "it-IT": "strings:it:ships_up_to_case:Impostazioni progetto", "pt-BR": "strings:pt:ships_up_to_case:Ajustes do projeto", "zh-CN": "strings:zh_CN:ships_up_to_case:项目设置", "zh-TW": "strings:zh_TW:ships_up_to_case:計畫案設定"}
   },
   "projectTempoModeLabel": {
    "canonical": "Project Tempo Mode:",

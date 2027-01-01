@@ -2683,8 +2683,8 @@ RunLoop.main.run()
                             paired |= "AXStaticText" in roles and controls[0][0] in roles
                 rows.append(dict(row_index=index, paired=paired, observed_label=labels[0] if len(labels)==1 else None,
                                  control_roles=sorted(k for k,_ in controls),control_values=[v for _,v in controls]))
-            if not any(r["control_roles"] and (r["observed_label"] or "").rstrip(":") == "Peak 1 Gain" for r in rows):
-                raise ValueError("unbound Channel EQ manifest")
+            if not any(r["control_roles"] and (r["observed_label"] or "").strip(" \xa0:") == "Peak 1 Gain" for r in rows):
+                raise ValueError(f"unbound Channel EQ manifest: {[r['observed_label'] for r in rows][:12]}")
             if self.reading_manifest:
                 return rows
         fields = {}
@@ -2695,7 +2695,7 @@ RunLoop.main.run()
                 for label in self.ax.children(cell):
                     if self.get(label,"AXRole") != "AXStaticText":
                         continue
-                    name = (self.get(label,"AXValue") or "").strip(" :")
+                    name = (self.get(label,"AXValue") or "").strip(" \xa0:")     # French puts a space before the colon
                     if not re.fullmatch(r"(?:(?:Low|High) (?:Cut|Shelf)|Peak [1-4]) (?:Frequency|Q-Factor|On/Off|Gain|Slope)",name):
                         continue
                     role = "AXCheckBox" if name.endswith("On/Off") else "AXPopUpButton" if name.endswith("Slope") else "AXSlider"
@@ -2714,7 +2714,7 @@ RunLoop.main.run()
             raise ValueError(f"incomplete EQ Controls: {sorted(fields)}")
         if self.full_eq:
             # Preserve non-band controls as well as all 31 peer band fields.
-            fields["other_controls"] = [r for r in rows if (r["observed_label"] or "").strip(" :") not in fields]
+            fields["other_controls"] = [r for r in rows if (r["observed_label"] or "").strip(" \xa0:") not in fields]
         return fields
 
     def read_host_rows(self):
@@ -3597,20 +3597,28 @@ RunLoop.main.run()
 
     @timed
     def open_copy(self):
-        """A Logic that starts with a project keeps its project chooser as the main window: it takes the keys, has
-        no document, and Undo is dimmed in front of it. So Logic starts alone, and what it shows is closed first."""
+        """A Logic that starts with a project can keep a window without a document as its main one: keys and Undo do
+        not reach the project. So Logic starts alone, and only then opens it. First comes the start picture, which goes
+        by itself; whatever follows is closed, until nothing is shown for two seconds."""
         if not self.read_logic_running():
             subprocess.run(["open", "-b", "com.apple.logic10"], check=True, timeout=30)
             def shown():
                 return list(self.get(self.app(), "AXWindows") or []) if self.read_logic_running() else []
-            first = wait_for(shown, bool, 30)
-            self.note(started_logic=True, windows=self.shown_windows())
-            for window in first:
-                button = None if self.get(window, "AXDocument") else self.get(window, "AXCloseButton")
-                if button is not None:
-                    self.ax.perform(button, "AXPress")
-            if wait_for(shown, lambda found: not found, 10):
-                raise RuntimeError("a window of the started Logic did not close")
+            wait_for(shown, bool, 30)
+            end, quiet, seen = time.monotonic() + 45, None, []
+            while quiet is None or time.monotonic() - quiet < 2:
+                if time.monotonic() > end:
+                    raise RuntimeError("a window of the started Logic did not close")
+                found = shown()
+                quiet = None if found else quiet or time.monotonic()
+                if found and (now := self.shown_windows()) not in seen:
+                    seen.append(now)
+                for window in found:
+                    button = None if self.get(window, "AXDocument") else self.get(window, "AXCloseButton")
+                    if button is not None:
+                        self.ax.perform(button, "AXPress")
+                time.sleep(0.2)
+            self.note(started_logic=True, windows=seen)
         subprocess.run(["open", "-b", "com.apple.logic10", str(self.copy)], check=True, timeout=30)
 
     def close_load_notice(self):
