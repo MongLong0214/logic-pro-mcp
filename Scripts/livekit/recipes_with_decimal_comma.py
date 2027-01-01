@@ -11,6 +11,8 @@ import subprocess
 import sys
 import time
 
+import logic_documents
+
 HERE = Path(__file__).resolve().parent
 LOGIC = "com.apple.logic10"
 
@@ -21,7 +23,7 @@ def running():
 
 def restart(*arguments):
     """Logic runs without a document when the queue starts this; the start screen is closed by its own button."""
-    subprocess.run(["osascript", "-e", f'tell application id "{LOGIC}" to quit saving no'], timeout=60)
+    logic_documents.quit_logic()
     for _ in range(40):
         if not running():
             break

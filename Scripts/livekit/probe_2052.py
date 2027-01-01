@@ -18,6 +18,7 @@ import sys
 import time
 import traceback
 
+import logic_documents
 from recipe_runner import FIXTURE, Live
 
 LOGIC = "com.apple.logic10"
@@ -139,7 +140,7 @@ class Probe:
 
     # parts
     def quit(self):
-        subprocess.run(["osascript", "-e", f'tell application id "{LOGIC}" to quit saving no'], capture_output=True, timeout=60)
+        logic_documents.quit_logic(self.out / "Probe.logicx")
         until(lambda: not logic_pid(), 40, "Logic quits")
 
     def launch(self):
@@ -322,7 +323,7 @@ def main():
     finally:
         probe.end(probe.it)
         if logic_pid():
-            shell("osascript", "-e", 'tell application id "com.apple.logic10" to close every document saving no', limit=40)
+            logic_documents.close_projects(out / "Probe.logicx")
         shutil.rmtree(out / "Probe.logicx", ignore_errors=True)
     passed = sum(probe.results.values())
     print(f"RESULT {passed}/{len(probe.results)}", flush=True)

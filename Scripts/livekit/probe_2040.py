@@ -11,6 +11,7 @@ import subprocess
 import sys
 import time
 
+import logic_documents
 from probe_2001 import run
 
 SURFACES = Path.home() / "Library/Preferences/com.apple.logic.pro.cs"
@@ -27,7 +28,7 @@ def running():
 
 
 def quit_logic():
-    osa('tell application id "com.apple.logic10" to quit saving no')
+    logic_documents.quit_logic()
     for _ in range(60):
         if not running():
             return time.sleep(2)
