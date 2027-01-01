@@ -2704,7 +2704,10 @@ RunLoop.main.run()
                         if self.get(cell,"AXRole") == "AXCell":
                             roles = [self.get(e,"AXRole") for e,_ in self.ax.walk(cell,6)]
                             paired |= "AXStaticText" in roles and controls[0][0] in roles
-                rows.append(dict(row_index=index, paired=paired, observed_label=labels[0] if len(labels)==1 else None,
+                # The server tells the Chinese colon in the other languages' form; every other label as Logic shows it.
+                label = labels[0] if len(labels)==1 else None
+                label = label[:-1] + ":" if label and label.endswith("：") else label
+                rows.append(dict(row_index=index, paired=paired, observed_label=label,
                                  control_roles=sorted(k for k,_ in controls),control_values=[v for _,v in controls]))
             if not any(r["control_roles"] and (r["observed_label"] or "").strip(" \xa0:：") == "Peak 1 Gain" for r in rows):
                 raise ValueError(f"unbound Channel EQ manifest: {[r['observed_label'] for r in rows][:12]}")
@@ -3684,6 +3687,8 @@ RunLoop.main.run()
         self.ready()
         self.note(reopened=True, same_window=None if previous_window is None else self.window() == previous_window,
                   window=self.window_evidence())
+        # References issued before the server has seen the new project would be stale a moment later.
+        self.call("system.refresh_cache")
         self.call("navigate.capture_markers")
         self.learn()
 
