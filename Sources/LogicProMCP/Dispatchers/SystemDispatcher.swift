@@ -532,9 +532,13 @@ struct SystemDispatcher: OperationTraceDispatching {
             let tccPrincipal: String?
             let tccPrincipalIsSelf: Bool?
             let tccPrincipalSummary: String?
+            /// #2048: `false` when Accessibility reads "granted" and Logic's application did not answer this
+            /// request's own read. Absent when that read did not show it; never a new read.
+            var accessibilityAnswered: Bool? = nil
 
             enum CodingKeys: String, CodingKey {
                 case accessibility
+                case accessibilityAnswered = "accessibility_answered"
                 case automation
                 case automationGranted = "automation_granted"
                 case accessibilityStatus = "accessibility_status"
@@ -918,7 +922,9 @@ struct SystemDispatcher: OperationTraceDispatching {
                     postEventAccess: permissions.postEventAccess,
                     tccPrincipal: permissions.principal?.displayName,
                     tccPrincipalIsSelf: permissions.principal?.isSelf,
-                    tccPrincipalSummary: permissions.principal?.summaryLine
+                    tccPrincipalSummary: permissions.principal?.summaryLine,
+                    accessibilityAnswered: permissions.accessibility
+                        && report[.accessibility]?.detail == AccessibilityChannel.roleUnanswered ? false : nil
                 ),
                 process: .init(
                     memoryMb: Double(String(format: "%.1f", process.memoryMB)) ?? process.memoryMB,

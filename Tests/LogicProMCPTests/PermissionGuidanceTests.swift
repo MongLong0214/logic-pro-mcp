@@ -17,7 +17,7 @@ struct PermissionGuidanceTests {
         for v in [os(27, 3), os(27, 4), os(28, 0)] {
             let path = PermissionGuidance.controlSettingsPath(v)
             #expect(path.contains("System & App Protection Override"))
-            #expect(path.contains("not verified by the maintainers"))
+            #expect(path.contains("confirmed by one user on 27.3.1, not by the maintainers"))
             #expect(!path.hasSuffix("> Accessibility"))
         }
     }

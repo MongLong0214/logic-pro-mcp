@@ -16,7 +16,7 @@ extension DoctorSnapshot {
         .init({ $0.variant == "creator_studio" }, "Creator Studio is supported with limited testing. Use the reads shown here.", "#1546"),
         .init({ $0.logic.hasPrefix("12.") }, "Logic 12 support is best effort. Check each readable control.", "docs/SETUP.md"),
         .init({ $0.logic != "unknown" && SetupDoctor.compareVersions($0.logic, LogicProSupport.latestValidatedLogicVersion) > 0 }, "This Logic version is newer than the last tested version. Measured reads still count.", "#1585"),
-        .init({ $0.os.hasPrefix("27.3.") }, "Users report that control permissions moved to System & App Protection Override. Key commands have a separate check. Unconfirmed here.", "#1967"),
+        .init({ $0.os.hasPrefix("27.3.") }, "Control permissions moved to System & App Protection Override: confirmed by one user on 27.3.1, not by the maintainers. Key commands have a separate check.", "#1967"),
         .init({ $0.client?.name == "Codex" && $0.principal == "Codex" }, "Check Codex (ChatGPT.app) for control access. Codex Computer Use has separate permissions.", "#2051"),
         .init({ $0.readable.contains("Library or Browser") }, "An open browser can change which tracks are visible. Playback is checked separately.", "#2000")
     ]

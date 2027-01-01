@@ -170,7 +170,7 @@ Claude Desktop can start the same configured server twice (chat and Code/Cowork)
 
 Grant these to the process macOS evaluates for the server, the **TCC principal** that `logic_system permissions` or `LogicProMCP --check-permissions` names when run from your client (the client app, or the `LogicProMCP` binary itself when the client disclaims responsibility), in System Settings, Privacy & Security:
 
-- **Accessibility** (on macOS 27.3 and later, **System & App Protection Override**; the Accessibility pane there cannot add the app. Not verified by the maintainers)
+- **Accessibility** (on macOS 27.3 and later, **System & App Protection Override**; the Accessibility pane there cannot add the app. Confirmed by one user on 27.3.1, not by the maintainers)
 - **Automation** for **Logic Pro** and for **System Events**
 - **PostEvent** (keyboard-event posting). It is checked and reported separately, because the CGEvent paths need it
 
