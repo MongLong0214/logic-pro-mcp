@@ -5,7 +5,7 @@ read back by get_param_verified and by this probe in Logic's own Controls view.
 Run under LIVE.lock, no open documents. --no-surface: without the OSC control surface."""
 import sys
 
-from probe_299 import apply, call, controls_rows, independent, insert_ref, physical, require, run, undo
+from probe_299 import apply, call, controls_rows, independent, insert_ref, physical, require, run
 
 surface = "--no-surface" not in sys.argv
 if not surface:
@@ -21,7 +21,7 @@ ROWS = {
 }
 ROUNDS = ("low", "high", "middle")
 points = [f"{param}-{what}" for param in ROWS for what in (*ROUNDS, "between", "undo")] + ["raw", "unit"]
-points += ["list"] if surface else []
+points += ["list", "list-answer"] if surface else []
 
 
 def measure(it, check):
@@ -110,11 +110,16 @@ def measure(it, check):
             check(f"{param}-undo", end[param][1] == start[param][1], (start[param], end[param]))
 
     if surface:
-        # A list is put back; what set_param_verified moved since stays.
+        # A list is put back; what set_param_verified moved since stays and is named.
         with independent(it, "list"):
             apply(it, ref, "list", changes=[dict(param=p, value=r[4], unit=r[1]) for p, r in ROWS.items()])
             write("knee", 0, "none")
-            undo(it, ref, "list")
+            # The undo names what moved since and does not call the whole restored (docs/API.md, scope and ownership).
+            answer = it.call("plugins.undo_parameters_verified", dict(target_ref=ref, idempotency_key="list"))[0]
+            rest = answer["restoration"]
+            check("list-answer", answer["state"] == "C" and rest["outcome"] == "partially_restored"
+                  and sorted((e["param"], e["status"]) for e in rest["entries"]) ==
+                  [("Knee", "also_changed"), ("makeup", "restored"), ("ratio", "restored"), ("release", "restored")], answer)
             rows = looked()
             check("list", rows["knee"][1] == 0 and all(rows[p][1] == start[p][1] for p in ROWS if p != "knee"), rows)
 
