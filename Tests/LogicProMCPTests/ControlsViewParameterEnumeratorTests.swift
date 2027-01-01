@@ -376,6 +376,39 @@ struct ControlsViewParameterEnumeratorTests {
         }
     }
 
+    @Test func aLabelIsNamedWithoutItsColonAndOnlyTheChineseColonIsRewritten() {
+        for (shown, name, canonical) in [
+            ("Gain:", "Gain", "Gain:"), ("Gain\u{A0}:", "Gain", "Gain\u{A0}:"), ("Gain :", "Gain", "Gain :"),
+            ("Gain\u{FF1A}", "Gain", "Gain:"), ("Gain", "Gain", "Gain"), ("-", "-", "-"), ("-\u{FF1A}", "-", "-:"),
+        ] {
+            #expect(ParameterLabel.name(shown) == name)
+            #expect(ParameterLabel.canonical(shown) == canonical)
+        }
+    }
+
+    @Test(arguments: ["\u{A0}:", "\u{FF1A}"])
+    func theColonOfTheLanguageChangesNoName(colon: String) throws {
+        func manifest(_ rows: [RowFixture]) throws -> ControlsViewParameterEnumerator.Result {
+            let f = makeControlsFixture(rows: rows)
+            return try #require(ControlsViewParameterEnumerator.enumerate(
+                in: f.window, buildFingerprint: "Logic-13.x", runtime: f.runtime))
+        }
+        let english = try manifest(measuredRows)
+        let other = try manifest(measuredRows.map { row in
+            var row = row
+            row.label = row.label.replacingOccurrences(of: ":", with: colon)
+            return row
+        })
+        #expect(other.manifest.parameters.map(\.name) == english.manifest.parameters.map(\.name))
+        guard colon == "\u{FF1A}" else {
+            // French replies stay as they are: the label as Logic shows it.
+            #expect(other.rowObservations.first?.observedLabel == "Sync\u{A0}:")
+            return
+        }
+        #expect(other.manifest.uiSignatureFingerprint == english.manifest.uiSignatureFingerprint)
+        #expect(other.rowObservations.map(\.observedLabel) == english.rowObservations.map(\.observedLabel))
+    }
+
     @Test func manifestUsesTheMeasuredRaumRowsRolesAndReadbacks() throws {
         let fixture = makeControlsFixture()
         let result = try #require(ControlsViewParameterEnumerator.enumerate(

@@ -28,7 +28,7 @@ enum TrackReferenceIssuance {
     /// named "MyMix:" from being dropped.
     static func isInspectorContaminated(_ tracks: [TrackState]) -> Bool {
         tracks.count >= 3 && tracks.allSatisfy {
-            $0.name.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(":")
+            ParameterLabel.endsInColon($0.name)
         }
     }
 

@@ -504,7 +504,7 @@ def manifest_matches(rows, reply):
     observed = reply["row_observations"]
     expected = []
     for row in rows:
-        name = (row["observed_label"] or "").removesuffix(":").strip()
+        name = (row["observed_label"] or "").strip(" \xa0:：")
         roles = row["control_roles"]
         if name and name != "-" and len(roles) == 1 and row.get("paired", True):
             expected.append(dict(index=row["row_index"], page=0, name=name, control_role=roles[0]))
@@ -1358,6 +1358,14 @@ class Live:
         except Exception as error:
             seen["unreadable"] = str(error)
         seen["windows"] = self.shown_windows()
+        if not seen["windows"] and (pid := self.L.logic_pid()):
+            # Logic runs and shows no window: its main thread is held (16 s on 2027-01-01). Keep what it was doing.
+            path = Path(self.out) / f"logic-held-{time.monotonic_ns()}.txt"
+            try:
+                subprocess.run(["sample", str(pid), "2", "-file", str(path)], capture_output=True, timeout=15)
+                seen["sample"] = str(path)
+            except Exception as error:
+                seen["sample"] = str(error)
         return seen
 
     def shown_windows(self):
@@ -2698,9 +2706,12 @@ RunLoop.main.run()
                         if self.get(cell,"AXRole") == "AXCell":
                             roles = [self.get(e,"AXRole") for e,_ in self.ax.walk(cell,6)]
                             paired |= "AXStaticText" in roles and controls[0][0] in roles
-                rows.append(dict(row_index=index, paired=paired, observed_label=labels[0] if len(labels)==1 else None,
+                # The server tells the Chinese colon in the other languages' form; every other label as Logic shows it.
+                label = labels[0] if len(labels)==1 else None
+                label = label[:-1] + ":" if label and label.endswith("：") else label
+                rows.append(dict(row_index=index, paired=paired, observed_label=label,
                                  control_roles=sorted(k for k,_ in controls),control_values=[v for _,v in controls]))
-            if not any(r["control_roles"] and (r["observed_label"] or "").strip(" \xa0:") == "Peak 1 Gain" for r in rows):
+            if not any(r["control_roles"] and (r["observed_label"] or "").strip(" \xa0:：") == "Peak 1 Gain" for r in rows):
                 raise ValueError(f"unbound Channel EQ manifest: {[r['observed_label'] for r in rows][:12]}")
             if self.reading_manifest:
                 return rows
@@ -2712,7 +2723,7 @@ RunLoop.main.run()
                 for label in self.ax.children(cell):
                     if self.get(label,"AXRole") != "AXStaticText":
                         continue
-                    name = (self.get(label,"AXValue") or "").strip(" \xa0:")     # French puts a space before the colon
+                    name = (self.get(label,"AXValue") or "").strip(" \xa0:：")     # French puts a space before the colon
                     if not re.fullmatch(r"(?:(?:Low|High) (?:Cut|Shelf)|Peak [1-4]) (?:Frequency|Q-Factor|On/Off|Gain|Slope)",name):
                         continue
                     role = "AXCheckBox" if name.endswith("On/Off") else "AXPopUpButton" if name.endswith("Slope") else "AXSlider"
@@ -2731,7 +2742,7 @@ RunLoop.main.run()
             raise ValueError(f"incomplete EQ Controls: {sorted(fields)}")
         if self.full_eq:
             # Preserve non-band controls as well as all 31 peer band fields.
-            fields["other_controls"] = [r for r in rows if (r["observed_label"] or "").strip(" \xa0:") not in fields]
+            fields["other_controls"] = [r for r in rows if (r["observed_label"] or "").strip(" \xa0:：") not in fields]
         return fields
 
     def read_host_rows(self):
@@ -3683,6 +3694,8 @@ RunLoop.main.run()
         self.ready()
         self.note(reopened=True, same_window=None if previous_window is None else self.window() == previous_window,
                   window=self.window_evidence())
+        # References issued before the server has seen the new project would be stale a moment later.
+        self.call("system.refresh_cache")
         self.call("navigate.capture_markers")
         self.learn()
 

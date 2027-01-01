@@ -18,7 +18,7 @@ struct Issue301ChannelEQControlsCollectionTests {
         let inline: [String: AXUIElement]
     }
 
-    private func fixture() -> Fixture {
+    private func fixture(colon: String = ":") -> Fixture {
         let builder = FakeAXRuntimeBuilder()
         let window = builder.element(100)
         let table = builder.element(101)
@@ -45,7 +45,7 @@ struct Issue301ChannelEQControlsCollectionTests {
                 builder.setRole(row, kAXRowRole as String)
                 builder.setRole(cell, kAXCellRole as String)
                 builder.setRole(text, kAXStaticTextRole as String)
-                builder.setAttribute(text, kAXValueAttribute as String, label + ":")
+                builder.setAttribute(text, kAXValueAttribute as String, label + colon)
                 let role = suffix == "On/Off" ? kAXCheckBoxRole : suffix == "Slope" ? kAXPopUpButtonRole : kAXSliderRole
                 builder.setRole(control, role as String)
                 if suffix == "On/Off" {
@@ -133,6 +133,15 @@ struct Issue301ChannelEQControlsCollectionTests {
         #expect(pluginEnabled)
         let pluginBypassed: Bool = try #require((result["plugin_bypass"] as? [String: Any])?["observed_raw"] as? Bool)
         #expect(!pluginBypassed)
+    }
+
+    /// Logic's own colon in French and in Chinese.
+    @Test(arguments: [" :", "\u{A0}:", "\u{FF1A}"])
+    func bandsAreFoundWhateverColonTheLanguageWrites(colon: String) throws {
+        let f = fixture(colon: colon)
+        let result = ChannelEQControlsStateReader.collect(in: f.window, runtime: f.runtime, contextIsCurrent: { true })
+        let complete: Bool = try #require(result["complete"] as? Bool)
+        #expect(complete)
     }
 
     @Test func duplicatedNamedRowsCannotBecomeCompleteByChoosingFirst() throws {

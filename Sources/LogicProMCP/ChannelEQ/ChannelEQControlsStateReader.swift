@@ -266,7 +266,7 @@ enum ChannelEQControlsStateReader {
                       let text = try attribute(label, kAXValueAttribute as String, runtime: runtime) as? String else {
                     throw ObservationFailure(status: "malformed")
                 }
-                let name = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: ":")))
+                let name = ParameterLabel.name(text)
                 guard case let .success(controls) = ControlsViewBooleanParameterWriter.candidateControls(
                     beside: nil, in: cell, runtime: runtime
                 ) else { throw ObservationFailure(status: "unreadable") }

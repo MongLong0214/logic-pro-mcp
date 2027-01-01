@@ -209,7 +209,7 @@ def check_manifest(reply, sample, spec):
         require(reply.get("ui_signature_fingerprint") == spec.signature, reply)
     for index, (row, controls) in enumerate(zip(rows, values)):
         observed = [c for c in controls if c[0] != "AXValueIndicator"]
-        require(row["row_index"] == index and (row["observed_label"] or "").strip().rstrip(":") == (labels[index] or "")
+        require(row["row_index"] == index and (row["observed_label"] or "").strip(" \xa0:：") == (labels[index] or "")
                 and row["control_roles"] == sorted(c[0] for c in observed)
                 and row["control_values"] == [c[1] for c in observed], (index, row, controls))
         raw_value = observed[0][1] if len(observed) == 1 else None
@@ -513,7 +513,7 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
         for row in rows:
             texts = below(row, "AXStaticText")
             label = get(texts[0], "AXValue") if len(texts) == 1 else None
-            labels.append(str(label).strip().rstrip(":") if label is not None else None)
+            labels.append(str(label).strip(" \xa0:：") if label is not None else None)
             if labels[-1] == spec.label:
                 log_owners(table, row)
             controls = [(role(c), get(c, "AXValue"), get(c, "AXValueDescription"))

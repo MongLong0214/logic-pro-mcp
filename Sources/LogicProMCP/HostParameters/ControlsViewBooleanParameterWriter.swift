@@ -1968,8 +1968,6 @@ enum ControlsViewBooleanParameterWriter {
     ]
 
     private static func normalizedLabel(_ value: String) -> String {
-        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
-        let withoutColon = trimmed.hasSuffix(":") ? String(trimmed.dropLast()) : trimmed
-        return withoutColon.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        ParameterLabel.name(value).lowercased()
     }
 }

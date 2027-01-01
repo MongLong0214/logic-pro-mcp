@@ -1084,7 +1084,7 @@ def parameter(it, window, spec, locale):
             if it.get(row, "AXRole") != "AXRow":
                 continue
             cells = [e for e, _ in it.ax.walk(row, 4)]
-            labels = [(it.get(e, "AXValue") or "").rstrip(":").strip() for e in cells
+            labels = [(it.get(e, "AXValue") or "").strip(" \xa0:：") for e in cells
                       if it.get(e, "AXRole") == "AXStaticText"]
             match = (ui.release_keys(labels, locale) if spec.get("description_regex")
                      else spec.get("description", spec.get("label", "")).rstrip(":") in labels)
