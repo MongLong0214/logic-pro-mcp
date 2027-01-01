@@ -50,6 +50,12 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     var plugInIsOpen = false
     /// The next panel does not come.
     var folderPanelStaysAway = false
+    /// AXPress on New Folder, and on the sheet's Create, answers kAXErrorActionUnsupported while it does what it
+    /// should: measured for New Folder in the panel's first second (13.0.1, 2027-01-01).
+    var newFolderAnswersError = false, createAnswersError = false
+    /// A sheet of the user's on the export panel, with its own Cancel.
+    var userSheet = false
+    private(set) var userSheetPresses = 0
     /// A pop-up's menu opens this late, and stays open after an item was chosen.
     var menuDelay = 0.0, menuStays = false
     private var menuDue: (at: Double, id: Int)?
@@ -122,6 +128,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         static let type = 210, depth = 211, rate = 212, normalize = 213, perTrack = 214, labels = 220
         static let start = 230, end = 231, sliderStart = 232, sliderEnd = 233, text = 234, ok = 235, cancel = 236
         static let split = 300, name = 301, confirm = 302, cancelPanel = 303, browser = 304, list = 305
+        static let userSheetCancel = 317
         static let newFolder = 316, sheet = 310, path = 311, replacement = 312, cancelSheet = 313, editor = 314, go = 315, progress = 320, items = 400, menus = 600, choices = 2000
     }
 
@@ -166,7 +173,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             switch open {
             case .none: return []
             case .bounce: return [ID.table, ID.group, ID.start, ID.end, ID.text, ID.normalize + 10, ID.normalize, ID.ok, ID.cancel]
-            case .savePanel, .stemPanel: return [ID.split] + (sheet == nil ? [] : [ID.sheet])
+            case .savePanel, .stemPanel: return [ID.split] + (sheet == nil ? [] : [ID.sheet]) + (userSheet ? [ID.replacement] : [])
             case .progress: return [ID.progress]
             }
         case ID.table: return [ID.pcm, redrawDestinations && !mp3 ? ID.redrawnMP3 : ID.mp3]
@@ -177,7 +184,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
             return [ID.browser, ID.confirm, ID.cancelPanel] + (open == .savePanel ? [ID.name] : [ID.perTrack, ID.newFolder])
         case ID.browser: return [ID.list]
         case ID.list: return listed.indices.map { ID.items + $0 }
-        case ID.sheet, ID.replacement: return [ID.path, ID.go, ID.cancelSheet]
+        case ID.sheet: return [ID.path, ID.go, ID.cancelSheet]
+        case ID.replacement: return [ID.userSheetCancel]
         case openMenu.map({ ID.menus + $0 }): return offered.indices.map { ID.choices + $0 }
         case openMenu: return [ID.menus + id]
         default: return []
@@ -206,6 +214,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXDocumentAttribute as String where projects.indices.contains(project):
             return URL(fileURLWithPath: projects[project], isDirectory: true).absoluteString
         case kAXCancelButtonAttribute as String where id == ID.sheet: return e(ID.cancelSheet)
+        case kAXCancelButtonAttribute as String where id == ID.replacement: return e(ID.userSheetCancel)
         case kAXDefaultButtonAttribute as String where id == ID.sheet: return e(ID.go)
         case kAXSelectedChildrenAttribute as String where id == ID.list: return [e(ID.items)] as NSArray
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)
@@ -270,7 +279,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.pcm, ID.mp3, ID.redrawnMP3, ID.add: return kAXCheckBoxRole
         case ID.type, ID.depth, ID.rate, ID.normalize, ID.perTrack: return kAXPopUpButtonRole
         case ID.sliderStart, ID.sliderEnd: return kAXSliderRole
-        case ID.newFolder, ID.go, ID.ok, ID.cancel, ID.cancelSheet, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
+        case ID.newFolder, ID.userSheetCancel, ID.go, ID.ok, ID.cancel, ID.cancelSheet, ID.confirm, ID.cancelPanel, ID.userConfirm, ID.userCancel: return kAXButtonRole
         case ID.split, ID.browser, ID.userSplit: return kAXSplitGroupRole
         case ID.list: return kAXListRole
         case ID.sheet, ID.replacement: return kAXSheetRole
@@ -326,9 +335,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.ok:
             (open, name) = (folderPanelStaysAway ? .none : .savePanel, "Same")
             panelComes()
-        case ID.cancelSheet:
-
-            sheet = nil
+        case ID.cancelSheet: sheet = nil
+        case ID.userSheetCancel: (userSheet, userSheetPresses) = (false, userSheetPresses + 1)
         case ID.cancel, ID.cancelPanel: (open, sheet) = (.none, nil)
         case ID.userConfirm, ID.userCancel:
             (userPanel, userPanelPresses) = (nil, userPanelPresses + 1)
@@ -339,12 +347,15 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.type, ID.depth, ID.rate:
             if menuDelay > 0 { menuDue = (clock + menuDelay, id) } else { openMenu = id }
         case ID.path where action == kAXConfirmAction as String: return true // no effect (LB-131)
-        case ID.newFolder: sheet = ""
+        case ID.newFolder:
+            sheet = ""
+            return !newFolderAnswersError
         case ID.go where action == kAXPressAction as String:
             guard let sheet, sheet == token else { return false }
             rememberedFolder += "/" + sheet
             try? FileManager.default.createDirectory(atPath: rememberedFolder, withIntermediateDirectories: false)
             self.sheet = nil
+            return !createAnswersError
         case ID.confirm:
             presses += 1
             whenPressed?(self)

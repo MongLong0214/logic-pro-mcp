@@ -22,6 +22,8 @@ struct ExportPanel: @unchecked Sendable {
         var rules: [(AXUIElement) -> Bool] = []
         var capture: ExportCapture?
         var stemFolder: String?
+        /// The New Folder sheet this run's press opened on its own panel, while it is open.
+        var sheet: AXUIElement?
     }
     private let opened = Opened()
 
@@ -134,6 +136,7 @@ struct ExportPanel: @unchecked Sendable {
         opened.rules = []
         opened.capture = nil
         opened.stemFolder = nil
+        opened.sheet = nil
         guard let item = AXLogicProElements.menuItem(labelPath: path, runtime: runtime) else {
             throw Refusal(stage: "menu_item_missing", hint: "\(path.last?.canonical ?? "") was not found in Logic's File menu.")
         }
@@ -269,22 +272,26 @@ struct ExportPanel: @unchecked Sendable {
         return path
     }
 
+    /// New Folder and Create say nothing about what they did: AXPress on NewFolderButton answers
+    /// kAXErrorActionUnsupported (-25205) in the panel's first second, and the sheet opens 0.3 s later all the same
+    /// (13.0.1, 2027-01-01). So the sheet decides, and Create is judged by the new folder it selects. The sheet that
+    /// came on this run's panel after this press is the run's own: `closeOpened` cancels it before the panel.
     func createFolder(_ token: String, in panel: AXUIElement) throws {
         try requireAlone(panel)
-        guard !AXHelpers.controlLookupStopped, sheets(in: panel)?.isEmpty == true, let create = element("NewFolderButton", in: panel),
-              AXHelpers.performAction(create, kAXPressAction as String, runtime: runtime.ax),
-              wait(3, { sheets(in: panel)?.count == 1 }), let sheet = sheets(in: panel)?.first else {
+        guard !AXHelpers.controlLookupStopped, sheets(in: panel)?.isEmpty == true, let create = element("NewFolderButton", in: panel) else {
             throw Refusal(stage: "new_folder_unavailable", hint: "The stem chooser did not open New Folder.")
         }
-        defer {
-            if let current = sheets(in: panel), current.count == 1, CFEqual(current[0], sheet),
-               let cancel = cancelButton(in: sheet),
-               (try? requireAlone(panel)) != nil, let live = sheets(in: panel),
-               live.count == 1, CFEqual(live[0], sheet) {
-                AXHelpers.performAction(cancel, kAXPressAction as String, runtime: runtime.ax)
-                _ = wait(2) { sheets(in: panel)?.isEmpty == true }
-            }
+        AXHelpers.performAction(create, kAXPressAction as String, runtime: runtime.ax)
+        var shown: [AXUIElement]?
+        _ = wait(3) {
+            shown = sheets(in: panel)
+            return shown?.count == 1
         }
+        guard let shown, shown.count == 1 else {
+            throw Refusal(stage: "new_folder_unavailable", hint: "The stem chooser did not open New Folder.")
+        }
+        let sheet = shown[0]
+        opened.sheet = sheet
         let fields = descendants(of: sheet, depth: 4).filter { role($0) == kAXTextFieldRole as String }
         guard fields.count == 1, let field = fields.first,
               let button: AXUIElement = AXHelpers.getAttribute(sheet, kAXDefaultButtonAttribute, runtime: runtime.ax),
@@ -295,12 +302,15 @@ struct ExportPanel: @unchecked Sendable {
         }
         try requireAlone(panel)
         guard let current = sheets(in: panel), current.count == 1, CFEqual(current[0], sheet),
-              text(field) == token, !AXHelpers.controlLookupStopped,
-              AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax),
-              wait(4, { sheets(in: panel)?.isEmpty == true && selectedFolder(token, in: panel) != nil }),
+              text(field) == token, !AXHelpers.controlLookupStopped else {
+            throw Refusal(stage: "new_folder_unverified", hint: "Could not confirm the new stem folder " + token)
+        }
+        AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
+        guard wait(4, { sheets(in: panel)?.isEmpty == true && selectedFolder(token, in: panel) != nil }),
               let folder = selectedFolder(token, in: panel) else {
             throw Refusal(stage: "new_folder_unverified", hint: "Could not confirm the new stem folder " + token)
         }
+        opened.sheet = nil
         try capture?.bindFolder(folder)
         opened.stemFolder = folder
     }
@@ -353,7 +363,21 @@ struct ExportPanel: @unchecked Sendable {
             }
             for window in ours {
                 guard let sheets = sheets(in: window) else { return "The panel’s sheets could not be read. It was left open." }
-                guard sheets.isEmpty else { return "A sheet was left open on the export panel." }
+                if !sheets.isEmpty {
+                    // Only this run's New Folder sheet, alone on its panel, is cancelled, and before the panel.
+                    // Any other sheet stays, and the panel with it.
+                    guard sheets.count == 1, let own = opened.sheet, CFEqual(sheets[0], own), let cancel = cancelButton(in: own) else {
+                        return "A sheet was left open on the export panel."
+                    }
+                    if let live = openDialogs(), live.count == 1, CFEqual(live[0], window), isOurs(window),
+                       self.sheets(in: window).map({ $0.count == 1 && CFEqual($0[0], own) }) == true {
+                        AXHelpers.performAction(cancel, kAXPressAction as String, runtime: runtime.ax)
+                    }
+                    guard wait(3, { self.sheets(in: window)?.isEmpty == true }) else {
+                        return "The New Folder sheet of this export did not close. It and the export panel were left open."
+                    }
+                    opened.sheet = nil
+                }
                 if let button = cancelButton(in: window), let live = openDialogs(), live.count == 1,
                    CFEqual(live[0], window), self.sheets(in: window)?.isEmpty == true, isOurs(window) {
                     AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
