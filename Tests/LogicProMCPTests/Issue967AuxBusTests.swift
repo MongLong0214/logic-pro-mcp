@@ -1525,7 +1525,8 @@ struct Issue967AuxBusTests {
         f.redrawPeer(2)
         let result = try await remove(f, journal, made)
         #expect(result["state"] as? String == "A")
-        #expect(result["aux_removed"] as? Bool == true)
+        let removed = try #require(result["aux_removed"] as? Bool)
+        #expect(removed)
         #expect(f.strips.count == 3)
         #expect(f.strips[0].output == "스테레오 출력")
     }
