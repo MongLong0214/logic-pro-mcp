@@ -5427,7 +5427,8 @@
       "2026-12-26-routing-menu-close",
       "2026-12-28-controls-view-two-sliders",
       "2026-12-28-stereo-out-strip-plugins",
-      "2026-12-28-tempo-list-decimal-comma"
+      "2026-12-28-tempo-list-decimal-comma",
+      "2027-01-02-the-automation-checkbox-beside-writes-warning-crashed-logic"
     ],
     "records_from_a_superseded_build": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -6088,7 +6089,8 @@
       "2026-11-29-logic13-focus-settle-times",
       "2026-11-30-logic13-export-sidebar-rebuilds-on-volume-selection",
       "2026-12-19-issue-1939-control-surface-menu-published-twice",
-      "2026-12-19-issue-1939-sheet-scan-library-tables"
+      "2026-12-19-issue-1939-sheet-scan-library-tables",
+      "2027-01-02-the-automation-checkbox-beside-writes-warning-crashed-logic"
     ],
     "schema_v1_records": [
       "2026-09-03-sort-settle-witness-accepts-prescroll-order",
@@ -6233,6 +6235,10 @@
       "zh-TW→system.preferences"
     ],
     "undocumented_variants": [
+      "automationModeRead→Lesen",
+      "automationModeTouch→Toucher",
+      "automationModeWrite→Écriture",
+      "automationModeWrite→寫入",
       "createTrackStackMenuItem→Spurstapel erzeugen …",
       "cycleRangeEnd→끝",
       "headerPanHint→팬",
@@ -6607,11 +6613,12 @@
       "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
     },
     "manual_reverify": {
-      "date": "2027-01-01",
+      "date": "2027-01-02",
       "members": [
-        "2026-12-28-stereo-out-strip-plugins"
+        "2026-12-28-stereo-out-strip-plugins",
+        "2027-01-02-the-automation-checkbox-beside-writes-warning-crashed-logic"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
+      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary. The crash of Logic by a press on the automation checkbox beside Write's warning (#2048) was seen once and is not repeated on purpose."
     },
     "records_from_a_superseded_build": {
       "date": "2027-01-01",
@@ -6620,89 +6627,22 @@
       ],
       "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
     },
+    "records_without_evidence": {
+      "date": "2027-01-02",
+      "members": [
+        "2027-01-02-the-automation-checkbox-beside-writes-warning-crashed-logic"
+      ],
+      "reason": "Logic crashed once on 2 January 2027 when a probe pressed the strip's automation checkbox while Write's warning was open (#2048). The record quotes the stack of macOS's crash report; the report itself names this Mac and is not published, and the crash is not repeated for the sake of a file."
+    },
     "undocumented_variants": {
-      "date": "2027-01-01",
+      "date": "2027-01-02",
       "members": [
-        "sideChainCaption→Cadena lateral:",
-        "sideChainCaption→Catena laterale:",
-        "sideChainCaption→Side Chain :",
-        "sideChainCaption→Sidechain:",
-        "sideChainCaption→サイドチェーン:",
-        "sideChainCaption→侧链：",
-        "sideChainCaption→側鏈：",
-        "sideChainCaption→사이드 체인:"
+        "automationModeRead→Lesen",
+        "automationModeTouch→Toucher",
+        "automationModeWrite→Écriture",
+        "automationModeWrite→寫入"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.de-DE": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.en-US": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.es-ES": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.fr-FR": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.it-IT": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.ja-JP": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.ko-KR": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.pt-BR": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.zh-CN": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
-    },
-    "unmeasured_coverage.zh-TW": {
-      "date": "2027-01-01",
-      "members": [
-        "sideChainCaption"
-      ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version The page title of the project settings (#304) and the side chain caption (#1697) are new too; the caption has one live reading per language outstanding, which comes with the ten-language table of the final binary."
+      "reason": "The strip of Logic Pro Creator Studio names an automation mode in another word than its menu (reported from 13.0.1, French, macOS 27.3.1, #2048). These are Apple's own other rows for the same modes, cited from Logic's tables; the desktop Logic here never shows them, so no census can hold them. A word that is not known is settled by the menu's check mark."
     }
   },
   "schema": 2,
