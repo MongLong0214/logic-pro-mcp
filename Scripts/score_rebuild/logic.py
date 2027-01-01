@@ -1046,7 +1046,9 @@ class UI:
                 ensure(self.v(self.get(w, "RadioButton", ui_flows.label('패키지', 'Package', self.locale)), "Value") == 1, "package selection")
                 if collect:
                     ck = self.get(w, "CheckBox", ident="_NS:40")
-                    ensure("Sampler" in str(self.desc(ck)), "sampler copy checkbox")
+                    # French, Italian, Japanese and Chinese have their own word for the Sampler here.
+                    word = "Sampler" if self.locale in ui_flows.LOCALES else ui_flows.label("", "Sampler audio data", self.locale)
+                    ensure(word in str(self.desc(ck)), "sampler copy checkbox")
                     state = self.v(ck, "Value")
                     ensure(state in (0, 1), "unreadable collection")
                     if collect == "verify":

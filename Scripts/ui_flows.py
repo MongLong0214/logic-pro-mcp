@@ -596,6 +596,7 @@ def _score_label(english, locale):
                         "Offline":"bvc-ZG-Qju.title", "Off":"300631.title", "Uncompressed":"300667.label",
                         "Burn to CD / DVD":"300673.label"}),
             ("PathSelect", {"Multiple matches found for file:":"100050.title", "File Path Select":"6.title"}),
+            ("SaveAsOptionsView", {"Sampler audio data":"12.title"}),
             ("NewTrackStack", {"New Track Stack":"7.title", "Summing":"300311.label"})):
         if english in keys:
             return _strings(locale, table)[keys[english]]
