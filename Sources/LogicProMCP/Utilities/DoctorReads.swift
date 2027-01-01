@@ -121,13 +121,18 @@ final class DoctorReads: @unchecked Sendable {
         return SetupDoctor.deadlineReport(snapshot, completed: checks, profile: profile, client: selected)
     }
     static let surfaces = ["Application", "Windows", "Playback", "Track headers", "Mixer area", "Library or Browser"]
-    enum Outcome: String, Sendable { case readable, absent, unknown, skipped, silent, timeout, chooser = "project chooser" }
+    /// `refused` only where macOS names it (kAXErrorAPIDisabled). Any other error stays `unknown`, with its code.
+    enum Outcome: String, Sendable { case readable, absent, unknown, skipped, silent, timeout, refused, chooser = "project chooser" }
     struct Reading: Sendable {
         let outcome: Outcome
         let ms: Int
+        var code: Int32? = nil
         var description: String {
             if outcome == .readable && ms >= 1000 { return "answered slowly (\(ms) ms)" }
-            return "\(outcome.rawValue) (\(ms) ms)"
+            return "\(outcome.rawValue)\(code.map { ", AXError \($0)" } ?? "") (\(ms) ms)"
+        }
+        static func failed(_ error: AXError, ms: Int) -> Reading {
+            Reading(outcome: error == .apiDisabled ? .refused : .unknown, ms: ms, code: error.rawValue)
         }
     }
 
@@ -140,10 +145,11 @@ final class DoctorReads: @unchecked Sendable {
             let error = request()
             let end = now()
             if error == .success { return Reading(outcome: .readable, ms: end - start) }
-            guard error == .cannotComplete else { return Reading(outcome: .unknown, ms: end - start) }
+            guard error == .cannotComplete else { return .failed(error, ms: end - start) }
             if Duration.milliseconds(end - before) >= AXHelpers.ReadFailures.slow { misses += 1 }
         }
-        return Reading(outcome: misses == 2 ? .silent : .unknown, ms: now() - start)
+        let ms = now() - start
+        return misses == 2 ? Reading(outcome: .silent, ms: ms, code: AXError.cannotComplete.rawValue) : .failed(.cannotComplete, ms: ms)
     }
 
     private func submit(_ name: String, until limit: DispatchTime, read: @escaping @Sendable () -> Reading) {
@@ -192,7 +198,8 @@ final class DoctorReads: @unchecked Sendable {
             var raw: CFTypeRef?
             let status = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &raw)
             let ms = Int((DispatchTime.now().uptimeNanoseconds - start.uptimeNanoseconds) / 1_000_000)
-            guard status == .success, let windows = raw as? [AXUIElement] else { return Reading(outcome: .unknown, ms: ms) }
+            guard status == .success else { return .failed(status, ms: ms) }
+            guard let windows = raw as? [AXUIElement] else { return Reading(outcome: .unknown, ms: ms) }
             guard !windows.isEmpty else { return Reading(outcome: .absent, ms: ms) }
             guard DispatchTime.now() < limit else { return Reading(outcome: .timeout, ms: ms) }
             let runtime = AXLogicProElements.Runtime.production.stopping { DispatchTime.now() >= limit }
@@ -259,6 +266,12 @@ extension DoctorSnapshot {
         }
         let typing = permissions["PostEvent"] == "not_granted" || permissions["Accessibility"] == "not_granted"
         observations["Key commands and renaming"] = typing ? "blocked" : "unknown, no keys sent"
+        // #2048: the read every control waits for failed at once, with an error or without a window list.
+        // A read of a second or more may only have been slow: that is silence or a timeout, not this.
+        let gate = reads["Application"]?.outcome == .readable ? reads["Windows"] : reads["Application"]
+        if let gate, [.refused, .unknown].contains(gate.outcome), Duration.milliseconds(gate.ms) < AXHelpers.ReadFailures.slow {
+            observations["Controls"] = "no answer"
+        }
         if reads["Windows"]?.outcome == .absent { observations["Project"] = "no windows" }
         if reads["Windows"]?.outcome == .chooser { observations["Project"] = "not open, Logic shows its project chooser" }
         if let app = reads["Application"], app.outcome == .readable {

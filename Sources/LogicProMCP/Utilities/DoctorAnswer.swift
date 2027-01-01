@@ -57,6 +57,22 @@ extension DoctorSnapshot {
             return stopped ? ("stopped", "Logic Pro isn’t running.", "Open Logic Pro and a project, then run this check again.")
                 : ("window", "No Logic project window is visible.", "Show the project window and run this check again.")
         }
+        let app = principal == "Codex" ? "Codex (ChatGPT.app)" : principal
+        let parts = os.split(separator: ".").compactMap { Int($0) }
+        let version = OperatingSystemVersion(majorVersion: parts.first ?? 0, minorVersion: parts.dropFirst().first ?? 0, patchVersion: 0)
+        let settings = PermissionGuidance.controlSettingsPath(version)
+        // #2048: macOS answers "granted" for this process, and Logic's controls still answer it nothing.
+        // On 27.3.1 one user's fix was both steps, Logic Pro set to Always and the app reopened.
+        if permissions["Accessibility"] == "granted", observations["Controls"] == "no answer",
+           checks.contains(where: { $0.id == "logic.application_state" && $0.status == .pass }) {
+            guard principal != "unknown" else {
+                return ("principal", "Launcher — \(starter). I can’t tell which app needs permission.", report)
+            }
+            let change = PermissionGuidance.usesAppProtectionOverride(version)
+                ? "In \(settings), set Logic Pro to Always for \(app)." : "Check \(app) in \(settings)."
+            return ("access", "macOS lists access to Logic’s controls as allowed, but \(app) gets no answer from them.",
+                    change + " Quit and reopen \(app), then check again.")
+        }
         if let key = ["Accessibility", "PostEvent", "Automation Logic", "Automation System Events"].first(where: {
             permissions[$0] == "not_granted" || permissions[$0] == "not_asked"
         }) {
@@ -77,9 +93,10 @@ extension DoctorSnapshot {
             guard principal != "unknown" else {
                 return ("principal", "Launcher — \(starter). I can’t tell which app needs permission.", report)
             }
-            let app = principal == "Codex" ? "Codex (ChatGPT.app)" : principal
             if key == "PostEvent" {
-                let allowed = permissions["Accessibility"] == "granted" ? "\(app) can control Logic, but " : ""
+                // Only a control that was read shows that the app can control Logic.
+                let controls = permissions["Accessibility"] == "granted" && !readable.isEmpty
+                let allowed = controls ? "\(app) can control Logic, but " : ""
                 let problem = os.hasPrefix("27.") ? "Open macOS 27 issue #1967. " : ""
                 let reason = observations["PostEvent reason"].map { " " + $0 } ?? ""
                 return (key, allowed + "macOS refuses its key presses. Key commands and typing are blocked." + reason, problem + report)
@@ -93,10 +110,7 @@ extension DoctorSnapshot {
                 return (key, "macOS refused \(app) access to \(service).",
                         "In System Settings > Privacy & Security > Automation, allow \(app) to control \(service).")
             }
-            let parts = os.split(separator: ".").compactMap { Int($0) }
-            let version = OperatingSystemVersion(majorVersion: parts.first ?? 0, minorVersion: parts.dropFirst().first ?? 0, patchVersion: 0)
-            return (key, "Access to Logic’s controls is off.",
-                    "Check \(app) in \(PermissionGuidance.controlSettingsPath(version)). Reopen the client and check again.")
+            return (key, "Access to Logic’s controls is off.", "Check \(app) in \(settings). Reopen the client and check again.")
         }
         if failed("logic.blocking_dialog") {
             return ("dialog", "A dialog is open in Logic.", "Review the dialog in Logic before trying again.")

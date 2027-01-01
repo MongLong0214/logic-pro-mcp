@@ -293,6 +293,119 @@ import Testing
     #expect(!live.screen.contains("setup is fine"))
 }
 
+/// #2048, 1 January (macOS 27.3.1, Terminal): Logic shows its project, Accessibility reads "granted",
+/// PostEvent "not granted", and the read every control waits for gets no answer.
+private func accessCase(_ reads: [String: DoctorReads.Reading], postEvent: String = "not_granted",
+                        window: SetupDoctor.CheckStatus? = .pass, os: String = "27.3.1") -> DoctorSnapshot {
+    var snapshot = DoctorSnapshot(client: .init(name: nil), principal: "Terminal", os: os, permissions: [
+        "Accessibility": "granted", "Automation Logic": "granted", "Automation System Events": "granted", "PostEvent": postEvent])
+    snapshot.apply(reads)
+    let checks = window.map { [SetupDoctor.check(id: "logic.application_state", domain: "logic", status: $0,
+                                                 summary: "", evidence: ["running": "true"], remediationType: .none)] }
+    snapshot.diagnose(checks ?? [], intended: nil)
+    return snapshot
+}
+
+@Test func doctorGrantedAccessThatGetsNoAnswer() {
+    var tick = 0
+    let refused = DoctorReads.application(now: { tick += 1; return tick }) { .apiDisabled }
+    var ms = 0
+    let fast = DoctorReads.application(now: { ms }) { ms += 2; return .cannotComplete }
+    let app = DoctorReads.Reading(outcome: .readable, ms: 3)
+    let cases: [(String, [String: DoctorReads.Reading])] = [
+        ("- Application — refused, AXError -25211 (2 ms)", ["Application": refused]),
+        ("- Application — unknown, AXError -25204 (4 ms)", ["Application": fast]),
+        ("- Windows — refused, AXError -25211 (2 ms)", ["Application": app, "Windows": .failed(.apiDisabled, ms: 2)]),
+        ("- Windows — unknown (2 ms)", ["Application": app, "Windows": .init(outcome: .unknown, ms: 2)]),
+    ]
+    for (evidence, reads) in cases {
+        let snapshot = accessCase(reads)
+        #expect(snapshot.cause == "access", "\(evidence) — \(snapshot.screen)")
+        #expect(snapshot.screen.hasPrefix(
+            "Server check\nmacOS lists access to Logic’s controls as allowed, but Terminal gets no answer from them.\n"))
+        // 27.3.1, 1 January 06:24 UTC: Logic Pro set to Always for Terminal, Terminal reopened, and the reads answered.
+        let settings = PermissionGuidance.controlSettingsPath(.init(majorVersion: 27, minorVersion: 3, patchVersion: 0))
+        #expect(snapshot.screen.hasSuffix(
+            "\nIn \(settings), set Logic Pro to Always for Terminal. Quit and reopen Terminal, then check again."))
+        #expect(accessCase(reads, os: "27.2.0").screen.hasSuffix(
+            "\nCheck Terminal in System Settings > Privacy & Security > Accessibility. Quit and reopen Terminal, then check again."))
+        #expect(!snapshot.screen.contains("can control"))
+        #expect(!snapshot.screen.contains("refuse"))
+        #expect(snapshot.screen.split(separator: "\n").count <= 12)
+        #expect(snapshot.markdown.contains(evidence))
+        #expect(snapshot.markdown.contains("- Controls — no answer"))
+    }
+    // Nothing shows a visible project window: no access verdict.
+    #expect(accessCase(cases[0].1, window: nil).cause != "access")
+    #expect(accessCase(cases[0].1, window: .fail).cause == "window")
+}
+
+@Test func doctorSilenceAndTimeoutAreNotTheAccess() {
+    var ms = 0
+    let silent = DoctorReads.application(now: { ms }) { ms += 2500; return .cannotComplete }
+    let quiet = accessCase(["Application": silent])
+    #expect(quiet.cause == "silence")
+    #expect(quiet.observations["Controls"] == nil)
+    #expect(quiet.markdown.contains("- Application — silent, AXError -25204 (5000 ms)"))
+    // One of the two answers was slow: no refusal is claimed.
+    var step = 0
+    let slow = DoctorReads.application(now: { ms }) { step += 1; ms += step == 1 ? 2500 : 5; return .cannotComplete }
+    #expect(slow.outcome == .unknown)
+    let partly = accessCase(["Application": slow], postEvent: "granted")
+    #expect(partly.cause != "access")
+    #expect(partly.observations["Controls"] == nil)
+    // Logic answered after 8 s, and the window list ran into the deadline.
+    let late = ["Application": DoctorReads.Reading(outcome: .readable, ms: 8000), "Windows": .init(outcome: .timeout, ms: 300)]
+    let timeout = accessCase(late, postEvent: "granted")
+    #expect(timeout.cause == "timeout")
+    #expect(timeout.observations["Controls"] == nil)
+    // PostEvent refused, and no control was read: nothing shows that the app can control Logic.
+    let keys = accessCase(late)
+    #expect(keys.cause == "PostEvent")
+    #expect(keys.screen.contains("\nmacOS refuses its key presses."))
+    #expect(!keys.screen.contains("can control"))
+}
+
+@Test func doctorPostEventWithWorkingReadsAndLogicWithoutProject() {
+    let app = DoctorReads.Reading(outcome: .readable, ms: 3)
+    let working = accessCase(["Application": app, "Windows": .init(outcome: .readable, ms: 4),
+                              "Playback": .init(outcome: .readable, ms: 90), "Track headers": .init(outcome: .readable, ms: 120)])
+    #expect(working.cause == "PostEvent")
+    #expect(working.screen.contains("\nTerminal can control Logic, but macOS refuses its key presses."))
+    #expect(working.observations["Controls"] == nil)
+    for outcome in [DoctorReads.Outcome.absent, .chooser] {
+        let empty = accessCase(["Application": app, "Windows": .init(outcome: outcome, ms: 2)])
+        #expect(empty.cause == "no-project")
+        #expect(empty.observations["Controls"] == nil)
+    }
+}
+
+/// #2048: `health` keeps "granted", and says when its own read of Logic's application got no answer. No new read.
+@Test func healthMarksGrantedAccessThatGotNoAnswer() async throws {
+    let observation = SystemDispatcher.LogicHealthObservation(
+        running: false, version: "unknown", bundleID: ServerConfig.logicProBundleID, variant: .desktop,
+        uiLocale: "unknown", processMetadataResolved: true, variants: [])
+    func answered(granted: Bool, _ health: ChannelHealth) async throws -> (String?, Any?) {
+        let router = ChannelRouter()
+        await router.register(MockChannel(id: .accessibility, healthOverride: health))
+        let response = await SystemDispatcher.handle(
+            command: "health", params: [:], router: router, cache: StateCache(),
+            healthPermissions: { PermissionChecker.PermissionStatus(accessibility: granted, automationLogicPro: true) },
+            logicHealthObservation: { observation }, projectChooserVisible: { false })
+        let body = try #require(try sharedParseJSON(sharedToolText(response)) as? [String: Any])
+        let permissions = try #require(body["permissions"] as? [String: Any])
+        return (permissions["accessibility_status"] as? String, permissions["accessibility_answered"])
+    }
+    let (status, value) = try await answered(granted: true, .unavailable(AccessibilityChannel.roleUnanswered))
+    #expect(status == "granted")
+    let unanswered = try #require(value as? Bool)
+    #expect(!unanswered)
+    let healthy = try await answered(granted: true, .healthy(detail: "AX connected to Logic Pro")).1
+    #expect(healthy == nil)
+    let untrusted = try await answered(granted: false, .unavailable(AccessibilityChannel.roleUnanswered)).1
+    #expect(untrusted == nil)
+}
+
 @Test func doctorIssueFormPreservesPlusAndFitsReport() throws {
     let snapshot = DoctorSnapshot(observations: ["Record arm": "Control+R",
                                                   "Layout": String(repeating: "a", count: 2200)])

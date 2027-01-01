@@ -3549,6 +3549,8 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
         await connectionHealth(probe: false)
     }
 
+    static let roleUnanswered = "Could not verify Logic Pro's Accessibility application role."
+
     // Creating an AX reference is local. Require an actual reply for diagnostics,
     // without adding a round trip to every route or using a failed probe to select MCU.
     nonisolated func connectionHealth(probe: Bool) async -> ChannelHealth {
@@ -3575,7 +3577,7 @@ actor AccessibilityChannel: Channel, GotoPlaybackObserver {
                 role = readRole()
             }
             guard case .success(let value) = role, value == kAXApplicationRole as String else {
-                return .unavailable("Could not verify Logic Pro's Accessibility application role.")
+                return .unavailable(Self.roleUnanswered)
             }
         }
         return .healthy(detail: "AX connected to Logic Pro")
