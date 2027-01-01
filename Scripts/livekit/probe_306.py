@@ -260,17 +260,23 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
 
     def choose(owner, path, expected=None):
         insert = expected is not None
+        # Traditional Chinese Logic has no Audio Units entry. Its menu ends in one `音訊單元：<maker>` entry per maker
+        # (#993, record 2026-09-26-zh-TW-plugin-menu-lists-audio-units-per-manufacturer).
+        by_maker = [prefix + path[1][0] for prefix in it.L.label("pluginMenuAudioUnitsManufacturerItem")[1]] if insert else []
+
+        def leads(menu):
+            return any(title(c) in path[0] + by_maker for c in children(menu))
         # Logic services AX but can block Apple events while tracking a popup.
         # Check sole document ownership before opening, then use only AX until closed.
         owned()
         project = it.window()
         press(owner)
         menus = [m for m in children(owner) if role(m) == "AXMenu"
-                 and any(title(c) in path[0] for c in children(m))]
+                 and leads(m)]
         application_menu = not menus and insert
         if application_menu:
             roots = below(it.app(), "AXMenu", 8)
-            menus = [m for m in roots if any(title(c) in path[0] for c in children(m))]
+            menus = [m for m in roots if leads(m)]
             if not menus:
                 it.note(menu_titles=[[get(c, "AXTitle") for c in children(m)] for m in roots])
         it.note(menu_path=path, menu_count=len(menus), owner=describe(owner))
@@ -281,6 +287,8 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
         require(len(menus) == 1, ("menu count", len(menus), path))
         root, = menus
         menu = root
+        if insert and not any(title(c) in path[0] for c in children(root)):
+            path = [by_maker] + path[2:]
         it.note(popup_frame=it.ax.frame(root), application_menu=application_menu)
 
         def still_open():
