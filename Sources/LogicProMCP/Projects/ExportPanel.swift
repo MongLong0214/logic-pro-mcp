@@ -22,6 +22,10 @@ struct ExportPanel: @unchecked Sendable {
         var rules: [(AXUIElement) -> Bool] = []
         var capture: ExportCapture?
         var stemFolder: String?
+        /// The New Folder sheet this run's press opened on its own panel, while it is open.
+        var sheet: AXUIElement?
+        /// The folder a list view showed before New Folder, where the new folder is made.
+        var parent: String?
     }
     private let opened = Opened()
 
@@ -134,6 +138,8 @@ struct ExportPanel: @unchecked Sendable {
         opened.rules = []
         opened.capture = nil
         opened.stemFolder = nil
+        opened.sheet = nil
+        opened.parent = nil
         guard let item = AXLogicProElements.menuItem(labelPath: path, runtime: runtime) else {
             throw Refusal(stage: "menu_item_missing", hint: "\(path.last?.canonical ?? "") was not found in Logic's File menu.")
         }
@@ -247,7 +253,7 @@ struct ExportPanel: @unchecked Sendable {
         guard owns(project, panel), confirmIsOn(),
               let live = element(Identifier.confirm, in: panel), CFEqual(live, confirm),
               (name.map({ element(Identifier.name, in: panel).flatMap(text) == $0 }) ?? false)
-                || folder.map({ selectedFolder($0, in: panel) == opened.stemFolder && opened.stemFolder != nil }) == true else {
+                || folder.map({ folderShown($0, in: panel) == opened.stemFolder && opened.stemFolder != nil }) == true else {
             throw Refusal(stage: "destination_changed", hint: "The panel, destination or project changed before Save.")
         }
         guard !AXHelpers.controlLookupStopped else { throw Refusal(stage: "cancelled", hint: "Cancelled before Save.") }
@@ -269,22 +275,62 @@ struct ExportPanel: @unchecked Sendable {
         return path
     }
 
+    /// The stem folder the panel is on. A browser in columns goes into it and selects it in its parent's column;
+    /// one shown as a list goes into it and selects nothing (13.0.1, 2027-01-01). There the pop-up has to name it,
+    /// and it has to be in the folder that the list showed before New Folder.
+    private func folderShown(_ token: String, in panel: AXUIElement) -> String? {
+        if let folder = selectedFolder(token, in: panel) { return folder }
+        guard let parent = opened.parent, let popup = element("where popup", in: panel), text(popup) == token else { return nil }
+        let folder = parent + "/" + token
+        var info = stat()
+        guard lstat(folder, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
+        return folder
+    }
+
+    /// The panel's browser when it shows its files as a list: AppKit's identifier, the same in every language.
+    private func listView(in panel: AXUIElement) -> AXUIElement? {
+        let outlines = splitGroups(in: panel).flatMap { AXHelpers.findOutsideFileLists(in: $0, maxDepth: 6, runtime: runtime.ax) }
+            .filter { identifier($0) == "ListView" }
+        return outlines.count == 1 ? outlines[0] : nil
+    }
+
+    /// The folder a list view shows: the one parent of its top-level rows, whose names carry their URL. Nil for
+    /// an empty folder, for rows of more than one folder, and for a browser in columns. The top level is that of
+    /// the first row with a URL: it is 1, under a row of level 0 that has none (13.0.1, 2027-01-01), and an opened
+    /// subfolder's rows come after their folder's.
+    private func listedFolder(in panel: AXUIElement) -> String? {
+        guard let outline = listView(in: panel) else { return nil }
+        let rows = children(outline).filter { role($0) == kAXRowRole as String }.prefix(24).compactMap { row -> (level: Int?, paths: [String])? in
+            let found = paths(of: row)
+            let level = (AXHelpers.getAttribute(row, kAXDisclosureLevelAttribute as String, runtime: runtime.ax) as NSNumber?)?.intValue
+            return found.isEmpty ? nil : (level, found)
+        }
+        guard let top = rows.first.map({ $0.level }) else { return nil }
+        let parents = Set(rows.filter { $0.level == top }.flatMap(\.paths).map { ($0 as NSString).deletingLastPathComponent })
+        return parents.count == 1 ? parents.first : nil
+    }
+
+    /// New Folder and Create say nothing about what they did: AXPress on NewFolderButton answers
+    /// kAXErrorActionUnsupported (-25205) in the panel's first second, and the sheet opens 0.3 s later all the same
+    /// (13.0.1, 2027-01-01). So the sheet decides, and Create is judged by the new folder the panel is on. The sheet that
+    /// came on this run's panel after this press is the run's own: `closeOpened` cancels it before the panel.
     func createFolder(_ token: String, in panel: AXUIElement) throws {
         try requireAlone(panel)
-        guard !AXHelpers.controlLookupStopped, sheets(in: panel)?.isEmpty == true, let create = element("NewFolderButton", in: panel),
-              AXHelpers.performAction(create, kAXPressAction as String, runtime: runtime.ax),
-              wait(3, { sheets(in: panel)?.count == 1 }), let sheet = sheets(in: panel)?.first else {
+        guard !AXHelpers.controlLookupStopped, sheets(in: panel)?.isEmpty == true, let create = element("NewFolderButton", in: panel) else {
             throw Refusal(stage: "new_folder_unavailable", hint: "The stem chooser did not open New Folder.")
         }
-        defer {
-            if let current = sheets(in: panel), current.count == 1, CFEqual(current[0], sheet),
-               let cancel = cancelButton(in: sheet),
-               (try? requireAlone(panel)) != nil, let live = sheets(in: panel),
-               live.count == 1, CFEqual(live[0], sheet) {
-                AXHelpers.performAction(cancel, kAXPressAction as String, runtime: runtime.ax)
-                _ = wait(2) { sheets(in: panel)?.isEmpty == true }
-            }
+        opened.parent = listedFolder(in: panel)
+        AXHelpers.performAction(create, kAXPressAction as String, runtime: runtime.ax)
+        var shown: [AXUIElement]?
+        _ = wait(3) {
+            shown = sheets(in: panel)
+            return shown?.count == 1
         }
+        guard let shown, shown.count == 1 else {
+            throw Refusal(stage: "new_folder_unavailable", hint: "The stem chooser did not open New Folder.")
+        }
+        let sheet = shown[0]
+        opened.sheet = sheet
         let fields = descendants(of: sheet, depth: 4).filter { role($0) == kAXTextFieldRole as String }
         guard fields.count == 1, let field = fields.first,
               let button: AXUIElement = AXHelpers.getAttribute(sheet, kAXDefaultButtonAttribute, runtime: runtime.ax),
@@ -295,12 +341,17 @@ struct ExportPanel: @unchecked Sendable {
         }
         try requireAlone(panel)
         guard let current = sheets(in: panel), current.count == 1, CFEqual(current[0], sheet),
-              text(field) == token, !AXHelpers.controlLookupStopped,
-              AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax),
-              wait(4, { sheets(in: panel)?.isEmpty == true && selectedFolder(token, in: panel) != nil }),
-              let folder = selectedFolder(token, in: panel) else {
+              text(field) == token, !AXHelpers.controlLookupStopped else {
             throw Refusal(stage: "new_folder_unverified", hint: "Could not confirm the new stem folder " + token)
         }
+        AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)
+        guard wait(4, { sheets(in: panel)?.isEmpty == true && folderShown(token, in: panel) != nil }),
+              let folder = folderShown(token, in: panel) else {
+            throw Refusal(stage: "new_folder_unverified", hint: "Could not confirm the new stem folder " + token
+                + (opened.parent == nil && listView(in: panel) != nil
+                    ? ". The panel shows its files as a list, and the one folder they were in could not be read before New Folder." : ""))
+        }
+        opened.sheet = nil
         try capture?.bindFolder(folder)
         opened.stemFolder = folder
     }
@@ -353,7 +404,21 @@ struct ExportPanel: @unchecked Sendable {
             }
             for window in ours {
                 guard let sheets = sheets(in: window) else { return "The panel’s sheets could not be read. It was left open." }
-                guard sheets.isEmpty else { return "A sheet was left open on the export panel." }
+                if !sheets.isEmpty {
+                    // Only this run's New Folder sheet, alone on its panel, is cancelled, and before the panel.
+                    // Any other sheet stays, and the panel with it.
+                    guard sheets.count == 1, let own = opened.sheet, CFEqual(sheets[0], own), let cancel = cancelButton(in: own) else {
+                        return "A sheet was left open on the export panel."
+                    }
+                    if let live = openDialogs(), live.count == 1, CFEqual(live[0], window), isOurs(window),
+                       self.sheets(in: window).map({ $0.count == 1 && CFEqual($0[0], own) }) == true {
+                        AXHelpers.performAction(cancel, kAXPressAction as String, runtime: runtime.ax)
+                    }
+                    guard wait(3, { self.sheets(in: window)?.isEmpty == true }) else {
+                        return "The New Folder sheet of this export did not close. It and the export panel were left open."
+                    }
+                    opened.sheet = nil
+                }
                 if let button = cancelButton(in: window), let live = openDialogs(), live.count == 1,
                    CFEqual(live[0], window), self.sheets(in: window)?.isEmpty == true, isOurs(window) {
                     AXHelpers.performAction(button, kAXPressAction as String, runtime: runtime.ax)

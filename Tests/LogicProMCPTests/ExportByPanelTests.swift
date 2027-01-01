@@ -107,6 +107,56 @@ struct ExportByPanelTests {
         #expect(model.presses == 0)
     }
 
+    @Test("New Folder answered with an error while its sheet opened: the stems are exported")
+    func newFolderAnsweredWithAnError() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.newFolderAnswersError = true
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(model.presses == 1)
+        #expect(!model.panelIsOpen())
+    }
+
+    @Test("Create answered with an error while it made and selected the folder: the stems are exported")
+    func createAnsweredWithAnError() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.createAnswersError = true
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(model.presses == 1)
+        #expect(!model.panelIsOpen())
+    }
+
+    @Test("a step after New Folder fails: the run cancels its own sheet, then its own panel")
+    func failureAfterNewFolderClosesItsSheetThenItsPanel() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        (model.newFolderAnswersError, model.rejectFolderWrite) = (true, true)
+        let answer = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(answer.stage == "new_folder_unreadable")
+        #expect(!model.panelIsOpen())
+        #expect(model.presses == 0)
+        let hint = answer.hint ?? ""
+        #expect(!hint.contains("left open"))
+    }
+
+    @Test("a sheet this run did not open stays, and the panel under it; the answer names it")
+    func sheetOfTheUserStays() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.beforeProof = { $0.userSheet = true }
+        let answer = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(answer.stage == "unexpected_sheet")
+        #expect(model.userSheet)
+        #expect(model.userSheetPresses == 0)
+        #expect(model.panelIsOpen())
+        #expect(model.presses == 0)
+        let hint = answer.hint ?? ""
+        #expect(hint.contains("A sheet was left open on the export panel."))
+    }
+
     @Test func replacedDeliveredAudioCannotBeRecovered() throws {
         let place = try Place(), model = place.logic()
         defer { place.scratch.remove() }
@@ -681,6 +731,40 @@ struct ExportByPanelTests {
         model.renderTime = 1
         #expect(export().folder == folder + " 2")
         #expect(place.files(folder) == ["Bass.wav", "Same.wav"])
+    }
+
+    @Test("Logic's working file beside the stems, removed when it is done, is no result: the stems are delivered")
+    func stemsBesideARemovedWorkingFile() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.workingFile = true
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(outcome.files == [place.out + "/Same stems/Bass.wav", place.out + "/Same stems/Same.wav"])
+    }
+
+    @Test("a panel that shows its files as a list goes into the new folder and selects nothing: the stems are exported")
+    func stemsFromAListView() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.listView = true
+        try Data([1]).write(to: URL(fileURLWithPath: place.foreign + "/Earlier.aif"))
+        let outcome = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(outcome.state == .verified)
+        #expect(outcome.files == [place.out + "/Same stems/Bass.wav", place.out + "/Same stems/Same.wav"])
+    }
+
+    @Test("a list of an empty folder leaves no way to find the new folder: refused and named, with nothing left open")
+    func stemsFromAListOfAnEmptyFolder() throws {
+        let place = try Place(), model = place.logic()
+        defer { place.scratch.remove() }
+        model.listView = true
+        let answer = StemExport.perform(project: place.mine, destination: place.out, tracks: 2, logic: model.logic)
+        #expect(answer.stage == "new_folder_unverified")
+        #expect(!model.panelIsOpen())
+        #expect(model.presses == 0)
+        let hint = answer.hint ?? ""
+        #expect(hint.contains("shows its files as a list"))
     }
 
     @Test("stems of a project that was saved since are not taken")

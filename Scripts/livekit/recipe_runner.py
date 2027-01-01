@@ -45,6 +45,8 @@ FIXTURE = Path.home() / ".hermes/cache/logic-cto/impl-logic13/R11/fixture/QualFi
 RESOURCES = Path("/Applications/Logic Pro.app/Contents/Resources")
 PATCH_ROOTS = (Path.home() / "Music/Logic Pro Library.bundle/Patches/Instrument",
                RESOURCES / "Library.bundle/Patches/Instrument")
+# The rows of Logic's control bar customization dialog (TransportCustomization.strings) that name its checkboxes.
+CUSTOMIZATION_ROWS = {"Autopunch": "100296.title"}
 SHOWN_PATCH_NAMES = RESOURCES / "Library.bundle/ContentDatabaseV02.db/%s.lproj/Item.strings"
 PRESET_ROOTS = (RESOURCES / "Plug-In Settings", RESOURCES / "Plug-In Settings Internal",
                 Path("/Library/Application Support/Logic/Plug-In Settings"),
@@ -2878,10 +2880,12 @@ RunLoop.main.run()
         # The audit tells what the session read; a tempo nobody read is left out (#2054).
         return {"track_count": len(self.read_tracks()), "name": self.copy.name, "file_path": str(self.copy)}
 
-    def ui_strings(self):
+    def ui_strings(self, table="Localizable"):
         locale = self.locale()
         lang = locale.replace("-", "_") if locale.startswith("zh-") else locale.split("-")[0]
-        file = RESOURCES.parent / "Frameworks/Logic.framework/Resources" / (lang + ".lproj") / "Localizable.strings"
+        file = RESOURCES.parent / "Frameworks/Logic.framework/Resources" / (lang + ".lproj") / (table + ".strings")
+        if table != "Localizable" and not file.exists():
+            return {}   # English has only the dialog's own nib, whose titles are the Localizable ones
         return json.loads(subprocess.check_output(["plutil", "-convert", "json", "-o", "-", str(file)]))
 
     @contextmanager
@@ -2910,6 +2914,11 @@ RunLoop.main.run()
                 components(self, title, shown)
             if components(self) != initial:
                 raise RuntimeError("Mixer components not restored")
+
+    def customization_title(self, key, strings):
+        """The title of a checkbox in the control bar customization dialog. The dialog takes it from its own table, which
+        can differ from Localizable.strings: Portuguese has "Punch Automático" there and "Punch automático" in Localizable."""
+        return self.ui_strings("TransportCustomization").get(CUSTOMIZATION_ROWS.get(key), strings[key])
 
     def customize_autopunch(self, show, *, options=None, original=None):
         from probe_slot_kinds import owned
@@ -2948,9 +2957,7 @@ RunLoop.main.run()
             self.note(control_bar_options=[(role,title) for _,role,title in controls])
             boxes = {}
             for key in options or ["Autopunch"]:
-                # Portuguese writes "Punch Automático" here and "Punch automático" in the row; the product ignores case too.
-                boxes[key], = [e for e,role,title in controls if role == "AXCheckBox"
-                               and (title or "").casefold() == strings[key].casefold()]
+                boxes[key], = [e for e,role,title in controls if role == "AXCheckBox" and title == self.customization_title(key, strings)]
             done = [e for e,role,title in controls if role == "AXButton" and title in (strings["Done"],strings["OK"])]
             if len(done) != (self.get(dialog, "AXRole") != "AXPopover"):      # a popover has no such button
                 raise RuntimeError(f"unexpected buttons {[c[1:] for c in controls if c[1] == 'AXButton']}")
