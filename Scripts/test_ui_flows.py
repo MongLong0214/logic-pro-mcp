@@ -724,7 +724,10 @@ class UiFlowsTests(unittest.TestCase):
         self.assertEqual(len(reasons), 5)
         # A policy may hold a text in other capitals than Logic ships it; the pinned index says which is Logic's.
         uri = "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Trim#value"
-        self.assertEqual(ui_flows.pinned_labels([uri], dict(canonical="trim", variants=[]))["en-US"], ["Trim"])
+        shipped = [
+            "Trim",
+        ]
+        self.assertEqual(ui_flows.pinned_labels([uri], dict(canonical="trim", variants=[]))["en-US"], shipped)
         automation = {"op": "navigate.toggle_view", "read": "automation_visible"}
         self.assertTrue(probe.recipe_verified(automation, {"differs": True}, False, True))
         self.assertFalse(probe.recipe_verified(automation, {"differs": True}, True, True))
