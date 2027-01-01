@@ -252,6 +252,10 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
                 Path(it.osa("get path of front document")).resolve() == it.copy, "copy lost")
         it.window()
 
+    def title(item):
+        # French Logic writes "Audio Units " with a space behind it.
+        return (get(item, "AXTitle") or "").replace("\xa0", " ").strip()
+
     def choose(owner, path, expected=None):
         insert = expected is not None
         # Logic services AX but can block Apple events while tracking a popup.
@@ -260,14 +264,18 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
         project = it.window()
         press(owner)
         menus = [m for m in children(owner) if role(m) == "AXMenu"
-                 and any(get(c, "AXTitle") in path[0] for c in children(m))]
+                 and any(title(c) in path[0] for c in children(m))]
         application_menu = not menus and insert
         if application_menu:
             roots = below(it.app(), "AXMenu", 8)
-            menus = [m for m in roots if any(get(c, "AXTitle") in path[0] for c in children(m))]
+            menus = [m for m in roots if any(title(c) in path[0] for c in children(m))]
             if not menus:
                 it.note(menu_titles=[[get(c, "AXTitle") for c in children(m)] for m in roots])
         it.note(menu_path=path, menu_count=len(menus), owner=describe(owner))
+        if len(menus) != 1:
+            # An open menu would hold every later Apple event, the closing of the copy too.
+            for m in [m for m in children(owner) + children(it.app()) if role(m) == "AXMenu"]:
+                it.ax.perform(m, "AXCancel")
         require(len(menus) == 1, ("menu count", len(menus), path))
         root, = menus
         menu = root
@@ -281,14 +289,14 @@ def measure(it, passed, reasons, *, maker="Native Instruments", plugin="Raum", i
         try:
             for i, names in enumerate(path):
                 items = children(menu)
-                titles = [get(c, "AXTitle") for c in items]
+                titles = [title(c) for c in items]
                 if insert and i + 1 == len(path):
                     # R11 track 0 is mono. Use only a format offered by this unit.
                     it.note(unit_formats=[describe(c) for c in items])
                     names = next((group for group in names if any(t in group for t in titles)), [])
                     require(names, ("no supported format", titles))
                 it.note(wanted=names, available=titles)
-                hits = [c for c in items if role(c) == "AXMenuItem" and get(c, "AXTitle") in names]
+                hits = [c for c in items if role(c) == "AXMenuItem" and title(c) in names]
                 require(len(hits) == 1, ("expected one menu item", names, "observed", titles))
                 item, = hits
                 if i + 1 == len(path):
