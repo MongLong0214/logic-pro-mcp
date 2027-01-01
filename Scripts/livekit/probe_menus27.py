@@ -58,6 +58,11 @@ class Probe(Live):
             visit(roots[0], 0)
         finally:
             self.ax.perform(roots[0], "AXCancel")
+            end = time.monotonic() + 2
+            while menus() and time.monotonic() < end:
+                time.sleep(0.05)
+            if menus():
+                raise RuntimeError("side chain menu still open")
         self.note(side_chain_menu=leaves, caption=self.get(popup, "AXValue"))
         return {"checked": [t for t, depth, mark in leaves if depth and mark],
                 "top_checked": [t for t, depth, mark in leaves if not depth and mark],
