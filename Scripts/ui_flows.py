@@ -604,7 +604,7 @@ def _score_label(english, locale):
                "Remove All Active Filters":"ContentBrowser_ActiveFilters_RemoveAll"}
     if english in browser:
         return _strings(locale, framework="MAContentBrowserUI")[browser[english]]
-    if english in ("pan", "audio plug-in", "solo", "open"):
+    if english in ("pan", "audio plug-in", "solo", "open", "off", "on"):
         return _strings(locale, framework="MAGUI" if english == "open" else "MAMixer")[english]
     values = _strings(locale)
     if english.startswith("Untitled("):
