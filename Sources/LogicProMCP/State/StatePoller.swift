@@ -107,6 +107,22 @@ actor StatePoller {
         /// that ends the edit loses nothing. Asked only while `keyboardFocus` answers `.textEditing`.
         var unchangedNameField: @Sendable () -> Bool = { false }
 
+        /// The focused text field is a search field in which nothing is typed: Logic 13 leaves the focus in its
+        /// Browser's after opening a project. Asked only while `keyboardFocus` answers `.textEditing`.
+        var emptySearchField: @Sendable () -> Bool = { false }
+
+        /// The focus as a read that navigates nowhere sees it. Such a read presses and types nothing, and an empty
+        /// search field holds no text to lose, so it is no editor to it. A track's name field still is for the
+        /// background loop: a click on a name opens it to be typed in, and a header read ends it (#1079).
+        var passiveReadFocus: @Sendable () -> AccessibilityChannel.LogicKeyboardFocus {
+            let focus = keyboardFocus, empty = emptySearchField
+            return {
+                let now = focus()
+                if case .textEditing = now, empty() { return .notTextEditing }
+                return now
+            }
+        }
+
         /// Source-compatible init: if `sleep` isn't supplied, use
         /// `Task.sleep(nanoseconds:)` so existing callers (mostly tests that
         /// only override `hasVisibleWindow`) keep compiling without change.
@@ -149,6 +165,12 @@ actor StatePoller {
             return copy
         }
 
+        func withEmptySearchField(_ check: @Sendable @escaping () -> Bool) -> Runtime {
+            var copy = self
+            copy.emptySearchField = check
+            return copy
+        }
+
         /// The AX project reader supplies a title but cannot provide a trusted
         /// absolute bundle path.  This reader is the same validated
         /// current-document source used by `logic://project/info`; unlike the
@@ -166,6 +188,7 @@ actor StatePoller {
             keyboardFocus: { AccessibilityChannel.readLogicKeyboardFocus(runtime: .production) }
         ).withLogicProcessCheck { ProcessUtils.logicProcessPresent() }
             .withUnchangedNameField { AccessibilityChannel.focusedUnchangedNameField(runtime: .production) != nil }
+            .withEmptySearchField { AccessibilityChannel.focusedEmptySearchField(runtime: .production) != nil }
 
         /// Test-friendly runtime for lifecycle-only coverage. Short-circuits
         /// the poll cycle by reporting no visible window — the real
@@ -381,9 +404,10 @@ actor StatePoller {
         } else { navigationProject = nil }
         let population: SessionPopulationObservation.FreshPopulation
         if runtime.hasVisibleWindow() {
-            let focus = runtime.keyboardFocus
-            // Without navigation nothing is pressed or typed: a name field without new text does not stop the read.
+            // Without navigation nothing is pressed or typed: a name field without new text does not stop the read,
+            // nor does an empty search field.
             let navigates = request.allowUINavigation, unchanged = runtime.unchangedNameField
+            let focus = navigates ? runtime.keyboardFocus : runtime.passiveReadFocus
             let editing: @Sendable () -> Bool = { Self.backgroundTickYields(to: focus()) && (navigates || !unchanged()) }
             let readFocusScope = AccessibilityChannel.OwnedTrackStackObservationNavigation.ReadFocusScope()
             let editingStopsRead: @Sendable () -> Bool = {
@@ -652,7 +676,7 @@ actor StatePoller {
                 handOffCycle()
             }
             if logicPresent, !cycleInProgress, !runtime.mutationInFlight(),
-               !Self.backgroundTickYields(to: runtime.keyboardFocus()) {
+               !Self.backgroundTickYields(to: runtime.passiveReadFocus()) {
                 // #1565: a background cycle is this server's own load on Logic, so no request's
                 // CPU baseline window may include it (`LogicCPUObserver`).
                 // A wake that arrived before this tick is served by this cycle.
@@ -872,7 +896,7 @@ actor StatePoller {
             keysHeldByAYield = publishing
             return receipt
         }
-        let focus = runtime.keyboardFocus
+        let focus = runtime.passiveReadFocus
         // Supplementary review S-01: a help read the guard refused stays refused. A focus that
         // reads as editing once and then does not read at all must not let a resource whose help
         // was refused be published, so the guard's latch counts as well as the latest reading.
@@ -908,7 +932,7 @@ actor StatePoller {
     /// already under way runs to its end: the track walk is one AX call chain with no point to stop
     /// it at, so a rename opened during it waits for that one read, not for the cycle.
     private func backgroundCycleYields(_ yieldingToTextEditing: Bool) -> Bool {
-        yieldingToTextEditing && Self.backgroundReadYields(to: runtime.keyboardFocus())
+        yieldingToTextEditing && Self.backgroundReadYields(to: runtime.passiveReadFocus())
     }
 
     private static func backgroundReadYields(
@@ -940,7 +964,7 @@ actor StatePoller {
         guard yieldingToTextEditing else {
             return await pollOnceReading(axChannel: axChannel, cache: cache, yieldingToTextEditing: false)
         }
-        let focus = runtime.keyboardFocus
+        let focus = runtime.passiveReadFocus
         let guardian = AXHelpers.HelpReadGuard(stop: { Self.backgroundReadYields(to: focus()) })
         return await AXHelpers.HelpReadGuard.$current.withValue(guardian) {
             await pollOnceReading(axChannel: axChannel, cache: cache, yieldingToTextEditing: true)
@@ -1027,7 +1051,7 @@ actor StatePoller {
                 // #1079 review R2: a yield here must not write the pathless info. The cache reads a
                 // path that went missing as a different project and clears every section, so the
                 // write is skipped and the cycle ends at the next check.
-                if yieldingToTextEditing && Self.backgroundReadYields(to: runtime.keyboardFocus()) {
+                if yieldingToTextEditing && Self.backgroundReadYields(to: runtime.passiveReadFocus()) {
                     yieldedAtPathQuery = true
                     return false
                 }
@@ -1045,7 +1069,7 @@ actor StatePoller {
         let tracksVersion = await cache.currentVersion(for: .tracks)
         // #1079: the track walk reads AXHelp of every header's elements, and that read ends an
         // inline rename (measured 2026-10-02). The background cycle's walk asks before each header.
-        let focusForTracks = runtime.keyboardFocus
+        let focusForTracks = runtime.passiveReadFocus
         let trackRead = await axChannel.readTrackStates(stoppingWhen: {
             yieldingToTextEditing && Self.backgroundReadYields(to: focusForTracks())
         })
@@ -1155,7 +1179,7 @@ actor StatePoller {
         if transportReady.applied { cacheKeys.append(.transport) }
         if backgroundCycleYields(yieldingToTextEditing) { return yieldCycle(cacheKeys) }
         let mixerVersion = await cache.currentVersion(for: .mixer)
-        let focus = runtime.keyboardFocus
+        let focus = runtime.passiveReadFocus
         mixerStarted = true
         let mixerWaiters = waiting(for: .mixer)
         let mixerRead = await AccessibilityChannel.$pollMixerOwner.withValue(trackRead.document) {

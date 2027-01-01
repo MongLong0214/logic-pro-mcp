@@ -4380,6 +4380,20 @@ struct Issue965FreshPopulationAcquisitionTests {
         #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
     }
 
+    /// #2069: a project opened with the Browser shown has the focus in the Browser's empty search field.
+    @Test("an empty search field stops only a read that navigates",
+          arguments: [[true, false], [true, true], [false, false]])
+    func emptySearchFieldDoesNotStopTheRead(_ now: [Bool]) async throws {
+        let (empty, navigation) = (now[0], now[1])
+        let fixture = Fixture()
+        let result = try await inspect(fixture: fixture, domains: ["tracks"], navigation: navigation,
+            keyboardFocus: { .textEditing(role: kAXTextFieldRole as String, byInsertionPoint: false) },
+            emptySearchField: { empty })
+        let refused = result.isError ?? false
+        if empty && !navigation { #expect(!refused, "\(sharedToolText(result))") } else { #expect(refused) }
+        #expect(fixture.builder.setCalls.isEmpty && fixture.builder.actionCalls.isEmpty)
+    }
+
     @Test("a held immutable numeric track-name label permits only the navigation-disabled track read")
     func registeredPassiveHeaderLabelAllowsOnlyTrackRead() async throws {
         let (fixture, label) = passiveHeaderFocusFixture()
@@ -5704,6 +5718,7 @@ struct Issue965FreshPopulationAcquisitionTests {
         stopBeforeRead: Bool? = nil,
         keyboardFocus: @escaping @Sendable () -> AccessibilityChannel.LogicKeyboardFocus = { .notTextEditing },
         unchangedNameField: @escaping @Sendable () -> Bool = { false },
+        emptySearchField: @escaping @Sendable () -> Bool = { false },
         fileReader: LogicProjectFileReader.Runtime = .unavailable,
         frameReads: Reads? = nil, frameFault: String? = nil,
         observationAction: (@Sendable (AXUIElement, String) -> Bool?)? = nil,
@@ -5720,7 +5735,8 @@ struct Issue965FreshPopulationAcquisitionTests {
                                                          frameReads: frameReads, frameFault: frameFault,
                                                          readingAttribute: readingAttribute, observeHost: observeHost), cache: cache,
                                  runtime: StatePoller.Runtime(hasVisibleWindow: { hasVisibleWindow }, projectFileReader: fileReader,
-                                                keyboardFocus: keyboardFocus).withUnchangedNameField(unchangedNameField))
+                                                keyboardFocus: keyboardFocus).withUnchangedNameField(unchangedNameField)
+                                                    .withEmptySearchField(emptySearchField))
         if let awaitStop = stopBeforeRead {
             if awaitStop { await poller.stop() }
             else { await poller.stopImmediately() }

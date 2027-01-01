@@ -5084,9 +5084,27 @@ extension AccessibilityChannel {
     /// directly under the header group) or an unreadable link keeps the refusal, so no editor with
     /// text to lose is ever left. The Tracks group is the first AXGroup above the header group,
     /// found by structure; no label is read. True only once the focus reads as no text editor.
+    /// An empty search field is left the same way, to the Tracks area (`focusedEmptySearchField`).
     static func leaveUnchangedNameField(runtime: AXLogicProElements.Runtime) -> Bool {
-        guard let (app, row) = focusedUnchangedNameField(runtime: runtime) else { return false }
-        return focusTracksGroup(above: row, app: app, runtime: runtime)
+        if let (app, row) = focusedUnchangedNameField(runtime: runtime) {
+            return focusTracksGroup(above: row, app: app, runtime: runtime)
+        }
+        guard focusedEmptySearchField(runtime: runtime) != nil, focusTracksArea(runtime) != nil else { return false }
+        return readLogicKeyboardFocus(runtime: runtime) == .notTextEditing
+    }
+
+    /// The focused element when it is a search field in which nothing is typed. Logic 13 opens a project shown with
+    /// its Browser with the focus in the Browser's search field. Known by its subrole, never by a label: an
+    /// AXTextField whose AXSubrole is AXSearchField (the Library's, ko-KR census of 2026-09-21), whose AXValue reads
+    /// as an empty string. An unread value or any text keeps it an editor.
+    static func focusedEmptySearchField(runtime: AXLogicProElements.Runtime) -> AXUIElement? {
+        guard let app = AXLogicProElements.appRoot(runtime: runtime),
+              let field: AXUIElement = AXHelpers.getAttribute(app, kAXFocusedUIElementAttribute, runtime: runtime.ax),
+              AXHelpers.getRole(field, runtime: runtime.ax) == kAXTextFieldRole as String,
+              AXHelpers.getAttribute(field, kAXSubroleAttribute, runtime: runtime.ax) as String? == kAXSearchFieldSubrole as String,
+              let value = AXHelpers.getValue(field, runtime: runtime.ax) as? String, value.isEmpty
+        else { return nil }
+        return field
     }
 
     /// Whether the focus is in a track's name field in which nothing was typed: one click on a name puts it there.

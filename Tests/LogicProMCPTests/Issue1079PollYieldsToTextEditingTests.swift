@@ -126,6 +126,7 @@ struct Issue1079PollYieldsToTextEditingTests {
         mixerState: (@Sendable () -> ChannelResult)? = nil,
         postPoll: @escaping StatePoller.PostPoll = { _, _ in true },
         logicPresent: @escaping @Sendable () -> Bool = { true },
+        field: (unchangedName: Bool, emptySearch: Bool) = (false, false),
         sleep: @escaping @Sendable (UInt64) async throws -> Void = { _ in throw CancellationError() }
     ) -> StatePoller {
         var runtime = StatePoller.Runtime(
@@ -144,6 +145,7 @@ struct Issue1079PollYieldsToTextEditingTests {
         )
         runtime.mutationInFlight = { mutationInFlight }
         runtime.logicProcessExists = logicPresent
+        runtime = runtime.withUnchangedNameField { field.unchangedName }.withEmptySearchField { field.emptySearch }
         return StatePoller(
             axChannel: countingChannel(log, headers: headers, projectInfo: projectInfo, mixerState: mixerState),
             cache: cache, runtime: runtime, postPoll: postPoll
@@ -162,6 +164,7 @@ struct Issue1079PollYieldsToTextEditingTests {
         mixerState: (@Sendable () -> ChannelResult)? = nil,
         postPoll: @escaping StatePoller.PostPoll = { _, _ in true },
         logicPresent: @escaping @Sendable () -> Bool = { true },
+        field: (unchangedName: Bool, emptySearch: Bool) = (false, false),
         focus: @escaping @Sendable () -> AccessibilityChannel.LogicKeyboardFocus
     ) async -> ReadLog {
         let log = ReadLog()
@@ -169,7 +172,7 @@ struct Issue1079PollYieldsToTextEditingTests {
         let poller = makePoller(
             log: log, headers: headers, focus: focus, mutationInFlight: mutationInFlight,
             cache: cache, projectInfo: projectInfo, mixerState: mixerState, postPoll: postPoll,
-            logicPresent: logicPresent
+            logicPresent: logicPresent, field: field
         ) { _ in
             if log.nextSleep() >= ticks {
                 endLoop.finish()
@@ -202,6 +205,20 @@ struct Issue1079PollYieldsToTextEditingTests {
         #expect(log.count(.focus) == 3, "the focus was read \(log.count(.focus)) times in 3 ticks")
         for read in Self.cycleReads {
             #expect(log.count(read) == 0, "\(read) ran while a text field held the focus")
+        }
+    }
+
+    /// #2069: Logic 13 opens a project shown with its Browser with the focus in the Browser's empty search field.
+    /// A background cycle types nothing, so it reads on; a track's name field opened by a click still stops it.
+    @Test("an empty search field does not stop a background cycle; an unchanged name field still does",
+          arguments: [true, false])
+    func emptySearchFieldRunsTheCycle(emptySearch: Bool) async {
+        let log = await Self.runBackgroundLoop(ticks: 3, field: (unchangedName: !emptySearch, emptySearch: emptySearch)) {
+            .textEditing(role: kAXTextFieldRole as String, byInsertionPoint: false)
+        }
+        for read in [Read.project, .tracks, .mixer] {
+            let ran = log.count(read)
+            if emptySearch { #expect(ran == 3, "\(read) ran \(ran) times in 3 ticks") } else { #expect(ran == 0, "\(read) ran") }
         }
     }
 
