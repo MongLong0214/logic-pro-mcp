@@ -186,9 +186,11 @@ struct Issue2048MenuWindowTests {
                 let group = make(9202 + i * 10, kAXGroupRole, "읽기, 오토메이션이 활성화됨", children: [
                     make(9203 + i * 10, kAXCheckBoxRole, "오토메이션"), make(9204 + i * 10, kAXButtonRole, "목록"),
                 ])
+                b.setFrame(group, x: 20 + CGFloat(i) * 80, y: 500, width: 66, height: 22)
                 strips.append(make(9201 + i * 10, kAXLayoutItemRole, name, children: [make(9205 + i * 10, kAXSliderRole, "볼륨 페이더"), group]))
             }
             mixer = make(9002, kAXGroupRole, "믹서", children: strips)
+            b.setFrame(mixer, x: 0, y: 400, width: 400, height: 300)
             b.setAttribute(mixer, kAXIdentifierAttribute as String, AXLocalePolicy.controlBarMixerToggle.canonical)
             items = titles.enumerated().map { make(9301 + $0.offset, kAXMenuItemRole, title: $0.element) }
             menu = make(9300, kAXMenuRole, children: items)

@@ -500,7 +500,9 @@ enum ControlSelection {
                 return scalar(box)
             case .automation:
                 let modes = AXHelpers.getChildren(row, runtime: ax).compactMap { child -> String? in
-                    guard AXHelpers.getRole(child, runtime: ax) == kAXGroupRole as String else { return nil }
+                    // Out of view the group keeps an old text (#2076).
+                    guard AXHelpers.getRole(child, runtime: ax) == kAXGroupRole as String,
+                          let owner = mixer?.owner, AccessibilityChannel.isDrawn(child, in: owner, runtime: ax) else { return nil }
                     return AccessibilityChannel.automationMode(named: AXHelpers.getDescription(child, runtime: ax))?.rawValue
                 }
                 return modes.count == 1 ? modes[0] : nil

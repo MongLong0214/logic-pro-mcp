@@ -45,6 +45,8 @@ struct Issue1906AutomationModeTests {
         let b = FakeAXRuntimeBuilder(), app: AXUIElement, mixer: AXUIElement, popUp: AXUIElement, strips: [AXUIElement]
         var checkpoint: @Sendable (String) -> Void = { _ in }
         var acts = true, cancelled = 0, directMenu = false
+        /// The modes that are on, and what else the menu marks. A group out of view keeps its old text (#2076).
+        var modes = ["Read", "Read"], marks: Set<String> = [], marksReadable = true
         var windowOnly = false, systemAlert = false, escapes = 0, focusedPID: pid_t = 4242
 
         init(names: [String] = ["Bass", "Drums"], items: [String] = ["Read", "Touch", "Latch", "Write"]) {
@@ -63,10 +65,12 @@ struct Issue1906AutomationModeTests {
                 let group = make(9202 + i * 10, kAXGroupRole, "읽기, 오토메이션이 활성화됨", children: [
                     make(9203 + i * 10, kAXCheckBoxRole, "오토메이션"), make(9204 + i * 10, kAXButtonRole, "목록"),
                 ])
+                b.setFrame(group, x: 20 + CGFloat(i) * 80, y: 500, width: 66, height: 22)
                 strips.append(make(9201 + i * 10, kAXLayoutItemRole, names[i], children: [make(9205 + i * 10, kAXSliderRole, "볼륨 페이더"), group]))
             }
             self.strips = strips
             mixer = make(9002, kAXGroupRole, "믹서", children: strips)
+            b.setFrame(mixer, x: 0, y: 400, width: 400, height: 300)
             b.setAttribute(mixer, kAXIdentifierAttribute as String, AXLocalePolicy.controlBarMixerToggle.canonical)
             // Logic adds a pop-up button to the Mixer while the menu is open; the menu is its child.
             popUp = make(9299, kAXPopUpButtonRole, children: [
@@ -83,6 +87,19 @@ struct Issue1906AutomationModeTests {
             b.setAttribute(app, kAXWindowsAttribute as String, [window])
         }
 
+        /// Drags the Mixer's upper edge. What comes into view is drawn again.
+        func edge(at top: CGFloat) {
+            b.setFrame(mixer, x: 0, y: top, width: 400, height: 700 - top)
+            for strip in 0..<2 { draw(strip) }
+        }
+
+        private func draw(_ strip: Int) {
+            guard AccessibilityChannel.isDrawn(b.element(9202 + strip * 10), in: mixer, runtime: b.makeAXRuntime()) else { return }
+            let names = ["Read": "읽기", "Touch": "터치", "Latch": "래치", "Write": "쓰기"]
+            b.setAttribute(b.element(9202 + strip * 10), kAXDescriptionAttribute as String,
+                           "\(names[modes[strip]] ?? modes[strip]), 오토메이션이 활성화됨")
+        }
+
         func mode(_ strip: Int) -> String? {
             b.attributeValue(b.element(9202 + strip * 10), kAXDescriptionAttribute as String) as? String
         }
@@ -97,12 +114,17 @@ struct Issue1906AutomationModeTests {
                 if action == kAXCancelAction as String { cancelled += 1; b.setChildren(mixer, strips); return true }
                 for strip in 0..<2 where CFEqual(element, b.element(9204 + strip * 10)) {
                     opened = strip
+                    for item in AXHelpers.getChildren(b.element(9300), runtime: b.makeAXRuntime()) {
+                        let title = b.attributeValue(item, kAXTitleAttribute as String) as? String ?? ""
+                        let on = marksReadable && (title == modes[strip] || marks.contains(title))
+                        b.setAttribute(item, kAXMenuItemMarkCharAttribute as String, on ? "✓" : "")
+                    }
                     if !windowOnly { b.setChildren(mixer, strips + [directMenu ? b.element(9300) : popUp]) }
                     checkpoint("menu_open")
                     return false   // Logic answers -25204 although its menu is open
                 }
                 if let title = b.attributeValue(element, kAXTitleAttribute as String) as? String, let opened {
-                    if acts { b.setAttribute(b.element(9202 + opened * 10), kAXDescriptionAttribute as String, "\(["Read": "읽기", "Touch": "터치", "Latch": "래치", "Write": "쓰기"][title] ?? title), 오토메이션이 활성화됨") }
+                    if acts { modes[opened] = title; draw(opened) }
                     b.setChildren(mixer, strips)
                     checkpoint("pressed")
                 }
@@ -498,6 +520,88 @@ struct Issue1906AutomationModeTests {
             #expect(held)
         }
         #expect(reply["state"] as? String == "C" && f.cancelled == 1, "\(reply)")
+    }
+
+    private static let offered = ["Read", "Touch", "Latch", "Write", "Record Automation with MIDI Regions", "Trim", "Relative"]
+
+    @Test("#2076: out of view the mode is read from the menu's mark, before and after the press",
+          arguments: ["touch", "latch", "write"])
+    func hiddenControl(mode: String) async throws {
+        let f = Fixture(items: Self.offered)
+        f.edge(at: 530)
+        let reply = await f.set(1, mode)
+        #expect(reply["state"] as? String == "A", "\(reply)")
+        #expect(reply["mode_before"] as? String == "read")
+        #expect(reply["observed_mode"] as? String == mode)
+        #expect(reply["mode_read_from"] as? String == "menu_mark")
+        #expect(f.mode(1) == "읽기, 오토메이션이 활성화됨")
+        // The text still says Read. It was believed, and the answer was State A without a press.
+        let back = await f.set(1, "read")
+        #expect(back["state"] as? String == "A", "\(back)")
+        #expect(back["mode_before"] as? String == mode)
+        let wrote = try #require(back["write_attempted"] as? Bool)
+        #expect(wrote)
+        #expect(f.modes == ["Read", "Read"])
+        let again = await f.set(1, "read")
+        let wroteAgain = try #require(again["write_attempted"] as? Bool)
+        #expect(!wroteAgain)
+        #expect(again["state"] as? String == "A" && again["menu_closed"] as? Bool == true, "\(again)")
+    }
+
+    @Test("#2076: a control cut by the Mixer's edge counts as out of view")
+    func partlyHiddenControl() async {
+        let f = Fixture(items: Self.offered)
+        f.edge(at: 511)
+        #expect(await f.set(1, "touch")["mode_read_from"] as? String == "menu_mark")
+        f.edge(at: 400)
+        #expect(await f.set(1, "latch")["mode_read_from"] == nil)
+        // Scrolled to the side: the strip lies left of what the Mixer shows.
+        f.b.setFrame(f.mixer, x: 200, y: 400, width: 200, height: 300)
+        #expect(await f.set(1, "read")["mode_read_from"] as? String == "menu_mark")
+    }
+
+    @Test("#2076: out of view a press that changed nothing is not reported as done")
+    func hiddenPressWithoutEffect() async {
+        let f = Fixture(items: Self.offered)
+        f.edge(at: 530)
+        f.acts = false
+        let reply = await f.set(0, "touch")
+        #expect(reply["state"] as? String == "B" && reply["observed_mode"] as? String == "read", "\(reply)")
+    }
+
+    @Test("#2076: out of view a menu that marks no single plain mode is closed, and nothing is chosen",
+          arguments: ["no mark", "Trim", "Relative"])
+    func hiddenWithoutOneMark(_ what: String) async throws {
+        let f = Fixture(items: Self.offered)
+        f.modes[1] = "Touch"
+        f.edge(at: 530)
+        if what == "no mark" { f.marksReadable = false } else { f.marks = [what] }
+        let reply = await f.set(1, "touch")
+        #expect(reply["state"] as? String == "C", "\(reply)")
+        let wrote = try #require(reply["write_attempted"] as? Bool)
+        #expect(!wrote)
+        #expect((reply["hint"] as? String)?.contains("Drag the Mixer's upper edge up") == true)
+        #expect(f.cancelled == 1 && f.modes[1] == "Touch")
+    }
+
+    @Test("In Read the menu also marks the switch for MIDI regions, and Trim has no effect")
+    func readWithOtherMarks() async {
+        let f = Fixture(items: Self.offered)
+        f.edge(at: 530)
+        f.marks = ["Record Automation with MIDI Regions", "Trim"]
+        #expect(await f.set(1, "read")["state"] as? String == "A")
+    }
+
+    @Test("#2076: the folder's mode is read without a change, in and out of view", arguments: [400.0, 530.0])
+    func observingChangesNothing(top: Double) async {
+        let f = Fixture(items: Self.offered)
+        f.edge(at: top)
+        #expect(await AccessibilityChannel.isInReadMode(track: 1, runtime: f.runtime))
+        f.modes[1] = "Latch"
+        f.edge(at: top)
+        let inRead = await AccessibilityChannel.isInReadMode(track: 1, runtime: f.runtime)
+        #expect(!inRead)
+        #expect(f.modes[1] == "Latch")
     }
 
     @Test("strips that are not the tracks' own are left alone")
