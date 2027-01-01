@@ -57,6 +57,8 @@ extension OSCChannel {
         var measuredControl: MeasuredControl?
         var undoBinding: MeasuredControl.Binding.Entry?
         var before: [SurfaceValue] = []
+        /// What was written to. The target's own name can be a cut one that another plug-in shares.
+        var plugin = ""
 
         // A partial undo may leave work for a later call. It may never reacquire
         // a row already restored or observed in somebody else's hands.
@@ -73,14 +75,17 @@ extension OSCChannel {
     struct FocusedPlugin {
         let selected: (name: String, number: Int)
         let surfaceName: String
+        /// The plug-in as its insert slot names it, and as the focused plug-in names itself.
+        let slotTarget: OSCPluginTarget
         let target: OSCPluginTarget
+        var name: String { target.fullName(shown: surfaceName) }
         let track: Int
         let insert: Int
         var projectPath: String?
 
         var identity: [String: Any] {
             ["track_index": track, "track_name": selected.name, "insert": insert, "insert_index": insert,
-             "plugin_id": target.identity, "plugin_name": OSCChannel.unbypassedName(surfaceName),
+             "plugin_id": target.identity, "plugin_name": name,
              "insert_bypassed": surfaceName.hasPrefix("*")]
         }
     }
@@ -107,15 +112,15 @@ extension OSCChannel {
         guard let surfaceName = await insertName(plugin, at: insert) else {
             return .refused(refuse(operation, "insert \(insert) is not the only \(plugin.identity) on '\(selected.name)'"))
         }
-        guard await focusPlugin(plugin, insert: insert) else {
+        guard let focused = await focusPlugin(plugin, insert: insert) else {
             return .refused(refuse(operation, "the surface's plug-in focus could not be moved to insert \(insert)"))
         }
-        return .focused(.init(selected: selected, surfaceName: surfaceName, target: plugin, track: track, insert: insert, projectPath: params["project_expected_path"]))
+        return .focused(.init(selected: selected, surfaceName: surfaceName, slotTarget: plugin, target: focused, track: track, insert: insert, projectPath: params["project_expected_path"]))
     }
 
     /// Every parameter once, in Logic's order. Nil when a page could not be proved.
     private func readSurface(_ plugin: FocusedPlugin) async -> (values: [SurfaceValue], proof: String?, stop: String?, pages: Int)? {
-        guard let walk = await walkAllPages(pluginName: plugin.surfaceName) else { return nil }
+        guard let walk = await walkAllPages(pluginName: plugin.name) else { return nil }
         guard walk.map.pageCount > 0 || walk.stop != nil else { return nil }
         var seen = Set<Int>()
         var values: [SurfaceValue] = []
@@ -155,7 +160,7 @@ extension OSCChannel {
         guard await latestText("/3/trackname") == plugin.selected.name,
               await latestNumber("/3/track#") == Double(plugin.selected.number),
               let focusedName = await latestText("/3/pluginname"), plugin.target.matches(surfaceName: focusedName),
-              await insertName(plugin.target, at: plugin.insert) == plugin.surfaceName else { return false }
+              await insertName(plugin.slotTarget, at: plugin.insert) == plugin.surfaceName else { return false }
         return true
     }
 
@@ -693,7 +698,7 @@ extension OSCChannel {
         guard !compressor || original != nil else {
             return refuse(operation, "the Compressor circuit could not be identified")
         }
-        var record = AppliedParameters(digest: digest, target: target, originalCircuit: original, written: [], response: "{}", succeeded: false, before: before)
+        var record = AppliedParameters(digest: digest, target: target, originalCircuit: original, written: [], response: "{}", succeeded: false, before: before, plugin: identity)
         applied[key] = record
         var now = before
         var failure: String?
@@ -1044,6 +1049,10 @@ extension OSCChannel {
         switch await focus(operation, params, write: true) {
         case .refused(let result): return result
         case .focused(let focused): plugin = focused
+        }
+        guard record.plugin == plugin.target.identity else {
+            return batchFailure(operation, .staleTargetReference, "that list was applied to \(record.plugin); the insert now holds \(plugin.target.identity)",
+                                written: false, extras: ["target_mismatch_fields": ["plugin"]])
         }
         guard !record.written.isEmpty else {
             return .success(HonestContract.encodeV2StateA(extras: stateAExtras(operation, identity: plugin.identity, extras: [
