@@ -440,6 +440,9 @@ git() {
             registry = Path("Sources/LogicProMCP/Server/OperationRegistry.swift")
             (trusted / registry).parent.mkdir(parents=True)
             shutil.copyfile(source.parent / registry, trusted / registry)
+            listed = trusted / "docs/qualification/not-qualified-logic13.json"
+            listed.parent.mkdir(parents=True)
+            listed.write_text(json.dumps({"entries": [{"operation": "tracks.stack"}]}))
         git("remote", "add", "origin", f"https://github.com/{proof.REPO}")
         git("add", ".")
         git("commit", "-qm", "base")
@@ -490,6 +493,16 @@ git() {
         done = publisher.invoke(response="full", reuse=False)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual((self.root / "claims").read_text().strip(), "audio.analyze_file,mixer.set_pan,tracks.solo")
+
+    def test_a_command_on_the_public_list_is_claimed_only_by_a_promise(self):
+        for end, claims in ("", "mixer.set_pan"), (" <!-- claims: tracks.stack -->", "mixer.set_pan,tracks.stack"):
+            with self.subTest(end=end):
+                self.tearDown()
+                self.setUp()
+                publisher = self.publisher(f"- `tracks.stack` moves tracks, mixer.set_pan is faster.{end}\n")
+                done = publisher.invoke(response="full", reuse=False)
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertEqual((self.root / "claims").read_text().strip(), claims)
 
     def test_native_runner_has_no_empty_claim_for_prose(self):
         publisher = self.publisher("- Updated documentation.\n")
