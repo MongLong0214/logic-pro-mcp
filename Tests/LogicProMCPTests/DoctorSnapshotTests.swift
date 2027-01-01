@@ -276,7 +276,7 @@ import Testing
     var live = DoctorSnapshot(client: .init(name: nil), principal: "Terminal",
                               permissions: ["Accessibility": "granted", "Automation Logic": "granted",
                                             "Automation System Events": "granted", "PostEvent": "granted"],
-                              observations: ["Keyboard window": "Logic", "Secure keyboard entry": "off",
+                              observations: ["Frontmost": "Logic", "Keyboard window": "Logic", "Secure keyboard entry": "off",
                                              "Text focus": "no", "Typing": "ASCII capable"])
     live.apply(["Application": .init(outcome: .readable, ms: 1), "Windows": .init(outcome: .readable, ms: 0),
                 "Playback": .init(outcome: .readable, ms: 135), "Track headers": .init(outcome: .readable, ms: 185)])
@@ -364,6 +364,49 @@ private func accessCase(_ reads: [String: DoctorReads.Reading], postEvent: Strin
     #expect(keys.cause == "PostEvent")
     #expect(keys.screen.contains("\nmacOS refuses its key presses."))
     #expect(!keys.screen.contains("can control"))
+}
+
+/// #2048: the reads on the tester's Mac took 8.4 s. From macOS 27.3 silence names the setting after the wait.
+@Test func doctorSilenceNamesTheSettingFromMacOS27_3() {
+    var ms = 0
+    let silent = DoctorReads.application(now: { ms }) { ms += 2500; return .cannotComplete }
+    let recent = accessCase(["Application": silent])
+    #expect(recent.cause == "silence")
+    #expect(recent.screen == """
+        Server check
+        Logic did not answer two requests.
+        Wait for Logic to finish loading, then run this check again. \
+        If it happens again, check Logic Pro under System & App Protection Override for Terminal.
+        """)
+    let older = accessCase(["Application": silent], os: "27.2.0")
+    #expect(older.screen == "Server check\nLogic did not answer two requests.\nWait for Logic to finish loading, then run this check again.")
+    var denied = recent
+    denied.permissions["Accessibility"] = "not_granted"
+    denied.diagnose([], intended: nil)
+    #expect(denied.screen.hasSuffix("\nWait for Logic to finish loading, then run this check again."))
+}
+
+/// Keys go to the front app. Live 03-S-access-2052: Finder in front with no window of its own, Logic's window on top.
+@Test func doctorFrontAppWithoutAWindowIsNoAllClear() {
+    var snapshot = DoctorSnapshot(client: .init(name: nil), principal: "Terminal", permissions: [
+        "Accessibility": "granted", "Automation Logic": "granted", "Automation System Events": "granted", "PostEvent": "granted"],
+        observations: ["Frontmost": "another app", "Keyboard window": "Logic", "Secure keyboard entry": "off",
+                       "Text focus": "no", "Typing": "ASCII capable"])
+    snapshot.apply(["Application": .init(outcome: .readable, ms: 1), "Windows": .init(outcome: .readable, ms: 4),
+                    "Playback": .init(outcome: .readable, ms: 87), "Track headers": .init(outcome: .readable, ms: 113)])
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.cause == "read")
+    #expect(snapshot.screen == "Server check\nLogic answered in 1 ms.\nAnother app has the keyboard. The report shows which controls I could read.")
+    snapshot.observations["Frontmost"] = "Logic"
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.screen.hasSuffix("\nThe setup is fine: permissions, keyboard and Logic all answered."))
+    snapshot.observations["Frontmost"] = "unknown"
+    snapshot.diagnose([], intended: nil)
+    #expect(!snapshot.screen.contains("setup is fine"))
+    // Only a window seen over Logic's project window covers it.
+    snapshot.observations.merge(["Frontmost": "another app", "Keyboard window": "another app", "Overlap": "yes"]) { $1 }
+    snapshot.diagnose([], intended: nil)
+    #expect(snapshot.screen.hasSuffix("\nAnother app’s window covers Logic. The report shows which controls I could read."))
 }
 
 @Test func doctorPostEventWithWorkingReadsAndLogicWithoutProject() {

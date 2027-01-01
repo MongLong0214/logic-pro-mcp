@@ -46,21 +46,25 @@ extension DoctorSnapshot {
             return ("stale", issue + ports, "Quit \(app) completely and reopen it.")
         }
         if failed("logic.installation") { return ("install", "I couldn’t find Logic Pro.", "Check that Logic Pro is installed in Applications.") }
+        let app = principal == "Codex" ? "Codex (ChatGPT.app)" : principal
+        let parts = os.split(separator: ".").compactMap { Int($0) }
+        let version = OperatingSystemVersion(majorVersion: parts.first ?? 0, minorVersion: parts.dropFirst().first ?? 0, patchVersion: 0)
+        let settings = PermissionGuidance.controlSettingsPath(version)
+        let override = PermissionGuidance.usesAppProtectionOverride(version)
         if observations["Project"] != nil {
             return ("no-project", "Logic is open without a project.", "Open one, then ask again.")
         }
         if observations["Application"]?.hasPrefix("silent") == true {
-            return ("silence", "Logic did not answer two requests.", "Wait for Logic to finish loading, then run this check again.")
+            // #2048: reads of 8.4 s on 27.3.1, where the fix was this setting. Waiting stays the first step.
+            let setting = override && permissions["Accessibility"] == "granted" && principal != "unknown"
+                ? " If it happens again, check Logic Pro under System & App Protection Override for \(app)." : ""
+            return ("silence", "Logic did not answer two requests.", "Wait for Logic to finish loading, then run this check again." + setting)
         }
         if failed("logic.application_state") {
             let stopped = checks.first { $0.id == "logic.application_state" }?.evidence["running"] == "false"
             return stopped ? ("stopped", "Logic Pro isn’t running.", "Open Logic Pro and a project, then run this check again.")
                 : ("window", "No Logic project window is visible.", "Show the project window and run this check again.")
         }
-        let app = principal == "Codex" ? "Codex (ChatGPT.app)" : principal
-        let parts = os.split(separator: ".").compactMap { Int($0) }
-        let version = OperatingSystemVersion(majorVersion: parts.first ?? 0, minorVersion: parts.dropFirst().first ?? 0, patchVersion: 0)
-        let settings = PermissionGuidance.controlSettingsPath(version)
         // #2048: macOS answers "granted" for this process, and Logic's controls still answer it nothing.
         // On 27.3.1 one user's fix was both steps, Logic Pro set to Always and the app reopened.
         if permissions["Accessibility"] == "granted", observations["Controls"] == "no answer",
@@ -68,8 +72,7 @@ extension DoctorSnapshot {
             guard principal != "unknown" else {
                 return ("principal", "Launcher — \(starter). I can’t tell which app needs permission.", report)
             }
-            let change = PermissionGuidance.usesAppProtectionOverride(version)
-                ? "In \(settings), set Logic Pro to Always for \(app)." : "Check \(app) in \(settings)."
+            let change = override ? "In \(settings), set Logic Pro to Always for \(app)." : "Check \(app) in \(settings)."
             return ("access", "macOS lists access to Logic’s controls as allowed, but \(app) gets no answer from them.",
                     change + " Quit and reopen \(app), then check again.")
         }
@@ -148,13 +151,17 @@ extension DoctorSnapshot {
             let context = applicable.first { ["#1546", "#1585", "docs/SETUP.md"].contains($0.source) }
             let granted = ["Accessibility", "Automation Logic", "Automation System Events", "PostEvent"]
                 .allSatisfy { permissions[$0] == "granted" }
-            let keyboard = observations["Keyboard window"] == "Logic" && observations["Secure keyboard entry"] == "off"
+            let front = observations["Frontmost"]
+            let keyboard = front == "Logic" && observations["Keyboard window"] == "Logic" && observations["Secure keyboard entry"] == "off"
                 && observations["Text focus"] == "no" && observations["Typing"] == "ASCII capable"
             let controls = ["Windows", "Playback", "Track headers"].allSatisfy { readable.contains($0) }
             let summary = granted && keyboard && controls
                 ? "The setup is fine: permissions, keyboard and Logic all answered."
                 : "The report shows which controls I could read."
-            return ("read", notes.first ?? "Logic answered.", context?.effect ?? summary)
+            // Keys go to the front app, also one without a window. A window covers Logic only where one was seen over it.
+            let elsewhere = front != "another app" ? ""
+                : observations["Overlap"] == "yes" ? "Another app’s window covers Logic. " : "Another app has the keyboard. "
+            return ("read", notes.first ?? "Logic answered.", elsewhere + (context?.effect ?? summary))
         }
         return ("unknown", "I couldn’t verify which controls can be read.", report)
     }
