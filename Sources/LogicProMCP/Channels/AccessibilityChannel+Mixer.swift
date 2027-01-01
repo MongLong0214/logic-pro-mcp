@@ -54,20 +54,11 @@ extension AccessibilityChannel {
         }
         let lookup: AXLogicProElements.MixerAreaLookup
         do {
-            let shallow = try AXLogicProElements.shallowOwnedMixerPopulationAreaBinding(
+            lookup = try AXLogicProElements.mixerPopulationAreaLookup(
                 in: window, runtime: runtime, checking: {
                     if stop() { throw PollYield.requested }
                 }
-            )
-            if let shallow {
-                lookup = .found(shallow.mixer)
-            } else {
-                lookup = try AXLogicProElements.mixerPopulationAreaLookup(
-                    in: window, runtime: runtime, checking: {
-                        if stop() { throw PollYield.requested }
-                    }
-                ).lookup
-            }
+            ).lookup
         } catch PollYield.requested {
             return (nil, true)
         } catch {
