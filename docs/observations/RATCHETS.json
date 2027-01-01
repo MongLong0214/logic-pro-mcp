@@ -274,6 +274,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -322,6 +323,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -673,6 +675,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -721,6 +724,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -1073,6 +1077,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -1121,6 +1126,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -1473,6 +1479,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -1521,6 +1528,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -1873,6 +1881,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -1921,6 +1930,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -2273,6 +2283,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -2321,6 +2332,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -2672,6 +2684,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -2720,6 +2733,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -3072,6 +3086,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -3120,6 +3135,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -3472,6 +3488,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -3520,6 +3537,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -3872,6 +3890,7 @@
         "projectOrSectionMenuItem",
         "projectPickerWindow",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "quantizeGridEighthNote",
         "quantizeGridEighthTriplet",
@@ -3920,6 +3939,7 @@
         "showMixerMenuItem",
         "showStepInputKeyboardMenuItem",
         "showTempoListMenuItem",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderPanHint",
         "sliderSendHint",
@@ -6228,6 +6248,14 @@
       "regionKindDrummer→세션 플레이어",
       "sendLevelKnobHelpKeyword→Potentiomètre Niveau d’envoi",
       "setLocatorsMenuItem→로케이터 설정…",
+      "sideChainCaption→Cadena lateral:",
+      "sideChainCaption→Catena laterale:",
+      "sideChainCaption→Side Chain :",
+      "sideChainCaption→Sidechain:",
+      "sideChainCaption→サイドチェーン:",
+      "sideChainCaption→侧链：",
+      "sideChainCaption→側鏈：",
+      "sideChainCaption→사이드 체인:",
       "sideChainPopupHelp→Menu local Side Chain",
       "trackContentExplicit→track content",
       "trackContentExplicit→track contents",
@@ -6248,18 +6276,22 @@
     "unmeasured_coverage": {
       "de-DE": [
         "automationModeTrim",
+        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
       "en-US": [
+        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
       "es-ES": [
         "automationModeTrim",
+        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
         "automationModeTrim",
         "sendLevelKnobHelpKeyword",
+        "sideChainCaption",
         "sideChainPopupHelp"
       ],
       "it-IT": [
@@ -6271,16 +6303,19 @@
         "patchBrowserSetting",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderSendHint",
         "transportRecordArmExclusion"
       ],
       "ja-JP": [
         "automationModeTrim",
+        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
       "ko-KR": [
-        "automationModeTrim"
+        "automationModeTrim",
+        "sideChainCaption"
       ],
       "pt-BR": [
         "automationModeTrim",
@@ -6291,11 +6326,13 @@
         "patchBrowserSetting",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "transportRecordArmExclusion"
       ],
       "zh-CN": [
         "automationModeTrim",
+        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
@@ -6309,6 +6346,7 @@
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
+        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderSendHint",
         "transportRecordArmExclusion"
@@ -6327,6 +6365,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6338,10 +6377,11 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "cells_not_measured_on_current_version.en-US": {
       "date": "2027-01-01",
@@ -6353,6 +6393,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6364,10 +6405,11 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "cells_not_measured_on_current_version.es-ES": {
       "date": "2027-01-01",
@@ -6379,6 +6421,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6390,10 +6433,11 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "cells_not_measured_on_current_version.fr-FR": {
       "date": "2027-01-01",
@@ -6405,6 +6449,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6416,10 +6461,11 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "cells_not_measured_on_current_version.it-IT": {
       "date": "2027-01-01",
@@ -6431,6 +6477,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6442,10 +6489,11 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "cells_not_measured_on_current_version.ja-JP": {
       "date": "2027-01-01",
@@ -6457,6 +6505,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6468,10 +6517,11 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "cells_not_measured_on_current_version.ko-KR": {
       "date": "2027-01-01",
@@ -6483,6 +6533,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6494,10 +6545,11 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "cells_not_measured_on_current_version.pt-BR": {
       "date": "2027-01-01",
@@ -6509,6 +6561,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6520,10 +6573,11 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "cells_not_measured_on_current_version.zh-CN": {
       "date": "2027-01-01",
@@ -6535,6 +6589,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6546,10 +6601,11 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "cells_not_measured_on_current_version.zh-TW": {
       "date": "2027-01-01",
@@ -6561,6 +6617,7 @@
         "flexToggle",
         "keepProjectTempo",
         "projectSettingsMenuItem",
+        "projectSettingsWindowTitle",
         "projectTempoModeLabel",
         "regionAlignBars",
         "regionAlignBeats",
@@ -6572,61 +6629,109 @@
         "regionSmartTempo",
         "regionTempoOff",
         "regionTempoOn",
+        "sideChainCaption",
         "smartTempoSettingsMenuItem",
         "tempoListSegment"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "manual_reverify": {
       "date": "2027-01-01",
       "members": [
         "2026-12-28-stereo-out-strip-plugins"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "records_from_a_superseded_build": {
       "date": "2027-01-01",
       "members": [
         "2026-12-28-stereo-out-strip-plugins"
       ],
-      "reason": "3.25.0 adds label sets for the tempo mode, Flex, the bounce range and the Flex editor (#304, #1028) from Apple's own tables in all ten languages; they were used live in some languages only, and no census was taken for this version"
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "undocumented_variants": {
-      "date": "2026-12-30",
+      "date": "2027-01-01",
       "members": [
-        "regionTempoOff→Aus (Tempo der Datei ignorieren)",
-        "regionTempoOff→Desactivado (ignorar tempo del archivo)",
-        "regionTempoOff→Desativado (Ignorar Andamento do Arquivo)",
-        "regionTempoOff→Désactivé (ignorer le tempo du fichier)",
-        "regionTempoOff→No (ignora ritmo del file)",
-        "regionTempoOff→Off (Ignore File Tempo)",
-        "regionTempoOff→オフ（ファイルテンポを無視）",
-        "regionTempoOff→关（忽略文件速度）",
-        "regionTempoOff→關閉（忽略檔案拍速）",
-        "regionTempoOff→끔(파일 템포 무시)"
+        "sideChainCaption→Cadena lateral:",
+        "sideChainCaption→Catena laterale:",
+        "sideChainCaption→Side Chain :",
+        "sideChainCaption→Sidechain:",
+        "sideChainCaption→サイドチェーン:",
+        "sideChainCaption→侧链：",
+        "sideChainCaption→側鏈：",
+        "sideChainCaption→사이드 체인:"
       ],
-      "reason": "The full Ignore File Tempo title is derived from Logic 13.0.1. Only the English menu was observed."
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
+    },
+    "unmeasured_coverage.de-DE": {
+      "date": "2027-01-01",
+      "members": [
+        "sideChainCaption"
+      ],
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
+    },
+    "unmeasured_coverage.en-US": {
+      "date": "2027-01-01",
+      "members": [
+        "sideChainCaption"
+      ],
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
+    },
+    "unmeasured_coverage.es-ES": {
+      "date": "2027-01-01",
+      "members": [
+        "sideChainCaption"
+      ],
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
+    },
+    "unmeasured_coverage.fr-FR": {
+      "date": "2027-01-01",
+      "members": [
+        "sideChainCaption"
+      ],
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "unmeasured_coverage.it-IT": {
-      "date": "2026-12-28",
+      "date": "2027-01-01",
       "members": [
-        "patchBrowserSetting"
+        "sideChainCaption"
       ],
-      "reason": "The Browser Setting button has no localized Quick Help title in the derived label set for this locale. A live AX reading is still needed. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
+    },
+    "unmeasured_coverage.ja-JP": {
+      "date": "2027-01-01",
+      "members": [
+        "sideChainCaption"
+      ],
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
+    },
+    "unmeasured_coverage.ko-KR": {
+      "date": "2027-01-01",
+      "members": [
+        "sideChainCaption"
+      ],
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "unmeasured_coverage.pt-BR": {
-      "date": "2026-12-28",
+      "date": "2027-01-01",
       "members": [
-        "patchBrowserSetting"
+        "sideChainCaption"
       ],
-      "reason": "The Browser Setting button has no localized Quick Help title in the derived label set for this locale. A live AX reading is still needed. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
+    },
+    "unmeasured_coverage.zh-CN": {
+      "date": "2027-01-01",
+      "members": [
+        "sideChainCaption"
+      ],
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     },
     "unmeasured_coverage.zh-TW": {
-      "date": "2026-12-28",
+      "date": "2027-01-01",
       "members": [
-        "patchBrowserSetting"
+        "sideChainCaption"
       ],
-      "reason": "The Browser Setting button has no localized Quick Help title in the derived label set for this locale. A live AX reading is still needed. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale. A region's description while its track is muted (#2008): the rows are Logic's own `%@, muted` in every locale, confirmed against the installed tables; seen live in en-US on 2026-12-25, not yet read by a census in each locale."
+      "reason": "projectSettingsWindowTitle (#304) and sideChainCaption (#1697) are new label sets derived from Logic 13.0's own resources; their live readings come with the ten-language table of the final 3.25.0 binary"
     }
   },
   "schema": 2,
