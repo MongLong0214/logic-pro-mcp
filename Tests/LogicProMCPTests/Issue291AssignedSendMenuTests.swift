@@ -1330,7 +1330,8 @@ struct Issue291AssignedSendMenuTests {
         let p = try prepare(), f = p.f
         defer { try? FileManager.default.removeItem(at: f.bundle) }
         let insert = Issue982UnreadChildrenTests.occupiedSlot(f.b, 291_950, name: "Compressor")
-        f.b.setChildren(f.strips[1], [f.outputs[1], insert])
+        let below = Issue982UnreadChildrenTests.emptySlot(f.b, 291_951)
+        f.b.setChildren(f.strips[1], [f.outputs[1], below, insert])
         let gate = LogicMutationGate()
         let claim = try #require(gate.tryAcquire(operation: "logic_project.inspect_session"))
         defer { gate.release(claim) }

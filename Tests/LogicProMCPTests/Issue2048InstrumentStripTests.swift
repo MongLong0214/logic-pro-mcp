@@ -233,3 +233,80 @@ func withoutHelpAHiddenInstrumentRowLeavesTheInserts(compressor: Bool) {
     b.setAttribute(strip.empties[0], kAXPositionAttribute as String, axPoint(x, 600))
     #expect(strip.slots().allSatisfy { $0.readStatus == .unclassified })
 }
+
+// The Mixer as the outside tester shows it: EQ, MIDI Effects, Setting, Group and Automation hidden, or the
+// Input / Instrument row too. Rows, heights and Help of whole strips read on 13.0.1 (en).
+
+private typealias BareRow = (name: String, y: CGFloat, height: CGFloat)
+
+private func bareStrip(_ rows: [BareRow]) -> [AXLogicProElements.PluginInsertSlot] {
+    let b = FakeAXRuntimeBuilder()
+    let help = ["Stereo Out": "Output slot. ", "audio plug-in": audioHelp, "Instrument": instrumentHelpEnglish,
+                "channel mode": "Channel Mode button. ", "Input 1": "Input slot. "]
+    let children = rows.enumerated().map { offset, row -> AXUIElement in
+        let el = b.element(100 + 10 * offset)
+        let plugin = help[row.name] == nil && row.name != "insert bar"
+        b.setRole(el, (plugin ? kAXGroupRole : kAXButtonRole) as String)
+        b.setAttribute(el, kAXDescriptionAttribute as String, row.name)
+        if let text = help[row.name] { b.setAttribute(el, kAXHelpAttribute as String, text) }
+        b.setAttribute(el, kAXPositionAttribute as String, axPoint(x, row.y))
+        let wide: CGFloat = row.name == "channel mode" ? 22 : row.name == "Input 1" ? 44 : width
+        b.setAttribute(el, kAXSizeAttribute as String, axSize(wide, row.height))
+        var parts: [AXUIElement] = []
+        if plugin {
+            for (k, role) in [kAXCheckBoxRole, kAXButtonRole, kAXButtonRole].enumerated() {
+                let part = b.element(101 + 10 * offset + k)
+                b.setRole(part, role as String)
+                b.setAttribute(part, kAXDescriptionAttribute as String, ["bypass", "open", "list"][k])
+                parts.append(part)
+            }
+        }
+        b.setChildren(el, parts)
+        return el
+    }
+    return AXLogicProElements.audioPluginInsertSlots(children: children, runtime: b.makeAXRuntime())
+}
+
+private let bareBase: [BareRow] = [("Stereo Out", 689, 22), ("audio plug-in", 622, 11), ("audio plug-in", 601, 22),
+                                   ("audio plug-in", 580, 22)]
+private let emptyTop: [BareRow] = [("audio plug-in", 559, 22)]
+private let barredTop: [BareRow] = [("insert bar", 559, 1), ("Compressor", 560, 20)]
+private let bareTop: [BareRow] = [("Compressor", 559, 22)]
+private let loadedInstrument: [BareRow] = [("E-Piano", 531, 22)]
+
+@Test func withEQAndMIDIEffectsHiddenTheInstrumentIsNoInsert() {
+    #expect(bareStrip(bareBase + emptyTop + loadedInstrument).map(\.name) == [nil, nil, nil])
+    #expect(bareStrip(bareBase + barredTop + loadedInstrument).map(\.name) == ["Compressor", nil, nil])
+    let full: [BareRow] = [("Stereo Out", 689, 22), ("audio plug-in", 622, 11), ("insert bar", 601, 1), ("ChromaVerb", 602, 20),
+                           ("insert bar", 580, 1), ("Gain", 581, 20), ("insert bar", 559, 1), ("Channel EQ", 560, 20)]
+    #expect(bareStrip(full + loadedInstrument).map(\.name) == ["Channel EQ", "Gain", "ChromaVerb"])
+}
+
+@Test func withEQAndMIDIEffectsHiddenEveryPlugInStaysAnInsert() {
+    let empty: [BareRow] = [("Instrument", 531, 22)]
+    #expect(bareStrip(bareBase + emptyTop + empty).map(\.name) == [nil, nil, nil])
+    #expect(bareStrip(bareBase + bareTop + empty).map(\.name) == ["Compressor", nil, nil])
+    // The instrument row hidden: with a bar above a loaded slot, without one above an empty slot.
+    #expect(bareStrip(bareBase + barredTop).map(\.name) == ["Compressor", nil, nil])
+    #expect(bareStrip(bareBase + bareTop).map(\.name) == ["Compressor", nil, nil])
+    // An audio strip.
+    #expect(bareStrip(bareBase + barredTop + [("channel mode", 531, 22), ("Input 1", 531, 22)]).map(\.name)
+            == ["Compressor", nil, nil])
+}
+
+@Test func aPlugInNeitherApartNorAdjacentIsNotCounted() {
+    for y: CGFloat in [534, 520] {
+        #expect(bareStrip(bareBase + emptyTop + [("E-Piano", y, 22)]).allSatisfy { $0.readStatus == .unclassified })
+    }
+    // The Audio Effects row hidden: nothing of it is below the instrument.
+    #expect(bareStrip([("Stereo Out", 689, 22)] + loadedInstrument).allSatisfy { $0.readStatus == .unclassified })
+}
+
+/// MIDI Effects shown, the instrument slot empty and its row hidden: the plug-in right below the MIDI effect slot.
+@Test func aPlugInWithoutItsBarBelowTheMIDISlotIsAnInsert() {
+    var strip = InstrumentStrip(midiRow: true, instrument: .absent, compressor: true, instrumentRow: false)
+    strip.children.removeAll { AXHelpers.getDescription($0, runtime: strip.b.makeAXRuntime()) == "insert bar" }
+    strip.b.setAttribute(strip.compressor!, kAXPositionAttribute as String, axPoint(x, 507))
+    strip.b.setAttribute(strip.compressor!, kAXSizeAttribute as String, axSize(width, 22))
+    expectInserts(strip, compressor: true)
+}
