@@ -720,8 +720,11 @@ class UiFlowsTests(unittest.TestCase):
             self.assertIn("does not use MCU", probe.why_not(key, "MCU", {"operation": key}))
         reasons = {probe.why_not(k, "x", s) for k, s in (
             ("bounce.773", {}), ("a", {"operation": "no.such"}), ("b", {"operation": "project.save"}),
-            ("c", {"operation": "edit.cut"}))}
-        self.assertEqual(len(reasons), 4)
+            ("c", {"operation": "edit.cut"}), ("d", {"operation": "tracks.solo"}))}
+        self.assertEqual(len(reasons), 5)
+        # A policy may hold a text in other capitals than Logic ships it; the pinned index says which is Logic's.
+        uri = "logic-canon://strings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Trim#value"
+        self.assertEqual(ui_flows.pinned_labels([uri], dict(canonical="trim", variants=[]))["en-US"], ["Trim"])
         automation = {"op": "navigate.toggle_view", "read": "automation_visible"}
         self.assertTrue(probe.recipe_verified(automation, {"differs": True}, False, True))
         self.assertFalse(probe.recipe_verified(automation, {"differs": True}, True, True))

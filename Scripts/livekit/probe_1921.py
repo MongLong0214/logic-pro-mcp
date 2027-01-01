@@ -1493,7 +1493,10 @@ def why_not(key, path, spec):
         return "The server does not use MCU here on Logic 13: the selection lives in the Mixer, and MCU confirms nothing"
     if "operation" not in spec:
         return "A step of the song tools that opens a dialog, writes a file or edits what they made; not pressed on this project"
-    recipe = next((r for r in read_table()["recipes"] if r["op"] == spec["operation"] and "case" not in r), None)
+    rows = [r for r in read_table()["recipes"] if r["op"] == spec["operation"]]
+    recipe = next((r for r in rows if "case" not in r), None)
+    if rows and recipe is None:
+        return "The recipe table checks this command in special cases only, not one way of sending it by itself"
     if recipe is None:
         return "The recipe table has no row that makes this change, reads it and takes it back"
     if not recipe.get("undo"):

@@ -1046,7 +1046,7 @@ def bind_controls(rows, atlas):
     bind(r"mixer\..*input_bus_verified", "inputSlotHelpKeyword")
     bind(r"mixer\..*send.*", "sendSlotHelpKeyword", "mixerSendButton", "mixerSendKnob")
     bind(r"mixer\..*aux_bus_verified", "mixerCreateAuxiliaryChannelStrip", "mixerTypeFilterAux")
-    bind(r"mixer\..*side_chain_verified", "sideChainPopupHelp")
+    bind(r"mixer\..*side_chain_verified", "sideChainPopupHelp", "sideChainCaption")
     bind(r"plugin\..*", "audioPluginSlotLabel", "pluginSlotOpenControl")
     bind(r"plugin\.remove", "pluginSlotNoPluginMenuItem")
     bind(r"plugin\.set_bypass_verified", "pluginBypassControl", "pluginEditorBypassControl")
@@ -1206,6 +1206,7 @@ def replay_resources(data):
     derived = locale_canon_value._load("atlas_derived", ROOT / "Scripts/check-labelsets-are-derived.py")
     source = (SWIFT / "Accessibility/AXLocalePolicy.swift").read_text()
     refs = {name: keys for name, _, keys, _ in derived.derivations(source)}
+    policies = json.loads((ROOT / "docs/locale/ui-labels.json").read_text())["labels"]
     vectors, parameters, values, resources = {}, {}, {}, {}
     for row in data["commands"]:
         vectors[tuple(row["labels"][l] for l in census_areas.CODES)] = row["keys"]
@@ -1213,7 +1214,10 @@ def replay_resources(data):
         keys, labels = resource_keys(row), row["labels"]
         if name in refs:
             if keys != refs[name]:
-                raise ValueError("new installed resource capture required for " + name)
+                # The policy cites another row by now. Its texts are held against the pinned index, as for a new label.
+                labels = pinned_labels(refs[name], policies[name])
+                if refs[name] and not labels["en-US"]:
+                    raise ValueError("new installed resource capture required for " + name)
             values[name] = labels
         elif keys and isinstance(keys[0], list):
             if not row.get("source"):
@@ -1224,10 +1228,9 @@ def replay_resources(data):
             else:
                 vectors[tuple(labels[l][0] for l in census_areas.CODES)] = keys
     # A label the map has not seen yet: the policy's own texts, each held against the pinned digest of its language.
-    labels = json.loads((ROOT / "docs/locale/ui-labels.json").read_text())["labels"]
     for name in refs.keys() - data["controls"].keys():
-        if refs[name] and name in labels:
-            values[name] = pinned_labels(refs[name], labels[name])
+        if refs[name] and name in policies:
+            values[name] = pinned_labels(refs[name], policies[name])
     return refs, values, vectors, parameters, resources, data["resources"]["keyCount"]
 
 
@@ -1239,13 +1242,17 @@ def pinned_labels(uris, entry):
     for locale, code in census_areas.CODES.items():
         digests = set()
         for ref in map(canon.CanonRef.parse, uris):
-            try:
-                digests.add(pinned_digest(str(canon.CanonRef(ref.source, ref.unit, code, ref.key, ref.field))))
-            except (KeyError, ValueError):
-                pass        # this language does not ship the row
-        # Portuguese may differ from the Spanish text in capitals only. The ledger has checked that and names the text.
+            # English can stand in the window's own file while the other languages have a table of the same name.
+            for source in dict.fromkeys((ref.source, "strings")):
+                try:
+                    digests.add(pinned_digest(str(canon.CanonRef(source, ref.unit, code, ref.key, ref.field))))
+                except canon.CanonError:
+                    pass        # this language does not ship the row there
+        # A policy matches in any case, so its text can differ from the shipped one in capitals: "trim" for "Trim". The digest knows which.
+        cased = {form for v in names for form in (v, v.capitalize(), v.title(), v.upper(), v.lower())}
         derived = entry.get("coverage_derived", {}).get(locale, "")
         result[locale] = (sorted({v for v in names if canon.short_digest(v) in digests})
+                          or sorted({v for v in cased if canon.short_digest(v) in digests})
                           or sorted({v for v in names if ":ships_up_to_case:" in derived and derived.endswith(":" + v)}))
     return result
 
@@ -1358,7 +1365,8 @@ def lookup_roles():
     roles = {}
     for channel, pattern in (
         ("Transport", r"of: transport,\s*role: k(AX\w+)Role,.*?AXLocalePolicy\.(cycleRangeStart)\."),
-        ("SideChain", r"getRole\(\$0, runtime: ax\) == k(AX\w+)Role as String(?:(?!kAX\w+Role).){0,260}?AXLocalePolicy\.(sideChainPopupHelp)"),
+        ("SideChain", r"func isPopUp\((?:(?!kAX).)*?\) == k(AX\w+)Role as String.*?isPopUp\(\$0\) && AXLocalePolicy\.(sideChainPopupHelp)"),
+        ("SideChain", r"getRole\(caption, runtime: ax\) == k(AX\w+)Role as String\s*&& AXLocalePolicy\.(sideChainCaption)"),
         ("ChordTrack", r"if role == k(AX\w+)Role as String \{(?:(?!kAX\w+Role).){0,400}?AXLocalePolicy\.(chordTrackLane)"),
         ("Views", r"let buttons = AXHelpers.findAllDescendants\(of: window, role: k(AX\w+)Role.*?AXLocalePolicy\.(tracksAutomationButtonHelp)"),
     ):
