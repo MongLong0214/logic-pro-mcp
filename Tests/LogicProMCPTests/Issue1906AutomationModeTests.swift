@@ -545,7 +545,9 @@ struct Issue1906AutomationModeTests {
         let again = await f.set(1, "read")
         let wroteAgain = try #require(again["write_attempted"] as? Bool)
         #expect(!wroteAgain)
-        #expect(again["state"] as? String == "A" && again["menu_closed"] as? Bool == true, "\(again)")
+        #expect(again["state"] as? String == "A", "\(again)")
+        let closed = try #require(again["menu_closed"] as? Bool)
+        #expect(closed)
     }
 
     @Test("#2076: a control cut by the Mixer's edge counts as out of view")
@@ -580,7 +582,8 @@ struct Issue1906AutomationModeTests {
         #expect(reply["state"] as? String == "C", "\(reply)")
         let wrote = try #require(reply["write_attempted"] as? Bool)
         #expect(!wrote)
-        #expect((reply["hint"] as? String)?.contains("Drag the Mixer's upper edge up") == true)
+        let hint = try #require(reply["hint"] as? String)
+        #expect(hint.contains("Drag the Mixer's upper edge up"))
         #expect(f.cancelled == 1 && f.modes[1] == "Touch")
     }
 
