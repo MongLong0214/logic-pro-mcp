@@ -93,8 +93,9 @@ def sidechain(host, results):
     target = dict(track=0, slot=1, plugin_name="Compressor")
     before, refused = host.call("mixer.get_side_chain_verified", target)
     offered = before.get("offered") or []
-    arrow = [t for t in offered if re.match(rf"Bus {bus}\b", t) and "←" in t]
-    verdict(results, "offered-with-arrow", not refused and len(arrow) == 1, f"offered={offered}")
+    # English and French name the source (`Bus 1 ← Keys`), Korean its own word for the bus (`Bus 1  (버스 1)`).
+    arrow = [t for t in offered if re.match(rf"Bus {bus}\b", t) and ("←" in t or "(" in t)]
+    verdict(results, "offered-once", not refused and len(arrow) == 1, f"offered={offered}")
     wanted = {"kind": "bus", "number": bus}
     done, refused = host.call("mixer.set_side_chain_verified", dict(target, source=wanted, expected_current={"kind": "none"}))
     verdict(results, "set-bus-with-source", not refused and done.get("state") == "A" and done.get("after") == wanted,
