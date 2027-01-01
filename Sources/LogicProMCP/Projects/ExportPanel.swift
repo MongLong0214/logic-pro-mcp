@@ -295,14 +295,18 @@ struct ExportPanel: @unchecked Sendable {
     }
 
     /// The folder a list view shows: the one parent of its top-level rows, whose names carry their URL. Nil for
-    /// an empty folder, for rows of more than one folder, and for a browser in columns.
+    /// an empty folder, for rows of more than one folder, and for a browser in columns. The top level is that of
+    /// the first row with a URL: it is 1, under a row of level 0 that has none (13.0.1, 2027-01-01), and an opened
+    /// subfolder's rows come after their folder's.
     private func listedFolder(in panel: AXUIElement) -> String? {
         guard let outline = listView(in: panel) else { return nil }
-        let rows = children(outline).filter { row in
-            role(row) == kAXRowRole as String
-                && (AXHelpers.getAttribute(row, kAXDisclosureLevelAttribute as String, runtime: runtime.ax) as NSNumber?).map { $0.intValue == 0 } != false
+        let rows = children(outline).filter { role($0) == kAXRowRole as String }.prefix(24).compactMap { row -> (level: Int?, paths: [String])? in
+            let found = paths(of: row)
+            let level = (AXHelpers.getAttribute(row, kAXDisclosureLevelAttribute as String, runtime: runtime.ax) as NSNumber?)?.intValue
+            return found.isEmpty ? nil : (level, found)
         }
-        let parents = Set(rows.prefix(20).flatMap(paths).map { ($0 as NSString).deletingLastPathComponent })
+        guard let top = rows.first.map({ $0.level }) else { return nil }
+        let parents = Set(rows.filter { $0.level == top }.flatMap(\.paths).map { ($0 as NSString).deletingLastPathComponent })
         return parents.count == 1 ? parents.first : nil
     }
 

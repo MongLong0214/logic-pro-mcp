@@ -56,8 +56,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
     /// The stem export also writes Logic-Temp-….tmp into the folder and removes it when it is done (13.0.1).
     var workingFile = false
     private var working: String?
-    /// The stem panel shows its files as a list: it goes into a new folder and selects nothing, and only the names
-    /// of its rows carry their URL (13.0.1).
+    /// The stem panel shows its files as a list: it goes into a new folder and selects nothing, only the names of
+    /// its rows carry their URL, and they are rows of level 1 under one of level 0 without a URL (13.0.1).
     var listView = false
     /// A sheet of the user's on the export panel, with its own Cancel.
     var userSheet = false
@@ -136,7 +136,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         static let type = 210, depth = 211, rate = 212, normalize = 213, perTrack = 214, labels = 220
         static let start = 230, end = 231, sliderStart = 232, sliderEnd = 233, text = 234, ok = 235, cancel = 236
         static let split = 300, name = 301, confirm = 302, cancelPanel = 303, browser = 304, list = 305
-        static let userSheetCancel = 317, wherePopup = 318, rowFields = 1000
+        static let userSheetCancel = 317, wherePopup = 318, rootRow = 319, rowFields = 1000
         static let newFolder = 316, sheet = 310, path = 311, replacement = 312, cancelSheet = 313, editor = 314, go = 315, progress = 320, items = 400, menus = 600, choices = 2000
     }
 
@@ -191,7 +191,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.split:
             return [ID.browser, ID.confirm, ID.cancelPanel] + (open == .savePanel ? [ID.name] : [ID.perTrack, ID.newFolder, ID.wherePopup])
         case ID.browser: return [ID.list]
-        case ID.list: return listed.indices.map { ID.items + $0 }
+        case ID.list: return (listView ? [ID.rootRow] : []) + listed.indices.map { ID.items + $0 }
         case ID.items..<ID.menus where listView: return [ID.rowFields + id - ID.items]
         case ID.sheet: return [ID.path, ID.go, ID.cancelSheet]
         case ID.replacement: return [ID.userSheetCancel]
@@ -226,7 +226,8 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case kAXCancelButtonAttribute as String where id == ID.replacement: return e(ID.userSheetCancel)
         case kAXDefaultButtonAttribute as String where id == ID.sheet: return e(ID.go)
         case kAXSelectedChildrenAttribute as String where id == ID.list: return (listView ? [] : [e(ID.items)]) as NSArray
-        case kAXDisclosureLevelAttribute as String where listView && id >= ID.items && id < ID.menus: return 0
+        case kAXDisclosureLevelAttribute as String where listView && id >= ID.items && id < ID.menus: return 1
+        case kAXDisclosureLevelAttribute as String where id == ID.rootRow: return 0
         case kAXCloseButtonAttribute as String where projects.indices.contains(project): return e(ID.close + project)
         case kAXEditedAttribute as String: return unsaved
         case kAXEnabledAttribute as String where id == ID.openItem: return open == .none
@@ -303,6 +304,7 @@ final class ExportPanelLogicModel: @unchecked Sendable {
         case ID.progress: return kAXProgressIndicatorRole
         case ID.dialog, ID.panel, ID.userPanel, ID.plugIn, ID.window..<ID.close: return kAXWindowRole
         case ID.items..<ID.menus: return listView ? kAXRowRole : kAXTextFieldRole
+        case ID.rootRow: return kAXRowRole
         case ID.rowFields..<ID.choices: return kAXTextFieldRole
         case openMenu.map({ ID.menus + $0 }): return kAXMenuRole
         default: return id >= ID.menus ? kAXMenuItemRole : kAXStaticTextRole

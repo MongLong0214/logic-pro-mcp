@@ -43,8 +43,10 @@ def process_name(pid):
 
 
 def windows(it):
-    """Logic's windows without its help tags: a tag can come and go under the pointer at any time."""
-    return [w for w in it.get(it.app(), "AXWindows") or [] if it.get(w, "AXSubrole") != "AXHelpTag"]
+    """Logic's windows without its help tags: a tag can come and go under the pointer at any time, and one that is
+    going answers no role."""
+    return [w for w in it.get(it.app(), "AXWindows") or []
+            if it.get(w, "AXRole") == "AXWindow" and it.get(w, "AXSubrole") != "AXHelpTag"]
 
 
 def refresh_file_menu(it):
