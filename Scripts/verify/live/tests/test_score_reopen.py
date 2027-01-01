@@ -1289,6 +1289,13 @@ class DriverTests(unittest.TestCase):
 
 
 class ExclusiveTests(unittest.TestCase):
+    def setUp(self):
+        # The real reservation belongs to whatever uses Logic on this Mac; these tests neither meet it nor take it.
+        from Scripts.verify.live import exclusive
+        directory = tempfile.TemporaryDirectory(); self.addCleanup(directory.cleanup)
+        held = patch.object(exclusive, "logic_path", return_value=str(Path(directory.name) / "logic-in-use.lock"))
+        held.start(); self.addCleanup(held.stop)
+
     @staticmethod
     def release_arguments(requested):
         from Scripts.verify.live import exclusive
