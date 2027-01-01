@@ -166,7 +166,7 @@ struct Issue2048MenuWindowTests {
         let pid: pid_t = 4242
         let app: AXUIElement, window: AXUIElement, mixer: AXUIElement, wrapper: AXUIElement, menu: AXUIElement
         var strips: [AXUIElement] = [], items: [AXUIElement] = []
-        var opened: Int?, second = false, escapes = 0
+        var opened: Int?, second = false, escapes = 0, behind = false
         var window273 = Issue2048MenuWindowTests.window273
 
         init(titles: [String] = ["Read", "Touch", "Latch", "Write", "Ajuster", "Relatif"]) {
@@ -186,6 +186,7 @@ struct Issue2048MenuWindowTests {
                 let group = make(9202 + i * 10, kAXGroupRole, "읽기, 오토메이션이 활성화됨", children: [
                     make(9203 + i * 10, kAXCheckBoxRole, "오토메이션"), make(9204 + i * 10, kAXButtonRole, "목록"),
                 ])
+                b.setAttribute(b.element(9203 + i * 10), kAXValueAttribute as String, NSNumber(value: 1))
                 b.setFrame(group, x: 20 + CGFloat(i) * 80, y: 500, width: 66, height: 22)
                 strips.append(make(9201 + i * 10, kAXLayoutItemRole, name, children: [make(9205 + i * 10, kAXSliderRole, "볼륨 페이더"), group]))
             }
@@ -250,7 +251,7 @@ struct Issue2048MenuWindowTests {
                     }
                 }
                 return windows
-            }, focusedApplicationPID: { [self] in pid })
+            }, focusedApplicationPID: { [self] in behind ? 999_999 : pid })
         }
 
         func set(_ index: Int, _ mode: String) async -> [String: Any] {
@@ -258,6 +259,20 @@ struct Issue2048MenuWindowTests {
                 runtime: runtime, escape: { [self] _ in escapes += 1; opened = nil },
                 wait: { _, check in check() }).message) ?? [:]
         }
+    }
+
+    @Test("set_automation uses and closes its own menu with another app in front", arguments: ["touch", "no such item"])
+    func automationBehindAnotherApp(_ scene: String) async throws {
+        let f = scene == "touch" ? AutomationFixture() : AutomationFixture(titles: ["Read", "Latch"])
+        f.behind = true
+        f.b.setAttribute(f.app, kAXFrontmostAttribute as String, false)
+        let reply = await f.set(1, "touch")
+        #expect(f.opened == nil)
+        #expect(f.escapes == 0)
+        let closed = try #require(reply["menu_closed"] as? Bool)
+        #expect(closed, "\(reply)")
+        #expect(reply["state"] as? String == (scene == "touch" ? "A" : "C"), "\(reply)")
+        #expect(reply["app_in_front"] as? String == (scene == "touch" ? nil : "another app"))
     }
 
     @Test("set_automation finds the French menu in the 27.3.1 window and chooses each mode",

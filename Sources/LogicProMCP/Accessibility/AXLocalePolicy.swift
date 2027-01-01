@@ -2986,10 +2986,11 @@ enum AXLocalePolicy {
     )
     static let automationModeWrite = LabelSet(
         canonical: "write",
-        variants: ["쓰기"],
+        variants: ["쓰기", "Écriture", "寫入"],
         rationale: "Classifies the track-header automation mode as Write; read-only classifier."
-            + " Traditional Chinese also accepts the installed MAToolKit translation in the newer release. Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Write` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 32.title` also reads Write in English and differs in French and Traditional Chinese; it is a choice in the All Tracks To Write Mode dialog, a different control, so its values are not carried. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Write#value"
+            + " Traditional Chinese also accepts the installed MAToolKit translation in the newer release. Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Write` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 32.title`, the same mode in the All Tracks To Write Mode dialog, reads `Écriture` in French and `寫入` in Traditional Chinese. An outside tester's French strip (Creator Studio 13.0.1, macOS 27.3.1) says `Écriture, automation activée` beside a menu that says Write, where the desktop 13.0.1 says Write in both (#2048), so that row's values are carried as well. Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Write#value",
+        alsoDerivedFrom: ["logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FAllTracksToWriteMode.strings/en/32.title#value"]
     )
     static let automationModeTrim = LabelSet(
         canonical: "trim",
@@ -3000,10 +3001,11 @@ enum AXLocalePolicy {
     )
     static let automationModeTouch = LabelSet(
         canonical: "touch",
-        variants: ["터치"],
+        variants: ["터치", "Toucher"],
         rationale: "Classifies the track-header automation mode as Touch; read-only classifier."
-            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Touch` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 30.title` also reads Touch in English and differs in French; it is a choice in the All Tracks To Write Mode dialog, a different control, so its values are not carried. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Touch#value"
+            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Touch` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `AllTracksToWriteMode.strings 30.title`, the same mode in the All Tracks To Write Mode dialog, reads `Toucher` in French and is carried too: Write's French value of that dialog stands on a Creator Studio strip (#2048). Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Touch#value",
+        alsoDerivedFrom: ["logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FAllTracksToWriteMode.strings/en/30.title#value"]
     )
     static let automationModeLatch = LabelSet(
         canonical: "latch",
@@ -3014,10 +3016,11 @@ enum AXLocalePolicy {
     )
     static let automationModeRead = LabelSet(
         canonical: "read",
-        variants: ["읽기"],
+        variants: ["읽기", "Lesen"],
         rationale: "Classifies the track-header automation mode as Read; read-only classifier."
-            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Read` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. Checked offline by Scripts/check-labelsets-are-derived.py.",
-        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Read#value"
+            + " Extended on 2026-09-28 to every locale Logic ships by reading the row Apple keys this control keyed `Read` in MAMixer.framework's Localizable.strings, the table whose `automation` row gates this read through automationModeContext; the strings this label already carried are each one of that row's own values or a tolerance spelling kept beside them, so nothing measured was dropped and nothing was typed. `PrefsAutomation.strings 20.title`, the same mode in the Automation settings, reads `Lesen` in German and is carried too (#2048). Checked offline by Scripts/check-labelsets-are-derived.py.",
+        derivedFrom: "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Read#value",
+        alsoDerivedFrom: ["logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FPrefsAutomation.strings/en/20.title#value"]
     )
     static let automationModeOff = LabelSet(
         canonical: "off",

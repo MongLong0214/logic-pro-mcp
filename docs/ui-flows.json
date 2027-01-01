@@ -2187,7 +2187,7 @@
   "resources": {
     "locales": ["en-US", "ko-KR", "ja-JP", "de-DE", "es-ES", "fr-FR", "it-IT", "pt-BR", "zh-CN", "zh-TW"],
     "keyCount": 10146,
-    "digest": "d31c14725f745a2af727dcf16291eaaa5d742bb8d020838270afdcbcf5cc5a43"
+    "digest": "2e18a6f2b020ec42c2e61148ed8bec4c9e7741b8050bee0c286604bccb368189"
   },
   "commands": [
     {"id": "globalMenuItemCall:Logic Pro/Settings/General…:1", "role": "AXMenuItem", "conditional": false, "ancestry": {"en-US": ["Logic Pro", "Settings"], "ko-KR": ["Logic Pro", "설정"], "ja-JP": ["Logic Pro", "設定"], "de-DE": ["Logic Pro", "Projekteinstellungen"], "es-ES": ["Logic Pro", "Ajustes"], "fr-FR": ["Logic Pro", "Réglages"], "it-IT": ["Logic Pro", "Impostazioni"], "pt-BR": ["Logic Pro", "Ajustes"], "zh-CN": ["Logic Pro", "设置"], "zh-TW": ["Logic Pro", "設定"]}, "keys": [["Localizable.strings", "General…"]], "labels": {"en-US": "General…", "ko-KR": "일반…", "ja-JP": "一般…", "de-DE": "Allgemein …", "es-ES": "General…", "fr-FR": "Générales…", "it-IT": "Generali…", "pt-BR": "Geral…", "zh-CN": "通用…", "zh-TW": "一般⋯"}},
@@ -2775,9 +2775,13 @@
         {
           "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Read#value",
           "value": "Read"
+        },
+        {
+          "ref": "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FPrefsAutomation.strings/en/20.title#value",
+          "value": "Read"
         }
       ],
-      "labels": {"en-US": ["Read"], "ko-KR": ["읽기"], "ja-JP": ["Read"], "de-DE": ["Read"], "es-ES": ["Read"], "fr-FR": ["Read"], "it-IT": ["Read"], "pt-BR": ["Read"], "zh-CN": ["Read"], "zh-TW": ["Read"]},
+      "labels": {"en-US": ["Read"], "ko-KR": ["읽기"], "ja-JP": ["Read"], "de-DE": ["Lesen"], "es-ES": ["Read"], "fr-FR": ["Read"], "it-IT": ["Read"], "pt-BR": ["Read"], "zh-CN": ["Read"], "zh-TW": ["Read"]},
       "areas": [],
       "roles": [],
       "locations": {}
@@ -2787,9 +2791,13 @@
         {
           "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Touch#value",
           "value": "Touch"
+        },
+        {
+          "ref": "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FAllTracksToWriteMode.strings/en/30.title#value",
+          "value": "Touch"
         }
       ],
-      "labels": {"en-US": ["Touch"], "ko-KR": ["터치"], "ja-JP": ["Touch"], "de-DE": ["Touch"], "es-ES": ["Touch"], "fr-FR": ["Touch"], "it-IT": ["Touch"], "pt-BR": ["Touch"], "zh-CN": ["Touch"], "zh-TW": ["Touch"]},
+      "labels": {"en-US": ["Touch"], "ko-KR": ["터치"], "ja-JP": ["Touch"], "de-DE": ["Touch"], "es-ES": ["Touch"], "fr-FR": ["Toucher"], "it-IT": ["Touch"], "pt-BR": ["Touch"], "zh-CN": ["Touch"], "zh-TW": ["Touch"]},
       "areas": [],
       "roles": [],
       "locations": {}
@@ -2811,9 +2819,13 @@
         {
           "ref": "logic-canon://strings/Contents%2FFrameworks%2FMAMixer.framework%2FVersions%2FA%2FResources%2FLocalizable.strings/en/Write#value",
           "value": "Write"
+        },
+        {
+          "ref": "logic-canon://nibstrings/Contents%2FFrameworks%2FLogic.framework%2FVersions%2FA%2FResources%2FAllTracksToWriteMode.strings/en/32.title#value",
+          "value": "Write"
         }
       ],
-      "labels": {"en-US": ["Write"], "ko-KR": ["쓰기"], "ja-JP": ["Write"], "de-DE": ["Write"], "es-ES": ["Write"], "fr-FR": ["Write"], "it-IT": ["Write"], "pt-BR": ["Write"], "zh-CN": ["Write"], "zh-TW": ["Write"]},
+      "labels": {"en-US": ["Write"], "ko-KR": ["쓰기"], "ja-JP": ["Write"], "de-DE": ["Write"], "es-ES": ["Write"], "fr-FR": ["Écriture"], "it-IT": ["Write"], "pt-BR": ["Write"], "zh-CN": ["Write"], "zh-TW": ["寫入"]},
       "areas": [],
       "roles": [],
       "locations": {}

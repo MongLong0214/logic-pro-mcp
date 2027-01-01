@@ -3,18 +3,36 @@
 
 Logic renews the strip's text only when it draws the control, so the text is no evidence while the control is hidden.
 The mark in the automation menu is: this probe opens the menu itself and reads it, without the server, after every
-answer. The Mixer's upper edge is dragged and its strips are scrolled as a person does. Run inside logic-run.sh; the fixture is a disposable copy."""
+answer. The Mixer's upper edge is dragged and its strips are scrolled as a person does. 
+
+#2048: a track whose automation is switched off still shows its mode, and the menu marks none until a mode is chosen.
+The probe switches it off with the strip's checkbox, never in Write and never beside a dialog: while Write's warning is
+open a second call ends Logic (LB-261). And the command works, or leaves no menu behind, with another app in front.
+Run inside logic-run.sh; the fixture is a disposable copy."""
+import subprocess
 import time
 
 import Quartz as Q
 
-from measure_automation_trim import TRACK, group, opened
-from probe_299 import require, run
+from measure_automation_trim import TRACK, group, opened, popups
+from probe_299 import require, run, windows
 
 PLACES = ("visible", "half hidden", "hidden", "scrolled to the side")
 MODES = ("touch", "latch", "write", "read")
 POINTS = [f"{place}: {mode}" for place in PLACES for mode in MODES]
 POINTS += [f"{place}: {what}" for place in PLACES for what in ("already in the mode", "the strip afterwards")]
+OFF = ("write", "read", "touch", "latch")   # Write first: its warning comes once in a session of Logic
+POINTS = [f"switched off: {mode}" for mode in OFF] + ["switched off, out of view: touch"] + POINTS
+FRONTS = ("Finder in front", "a window over the whole screen")
+POINTS += [f"{front}: {mode}" for front in FRONTS for mode in ("touch", "read")]
+COVER = """
+import AppKit
+from PyObjCTools import AppHelper
+app = AppKit.NSApplication.sharedApplication(); app.setActivationPolicy_(0)
+window = AppKit.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(AppKit.NSScreen.mainScreen().frame(), 0, 2, False)
+window.setOpaque_(True); window.makeKeyAndOrderFront_(None); app.activateIgnoringOtherApps_(True)
+AppHelper.runEventLoop()
+"""
 
 
 def send(event):
@@ -94,6 +112,29 @@ def choose(it, mode):
     opened(it, then)
 
 
+def checkbox(it, held):
+    found, = [k for k in it.ax.children(held) if it.get(k, "AXRole") == "AXCheckBox"]
+    return found
+
+
+def switch_off(it):
+    require(not windows(it)[1] and text(it) and marked(it) != "write", "not beside a dialog and not in Write")
+    it.ax.perform(checkbox(it, group(it)), "AXPress")
+    time.sleep(.6)
+    require(it.get(checkbox(it, group(it)), "AXValue") == 0 and not any(row[1] for row in opened(it, lambda _: None)), "not off")
+
+
+def others(it):
+    """Name, text and checkbox of every other strip's automation group."""
+    rows = []
+    for name, strip in it.named_strips(it.mixer_area()):
+        for k in it.ax.children(strip):
+            if (name != it.names[f"track{TRACK}"] and it.get(k, "AXRole") == "AXGroup" and any(
+                    it.L.matches(it.get(b, "AXDescription"), "automationModeContext") for b in it.ax.children(k))):
+                rows.append((name, it.get(k, "AXDescription"), it.get(checkbox(it, k), "AXValue")))
+    return rows
+
+
 def measure(it, check):
     def verdict(point, ok, detail):
         print("PASS" if ok else "FAIL", point, detail, flush=True)
@@ -105,7 +146,8 @@ def measure(it, check):
     def ask(mode):
         began = time.monotonic()
         reply, refused = it.call("tracks.set_automation", {"index": TRACK, "mode": mode})
-        row = {k: reply.get(k) for k in ("state", "error", "reason", "mode_before", "observed_mode", "write_attempted", "mode_read_from")}
+        row = {k: reply.get(k) for k in ("state", "error", "reason", "mode_before", "observed_mode", "write_attempted", "mode_read_from",
+                                            "automation_enabled_before", "automation_enabled", "app_in_front", "menu_closed")}
         return reply, refused, dict(row, seconds=round(time.monotonic() - began, 2), menu=marked(it), text=text(it))
 
     home = it.ax.frame(it.get(it.mixer_area(), "AXParent"))[1]
@@ -118,6 +160,44 @@ def measure(it, check):
 
     ways = ((lambda: None, lambda: None), (lambda: edge(it, y + high / 2 - bar), lambda: edge(it, home)),
             (lambda: edge(it, y + high + 20 - bar), lambda: edge(it, home)), (side, lambda: scroll(it, 60)))
+    choose(it, "read")
+    rest = others(it)
+    for mode in OFF:
+        if mode != "write":
+            choose(it, mode)
+        switch_off(it)
+        reply, refused, row = ask(mode)
+        verdict(f"switched off: {mode}", not refused and reply.get("state") == "A" and reply.get("write_attempted") is True
+                and reply.get("automation_enabled") is True and row["menu"] == mode
+                and it.get(checkbox(it, group(it)), "AXValue") == 1 and others(it) == rest, (row, reply.get("modal_after_press")))
+    choose(it, "touch")
+    switch_off(it)
+    edge(it, y + high + 20 - bar)
+    reply, refused, row = ask("touch")
+    edge(it, home)
+    verdict("switched off, out of view: touch", not refused and reply.get("state") == "A" and row["menu"] == "touch"
+            and it.get(checkbox(it, group(it)), "AXValue") == 1 and others(it) == rest, row)
+
+    choose(it, "read")
+    for front in FRONTS:
+        cover = subprocess.Popen(["/usr/bin/python3", "-c", COVER]) if front != FRONTS[0] else None
+        try:
+            time.sleep(3 if cover else 0)
+            for mode in ("touch", "read"):
+                if cover is None:
+                    it.bring("com.apple.finder")
+                    time.sleep(.5)
+                before = it.front()
+                reply, refused = it.call("tracks.set_automation", {"index": TRACK, "mode": mode})
+                left, after = popups(it), it.front()
+                verdict(f"{front}: {mode}", not refused and reply.get("state") == "A" and reply.get("observed_mode") == mode
+                        and reply.get("write_attempted") is True and not left and before == after != it.L.LOGIC_BUNDLE
+                        and named(it, text(it).split(",")[0]) == mode, (reply, left, before, after, text(it)))
+        finally:
+            if cover:
+                cover.terminate()
+                cover.wait(5)
+
     for place, (leave, come_back) in zip(PLACES, ways):
         choose(it, "read")
         leave()
@@ -140,4 +220,4 @@ def measure(it, check):
 
 
 if __name__ == "__main__":
-    raise SystemExit(run(POINTS, measure, timeout=560, surface=False))
+    raise SystemExit(run(POINTS, measure, timeout=780, surface=False))
