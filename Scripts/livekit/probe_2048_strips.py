@@ -203,19 +203,33 @@ def instrument_title(state):
     return titles[titles.index(midi_title(state)) + 1]
 
 
+def bare_titles(state):
+    """The rows the outside tester of #2048 hides beside MIDI Effects: Setting, EQ, Group and Automation, and the
+    Gain Reduction Meter, by their places in the Components menu around MIDI Effects."""
+    titles = list(state)
+    midi = titles.index(midi_title(state))
+    return [titles[midi + k] for k in (-3, -2, -1, 5, 6)]
+
+
 def insert_case(it, check, case, original):
-    """loaded|empty - shown|hidden: the MIDI Effects row. loaded-norow: MIDI Effects shown and the Input /
+    """loaded|empty - shown|hidden: the MIDI Effects row. -bare: that row, EQ, Setting, Gain Reduction Meter,
+    Group and Automation hidden; -bare-norow: Input / Instrument too. loaded-norow: MIDI Effects shown and the Input /
     Instrument row hidden, where the instrument slot is not drawn (a guard: correct or refused untouched)."""
     loaded, norow = case.startswith("loaded"), case.endswith("norow")
-    shown = norow or case.endswith("shown")
+    bare = "-bare" in case
+    shown = not bare and (norow or case.endswith("shown"))
     wanted = dict(original)
     wanted[midi_title(original)] = shown
     wanted[instrument_title(original)] = not norow
+    if bare:
+        wanted.update({title: False for title in bare_titles(original)})
     set_rows(it, wanted)
     index, instrument = keys_track(it)
     if not loaded:
         empty_instrument(it)
     before = look(it, "before", case)
+    if bare:
+        it.note(other_strips=case, strips=[[n, rows(it, e)] for n, e in it.named_strips(it.mixer_area()) if n != KEYS])
     expected_before = [instrument] if loaded and not norow else []
     require([n for n, _ in before] == expected_before, (case, before))
     inserted, refused = it.call("mixer.insert_plugin", dict(track=index, slot=0, plugin_name="Compressor",
