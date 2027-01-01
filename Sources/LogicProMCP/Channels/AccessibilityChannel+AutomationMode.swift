@@ -63,6 +63,7 @@ extension AccessibilityChannel {
         }
         guard let track = params["index"].flatMap({ Int($0) }), track >= 0,
               let requested = params["mode"].flatMap({ AutomationMode(rawValue: $0) }),
+              TrackDispatcher.automationModes.contains(requested.rawValue),
               let label = automationModes.first(where: { $0.mode == requested })?.label else {
             return refuse(.invalidParams, "track.set_automation needs index and a mode")
         }
@@ -119,7 +120,9 @@ extension AccessibilityChannel {
             return found
         }
         guard let control = group(), let before = observed() else {
-            return refuse(.elementNotFound, "The automation control of track \(track)'s strip could not be read")
+            // With Trim or Relative on, the strip names a compound mode such as `T-Touch`.
+            let shown = group().flatMap { AXHelpers.getDescription($0, runtime: ax) }.map { " as one mode: it shows \"\($0)\"" } ?? ""
+            return refuse(.elementNotFound, "The automation control of track \(track)'s strip could not be read\(shown)")
         }
         var extras: [String: Any] = ["operation": operation, "track": track, "track_name": rows[track].name, "mode": requested.rawValue,
                                      "mode_before": before.rawValue, "via": "mixer_strip_menu"]

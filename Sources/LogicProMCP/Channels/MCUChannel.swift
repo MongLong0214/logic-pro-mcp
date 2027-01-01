@@ -2715,7 +2715,7 @@ actor MCUChannel: Channel {
     ) throws -> (String, MCUProtocol.ButtonFunction) {
         guard let mode = raw?.trimmingCharacters(in: .whitespacesAndNewlines), !mode.isEmpty else {
             throw ValidationFailure(
-                hint: "\(operation) requires 'mode' as one of read, write, touch, latch, trim"
+                hint: "\(operation) requires 'mode' as one of read, write, touch, latch"
             )
         }
         switch mode {
@@ -2727,11 +2727,9 @@ actor MCUChannel: Channel {
             return (mode, .automationTouch)
         case "latch":
             return (mode, .automationLatch)
-        case "trim":
-            return (mode, .automationTrim)
         default:
             throw ValidationFailure(
-                hint: "Unknown automation mode: \(mode). \(operation) requires 'mode' as one of read, write, touch, latch, trim"
+                hint: "Unknown automation mode: \(mode). \(operation) requires 'mode' as one of read, write, touch, latch"
             )
         }
     }

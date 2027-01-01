@@ -6233,7 +6233,6 @@
       "zh-TW→system.preferences"
     ],
     "undocumented_variants": [
-      "automationModeTrim→트림",
       "createTrackStackMenuItem→Spurstapel erzeugen …",
       "cycleRangeEnd→끝",
       "headerPanHint→팬",
@@ -6248,14 +6247,6 @@
       "regionKindDrummer→세션 플레이어",
       "sendLevelKnobHelpKeyword→Potentiomètre Niveau d’envoi",
       "setLocatorsMenuItem→로케이터 설정…",
-      "sideChainCaption→Cadena lateral:",
-      "sideChainCaption→Catena laterale:",
-      "sideChainCaption→Side Chain :",
-      "sideChainCaption→Sidechain:",
-      "sideChainCaption→サイドチェーン:",
-      "sideChainCaption→侧链：",
-      "sideChainCaption→側鏈：",
-      "sideChainCaption→사이드 체인:",
       "sideChainPopupHelp→Menu local Side Chain",
       "trackContentExplicit→track content",
       "trackContentExplicit→track contents",
@@ -6275,27 +6266,19 @@
     ],
     "unmeasured_coverage": {
       "de-DE": [
-        "automationModeTrim",
-        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
       "en-US": [
-        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
       "es-ES": [
-        "automationModeTrim",
-        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
       "fr-FR": [
-        "automationModeTrim",
         "sendLevelKnobHelpKeyword",
-        "sideChainCaption",
         "sideChainPopupHelp"
       ],
       "it-IT": [
-        "automationModeTrim",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
@@ -6303,22 +6286,15 @@
         "patchBrowserSetting",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
-        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderSendHint",
         "transportRecordArmExclusion"
       ],
       "ja-JP": [
-        "automationModeTrim",
-        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
-      "ko-KR": [
-        "automationModeTrim",
-        "sideChainCaption"
-      ],
+      "ko-KR": [],
       "pt-BR": [
-        "automationModeTrim",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
@@ -6326,17 +6302,13 @@
         "patchBrowserSetting",
         "sendLevelKnobHelpKeyword",
         "sendSlotHelpKeyword",
-        "sideChainCaption",
         "sideChainPopupHelp",
         "transportRecordArmExclusion"
       ],
       "zh-CN": [
-        "automationModeTrim",
-        "sideChainCaption",
         "transportRecordArmExclusion"
       ],
       "zh-TW": [
-        "automationModeTrim",
         "inputSlotHelpKeyword",
         "inspectorChannelStripHelpPrefix",
         "midiEffectSlotHelpKeyword",
@@ -6346,7 +6318,6 @@
         "sendLevelKnobHelpKeyword",
         "sendOrIOControlLabel",
         "sendSlotHelpKeyword",
-        "sideChainCaption",
         "sideChainPopupHelp",
         "sliderSendHint",
         "transportRecordArmExclusion"

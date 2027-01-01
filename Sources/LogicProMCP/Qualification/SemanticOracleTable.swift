@@ -2519,7 +2519,7 @@ enum SemanticOracleTable {
         .tracksSetAutomation,
         semantics: [
             .valueEquals(key: "function", expected: .string("set_automation")),
-            .enumMember(key: "mode", allowed: ["read", "write", "touch", "latch", "trim"]),
+            .enumMember(key: "mode", allowed: ["read", "write", "touch", "latch"]),
             .fieldsEqual(keyA: "mode", keyB: "observed_mode"),
         ]
     )

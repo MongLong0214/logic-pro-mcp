@@ -4,7 +4,10 @@ import MCP
 struct TrackDispatcher: OperationTraceDispatching {
     /// The automation modes `set_automation` takes; the operation registry's parameter contract
     /// reads the same list (#957).
-    static let automationModes = ["read", "write", "touch", "latch", "trim"]
+    /// Not `trim`: in Logic that is a switch over Touch, Latch and Write, which then read `T-Touch`. Pressed in Read it
+    /// turns on and the strip still says Read (measured on 13.0.1, measure_automation_trim.py).
+    static let automationModes = ["read", "write", "touch", "latch"]
+    static let trimIsNoMode = "; Trim is a switch over touch, latch and write, not a mode: turn it on in the strip's automation menu in Logic"
 
     // Keeps dispatcher cases auditable against the registry so fallback cannot bypass strict validation.
     static let handledCommands: Set<String> = OperationRegistry.commands(for: .logicTracks)
@@ -1505,7 +1508,8 @@ struct TrackDispatcher: OperationTraceDispatching {
             let mode = stringParam(params, "mode")
             guard Self.automationModes.contains(mode) else {
                 return toolInvalidParamsResult(
-                    "set_automation 'mode' must be one of \(Self.automationModes.joined(separator: ", ")) (got '\(mode)')",
+                    "set_automation 'mode' must be one of \(Self.automationModes.joined(separator: ", ")) (got '\(mode)')"
+                        + (mode == "trim" ? Self.trimIsNoMode : ""),
                     extras: ["operation": "track.set_automation"]
                 )
             }

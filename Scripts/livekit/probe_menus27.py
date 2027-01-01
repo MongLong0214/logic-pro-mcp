@@ -3,8 +3,8 @@
 
 --part sidechain: a Send from track 1 makes a Bus with a source; a Compressor on track 0 then takes that Bus as its side
 chain (set), the server and the plug-in's own menu read it back, and the side chain goes back to none.
---part automation: track 2 goes to touch, latch, write and trim and back to read after each, every step read back
-from the strip's automation group without the server.
+--part automation: track 2 goes to touch, latch and write and back to read after each, every step read back from the
+strip's automation group without the server. Trim is refused and changes nothing.
 
 Prints PASS/FAIL per step and one RESULT line. records.jsonl beside it holds every reply.
 """
@@ -134,9 +134,15 @@ def automation(host, results):
                 f"state={reply.get('state')} error={reply.get('error')} observed={reply.get('observed_mode')} strip={now!r}")
 
     step("read-first", "read")
-    for mode in ("touch", "latch", "write", "trim"):
+    for mode in ("touch", "latch", "write"):
         step(mode, mode)
         step(f"{mode}-back-to-read", "read")
+    step("touch-again", "touch")      # with Trim on, the strip would say T-Touch
+    reply, refused = host.call("tracks.set_automation", {"index": track, "mode": "trim"})
+    now = shown()
+    verdict(results, "trim-refused", refused and reply.get("state") == "C" and now == "touch",
+            f"state={reply.get('state')} error={reply.get('error')} strip={now!r}")
+    step("read-last", "read")
 
 
 def run(binary, out, part):

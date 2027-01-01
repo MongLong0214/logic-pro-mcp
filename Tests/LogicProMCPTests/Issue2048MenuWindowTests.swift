@@ -259,7 +259,7 @@ struct Issue2048MenuWindowTests {
     }
 
     @Test("set_automation finds the French menu in the 27.3.1 window and chooses each mode",
-          arguments: [("touch", "Touch"), ("latch", "Latch"), ("write", "Write"), ("trim", "Ajuster")])
+          arguments: [("touch", "Touch"), ("latch", "Latch"), ("write", "Write")])
     func automationInTheMeasuredWindow(_ mode: String, _ title: String) async {
         let f = AutomationFixture()
         let reply = await f.set(1, mode)
@@ -267,6 +267,16 @@ struct Issue2048MenuWindowTests {
         #expect(reply["observed_mode"] as? String == mode)
         #expect(f.mode(1) == "\(title), 오토메이션이 활성화됨")
         #expect(f.mode(0) == "읽기, 오토메이션이 활성화됨")
+    }
+
+    @Test("Trim is a switch over the modes, so it is refused and nothing in Logic is pressed")
+    func trimIsRefused() async throws {
+        let f = AutomationFixture()
+        let reply = await f.set(1, "trim")
+        #expect(reply["state"] as? String == "C", "\(reply)")
+        let wrote = try #require(reply["write_attempted"] as? Bool)
+        #expect(!wrote)
+        #expect(f.mode(1) == "읽기, 오토메이션이 활성화됨")
     }
 
     @Test func automationRefusesASecondPopupBesideItsOwn() async throws {
