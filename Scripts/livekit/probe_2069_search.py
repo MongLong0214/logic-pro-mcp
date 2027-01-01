@@ -8,21 +8,38 @@ import time
 from probe_299 import independent, require, run
 
 READ = dict(domains=["tracks"], allow_ui_navigation=False)
-# No search field sits inside a list, a table or a scroll area; the Browser's file table is large (#1565).
-PRUNE = {"AXTable", "AXOutline", "AXList", "AXBrowser", "AXScrollArea"}
+# A table's rows are never walked: the Browser's file table is large (#1565).
+PRUNE = {"AXTable", "AXOutline", "AXBrowser", "AXRow", "AXCell"}
+
+
+def text_fields(it):
+    """Every text field of the window with what identifies it apart from a label: role, subrole, identifier, the
+    roles above it. Recorded, so that what the Browser exposes is known even when the search field is not found."""
+    found, stack = [], [(it.window(), 0, ())]
+    while stack:
+        element, depth, path = stack.pop()
+        role = it.get(element, "AXRole")
+        if role in ("AXTextField", "AXSearchField"):
+            found.append((element, dict(role=role, subrole=it.get(element, "AXSubrole"), value=it.get(element, "AXValue"),
+                                        identifier=it.get(element, "AXIdentifier"), path="/".join(path + (role,)),
+                                        frame=it.ax.frame(element))))
+        elif role not in PRUNE and depth < 18:
+            step = path + (f"{role}:{it.get(element, 'AXSubrole') or ''}:{it.get(element, 'AXIdentifier') or ''}",)
+            stack.extend((child, depth + 1, step) for child in it.ax.children(element))
+    return found
 
 
 def search_fields(it):
-    """Every search field of the window, by subrole: no label of one language."""
-    found, stack = [], [(it.window(), 0)]
-    while stack:
-        element, depth = stack.pop()
-        role = it.get(element, "AXRole")
-        if role == "AXTextField" and it.get(element, "AXSubrole") == "AXSearchField":
-            found.append(element)
-        elif role not in PRUNE and depth < 12:
-            stack.extend((child, depth + 1) for child in it.ax.children(element))
-    return found
+    """The window's search fields, by subrole: no label of one language."""
+    return [e for e, shape in text_fields(it) if shape["role"] == "AXSearchField" or shape["subrole"] == "AXSearchField"]
+
+
+def ancestry(it, element, steps=10):
+    rows = []
+    while element is not None and len(rows) < steps:
+        rows.append({k: it.get(element, k) for k in ("AXRole", "AXSubrole", "AXIdentifier", "AXValue")})
+        element = it.get(element, "AXParent")
+    return rows
 
 
 def focus(it):
@@ -69,18 +86,24 @@ def measure(it, check):
     it.bring(it.L.LOGIC_BUNDLE)
     button = it.pane("browsers")
     require(button is not None, "no Browser button in the control bar")
-    before = set(search_fields(it))
+    before = [e for e, _ in text_fields(it)]
     hidden = it.get(button, "AXValue") != 1
     if hidden:
         it.ax.perform(button, "AXPress")
-        end = time.monotonic() + 3
-        while not (set(search_fields(it)) - before) and time.monotonic() < end:
-            time.sleep(.1)
-    fresh = [f for f in search_fields(it) if f not in before] or search_fields(it)
-    require(len(fresh) == 1, ("the Browser's search field is not one", len(fresh), hidden))
+        end = time.monotonic() + 4
+        while not [e for e, _ in text_fields(it) if e not in before] and time.monotonic() < end:
+            time.sleep(.2)
+        time.sleep(.5)
+    held, shape = focus(it)
+    fields = text_fields(it)
+    print("after the Browser opened the focus was", shape, flush=True)
+    it.note(browser_was_hidden=hidden, focus_after_browser=shape, focus_ancestry=ancestry(it, held),
+            text_fields=[dict(new=e not in before, **row) for e, row in fields])
+    for e, row in fields:
+        print("text field:", "new" if e not in before else "old", row, flush=True)
+    fresh = [e for e in search_fields(it) if e not in before] or search_fields(it)
+    require(len(fresh) == 1, ("the Browser's search field is not one", len(fresh), hidden, shape))
     field = fresh[0]
-    print("after the Browser opened the focus was", focus(it)[1], flush=True)
-    it.note(browser_was_hidden=hidden, focus_after_browser=focus(it)[1])
     try:
         shape = into(it, field)
         print("focus:", shape, flush=True)
