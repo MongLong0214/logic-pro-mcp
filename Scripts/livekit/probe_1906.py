@@ -847,7 +847,8 @@ observer = NSNotificationCenter.defaultCenter().addObserverForName_object_queue_
         with self.mixer_for_read():
             def windows():
                 self.close_load_notice()
-                return list(self.get(self.app(), "AXWindows") or [])
+                # Logic lists a tooltip among its windows.
+                return [w for w in self.get(self.app(), "AXWindows") or [] if self.get(w, "AXRole") != "AXHelpTag"]
             before = windows()
             if not before:
                 raise ValueError("unreadable window baseline")
