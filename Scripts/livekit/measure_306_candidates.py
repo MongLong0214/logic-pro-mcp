@@ -104,15 +104,20 @@ def inspect_rows(it, table, slot_name, result):
         return
 
 
+def shortens(label, name):
+    """The Mixer cuts a long name in its slot ("Ozone 12 Eq") until the strip is drawn wider."""
+    return label == name or bool(label and name and len(label) >= 10 and name.startswith(label))
+
+
 def remove_candidate(it, slot_name):
     # The AX list of occupied inserts omits empty slots. Use the physical index.
     inventory, failed = it.call("plugins.get_inventory", {"track": 0})
     require(not failed, inventory)
-    row, = [p for p in inventory["plugins"] if p.get("name") == slot_name
+    row, = [p for p in inventory["plugins"] if shortens(p.get("name"), slot_name)
             and p.get("occupied") and p.get("read_status") == "ok"]
     slot = row.get("insert")
     require(type(slot) is int and slot >= 0, row)
-    reply, failed = it.call("mixer.remove_plugin", dict(track=0, slot=slot, plugin_name=slot_name, confirmed=True))
+    reply, failed = it.call("mixer.remove_plugin", dict(track=0, slot=slot, plugin_name=row["name"], confirmed=True))
     require(not failed, reply)
 
 
