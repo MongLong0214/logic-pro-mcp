@@ -14,11 +14,12 @@ import os
 enum UndrawnTrackList {
     @TaskLocal static var isPermitted = false
 
-    private struct Held: @unchecked Sendable {
+    struct Held: @unchecked Sendable {
         let window, rail: AXUIElement
     }
 
-    private static let held = OSAllocatedUnfairLock<Held?>(initialState: nil)
+    /// Task-local so that tests that run at the same time keep their lists apart.
+    @TaskLocal static var held = OSAllocatedUnfairLock<Held?>(initialState: nil)
 
     static func remember(_ rail: AXUIElement, in window: AXUIElement) {
         let found = Held(window: window, rail: rail)
@@ -49,8 +50,15 @@ enum UndrawnTrackList {
         + "is left for the tracks: drag its upper edge down, or hide it (X), and try again."
 
     /// Whether `hint` is the likely reason for a missing list.
+    ///
+    /// Only for the wording of an answer, so it must not read Help: that can move the focus, and it ends an inspection
+    /// while a strip has the focus.
     static func isHiddenByMixer(in window: AXUIElement, runtime: AXLogicProElements.Runtime) -> Bool {
-        if case .found = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime) { return true }
-        return false
+        let outer = AXHelpers.HelpReadGuard.current
+        let noHelp = AXHelpers.HelpReadGuard(allowHelpReads: false, stop: { outer?.stopped == true })
+        return AXHelpers.HelpReadGuard.$current.withValue(noHelp) {
+            if case .found = AXMixerStripBinding.currentMixerLookup(in: window, runtime: runtime) { return true }
+            return false
+        }
     }
 }

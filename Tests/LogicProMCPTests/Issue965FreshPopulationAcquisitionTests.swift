@@ -334,6 +334,29 @@ struct Issue965FreshPopulationAcquisitionTests {
         #expect(fixture.reads.helpCount == 0)
     }
 
+    /// #2075, LB-259: the list a high Mixer leaves no room for is read by every listing of an inspection, so they agree.
+    @Test func registeredInspectionReadsTheKeptTrackListBesideAHighMixer() async throws {
+        let fixture = hiddenViewFixture(shown: true), b = fixture.builder
+        let scroll = b.element(965_990)
+        b.setRole(fixture.rail, kAXGroupRole as String)
+        b.setAttribute(fixture.rail, kAXDescriptionAttribute as String, AXLocalePolicy.trackHeadersDescription.canonical)
+        b.setAttribute(fixture.rail, kAXParentAttribute as String, scroll)
+        b.setRole(scroll, kAXScrollAreaRole as String)
+        b.setAttribute(scroll, kAXParentAttribute as String, fixture.window)
+        var size = CGSize(width: 180, height: 0)
+        b.setAttribute(scroll, kAXSizeAttribute as String, AXValueCreate(.cgSize, &size)!)
+        b.setChildren(scroll, [fixture.rail])
+        let logic = b.makeAXRuntime()
+        b.setChildren(fixture.window, logic.children(fixture.window).filter { !CFEqual($0, fixture.rail) })
+        let result = try await UndrawnTrackList.$held.withValue(.init(initialState: .init(window: fixture.window, rail: fixture.rail))) {
+            try await inspect(fixture: fixture, domains: ["tracks"])
+        }
+        let body = try #require(sharedJSONObject(sharedToolText(result)))
+        #expect(body["error"] == nil)
+        let rows = (body["tracks"] as? [String: Any])?["rows"] as? [[String: Any]]
+        #expect(rows?.count == 1)
+    }
+
     @Test(arguments: [false, true])
     func registeredInspectionReadsTheActualHeaderHideButton(hidden: Bool) async throws {
         let fixture = hiddenViewFixture(shown: true)

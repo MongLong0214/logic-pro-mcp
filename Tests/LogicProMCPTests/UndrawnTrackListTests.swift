@@ -1,4 +1,5 @@
 @preconcurrency import ApplicationServices
+import os
 import Testing
 @testable import LogicProMCP
 
@@ -35,31 +36,37 @@ struct UndrawnTrackListTests {
     }
 
     @Test func theListFoundLastIsReadWhereItIsPermitted() throws {
-        draw(height: 700, listed: true)
-        let drawn = try #require(found(permitted: false))
-        #expect(CFEqual(drawn, rail))
-        draw(height: 0, listed: false)
-        #expect(found(permitted: false) == nil)
-        let undrawn = try #require(found(permitted: true))
-        #expect(CFEqual(undrawn, rail))
+        try UndrawnTrackList.$held.withValue(.init(initialState: nil)) {
+            draw(height: 700, listed: true)
+            let drawn = try #require(found(permitted: false))
+            #expect(CFEqual(drawn, rail))
+            draw(height: 0, listed: false)
+            #expect(found(permitted: false) == nil)
+            let undrawn = try #require(found(permitted: true))
+            #expect(CFEqual(undrawn, rail))
+        }
     }
 
     @Test func aListThatIsGoneForAnotherReasonIsNotRead() {
-        draw(height: 700, listed: true)
-        _ = found(permitted: false)
-        draw(height: 700, listed: false)
-        #expect(found(permitted: true) == nil)
+        UndrawnTrackList.$held.withValue(.init(initialState: nil)) {
+            draw(height: 700, listed: true)
+            _ = found(permitted: false)
+            draw(height: 700, listed: false)
+            #expect(found(permitted: true) == nil)
+        }
     }
 
     @Test func aListOfAnotherWindowIsNotRead() {
-        draw(height: 700, listed: true)
-        _ = found(permitted: false)
-        draw(height: 0, listed: false)
-        let other = b.element(207_510)
-        b.setRole(other, kAXWindowRole as String)
-        let read = UndrawnTrackList.$isPermitted.withValue(true) {
-            AXLogicProElements.trackHeadersLandmark(in: other, runtime: b.makeAXRuntime())
+        UndrawnTrackList.$held.withValue(.init(initialState: nil)) {
+            draw(height: 700, listed: true)
+            _ = found(permitted: false)
+            draw(height: 0, listed: false)
+            let other = b.element(207_510)
+            b.setRole(other, kAXWindowRole as String)
+            let read = UndrawnTrackList.$isPermitted.withValue(true) {
+                AXLogicProElements.trackHeadersLandmark(in: other, runtime: b.makeAXRuntime())
+            }
+            #expect(read == nil)
         }
-        #expect(read == nil)
     }
 }
