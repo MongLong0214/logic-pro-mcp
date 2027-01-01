@@ -131,12 +131,15 @@ final class MIDITrackExportPanel {
                 }
             }
             func openPanel() async throws -> (panel: AXUIElement, name: AXUIElement) {
-                var leaf = try exportItem()
+                let listed = try exportItem(), leaf: AXUIElement
                 // LB-82: a closed menu can still show the item disabled, as in a project just opened. Opening the menu
                 // brings the mark up to date and can replace the submenu's items (LB-149), so the item is looked up again.
-                if AccessibilityChannel.menuItemShownEnabled(leaf, runtime: runtime) == false {
-                    guard await AccessibilityChannel.refreshMenu(of: leaf, runtime) else { throw Failure.unavailable("file_menu_stayed_open") }
+                // Two constants: Swift 6.4 refuses one variable that is sent across the await and read by the closure below.
+                if AccessibilityChannel.menuItemShownEnabled(listed, runtime: runtime) == false {
+                    guard await AccessibilityChannel.refreshMenu(of: listed, runtime) else { throw Failure.unavailable("file_menu_stayed_open") }
                     leaf = try exportItem()
+                } else {
+                    leaf = listed
                 }
                 try act(leaf, action: kAXPressAction as String, beforeAction: {
                     guard AXLocalePolicy.allMIDITracksAsMIDIFileMenuItem.matches(
