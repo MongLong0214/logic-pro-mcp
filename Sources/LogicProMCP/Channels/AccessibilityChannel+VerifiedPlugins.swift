@@ -3549,7 +3549,7 @@ extension AccessibilityChannel {
                     [target.header, target.strip, slots[insert].element, window, table, sample.slider]
                 }
                 var unread = Set(observation.rowObservations.filter {
-                    $0.observedLabel != control.label && $0.controlValues.contains(nil)
+                    $0.commonLabel != control.label && $0.controlValues.contains(nil)
                 }.map(\.rowIndex))
                 extras["unread_peer_rows"] = unread.sorted()
                 extras["unread_peer_reason"] = unread.isEmpty ? NSNull() : "AXValue unavailable" as Any

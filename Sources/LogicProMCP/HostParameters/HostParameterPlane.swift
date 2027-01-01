@@ -346,7 +346,7 @@ struct MeasuredControl: Sendable {
     static let binding = Binding()
 
     func observedValue(_ rows: [ControlsViewParameterEnumerator.RowObservation]) -> Double? {
-        let hits = rows.filter { $0.observedLabel == label }
+        let hits = rows.filter { $0.commonLabel == label }
         guard hits.count == 1, let row = hits.first, row.cellCount == 1,
               row.controlRoles == ["AXSlider", "AXSlider"],
               let first = row.controlValues.first, let number = first?.jsonValue as? NSNumber,
@@ -435,7 +435,7 @@ struct MeasuredControl: Sendable {
 
     func matchesPage(_ manifest: PluginCapabilityManifest) -> Bool {
         manifest.pluginName == plugin && manifest.buildFingerprint == build && manifest.provider == .controlsViewAX
-            && (signature == nil || manifest.uiSignatureFingerprint == signature)
+            && (signature == nil || (manifest.commonSignatureFingerprint ?? manifest.uiSignatureFingerprint) == signature)
     }
 
     func sample(_ observation: ControlsViewParameterEnumerator.Result, window: AXUIElement,
@@ -448,21 +448,21 @@ struct MeasuredControl: Sendable {
             var labels = ["Sync:", "Predelay:", "-", "-", "Feedback:", "Low Cut:", "High Cut:", "Mix:",
                           "Mode:", "Diffusion:", "Size:", "Decay:", "Density:", "Modulation:",
                           "Damp:", "Reverb:", "Freeze:"]
-            labels.insert("MixLock:", at: rows.last?.observedLabel == "MixLock:" ? labels.count : 8)
+            labels.insert("MixLock:", at: rows.last?.commonLabel == "MixLock:" ? labels.count : 8)
             guard rows.elementsEqual(labels, by: { row, expected in
-                      guard let label = row.observedLabel else { return false }
+                      guard let label = row.commonLabel else { return false }
                       return label == expected || (expected == "-" && label == "-:")
                   }),
                   rows.allSatisfy({ row in
                       guard row.cellCount == 1, row.controlValues.count == row.controlRoles.count else { return false }
-                      switch row.observedLabel {
+                      switch row.commonLabel {
                       case "Sync:", "MixLock:": return row.controlRoles == ["AXCheckBox"]
                       case "Freeze:": return row.controlRoles == ["AXPopUpButton"]
                       default: return row.controlRoles == ["AXSlider", "AXSlider"]
                       }
                   }) else { return nil }
         }
-        guard rows[index].observedLabel == label, rows[index].cellCount == 1,
+        guard rows[index].commonLabel == label, rows[index].cellCount == 1,
               rows[index].controlValues.count == 2,
               rows[index].controlRoles == ["AXSlider", "AXSlider"],
               case let .success(controls) = ControlsViewBooleanParameterWriter.rowControls(

@@ -400,6 +400,9 @@ struct ControlsViewParameterEnumeratorTests {
             return row
         })
         #expect(other.manifest.parameters.map(\.name) == english.manifest.parameters.map(\.name))
+        // Compared internally, a page of another language is the page that was pinned in English.
+        #expect(english.manifest.commonSignatureFingerprint == english.manifest.uiSignatureFingerprint)
+        #expect(other.manifest.commonSignatureFingerprint == english.manifest.uiSignatureFingerprint)
         guard colon == "\u{FF1A}" else {
             // French replies stay as they are: the label as Logic shows it.
             #expect(other.rowObservations.first?.observedLabel == "Sync\u{A0}:")
@@ -1658,6 +1661,33 @@ struct RaumMixTests {
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90243)]) == key)
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90244)]) == nil)
         #expect(binding.resolve(key, owner: 1, signature: "same", elements: [b.element(90243)]) == nil)
+    }
+
+    @Test(arguments: [" :", "\u{A0}:", "\u{FF1A}"])
+    func thePageIsKnownByTheColonOfTheLanguageAndNotByAnotherParameter(colon: String) throws {
+        var rows = measuredRows.map { row in
+            var row = row
+            row.label = row.label.replacingOccurrences(of: ":", with: colon)
+            return row
+        }
+        let mix = try #require(sample(fixture(rows: rows)))
+        #expect(mix.raw == 5000)
+        #expect(mix.permits(mix.parameter))
+        rows[10].label = "Volume" + colon
+        #expect(sample(fixture(rows: rows)) == nil)
+    }
+
+    @Test func aPinnedPageIsComparedInTheCommonFormOfItsLabels() throws {
+        let vinyl = try #require(MeasuredControl.lookup("Vinyl"))
+        func page(shown: String, common: String?) -> PluginCapabilityManifest {
+            .init(provider: .controlsViewAX, pluginName: "Vinyl", buildFingerprint: vinyl.build,
+                  uiSignatureFingerprint: shown, parameters: [], approved: false, manifestFingerprint: "m",
+                  commonSignatureFingerprint: common)
+        }
+        let pinned = try #require(vinyl.signature)
+        #expect(vinyl.matchesPage(page(shown: pinned, common: pinned)))
+        #expect(vinyl.matchesPage(page(shown: "french", common: pinned)))
+        #expect(!vinyl.matchesPage(page(shown: pinned, common: "another parameter")))
     }
 
     @Test func trailingMixLockIsADistinctPinnedLayout() throws {

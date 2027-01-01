@@ -14,6 +14,11 @@ enum ParameterLabel {
         return endsInColon(text) ? text.dropLast().trimmingCharacters(in: .whitespacesAndNewlines) : text
     }
 
+    /// The form in which labels are compared, never the one that is told: English Logic's, `Gain:`.
+    static func common(_ shown: String) -> String {
+        endsInColon(shown) ? name(shown) + ":" : shown
+    }
+
     /// The label as Logic shows it, with the Chinese colon in the form the other languages use, so that a client sees
     /// one form and rows compare and hash alike. Every other label stays exactly as it is shown.
     static func canonical(_ shown: String) -> String {

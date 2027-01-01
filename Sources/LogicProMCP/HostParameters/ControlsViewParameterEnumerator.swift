@@ -112,6 +112,8 @@ enum ControlsViewParameterEnumerator {
         // The generic classifier still refuses ambiguous controls.
         let controlValues: [ObservedRawValue?]
         let cellCount: Int
+
+        var commonLabel: String? { observedLabel.map(ParameterLabel.common) }
     }
 
     struct Result: Equatable, Sendable {
@@ -316,7 +318,11 @@ enum ControlsViewParameterEnumerator {
             // A newly observed layout needs explicit human approval before the
             // existing gate can expose it to a host-verified write path.
             approved: false,
-            manifestFingerprint: manifestFingerprint
+            manifestFingerprint: manifestFingerprint,
+            commonSignatureFingerprint: fingerprint(UISignature(orderedRows: rowSignatures.map {
+                RowSignature(label: $0.label.map(ParameterLabel.common), controlRoles: $0.controlRoles,
+                             refusalState: $0.refusalState)
+            }))
         )
         return Result(
             manifest: manifest,

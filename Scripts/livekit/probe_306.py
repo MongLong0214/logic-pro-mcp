@@ -205,7 +205,9 @@ def check_manifest(reply, sample, spec):
     rows = reply["row_observations"]
     field = spec.key + ("_db" if spec.unit == "dB" else "_percent")
     require(len(rows) == len(values) and reply.get(field) == spec.value(raw), reply)
-    if spec.signature:
+    # The reply's fingerprint covers the labels as Logic shows them, in French with a space before the colon.
+    shown_as_pinned = all(not (r["observed_label"] or "").rstrip(":").endswith((" ", "\xa0")) for r in rows)
+    if spec.signature and shown_as_pinned:
         require(reply.get("ui_signature_fingerprint") == spec.signature, reply)
     for index, (row, controls) in enumerate(zip(rows, values)):
         observed = [c for c in controls if c[0] != "AXValueIndicator"]
