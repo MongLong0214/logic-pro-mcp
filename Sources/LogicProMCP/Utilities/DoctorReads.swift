@@ -270,7 +270,7 @@ extension DoctorSnapshot {
         // A read of a second or more may only have been slow: that is silence or a timeout, not this.
         let gate = reads["Application"]?.outcome == .readable ? reads["Windows"] : reads["Application"]
         if let gate, [.refused, .unknown].contains(gate.outcome), Duration.milliseconds(gate.ms) < AXHelpers.ReadFailures.slow {
-            observations["Controls"] = "no answer"
+            observations["Control reads"] = "no answer"
         }
         if reads["Windows"]?.outcome == .absent { observations["Project"] = "no windows" }
         if reads["Windows"]?.outcome == .chooser { observations["Project"] = "not open, Logic shows its project chooser" }

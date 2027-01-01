@@ -333,7 +333,7 @@ private func accessCase(_ reads: [String: DoctorReads.Reading], postEvent: Strin
         #expect(!snapshot.screen.contains("refuse"))
         #expect(snapshot.screen.split(separator: "\n").count <= 12)
         #expect(snapshot.markdown.contains(evidence))
-        #expect(snapshot.markdown.contains("- Controls — no answer"))
+        #expect(snapshot.markdown.contains("- Control reads — no answer"))
     }
     // Nothing shows a visible project window: no access verdict.
     #expect(accessCase(cases[0].1, window: nil).cause != "access")
@@ -345,7 +345,7 @@ private func accessCase(_ reads: [String: DoctorReads.Reading], postEvent: Strin
     let silent = DoctorReads.application(now: { ms }) { ms += 2500; return .cannotComplete }
     let quiet = accessCase(["Application": silent])
     #expect(quiet.cause == "silence")
-    #expect(quiet.observations["Controls"] == nil)
+    #expect(quiet.observations["Control reads"] == nil)
     #expect(quiet.markdown.contains("- Application — silent, AXError -25204 (5000 ms)"))
     // One of the two answers was slow: no refusal is claimed.
     var step = 0
@@ -353,12 +353,12 @@ private func accessCase(_ reads: [String: DoctorReads.Reading], postEvent: Strin
     #expect(slow.outcome == .unknown)
     let partly = accessCase(["Application": slow], postEvent: "granted")
     #expect(partly.cause != "access")
-    #expect(partly.observations["Controls"] == nil)
+    #expect(partly.observations["Control reads"] == nil)
     // Logic answered after 8 s, and the window list ran into the deadline.
     let late = ["Application": DoctorReads.Reading(outcome: .readable, ms: 8000), "Windows": .init(outcome: .timeout, ms: 300)]
     let timeout = accessCase(late, postEvent: "granted")
     #expect(timeout.cause == "timeout")
-    #expect(timeout.observations["Controls"] == nil)
+    #expect(timeout.observations["Control reads"] == nil)
     // PostEvent refused, and no control was read: nothing shows that the app can control Logic.
     let keys = accessCase(late)
     #expect(keys.cause == "PostEvent")
@@ -415,11 +415,11 @@ private func accessCase(_ reads: [String: DoctorReads.Reading], postEvent: Strin
                               "Playback": .init(outcome: .readable, ms: 90), "Track headers": .init(outcome: .readable, ms: 120)])
     #expect(working.cause == "PostEvent")
     #expect(working.screen.contains("\nTerminal can control Logic, but macOS refuses its key presses."))
-    #expect(working.observations["Controls"] == nil)
+    #expect(working.observations["Control reads"] == nil)
     for outcome in [DoctorReads.Outcome.absent, .chooser] {
         let empty = accessCase(["Application": app, "Windows": .init(outcome: outcome, ms: 2)])
         #expect(empty.cause == "no-project")
-        #expect(empty.observations["Controls"] == nil)
+        #expect(empty.observations["Control reads"] == nil)
     }
 }
 

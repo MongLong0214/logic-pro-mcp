@@ -67,7 +67,7 @@ extension DoctorSnapshot {
         }
         // #2048: macOS answers "granted" for this process, and Logic's controls still answer it nothing.
         // On 27.3.1 one user's fix was both steps, Logic Pro set to Always and the app reopened.
-        if permissions["Accessibility"] == "granted", observations["Controls"] == "no answer",
+        if permissions["Accessibility"] == "granted", observations["Control reads"] == "no answer",
            checks.contains(where: { $0.id == "logic.application_state" && $0.status == .pass }) {
             guard principal != "unknown" else {
                 return ("principal", "Launcher — \(starter). I can’t tell which app needs permission.", report)
