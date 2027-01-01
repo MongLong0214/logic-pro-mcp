@@ -190,6 +190,7 @@ def keys_track(it):
 
 def empty_instrument(it):
     index, instrument = keys_track(it)
+    it.emptied = True
     groups = [g for g in plugin_groups(it, strip_of(it, KEYS)) if g[0] == instrument]
     if groups:
         no_plugin(it, groups[0][2])
@@ -223,10 +224,12 @@ def insert_case(it, check, case, original):
     wanted[instrument_title(original)] = not norow
     if bare:
         wanted.update({title: False for title in bare_titles(original)})
-    set_rows(it, wanted)
-    index, instrument = keys_track(it)
+    index, instrument = keys_track(it)   # before its row is hidden: the instrument is read there
+    require(not (loaded and getattr(it, "emptied", False)), "loaded cases go before empty ones")
     if not loaded:
+        set_rows(it, original)
         empty_instrument(it)
+    set_rows(it, wanted)
     before = look(it, "before", case)
     if bare:
         it.note(other_strips=case, strips=[[n, rows(it, e)] for n, e in it.named_strips(it.mixer_area()) if n != KEYS])
