@@ -861,7 +861,7 @@ extension Issue965HeldSelectionAssociationTests {
                         f.builder.setAttribute(f.builder.element(19_731_601), kAXValueAttribute as String, NSNull())
                     }
                     // As Logic 13.0.1 draws a lone insert on an audio strip: its insert bar right above it and the
-                    // 11-pt Audio Effect row right below it (that row is there in each of 342 recorded strips).
+                    // 11-pt Audio Effect row right below it (that row is there in all 209 recorded strips that hold a plug-in or an instrument).
                     let frame = try #require(AXLogicProElements.elementFrame(plugin, runtime: f.builder.makeAXRuntime()))
                     let bar = f.builder.element(1_973_161), row = f.builder.element(1_973_162)
                     f.builder.setButton(bar, description: "insert bar", help: "", x: frame.minX, y: frame.minY - 1,
