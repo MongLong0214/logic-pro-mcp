@@ -12,28 +12,6 @@ READ = dict(domains=["tracks"], allow_ui_navigation=False)
 PRUNE = {"AXTable", "AXOutline", "AXBrowser", "AXRow", "AXCell"}
 
 
-def text_fields(it):
-    """Every text field of the window with what identifies it apart from a label: role, subrole, identifier, the
-    roles above it. Recorded, so that what the Browser exposes is known even when the search field is not found."""
-    found, stack = [], [(it.window(), 0, ())]
-    while stack:
-        element, depth, path = stack.pop()
-        role = it.get(element, "AXRole")
-        if role in ("AXTextField", "AXSearchField"):
-            found.append((element, dict(role=role, subrole=it.get(element, "AXSubrole"), value=it.get(element, "AXValue"),
-                                        identifier=it.get(element, "AXIdentifier"), path="/".join(path + (role,)),
-                                        frame=it.ax.frame(element))))
-        elif role not in PRUNE and depth < 18:
-            step = path + (f"{role}:{it.get(element, 'AXSubrole') or ''}:{it.get(element, 'AXIdentifier') or ''}",)
-            stack.extend((child, depth + 1, step) for child in it.ax.children(element))
-    return found
-
-
-def search_fields(it):
-    """The window's search fields, by subrole: no label of one language."""
-    return [e for e, shape in text_fields(it) if shape["role"] == "AXSearchField" or shape["subrole"] == "AXSearchField"]
-
-
 def ancestry(it, element, steps=10):
     rows = []
     while element is not None and len(rows) < steps:
@@ -80,30 +58,74 @@ def post_letter(it):
     time.sleep(.5)
 
 
+def census(it, root, limit=400):
+    """The elements under `root`, breadth first, without the rows of a table or the strips of a layout area."""
+    rows, queue = [], [(root, 0, "")]
+    while queue and len(rows) < limit:
+        element, depth, path = queue.pop(0)
+        role = it.get(element, "AXRole")
+        row = dict(path=f"{path}/{role}", subrole=it.get(element, "AXSubrole"), identifier=it.get(element, "AXIdentifier"),
+                   title=it.get(element, "AXTitle"), description=it.get(element, "AXDescription"),
+                   value=str(it.get(element, "AXValue"))[:40], frame=it.ax.frame(element))
+        rows.append((element, role, row))
+        if role not in PRUNE | {"AXLayoutArea"} and depth < 10:
+            queue.extend((child, depth + 1, row["path"]) for child in it.ax.children(element))
+    return rows
+
+
+def is_search(role, row):
+    return role == "AXSearchField" or (role == "AXTextField" and row["subrole"] == "AXSearchField")
+
+
 def measure(it, check):
     names = it.read_tracks()
     require(len(names) >= 2, names)
     it.bring(it.L.LOGIC_BUNDLE)
     button = it.pane("browsers")
     require(button is not None, "no Browser button in the control bar")
-    before = [e for e, _ in text_fields(it)]
     hidden = it.get(button, "AXValue") != 1
     if hidden:
         it.ax.perform(button, "AXPress")
-        end = time.monotonic() + 4
-        while not [e for e, _ in text_fields(it) if e not in before] and time.monotonic() < end:
-            time.sleep(.2)
-        time.sleep(.5)
+        end = time.monotonic() + 3
+        while it.get(button, "AXValue") != 1 and time.monotonic() < end:
+            time.sleep(.1)
+        time.sleep(1)
     held, shape = focus(it)
-    fields = text_fields(it)
     print("after the Browser opened the focus was", shape, flush=True)
-    it.note(browser_was_hidden=hidden, focus_after_browser=shape, focus_ancestry=ancestry(it, held),
-            text_fields=[dict(new=e not in before, **row) for e, row in fields])
-    for e, row in fields:
-        print("text field:", "new" if e not in before else "old", row, flush=True)
-    fresh = [e for e in search_fields(it) if e not in before] or search_fields(it)
-    require(len(fresh) == 1, ("the Browser's search field is not one", len(fresh), hidden, shape))
-    field = fresh[0]
+    it.note(browser_was_hidden=hidden, focus_after_browser=shape, focus_ancestry=ancestry(it, held))
+    # The Browser is found from what took the focus when it opened: the window's child that holds it.
+    chain, element = [], held
+    while element is not None and it.get(element, "AXRole") not in ("AXWindow", "AXApplication"):
+        chain.append(element)
+        element = it.get(element, "AXParent")
+    require(chain, ("nothing in the window took the focus when the Browser opened", shape))
+    pane, span = chain[-1], it.ax.frame(held)
+
+    def pane_rows():
+        rows = census(it, pane)
+        return rows, [(e, role, row) for e, role, row in rows if is_search(role, row)]
+
+    rows, found = pane_rows()
+    tabs = [(e, row) for e, role, row in rows if role == "AXRadioButton"
+            and span and row["frame"] and abs(row["frame"][0] - span[0]) < span[2]]
+    home = next((e for e, row in tabs if row["value"] == "1"), None)
+    tab = None
+    for e, row in tabs:
+        if found:
+            break
+        it.ax.perform(e, "AXPress")
+        end = time.monotonic() + 2
+        while not found and time.monotonic() < end:
+            time.sleep(.2)
+            rows, found = pane_rows()
+        tab = row if found else None
+    shown = [row for e, role, row in rows if span and row["frame"] and abs(row["frame"][0] - span[0]) < span[2]]
+    it.note(browser_tabs=[row for _, row in tabs], browser_tab=tab, browser_census=shown)
+    for row in shown:
+        print("browser:", row, flush=True)
+    print("search field after tab", tab, ":", [row for _, _, row in found], flush=True)
+    require(len(found) == 1, ("the Browser's search field is not one", len(found), hidden, shape, len(tabs)))
+    field = found[0][0]
     try:
         shape = into(it, field)
         print("focus:", shape, flush=True)
@@ -165,7 +187,7 @@ def measure(it, check):
         check("the typed letter stays", focus(it)[0] == field and focus(it)[1][2] == typed[1][2],
               (focus(it)[1], typed[1]))
     finally:
-        if search_fields(it).count(field) and it.get(field, "AXValue"):
+        if it.get(field, "AXValue"):
             it.ax.set(field, "AXValue", "")
             time.sleep(.3)
             if it.get(field, "AXValue"):
@@ -174,6 +196,8 @@ def measure(it, check):
                     Q.CGEventPost(Q.kCGHIDEventTap, Q.CGEventCreateKeyboardEvent(None, 51, down))
                 time.sleep(.3)
             require(not it.get(field, "AXValue"), ("the letter was not removed", it.get(field, "AXValue")))
+        if home is not None and tab is not None:
+            it.ax.perform(home, "AXPress")
         if hidden and it.get(button, "AXValue") == 1:
             it.ax.perform(button, "AXPress")
 
