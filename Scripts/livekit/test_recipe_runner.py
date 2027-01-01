@@ -1495,6 +1495,17 @@ class Recipes(unittest.TestCase):
         it.named_strips = Mock(return_value=[("Deluxe Classic", "target"), ("Piano", "other")])
         it.ax = Mock()
         it.ax.children.return_value = ["setting"]
+        it.locale = Mock(return_value="zh-TW")
+        it.get = Mock(side_effect=lambda e,k: {"AXRole": "AXButton", "AXDescription": "寬闊底部", "AXValue": 0}[k])
+        # Traditional Chinese Logic shows the patch under its Library's translated name; the reading is the file's name.
+        with patch.object(R, "shown_patch_names", return_value={"Punchy Bottom": "寬闊底部", "Deluxe Classic": "高級經典"}):
+            self.assertEqual(it.read_instrument_patch(), "Punchy Bottom")
+        # Before, only the file's name was looked for: without the table the translated button is no setting.
+        english = patch.object(R, "shown_patch_names", return_value={})
+        english.start()
+        self.addCleanup(english.stop)
+        with self.assertRaises(ValueError):
+            it.read_instrument_patch()
         it.get = Mock(side_effect=lambda e,k: {"AXRole": "AXButton", "AXDescription": "Punchy Bottom", "AXValue": 0}[k])
         self.assertEqual(it.read_instrument_patch(), "Punchy Bottom")
         it.ax.children.assert_called_with("target")

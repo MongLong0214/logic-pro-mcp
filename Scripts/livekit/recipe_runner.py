@@ -45,6 +45,7 @@ FIXTURE = Path.home() / ".hermes/cache/logic-cto/impl-logic13/R11/fixture/QualFi
 RESOURCES = Path("/Applications/Logic Pro.app/Contents/Resources")
 PATCH_ROOTS = (Path.home() / "Music/Logic Pro Library.bundle/Patches/Instrument",
                RESOURCES / "Library.bundle/Patches/Instrument")
+SHOWN_PATCH_NAMES = RESOURCES / "Library.bundle/ContentDatabaseV02.db/%s.lproj/Item.strings"
 PRESET_ROOTS = (RESOURCES / "Plug-In Settings", RESOURCES / "Plug-In Settings Internal",
                 Path("/Library/Application Support/Logic/Plug-In Settings"),
                 Path.home() / "Music/Audio Music Apps/Plug-In Settings")
@@ -52,6 +53,15 @@ PRESET_ROOTS = (RESOURCES / "Plug-In Settings", RESOURCES / "Plug-In Settings In
 
 def raise_walk_error(error):
     raise error
+
+
+def shown_patch_names(locale):
+    """File name -> the name Logic shows for a patch in its Browser and on a strip's Setting button, in the language of its
+    menus: its Library's Item.strings, key InsP/<file name>. Simplified and Traditional Chinese translate nearly all."""
+    import plistlib
+    lproj = dict(zip(LOCALES, "en ko ja de es fr it pt zh_CN zh_TW".split()))[locale]
+    with open(str(SHOWN_PATCH_NAMES) % lproj, "rb") as handle:
+        return {key[5:]: value for key, value in plistlib.load(handle).items() if key.startswith("InsP/")}
 
 
 def read_table():
@@ -2773,16 +2783,19 @@ RunLoop.main.run()
                           event_position=event["position"], old_bpm=event["tempo"], new_bpm=bpm, generation=token)
 
     def read_instrument_patch(self):
-        # A named track keeps its name across a patch load (LB-146).
+        # A named track keeps its name across a patch load (LB-146). The reading is the file's name of what the
+        # Setting shows, in Chinese a translation (寬闊底部 for Punchy Bottom).
+        shown = shown_patch_names(self.locale())
+        files = {shown.get(name, name): name for name in ("Deluxe Classic", "Punchy Bottom")}
         names = self.read_tracks()
         if (len(names) != 4 or self.read_tracks_selected() != [2] or names.count(names[2]) != 1
-                or names[2] not in (self.names["track2"], "Punchy Bottom")
+                or names[2] not in (self.names["track2"], *files)
                 or self.get(self.pane("library"), "AXValue") != 0):
             raise ValueError("unproved patch target or open Browser")
         strip, = [e for name, e in self.named_strips(self.mixer_area()) if name == names[2]]
-        setting, = [self.get(e, "AXDescription") for e in self.ax.children(strip)
+        setting, = [files[self.get(e, "AXDescription")] for e in self.ax.children(strip)
                     if self.get(e, "AXRole") == "AXButton"
-                    and self.get(e, "AXDescription") in ("Deluxe Classic", "Punchy Bottom")]
+                    and self.get(e, "AXDescription") in files]
         return setting
 
     def read_patch_inventory(self):
