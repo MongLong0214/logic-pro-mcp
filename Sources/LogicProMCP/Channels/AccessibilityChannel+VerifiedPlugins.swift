@@ -2492,6 +2492,15 @@ extension AccessibilityChannel {
         let metadata: StockPluginParameterMetadata
         let walkTarget: SliderIncrementWalk.Target?
         let responseDisplayUnit: String
+        /// What is written: the requested value, or the slider step that shows it.
+        let written: Double
+        var shown: DisplayStep?
+    }
+
+    /// A slider step asked for by the number Logic shows for it.
+    struct DisplayStep {
+        let value: Double
+        let unit: String
     }
 
     private enum VerifiedParameterResolution {
@@ -2612,8 +2621,9 @@ extension AccessibilityChannel {
                 pluginID: target.pluginID,
                 paramKey: target.paramKey,
                 paramAlias: target.paramAlias,
-                access: .write(requested: value, walkTarget: target.walkTarget,
+                access: .write(requested: target.written, walkTarget: target.walkTarget,
                     displayUnit: target.responseDisplayUnit, budget: incrementWalkBudget),
+                shown: target.shown,
                 writeMethod: target.metadata.writeMethod ?? "",
                 runtime: runtime,
                 entryLookup: entryLookup,
@@ -2757,14 +2767,6 @@ extension AccessibilityChannel {
             ))
         }
 
-        if ControlsViewSliderParameterWriter.isSliderWrite(metadata),
-           !requested.isFinite || requested.rounded(.towardZero) != requested {
-            return .failure(invalidParamsStateC(
-                operation,
-                "Controls-view slider parameter \(pluginID).\(paramAlias) takes raw integer AXValue steps"
-            ))
-        }
-
         let declaredUnits = metadata.acceptedUnits ?? metadata.unit.map { [$0] } ?? []
         let normalizedUnit = unit?.trimmingCharacters(in: .whitespacesAndNewlines)
         if case .channelEQ = selector, normalizedUnit?.isEmpty ?? true {
@@ -2794,6 +2796,34 @@ extension AccessibilityChannel {
         let isRawRequest = rawUnit.map {
             $0.caseInsensitiveCompare(effectiveUnit) == .orderedSame
         } ?? false
+        var written = requested
+        var shown: DisplayStep?
+        if ControlsViewSliderParameterWriter.isSliderWrite(metadata) {
+            if isRawRequest {
+                // Two scales and no unit: the same number would mean two different settings.
+                if declaredUnits.count > 1, normalizedUnit?.isEmpty ?? true {
+                    return .failure(invalidParamsStateC(operation,
+                        "\(pluginID).\(paramAlias) needs a 'unit': \(declaredUnits.joined(separator: " or "))"))
+                }
+                guard requested.isFinite, requested.rounded(.towardZero) == requested else {
+                    return .failure(invalidParamsStateC(
+                        operation,
+                        "Controls-view slider parameter \(pluginID).\(paramAlias) takes raw integer AXValue steps"
+                    ))
+                }
+            } else {
+                guard let entry = OSCParameterTable.entry(plugin: pluginID, param: paramKey), entry.unit == effectiveUnit,
+                      case .numbers(let steps) = entry.scale else {
+                    return .failure(invalidParamsStateC(operation, "the steps of \(pluginID).\(paramAlias) in \(effectiveUnit) are not known"))
+                }
+                switch entry.wanted(requested) {
+                case .failure(let refusal): return .failure(invalidParamsStateC(operation, refusal.detail))
+                case .success(let step):
+                    written = (step.control * Double(steps.count - 1)).rounded()
+                    shown = .init(value: requested, unit: effectiveUnit)
+                }
+            }
+        }
         if !isIncrementWalk || isRawRequest,
            let range = metadata.valueRange,
            requested < range.min || requested > range.max {
@@ -2844,7 +2874,9 @@ extension AccessibilityChannel {
             paramAlias: paramAlias,
             metadata: metadata,
             walkTarget: walkTarget,
-            responseDisplayUnit: metadata.unit == "normalized" ? "%" : effectiveUnit
+            responseDisplayUnit: metadata.unit == "normalized" ? "%" : effectiveUnit,
+            written: written,
+            shown: shown
         ))
     }
 
@@ -3626,6 +3658,7 @@ extension AccessibilityChannel {
         paramKey: String,
         paramAlias: String,
         access: VerifiedParameterAccess,
+        shown: DisplayStep? = nil,
         writeMethod: String,
         readsControlsCheckbox: Bool = false,
         controlsReadKind: ControlsViewParameterReader.Kind? = nil,
@@ -4984,6 +5017,7 @@ extension AccessibilityChannel {
                     identity: identity,
                     paramAlias: paramAlias,
                     requested: requested,
+                    shown: shown,
                     rowLabel: controlsViewRowLabel,
                     window: window,
                     runtime: runtime.ax,
@@ -5691,12 +5725,14 @@ extension AccessibilityChannel {
     /// then require the independently re-read display slider to equal the
     /// request. State A only on that match. A write that is not confirmed is
     /// State B with the observed value and display, and never a guessed inverse;
-    /// when nothing was written, a failed check is State C.
+    /// when nothing was written, a failed check is State C. A step that landed but
+    /// shows another number than the caller asked for is put back: State C.
     private static func performControlsViewSliderWrite(
         operation: String,
         identity: [String: Any],
         paramAlias: String,
         requested: Double,
+        shown: DisplayStep?,
         rowLabel: String,
         window: AXUIElement,
         runtime: AXHelpers.Runtime,
@@ -5713,6 +5749,10 @@ extension AccessibilityChannel {
             "requested_normalized": requested,
             "raw_unit": "raw_ax_value",
         ]
+        if let shown {
+            base["requested_value"] = shown.value
+            base["requested_unit"] = shown.unit
+        }
         func refusal(_ error: HonestContract.FailureError, attempted: String, observed: String) -> ChannelResult {
             var extras = base
             extras["what_was_attempted"] = attempted
@@ -5760,6 +5800,41 @@ extension AccessibilityChannel {
             base["write_source"] = "ax_controls_view_slider_bare"
             base["verify_source"] = "ax_controls_view_slider_display"
             base["write_attempted"] = wrote
+            // The step landed; Logic must also show the number that was asked for.
+            if let shown, OSCDisplayValue.number(display).map({ abs($0 - shown.value) < 1e-6 }) != true {
+                let reading = "the slider is at step \(observed) and Logic shows \(display), not \(shown.value) \(shown.unit)"
+                guard wrote else {
+                    return refusal(.readbackMismatch, attempted: unwrittenCheck, observed: "\(reading); nothing was written")
+                }
+                // Both sliders stood at the written step, so the inverse is known. It is written only while
+                // the slider still stands there: a value somebody moved since is not ours to put back.
+                let back = ControlsViewSliderParameterWriter.writeAndVerify(
+                    label: rowLabel, in: window, requested: before, runtime: runtime,
+                    allowingWrite: { value, beforeWrite in
+                        (!beforeWrite || value == observed) && checkingControl(value, false)
+                    })
+                base["rollback_to"] = before
+                base["what_was_attempted"] = "set the slider step that shows the requested value then re-read Logic's text"
+                base["safe_to_retry"] = false
+                switch back {
+                case let .verified(_, restored, restoredDisplay, _):
+                    base["rollback_attempted"] = true
+                    base["rollback_succeeded"] = true
+                    base["rolled_back"] = true
+                    base["rollback_observed"] = restored
+                    base["rollback_display"] = restoredDisplay
+                    base["parameter_left_changed"] = false
+                    base["what_was_observed"] = "\(reading); the value before the write is back"
+                    return .error(stateCWithPluginViewRestoration(.readbackMismatch, base))
+                case .mismatch, .readbackLost: base["rollback_attempted"] = true
+                default: base["rollback_attempted"] = false
+                }
+                base["rollback_succeeded"] = false
+                base["rolled_back"] = false
+                base["parameter_left_changed"] = NSNull()
+                base["what_was_observed"] = "\(reading); the value before the write was not put back"
+                return .success(uncertainEnvelope(.readbackMismatch, base))
+            }
             return .success(verifiedWriteEnvelope(base))
         case let .mismatch(before, observed, display, agreed, wrote):
             base["before_normalized"] = before

@@ -157,7 +157,7 @@ private func validGainParams(
 
 @Test func testControlsViewSliderRefusesWithMeasuredNotActuableReason() async throws {
     let obj = await runSetParam([
-        "track": "0", "insert": "2", "plugin": "Compressor", "param": "Ratio",
+        "track": "0", "insert": "2", "plugin": "Compressor", "param": "Gain",
         "value": "4", "unit": "raw_ax_value", "mode": "duplicate_applyback",
         "project_expected_path": expectedPath,
     ])
