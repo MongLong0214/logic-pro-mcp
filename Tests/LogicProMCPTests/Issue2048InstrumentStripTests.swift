@@ -19,6 +19,12 @@ private let instrumentHelpEnglish = "Instrument slot. Insert an instrument plug-
 private let instrumentHelpFrench = "Slot d’instrument\u{00A0}. insérez un module d’instrument. Cliquez sur un slot occupé pour "
     + "ouvrir le module. Vous pouvez lire ou enregistrer des instruments en temps réel à l’aide de la Saisie musicale. "
 
+/// Italian Logic 13.0.1 on the same strip: these words, the same frames, no Help.
+private let italianWords = ["group": "gruppo", "Stereo Out": "Uscita stereo", "send button": "pulsante invia",
+                            "audio plug-in": "plugin audio", "insert bar": "barra di inserimento",
+                            "Instrument": "Strumento", "MIDI plug-in": "Plugin MIDI", "channel mode": "modalità canale",
+                            "Input 1": "Ingresso 1"]
+
 private struct InstrumentStrip {
     enum Instrument { case loaded, empty(help: String), absent }
 
@@ -28,10 +34,17 @@ private struct InstrumentStrip {
     var compressor: AXUIElement?
     var empties: [AXUIElement] = []
     private var next = 20480
+    private let italian: Bool
 
     init(midiRow: Bool, instrument kind: Instrument, compressor withCompressor: Bool, inputRow: Bool = false,
-         eqRow: Bool = true, instrumentRow: Bool = true) {
+         eqRow: Bool = true, instrumentRow: Bool = true, italian: Bool = false) {
+        self.italian = italian
         var rows: [AXUIElement] = []
+        if italian {
+            let group = button("group", y: 664, height: 20)
+            b.setAttribute(group, kAXRoleAttribute as String, kAXPopUpButtonRole as String)
+            rows.append(group)
+        }
         rows.append(button("Stereo Out", y: 637, help: "Output slot. Click and hold to choose the output. "))
         rows.append(button("send button", y: 610, width: 48, help: "Send slot. Route the signal to an aux channel strip. "))
         rows.append(button("audio plug-in", y: 570, height: 11, help: audioHelp))
@@ -84,8 +97,9 @@ private struct InstrumentStrip {
                                  width w: CGFloat = width, help: String? = nil) -> AXUIElement {
         let el = b.element(id())
         b.setAttribute(el, kAXRoleAttribute as String, kAXButtonRole as String)
-        b.setAttribute(el, kAXDescriptionAttribute as String, description)
-        if let help { b.setAttribute(el, kAXHelpAttribute as String, help) }
+        b.setAttribute(el, kAXDescriptionAttribute as String,
+                       italian ? italianWords[description] ?? description : description)
+        if let help, !italian { b.setAttribute(el, kAXHelpAttribute as String, help) }
         b.setAttribute(el, kAXPositionAttribute as String, axPoint(left, y))
         b.setAttribute(el, kAXSizeAttribute as String, axSize(w, height))
         return el
@@ -168,6 +182,22 @@ func anEmptyInstrumentSlotBesideTheMIDIEffectsRowLeavesTheInsertsClassified(help
 func withTheInstrumentRowHiddenTheTopAudioRowIsSlotZero(compressor: Bool) {
     expectInserts(InstrumentStrip(midiRow: true, instrument: .absent, compressor: compressor, instrumentRow: false),
                   compressor: compressor)
+}
+
+/// Italian, Portuguese and Traditional Chinese publish no Help: the same slots by their places. Every insert and
+/// remove but the one with everything shown was refused there (element_not_found, inserts_unclassified).
+@Test(arguments: [false, true], [false, true])
+func withoutHelpTheInsertsReadTheSame(midiRow: Bool, compressor: Bool) {
+    for kind in [InstrumentStrip.Instrument.loaded, .empty(help: "")] {
+        expectInserts(InstrumentStrip(midiRow: midiRow, instrument: kind, compressor: compressor, italian: true),
+                      compressor: compressor)
+    }
+}
+
+@Test(arguments: [false, true])
+func withoutHelpAHiddenInstrumentRowLeavesTheInserts(compressor: Bool) {
+    expectInserts(InstrumentStrip(midiRow: true, instrument: .absent, compressor: compressor, instrumentRow: false,
+                                  italian: true), compressor: compressor)
 }
 
 // What still cannot be told apart is refused.
