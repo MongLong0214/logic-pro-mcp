@@ -104,7 +104,7 @@ def controls(it, table):
     return result
 
 
-def change_and_restore(it, table, ref, row):
+def change_and_restore(it, table, ref, row, rows):
     before = controls(it, table)
     key = "probe-2066-deep"
     change = dict(param=row["param"], position=row["position"], expected_before=row["control"],
@@ -114,6 +114,11 @@ def change_and_restore(it, table, ref, row):
                 idempotency_key=key, changes=[change]))
         time.sleep(.4)
         after = controls(it, table)
+        reply, _ = it.call("plugins.get_parameters_verified", dict(target_ref=ref, compare_to=rows))
+        seen = reply.get("comparison") or {}
+        require([c["position"] for c in seen.get("changed", [])] == [row["position"]] and seen.get("same") == len(rows) - 1
+                and not any(seen.get(k) for k in ("missing", "extra", "unknown")), ("comparison", seen))
+        print("compared", len(rows), "changed", seen["changed"])
     finally:
         owned(it)
         it.call("plugins.undo_parameters_verified", dict(target_ref=ref, idempotency_key=key))
@@ -172,7 +177,7 @@ def main():
                     with independent(it, points[-1]):
                         row = deep(rows)
                         require(row, "no parameter in use behind number 128")
-                        change_and_restore(it, table, ref, row)
+                        change_and_restore(it, table, ref, row, rows)
                         check(points[-1], True, "")
                 require(reply.get("complete"), reply.get("unread_reason"))
 
