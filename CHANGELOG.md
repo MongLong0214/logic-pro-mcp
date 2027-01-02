@@ -80,6 +80,7 @@ Not verified: Logic Pro 12.x and earlier; Logic Pro Creator Studio and macOS 27 
 
 ### Reading and notices
 
+- A reference that the server never gave out, for instance with one character copied wrong, is told from an expired one: the hint says so and what to compare. Prompted by a report of @Dustking333 (#2080).
 - `inspect_session` and `get_regions` find the tracks while the Mixer is shown, also when Logic replaces parts of its window during the reading. When the Mixer is so high that no track is visible, Logic publishes no track list: both then say so and how to change it, and `inspect_session` still names tracks it has read before. Reported by @Dustking333 (#2075), whose run on macOS 27.3.1 in Japanese read all 5 tracks and the region with the Mixer shown; also ran on Logic Pro 13.0 in French on macOS 27.0 (test by @Adopo).
 - A value that was not read is left out instead of showing a default. A failed region reading is told apart from a track without regions (#2053).
 - Unsaved changes and faders moved by hand show up in the next reading (#2053).

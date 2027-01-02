@@ -123,6 +123,9 @@ actor TargetRegistry {
     private var descriptorBeforeTopologyChange: TargetDescriptor?
     private var polledDocument: AccessibilityChannel.RailDocument?
     private var epochReason = "initial"
+    /// Outlives the bindings, so that an expired reference can be told from one that was never given out (#2080).
+    private var issued = Set<TargetReference>()
+    func hasIssued(_ reference: TargetReference) -> Bool { issued.contains(reference) }
     var projectLifetime: (epoch: UInt64, reason: String) { (projectEpoch, epochReason) }
 
     /// Only a committed rail observation can change this owner. A title edit
@@ -269,6 +272,7 @@ actor TargetRegistry {
             physicalMixerStrip: physicalMixerStrip,
             createdAt: ContinuousClock().now
         )
+        issued.insert(reference)
         return reference
     }
 
