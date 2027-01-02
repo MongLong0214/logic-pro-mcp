@@ -428,16 +428,16 @@ if here and when(here[0].get("started_at")) >= run_started:
 def earlier(job):
     return (isinstance(job.get("run_attempt"), int) and not isinstance(job["run_attempt"], bool)
             and 0 < job["run_attempt"] < current and job.get("conclusion") == "success")
-if here:
-    origin = [job["run_attempt"] for job in jobs if earlier(job)
-              and job.get("started_at") == here[0].get("started_at")
-              and job.get("completed_at") == here[0].get("completed_at")]
-else:
-    # No entry for this attempt: release-build did not run, so the latest earlier success is carried over.
-    origin = [job["run_attempt"] for job in jobs if earlier(job)]
+# GitHub writes the entry of a carried-over job some seconds after the attempt starts. Until then the
+# latest earlier success stands for it; that entry may itself be carried over, so its times decide.
+before = [job for job in jobs if earlier(job)]
+same = here[0] if here else max(before, key=lambda job: job["run_attempt"], default=None)
+origin = [job["run_attempt"] for job in before
+          if job.get("started_at") == same.get("started_at")
+          and job.get("completed_at") == same.get("completed_at")]
 if not origin:
     raise SystemExit("carried-over release-build has no earlier successful attempt that ran it")
-print(min(origin) if here else max(origin))
+print(min(origin))
 PY
 }
 validate_artifacts() {
@@ -578,7 +578,7 @@ if [ "$reuse_only" = 0 ]; then
   # The verified merge's first parent is this run's exact PR base. Read only
   # added lines and the candidate's registry as data, never candidate Python.
   claims="$(python3 -I - "$CANDIDATE_ROOT" "$SHA" <<'PY'
-import os, re, subprocess, sys
+import json, os, re, subprocess, sys
 
 root, sha = sys.argv[1:]
 def git(*args):
@@ -602,6 +602,12 @@ if added:
         matches = [op for op in operations if op.endswith("." + name)]
         if len(matches) == 1:
             claims.update(matches)
+    # As in qualification_summary.declared_claims: a line that says what changed is no claim for a command on
+    # the public not-qualified list (#1586). A promise stays one: <!-- claims: a, b -->.
+    listed = json.loads(git("show", sha + ":docs/qualification/not-qualified-logic13.json"))["entries"]
+    claims -= {entry["operation"] for entry in listed}
+    for names in re.findall(r"<!-- claims: (.*?) -->", added):
+        claims.update(name.strip() for name in names.split(","))
 existing = os.environ.get("LPM_CLAIMED_OPERATIONS", "").split(",")
 print(",".join(sorted(claims.difference(existing))))
 PY

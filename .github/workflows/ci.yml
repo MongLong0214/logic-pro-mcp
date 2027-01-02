@@ -786,19 +786,19 @@ jobs:
                           and not isinstance(job["run_attempt"], bool)
                           and 0 < job["run_attempt"] < int(expected_attempt)
                           and job.get("conclusion") == "success")
-              if here:
-                  origin = [job["run_attempt"] for job in release_jobs if earlier(job)
-                            and job.get("started_at") == here[0].get("started_at")
-                            and job.get("completed_at") == here[0].get("completed_at")]
-              else:
-                  # No entry for this attempt: release-build did not run; latest earlier success is carried over.
-                  origin = [job["run_attempt"] for job in release_jobs if earlier(job)]
+              # GitHub writes the entry of a carried-over job some seconds after the attempt starts. Until then the
+              # latest earlier success stands for it; that entry may itself be carried over, so its times decide.
+              before = [job for job in release_jobs if earlier(job)]
+              same = here[0] if here else max(before, key=lambda job: job["run_attempt"], default=None)
+              origin = [job["run_attempt"] for job in before
+                        if job.get("started_at") == same.get("started_at")
+                        and job.get("completed_at") == same.get("completed_at")]
               if not origin:
                   raise SystemExit("carried-over release-build has no earlier successful attempt that ran it")
               if any(row.get("name") == f"release-runtime-{run_id}-{expected_attempt}"
                      for row in artifacts):
                   raise SystemExit("an artifact exists for this attempt, so an earlier attempt's is not used")
-              artifact_attempt = str(min(origin) if here else max(origin))
+              artifact_attempt = str(min(origin))
           name = f"release-runtime-{run_id}-{artifact_attempt}"
           matches = [row for row in artifacts if row.get("name") == name]
           if len(matches) != 1:
