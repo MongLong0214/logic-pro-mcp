@@ -251,10 +251,11 @@ enum ControlSurfaceSetup {
         // 2. Bind both ports. Output FIRST: the input port defaults to the all-sources value, which
         //    already includes this server, so a run that stops after the input port can read as
         //    bound while nothing Logic sends can reach anybody.
-        for (label, keyPath) in [
+        let ports = [
             (AXLocalePolicy.controlSurfaceOutputPortLabel, \Evidence.outputPortAfter),
             (AXLocalePolicy.controlSurfaceInputPortLabel, \Evidence.inputPortAfter),
-        ] {
+        ]
+        for (label, keyPath) in ports {
             guard !stopped(runtime) else {
                 return .failed(stage: "cancelled", hint: "The operation deadline elapsed or the mutation gate was reclaimed before both ports were bound.", evidence)
             }
@@ -270,6 +271,26 @@ enum ControlSurfaceSetup {
                         + "readback failed; no further configuration step was attempted.",
                     evidence)
             }
+        }
+        // Logic sorts the ports of a device that it has just installed by itself, and can take back a port that was
+        // chosen meanwhile: in German the Output Port read right, and "Aus" again when the window was opened anew
+        // (13.0.1, 2 January 2027). So the two have to stay, and one that was taken back is chosen once more.
+        for round in 0..<4 {
+            runtime.sleep(2.5)
+            guard !stopped(runtime) else {
+                return .failed(stage: "cancelled", hint: "The operation deadline elapsed or the mutation gate was reclaimed before both ports were seen to stay.", evidence)
+            }
+            let lost = ports.filter { labelledValue(in: setup, label: $0.0, runtime: runtime) != portName }
+            if lost.isEmpty { break }
+            guard round < 3 else {
+                evidence.setupWindowClosed = closeWindowAndConfirm(setup, runtime: runtime)
+                return .failed(
+                    stage: "bind_port",
+                    hint: "Logic took back \(lost.map { "\"\($0.0.canonical)\"" }.joined(separator: " and ")) three times after "
+                        + "\"\(portName)\" was chosen. Call this again when Logic is idle.",
+                    evidence)
+            }
+            for (label, keyPath) in lost { evidence[keyPath: keyPath] = bindPort(in: setup, label: label, to: portName, runtime: runtime) }
         }
 
         evidence.setupWindowClosed = closeWindowAndConfirm(setup, runtime: runtime)
